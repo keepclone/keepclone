@@ -85,7 +85,12 @@ final class _Labels {
     return const Reply.done();
   }
 
+  /// Refuses a label outside the label trash, as the core does.
   Reply _purge(String labelId) {
+    final active = labels.any((label) => label.id == labelId && !label.trashed);
+    if (active) {
+      return Reply.refused(failure: Failure.labelNotInTrash(labelId: labelId));
+    }
     labels = [
       for (final label in labels)
         if (label.id != labelId) label,
@@ -554,6 +559,28 @@ void main() {
       expect(find.textContaining('core-words'), findsNothing);
       expect(_renameField, findsNothing);
       expect(find.text('Home'), findsNothing);
+    });
+
+    testWidgets('a label restored elsewhere is not deleted forever, and '
+        'is drawn among the labels in use', (tester) async {
+      final labels = _Labels([_work, _old]);
+      await _pump(tester, labels.core);
+      labels.labels = [
+        _work,
+        const Label(id: 'l-old', name: 'Old', trashed: false),
+      ];
+
+      await tester.tap(find.bySemanticsLabel('Delete Old forever'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Delete forever'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Restored on another device — not deleted.'),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel('Rename Old'), findsOneWidget);
+      expect(find.bySemanticsLabel('Delete Old forever'), findsNothing);
     });
 
     testWidgets('anything else is one sentence of this screen\'s', (

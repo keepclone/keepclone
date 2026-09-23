@@ -814,6 +814,7 @@ let _: String = error;
  },keepclone_core::application::messages::Failure::SecureStoreUnavailable { message } => { let _: String = message;
  },keepclone_core::application::messages::Failure::SecureStoreRefused { message } => { let _: String = message;
  },keepclone_core::application::messages::Failure::NoSuchLabel { label_id } => { let _: String = label_id;
+ },keepclone_core::application::messages::Failure::LabelNotInTrash { label_id } => { let _: String = label_id;
  },keepclone_core::application::messages::Failure::LabelNameEmpty => {},keepclone_core::application::messages::Failure::LabelNameInUse { name } => { let _: String = name;
  },keepclone_core::application::messages::Failure::NoSuchDevice { device_row_id } => { let _: String = device_row_id;
  },keepclone_core::application::messages::Failure::ThisDeviceCannotBeRevoked => {},keepclone_core::application::messages::Failure::OutOfRange { value,least,most } => { let _: i64 = value;
@@ -2430,20 +2431,24 @@ impl SseDecode for keepclone_core::application::messages::Failure {
                 return keepclone_core::application::messages::Failure::NoSuchLabel{label_id: var_labelId};
             }
             41 => {
-                return keepclone_core::application::messages::Failure::LabelNameEmpty;
+                let mut var_labelId = <String>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Failure::LabelNotInTrash{label_id: var_labelId};
             }
             42 => {
+                return keepclone_core::application::messages::Failure::LabelNameEmpty;
+            }
+            43 => {
                 let mut var_name = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Failure::LabelNameInUse{name: var_name};
             }
-            43 => {
+            44 => {
                 let mut var_deviceRowId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Failure::NoSuchDevice{device_row_id: var_deviceRowId};
             }
-            44 => {
+            45 => {
                 return keepclone_core::application::messages::Failure::ThisDeviceCannotBeRevoked;
             }
-            45 => {
+            46 => {
                 let mut var_value = <i64>::sse_decode(deserializer);
                 let mut var_least = <i64>::sse_decode(deserializer);
                 let mut var_most = <i64>::sse_decode(deserializer);
@@ -5032,13 +5037,15 @@ keepclone_core::application::messages::Failure::SecureStoreRefused{message} => {
 message.into_into_dart().into_dart()].into_dart() }
 keepclone_core::application::messages::Failure::NoSuchLabel{label_id} => { [40.into_dart(),
 label_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::LabelNameEmpty => { [41.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::LabelNameInUse{name} => { [42.into_dart(),
+keepclone_core::application::messages::Failure::LabelNotInTrash{label_id} => { [41.into_dart(),
+label_id.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::LabelNameEmpty => { [42.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::LabelNameInUse{name} => { [43.into_dart(),
 name.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::NoSuchDevice{device_row_id} => { [43.into_dart(),
+keepclone_core::application::messages::Failure::NoSuchDevice{device_row_id} => { [44.into_dart(),
 device_row_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::ThisDeviceCannotBeRevoked => { [44.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::OutOfRange{value,least,most} => { [45.into_dart(),
+keepclone_core::application::messages::Failure::ThisDeviceCannotBeRevoked => { [45.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::OutOfRange{value,least,most} => { [46.into_dart(),
 value.into_into_dart().into_dart(),
 least.into_into_dart().into_dart(),
 most.into_into_dart().into_dart()].into_dart() }
@@ -7140,13 +7147,15 @@ keepclone_core::application::messages::Failure::SecureStoreRefused{message} => {
  }
 keepclone_core::application::messages::Failure::NoSuchLabel{label_id} => { <i32>::sse_encode(40, serializer); <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Failure::LabelNameEmpty => { <i32>::sse_encode(41, serializer);  }
-keepclone_core::application::messages::Failure::LabelNameInUse{name} => { <i32>::sse_encode(42, serializer); <String>::sse_encode(name, serializer);
+keepclone_core::application::messages::Failure::LabelNotInTrash{label_id} => { <i32>::sse_encode(41, serializer); <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Failure::NoSuchDevice{device_row_id} => { <i32>::sse_encode(43, serializer); <String>::sse_encode(device_row_id, serializer);
+keepclone_core::application::messages::Failure::LabelNameEmpty => { <i32>::sse_encode(42, serializer);  }
+keepclone_core::application::messages::Failure::LabelNameInUse{name} => { <i32>::sse_encode(43, serializer); <String>::sse_encode(name, serializer);
  }
-keepclone_core::application::messages::Failure::ThisDeviceCannotBeRevoked => { <i32>::sse_encode(44, serializer);  }
-keepclone_core::application::messages::Failure::OutOfRange{value,least,most} => { <i32>::sse_encode(45, serializer); <i64>::sse_encode(value, serializer);
+keepclone_core::application::messages::Failure::NoSuchDevice{device_row_id} => { <i32>::sse_encode(44, serializer); <String>::sse_encode(device_row_id, serializer);
+ }
+keepclone_core::application::messages::Failure::ThisDeviceCannotBeRevoked => { <i32>::sse_encode(45, serializer);  }
+keepclone_core::application::messages::Failure::OutOfRange{value,least,most} => { <i32>::sse_encode(46, serializer); <i64>::sse_encode(value, serializer);
 <i64>::sse_encode(least, serializer);
 <i64>::sse_encode(most, serializer);
  }

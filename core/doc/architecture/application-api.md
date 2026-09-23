@@ -113,7 +113,8 @@ labels:
   LabelsCarried(note_ids)  -> LabelsCarried { labels }
   CreateLabel(name)     -> LabelCreated { label_id }
   RenameLabel(id, name) -> Done, or NoSuchLabel / LabelNameInUse
-  TrashLabel, RestoreLabel, PurgeLabel  -> Done, or NoSuchLabel
+  TrashLabel, RestoreLabel  -> Done, or NoSuchLabel
+  PurgeLabel            -> Done, or NoSuchLabel / LabelNotInTrash
 devices:
   Devices               -> Devices { devices }
   RenameDevice(dev, n)  -> Done
@@ -190,6 +191,15 @@ DeleteForever refuses a note that is not in the trash:
   SyncPass, so no restore lands between the two. A note the device does
   not hold is NoSuchNote, as for Trash and Restore. A shell says so for
   one card and passes over it in an emptied trash
+PurgeLabel refuses a label that is not in the label trash:
+  LabelNotInTrash, carrying the id as sent, and nothing written — the
+  label keeps its name and every note keeps it. Deleting a label for
+  good is the second step ADR-0018 takes from the label trash, and a
+  labels screen asks from a row a restore, here or pulled from another
+  device, has since moved. The core resolves the id in the same command
+  that purges, on DeleteForever's argument. An alias answers for the
+  label it resolves to; an id resolving to nothing, one already purged
+  included, is NoSuchLabel, as for TrashLabel and RestoreLabel
 ```
 
 ## What `Start` drops, and why a view has to be closed
@@ -977,7 +987,9 @@ CreateLabel:   blank              -> LabelNameEmpty
 RenameLabel:   blank              -> LabelNameEmpty
                no such label      -> NoSuchLabel
                another's name     -> LabelNameInUse
-Trash/Restore/Purge:              -> Done, or NoSuchLabel
+Trash/Restore:                    -> Done, or NoSuchLabel
+PurgeLabel:    no such label      -> NoSuchLabel, a purged id included
+               not in the trash   -> LabelNotInTrash, nothing written
 Labels:        the active and the trashed, by name_order's fold
 LabelsCarried: the active, in that order, each All, Some or None over
                the named notes; a note not held here is not counted

@@ -118,14 +118,17 @@ class _LabelsScreenState extends State<LabelsScreen> {
   /// the sentence a name in use is answered with.
   ///
   /// A refusal is said and nothing else is sent: the row stays as it
-  /// was, holding what was typed. `NoSuchLabel` is the exception — the
-  /// label is gone, so its row closes and the list is read again.
+  /// was, holding what was typed. Two refusals are the exception, and
+  /// close the row and read the list again, because the row no longer
+  /// draws what the account holds: `NoSuchLabel`, the label is gone, and
+  /// `LabelNotInTrash`, a label restored meanwhile that belongs back
+  /// among the active ones.
   Future<bool> _write(Future<void> Function() write, {String? typed}) async {
     try {
       await write();
     } on CoreRefused catch (refused) {
       _say(_sentenceFor(refused.failure, typed: typed));
-      if (refused.failure is Failure_NoSuchLabel) await _forget();
+      if (_outdatesTheRow(refused.failure)) await _forget();
       return false;
     } on Object {
       _say(_coreIsGone);
@@ -134,6 +137,11 @@ class _LabelsScreenState extends State<LabelsScreen> {
     await _read();
     return true;
   }
+
+  bool _outdatesTheRow(Failure failure) => switch (failure) {
+    Failure_NoSuchLabel() || Failure_LabelNotInTrash() => true,
+    _ => false,
+  };
 
   Future<void> _forget() async {
     if (!mounted) return;
@@ -198,6 +206,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
     Failure_LabelNameInUse() when typed != null => '"$typed" already exists',
     Failure_LabelNameInUse() => 'There is already a label with that name.',
     Failure_NoSuchLabel() => 'That label is no longer there.',
+    Failure_LabelNotInTrash() => 'Restored on another device — not deleted.',
     Failure_SignedOut() => 'This device is no longer signed in to the account.',
     _ => 'Your labels could not be changed. Try again.',
   };

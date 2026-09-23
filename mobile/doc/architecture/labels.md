@@ -69,8 +69,10 @@ There is no event saying the labels changed, and a list patched here
 would be a second answer to a question the core already answers. So
 each command that the core took is followed by a `Labels` read, and
 the screen draws only what that answered. A refusal sends nothing
-further — except `NoSuchLabel`, which says the label is gone: its row
-closes and the list is read again, so the gone row does not linger.
+further — except `NoSuchLabel`, which says the label is gone, and
+`LabelNotInTrash`, which says a label under Deleted labels was restored
+meanwhile: either way the row closes and the list is read again, so the
+row does not linger where the account no longer has it.
 
 **One tap, one send.** While a question or a write is out, no other
 starts and the label trash's buttons are off, as on the account screen:
@@ -93,12 +95,13 @@ core's blank rule answers it (`A label needs a name.`). The name in the
 in-use sentence is the person's own text, not anything the `Failure`
 carried.
 
-## The three refusals, and the rest
+## The four refusals, and the rest
 
 ```yaml
 LabelNameEmpty:  "A label needs a name."
 LabelNameInUse:  '"<what was typed>" already exists'
 NoSuchLabel:     "That label is no longer there."
+LabelNotInTrash: "Restored on another device — not deleted."
 SignedOut:       "This device is no longer signed in to the account."
 anything else:   "Your labels could not be changed. Try again."
 no answer:       "The app could not reach its own core. Try again."
@@ -116,6 +119,15 @@ there, which is why it can come back. `Delete forever` is `PurgeLabel`,
 which takes the label off every note that carried it and out of their
 history (ADR-0018). The dialog says so because the core does it; no
 Dart strips a label from a note.
+
+**Only a label still in the label trash is deleted for good.** The
+dialog is asked from a row under Deleted labels, and another device
+may restore that label while it is open; once that restore is pulled,
+the core refuses the purge with `LabelNotInTrash` and writes nothing.
+The screen says so in the words the notes trash uses for the same race
+(`notes-list.md`) and reads `Labels` again, which draws the label
+among the ones in use. A restore not pulled yet is not seen, and the
+purge goes through (ADR-0013).
 
 A label the notes list is showing that is trashed or purged here
 sends the list back to `Notes` when this screen is left: the list

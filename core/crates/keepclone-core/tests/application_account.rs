@@ -490,6 +490,144 @@ fn a_label_id_the_account_does_not_hold_names_itself() {
     }
 }
 
+/// A label on a note, trashed and brought back on the one device.
+fn a_label_trashed_and_restored(shell: &mut Shell) -> String {
+    let note = create_note(shell);
+    let shopping = create_label(shell, "shopping");
+    send(
+        shell,
+        Command::AddLabel {
+            note_id: note,
+            label_id: shopping.clone(),
+        },
+    );
+    for command in [
+        Command::TrashLabel {
+            label_id: shopping.clone(),
+        },
+        Command::RestoreLabel {
+            label_id: shopping.clone(),
+        },
+    ] {
+        assert_eq!(send(shell, command), Reply::Done);
+    }
+    shopping
+}
+
+fn purge_label(shell: &mut Shell, label_id: &str) -> Reply {
+    let label_id = label_id.to_owned();
+    send(shell, Command::PurgeLabel { label_id })
+}
+
+fn trash_label(shell: &mut Shell, label_id: &str) {
+    let label_id = label_id.to_owned();
+    assert_eq!(send(shell, Command::TrashLabel { label_id }), Reply::Done);
+}
+
+fn not_in_trash(label_id: &str) -> Reply {
+    Reply::Refused {
+        failure: Failure::LabelNotInTrash {
+            label_id: label_id.to_owned(),
+        },
+    }
+}
+
+/// The labels the one note's card draws, on a fresh view.
+fn labels_on_the_card(shell: &mut Shell) -> Vec<String> {
+    let view = open_view(shell, ViewSort::Manual, ViewFilter::Notes);
+    cards(shell, &view)[0].labels.clone()
+}
+
+#[test]
+fn a_restored_label_is_refused_delete_forever_and_keeps_its_notes() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let shopping = a_label_trashed_and_restored(&mut shell);
+
+    let answer = purge_label(&mut shell, &shopping);
+
+    assert_eq!(answer, not_in_trash(&shopping));
+    assert_eq!(label_names(&mut shell), vec!["shopping"]);
+    assert!(!labels(&mut shell)[0].trashed);
+    assert_eq!(labels_on_the_card(&mut shell), vec!["shopping"]);
+}
+
+#[test]
+fn a_label_never_trashed_is_refused_delete_forever() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let shopping = create_label(&mut shell, "shopping");
+
+    let answer = purge_label(&mut shell, &shopping);
+
+    assert_eq!(answer, not_in_trash(&shopping));
+    assert_eq!(label_names(&mut shell), vec!["shopping"]);
+}
+
+#[test]
+fn a_restore_pulled_from_another_device_is_refused_delete_forever() {
+    let devices = TwoDevices::new();
+    let mut here = devices.shell();
+    let mut there = devices.shell();
+    let note = create_note(&mut here);
+    let shopping = create_label(&mut here, "shopping");
+    send(
+        &mut here,
+        Command::AddLabel {
+            note_id: note,
+            label_id: shopping.clone(),
+        },
+    );
+    trash_label(&mut here, &shopping);
+    settle(&devices, &mut here, &mut there);
+    let restore = Command::RestoreLabel {
+        label_id: shopping.clone(),
+    };
+    assert_eq!(send(&mut there, restore), Reply::Done);
+    settle(&devices, &mut here, &mut there);
+
+    let answer = purge_label(&mut here, &shopping);
+
+    assert_eq!(answer, not_in_trash(&shopping));
+    settle(&devices, &mut here, &mut there);
+    assert_eq!(label_names(&mut there), vec!["shopping"]);
+    assert_eq!(labels_on_the_card(&mut there), vec!["shopping"]);
+}
+
+#[test]
+fn a_trashed_label_is_still_deleted_forever() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let shopping = a_label_trashed_and_restored(&mut shell);
+    trash_label(&mut shell, &shopping);
+
+    let answer = purge_label(&mut shell, &shopping);
+
+    assert_eq!(answer, Reply::Done);
+    assert!(label_names(&mut shell).is_empty());
+    assert!(labels_on_the_card(&mut shell).is_empty());
+}
+
+#[test]
+fn a_label_already_deleted_forever_is_no_such_label() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let shopping = create_label(&mut shell, "shopping");
+    trash_label(&mut shell, &shopping);
+    assert_eq!(purge_label(&mut shell, &shopping), Reply::Done);
+
+    let answer = purge_label(&mut shell, &shopping);
+
+    assert_eq!(
+        answer,
+        Reply::Refused {
+            failure: Failure::NoSuchLabel {
+                label_id: shopping.clone()
+            }
+        }
+    );
+}
+
 /// **The permanent failure the labels settle: an operation that loses a
 /// name.**
 ///
@@ -552,14 +690,15 @@ fn a_label_operation_loses_no_name_and_brings_none_back() {
         "and the name came back with it"
     );
 
-    // A purge takes the label off the note and its name out of the
-    // account, on both devices.
+    // A purge, from the label trash, takes the label off the note and
+    // its name out of the account, on both devices.
     send(
         &mut here,
-        Command::PurgeLabel {
+        Command::TrashLabel {
             label_id: shopping.clone(),
         },
     );
+    assert_eq!(purge_label(&mut here, &shopping), Reply::Done);
     settle(&devices, &mut here, &mut there);
 
     assert_eq!(label_names(&mut there), vec!["chores"]);

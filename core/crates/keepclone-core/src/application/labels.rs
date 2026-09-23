@@ -6,8 +6,9 @@
 //! accents so that "Zürich" files beside "Zurich". A second fold here
 //! would let a name be refused as a duplicate by one rule and stored as a
 //! new label by the other. So this file decides only what it can decide
-//! locally — a name that is blank, a label id nothing resolves — and
-//! reads the rest off the answers `create_label` and `rename_label` give.
+//! locally — a name that is blank, a label id nothing resolves, a purge
+//! of a label outside the label trash — and reads the rest off the
+//! answers `create_label` and `rename_label` give.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -155,8 +156,31 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// Deletes the label for good: it comes off every note that carried
     /// it, and its name leaves the labels record's history, so no row the
     /// account keeps still spells it (ADR-0018, B037).
+    ///
+    /// Only from the label trash, as it stands when the command runs: a
+    /// label resolving to anything but a trashed one — never trashed, or
+    /// restored since, here or on a device whose restore was pulled — is
+    /// refused with [`Failure::LabelNotInTrash`] and nothing is written.
+    /// An alias answers for the label it resolves to, and an id resolving
+    /// to nothing, one already purged included, is `NoSuchLabel`.
+    ///
+    /// **The read and the purge need no shared transaction**, on
+    /// `delete_forever`'s argument: one command at a time, a pull only
+    /// inside a sync pass, and nothing between the two awaits.
     pub(super) fn purge_label(&mut self, label_id: &str) -> Reply {
-        self.on_label(label_id, |account| account.purge_label(label_id))
+        let failure = match self.account.resolve_label(label_id) {
+            Ok(Some((_, LabelEntry::Trashed { .. }))) => {
+                return done(self.account.purge_label(label_id));
+            }
+            Ok(Some(_)) => Failure::LabelNotInTrash {
+                label_id: label_id.to_owned(),
+            },
+            Ok(None) => Failure::NoSuchLabel {
+                label_id: label_id.to_owned(),
+            },
+            Err(error) => refusal(error),
+        };
+        Reply::Refused { failure }
     }
 
     fn on_label(
@@ -167,12 +191,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         if let Some(failure) = self.no_such_label(label_id) {
             return Reply::Refused { failure };
         }
-        match edit(&mut self.account) {
-            Ok(()) => Reply::Done,
-            Err(error) => Reply::Refused {
-                failure: refusal(error),
-            },
-        }
+        done(edit(&mut self.account))
     }
 
     /// The refusal for an id the account resolves to nothing, and `None`
@@ -186,6 +205,16 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             }),
             Err(_) => None,
         }
+    }
+}
+
+/// `Done` for an edit the account took, its refusal for one it did not.
+fn done(edited: Result<(), AccountError>) -> Reply {
+    match edited {
+        Ok(()) => Reply::Done,
+        Err(error) => Reply::Refused {
+            failure: refusal(error),
+        },
     }
 }
 

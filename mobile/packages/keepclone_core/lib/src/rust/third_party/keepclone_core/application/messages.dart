@@ -599,7 +599,10 @@ sealed class Command with _$Command {
       Command_RestoreLabel;
 
   /// Deletes the label for good: it comes off every note that carried
-  /// it, and its name leaves the account's history (ADR-0018).
+  /// it, and its name leaves the account's history (ADR-0018). Only a
+  /// label in the label trash is purged; any other is refused with
+  /// [`Failure::LabelNotInTrash`], and an id that resolves to nothing,
+  /// one already purged included, with [`Failure::NoSuchLabel`].
   const factory Command.purgeLabel({required String labelId}) =
       Command_PurgeLabel;
 
@@ -930,6 +933,15 @@ sealed class Failure with _$Failure {
       Failure_SecureStoreRefused;
   const factory Failure.noSuchLabel({required String labelId}) =
       Failure_NoSuchLabel;
+
+  /// A [`Command::PurgeLabel`] named a label that is not in the label
+  /// trash — never trashed, or restored since the shell asked, on this
+  /// device or on another whose restore has been pulled. An alias
+  /// answers for the label it resolves to; `label_id` is the id as
+  /// sent. Nothing was written: the label keeps its name and every
+  /// note that carried it still does.
+  const factory Failure.labelNotInTrash({required String labelId}) =
+      Failure_LabelNotInTrash;
 
   /// A name of nothing but blanks. Keep refuses one too, and a label a
   /// list cannot draw is worse than none.

@@ -2221,14 +2221,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 40:
         return Failure_NoSuchLabel(labelId: dco_decode_String(raw[1]));
       case 41:
-        return Failure_LabelNameEmpty();
+        return Failure_LabelNotInTrash(labelId: dco_decode_String(raw[1]));
       case 42:
-        return Failure_LabelNameInUse(name: dco_decode_String(raw[1]));
+        return Failure_LabelNameEmpty();
       case 43:
-        return Failure_NoSuchDevice(deviceRowId: dco_decode_String(raw[1]));
+        return Failure_LabelNameInUse(name: dco_decode_String(raw[1]));
       case 44:
-        return Failure_ThisDeviceCannotBeRevoked();
+        return Failure_NoSuchDevice(deviceRowId: dco_decode_String(raw[1]));
       case 45:
+        return Failure_ThisDeviceCannotBeRevoked();
+      case 46:
         return Failure_OutOfRange(
           value: dco_decode_i_64(raw[1]),
           least: dco_decode_i_64(raw[2]),
@@ -4053,16 +4055,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_labelId = sse_decode_String(deserializer);
         return Failure_NoSuchLabel(labelId: var_labelId);
       case 41:
-        return Failure_LabelNameEmpty();
+        var var_labelId = sse_decode_String(deserializer);
+        return Failure_LabelNotInTrash(labelId: var_labelId);
       case 42:
+        return Failure_LabelNameEmpty();
+      case 43:
         var var_name = sse_decode_String(deserializer);
         return Failure_LabelNameInUse(name: var_name);
-      case 43:
+      case 44:
         var var_deviceRowId = sse_decode_String(deserializer);
         return Failure_NoSuchDevice(deviceRowId: var_deviceRowId);
-      case 44:
-        return Failure_ThisDeviceCannotBeRevoked();
       case 45:
+        return Failure_ThisDeviceCannotBeRevoked();
+      case 46:
         var var_value = sse_decode_i_64(deserializer);
         var var_least = sse_decode_i_64(deserializer);
         var var_most = sse_decode_i_64(deserializer);
@@ -6171,22 +6176,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case Failure_NoSuchLabel(labelId: final labelId):
         sse_encode_i_32(40, serializer);
         sse_encode_String(labelId, serializer);
-      case Failure_LabelNameEmpty():
+      case Failure_LabelNotInTrash(labelId: final labelId):
         sse_encode_i_32(41, serializer);
-      case Failure_LabelNameInUse(name: final name):
+        sse_encode_String(labelId, serializer);
+      case Failure_LabelNameEmpty():
         sse_encode_i_32(42, serializer);
+      case Failure_LabelNameInUse(name: final name):
+        sse_encode_i_32(43, serializer);
         sse_encode_String(name, serializer);
       case Failure_NoSuchDevice(deviceRowId: final deviceRowId):
-        sse_encode_i_32(43, serializer);
+        sse_encode_i_32(44, serializer);
         sse_encode_String(deviceRowId, serializer);
       case Failure_ThisDeviceCannotBeRevoked():
-        sse_encode_i_32(44, serializer);
+        sse_encode_i_32(45, serializer);
       case Failure_OutOfRange(
         value: final value,
         least: final least,
         most: final most,
       ):
-        sse_encode_i_32(45, serializer);
+        sse_encode_i_32(46, serializer);
         sse_encode_i_64(value, serializer);
         sse_encode_i_64(least, serializer);
         sse_encode_i_64(most, serializer);

@@ -322,7 +322,10 @@ pub enum Command {
         label_id: String,
     },
     /// Deletes the label for good: it comes off every note that carried
-    /// it, and its name leaves the account's history (ADR-0018).
+    /// it, and its name leaves the account's history (ADR-0018). Only a
+    /// label in the label trash is purged; any other is refused with
+    /// [`Failure::LabelNotInTrash`], and an id that resolves to nothing,
+    /// one already purged included, with [`Failure::NoSuchLabel`].
     PurgeLabel {
         label_id: String,
     },
@@ -763,6 +766,15 @@ pub enum Failure {
         message: String,
     },
     NoSuchLabel {
+        label_id: String,
+    },
+    /// A [`Command::PurgeLabel`] named a label that is not in the label
+    /// trash — never trashed, or restored since the shell asked, on this
+    /// device or on another whose restore has been pulled. An alias
+    /// answers for the label it resolves to; `label_id` is the id as
+    /// sent. Nothing was written: the label keeps its name and every
+    /// note that carried it still does.
+    LabelNotInTrash {
         label_id: String,
     },
     /// A name of nothing but blanks. Keep refuses one too, and a label a

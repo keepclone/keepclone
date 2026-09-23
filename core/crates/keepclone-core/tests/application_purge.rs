@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
-use keepclone_core::application::{Command, Reply};
+use keepclone_core::application::{Command, Failure, Reply};
 use keepclone_core::{Application, NoteOperation};
 use two_devices::{
     CADENCE, Device, Shell, TwoDevices, add_label, create_label, create_note,
@@ -228,6 +228,69 @@ fn a_purge_that_never_saw_an_alias_takes_the_alias_off_its_notes_too() {
     let (_, on_aliaser) = carried(aliaser, &note_id);
     assert!(on_purger.is_empty(), "the purger keeps {on_purger:?}");
     assert!(on_aliaser.is_empty(), "the aliaser keeps {on_aliaser:?}");
+}
+
+/// A shell over a device holding "work" and an alias of it; the
+/// survivor's id and the alias's.
+fn a_shell_holding_an_alias(account: &TwoDevices) -> (Shell, String, String) {
+    let (mut first, survivor, mut second, alias) =
+        two_labels_named_alike(account);
+    for _ in 0..2 {
+        account.clock.advance(CADENCE);
+        pass(&mut first);
+        pass(&mut second);
+    }
+    let resolved = first.resolve_label(&alias).unwrap().unwrap().0;
+    assert_eq!(resolved, survivor, "the alias is not one yet");
+    (Application::new(first), survivor, alias)
+}
+
+#[test]
+fn an_alias_of_a_trashed_label_deletes_that_label_forever() {
+    let account = TwoDevices::new();
+    let (mut shell, survivor, alias) = a_shell_holding_an_alias(&account);
+    let trash = Command::TrashLabel {
+        label_id: survivor.clone(),
+    };
+    assert_eq!(send(&mut shell, trash), Reply::Done);
+
+    let answer = send(&mut shell, Command::PurgeLabel { label_id: alias });
+
+    assert_eq!(answer, Reply::Done);
+    let mut device = shell.into_account();
+    assert_eq!(device.resolve_label(&survivor).unwrap(), None);
+}
+
+#[test]
+fn an_alias_of_an_active_label_is_refused_delete_forever() {
+    let account = TwoDevices::new();
+    let (mut shell, survivor, alias) = a_shell_holding_an_alias(&account);
+
+    let purge = Command::PurgeLabel {
+        label_id: alias.clone(),
+    };
+    let answer = send(&mut shell, purge);
+
+    let failure = Failure::LabelNotInTrash { label_id: alias };
+    assert_eq!(answer, Reply::Refused { failure });
+    let mut device = shell.into_account();
+    let resolved = device.resolve_label(&survivor).unwrap();
+    assert!(resolved.is_some(), "the label went with the refusal");
+}
+
+#[test]
+fn an_alias_of_a_label_deleted_forever_is_no_such_label() {
+    let account = TwoDevices::new();
+    let (mut shell, survivor, alias) = a_shell_holding_an_alias(&account);
+    purged(&mut shell, &survivor);
+
+    let purge = Command::PurgeLabel {
+        label_id: alias.clone(),
+    };
+    let answer = send(&mut shell, purge);
+
+    let failure = Failure::NoSuchLabel { label_id: alias };
+    assert_eq!(answer, Reply::Refused { failure });
 }
 
 #[test]
