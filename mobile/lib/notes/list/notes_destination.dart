@@ -32,10 +32,9 @@ class NotesDestination {
   /// `Archive`.
   bool get isArchive => filter is ViewFilter_Archive;
 
-  /// What an empty view of this destination says.
-  ///
-  /// A label that stops existing while its view is open is not special
-  /// cased: the core answers an empty view, and this is what it says.
+  /// What an empty view of this destination says. A label's view is
+  /// empty while the label holds no notes; one whose label is deleted
+  /// is left for `Notes` rather than drawn empty.
   String get emptySentence =>
       filter is ViewFilter_Notes ? 'No notes yet' : 'Nothing in $title';
 

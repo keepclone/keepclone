@@ -140,6 +140,12 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// Reads the labels the drawer lists. Asked at start, each time the
   /// drawer opens and on return from the labels screen, so a label made
   /// or renamed is there the next time it is looked for.
+  ///
+  /// The same answer is how the list learns the label it shows was
+  /// deleted, here or on another device: the core raises no event for
+  /// labels, so this is the moment. The view goes home without a word:
+  /// a deleted label's view would be empty under a title that names
+  /// nothing.
   Future<void> _readLabels() async {
     final List<core.Label> labels;
     try {
@@ -149,29 +155,32 @@ class _NotesListScreenState extends State<NotesListScreen> {
       return;
     }
     if (!mounted) return;
+    final kept = _kept(_showing, labels);
     setState(() {
       _labels = labels;
       _labelsUnread = false;
-      _showing = _renamed(_showing, labels);
+      if (kept != null) _showing = kept;
     });
+    if (kept == null) await _show(NotesDestination.notes);
   }
 
-  /// [showing] under the name its label now answers to, found by id.
+  /// [showing] as [labels] leave it, or null when its label is gone.
   ///
-  /// A destination keeps the name it was chosen under, and the name is
-  /// only its title: a rename leaves the view as it is and the title
-  /// stale. A label no longer answered keeps its old title, and its view
-  /// says what the core answers for it.
-  static NotesDestination _renamed(
+  /// A label destination is found by id and takes the name its label
+  /// now answers to: the name is only its title, so a rename leaves the
+  /// view as it is. Gone is absent from the answer or in the label
+  /// trash: purged, merged away or trashed.
+  static NotesDestination? _kept(
     NotesDestination showing,
     List<core.Label> labels,
   ) {
     final filter = showing.filter;
     if (filter is! core.ViewFilter_Label) return showing;
     for (final label in labels) {
-      if (label.id == filter.labelId) return NotesDestination.label(label);
+      if (label.id != filter.labelId) continue;
+      return label.trashed ? null : NotesDestination.label(label);
     }
-    return showing;
+    return null;
   }
 
   /// Pushes [screen] with the list paused underneath it.

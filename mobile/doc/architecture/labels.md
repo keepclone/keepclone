@@ -113,8 +113,12 @@ which takes the label off every note that carried it and out of their
 history (ADR-0018). The dialog says so because the core does it; no
 Dart strips a label from a note.
 
-A label the notes list is showing that is trashed or purged here is
-not special-cased: the list is not sent back to `Notes`, and its view
-draws what the core answers for that filter once it is drained on
-return — the same as when another device did it
-(`notes-list.md`, "One screen, several destinations").
+A label the notes list is showing that is trashed or purged here
+sends the list back to `Notes` when this screen is left: the list
+reads `Labels` on return and finds the label gone by its id. Only that
+answer counts, so a label deleted and restored before leaving keeps
+its view. Another device deleting it does the same at the list's next
+read, when the drawer opens (`notes-list.md`, "One screen, several
+destinations"). A label merged into another goes home too, as a known
+limit: `Labels` omits merged ids, so the list cannot tell a merge from
+a purge.

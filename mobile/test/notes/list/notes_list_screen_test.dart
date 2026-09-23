@@ -88,6 +88,8 @@ final class _Account {
         labelId,
         name,
       ),
+      Command_TrashLabel(:final labelId) => _trashLabel(labelId),
+      Command_PurgeLabel(:final labelId) => _purgeLabel(labelId),
       Command_TrashWindow() => const Reply.trashWindow(days: 7),
       _ => const Reply.done(),
     },
@@ -95,6 +97,28 @@ final class _Account {
 }
 
 extension on _Account {
+  /// What another device trashing [labelId] leaves behind: the entry,
+  /// marked, and no event about it.
+  void trashElsewhere(String labelId) => _trashLabel(labelId);
+
+  Reply _trashLabel(String labelId) {
+    labels = [
+      for (final label in labels)
+        label.id == labelId
+            ? Label(id: label.id, name: label.name, trashed: true)
+            : label,
+    ];
+    return const Reply.done();
+  }
+
+  Reply _purgeLabel(String labelId) {
+    labels = [
+      for (final label in labels)
+        if (label.id != labelId) label,
+    ];
+    return const Reply.done();
+  }
+
   Reply _rename(String labelId, String name) {
     labels = [
       for (final label in labels)
@@ -404,6 +428,124 @@ void main() {
         find.descendant(of: find.byType(AppBar), matching: find.text('Job')),
         findsOneWidget,
       );
+    });
+
+    Finder inTheAppBar(String title) =>
+        find.descendant(of: find.byType(AppBar), matching: find.text(title));
+
+    Future<void> confirm(WidgetTester tester, String action) async {
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(action),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    /// Deletes [name] from the labels screen, which is open.
+    Future<void> trashThere(WidgetTester tester, String name) async {
+      await tester.tap(find.bySemanticsLabel('Rename $name'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Delete'));
+      await tester.pumpAndSettle();
+      await confirm(tester, 'Delete');
+    }
+
+    bool drawerMarks(WidgetTester tester, String destination) => tester
+        .widget<ListTile>(
+          find.ancestor(
+            of: find.descendant(
+              of: find.byType(Drawer),
+              matching: find.text(destination),
+            ),
+            matching: find.byType(ListTile),
+          ),
+        )
+        .selected;
+
+    /// The notes view, by its title, the filter it was last opened
+    /// under and the drawer's mark.
+    Future<void> checkHome(WidgetTester tester, _Account account) async {
+      expect(inTheAppBar('Notes'), findsOneWidget);
+      check(
+        account.core.commands.whereType<Command_OpenView>().last.filter,
+      ).equals(const ViewFilter.notes());
+      if (find.byType(Drawer).evaluate().isEmpty) {
+        await tester.tap(find.byTooltip('Open navigation menu'));
+        await tester.pumpAndSettle();
+      }
+      check(drawerMarks(tester, 'Notes')).isTrue();
+    }
+
+    _Account withWorkShowing() =>
+        _Account(cards: [_card('a')])
+          ..labels = const [
+            Label(id: 'l-work', name: 'Work', trashed: false),
+            Label(id: 'l-home', name: 'Home', trashed: false),
+          ];
+
+    testWidgets('trashing the label on view sends the list home on '
+        'return', (tester) async {
+      final account = withWorkShowing();
+      await _pump(tester, account);
+      await openTheDrawerAndTap(tester, 'Work');
+
+      await openTheDrawerAndTap(tester, 'Edit');
+      await trashThere(tester, 'Work');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await checkHome(tester, account);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('deleting it for good does the same', (tester) async {
+      final account = withWorkShowing();
+      await _pump(tester, account);
+      await openTheDrawerAndTap(tester, 'Work');
+
+      await openTheDrawerAndTap(tester, 'Edit');
+      await trashThere(tester, 'Work');
+      await tester.tap(find.bySemanticsLabel('Delete Work forever'));
+      await tester.pumpAndSettle();
+      await confirm(tester, 'Delete forever');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await checkHome(tester, account);
+    });
+
+    testWidgets('deleting another label leaves the view where it is', (
+      tester,
+    ) async {
+      final account = withWorkShowing();
+      await _pump(tester, account);
+      await openTheDrawerAndTap(tester, 'Work');
+      final opened = account.core.commands.whereType<Command_OpenView>();
+      final openedBefore = opened.length;
+
+      await openTheDrawerAndTap(tester, 'Edit');
+      await trashThere(tester, 'Home');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(inTheAppBar('Work'), findsOneWidget);
+      check(opened.length).equals(openedBefore);
+    });
+
+    testWidgets('a label trashed elsewhere sends its view home when the '
+        'drawer opens', (tester) async {
+      final account = withWorkShowing();
+      await _pump(tester, account);
+      await openTheDrawerAndTap(tester, 'Work');
+
+      account.trashElsewhere('l-work');
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+
+      await checkHome(tester, account);
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     testWidgets('Edit lands on an idle labels screen', (tester) async {

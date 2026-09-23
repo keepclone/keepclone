@@ -524,8 +524,16 @@ fold, merged and purged ids already out — and only a label carrying
 `trashed` is dropped. They are read at start, each time the drawer
 opens and on return from the labels screen, and each read retitles a
 label destination by its id: the name is only the title, so a label
-renamed while its view shows is renamed in the app bar too. A label that stops existing while its view is open is not
-special-cased: the view goes empty and says `Nothing in <name>`.
+renamed while its view shows is renamed in the app bar too.
+
+A label that stops existing while its view is open sends the list
+home, because that view would be empty under a title that names
+nothing: the read that finds its id absent, or carrying `trashed`,
+shows `Notes` — the title, the view under the notes filter, the
+drawer's mark — through the same `showAnother`, and says nothing. A name is never compared. Deleted on
+the labels screen, that read is the one on return; deleted on another
+device, it is the next time the drawer opens, because the core raises
+no event for labels and the list reads them at no other moment.
 
 The sort sheet sends `SetNoteSort`, which writes this device's setting
 and re-sorts no open view; the screen then re-opens its view under the
