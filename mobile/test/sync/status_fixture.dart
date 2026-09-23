@@ -82,28 +82,32 @@ QuarantinedRow aQuarantinedRow({
 );
 
 /// A note the copy review screen reads: a title and one line of body.
-Note aNote({String title = 'Shopping', String body = 'milk', int view = 1}) =>
-    Note(
-      view: view,
-      title: title,
-      lines: [
-        Line(
-          spans: [
-            Span(text: body, bold: false, italic: false, underline: false),
-          ],
-          heading: Heading.none,
-          checked: false,
-          indented: false,
-        ),
-      ],
-      labels: const [],
-      attachments: const [],
-      showsCheckboxes: false,
-      uncheckedRows: const [],
-      checkedRows: const [],
-      pinned: false,
-      archived: false,
-      trashedAt: null,
-      canUndo: false,
-      canRedo: false,
-    );
+///
+/// [trashedAt] set is a note in the trash, which still opens and reads.
+Note aNote({
+  String title = 'Shopping',
+  String body = 'milk',
+  int view = 1,
+  int? trashedAt,
+}) => Note(
+  view: view,
+  title: title,
+  lines: [
+    Line(
+      spans: [Span(text: body, bold: false, italic: false, underline: false)],
+      heading: Heading.none,
+      checked: false,
+      indented: false,
+    ),
+  ],
+  labels: const [],
+  attachments: const [],
+  showsCheckboxes: false,
+  uncheckedRows: const [],
+  checkedRows: const [],
+  pinned: false,
+  archived: false,
+  trashedAt: trashedAt,
+  canUndo: false,
+  canRedo: false,
+);

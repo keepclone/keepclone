@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart' hide Card;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart' hide Card;
+import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/core_sync.dart';
 import 'package:keepclone/sync/copy_review_screen.dart';
 import 'package:keepclone/sync/copy_words.dart';
@@ -156,6 +159,185 @@ void main() {
       expect(find.text(deleteTheCopyLabel), findsNothing);
     });
 
+    testWidgets('where the copy stands alone, Keep both promises no second '
+        'note', (tester) async {
+      final world = _World(notes: {'copy-1': aNote(body: 'only mine')});
+
+      await world.pumpReview(tester);
+
+      expect(find.text(keepTheCopyExplanation), findsOneWidget);
+      expect(find.text(keepBothExplanation), findsNothing);
+    });
+
+    testWidgets('a note in the trash leaves the copy and Keep both only, '
+        'and says the note is in the trash', (tester) async {
+      final world = _World(
+        notes: {
+          'copy-1': aNote(body: 'only mine'),
+          'note-1': aNote(body: 'theirs', trashedAt: 1700000000),
+        },
+      );
+
+      await world.pumpReview(tester);
+
+      expect(find.text('only mine'), findsOneWidget);
+      expect(find.text('theirs'), findsNothing);
+      expect(find.text(copyOfTrashedNoteExplanation), findsOneWidget);
+      expect(
+        find.text(copyAloneExplanation),
+        reason: 'the note is one tap away, in the trash',
+        findsNothing,
+      );
+      expect(find.text(keepBothLabel), findsOneWidget);
+      expect(find.text(keepTheCopyExplanation), findsOneWidget);
+      expect(find.text(deleteTheCopyLabel), findsNothing);
+    });
+
+    testWidgets('a live note beside a live copy offers the comparison and '
+        'both outcomes', (tester) async {
+      final world = _World(
+        notes: {
+          'copy-1': aNote(body: 'mine'),
+          'note-1': aNote(body: 'theirs'),
+        },
+      );
+
+      await world.pumpReview(tester);
+
+      expect(find.text('mine'), findsOneWidget);
+      expect(find.text('theirs'), findsOneWidget);
+      expect(find.text(keepBothExplanation), findsOneWidget);
+      expect(find.text(deleteTheCopyLabel), findsOneWidget);
+      expect(find.text(copyOfTrashedNoteExplanation), findsNothing);
+      expect(find.text(copyAloneExplanation), findsNothing);
+    });
+
+    testWidgets('a copy in the trash leaves the notice and the way to stop '
+        'it coming back', (tester) async {
+      final world = _World(
+        notes: {
+          'copy-1': aNote(body: 'mine', trashedAt: 1700000000),
+          'note-1': aNote(body: 'theirs'),
+        },
+      );
+
+      await world.pumpReview(tester);
+
+      expect(find.text(copyIsGoneExplanation), findsOneWidget);
+      expect(find.text(dismissTheNoticeLabel), findsOneWidget);
+      expect(find.text('mine'), findsNothing);
+      expect(find.text(deleteTheCopyLabel), findsNothing);
+    });
+
+    testWidgets('a note trashed on another device while the review is open '
+        'takes Delete the copy away', (tester) async {
+      final world = _World(notes: {'copy-1': aNote(), 'note-1': aNote()});
+      await world.pumpReview(tester);
+      expect(find.text(deleteTheCopyLabel), findsOneWidget);
+
+      await world.changeElsewhere(
+        tester,
+        'note-1',
+        aNote(trashedAt: 1700000000),
+      );
+
+      expect(find.text(deleteTheCopyLabel), findsNothing);
+      expect(find.text(copyOfTrashedNoteExplanation), findsOneWidget);
+    });
+
+    testWidgets('a copy trashed on another device while the review is open '
+        'leaves the notice alone', (tester) async {
+      final world = _World(notes: {'copy-1': aNote(), 'note-1': aNote()});
+      await world.pumpReview(tester);
+
+      await world.changeElsewhere(
+        tester,
+        'copy-1',
+        aNote(trashedAt: 1700000000),
+      );
+
+      expect(find.text(copyIsGoneExplanation), findsOneWidget);
+      expect(find.text(deleteTheCopyLabel), findsNothing);
+    });
+
+    testWidgets('a note trashed and restored elsewhere ends on the restored '
+        'note, whichever read answers last', (tester) async {
+      final world = _World(notes: {'copy-1': aNote(), 'note-1': aNote()});
+      await world.pumpReview(tester);
+      world.replies.holdNext(const Command.note(noteId: 'note-1'));
+
+      await world.changeElsewhere(
+        tester,
+        'note-1',
+        aNote(trashedAt: 1700000000),
+      );
+      await world.changeElsewhere(tester, 'note-1', aNote());
+      await world.replies.release(tester);
+
+      expect(find.text(deleteTheCopyLabel), findsOneWidget);
+      expect(find.text(copyOfTrashedNoteExplanation), findsNothing);
+    });
+
+    testWidgets('a remote change after the review is closed opens neither '
+        'note again', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+      await tester.tap(find.text(keepBothLabel));
+      await tester.pumpAndSettle();
+      final opensBefore = world.opens;
+
+      await world.changeElsewhere(tester, 'note-1', aNote());
+
+      check(
+        world.opens,
+        because: 'a session opened here is one nothing closes',
+      ).equals(opensBefore);
+    });
+
+    testWidgets('a read still under way when the review is closed opens '
+        'nothing after it', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+      world.replies.holdNext(const Command.note(noteId: 'copy-1'));
+      await world.changeElsewhere(tester, 'note-1', aNote());
+      await tester.tap(find.text(keepBothLabel));
+      await tester.pumpAndSettle();
+      final opensBefore = world.opens;
+
+      await world.replies.release(tester);
+
+      check(
+        world.opens,
+        because: 'a session opened here is one nothing closes',
+      ).equals(opensBefore);
+    });
+
+    testWidgets('a note still opening when the review is closed is closed '
+        'once it opens', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+      world.replies.holdNext(const Command.openNote(noteId: 'copy-1'));
+      await world.changeElsewhere(tester, 'note-1', aNote());
+      await tester.tap(find.text(keepBothLabel));
+      await tester.pumpAndSettle();
+
+      await world.replies.release(tester);
+
+      check(
+        world.core.commands,
+      ).last.equals(const Command.closeNote(noteId: 'copy-1'));
+      check(world.opens, because: 'nothing reads on after it').equals(3);
+    });
+
     testWidgets('a note the core will not answer for is not read as a note '
         'that is gone', (tester) async {
       final world = _World(
@@ -270,12 +452,15 @@ void main() {
 final class _World {
   _World({
     this.notices = const [],
-    this.notes = const {},
+    Map<String, Note> notes = const {},
     this.refusingAcknowledge = false,
     this.unreadable = const {},
-  });
+  }) : notes = {...notes};
 
   List<Notice> notices;
+
+  /// What the core answers for each note; a test changes an entry to
+  /// stand for another device's edit.
   final Map<String, Note> notes;
   final bool refusingAcknowledge;
 
@@ -298,8 +483,11 @@ final class _World {
     },
   );
 
+  /// What the screen talks to: [core], with one reply that can be held.
+  late final _HeldReply replies = _HeldReply(core);
+
   late final SyncPresence presence = SyncPresence(
-    core: core,
+    core: replies,
     passNow: core.syncPass,
   );
 
@@ -321,6 +509,21 @@ final class _World {
     }
     return Reply.noteRead(note: note);
   }
+
+  /// Another device changed [noteId], as a pass that pulled it says.
+  Future<void> changeElsewhere(
+    WidgetTester tester,
+    String noteId,
+    Note note,
+  ) async {
+    notes[noteId] = note;
+    core.raise(
+      CoreEvent.noteChanged(noteId: noteId, origin: const Origin.remote()),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  int get opens => core.commands.whereType<Command_OpenNote>().length;
 
   Reply _acknowledge(String copyId) {
     notices = [
@@ -362,5 +565,39 @@ final class _World {
       ),
     );
     await tester.pumpAndSettle();
+  }
+}
+
+/// [FakeCoreClient] with one reply held back until [release].
+///
+/// The fake answers every command at once, so a read of the review never
+/// straddles anything there. Holding one is what lets a later read finish
+/// first, or the screen close mid-read, as either can over the bridge
+/// while the core is busy with a pass.
+final class _HeldReply implements CoreClient {
+  _HeldReply(this._core);
+
+  final FakeCoreClient _core;
+  Command? _held;
+  final _released = Completer<void>();
+
+  /// The next [command] is answered as the core stands now, and the
+  /// answer delivered only at [release].
+  void holdNext(Command command) => _held = command;
+
+  Future<void> release(WidgetTester tester) async {
+    _released.complete();
+    await tester.pumpAndSettle();
+  }
+
+  @override
+  Stream<CoreEvent> get events => _core.events;
+
+  @override
+  Sent send(Command command) {
+    final sent = _core.send(command);
+    if (command != _held) return sent;
+    _held = null;
+    return Sent(sent.commandId, _released.future.then((_) => sent.reply));
   }
 }

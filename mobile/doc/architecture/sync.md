@@ -258,15 +258,21 @@ every other device's edits with it.
 
 The screen reads the two notes itself: `Command.Note` is asked of an
 *open* note, so it opens both, reads both and closes both on the way
-out. What it draws is decided by which of three things happened, and the
-three are not the same fact:
+out. What it draws is decided by what the two reads answered, and the
+rows are not the same fact:
 
 ```yaml
-both read:              the comparison, Keep both and Delete the copy
+both read, neither
+  in the trash:         the comparison, Keep both and Delete the copy
 the note answered
   NoSuchNote:           the copy alone, and Keep both
+the note is
+  in the trash:         the copy alone, and Keep both, beside a sentence
+                        saying the note is in the trash and that
+                        restoring it brings the comparison back
 the copy answered
-  NoSuchNote:           the copy is gone — nothing to compare and
+  NoSuchNote, or is
+  in the trash:         the copy is gone — nothing to compare and
                         nothing to delete, so the one thing offered is
                         acknowledging the notice, which is what stops it
                         being raised at the next launch
@@ -275,6 +281,22 @@ anything else:          the core did not answer. The sentence names
                         nothing: an acknowledgement cannot be taken back,
                         and nobody has said the note is gone
 ```
+
+*Delete the copy* is offered only where the note is there to compare:
+read, and out of the trash. A trashed note still opens and reads, and
+trashing the copy of one would leave both notes in the trash, the note
+to expire first. Wherever the copy stands alone, *Keep both* says the
+copy stays as a note of its own, since there is no second note on screen
+for "both" to be.
+
+The answer does not stay as first drawn. A `NoteChanged` with origin
+`Remote` for either id — another device trashed, restored or edited one
+— reads both again and redraws the choices; a read that finishes after
+a newer one started draws nothing, and one still under way when the
+screen goes closes what it opens rather than leaving a session nothing
+will close. A `Local` change is not listened for: the only command this
+screen sends that changes a note is its own `Trash`, which leaves the
+screen.
 
 A dead or unreachable core reading as "no longer in your notes" is the
 whole reason the third row is narrowed to `NoSuchNote` by name.

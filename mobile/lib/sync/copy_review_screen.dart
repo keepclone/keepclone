@@ -42,6 +42,11 @@ const _padding = EdgeInsets.all(16);
 /// the discipline the editor already keeps. It renders each side as
 /// read-only text joined from the lines the core already split, rather
 /// than reaching into the editor for a field that must not be typed in.
+///
+/// **Only a note out of the trash is there to compare.** A trashed note
+/// still opens and reads, and trashing the copy of one would leave both
+/// in the trash. It reads both again whenever another device changes
+/// either, so an answer drawn once does not go stale while it is open.
 class CopyReviewScreen extends StatefulWidget {
   const CopyReviewScreen({
     required this.presence,
@@ -69,14 +74,35 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   String? _unreadable;
   var _acting = false;
 
+  /// Which read is the latest: an older one that finishes last must not
+  /// draw over the newer answer.
+  var _readCount = 0;
+  late final StreamSubscription<CoreEvent> _changes;
+
   @override
   void initState() {
     super.initState();
+    _changes = _core.events.listen(_onEvent);
+    unawaited(_read());
+  }
+
+  /// Another device changed one of the two notes.
+  ///
+  /// Only `Remote`: a local change while this screen is open is its own
+  /// `Trash`, which leaves the screen anyway.
+  void _onEvent(CoreEvent event) {
+    if (event is! CoreEvent_NoteChanged) return;
+    if (event.origin is! Origin_Remote) return;
+    final notice = widget.notice;
+    if (event.noteId != notice.noteId && event.noteId != notice.copyId) {
+      return;
+    }
     unawaited(_read());
   }
 
   @override
   void dispose() {
+    unawaited(_changes.cancel());
     for (final noteId in _opened) {
       // Not awaited: the screen is going, and a session left open holds
       // an undo stack and the note's carets for the process's life.
@@ -94,6 +120,7 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   }
 
   Future<void> _read() async {
+    final thisRead = ++_readCount;
     Note? copy;
     Note? account;
     String? unreadable;
@@ -101,6 +128,7 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
     try {
       copy = await _readNote(widget.notice.copyId);
       copyRead = true;
+      if (!mounted) return;
       account = await _readNote(widget.notice.noteId);
     } on Object {
       // Not "the note is gone": nobody answered. The two are different
@@ -108,7 +136,7 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
       // the sentence names the read that failed, not the other one.
       unreadable = copyRead ? couldNotReadTheNote : couldNotReadTheCopy;
     }
-    if (!mounted) return;
+    if (!mounted || thisRead != _readCount) return;
     setState(() {
       _copy = copy;
       _account = account;
@@ -124,9 +152,17 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   /// and answering one with "no longer in your notes" would offer an
   /// acknowledgement that cannot be taken back over a question nobody
   /// answered.
+  ///
+  /// **A note opened after the screen went is closed here.** [dispose]
+  /// closes what was open when it ran; a read under way then finishes
+  /// later, and nothing else would close what it opened.
   Future<Note?> _readNote(String noteId) async {
     try {
       await _core.openNote(noteId);
+      if (!mounted) {
+        await _close(noteId);
+        return null;
+      }
       _opened.add(noteId);
       return await _core.note(noteId);
     } on CoreRefused catch (refused) {
@@ -155,44 +191,16 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
     final copy = _copy;
     // The copy is the whole point of the screen. Without it there is
     // nothing to compare and nothing to delete — only the notice, which
-    // comes back at every launch until it is acknowledged.
-    if (copy == null) {
+    // comes back at every launch until it is acknowledged. A copy in the
+    // trash is the same case: deleting it again would do nothing.
+    if (copy == null || copy.trashedAt != null) {
       return _NoticeAlone(onDismissed: _acting ? null : _acknowledge);
     }
-    final account = _account;
-    return LayoutBuilder(
-      builder: (context, constraints) => ListView(
-        padding: _padding,
-        children: [
-          Text(copyReviewLead, style: Theme.of(context).textTheme.bodyMedium),
-          if (account == null) ...[
-            const SizedBox(height: 8),
-            const Text(copyAloneExplanation),
-          ],
-          const SizedBox(height: _gap),
-          _Versions(
-            copy: copy,
-            account: account,
-            sideBySide: constraints.maxWidth >= _sideBySideFrom,
-          ),
-          const SizedBox(height: _gap),
-          _Outcome(
-            label: keepBothLabel,
-            explanation: keepBothExplanation,
-            filled: true,
-            onChosen: _acting ? null : _acknowledge,
-          ),
-          if (account != null) ...[
-            const SizedBox(height: _gap),
-            _Outcome(
-              label: deleteTheCopyLabel,
-              explanation: deleteTheCopyExplanation,
-              filled: false,
-              onChosen: _acting ? null : _deleteTheCopy,
-            ),
-          ],
-        ],
-      ),
+    return _Review(
+      copy: copy,
+      account: _account,
+      onKeepBoth: _acting ? null : _acknowledge,
+      onDeleteTheCopy: _acting ? null : _deleteTheCopy,
     );
   }
 
@@ -234,6 +242,83 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
     }
     if (!mounted) return;
     navigator.pop();
+  }
+}
+
+/// The copy, the note where it is there to compare, and the ways out.
+///
+/// Every outcome that acts on the two notes together is offered only
+/// where [_compared] is not null, so none of them stands beside a note
+/// in the trash.
+class _Review extends StatelessWidget {
+  const _Review({
+    required this.copy,
+    required this.account,
+    required this.onKeepBoth,
+    required this.onDeleteTheCopy,
+  });
+
+  final Note copy;
+  final Note? account;
+  final Future<void> Function()? onKeepBoth;
+  final Future<void> Function()? onDeleteTheCopy;
+
+  /// The note, where it is out of the trash; null where the copy has
+  /// nothing to be compared with.
+  Note? get _compared {
+    final account = this.account;
+    if (account == null || account.trashedAt != null) return null;
+    return account;
+  }
+
+  /// Why the copy stands alone, or null where it does not.
+  String? get _aloneBecause {
+    final account = this.account;
+    if (account == null) return copyAloneExplanation;
+    if (account.trashedAt != null) return copyOfTrashedNoteExplanation;
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final compared = _compared;
+    final aloneBecause = _aloneBecause;
+    return LayoutBuilder(
+      builder: (context, constraints) => ListView(
+        padding: _padding,
+        children: [
+          Text(copyReviewLead, style: Theme.of(context).textTheme.bodyMedium),
+          if (aloneBecause != null) ...[
+            const SizedBox(height: 8),
+            Text(aloneBecause),
+          ],
+          const SizedBox(height: _gap),
+          _Versions(
+            copy: copy,
+            account: compared,
+            sideBySide: constraints.maxWidth >= _sideBySideFrom,
+          ),
+          const SizedBox(height: _gap),
+          _Outcome(
+            label: keepBothLabel,
+            explanation: compared == null
+                ? keepTheCopyExplanation
+                : keepBothExplanation,
+            filled: true,
+            onChosen: onKeepBoth,
+          ),
+          if (compared != null) ...[
+            const SizedBox(height: _gap),
+            _Outcome(
+              label: deleteTheCopyLabel,
+              explanation: deleteTheCopyExplanation,
+              filled: false,
+              onChosen: onDeleteTheCopy,
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }
 

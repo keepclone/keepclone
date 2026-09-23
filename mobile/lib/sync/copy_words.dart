@@ -45,6 +45,17 @@ const String copyAloneExplanation =
     'The note this copy was made from is no longer in your notes, so '
     'there is nothing left to compare it with.';
 
+/// The other copy-alone case: the note is still the account's, but in
+/// the trash, where there is nothing to compare against and deleting the
+/// copy would leave both notes in the trash.
+///
+/// Not [copyAloneExplanation]: a note one tap away in the trash is not
+/// "no longer in your notes", and restoring it is what brings the
+/// comparison back.
+const String copyOfTrashedNoteExplanation =
+    'The note this copy was made from is in the trash. Restore it first '
+    'to compare the two, or keep the copy as a note of its own.';
+
 /// The copy itself is gone — trashed here or on another device since the
 /// notice was raised. There is nothing to compare and nothing to delete,
 /// and all that is left is the notice, which is raised again at every
@@ -94,9 +105,16 @@ const String deleteTheCopyLabel = 'Delete the copy';
 /// note is a thing no core command does, and trashing the note instead
 /// would throw away every other device's edits with it.
 const String keepBothExplanation =
-    'Both stay as separate notes, and neither is marked any more.';
+    'Both stay as separate notes, and the banner stops coming back.';
 const String deleteTheCopyExplanation =
     'The copy goes to the trash, and the note stays as it is.';
+
+/// What *Keep both* does where the copy stands alone: there is one note
+/// on screen, so a sentence about two separate notes would describe
+/// something the reader cannot see.
+const String keepTheCopyExplanation =
+    'The copy stays as a note of its own, and the banner stops coming '
+    'back.';
 
 /// An empty side, said rather than drawn as a blank panel.
 const String nothingWritten = 'This note has nothing written in it.';
