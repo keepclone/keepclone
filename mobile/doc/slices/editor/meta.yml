@@ -16,6 +16,17 @@ may_depend_on:
       the screen speaks the core's vocabulary with no second set of
       models between them.
 
+  - slice: labels
+    via:
+      - mobile/lib/notes/labels/open_label_sheet.dart
+    why: >
+      A label chip and the more sheet's `Labels` open the batch bar's
+      label sheet over the one note, through the one function that
+      reads and then opens it, handing it the screen's own client and a
+      run that sends each write once. The port is that function and
+      nothing under it; `labels` reaches nothing of the editor back, so
+      the edge runs one way.
+
 approved_exceptions: []
 
 doc:

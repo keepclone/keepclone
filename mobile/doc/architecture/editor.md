@@ -66,9 +66,33 @@ automatic:  the answer says the core changed the text beyond the
             the checklist's rows, which only the answer can say
 refused:    the core would not take the operation, so the field is
             showing a character the note does not have
-remote:     NoteChanged { Remote } — another device's edit landed
+remote:     a NoteChanged this editor did not send — another device's
+            edit landed, or another surface on this device wrote the
+            note: the label sheet opened from a chip or the more sheet
 notOpen:    the session is gone, so the note is reopened and re-read
 ```
+
+### The label sheet writes over the screen's client, not the session's
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/note_editor_screen.dart
+    - mobile/lib/notes/editor/open_note_editor.dart
+```
+
+A write on a note an editor holds open raises `NoteChanged` for it with
+a `Local` origin carrying the command's id, and the session skips the
+ones whose id its own client sent. The label sheet the chips and the
+more sheet's `Labels` open is handed `widget.core`, so each of its
+`AddLabel` and `RemoveLabel` reads as another surface's write, re-reads
+the note and redraws the chips while the sheet is still open. Handed
+the session's client instead, every one of them would read as the
+editor's own and the chips would stay as they were until the note was
+opened again. The editor's session gains nothing for the sheet; when
+the sheet closes the screen reads again the labels the `#` picker
+draws from, so a label made in the sheet is offered at once, to a
+`#token` already under the caret as much as to the next one typed.
 
 ### A late answer may not rewind the field
 

@@ -4,7 +4,8 @@ The screen the Edit on the drawer's labels heading and `Create new
 label` push: the account's labels made, renamed, moved to the label
 trash, brought back and deleted for good, every one of them through
 the core. And the label sheet: labels put on or taken off a set of
-notes, or created on them, with every mark the core's answer.
+notes — a selection, or the one note open in the editor — or created
+on them, with every mark the core's answer.
 [`mobile/doc/architecture/labels.md`](../../architecture/labels.md) is
 what the screen may decide and what it may not.
 
@@ -41,12 +42,13 @@ label are the core's (`core/doc/architecture/application-api.md`,
 "Labels, and the names that must not be lost").
 
 What is not here: the drawer's label rows, and the selection the sheet
-is opened over, which are the list's; how a host runs the sheet's
-writes, which the host supplies.
+is opened over, which are the list's; the chips and the more sheet it
+is opened from over one note, which are the editor's; how a host runs
+the sheet's writes, which the host supplies.
 
 ## The one edge it has
 
 `core`, through `mobile/lib/core/**`. The list reaches this slice
 through two ports, `labels_screen.dart` and `open_label_sheet.dart`,
-and nothing under them; nothing here reaches the list or the editor
-back.
+and the editor through the second alone; nothing under them is
+reached, and nothing here reaches the list or the editor back.

@@ -1,9 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:keepclone/core/core_bindings.dart' show Label;
+import 'package:keepclone/core/core_bindings.dart' show Failure, Label;
 import 'package:keepclone/core/core_client.dart';
 
+import '../labels/open_label_sheet.dart';
 import 'note_body_field.dart';
 import 'note_checklist_body.dart';
 import 'note_title_field.dart';
@@ -60,6 +61,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   var _formatting = false;
   List<Label>? _labelsOnFile;
   var _askingForLabels = false;
+
+  /// The label sheet is being read or is open: a second tap while the
+  /// read is out would open a second sheet.
+  var _labelling = false;
 
   @override
   void initState() {
@@ -213,6 +218,50 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   // -----------------------------------------------------------------
+  // The label sheet
+  // -----------------------------------------------------------------
+
+  /// Opens the batch bar's label sheet over this one note, from a chip
+  /// or the more sheet's `Labels`.
+  ///
+  /// It sends over [NoteEditorScreen.core] and never over the session's
+  /// client: each write then raises a `NoteChanged` this editor did not
+  /// send, which re-reads the note, so the chips follow every tap while
+  /// the sheet is still open. A read that fails opens nothing and says
+  /// so here.
+  Future<void> _openLabels() async {
+    if (_labelling) return;
+    _labelling = true;
+    try {
+      final unread = await openLabelSheet(
+        context,
+        core: widget.core,
+        noteIds: [widget.noteId],
+        run: _sendEach,
+      );
+      if (!mounted) return;
+      if (unread == null) {
+        await _rereadLabels();
+      } else {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(unread)));
+      }
+    } finally {
+      _labelling = false;
+    }
+  }
+
+  /// A label made in the sheet is one the `#` picker has not read, and
+  /// a `#token` may already be under the caret waiting for it: the
+  /// labels are read again at once, not on the next keystroke.
+  Future<void> _rereadLabels() {
+    _labelsOnFile = null;
+    _askingForLabels = true;
+    return _loadLabels();
+  }
+
+  // -----------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -315,7 +364,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           NoteLabelChips(
             labels: _editor.labels,
             readOnly: widget.readOnly,
-            onTap: () => unawaited(sayItIsNotBuiltYet(context, 'Labels')),
+            onTap: () => unawaited(_openLabels()),
           ),
         ],
       ),
@@ -387,6 +436,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       onDelete: () => unawaited(_trash()),
       onRestore: () => unawaited(_leave(restoring: true)),
       onDeleteForever: () => unawaited(_confirmDeleteForever()),
+      onLabels: () => unawaited(_openLabels()),
       onDisabledTap: widget.readOnly ? _sayItCannotBeEdited : null,
     );
   }
@@ -480,4 +530,21 @@ class _Pill extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The label sheet's run over one note: each write sent once, in turn,
+/// with nothing to pause — the editor redraws from what each raises.
+Future<Map<String, Failure>> _sendEach(
+  List<String> noteIds,
+  Future<void> Function(String noteId) act,
+) async {
+  final refused = <String, Failure>{};
+  for (final noteId in noteIds) {
+    try {
+      await act(noteId);
+    } on CoreRefused catch (refusal) {
+      refused[noteId] = refusal.failure;
+    }
+  }
+  return refused;
 }

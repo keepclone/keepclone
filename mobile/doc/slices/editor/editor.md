@@ -33,11 +33,12 @@ steps, what a checklist is — every one of those is the core's
 (`core/doc/architecture/document.md`), and `ADR-0038` r4 is why. The
 shell sends operations and draws answers.
 
-The list of notes, the trash screen, the palette, the sync strip and
-the picture grid are not here: they are their own slices, and what
-this one takes from them is a parameter. `readOnly` is the clearest
-case — `Note` carries no `trashed` field, so the screen that opened the
-editor says which it is rather than the editor deriving it.
+The list of notes, the trash screen, the label sheet, the palette, the
+sync strip and the picture grid are not here: they are their own
+slices, and what this one takes from them is a parameter. `readOnly`
+is the clearest case — `Note` carries no `trashed` field, so the
+screen that opened the editor says which it is rather than the editor
+deriving it.
 
 ## Why `input/` is a directory and not three functions in the screen
 
@@ -59,7 +60,12 @@ controller would mean writing it twice, and two mappings that disagree
 by one emoji is the defect that is hardest to see. Nothing under
 `input/` knows what a checklist is.
 
-## The one edge it has
+## Its edges
 
 `core`, through `mobile/lib/core/**`. Nothing here names
 `package:keepclone_core`, opens a database or reaches a server.
+
+`labels`, through `open_label_sheet.dart` and nothing under it: a
+label chip and the more sheet's `Labels` open the batch bar's label
+sheet over the one note. The sheet is `labels`', and it reaches
+nothing of the editor back.

@@ -130,9 +130,14 @@ a purge.
 ## The label sheet over a set of notes
 
 The batch bar's `Label` opens it over the selected notes, as Keep's
-selection does and the old client's `LabelsScreen.select` did. It is
-a modal bottom sheet over the list, applying live, and it takes only
-ids, so one note's id opens it unchanged.
+selection does and the old client's `LabelsScreen.select` did. The
+editor opens it over the one note it holds, from a label chip or the
+more sheet's `Labels`, as Keep does from an open note and the old
+client's `openLabelSelection` did from the same two places. It is a
+modal bottom sheet over its host, applying live, and it takes only
+ids, so one note's id opens it unchanged: titled `Label note`, and
+with every mark `All` or `None`, because that is all
+`LabelsCarried` answers over one note.
 
 ```text
 SD  a tap on a dashed row, over three notes
@@ -167,6 +172,10 @@ the core decides:
                                           resolving to the label
 the list supplies:
   the ids, and a run that pauses its view around the writes
+the editor supplies:
+  its one note's id, the screen's own client — never the session's,
+  so each write re-reads the note and the chips follow it — and a run
+  that sends each write once, pausing nothing
 ```
 
 **The marks are read, never predicted.** `openLabelSheet` reads

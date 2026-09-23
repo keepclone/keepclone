@@ -218,6 +218,160 @@ void main() {
     check(rows.first.key).equals(const Key('create-label'));
   });
 
+  group('the label sheet over the open note', () {
+    testWidgets('a chip reads the one note and opens the sheet on it', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk', labels: ['Work']);
+      await _pump(tester, note);
+
+      await tester.tap(find.widgetWithText(ActionChip, 'Work'));
+      await tester.pumpAndSettle();
+
+      final read = note.client.commands.whereType<Command_LabelsCarried>();
+      check(read.single.noteIds).deepEquals([_noteId]);
+      expect(find.text('Label note'), findsOneWidget);
+      expect(find.widgetWithText(CheckboxListTile, 'Home'), findsOneWidget);
+      expect(find.text('This is not built yet.'), findsNothing);
+    });
+
+    testWidgets("the more sheet's Labels opens the same sheet", (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+
+      await _openLabelsFromTheMoreSheet(tester);
+
+      final read = note.client.commands.whereType<Command_LabelsCarried>();
+      check(read.single.noteIds).deepEquals([_noteId]);
+      expect(find.text('Label note'), findsOneWidget);
+      expect(find.widgetWithText(CheckboxListTile, 'Work'), findsOneWidget);
+      expect(find.text('This is not built yet.'), findsNothing);
+    });
+
+    testWidgets('a tap in the sheet labels this note and no other', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await _openLabelsFromTheMoreSheet(tester);
+
+      await tester.tap(find.widgetWithText(CheckboxListTile, 'Home'));
+      await tester.pumpAndSettle();
+
+      final sent = note.client.commands.whereType<Command_AddLabel>();
+      check(sent.single.noteId).equals(_noteId);
+      check(sent.single.labelId).equals('l-home');
+      check(note.client.commands.whereType<Command_RemoveLabel>()).isEmpty();
+    });
+
+    testWidgets('the chips follow a tap while the sheet is still open', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk', labels: ['Work']);
+      await _pump(tester, note);
+      await tester.tap(find.widgetWithText(ActionChip, 'Work'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(CheckboxListTile, 'Home'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Label note'), findsOneWidget);
+      expect(find.widgetWithText(ActionChip, 'Home'), findsOneWidget);
+      expect(find.widgetWithText(ActionChip, 'Work'), findsOneWidget);
+    });
+
+    testWidgets('a trashed note offers no sheet, from a chip or the menu', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk', labels: ['Work']);
+      await _pump(tester, note, readOnly: true);
+
+      await tester.tap(
+        find.widgetWithText(ActionChip, 'Work'),
+        warnIfMissed: false,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('More'));
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_LabelsCarried>()).isEmpty();
+      expect(find.text('Label note'), findsNothing);
+      expect(find.text('Labels'), findsNothing);
+    });
+
+    testWidgets('two taps before the read answers open one sheet', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk', labels: ['Work']);
+      await _pump(tester, note);
+      final chip = tester.widget<ActionChip>(
+        find.widgetWithText(ActionChip, 'Work'),
+      );
+
+      chip.onPressed!();
+      chip.onPressed!();
+      await tester.pumpAndSettle();
+
+      check(
+        note.client.commands.whereType<Command_LabelsCarried>().length,
+      ).equals(1);
+      expect(find.text('Label note'), findsOneWidget);
+    });
+
+    testWidgets('a refused tap is said inside the sheet, counted', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk')..refusesAddLabel = true;
+      await _pump(tester, note);
+      await _openLabelsFromTheMoreSheet(tester);
+
+      await tester.tap(find.widgetWithText(CheckboxListTile, 'Home'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Label note'), findsOneWidget);
+      expect(
+        find.text('1 note could not be labelled. Try again.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a label made in the sheet is offered by the # picker '
+        'at once', (tester) async {
+      final note = _Note(body: 'milk #g');
+      await _pump(tester, note);
+      await _typeInTheBody(tester, 'milk #g');
+      await _openLabelsFromTheMoreSheet(tester);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('label-sheet-field')),
+        'Gym',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create "Gym"'));
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.text('Label note'))).pop();
+      await tester.pumpAndSettle();
+
+      check(_bodyField(tester).controller!.text).equals('milk #g');
+      expect(find.byKey(const Key('pick-made')), findsOneWidget);
+    });
+
+    testWidgets('a read that fails opens nothing and says so', (tester) async {
+      final note = _Note(body: 'milk', labels: ['Work'])
+        ..refusesLabelsCarried = true;
+      await _pump(tester, note);
+
+      await tester.tap(find.widgetWithText(ActionChip, 'Work'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Label note'), findsNothing);
+      expect(
+        find.text('The labels could not be read. Try again.'),
+        findsOneWidget,
+      );
+    });
+  });
+
   testWidgets('a control that belongs to a later unit says so', (tester) async {
     await _pump(tester, _Note(body: 'milk'));
 
@@ -288,6 +442,20 @@ class _Host extends StatelessWidget {
   }
 }
 
+Future<void> _openLabelsFromTheMoreSheet(WidgetTester tester) async {
+  await tester.tap(find.bySemanticsLabel('More'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Labels'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _typeInTheBody(WidgetTester tester, String text) async {
+  await tester.tap(find.byType(TextField).last);
+  await tester.pump();
+  await tester.enterText(find.byType(TextField).last, text);
+  await tester.pumpAndSettle();
+}
+
 TextField _titleField(WidgetTester tester) =>
     tester.widgetList<TextField>(find.byType(TextField)).first;
 
@@ -317,9 +485,18 @@ final class _Note {
 
   final String body;
   final String title;
-  final List<String> labels;
   final bool canUndo;
-  List<Label> labelsOnFile = const [];
+
+  /// The names the note carries, as the next `Note` read answers them;
+  /// every `AddLabel` and `RemoveLabel` changes them.
+  List<String> labels;
+
+  List<Label> labelsOnFile = const [
+    Label(id: 'l-work', name: 'Work', trashed: false),
+    Label(id: 'l-home', name: 'Home', trashed: false),
+  ];
+  var refusesLabelsCarried = false;
+  var refusesAddLabel = false;
 
   Reply _answer(Command command) => switch (command) {
     Command_Note() => Reply.noteRead(
@@ -336,7 +513,56 @@ final class _Note {
       failure: Failure.noSuchAnchor(anchorId: 1),
     ),
     Command_Labels() => Reply.labels(labels: labelsOnFile),
-    Command_CreateLabel() => const Reply.labelCreated(labelId: 'made'),
+    Command_CreateLabel(:final name) => _made(name),
+    Command_LabelsCarried() =>
+      refusesLabelsCarried
+          ? const Reply.refused(failure: Failure.internal(message: 'no'))
+          : Reply.labelsCarried(labels: _carried()),
+    Command_AddLabel(:final labelId) =>
+      refusesAddLabel
+          ? const Reply.refused(failure: Failure.noSuchNote(noteId: _noteId))
+          : _label(labelId, on: true),
+    Command_RemoveLabel(:final labelId) => _label(labelId, on: false),
     _ => const Reply.done(),
   };
+
+  Reply _made(String name) {
+    labelsOnFile = [
+      ...labelsOnFile,
+      Label(id: 'made', name: name, trashed: false),
+    ];
+    return const Reply.labelCreated(labelId: 'made');
+  }
+
+  /// One note, so every label is on all of it or none of it.
+  List<CarriedLabel> _carried() => [
+    for (final label in labelsOnFile)
+      CarriedLabel(
+        id: label.id,
+        name: label.name,
+        coverage: labels.contains(label.name)
+            ? LabelCoverage.all
+            : LabelCoverage.none,
+      ),
+  ];
+
+  /// Puts the label on or takes it off, and raises what the core
+  /// raises for a write on a note an editor holds open: a local
+  /// `NoteChanged` carrying the id of the command that wrote it.
+  Reply _label(String labelId, {required bool on}) {
+    final name = labelsOnFile.firstWhere((label) => label.id == labelId).name;
+    labels = on
+        ? [...labels, name]
+        : [
+            for (final label in labels)
+              if (label != name) label,
+          ];
+    client.raisesNext.add(
+      CoreEvent.noteChanged(
+        noteId: _noteId,
+        origin: Origin.local(commandId: client.commands.length),
+      ),
+    );
+    return const Reply.done();
+  }
 }

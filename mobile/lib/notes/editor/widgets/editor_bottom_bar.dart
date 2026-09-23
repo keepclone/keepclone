@@ -21,6 +21,7 @@ class EditorBottomBar extends StatelessWidget {
     required this.onDelete,
     required this.onRestore,
     required this.onDeleteForever,
+    required this.onLabels,
     required this.onDisabledTap,
     super.key,
   });
@@ -45,6 +46,10 @@ class EditorBottomBar extends StatelessWidget {
   final VoidCallback onDelete;
   final VoidCallback onRestore;
   final VoidCallback onDeleteForever;
+
+  /// The more sheet's `Labels`, offered only on a note that takes
+  /// edits: a trashed note's labels are read, not changed.
+  final VoidCallback onLabels;
 
   /// What a greyed control answers a tap with. Nothing to say on a note
   /// that is merely not formattable yet.
@@ -171,12 +176,7 @@ class EditorBottomBar extends StatelessWidget {
                       onDelete();
                     },
                   ),
-                  for (final what in const [
-                    'Search in note',
-                    'Copy',
-                    'Send',
-                    'Labels',
-                  ])
+                  for (final what in const ['Search in note', 'Copy', 'Send'])
                     ListTile(
                       title: Text(what),
                       onTap: () {
@@ -184,6 +184,13 @@ class EditorBottomBar extends StatelessWidget {
                         sayItIsNotBuiltYet(context, what);
                       },
                     ),
+                  ListTile(
+                    title: const Text('Labels'),
+                    onTap: () {
+                      Navigator.of(sheet).pop();
+                      onLabels();
+                    },
+                  ),
                 ],
         ),
       ),
