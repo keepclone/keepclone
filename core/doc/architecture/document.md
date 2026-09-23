@@ -58,6 +58,8 @@ Note:
   attachments:  set of AttachmentRef {hash, mime, width?, height?},
                 add-wins, keyed by hash
   lines:        Vec<Line>, in text order; empty for an empty body
+  newline_keys: Vec<u64>, the key each line's \n mints, read in one pass;
+                what a keyless checklist row is named by
   updated_at:   Option<i64> seconds; read, never written (D8)
 Line:           the characters before a \n, and what that \n carries
   text:         RichText: spans, each {text, marks {bold, italic, underline}}
@@ -73,10 +75,12 @@ Line:           the characters before a \n, and what that \n carries
 Order::of(lines): the checklist's order (below): the sequence, the flat
                 lines, each line's parent, children and family head
 Checklist:      a view read off the lines in the order, never stored (D6)
-  unchecked:    [ChecklistItem {line, parent?, context}]; parent is the
-                flat line whose family a nested row renders in
-  checked:      [ChecklistItem {line, parent?, context}]; a context row
-                shows an unticked parent above its ticked nested lines
+  unchecked:    [ChecklistItem {line, id, parent?, context}]; parent is
+                the flat line whose family a nested row renders in; id
+                names the row across edits (below)
+  checked:      [ChecklistItem {line, id, parent?, context}]; a context
+                row shows an unticked parent above its ticked nested
+                lines, under its line's id
 Anchor:         an opaque caret that survives an import (D14)
 reads:
   Note::plaintext():  the lines joined by \n, the final \n left off;
@@ -805,6 +809,49 @@ under the row's own parent right after it, in their rendered order, in
 the same commit. Without it, dragging the row would take rows the user
 sees as its siblings along. An operation added later that acts on one
 row has to call it.
+
+### A checklist row is named by its line's key, never by its `\n`
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/model.rs
+    - core/crates/keepclone-document/src/loro/body.rs
+```
+
+**`ChecklistItem.id` is what a shell keys a row's field by**, and the
+line's index cannot be it: a line added or removed above moves every
+index below, and a field handed to another row restarts the keyboard.
+The id is `Order::key(line)`, else the key the line's `\n` mints
+(`Document::newline_keys`), which is also what a later mint would
+write, so a keyless line keeps its id when it is given its key.
+
+```yaml
+survives:  an edit above, a tick, a drag (a placement write), a return
+           inside the row (the head keeps the key), a join onto it (the
+           survivor takes the first line's attributes), the undo of a
+           deletion (the key mark comes back with the text)
+changes:   on a keyless line joined onto: the surviving \n is the lower
+           line's, so the id is the one that \n mints
+unique:    held keys first, unique by the shared-key read; the keyless
+           lines after, in text order, each taking derived_key of its
+           candidate until it is free. A line with no \n of its own
+           starts from its index
+same:      on every device holding the document: nothing in the rule
+           reads which device asks
+```
+
+**Not the `\n`'s own Loro id**, which is what a first reading reaches
+for: an undo re-creates a deleted `\n` under a new id, and a join keeps
+the lower line's `\n`, so both would hand the row a new id exactly when
+it should keep its old one. The key is a mark, and Loro's undo restores
+marks with the text ("Loro's undo re-inserts deleted text under new
+ids", above).
+
+The keys the `\n`s mint are read in one pass over the body and carried
+on `Note.newline_keys`; `Document::newline_key` per line would read the
+body once per line. Reading the id writes nothing: no key is minted on
+read and no keyless line repaired.
 
 ### Checkboxes
 

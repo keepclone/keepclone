@@ -108,8 +108,15 @@ CardAttachment pictureOf(
 
 /// One row of a section: the line it names, the flat line it renders
 /// under, and whether it is the greyed parent above ticked children.
-ChecklistRow rowOf(int line, {int? parent, bool context = false}) =>
-    ChecklistRow(line: line, parent: parent, context: context);
+/// Its id is the line's, unless the test moves lines under a row and
+/// names it.
+ChecklistRow rowOf(int line, {String? id, int? parent, bool context = false}) =>
+    ChecklistRow(
+      line: line,
+      id: id ?? '$line',
+      parent: parent,
+      context: context,
+    );
 
 Line lineSaying(
   String text, {

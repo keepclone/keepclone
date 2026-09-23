@@ -1407,13 +1407,27 @@ pub struct Span {
 /// **The two sections and their order are the core's answer, not a
 /// shell's derivation.** A drag writes a placement and never text, so
 /// after one the checklist reads in an order the body does not carry.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
-)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChecklistRow {
     /// The line's index in [`Note::lines`], which is text order.
     pub line: u32,
+    /// What the row is, where `line` is only where it stands: a shell
+    /// keys the row's field and widgets by it, so a line added or
+    /// removed above leaves the row its field, its focus and the
+    /// keyboard's open composition.
+    ///
+    /// The same across edits that leave the line in place — a line
+    /// inserted or deleted above, a return inside the row (the head
+    /// keeps it), a join onto it, a tick, a drag, an undone deletion —
+    /// the same on every device holding the same document, and unique
+    /// within its section. A context row carries its line's id, which
+    /// its line's row in `unchecked_rows` carries too.
+    ///
+    /// Sixteen lowercase hex digits, a string because the 64 bits behind
+    /// it do not survive a JavaScript number. Only something to draw by:
+    /// no operation takes it back.
+    pub id: String,
     /// The flat line this row is nested under, if it is nested under
     /// one; `None` on a flat row.
     pub parent: Option<u32>,

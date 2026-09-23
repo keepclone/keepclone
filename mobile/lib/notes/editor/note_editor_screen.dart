@@ -168,7 +168,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       return;
     }
     final first = _editor.note?.uncheckedRows.firstOrNull;
-    final field = first == null ? null : _editor.rows[first.line];
+    final field = first == null ? null : _editor.rows.drawing(first.id);
     if (field != null) {
       field.focusNode.requestFocus();
       field.controller.selection = TextSelection.collapsed(

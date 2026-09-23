@@ -493,12 +493,13 @@ SC  the body while the boxes show — every row is the answer's
 
 ```yaml
 the rows:     Note.uncheckedRows then Note.checkedRows, drawn in the order
-              they come, each naming its line in Note.lines, the flat row
-              it hangs under and whether it is a context row
+              they come, each naming its line in Note.lines, its id, the
+              flat row it hangs under and whether it is a context row
               (`core/doc/architecture/application-api.md`, "The checklist
               is answered, not derived")
-a field:      one per row that is not a context row, keyed by its line,
-              held by OpenNoteEditor.rows and never by the widget
+a field:      one per row that is not a context row, keyed by the row's
+              id, held by OpenNoteEditor.rows and never by the widget;
+              the row's element is keyed by the same id
 typing:       the body's input layer unchanged — diffTexts, then
               bodyOperations with the line's start in scalars as
               baseScalars (input/line_starts.dart)
@@ -572,6 +573,35 @@ stands on another line than the answer named it by
 (`ChecklistFields.inStep`); the next answer, one round trip away, puts
 them back in step.
 
+### A drag lifted over rows that change ends as a cancel
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/note_checklist_body.dart
+```
+
+The drag measured the rows it was lifted over, by index: their boxes,
+which one is in the hand, which rows fold into it. An answer drawn
+mid-drag that adds, removes, reorders or re-nests an unchecked row —
+another device's edit, read while the finger is down — leaves those
+indices naming other rows, and the drag would paint one row's shift, or
+its fold, on another. So the body keeps the unchecked rows' (id, parent)
+from the lift, and the build that draws other ones lets the drag go:
+nothing is sent, the row goes back to the column, and the finger that is
+still down moves nothing. The drop would have been refused anyway, its
+view having moved (V9). An answer that changes only a row's words keeps
+the drag, whose drop is then refused as the section above says.
+
+**A held drop is let go the same way.** Nothing is read while the drop
+is in flight, but a note read just before it reached the core can be
+drawn after the release, and that note may carry another device's line
+above. The held picture is measured by index too, so it would paint the
+row in the hand over another row for a round trip. Letting it go draws
+the row at its old place for that round trip instead, the flicker the
+hold exists to avoid, and only in this race: a note whose rows are the
+lift's keeps the hold.
+
 ### A return and a backspace at a row's start are read from the key
 
 ```yaml
@@ -611,8 +641,11 @@ field would — and every row below it is now one line further down,
 before the answer that redraws them has come back. A row that kept its
 old index would compute its line start one line too early and send its
 next character into somebody else's item. So `ChecklistFields.shiftAfter`
-moves every row below a line break the moment it is accepted, and the
-map is keyed by the new index.
+moves every row below a line break the moment it is accepted. The
+fields are keyed by the row's id and not by the line, so only
+`RowField.line` moves: the rows on screen, still the answer's, look
+their fields up by id (`ChecklistFields.drawing`), and each keeps its
+own.
 
 A **join is not drawn ahead**, and the asymmetry is deliberate. What a
 backspace at a row's start does is the core's to say — a join onto the
@@ -747,7 +780,10 @@ editor reads the note after every such send, so that note comes. A note
 drawn while the send was in flight does not let it go: nothing is read
 while an edit is in flight, so that one was read before the drop reached
 the core — another device's edit, or a return's answer — and still has
-the row at its old place. A send that throws lets it go at once, and a
+the row at its old place. The one exception is such a note whose
+unchecked rows are not the ones the drag was lifted over: it lets go
+("A drag lifted over rows that change ends as a cancel", above). A send
+that throws lets it go at once, and a
 note that stops taking edits ends the drag in that build — its handles
 are gone, and the recognizer they held never reports the end.
 
@@ -766,29 +802,51 @@ next build. So a row the answer no longer names is **retired**, and
 disposed on the next change of rows or with the editor, by which time
 nothing draws it.
 
-### A row's composition is carried through the body, on its line
+### A row is kept by its id, and its composition through its own text
 
 ```yaml
 trap:
   binds:
+    - mobile/lib/notes/editor/checklist_fields.dart
+    - mobile/lib/notes/editor/note_checklist_body.dart
     - mobile/lib/notes/editor/open_note_editor.dart
     - mobile/lib/notes/editor/input/composing_region.dart
 ```
 
-The rule above, taken per row: each field keeps its own region, so a row
-written while another composes leaves that one's region as it was. What
-differs is the change it is carried through. A row's field is kept by
-its line (`ChecklistFields`), so its region is carried through **the
-whole body** and kept only where it lands on the same line
-(`carriedRowRegion`). A line added or removed above a composing row
-moves its characters to another line and so to another field: the
-region is cleared, the keyboard restarts, and the anchor keeps the caret
-on its character. Carried through the row's own text instead, a line
-added or removed above would leave the region open in a field that now
-shows another row reading the same. The body's diff is prefix and
-suffix, so it can place a new line identical to the composing row's
-*after* that row instead of above it, and the region is then kept;
-either way the field shows the core's text and nothing is lost.
+**Keyed by line, a row's field and element belong to whatever row
+stands on that line.** A line added or removed above a focused row —
+another device's edit, an undo — moves its line, and a field kept by
+line is handed to the neighbour: the `EditableText` gets another
+controller, Android restarts the input method and the word being
+composed is lost. So `ChecklistFields` keeps each field by
+`ChecklistRow.id`, the row's identity in the core
+(`core/doc/architecture/application-api.md`, "A row is drawn by its
+id"), and the body keys the row's `GlobalKey`, its `DraggingRow` and a
+context row by the same id. A kept field stands on the line the answer
+names.
+
+The rule above, taken per row: each field keeps its own region, carried
+through **the row's own text** as the title's is (`carriedRegion`), so a
+row written while another composes leaves that one's region as it was,
+a line added or removed above leaves it on its word, and an edit inside
+the row moves or clears it as it would in the one field.
+
+A return and a join are the two edits where the focus still changes
+field, because the core's key goes with the upper line's attributes: a
+return inside a row leaves the id on the head and the caret moves to
+the tail, a new row; a backspace at a row's start joins it onto the
+row above, whose id the joined line keeps, and the caret moves into
+that row's field. Both come from this device's own key at the seam,
+where a return commits the open word and a backspace at a row's start
+has nothing before the caret to compose; another device's edit never
+moves the focus this way. The id cannot follow the lower line instead:
+the joined line takes the upper line's key and place in the order
+(`core/doc/architecture/document.md`), and the id is that key.
+
+**What stays keyed by line** is what is a position and not an identity:
+`RowField.line` and the caret arithmetic over `_shown`, every
+operation's line and gap, the drag's measured rows and gaps, and
+`ChecklistFields.inStep`. Nothing sends an id to the core.
 
 An indent, an outdent or a sideways drop changes no row's text, so no
 field is written at all: the reconcile takes the note, the rows are

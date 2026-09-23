@@ -1,7 +1,5 @@
 import 'dart:ui' show TextRange;
 
-import 'line_starts.dart';
-import 'note_text.dart';
 import 'text_delta.dart';
 
 /// Where the input method's open composing region stands once a field's
@@ -43,37 +41,6 @@ TextRange carriedRegion(
     return TextRange.empty;
   }
   return carried;
-}
-
-/// [carriedRegion] for a checklist row's field, whose text is line
-/// `line` of the body: `region` is in the row's units, `before` and
-/// `after` are the whole body.
-///
-/// Carried through the body rather than through the row's own text,
-/// because a row's field is kept by its line: when a line above is
-/// added or removed, the characters move to another line and so to
-/// another field, and this field's region is cleared even where its
-/// new text happens to read the same.
-TextRange carriedRowRegion(
-  TextRange region, {
-  required String before,
-  required String after,
-  required int line,
-}) {
-  if (!region.isValid) {
-    return TextRange.empty;
-  }
-  final from = lineStartUnits(before, line);
-  final carried = carriedRegion(
-    TextRange(start: from + region.start, end: from + region.end),
-    before: before,
-    after: after,
-  );
-  if (!carried.isValid || lineAtUnits(after, carried.start) != line) {
-    return TextRange.empty;
-  }
-  final to = lineStartUnits(after, line);
-  return TextRange(start: carried.start - to, end: carried.end - to);
 }
 
 /// Where a caret at `offset` in `before` stands in `after`: before the

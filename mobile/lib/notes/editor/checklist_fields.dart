@@ -5,6 +5,11 @@ import 'note_body_controller.dart';
 /// One checklist row's field: its controller, its focus, and what the
 /// shell last accepted from it.
 ///
+/// **[id] is what the row is, and [line] only where it stands.** The
+/// field is kept by the id the core answers for the row, so a line added
+/// or removed above hands this field no other row's text, and the
+/// keyboard composing in it is not restarted.
+///
 /// **[line] is the index of this row's line in the body the editor is
 /// showing**, which is not always the note the core last answered: a
 /// return typed in a row above adds a line before the answer comes
@@ -13,17 +18,22 @@ import 'note_body_controller.dart';
 /// somebody else's line.
 final class RowField {
   RowField({
+    required this.id,
     required this.line,
     required KeyEventResult Function(RowField row, KeyEvent event) onKey,
   }) {
     focusNode = FocusNode(onKeyEvent: (_, event) => onKey(this, event));
   }
 
+  /// The row's `ChecklistRow.id`: the same for as long as the core
+  /// answers this row, wherever its line moves.
+  final String id;
+
   int line;
 
-  /// The row's line in the note the core last answered, which is what
-  /// the drawn rows name. It parts from [line] between a return typed
-  /// above and the answer that redraws the rows.
+  /// The row's line in the note the core last answered. It parts from
+  /// [line] between a return typed above and the answer that redraws
+  /// the rows.
   late int answeredLine = line;
   final controller = NoteBodyController();
   late final FocusNode focusNode;
@@ -39,10 +49,10 @@ final class RowField {
   }
 }
 
-/// The fields of the rows the checklist draws, keyed by line.
+/// The fields of the rows the checklist draws, keyed by the row's id.
 ///
 /// It holds no rule about which rows there are — the editor hands it
-/// the lines the core's answer names. What it owns is the lifetime: a
+/// the rows the core's answer names. What it owns is the lifetime: a
 /// row that goes is **retired, not disposed**, because the widget that
 /// was drawing it is still in the tree until the next frame and a
 /// disposed controller throws when that widget lets go of it. Retired
@@ -59,24 +69,26 @@ final class ChecklistFields {
   final void Function(RowField row) onReported;
   final void Function(RowField row) onFocus;
 
-  var _rows = <int, RowField>{};
+  var _rows = <String, RowField>{};
   var _retired = <RowField>[];
 
-  RowField? operator [](int line) => _rows[line];
-
-  /// The field drawing the row the last answer named `line`. A return
-  /// typed above moves [RowField.line] on at once, and the rows on
-  /// screen are still the answer's until the next one: looked up by
-  /// the current index, every row below the return would draw its
-  /// neighbour's field for that frame.
-  RowField? drawing(int answeredLine) {
+  /// The field standing on `line` of the body the editor shows now,
+  /// which a return typed above moves before the core answers.
+  RowField? operator [](int line) {
     for (final row in _rows.values) {
-      if (row.answeredLine == answeredLine) {
+      if (row.line == line) {
         return row;
       }
     }
     return null;
   }
+
+  /// The field drawing the row the last answer named `id`. A drawn row
+  /// is looked up by its id and never by its line: a return typed above
+  /// moves [RowField.line] on at once, and a line another device added
+  /// above moves the line the answer names, and either way the field on
+  /// that line is another row's.
+  RowField? drawing(String id) => _rows[id];
 
   /// Whether every row still stands on the line the last answer named
   /// it by — false between a line break typed and the answer to it.
@@ -85,7 +97,7 @@ final class ChecklistFields {
   /// Whether `row` is still one this editor draws. A field the answer
   /// dropped can keep the focus for a frame, and what it reports then
   /// names a line that is now another row's.
-  bool holds(RowField row) => identical(_rows[row.line], row);
+  bool holds(RowField row) => identical(_rows[row.id], row);
 
   Iterable<RowField> get all => _rows.values;
 
@@ -101,14 +113,16 @@ final class ChecklistFields {
     return null;
   }
 
-  /// Makes the fields exactly `lines`: a field kept where the line
-  /// already had one, made where it had none, retired where the line
-  /// is no longer drawn.
-  void keep(Iterable<int> lines) {
+  /// Makes the fields exactly `rows`: a field kept where the row
+  /// already had one, made where it had none, retired where the row is
+  /// no longer drawn. A kept field stands on the line the answer names.
+  void keep(Iterable<({String id, int line})> rows) {
     _disposeRetired();
-    final next = <int, RowField>{};
-    for (final line in lines) {
-      next[line] = (_rows.remove(line) ?? _made(line))..answeredLine = line;
+    final next = <String, RowField>{};
+    for (final (:id, :line) in rows) {
+      next[id] = (_rows.remove(id) ?? _made(id, line))
+        ..line = line
+        ..answeredLine = line;
     }
     _retired = [..._rows.values];
     _rows = next;
@@ -126,11 +140,10 @@ final class ChecklistFields {
         row.line += by;
       }
     }
-    _rows = {for (final row in _rows.values) row.line: row};
   }
 
-  RowField _made(int line) {
-    final row = RowField(line: line, onKey: onKey);
+  RowField _made(String id, int line) {
+    final row = RowField(id: id, line: line, onKey: onKey);
     row.controller.addListener(() => onReported(row));
     row.focusNode.addListener(() => onFocus(row));
     return row;

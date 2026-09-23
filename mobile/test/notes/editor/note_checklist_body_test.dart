@@ -710,7 +710,7 @@ void main() {
       await gesture.moveBy(const Offset(0, 30));
       await tester.pump();
       core.note = checklistOf(
-        [lineSaying('oat'), lineSaying('milk'), lineSaying('bread')],
+        [lineSaying('oat milk'), lineSaying('bread'), lineSaying('eggs')],
         unchecked: [rowOf(0), rowOf(1), rowOf(2)],
         view: 1,
       );
@@ -737,7 +737,7 @@ void main() {
       await gesture.moveBy(const Offset(30, 0));
       await tester.pump();
       core.note = checklistOf(
-        [lineSaying('oat'), lineSaying('milk'), lineSaying('bread')],
+        [lineSaying('oat milk'), lineSaying('bread'), lineSaying('eggs')],
         unchecked: [rowOf(0), rowOf(1), rowOf(2)],
         view: 1,
       );
@@ -966,6 +966,114 @@ void main() {
       ).deepEquals(['milk', 'bread', 'eggs']);
       gate.release();
       await tester.pumpAndSettle();
+    });
+  });
+
+  group('a row is drawn by what it is, not by its line', () {
+    testWidgets('a focused, composing row keeps its field, its focus and '
+        'its region when a line is added above it', (tester) async {
+      final core = _Checklist(_named(_groceries));
+      await _pump(tester, core);
+      final bread = await _composingIn(tester, 'bread');
+
+      core.note = _named([('tea', 't'), ..._groceries], view: 1);
+      _changedElsewhere(core);
+      await _frames(tester);
+
+      expect(find.widgetWithText(TextField, 'tea'), findsOneWidget);
+      _keeps(tester, bread, 'bread');
+    });
+
+    testWidgets('a focused, composing row keeps its field, its focus and '
+        'its region when a line above it is removed', (tester) async {
+      final core = _Checklist(_named(_groceries));
+      await _pump(tester, core);
+      final eggs = await _composingIn(tester, 'eggs');
+
+      core.note = _named(_groceries.sublist(1), view: 1);
+      _changedElsewhere(core);
+      await _frames(tester);
+
+      expect(find.widgetWithText(TextField, 'milk'), findsNothing);
+      _keeps(tester, eggs, 'eggs');
+    });
+
+    testWidgets('a drag lifted when a line arrives above ends without a '
+        'send, and every row is drawn where it stands', (tester) async {
+      final core = _Checklist(_named(_groceries));
+      await _pump(tester, core);
+      final gesture = await _hold(tester, 'bread', const Offset(0, 30));
+
+      core.note = _named([('tea', 't'), ..._groceries], view: 1);
+      _changedElsewhere(core);
+      await _frames(tester);
+      final lifted = _paintedAboveTheBody(tester, 'bread');
+      await gesture.moveBy(const Offset(0, 60));
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(lifted).isFalse();
+      check(core.edits).isEmpty();
+      check(
+        _fields(tester).skip(1).map((field) => field.controller!.text),
+      ).deepEquals(['tea', 'milk', 'bread', 'eggs']);
+      final tops = [
+        for (final text in ['tea', 'milk', 'bread', 'eggs']) _top(tester, text),
+      ];
+      check(tops).deepEquals([...tops]..sort());
+    });
+
+    testWidgets('a drag lifted when another device nests a row it passes '
+        'ends without a send', (tester) async {
+      final core = _Checklist(_named(_groceries));
+      await _pump(tester, core);
+      final gesture = await _hold(tester, 'eggs', const Offset(0, -30));
+
+      core.note = checklistOf(
+        [
+          lineSaying('milk'),
+          lineSaying('bread', indented: true),
+          lineSaying('eggs'),
+        ],
+        unchecked: [
+          rowOf(0, id: 'm'),
+          rowOf(1, id: 'b', parent: 0),
+          rowOf(2, id: 'e'),
+        ],
+        view: 1,
+      );
+      _changedElsewhere(core);
+      await _frames(tester);
+      final lifted = _paintedAboveTheBody(tester, 'eggs');
+      await gesture.moveBy(const Offset(0, -60));
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(lifted).isFalse();
+      check(core.edits).isEmpty();
+    });
+
+    testWidgets('a drag stays in the hand when another device changes only '
+        'the words of a row', (tester) async {
+      final core = _Checklist(_named(_groceries));
+      await _pump(tester, core);
+      final gesture = await _hold(tester, 'bread', const Offset(0, 30));
+
+      core.note = _named([
+        ('milk', 'm'),
+        ('brown bread', 'b'),
+        ('eggs', 'e'),
+      ], view: 1);
+      _changedElsewhere(core);
+      await _frames(tester);
+      final lifted = _paintedAboveTheBody(tester, 'brown bread');
+      await gesture.moveBy(const Offset(0, 60));
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(lifted).isTrue();
+      check(core.edits).deepEquals([const Operation.drag(line: 1, gap: 3)]);
+      check(core.views).deepEquals([0]);
     });
   });
 
@@ -1376,6 +1484,42 @@ void _theDragFeelsLikeKeep() {
       check(_top(tester, 'milk')).equals(eggs);
     });
 
+    testWidgets('a note read before the drop with a line added above lets '
+        'it go, and every row is drawn where it stands', (tester) async {
+      final core = _Checklist(_three())
+        ..onEdit = (operation) =>
+            operation is Operation_Drag ? _milkLast() : null;
+      final gate = await _pumpGated(tester, core);
+      gate.holdsReads = true;
+      core.note = _named([
+        ('tea', 't'),
+        ('milk', '0'),
+        ('bread', '1'),
+        ('eggs', '2'),
+      ], view: 1);
+      core.client.raise(
+        const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
+      );
+      await tester.pump();
+
+      final gesture = await _hold(tester, 'milk', const Offset(0, 110));
+      await tester.pump(const Duration(milliseconds: 300));
+      gate.holdsEdits = true;
+      await gesture.up();
+      await tester.pump();
+      gate.releaseReads();
+      await _frames(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      final tops = [
+        for (final text in ['tea', 'milk', 'bread', 'eggs']) _top(tester, text),
+      ];
+      gate.release();
+      await tester.pumpAndSettle();
+
+      check(core.edits).deepEquals([const Operation.drag(line: 0, gap: 3)]);
+      check(tops).deepEquals([...tops]..sort());
+    });
+
     testWidgets('an indent is drawn one level in, never back at its own', (
       tester,
     ) async {
@@ -1401,6 +1545,54 @@ void _theDragFeelsLikeKeep() {
       check(_left(tester, 'bread')).equals(flat + 36);
     });
   });
+}
+
+/// `milk`, `bread` and `eggs`, named `m`, `b` and `e` wherever a line
+/// comes or goes above them, as the core names a row by its line's key.
+const _groceries = [('milk', 'm'), ('bread', 'b'), ('eggs', 'e')];
+
+/// Unticked rows reading each (text, id), in text order.
+Note _named(List<(String, String)> rows, {int view = 0}) => checklistOf(
+  [for (final (text, _) in rows) lineSaying(text)],
+  unchecked: [for (final (line, (_, id)) in rows.indexed) rowOf(line, id: id)],
+  view: view,
+);
+
+void _changedElsewhere(_Checklist core) => core.client.raise(
+  const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
+);
+
+/// Focuses the row showing `text` and leaves its whole word composing,
+/// as a soft keyboard does; the field's controller, to hold it to.
+Future<TextEditingController> _composingIn(
+  WidgetTester tester,
+  String text,
+) async {
+  await _caretIn(tester, text, text.length);
+  tester.testTextInput.updateEditingValue(
+    TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+      composing: TextRange(start: 0, end: text.length),
+    ),
+  );
+  await tester.pump();
+  return _field(tester, text).controller!;
+}
+
+/// The row showing `text` is still drawn by `controller`, holds the
+/// focus, and its word is still composing.
+void _keeps(
+  WidgetTester tester,
+  TextEditingController controller,
+  String text,
+) {
+  final field = _field(tester, text);
+  check(field.controller).isNotNull().identicalTo(controller);
+  check(field.focusNode!.hasFocus).isTrue();
+  check(
+    controller.value.composing,
+  ).equals(TextRange(start: 0, end: text.length));
 }
 
 /// `milk` unticked, `bread` ticked.

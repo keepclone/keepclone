@@ -84,7 +84,7 @@ impl<D: Document> Session<D> {
     }
 
     pub fn checklist(&self) -> Checklist {
-        Checklist::of(&self.document.lines())
+        Checklist::of(&self.document.lines(), &self.document.newline_keys())
     }
 
     pub fn shows_checkboxes(&self) -> bool {

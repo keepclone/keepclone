@@ -15,7 +15,8 @@ mod support;
 
 use keepclone_document::Line;
 use keepclone_document::{
-    AttachmentRef, Document, Heading, Mark, MetaKey, MetaValue, Note,
+    AttachmentRef, Document, Heading, LoroDocument, Mark, MetaKey, MetaValue,
+    Note,
 };
 use support::*;
 
@@ -1003,4 +1004,31 @@ fn an_item_ticked_while_the_other_device_unticks_under_it_ends_unticked() {
             "phone peer {phone_peer}"
         );
     }
+}
+
+// ---- the checklist's row ids ---------------------------------------------
+
+/// The lines hold no key, as lines typed while the boxes were hidden do,
+/// so every row is named by what its `\n` mints; each device adds a
+/// line to it.
+#[test]
+fn two_synced_devices_answer_the_same_row_ids_keyless_rows_included() {
+    let mut document = document_with(&[plain("milk"), plain("eggs")]);
+    let shown = MetaValue::Bool(true);
+    document.set_meta(MetaKey::ShowCheckboxes, shown).unwrap();
+    document.commit();
+    let mut devices = devices_over(reopened(&document), 1);
+    let phone_end = end_of(&devices.phone, 0);
+    devices.phone.split_line(phone_end).unwrap();
+    let laptop_end = end_of(&devices.laptop, 1);
+    devices.laptop.split_line(laptop_end).unwrap();
+
+    let note = devices.sync();
+
+    assert!(note.lines.iter().any(|line| line.key.is_none()));
+    assert_eq!(devices.phone.checklist(), devices.laptop.checklist());
+    let checkpoint = devices.phone.document().export_checkpoint().unwrap();
+    let observer = LoroDocument::from_checkpoint(OBSERVER, &checkpoint);
+    let observed = observer.unwrap().note().checklist();
+    assert_eq!(observed, devices.phone.checklist());
 }

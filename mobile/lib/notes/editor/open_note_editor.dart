@@ -662,7 +662,6 @@ class OpenNoteEditor extends ChangeNotifier {
   /// again, greyed, from `Note.lines`.
   void _showRows(Note note, {int? caret, bool caretAnswered = false}) {
     final text = bodyTextOf(note);
-    final before = _shown;
     _shown = text;
     _view = note.view;
     // Read before the fields change: the row holding the focus may be
@@ -670,33 +669,29 @@ class OpenNoteEditor extends ChangeNotifier {
     final focusing = caretAnswered || rows.focused != null;
     rows.keep([
       for (final row in [...note.uncheckedRows, ...note.checkedRows])
-        if (!row.context) row.line,
+        if (!row.context) (id: row.id, line: row.line),
     ]);
     for (final row in rows.all) {
-      _writeRow(row, note.lines[row.line], before: before);
+      _writeRow(row, note.lines[row.line]);
     }
     if (caret != null) {
       _placeCaret(text, caret, focusing: focusing);
     }
     final held = _caretRow;
-    if (held != null && rows[held.line] == held) {
+    if (held != null && rows.holds(held)) {
       _holdCaret(_rowUnits(held, held.controller.selection.baseOffset));
     }
   }
 
   /// Writes a row's line into its field, unless the field already
-  /// shows it. `before` is the body the field was a line of: a region
-  /// is carried through the body, so it stays on its line or goes.
-  void _writeRow(RowField row, Line line, {required String before}) {
+  /// shows it. The field is the row's wherever its line moved, so the
+  /// keyboard's region is carried through the row's own text, as the
+  /// title's is.
+  void _writeRow(RowField row, Line line) {
     final text = textOfLine(line);
     final was = row.controller.value;
     row.controller.showRuns(runsOfLine(line));
-    final region = carriedRowRegion(
-      was.composing,
-      before: before,
-      after: _shown,
-      line: row.line,
-    );
+    final region = carriedRegion(was.composing, before: was.text, after: text);
     if (row.shown == text && was.text == text && was.composing == region) {
       return;
     }
@@ -885,7 +880,7 @@ class OpenNoteEditor extends ChangeNotifier {
       return focused;
     }
     final held = _caretRow;
-    return held != null && rows[held.line] == held ? held : null;
+    return held != null && rows.holds(held) ? held : null;
   }
 
   // ---------------------------------------------------------------
@@ -978,8 +973,9 @@ class OpenNoteEditor extends ChangeNotifier {
       return null;
     }
     if (index > 0) {
-      final above = drawn[index - 1].line;
-      return lineStartUnits(_shown, above) + (rows[above]?.shown.length ?? 0);
+      final above = drawn[index - 1];
+      final shown = rows.drawing(above.id)?.shown.length ?? 0;
+      return lineStartUnits(_shown, above.line) + shown;
     }
     final flat = drawn.first.parent == null;
     final first = drawn

@@ -146,6 +146,7 @@ pub trait Document {
             labels: self.labels(),
             attachments: self.attachments(),
             lines: self.lines(),
+            newline_keys: self.newline_keys(),
             updated_at: self.updated_at(),
         }
     }
@@ -230,6 +231,10 @@ pub trait Document {
     /// stores the key as the line's attribute, which is what survives an
     /// undo that re-creates the `\n` under another identity.
     fn newline_key(&self, line: usize) -> Result<Key, DocumentError>;
+
+    /// [`Document::newline_key`] for every line that ends in a `\n`, in
+    /// text order, read in one pass over the body.
+    fn newline_keys(&self) -> Vec<Key>;
 
     /// A stable name for the body character at `at`, or for the end of
     /// the body when `at` is its length.

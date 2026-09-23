@@ -620,6 +620,67 @@ fn naming(rows: &[ChecklistRow]) -> Vec<u32> {
     rows.iter().map(|row| row.line).collect()
 }
 
+/// The rows with their ids left out, for a test about where they stand.
+fn unnamed(rows: &[ChecklistRow]) -> Vec<ChecklistRow> {
+    rows.iter()
+        .map(|row| ChecklistRow {
+            id: String::new(),
+            ..row.clone()
+        })
+        .collect()
+}
+
+fn ids(rows: &[ChecklistRow]) -> Vec<String> {
+    rows.iter().map(|row| row.id.clone()).collect()
+}
+
+/// What a shell keys a row's field by: the row keeps its id when a line
+/// arrives above it and its index moves, and the id is hex, which a
+/// JavaScript number could not carry exactly.
+#[test]
+fn a_row_keeps_its_id_when_a_line_is_added_above_it() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    write_lines(&mut shell, &note_id, &["milk", "eggs"]);
+    edited(&mut shell, &note_id, Operation::ShowCheckboxes);
+    let before = ids(&read(&mut shell, &note_id).unchecked_rows);
+
+    edited(&mut shell, &note_id, Operation::SplitLine { at: 0 });
+
+    let after = read(&mut shell, &note_id).unchecked_rows;
+    assert_eq!(naming(&after), [0, 1, 2]);
+    assert_eq!(ids(&after[1..]), before);
+    assert!(!before.contains(&after[0].id), "the new row took an id");
+    for id in ids(&after) {
+        assert_eq!(id.len(), 16, "{id}");
+        assert!(id.chars().all(|c| c.is_ascii_hexdigit()), "{id}");
+        assert_eq!(id, id.to_lowercase());
+    }
+}
+
+/// A greyed parent is its line drawn again, so it is named as its line.
+#[test]
+fn a_context_row_carries_the_id_of_its_line() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    write_lines(&mut shell, &note_id, &["food", "bread"]);
+    edited(&mut shell, &note_id, Operation::ShowCheckboxes);
+    edited(&mut shell, &note_id, Operation::Indent { line: 1 });
+    let tick = Operation::SetChecked {
+        line: 1,
+        checked: true,
+    };
+
+    edited(&mut shell, &note_id, tick);
+
+    let note = read(&mut shell, &note_id);
+    assert!(note.checked_rows[0].context);
+    assert_eq!(note.checked_rows[0].id, note.unchecked_rows[0].id);
+    assert_ne!(note.checked_rows[1].id, note.unchecked_rows[0].id);
+}
+
 /// The claim a shell may not derive: a drag writes a placement and never
 /// a character (D11), so from then on the checklist's order is not the
 /// body's — and one answer has to carry both.
@@ -688,22 +749,25 @@ fn a_nested_row_names_its_parents_text_index_and_a_flat_row_names_none() {
 
     let note = read(&mut shell, &note_id);
     assert_eq!(
-        note.unchecked_rows,
+        unnamed(&note.unchecked_rows),
         [
             ChecklistRow {
                 line: 1,
                 parent: None,
                 context: false,
+                ..ChecklistRow::default()
             },
             ChecklistRow {
                 line: 2,
                 parent: Some(1),
                 context: false,
+                ..ChecklistRow::default()
             },
             ChecklistRow {
                 line: 0,
                 parent: None,
                 context: false,
+                ..ChecklistRow::default()
             },
         ]
     );
@@ -733,22 +797,25 @@ fn a_run_of_ticked_nested_lines_is_headed_by_a_row_for_its_parent() {
     let note = read(&mut shell, &note_id);
     assert_eq!(naming(&note.unchecked_rows), [0]);
     assert_eq!(
-        note.checked_rows,
+        unnamed(&note.checked_rows),
         [
             ChecklistRow {
                 line: 0,
                 parent: None,
                 context: true,
+                ..ChecklistRow::default()
             },
             ChecklistRow {
                 line: 1,
                 parent: Some(0),
                 context: false,
+                ..ChecklistRow::default()
             },
             ChecklistRow {
                 line: 2,
                 parent: Some(0),
                 context: false,
+                ..ChecklistRow::default()
             },
         ]
     );

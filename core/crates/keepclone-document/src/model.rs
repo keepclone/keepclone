@@ -10,7 +10,7 @@
 //! no lines, or ends in `\n`. A [`Line`] is that line read out: its
 //! characters without the `\n`, and the attributes.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 /// A line's heading level: Keep's two, or none.
@@ -45,6 +45,15 @@ impl Heading {
 /// A checklist line's key: the value that names it to the lines nested
 /// under it. Never 0, which the document stores for "no key".
 pub type Key = u64;
+
+/// A key for a line from another line's key, never equal to it and never
+/// 0: splitmix64's finaliser.
+pub(crate) fn derived_key(key: Key) -> Key {
+    let mut mixed = key.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (mixed ^ (mixed >> 31)).max(1)
+}
 
 /// One attribute of a line, with the value to give it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -474,17 +483,50 @@ fn key_holders(lines: &[Line]) -> HashMap<Key, usize> {
     holders
 }
 
+/// Every line's row id, by text index: the key the [`Order`] reads for
+/// the line, else the key its `\n` mints, which is also the key a later
+/// mint writes. The key survives an edit above the line, a return inside
+/// it, a join onto it, a drag and an undone deletion, so the id does.
+///
+/// **Unique, and the same on every device.** Held keys are unique by the
+/// order's shared-key read, and go first; the keyless lines follow in
+/// text order, and one whose key is taken already takes [`derived_key`]
+/// of it until it is free. A line with no `\n` of its own (characters
+/// after the last one) starts from its index. Nothing here reads which
+/// device is asking, so two devices holding the same document answer the
+/// same ids.
+fn row_ids(order: &Order, count: usize, newline_keys: &[Key]) -> Vec<Key> {
+    let held: Vec<Option<Key>> = (0..count).map(|l| order.key(l)).collect();
+    let mut taken: HashSet<Key> = held.iter().flatten().copied().collect();
+    (0..count)
+        .map(|line| {
+            held[line].unwrap_or_else(|| {
+                let start = newline_keys.get(line).copied();
+                let mut id = start.unwrap_or_else(|| derived_key(line as Key));
+                while !taken.insert(id) {
+                    id = derived_key(id);
+                }
+                id
+            })
+        })
+        .collect()
+}
+
 /// Every line's text index, in the checklist's [`Order`].
 pub fn order(lines: &[Line]) -> Vec<usize> {
     Order::of(lines).sequence
 }
 
-/// A row of the checklist view: which line it shows, and the flat line
-/// it is nested under, if it is nested under one.
+/// A row of the checklist view: which line it shows, what it is named
+/// by, and the flat line it is nested under, if it is nested under one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChecklistItem {
     /// The line's index in text order.
     pub line: usize,
+    /// The row's identity: what a shell keys the row's field by, so the
+    /// field stays with its line when lines come or go above it. See
+    /// [`row_ids`].
+    pub id: Key,
     /// The flat line whose family a nested row is rendered in
     /// ([`Order::head`]).
     pub parent: Option<usize>,
@@ -504,21 +546,23 @@ pub struct Checklist {
 }
 
 impl Checklist {
-    /// Reads the view off the lines. In the checked section, a run of
-    /// ticked nested lines whose parent is unticked follows one context
-    /// row for that parent.
-    pub fn of(lines: &[Line]) -> Self {
+    /// Reads the view off the lines and the keys their `\n`s mint
+    /// ([`crate::Document::newline_keys`]). In the checked section, a
+    /// run of ticked nested lines whose parent is unticked follows one
+    /// context row for that parent.
+    pub fn of(lines: &[Line], newline_keys: &[Key]) -> Self {
         let mut view = Self::default();
         let order = Order::of(lines);
+        let ids = row_ids(&order, lines.len(), newline_keys);
         for &index in order.sequence() {
-            let line = &lines[index];
             let item = ChecklistItem {
                 line: index,
+                id: ids[index],
                 parent: order.head(index),
                 context: false,
             };
-            if line.checked {
-                view.push_checked(lines, item);
+            if lines[index].checked {
+                view.push_checked(lines, &ids, item);
             } else {
                 view.unchecked.push(item);
             }
@@ -526,7 +570,12 @@ impl Checklist {
         view
     }
 
-    fn push_checked(&mut self, lines: &[Line], item: ChecklistItem) {
+    fn push_checked(
+        &mut self,
+        lines: &[Line],
+        ids: &[Key],
+        item: ChecklistItem,
+    ) {
         let unticked_parent =
             item.parent.filter(|parent| !lines[*parent].checked);
         let run_continues = self.checked.last().is_some_and(|last| {
@@ -537,6 +586,7 @@ impl Checklist {
         {
             self.checked.push(ChecklistItem {
                 line: parent,
+                id: ids[parent],
                 parent: None,
                 context: true,
             });
@@ -634,6 +684,9 @@ pub struct Note {
     pub attachments: Vec<AttachmentRef>,
     /// The body's lines, in text order; empty for an empty body.
     pub lines: Vec<Line>,
+    /// The key each line's `\n` mints, in text order: what a keyless
+    /// line's checklist row is named by ([`ChecklistItem::id`]).
+    pub newline_keys: Vec<Key>,
     /// The newest change's timestamp, `None` before the first edit (D8).
     pub updated_at: Option<Timestamp>,
 }
@@ -661,6 +714,6 @@ impl Note {
     }
 
     pub fn checklist(&self) -> Checklist {
-        Checklist::of(&self.lines)
+        Checklist::of(&self.lines, &self.newline_keys)
     }
 }

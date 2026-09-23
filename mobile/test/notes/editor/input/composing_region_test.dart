@@ -139,48 +139,6 @@ void main() {
     }
   });
 
-  group('a row is carried through the body, on its own line', () {
-    test('an edit in a row above leaves the region', () {
-      final carried = carriedRowRegion(
-        const TextRange(start: 0, end: 3),
-        before: 'milk\noat',
-        after: 'soy milk\noat',
-        line: 1,
-      );
-      check(carried).equals(const TextRange(start: 0, end: 3));
-    });
-
-    test('an edit before the word in its own row shifts it', () {
-      final carried = carriedRowRegion(
-        const TextRange(start: 0, end: 3),
-        before: 'milk\noat',
-        after: 'milk\nsoy oat',
-        line: 1,
-      );
-      check(carried).equals(const TextRange(start: 4, end: 7));
-    });
-
-    test('a removed line above the row clears it', () {
-      final carried = carriedRowRegion(
-        const TextRange(start: 0, end: 3),
-        before: 'milk\noat\noat',
-        after: 'oat\noat',
-        line: 1,
-      );
-      check(carried).equals(TextRange.empty);
-    });
-
-    test('an added line above the row clears it', () {
-      final carried = carriedRowRegion(
-        const TextRange(start: 0, end: 3),
-        before: 'milk\noat',
-        after: 'tea\nmilk\noat',
-        line: 1,
-      );
-      check(carried).equals(TextRange.empty);
-    });
-  });
-
   group('a caret follows the change', () {
     test('before the change it stays', () {
       check(carriedOffset(2, before: 'Wond', after: 'Wond!')).equals(2);

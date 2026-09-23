@@ -233,6 +233,7 @@ Note _note(Map<String, Object?> it) => Note(
 
 ChecklistRow _checklistRow(Map<String, Object?> it) => ChecklistRow(
   line: _int(it, 'line'),
+  id: _string(it, 'id'),
   parent: _maybeInt(it, 'parent'),
   context: _bool(it, 'context'),
 );

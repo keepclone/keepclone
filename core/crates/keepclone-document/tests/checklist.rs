@@ -21,20 +21,23 @@ use keepclone_document::{
 };
 use support::*;
 
-fn item(line: usize, parent: Option<usize>) -> ChecklistItem {
-    ChecklistItem {
-        line,
-        parent,
-        context: false,
-    }
+/// A row as these tests compare it: its line, its parent and whether it
+/// is a context row. What the id is has tests of its own.
+type Row = (usize, Option<usize>, bool);
+
+fn item(line: usize, parent: Option<usize>) -> Row {
+    (line, parent, false)
 }
 
-fn context(line: usize) -> ChecklistItem {
-    ChecklistItem {
-        line,
-        parent: None,
-        context: true,
-    }
+fn context(line: usize) -> Row {
+    (line, None, true)
+}
+
+fn placed(items: &[ChecklistItem]) -> Vec<Row> {
+    items
+        .iter()
+        .map(|item| (item.line, item.parent, item.context))
+        .collect()
 }
 
 fn strings(texts: &[&str]) -> Vec<String> {
@@ -119,7 +122,7 @@ fn with_checkboxes_the_checklist_reads_in_rank_order_not_text_order() {
     let view = session.checklist();
 
     assert_eq!(
-        view.unchecked,
+        placed(&view.unchecked),
         [
             item(2, None),
             item(1, Some(2)),
@@ -310,11 +313,11 @@ fn a_ticked_nested_item_shows_its_unticked_parent_as_context_once_per_run() {
     let view = session.checklist();
 
     assert_eq!(
-        view.unchecked,
+        placed(&view.unchecked),
         [item(0, None), item(3, Some(0)), item(7, None)]
     );
     assert_eq!(
-        view.checked,
+        placed(&view.checked),
         [
             context(0),
             item(1, Some(0)),
@@ -877,7 +880,7 @@ fn a_ticked_member_of_the_family_above_a_flat_landing_stays_under_its_parent() {
 
     assert_eq!(view(&session).0, strings(&["tent", "map", "food"]));
     let pegs = session.checklist().checked;
-    assert_eq!(pegs, [context(0), item(1, Some(0))]);
+    assert_eq!(placed(&pegs), [context(0), item(1, Some(0))]);
 }
 
 #[test]
@@ -1351,8 +1354,14 @@ fn a_checklist_read_off_lines_without_the_register_is_the_same_view() {
     let lines = camping_out_of_order().note().lines;
     let document = LoroDocument::new(AUTHOR, 1_700_000_000);
 
-    assert_eq!(Checklist::of(&lines), camping_out_of_order().checklist());
-    assert!(Checklist::of(&document.lines()).unchecked.len() == 1);
+    let keys = camping_out_of_order().note().newline_keys;
+    let empty = Checklist::of(&document.lines(), &document.newline_keys());
+
+    assert_eq!(
+        Checklist::of(&lines, &keys),
+        camping_out_of_order().checklist()
+    );
+    assert!(empty.unchecked.len() == 1);
 }
 
 // ---- the order by key (D19) ---------------------------------------------
@@ -1506,7 +1515,7 @@ fn a_family_placed_under_a_nested_line_renders_one_level_in() {
         .map(|i| i.parent)
         .collect();
     assert_eq!(parents, [None, Some(0), Some(0)]);
-    assert_eq!(session.checklist().checked[1], item(2, Some(0)));
+    assert_eq!(placed(&session.checklist().checked)[1], item(2, Some(0)));
 }
 
 // ---- C: a return on an item with nested lines ----------------------------
@@ -1879,7 +1888,7 @@ fn ticking_a_nested_row_with_lines_under_it_ticks_it_alone() {
             strings(&["^tent", "food", "cheese"]),
         )
     );
-    assert_eq!(session.checklist().checked[1], item(2, Some(0)));
+    assert_eq!(placed(&session.checklist().checked)[1], item(2, Some(0)));
     let lines = session.note().lines;
     assert_eq!(lines[3].parent, lines[0].key, "bread now names tent");
 }
@@ -2012,4 +2021,99 @@ fn deleting_ticked_items_writes_only_the_placements_of_what_outlives_them() {
     let written = writes_of(&lines, editor::delete_checked_items);
 
     assert_eq!(written, wrote(&[("bread", "placement")]));
+}
+
+// ---- the row id --------------------------------------------------------
+
+fn ids_of(session: &Tested, texts: &[&str]) -> Vec<Key> {
+    texts.iter().map(|text| row_id(session, text)).collect()
+}
+
+#[test]
+fn a_row_keeps_its_id_when_a_line_is_added_or_removed_above_it() {
+    let mut session =
+        checklist_with(&[plain("milk"), plain("eggs"), plain("jam")]);
+    let before = ids_of(&session, &["eggs", "jam"]);
+
+    session.split_line(0).unwrap();
+    let added = ids_of(&session, &["eggs", "jam"]);
+    session.delete_line(0).unwrap();
+    session.delete_line(0).unwrap();
+
+    assert_eq!(texts(&session), strings(&["eggs", "jam"]));
+    assert_eq!(added, before);
+    assert_eq!(ids_of(&session, &["eggs", "jam"]), before);
+}
+
+#[test]
+fn a_row_keeps_its_id_through_a_tick_and_a_drag() {
+    let mut session =
+        checklist_with(&[plain("milk"), plain("eggs"), plain("jam")]);
+    let before = ids_of(&session, &["milk", "eggs", "jam"]);
+
+    session.set_checked(1, true).unwrap();
+    session.drag(2, 0).unwrap();
+
+    assert_eq!(view(&session).0, strings(&["jam", "milk"]));
+    assert_eq!(ids_of(&session, &["milk", "eggs", "jam"]), before);
+}
+
+#[test]
+fn a_return_inside_a_row_leaves_its_id_with_the_head() {
+    let mut session = checklist_with(&[plain("milk"), plain("eggs")]);
+    let eggs = row_id(&session, "eggs");
+    let milk = row_id(&session, "milk");
+
+    session.split_line(start_of(&session, 1) + 2).unwrap();
+
+    assert_eq!(texts(&session), strings(&["milk", "eg", "gs"]));
+    assert_eq!(row_id(&session, "eg"), eggs);
+    assert_eq!(row_id(&session, "milk"), milk);
+    assert!(![eggs, milk].contains(&row_id(&session, "gs")));
+}
+
+#[test]
+fn a_join_keeps_the_id_of_the_row_joined_onto() {
+    let mut session =
+        checklist_with(&[plain("milk"), plain("eggs"), plain("jam")]);
+    let eggs = row_id(&session, "eggs");
+
+    session.join_with_previous(2).unwrap();
+
+    assert_eq!(texts(&session), strings(&["milk", "eggsjam"]));
+    assert_eq!(row_id(&session, "eggsjam"), eggs);
+}
+
+/// Lines whose keys were written by hand: `tea` and `jam` hold none, so
+/// the view names them by the key their `\n` mints; `oats` holds the
+/// key `milk` holds, which reads as none on the lower line; and `rice`
+/// holds the key `tea`'s `\n` mints.
+#[test]
+fn no_section_names_two_rows_alike_keyless_and_shared_key_lines_included() {
+    let mut document = document_with(&[
+        plain("milk"),
+        plain("tea"),
+        plain("jam"),
+        plain("oats"),
+        plain("rice"),
+    ]);
+    let shared = LineAttribute::Key(Some(41));
+    document.set_line_attribute(0, shared.clone()).unwrap();
+    document.set_line_attribute(3, shared).unwrap();
+    let tea = document.newline_key(1).unwrap();
+    document
+        .set_line_attribute(4, LineAttribute::Key(Some(tea)))
+        .unwrap();
+    let shown = MetaValue::Bool(true);
+    document.set_meta(MetaKey::ShowCheckboxes, shown).unwrap();
+    document.commit();
+    let session = session_over(reopened(&document)).0;
+
+    let ids = ids_of(&session, &["milk", "tea", "jam", "oats", "rice"]);
+
+    let mut distinct = ids.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert_eq!(distinct.len(), ids.len(), "{ids:?}");
+    assert_eq!((ids[0], ids[4]), (41, tea));
 }

@@ -28,7 +28,14 @@ import 'widgets/checklist_row.dart';
 /// release sends one `Drag`, `Indent` or `Outdent` and keeps the drag's
 /// last picture — the row in its gap, at its level — until the first
 /// note drawn after the send completes, which replaces it whatever it
-/// says. Nothing is lifted meanwhile.
+/// says, or a note whose rows are not the ones it was lifted over.
+/// Nothing is lifted meanwhile.
+///
+/// **A row is keyed by its id, never by its line.** A line another
+/// device adds above moves every line below it, and a row keyed by line
+/// would be drawn by its neighbour's element and field. For the same
+/// reason a drag, or a held drop, that sees the rows change under it is
+/// let go: it measured the rows it was lifted over, by index.
 class NoteChecklistBody extends StatefulWidget {
   const NoteChecklistBody({
     required this.editor,
@@ -50,10 +57,14 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
   var _folded = false;
   ChecklistDrag? _drag;
 
-  /// The line of the row in the hand, and the view the rows were drawn
+  /// The id of the row in the hand, and the view the rows were drawn
   /// from when it was lifted.
-  int? _liftedLine;
+  String? _liftedId;
   int? _liftedIn;
+
+  /// The unchecked rows the drag was lifted over, as (id, parent): an
+  /// answer drawing others ends the drag.
+  List<(String, int?)>? _liftedOver;
 
   /// Where the lifted row stood when it was taken, and the portal that
   /// carries it above the others; one per drag.
@@ -74,14 +85,15 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
   /// drawn is the answer, and lets the picture go.
   Note? _noteWhenSent;
 
-  /// The row each line stands in, so a row keeps its element — and its
-  /// field keeps the focus — when a tick sends it to the other section,
-  /// and so a drag can measure the rows it passes.
-  final _rowKeys = <int, GlobalKey>{};
+  /// The element each row stands in, by the row's id, so a row keeps
+  /// its element — and its field keeps the focus — when a tick sends it
+  /// to the other section or a line comes or goes above it, and so a
+  /// drag can measure the rows it passes.
+  final _rowKeys = <String, GlobalKey>{};
 
   OpenNoteEditor get _editor => widget.editor;
 
-  GlobalKey _keyOf(int line) => _rowKeys.putIfAbsent(line, GlobalKey.new);
+  GlobalKey _keyOf(String id) => _rowKeys.putIfAbsent(id, GlobalKey.new);
 
   @override
   void didChangeDependencies() {
@@ -102,6 +114,7 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
       return const SizedBox.shrink();
     }
     _letGoOnceAnswered(note);
+    _forgetRowsGone(note);
     final ticked = note.checkedRows.where((row) => !row.context).length;
     // The fold belongs to a section on screen (V5): once the section is
     // gone, the next one opens unfolded, as it does when the note opens.
@@ -137,35 +150,73 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
   }
 
   /// Ends the drag in the build that draws what replaces it: the answer
-  /// to the drop, or a note that no longer takes edits — whose handles
-  /// are gone, and with them the gesture that would have ended it.
+  /// to the drop, a note that no longer takes edits — whose handles are
+  /// gone, and with them the gesture that would have ended it — or a
+  /// note whose unchecked rows are not the ones the drag was lifted
+  /// over. Before the drop that last one is a cancel: nothing is sent,
+  /// and the drop would be refused anyway, its view having moved. After
+  /// it, it is a note read before the drop reached the core, and its
+  /// row drawn back at its old place for a round trip is the lesser
+  /// wrong than a held picture painted on other rows.
   void _letGoOnceAnswered(Note note) {
     if (_drag == null) {
       return;
     }
     final sent = _noteWhenSent;
-    if (widget.readOnly || (sent != null && !identical(note, sent))) {
+    if (widget.readOnly ||
+        (sent != null && !identical(note, sent)) ||
+        !_liftedOverRows(note)) {
       _letGo();
     }
+  }
+
+  bool _liftedOverRows(Note note) {
+    final over = _liftedOver;
+    return over != null && _sameRows(over, _rowsOf(note));
+  }
+
+  static List<(String, int?)> _rowsOf(Note note) => [
+    for (final row in note.uncheckedRows) (row.id, row.parent),
+  ];
+
+  static bool _sameRows(List<(String, int?)> one, List<(String, int?)> two) {
+    if (one.length != two.length) {
+      return false;
+    }
+    for (var index = 0; index < one.length; index++) {
+      if (one[index] != two[index]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Drops the element keys of rows the answer no longer draws, so a
+  /// long session does not keep one for every row it ever drew.
+  void _forgetRowsGone(Note note) {
+    final drawn = {
+      for (final row in [...note.uncheckedRows, ...note.checkedRows]) row.id,
+    };
+    _rowKeys.removeWhere((id, _) => !drawn.contains(id));
   }
 
   bool get _sliding => _drag != null && !_held;
 
   Widget _unchecked(Note note, int index, ChecklistRow row) {
-    final field = _editor.rows.drawing(row.line);
+    final field = _editor.rows.drawing(row.id);
     if (field == null) {
       return const SizedBox.shrink();
     }
     final drag = _drag;
-    final lifted = drag != null && row.line == _liftedLine;
+    final lifted = drag != null && row.id == _liftedId;
     return DraggingRow(
-      key: ValueKey(('unchecked', row.line)),
+      key: ValueKey(('unchecked', row.id)),
       shift: _shiftOf(drag, index, lifted: lifted),
       slides: _sliding,
       hidden: drag?.hides(index) ?? false,
       hand: lifted && !_held ? _inHand(drag) : null,
       child: KeyedSubtree(
-        key: _keyOf(row.line),
+        key: _keyOf(row.id),
         child: ChecklistRowView(
           field: field,
           checked: false,
@@ -208,16 +259,16 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
   Widget _checked(Note note, ChecklistRow row) {
     if (row.context) {
       return ContextRowView(
-        key: ValueKey(('context', row.line)),
+        key: ValueKey(('context', row.id)),
         text: textOfLine(note.lines[row.line]),
       );
     }
-    final field = _editor.rows.drawing(row.line);
+    final field = _editor.rows.drawing(row.id);
     if (field == null) {
       return const SizedBox.shrink();
     }
     return KeyedSubtree(
-      key: _keyOf(row.line),
+      key: _keyOf(row.id),
       child: ChecklistRowView(
         field: field,
         checked: true,
@@ -286,19 +337,20 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
     final rows = note.uncheckedRows;
     final boxes = <Rect>[];
     for (final row in rows) {
-      final box = _boxOf(row.line);
+      final box = _boxOf(row.id);
       if (box == null) {
         return false;
       }
       boxes.add(box);
     }
-    final line = rows[index].line;
+    final id = rows[index].id;
     setState(() {
-      _liftedLine = line;
+      _liftedId = id;
       _liftedIn = _editor.shownView;
+      _liftedOver = _rowsOf(note);
       _slot = boxes[index];
       _portal = OverlayPortalController()..show();
-      _clearAtLift = _editor.rows.drawing(line)?.focusNode.hasFocus ?? false;
+      _clearAtLift = _editor.rows.drawing(id)?.focusNode.hasFocus ?? false;
       _drag = ChecklistDrag(
         boxes: [for (final box in boxes) (top: box.top, height: box.height)],
         lifted: index,
@@ -316,7 +368,7 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
   /// hidden at the lift; the caret, the focus and the keyboard stay.
   void _hideSelectionControls(Note note) {
     for (final row in [...note.uncheckedRows, ...note.checkedRows]) {
-      final focus = _editor.rows.drawing(row.line)?.focusNode;
+      final focus = _editor.rows.drawing(row.id)?.focusNode;
       if (focus != null && focus.hasFocus) {
         focus.context
             ?.findAncestorStateOfType<EditableTextState>()
@@ -325,8 +377,8 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
     }
   }
 
-  Rect? _boxOf(int line) {
-    final box = _keyOf(line).currentContext?.findRenderObject();
+  Rect? _boxOf(String id) {
+    final box = _keyOf(id).currentContext?.findRenderObject();
     if (box is! RenderBox || !box.hasSize) {
       return null;
     }
@@ -451,8 +503,9 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
     _autoScroller?.stopAutoScroll();
     _autoScroller = null;
     _drag = null;
-    _liftedLine = null;
+    _liftedId = null;
     _liftedIn = null;
+    _liftedOver = null;
     _slot = null;
     _portal = null;
     _held = false;

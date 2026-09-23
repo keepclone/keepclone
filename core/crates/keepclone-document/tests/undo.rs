@@ -638,3 +638,18 @@ fn a_checkpoint_reopened_on_its_own_peer_undoes_only_what_came_after() {
     );
     assert!(!reopened.can_undo(), "the checkpoint is not undoable");
 }
+
+/// The row's id is its line's key, and the key comes back with the text
+/// the undo re-inserts, although the `\n` comes back under a new id.
+#[test]
+fn an_undone_deletion_gives_the_row_its_id_back() {
+    let lines = [plain("milk"), plain("eggs"), plain("jam")];
+    let (mut session, _) = session_over(checklist_document_with(&lines));
+    let eggs = row_id(&session, "eggs");
+
+    session.delete_line(1).unwrap();
+    assert!(session.undo().unwrap());
+
+    assert_eq!(texts(&session), ["milk", "eggs", "jam"]);
+    assert_eq!(row_id(&session, "eggs"), eggs);
+}

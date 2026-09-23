@@ -560,6 +560,9 @@ rather than repeating it:
 
 ```yaml
 line:     its index in Note.lines, so the text is read from there
+id:       what the row is, where line is only where it stands: 16 hex
+          digits, stable while the line stays, unique in its section;
+          a context row carries its line's id
 parent:   the flat line a nested row hangs under, by the same index;
           None on a flat row
 context:  an unticked parent standing above its ticked children in the
@@ -577,11 +580,36 @@ Both lists are empty while `shows_checkboxes` is false. The view over a
 body without boxes answers every line as an unchecked row — a section no
 screen draws, and one each shell would have to learn to ignore.
 
-A row is three scalars, so it crosses `flutter_rust_bridge` and
-`postMessage` alike. The conversion is `note_of`'s, from
-`Checklist::of`: which section a line falls in, what order the rows read
-in and where a context row goes stay the document crate's answers, and
-the facade copies them across without restating one.
+A row is three scalars and a string, so it crosses
+`flutter_rust_bridge` and `postMessage` alike. The conversion is
+`note_of`'s, from `Checklist::of`: which section a line falls in, what
+order the rows read in, where a context row goes and what a row is
+named by stay the document crate's answers, and the facade copies them
+across without restating one.
+
+### A row is drawn by its id; its line is only where it stands
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/messages.rs
+    - core/crates/keepclone-core/src/application/editor.rs
+```
+
+**A shell that keys a row's field or widget by `line` hands the field to
+another row** whenever a line is added or removed above it — another
+device's edit, an undo — and on Android the keyboard restarts and drops
+the word it was composing. `id` is the key for that: the line's key in
+the document ([`document.md`](document.md), "A checklist row is named by
+its line's key"), which survives an edit above, a return inside the row,
+a join onto it, a tick, a drag and an undone deletion, and is the same
+on every device.
+
+It is a **string of 16 hex digits**, not a number: the 64 bits do not
+survive a JavaScript number, and a shell over `postMessage` would round
+two ids into one. It is **only something to draw by**. Every operation
+still names a line, counted in the view it was computed against; no
+command takes an id, and the core never reads one back.
 
 ### What `Start` does to a session
 

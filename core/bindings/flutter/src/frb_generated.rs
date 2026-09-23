@@ -679,6 +679,7 @@ const _: fn() = || {
             None::<keepclone_core::application::messages::ChecklistRow>
                 .unwrap();
         let _: u32 = ChecklistRow.line;
+        let _: String = ChecklistRow.id;
         let _: Option<u32> = ChecklistRow.parent;
         let _: bool = ChecklistRow.context;
     }
@@ -1669,10 +1670,12 @@ impl SseDecode for keepclone_core::application::messages::ChecklistRow {
         deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
     ) -> Self {
         let mut var_line = <u32>::sse_decode(deserializer);
+        let mut var_id = <String>::sse_decode(deserializer);
         let mut var_parent = <Option<u32>>::sse_decode(deserializer);
         let mut var_context = <bool>::sse_decode(deserializer);
         return keepclone_core::application::messages::ChecklistRow {
             line: var_line,
+            id: var_id,
             parent: var_parent,
             context: var_context,
         };
@@ -4421,6 +4424,7 @@ impl flutter_rust_bridge::IntoDart
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.0.line.into_into_dart().into_dart(),
+            self.0.id.into_into_dart().into_dart(),
             self.0.parent.into_into_dart().into_dart(),
             self.0.context.into_into_dart().into_dart(),
         ]
@@ -6689,6 +6693,7 @@ impl SseEncode for keepclone_core::application::messages::ChecklistRow {
         serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
     ) {
         <u32>::sse_encode(self.line, serializer);
+        <String>::sse_encode(self.id, serializer);
         <Option<u32>>::sse_encode(self.parent, serializer);
         <bool>::sse_encode(self.context, serializer);
     }

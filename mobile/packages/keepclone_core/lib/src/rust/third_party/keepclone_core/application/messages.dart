@@ -269,6 +269,23 @@ class ChecklistRow {
   /// The line's index in [`Note::lines`], which is text order.
   final int line;
 
+  /// What the row is, where `line` is only where it stands: a shell
+  /// keys the row's field and widgets by it, so a line added or
+  /// removed above leaves the row its field, its focus and the
+  /// keyboard's open composition.
+  ///
+  /// The same across edits that leave the line in place — a line
+  /// inserted or deleted above, a return inside the row (the head
+  /// keeps it), a join onto it, a tick, a drag, an undone deletion —
+  /// the same on every device holding the same document, and unique
+  /// within its section. A context row carries its line's id, which
+  /// its line's row in `unchecked_rows` carries too.
+  ///
+  /// Sixteen lowercase hex digits, a string because the 64 bits behind
+  /// it do not survive a JavaScript number. Only something to draw by:
+  /// no operation takes it back.
+  final String id;
+
   /// The flat line this row is nested under, if it is nested under
   /// one; `None` on a flat row.
   final int? parent;
@@ -278,13 +295,19 @@ class ChecklistRow {
   /// stands in `unchecked_rows`; this row is not an item of its own.
   final bool context;
 
-  const ChecklistRow({required this.line, this.parent, required this.context});
+  const ChecklistRow({
+    required this.line,
+    required this.id,
+    this.parent,
+    required this.context,
+  });
 
   static Future<ChecklistRow> default_() => RustLib.instance.api
       .keepcloneCoreApplicationMessagesChecklistRowDefault();
 
   @override
-  int get hashCode => line.hashCode ^ parent.hashCode ^ context.hashCode;
+  int get hashCode =>
+      line.hashCode ^ id.hashCode ^ parent.hashCode ^ context.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -292,6 +315,7 @@ class ChecklistRow {
       other is ChecklistRow &&
           runtimeType == other.runtimeType &&
           line == other.line &&
+          id == other.id &&
           parent == other.parent &&
           context == other.context;
 }

@@ -142,37 +142,63 @@ void main() {
       await _leave(editor);
     });
 
-    test('a line added above a composing row clears its region, and no '
-        'field keeps it', () async {
-      final core = _Core(_oats(['milk', 'oat', 'oat']));
+    test('a line added above a composing row leaves it its field and its '
+        'region, and no other field takes the region', () async {
+      final core = _Core(_named(_milkOatOat));
       final editor = await _opened(core);
-      _types(editor.rows[2]!, 'oat', composing: _oat);
+      final composing = editor.rows.drawing('b')!;
+      _types(composing, 'oat', composing: _oat);
       await _settle();
 
-      core.note = _oats(['tea', 'milk', 'oat', 'oat']);
+      core.note = _named([('tea', 'd'), ..._milkOatOat]);
       core.raiseRemoteChange();
       await _settle();
 
+      check(editor.rows.drawing('b')).identicalTo(composing);
+      check(composing.line).equals(3);
+      check(composing.controller.value.composing).equals(_oat);
       check(
-        editor.rows.all.map((row) => row.controller.value.composing),
+        editor.rows.all
+            .where((row) => !identical(row, composing))
+            .map((row) => row.controller.value.composing),
       ).every((region) => region.equals(TextRange.empty));
-      check(editor.rows[2]!.controller.text).equals('oat');
       await _leave(editor);
     });
 
-    test('a row whose text stays but whose line moved is written, its '
-        'region cleared', () async {
-      final core = _Core(_oats(['milk', 'oat', 'oat']));
+    test('a line removed above a composing row leaves it its field and its '
+        'region', () async {
+      final core = _Core(_named(_milkOatOat));
       final editor = await _opened(core);
-      _types(editor.rows[1]!, 'oat', composing: _oat);
+      final composing = editor.rows.drawing('b')!;
+      _types(composing, 'oat', composing: _oat);
       await _settle();
 
-      core.note = _oats(['oat', 'oat']);
+      core.note = _named(_milkOatOat.sublist(1));
       core.raiseRemoteChange();
       await _settle();
 
-      check(editor.rows[1]!.controller.text).equals('oat');
-      check(editor.rows[1]!.controller.value.composing).equals(TextRange.empty);
+      check(editor.rows.drawing('b')).identicalTo(composing);
+      check(composing.line).equals(1);
+      check(composing.controller.value.composing).equals(_oat);
+      await _leave(editor);
+    });
+
+    test('an edit before the word in the composing row itself shifts its '
+        'region', () async {
+      final core = _Core(_named([('milk', 'm'), ('oat', 'a')]));
+      final editor = await _opened(core);
+      final composing = editor.rows.drawing('a')!;
+      _types(composing, 'oat', composing: _oat);
+      await _settle();
+
+      core.note = _named([('milk', 'm'), ('soy oat', 'a')]);
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(composing.controller.text).equals('soy oat');
+      check(
+        composing.controller.value.composing,
+      ).equals(const TextRange(start: 4, end: 7));
       await _leave(editor);
     });
 
@@ -360,6 +386,16 @@ Note _three() => checklistOf(
 );
 
 const _oat = TextRange(start: 0, end: 3);
+
+/// Two oats under milk, whose rows keep the names `m`, `a` and `b`
+/// wherever a line comes or goes above them, as the core's ids do.
+const _milkOatOat = [('milk', 'm'), ('oat', 'a'), ('oat', 'b')];
+
+/// Unticked rows reading each (text, id), in text order.
+Note _named(List<(String, String)> rows) => checklistOf(
+  [for (final (text, _) in rows) lineSaying(text)],
+  unchecked: [for (final (line, (_, id)) in rows.indexed) rowOf(line, id: id)],
+);
 
 /// Unticked rows reading `texts`, in text order.
 Note _oats(List<String> texts) => checklistOf(

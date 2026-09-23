@@ -120,6 +120,18 @@ pub fn minted_key(text: &LoroText, at: usize) -> Option<Key> {
     Some(hash.max(1))
 }
 
+/// The key each `\n` of the body mints, in text order: one read of the
+/// body, where [`minted_key`] per line would read it once per line.
+pub fn newline_keys(text: &LoroText) -> Vec<Key> {
+    let plain = text.to_string();
+    plain
+        .chars()
+        .enumerate()
+        .filter(|(_, character)| *character == '\n')
+        .filter_map(|(at, _)| minted_key(text, at))
+        .collect()
+}
+
 fn character_identity(text: &LoroText, at: usize) -> Option<(u64, i32)> {
     let event = text.convert_pos(at, PosType::Unicode, PosType::Event)?;
     let id = text.get_cursor(event, Side::Middle)?.id?;

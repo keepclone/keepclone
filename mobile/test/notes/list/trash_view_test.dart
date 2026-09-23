@@ -201,8 +201,10 @@ final class _Trash {
     labels: [],
     attachments: [],
     showsCheckboxes: true,
-    uncheckedRows: [ChecklistRow(line: 0, parent: null, context: false)],
-    checkedRows: [ChecklistRow(line: 1, parent: null, context: false)],
+    uncheckedRows: [
+      ChecklistRow(line: 0, id: '0', parent: null, context: false),
+    ],
+    checkedRows: [ChecklistRow(line: 1, id: '1', parent: null, context: false)],
     pinned: false,
     archived: false,
     trashedAt: 1700000000,

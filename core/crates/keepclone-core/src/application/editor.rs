@@ -690,16 +690,23 @@ fn checklist_of(note: &StoredNote) -> Checklist {
 /// **No checklist rule is restated here.** Which section a line falls
 /// in, what order the rows read in, where a context row goes and what
 /// `parent` means are the document crate's answers, and this copies them
-/// across as the three numbers the wire carries.
+/// across as the wire carries them: three numbers and the id in hex.
 fn rows_of(items: &[ChecklistItem]) -> Vec<ChecklistRow> {
     items
         .iter()
         .map(|item| ChecklistRow {
             line: count(item.line),
+            id: row_id(item.id),
             parent: item.parent.map(count),
             context: item.context,
         })
         .collect()
+}
+
+/// A row's id as the wire spells it: all 64 bits in sixteen lowercase
+/// hex digits, padded, so every id has one length.
+fn row_id(key: u64) -> String {
+    format!("{key:016x}")
 }
 
 fn span_of(span: &StoredSpan) -> Span {
@@ -847,5 +854,22 @@ fn out_of_bounds(error: DocumentError) -> Failure {
         other => Failure::Internal {
             message: other.to_string(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::row_id;
+
+    /// No key a document mints in the suite falls below 2^60, so only a
+    /// key made by hand shows the padding.
+    #[test]
+    fn a_small_key_is_spelled_in_sixteen_digits() {
+        assert_eq!(row_id(0x2a), "000000000000002a");
+    }
+
+    #[test]
+    fn the_largest_key_is_spelled_in_sixteen_lowercase_digits() {
+        assert_eq!(row_id(u64::MAX), "ffffffffffffffff");
     }
 }

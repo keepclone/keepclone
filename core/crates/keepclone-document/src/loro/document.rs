@@ -446,6 +446,10 @@ impl Document for LoroDocument {
         body::minted_key(&body, at).ok_or_else(|| no_id(line))
     }
 
+    fn newline_keys(&self) -> Vec<Key> {
+        body::newline_keys(&self.body())
+    }
+
     fn anchor(&self, at: usize) -> Result<Anchor, DocumentError> {
         let body = self.body();
         let len = body.len_unicode();

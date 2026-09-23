@@ -13,7 +13,7 @@ use crate::document::{Document, DocumentError};
 use crate::marker::{self, BULLET};
 use crate::model::{
     AttachmentRef, Heading, Key, Line, LineAttribute, Mark, Marks, MetaKey,
-    MetaValue,
+    MetaValue, derived_key,
 };
 
 /// Types `text` at body position `at`. `pending` is the session's toggle
@@ -153,15 +153,6 @@ pub(super) fn split_attributes<D: Document>(
         start_fresh(document, made, key, heading, item.checked)?;
     }
     place_after(document, body, line, breaks)
-}
-
-/// A key for a line from another line's key, never equal to it and never
-/// 0: splitmix64's finaliser.
-fn derived_key(key: Key) -> Key {
-    let mut mixed = key.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    (mixed ^ (mixed >> 31)).max(1)
 }
 
 /// Gives `line` `heading`, the tick `checked` and `key`, writing only

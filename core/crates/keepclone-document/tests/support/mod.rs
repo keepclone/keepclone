@@ -278,6 +278,20 @@ pub fn rows_of(note: &Note) -> Vec<(String, bool)> {
         .collect()
 }
 
+/// The id of the row drawing the line whose text is `text`, from either
+/// section; a context row is its line drawn again and is not looked at.
+pub fn row_id(session: &Tested, text: &str) -> Key {
+    let lines = session.note().lines;
+    let checklist = session.checklist();
+    checklist
+        .unchecked
+        .iter()
+        .chain(&checklist.checked)
+        .find(|item| !item.context && lines[item.line].text.to_plain() == text)
+        .map(|item| item.id)
+        .unwrap_or_else(|| panic!("no row reads {text:?}"))
+}
+
 pub fn row(text: &str, nested: bool) -> (String, bool) {
     (text.to_owned(), nested)
 }
@@ -528,6 +542,9 @@ impl Document for Recording {
     }
     fn newline_key(&self, line: usize) -> Result<Key, Error> {
         self.inner.newline_key(line)
+    }
+    fn newline_keys(&self) -> Vec<Key> {
+        self.inner.newline_keys()
     }
     fn anchor(&self, at: usize) -> Result<keepclone_document::Anchor, Error> {
         self.inner.anchor(at)
