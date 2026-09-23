@@ -239,7 +239,7 @@ final class _Trash {
       core.commands.skip(from).whereType<T>().toList();
 }
 
-/// The list pushed over a host, so backing out has somewhere to go, and
+/// The list pushed over a host, so a test can take it off the navigator, and
 /// the drawer's Trash chosen on it — in [columnCount] columns, which the
 /// list's own toggle sets before the trash is shown.
 Future<void> _pump(
@@ -362,21 +362,6 @@ void main() {
       check(trash.closed).contains(trashView);
       check(trash.closed).not((it) => it.contains(trash.viewId));
     });
-
-    for (final destination in ['Archive', 'Trash']) {
-      testWidgets('back from $destination leaves the screen', (tester) async {
-        final trash = _Trash([_Note('a')]);
-        await _pump(tester, trash.core);
-        await _choose(tester, destination);
-        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
-
-        await navigator.maybePop();
-        await tester.pumpAndSettle();
-
-        expect(find.byType(NotesListScreen), findsNothing);
-        expect(find.text('open the list'), findsOneWidget);
-      });
-    }
 
     testWidgets('states the window TrashWindow answered, not seven days', (
       tester,

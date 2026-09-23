@@ -271,8 +271,9 @@ composition root, which already reaches the slices they belong to
 A long press selects a card; while anything is selected a tap adds or
 removes rather than opening the editor, the app bar is the batch bar,
 the plus is gone and the drawer's edge swipe is off. The close control
-and the system back both clear the selection — `PopScope` is the only
-pop this screen intercepts.
+and the system back both clear the selection, and the destination
+stays; what back does next is the destination's (see "One screen,
+several destinations").
 
 **The selection holds ids and never cards**, and selecting *is* the set
 being non-empty, so no flag can disagree with it. Every redraw prunes it
@@ -533,16 +534,24 @@ sheet leaves the selection as it was.
 The drawer's Notes, one row per untrashed label, Archive and Trash each
 set a `NotesDestination` — a `ViewFilter` and the title the app bar
 shows — on the one `NotesListScreen`, and the drawer marks the one
-showing. No route is pushed, so the bar keeps the menu button, and back
-does the same from every destination: it leaves the app, as the old
-client's did. A view's sort and filter are fixed when it is opened, so
-choosing a destination, or a sort from the sort sheet, is
-`OpenNotesView.showAnother`: the id is
+showing. No route is pushed, so the bar keeps the menu button. A view's
+sort and filter are fixed when it is opened, so choosing a destination,
+or a sort from the sort sheet, is `OpenNotesView.showAnother`: the id is
 cleared before anything is sent, the cards go with it, the old view is
 closed and the new one opened. Clearing the id first is what makes a
 window answer still in flight for the old view fail the generation
 check, exactly as a re-open's does — a test holds the old view's count
 answer across a swap and sees it dropped.
+
+**Back goes to Notes, and from Notes leaves the app**, as in Keep. A
+back press takes the first step that applies: an open drawer closes,
+then an open selection clears, then any destination but Notes — a
+label, Archive, Trash — goes to Notes. Going home is the drawer's own
+Notes tile, the same `showAnother`, so Notes opens at the top of its
+list as it does from the drawer; no scroll position is kept across the
+trip, and no history of destinations either: with nothing open, two
+presses leave the app from any destination. Only Notes with nothing
+selected lets the pop through.
 
 A destination chosen while the first open is still in flight is
 recorded and the open in flight asks again when its answer lands, so
@@ -592,6 +601,28 @@ that is retried reads the layout again. A write the core refuses leaves the layo
 says so; a tap while a write is out is ignored, and a layout stored
 after the screen went touches nothing. No view is re-opened: the
 layout is drawing, and no projection hears of it.
+
+### A PopScope that cannot pop keeps the drawer open
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/notes_list_screen.dart
+```
+
+An open drawer closes on back through a `LocalHistoryEntry` it adds to
+its route (`material/drawer.dart:526-551` in Flutter 3.41.9). But
+`ModalRoute.popDisposition` asks the route's pop entries first
+(`widgets/routes.dart:2037-2045`): any `PopScope` with `canPop` false
+answers `doNotPop` before the local history entry is reached
+(`:942-947`), and `Navigator.maybePop` then only calls the scope's
+`onPopInvokedWithResult` with `didPop` false
+(`widgets/navigator.dart:5553-5561`). So on every destination but
+Notes the drawer would stay open while back went home under it. The
+screen asks its `Scaffold`, through a `GlobalKey<ScaffoldState>`,
+whether the drawer is open and closes it itself, first. On Notes the
+scope can pop and the framework closes the drawer, which is why a test
+of Notes alone never shows this.
 
 ## The trash is the same view under another filter
 

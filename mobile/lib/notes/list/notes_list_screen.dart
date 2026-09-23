@@ -99,6 +99,9 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// Which view is showing. Not persisted: Keep opens on the notes too.
   NotesDestination _showing = NotesDestination.notes;
 
+  /// The scaffold, asked whether its drawer is open when back comes.
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
+
   /// What the trash sends, held while the trash is showing and disposed
   /// on leaving it; null under every other destination.
   TrashActions? _trash;
@@ -689,12 +692,9 @@ class _NotesListScreenState extends State<NotesListScreen> {
   Widget build(BuildContext context) {
     final selecting = _selection.isSelecting;
     return PopScope(
-      // Back leaves the selection rather than the screen, which is what a
-      // person who long-pressed by accident presses. It is the only pop
-      // this screen intercepts.
-      canPop: !selecting,
+      canPop: !selecting && _showing == NotesDestination.notes,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _selection.clear();
+        if (!didPop) _stepBack();
       },
       child: _Pictures(
         core: widget.core,
@@ -704,7 +704,25 @@ class _NotesListScreenState extends State<NotesListScreen> {
     );
   }
 
+  /// Back that does not leave the screen takes one step, as Keep's
+  /// does: the drawer closes, then a selection clears — what a person
+  /// who long-pressed by accident presses — then any destination but
+  /// Notes goes to Notes. The drawer is closed here because a scope
+  /// that cannot pop keeps it open (the trap "A PopScope that cannot
+  /// pop keeps the drawer open" in notes-list.md).
+  void _stepBack() {
+    final scaffold = _scaffoldKey.currentState;
+    if (scaffold != null && scaffold.isDrawerOpen) {
+      scaffold.closeDrawer();
+    } else if (_selection.isSelecting) {
+      _selection.clear();
+    } else {
+      unawaited(_show(NotesDestination.notes));
+    }
+  }
+
   Widget _scaffold(bool selecting) => Scaffold(
+    key: _scaffoldKey,
     appBar: selecting ? _selectionBar() : _bar(),
     drawer: NotesDrawer(
       showing: _showing,
