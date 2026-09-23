@@ -8,7 +8,8 @@
 use keepclone_document::{MetaKey, MetaValue, Settings};
 use keepclone_sync::{Clock, Http};
 
-use super::messages::{Failure, Reply};
+use super::editor::note_id_of;
+use super::messages::{Command, Failure, Reply};
 use super::views::Standing;
 use super::{Application, refusal};
 use crate::account::{Account, AccountError};
@@ -48,9 +49,46 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// Puts the note in the trash, stamped with when (ADR-0013). The
     /// stamp is what every device's window runs from, so it is the note's
     /// own and not this device's idea of "recently".
+    ///
+    /// **A note already in the trash keeps its stamp**: the answer is
+    /// `Done` and nothing is written, so the window runs from the first
+    /// trash and the next pass has nothing to push. What was asked for
+    /// already holds, and a refusal would tell the person a note that is
+    /// in the trash could not be put there.
     pub(super) fn trash(&mut self, note_id: &str) -> Reply {
+        if self.stands_in_the_trash(note_id) {
+            return Reply::Done;
+        }
         let now = MetaValue::Integer(self.account.seconds());
         self.write_meta(note_id, MetaKey::TrashedAt, Some(now))
+    }
+
+    /// [`Failure::NoteInTrash`] for a command that would write into a
+    /// note in the trash; `None` for any other.
+    ///
+    /// **A read that fails decides nothing**: the command runs and
+    /// answers its own refusal, so a note this device does not hold is
+    /// `NoSuchNote`. The read and the write after it need no shared
+    /// transaction, on [`Self::delete_forever`]'s argument, and the read
+    /// is the open session's note, so a trash a pass has pulled into it
+    /// is already there.
+    pub(super) fn refused_in_the_trash(
+        &mut self,
+        command: &Command,
+    ) -> Option<Reply> {
+        let note_id = note_id_of(command)?;
+        if !self.stands_in_the_trash(note_id) {
+            return None;
+        }
+        let note_id = note_id.to_owned();
+        let failure = Failure::NoteInTrash { note_id };
+        Some(Reply::Refused { failure })
+    }
+
+    fn stands_in_the_trash(&mut self, note_id: &str) -> bool {
+        self.account
+            .note(note_id)
+            .is_ok_and(|note| Standing::of(&note).trashed_at.is_some())
     }
 
     pub(super) fn set_label(

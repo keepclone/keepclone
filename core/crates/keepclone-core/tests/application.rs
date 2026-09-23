@@ -1498,6 +1498,137 @@ fn deleting_forever_a_note_this_device_does_not_hold_is_refused() {
     );
 }
 
+/// A note labelled "work" and put in the trash through the API, and
+/// "home", a label it does not carry: the shell, the note, the labels.
+fn a_trashed_note_labelled(
+    account: &TwoDevices,
+) -> (Shell, String, [String; 2]) {
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let home = device.create_label("home").unwrap().unwrap();
+    let note_id = titled_note(&mut device, "milk");
+    add_label(&mut device, &note_id, &work);
+    let mut shell = keepclone_core::Application::new(device);
+    let trash = Command::Trash {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, trash), Reply::Done);
+    (shell, note_id, [work, home])
+}
+
+/// Keep's trash offers none of the list's commands: a note there is
+/// restored first. Each is refused by name, and the note keeps every
+/// register it had.
+#[test]
+fn a_list_command_on_a_note_in_the_trash_is_refused_and_changes_nothing() {
+    let account = TwoDevices::new();
+    let (mut shell, note_id, [work, home]) = a_trashed_note_labelled(&account);
+    notes_view(&mut shell);
+    let id = || note_id.clone();
+    let commands = [
+        Command::SetPinned {
+            note_id: id(),
+            pinned: true,
+        },
+        Command::SetArchived {
+            note_id: id(),
+            archived: true,
+        },
+        Command::SetColour {
+            note_id: id(),
+            colour: Some("#FFD54F".to_owned()),
+        },
+        Command::AddLabel {
+            note_id: id(),
+            label_id: home,
+        },
+        Command::RemoveLabel {
+            note_id: id(),
+            label_id: work,
+        },
+    ];
+
+    for command in commands {
+        let (answer, events) = send_as(&mut shell, 4, command.clone());
+        let failure = Failure::NoteInTrash { note_id: id() };
+        assert_eq!(answer, Reply::Refused { failure }, "{command:?}");
+        assert!(events.is_empty(), "{command:?} raised {events:?}");
+    }
+
+    let card = &fresh_cards(&mut shell, ViewFilter::Trash)[0];
+    assert!(!card.pinned);
+    assert_eq!(card.colour, None);
+    assert_eq!(card.labels, vec!["work".to_owned()]);
+    let mut account = shell.into_account();
+    let note = account.note(&note_id).unwrap();
+    assert!(!note.meta.contains_key(&MetaKey::Archived));
+}
+
+/// What the trash offers still answers there: the two ways out, a move
+/// a pulled trash raced, and opening the note to read it.
+#[test]
+fn the_ways_out_of_the_trash_a_move_and_a_read_answer_as_they_did() {
+    let account = TwoDevices::new();
+    let (mut shell, note_id, _) = a_trashed_note_labelled(&account);
+    let neighbour = created(&mut shell);
+    let id = || note_id.clone();
+
+    let moved = send(
+        &mut shell,
+        Command::MoveNote {
+            note_id: id(),
+            previous_note_id: Some(neighbour),
+            next_note_id: None,
+        },
+    );
+    let opened = send(&mut shell, Command::OpenNote { note_id: id() });
+    let read = send(&mut shell, Command::Note { note_id: id() });
+    let restored = send(&mut shell, Command::Restore { note_id: id() });
+    send(&mut shell, Command::Trash { note_id: id() });
+    let deleted = send(&mut shell, Command::DeleteForever { note_id: id() });
+
+    assert_eq!(moved, Reply::Done);
+    assert_eq!(opened, Reply::Done);
+    let Reply::NoteRead { note } = read else {
+        panic!("the note was not read: {read:?}");
+    };
+    assert!(note.trashed_at.is_some());
+    assert_eq!(restored, Reply::Done);
+    assert_eq!(deleted, Reply::Done);
+}
+
+/// ADR-0013: the stamp is written once, on the way in. A second trash
+/// answers what was asked for, which already holds, and writes nothing,
+/// so the window still runs from the first and no pass pushes the note.
+#[test]
+fn a_second_trash_keeps_the_first_stamp_and_pushes_nothing() {
+    let account = TwoDevices::new();
+    let (mut shell, note_id, _) = a_trashed_note_labelled(&account);
+    let stamped = account.clock.millis() / 1000;
+    account.clock.advance(CADENCE * 2);
+    send(&mut shell, Command::SyncPass);
+    let rows = account.server.rows_of(&note_id).len();
+    account.clock.advance(60_000);
+
+    let answer = send(
+        &mut shell,
+        Command::Trash {
+            note_id: note_id.clone(),
+        },
+    );
+    account.clock.advance(CADENCE * 2);
+    send(&mut shell, Command::SyncPass);
+
+    assert_eq!(answer, Reply::Done);
+    assert_eq!(account.server.rows_of(&note_id).len(), rows);
+    let mut account = shell.into_account();
+    let note = account.note(&note_id).unwrap();
+    assert_eq!(
+        note.meta.get(&MetaKey::TrashedAt),
+        Some(&MetaValue::Integer(stamped))
+    );
+}
+
 // ---- the events, and two devices ----------------------------------------
 
 /// The view ids the events name, in the order they were raised.

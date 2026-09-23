@@ -73,7 +73,8 @@ views:
   ViewWindow(id,off,n)  -> Window { cards }
 notes:
   CreateNote            -> NoteCreated { note_id }
-  SetPinned, SetArchived, SetColour, AddLabel, RemoveLabel,
+  SetPinned, SetArchived, SetColour, AddLabel, RemoveLabel
+                        -> Done, or NoteInTrash
   Trash, Restore, MoveNote                    -> Done
   DeleteForever         -> Done, or NoteNotInTrash
 the editor:
@@ -81,9 +82,9 @@ the editor:
   CloseNote(note_id)    -> Done
   Note(note_id)         -> NoteRead { note }
   Edit(note_id, op)     -> Edited { changed, automatic, caret,
-                                    can_undo, can_redo }
-  Undo(note_id)         -> Edited { .. }
-  Redo(note_id)         -> Edited { .. }
+                                    can_undo, can_redo }, or NoteInTrash
+  Undo(note_id)         -> Edited { .. }, or NoteInTrash
+  Redo(note_id)         -> Edited { .. }, or NoteInTrash
   HoldCaret(id, at)     -> CaretHeld { anchor_id }
   ResolveCaret(id, tok) -> CaretAt { at }
   AttachmentBytes(hash) -> Bytes { bytes }
@@ -191,6 +192,32 @@ DeleteForever refuses a note that is not in the trash:
   SyncPass, so no restore lands between the two. A note the device does
   not hold is NoSuchNote, as for Trash and Restore. A shell says so for
   one card and passes over it in an emptied trash
+A note in the trash takes no write but its two ways out:
+  Edit (every Operation, CaretMoved and the pictures' included), Undo,
+  Redo, SetPinned, SetArchived, SetColour, AddLabel and RemoveLabel
+  answer NoteInTrash, and nothing is written. Keep offers no editing in
+  the trash; a note is restored first. One list in write() names these
+  commands and the stamp is read before the command's own checks, so a
+  trashed note no session holds is NoteInTrash rather than NoteNotOpen;
+  a read that fails decides nothing, and the command answers as it
+  would have. A shell that locks a trashed note still meets the
+  refusal: a pass pulls a trash from another device before the shell
+  hears NoteChanged, and a keystroke sent in that gap reaches a trashed
+  note. The step an undo would have taken is not spent, and undoes once
+  a restore pulled from another device lands. A Restore sent here while
+  the note is open is written through its session and is an undo step
+  of its own, so the next Undo takes that one and trashes the note
+  again. MoveNote is not refused: a drop raced by a
+  pulled trash would say it failed for a card that has left the view,
+  and a rank shows nowhere in the trash. What a pass merges into a
+  trashed note is ADR-0013's and not refused: the check is on this
+  device's commands
+Trash of a note already in the trash writes nothing:
+  Done, and the stamp stays the first trash's, so the window runs from
+  it and the next pass has nothing to push (ADR-0013: the stamp is
+  written once, on the way in). What was asked for already holds, and a
+  refusal would tell the person a note in the trash could not be put
+  there
 PurgeLabel refuses a label that is not in the label trash:
   LabelNotInTrash, carrying the id as sent, and nothing written — the
   label keeps its name and every note keeps it. Deleting a label for
@@ -514,7 +541,8 @@ trashed_at is on the Note and not on the Card:
   notes, every other filter none), so on a card it would be a constant.
   The seconds rather than a flag, so a shell can say how long ago; a
   shell reads "in the trash" as present. OpenNote opens a trashed note
-  all the same: the trash screen shows one read-only
+  all the same: the trash screen shows one read-only, and the core
+  answers every edit to it NoteInTrash
 Operation is a sum type, one variant per editor operation:
   never a struct with a `kind` and six nullable fields. U008 priced that
   shape — thirty lines of "this one was required after all" on the way

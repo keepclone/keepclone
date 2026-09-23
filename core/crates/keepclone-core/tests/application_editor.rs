@@ -1310,29 +1310,259 @@ fn a_restored_note_answers_that_it_is_not_in_the_trash() {
     assert_eq!(read(&mut shell, &note_id).trashed_at, None);
 }
 
-/// The stamp is when the note went to the trash, not when it last
-/// changed: an edit after the trash leaves it where it was.
+fn in_the_trash(note_id: &str) -> Reply {
+    Reply::Refused {
+        failure: Failure::NoteInTrash {
+            note_id: note_id.to_owned(),
+        },
+    }
+}
+
+fn typed(text: &str) -> Operation {
+    Operation::InsertText {
+        at: 0,
+        text: text.to_owned(),
+    }
+}
+
+fn restored(shell: &mut Shell, note_id: &str) {
+    let command = Command::Restore {
+        note_id: note_id.to_owned(),
+    };
+    assert_eq!(send(shell, command), Reply::Done);
+}
+
+/// An open note with "milk" typed into it, in the trash.
+fn a_trashed_note_with_milk(shell: &mut Shell) -> String {
+    let note_id = opened(shell);
+    edited(shell, &note_id, typed("milk"));
+    trash(shell, &note_id);
+    note_id
+}
+
+/// An open note with "milk" typed into it, trashed on the other device
+/// and pulled here: the session's own stack holds the typing alone.
+fn milk_trashed_there(
+    account: &TwoDevices,
+    shell: &mut Shell,
+    there: &mut Shell,
+) -> String {
+    let note_id = opened(shell);
+    edited(shell, &note_id, typed("milk"));
+    send(shell, Command::SyncPass);
+    send(there, Command::SyncPass);
+    trash(there, &note_id);
+    account.clock.advance(CADENCE * 2);
+    send(there, Command::SyncPass);
+    send(shell, Command::SyncPass);
+    note_id
+}
+
+/// Keep edits nothing in the trash, so the core writes nothing into a
+/// note there: the edit is refused by name, the note reads as it did,
+/// and no view or editor is told of a change.
 #[test]
-fn an_edit_after_the_trash_leaves_the_stamp_at_the_trash() {
+fn an_edit_to_a_note_in_the_trash_is_refused_and_writes_nothing() {
     let account = TwoDevices::new();
     let mut shell = account.shell();
-    let note_id = opened(&mut shell);
-    trash(&mut shell, &note_id);
-    let trashed_at = seconds_now(&account);
+    let note_id = a_trashed_note_with_milk(&mut shell);
+    open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+    let before = read(&mut shell, &note_id);
     account.clock.advance(60_000);
 
-    edited(
+    let (answer, events) = send_as(
         &mut shell,
-        &note_id,
-        Operation::InsertText {
-            at: 0,
-            text: "milk".to_owned(),
+        7,
+        Command::Edit {
+            note_id: note_id.clone(),
+            operation: typed("oat "),
+            view: before.view,
         },
     );
 
+    assert_eq!(answer, in_the_trash(&note_id));
+    assert!(events.is_empty(), "{events:?}");
+    let after = read(&mut shell, &note_id);
+    assert_eq!(drawn(&after), "milk");
+    assert_eq!(after.updated_at, before.updated_at);
+    assert_eq!(after.trashed_at, before.trashed_at);
+}
+
+/// Every operation writes into the note, the caret's move included, so
+/// none of them is an exception to the rule.
+#[test]
+fn every_operation_on_a_note_in_the_trash_is_refused() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = a_trashed_note_with_milk(&mut shell);
+    let operations = [
+        Operation::TitleInsert {
+            at: 0,
+            text: "list".to_owned(),
+        },
+        Operation::DeleteText { at: 0, end: 2 },
+        Operation::ToggleMark {
+            at: 0,
+            end: 4,
+            mark: Mark::Bold,
+        },
+        Operation::ShowCheckboxes,
+        Operation::CaretMoved,
+        attach_picture(png("in the trash")),
+    ];
+
+    for operation in operations {
+        let answer = run(&mut shell, &note_id, operation.clone());
+        assert_eq!(answer, in_the_trash(&note_id), "{operation:?}");
+    }
+
     let note = read(&mut shell, &note_id);
-    assert_eq!(note.trashed_at, Some(trashed_at));
-    assert_ne!(note.updated_at, note.trashed_at, "the edit moved nothing");
+    assert_eq!((note.title.as_str(), drawn(&note).as_str()), ("", "milk"));
+    assert!(note.attachments.is_empty());
+    assert!(!note.shows_checkboxes);
+}
+
+/// A picture on a note in the trash stays on it until the note is
+/// restored: taking it off is an edit like any other.
+#[test]
+fn a_picture_on_a_note_in_the_trash_is_not_removed() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, attach_picture(png("kept")));
+    let hash = read(&mut shell, &note_id).attachments[0].hash.clone();
+    trash(&mut shell, &note_id);
+
+    let answer =
+        run(&mut shell, &note_id, Operation::RemoveAttachment { hash });
+
+    assert_eq!(answer, in_the_trash(&note_id));
+    assert_eq!(read(&mut shell, &note_id).attachments.len(), 1);
+}
+
+/// The race a shell's lock cannot close: a pass pulls a trash made on
+/// another device before the shell hears of it, and a keystroke sent in
+/// that gap is refused rather than written into the trashed note.
+#[test]
+fn a_note_trashed_elsewhere_and_pulled_while_open_refuses_the_next_edit() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let mut there = account.shell();
+    let note_id = milk_trashed_there(&account, &mut shell, &mut there);
+
+    let answer = run(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 4,
+            text: "!".to_owned(),
+        },
+    );
+
+    assert_eq!(answer, in_the_trash(&note_id));
+    assert_eq!(drawn(&read(&mut shell, &note_id)), "milk");
+}
+
+/// The refusal is the trash's and not the note's: restored, the edit it
+/// refused applies.
+#[test]
+fn a_restored_note_takes_the_edit_it_refused_in_the_trash() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = a_trashed_note_with_milk(&mut shell);
+    let refused = run(&mut shell, &note_id, typed("oat "));
+    restored(&mut shell, &note_id);
+
+    edited(&mut shell, &note_id, typed("oat "));
+
+    assert_eq!(refused, in_the_trash(&note_id));
+    assert_eq!(drawn(&read(&mut shell, &note_id)), "oat milk");
+}
+
+/// Undo and redo rewrite the note, so the trash refuses them too; the
+/// step they would have taken is not spent, and undoes once the note is
+/// out of the trash.
+#[test]
+fn an_undo_step_made_before_the_trash_undoes_once_the_note_is_restored() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let mut there = account.shell();
+    let note_id = milk_trashed_there(&account, &mut shell, &mut there);
+    let undo = Command::Undo {
+        note_id: note_id.clone(),
+    };
+    let redo = Command::Redo {
+        note_id: note_id.clone(),
+    };
+
+    let undone_in_the_trash = send(&mut shell, undo.clone());
+    let redone_in_the_trash = send(&mut shell, redo);
+    let while_trashed = read(&mut shell, &note_id);
+    restored(&mut there, &note_id);
+    account.clock.advance(CADENCE * 2);
+    send(&mut there, Command::SyncPass);
+    send(&mut shell, Command::SyncPass);
+    let undone = send(&mut shell, undo);
+
+    assert_eq!(undone_in_the_trash, in_the_trash(&note_id));
+    assert_eq!(redone_in_the_trash, in_the_trash(&note_id));
+    assert_eq!(drawn(&while_trashed), "milk");
+    assert!(while_trashed.can_undo);
+    assert!(matches!(undone, Reply::Edited { .. }), "{undone:?}");
+    assert_eq!(drawn(&read(&mut shell, &note_id)), "");
+}
+
+/// The trash is the reason a shell has to hear, whatever else would
+/// refuse the command: an edit to a trashed note no session holds is
+/// answered by the trash, not by the closed session.
+#[test]
+fn an_edit_to_a_closed_note_in_the_trash_answers_the_trash() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = a_trashed_note_with_milk(&mut shell);
+    let close = Command::CloseNote {
+        note_id: note_id.clone(),
+    };
+    send(&mut shell, close);
+
+    let answer = run(&mut shell, &note_id, typed("oat "));
+
+    assert_eq!(answer, in_the_trash(&note_id));
+}
+
+/// The read of the stamp decides nothing it cannot: a live note no
+/// session holds is still not open, and a note this device does not
+/// hold still answers as it did.
+#[test]
+fn an_edit_the_trash_does_not_refuse_answers_as_it_did() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let close = Command::CloseNote {
+        note_id: note_id.clone(),
+    };
+    send(&mut shell, close);
+
+    let closed = run(&mut shell, &note_id, typed("oat "));
+    let missing = run(&mut shell, "note-nobody-wrote", typed("oat "));
+
+    assert_eq!(
+        closed,
+        Reply::Refused {
+            failure: Failure::NoteNotOpen {
+                note_id: note_id.clone(),
+            },
+        }
+    );
+    assert!(
+        !matches!(
+            missing,
+            Reply::Refused {
+                failure: Failure::NoteInTrash { .. }
+            }
+        ),
+        "{missing:?}"
+    );
 }
 
 /// A note trashed, restored and trashed again answers the second trash:

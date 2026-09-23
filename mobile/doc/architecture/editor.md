@@ -416,10 +416,11 @@ a value after the lock: not sent; the field is written back to what the
                         read-only by then, so this is only a value that
                         crossed the lock
 a keystroke in flight:  a trash pulled while one is out is drawn once it
-                        is answered. A keystroke the core refuses because
-                        the note is already trashed is a refusal like
-                        any other: the reconcile drops it from the field
-                        and draws the lock with it
+                        is answered. A keystroke the core refuses with
+                        NoteInTrash, because the note is already
+                        trashed, is a refusal like any other: the
+                        reconcile drops it from the field and draws the
+                        lock with it
 a composition open:     does not hold the lock back, since no write-back
                         waits for one. At the lock every field is put
                         back to the note's text with its region cleared:

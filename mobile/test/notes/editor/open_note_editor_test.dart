@@ -825,7 +825,7 @@ void main() {
       final core = _Core(body: 'milk');
       final editor = await _opened(core);
       core.trashedAt = 1;
-      core.refusesTheNextEdit(const Failure.internal(message: 'in the trash'));
+      core.refusesTheNextEdit(const Failure.noteInTrash(noteId: _noteId));
 
       _types(editor, 'milk!', caret: 5);
       await _settle();
@@ -922,7 +922,7 @@ void main() {
         core
           ..body = 'milk oat'
           ..trashedAt = 1
-          ..refusesTheNextEdit(const Failure.internal(message: 'in the trash'));
+          ..refusesTheNextEdit(const Failure.noteInTrash(noteId: _noteId));
 
         _types(
           editor,

@@ -341,7 +341,17 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     /// The commands that move the account rather than read it.
+    ///
+    /// **A note in the trash is read before a write reaches it**, for
+    /// every command [`writes_into_the_note`] names, and ahead of the
+    /// command's own checks: whatever else would refuse it, the trash is
+    /// the reason the shell has to hear.
     fn write(&mut self, command: Command) -> Reply {
+        if writes_into_the_note(&command)
+            && let Some(refusal) = self.refused_in_the_trash(&command)
+        {
+            return refusal;
+        }
         match command {
             Command::CreateNote => self.create_note(),
             Command::SetPinned { note_id, pinned } => self.write_meta(
@@ -641,6 +651,30 @@ fn no_such_view(view_id: &str) -> Reply {
             view_id: view_id.to_owned(),
         },
     }
+}
+
+/// The commands a note in the trash refuses with
+/// [`Failure::NoteInTrash`]: every write into the note itself. Keep
+/// offers none of them in the trash, where a note is restored first.
+///
+/// **`MoveNote` is not one of them.** A drop the shell sent before it
+/// heard of a pulled trash would otherwise say it failed, for a card
+/// that has left the view; the rank shows nowhere in the trash, and a
+/// restored note lands where the person dropped it. `Trash` is not one
+/// either: a second one writes nothing and answers `Done`.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn writes_into_the_note(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Edit { .. }
+            | Command::Undo { .. }
+            | Command::Redo { .. }
+            | Command::SetPinned { .. }
+            | Command::SetArchived { .. }
+            | Command::SetColour { .. }
+            | Command::AddLabel { .. }
+            | Command::RemoveLabel { .. }
+    )
 }
 
 /// Whether the command writes the account, which is what a view has to

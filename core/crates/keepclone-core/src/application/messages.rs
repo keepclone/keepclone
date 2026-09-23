@@ -655,6 +655,21 @@ pub enum Failure {
     NoteNotInTrash {
         note_id: String,
     },
+    /// The note is in the trash, and the command would write into it:
+    /// an [`Command::Edit`] of any [`Operation`], [`Command::Undo`],
+    /// [`Command::Redo`], [`Command::SetPinned`],
+    /// [`Command::SetArchived`], [`Command::SetColour`],
+    /// [`Command::AddLabel`] or [`Command::RemoveLabel`]. Nothing was
+    /// written. Keep edits nothing in the trash; a note leaves it by
+    /// [`Command::Restore`] or [`Command::DeleteForever`].
+    ///
+    /// A shell that locks a trashed note still meets this: a pass pulls
+    /// a trash from another device before the shell hears of it, so a
+    /// keystroke sent in that gap reaches a trashed note. The shell
+    /// drops it and draws the note as it stands.
+    NoteInTrash {
+        note_id: String,
+    },
     /// The token was spent, belongs to another note, or names a position
     /// this note's document will no longer place. The shell puts the
     /// caret where it last drew it.
