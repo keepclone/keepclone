@@ -420,9 +420,9 @@ nothing on this page's surface changes when it lands.
 ## A list command on an open note is an undo step
 
 A register written to a note an editor holds open goes through that
-session — `purge_label` already works this way — so undo and the anchors
-stay consistent. The consequence is that pinning from the list while an
-editor holds the note open puts the pin one Ctrl-Z away. It is what
+session, so undo and the anchors stay consistent. The consequence is
+that pinning from the list while an editor holds the note open puts the
+pin one Ctrl-Z away. It is what
 `NoteOperation::SetMeta` already does, so it is consistent rather than
 new; the alternative, writing the stored note under a live session,
 loses the write, because the session goes on writing the whole document
@@ -906,6 +906,15 @@ takes the label off every note that carried it and cuts the labels
 record's history, so the name is in no row the account keeps (ADR-0018,
 `B037`) — and asking for that name again makes a new label, never the
 purged one resurrected.
+
+On a note an editor holds open, the purge goes through the session too,
+but as no undo step: one commit outside undo takes every id off
+(`Session::strip_labels`). The label went from the labels screen, not
+from the note, and a note's undo is about the person's edits to it
+(ADR-0039 r9), as Keep's is. An undo step there would bring back ids
+that resolve to nothing: a press that shows no change, and writes the
+ids back onto the note on every device. The person's own last edit
+stays the next undo, and its redo brings back no id either.
 
 Merged and purged ids are in no list: an alias is not a label anybody
 chose, and a purged one has no name left to draw.

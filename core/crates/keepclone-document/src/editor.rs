@@ -46,7 +46,8 @@ pub use lines::{delete_forward, join_with_previous, set_heading, split_line};
 pub use text::{
     add_attachment, add_label, clear_marks, clear_meta, delete_spans,
     delete_text, insert_text, remove_attachment, remove_label, remove_labels,
-    set_meta, title_delete, title_delete_spans, title_insert, toggle_mark,
+    set_meta, strip_labels, title_delete, title_delete_spans, title_insert,
+    toggle_mark,
 };
 
 use std::ops::Range;

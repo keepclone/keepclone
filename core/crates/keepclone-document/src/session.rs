@@ -429,6 +429,28 @@ impl<D: Document> Session<D> {
         })
     }
 
+    /// Takes off every id in `ids` the note carries, for a purge, in one
+    /// commit that is no undo step of this device: the label went from
+    /// the labels screen, not from this note's editor (ADR-0018,
+    /// ADR-0039 r9), so no undo here brings a purged id back. The
+    /// pending toggle, the armed edit and the typing step stay, as on an
+    /// import: a strip is no edit at the caret. Loro splits the typing
+    /// at a commit outside undo but keeps the group open, so typing on
+    /// after one is a step of its own, and a strip that writes nothing
+    /// splits nothing. Says whether it wrote.
+    pub fn strip_labels(
+        &mut self,
+        ids: &BTreeSet<String>,
+    ) -> Result<bool, DocumentError> {
+        let document = &mut self.document;
+        document.commit();
+        let stripped = editor::strip_labels(document, ids)?;
+        if stripped {
+            document.commit_outside_undo();
+        }
+        Ok(stripped)
+    }
+
     pub fn add_attachment(
         &mut self,
         reference: &AttachmentRef,

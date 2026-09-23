@@ -438,9 +438,11 @@ goes. Four rules hold for all of them:
 - **One operation, one commit, one undo step.** The exceptions are the
   two automatic edits below, each a second commit of its own, and
   `remove_labels`, a commit per id it takes off, which the session
-  holds in one undo group so it stays one undo step. The session's
-  untick of a ticked item holding an unticked row (Checkboxes)
-  is no operation: a commit outside undo, after an import, undo or redo.
+  holds in one undo group so it stays one undo step. Two writes of the
+  session are no operation, each a commit outside undo: its untick of a
+  ticked item holding an unticked row (Checkboxes), after an import,
+  undo or redo, and `strip_labels`, a purge taking a label's ids off an
+  open note.
 - **An operation that would change nothing writes nothing** — no commit,
   no undo step — because every change is a delta another device has to
   receive.
@@ -1004,6 +1006,9 @@ add_label / remove_label: a member added, or a non-member removed,
                           writes nothing
 remove_labels(ids):       remove_label per id; through a session one
                           undo step for all of them
+strip_labels(ids):        every id the note carries taken off, not
+                          committed; through a session one commit
+                          outside undo, for a purge (ADR-0018)
 add_attachment(ref):      an identical reference writes nothing; the
                           same hash with other dimensions is a new add
 remove_attachment(hash):  every add of that hash
@@ -1093,6 +1098,7 @@ trap:
   binds:
     - core/crates/keepclone-document/src/session.rs
     - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-core/src/account/labels.rs
 ```
 
 Every local commit is an undo step to Loro's `UndoManager`, including
@@ -1109,6 +1115,18 @@ writes of an operation must be committed before the repair writes, or
 the origin
 takes them out of undo too: every path into the repair (import, undo,
 redo) commits first.
+
+A purge is the second such write. The label went from the labels
+screen, not from this note's editor (ADR-0039 r9: undo is about the
+person's edits to the note), so `Session::strip_labels` takes its ids
+off an open note in one commit outside undo. Recorded instead, the
+next undo would put back ids that resolve to nothing — a press that
+shows no change and writes the ids back onto the note on every device,
+undoing ADR-0018's strip. It commits first, as the repair does, and
+leaves the typing step open. Measured on Loro 1.16: a commit outside
+undo inside an open group folds into no step and does not close the
+group, but the typing before it and after it undo as two steps. A
+strip that takes nothing off writes nothing, so it splits nothing.
 
 ### An undo stack may not outlive the history it stands on
 

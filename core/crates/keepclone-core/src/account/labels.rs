@@ -108,7 +108,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Purges a label, and takes it and its aliases off every note that
     /// carries them, open ones included, in one write. The label's name
     /// is gone from the entry, so the write cuts the labels record's
-    /// history and the name is in no row the account keeps.
+    /// history and the name is in no row the account keeps. On an open
+    /// note the ids come off as no undo step
+    /// ([`keepclone_document::Session::strip_labels`]):
+    /// no undo in its editor brings a purged id back.
     pub fn purge_label(&mut self, label_id: &str) -> Result<(), AccountError> {
         let now = self.seconds();
         let (Some(labels_id), mut labels) = self.labels_view()? else {
@@ -129,10 +132,8 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         let mut open = BTreeSet::new();
         for (note_id, session) in &mut self.open_notes {
             session.stamp_commits_at(now);
-            for id in &carried {
-                if session.remove_label(id)?.changed {
-                    open.insert(note_id.clone());
-                }
+            if session.strip_labels(&carried)? {
+                open.insert(note_id.clone());
             }
         }
         let mut edits =

@@ -9,7 +9,7 @@ mod two_devices;
 
 use keepclone_core::application::{
     Card, CardAttachment, Command, CoreEvent, Delivery, Failure, Heading,
-    Origin, PassOutcome, PreviewRun, Reply, ViewFilter, ViewSort,
+    Operation, Origin, PassOutcome, PreviewRun, Reply, ViewFilter, ViewSort,
 };
 use keepclone_core::{
     Heading as LineHeading, Mark, MetaKey, MetaValue, NoteOperation,
@@ -1788,4 +1788,122 @@ fn one_undo_puts_back_a_merged_label_an_open_note_lost_and_one_redo() {
             ..
         }
     ));
+}
+
+/// Deletes the label for good through the shell, trashing it first as
+/// the labels screen does.
+fn purged(shell: &mut Shell, label_id: &str) {
+    let label_id = label_id.to_owned();
+    let trash = Command::TrashLabel {
+        label_id: label_id.clone(),
+    };
+    assert_eq!(send(shell, trash), Reply::Done);
+    assert_eq!(send(shell, Command::PurgeLabel { label_id }), Reply::Done);
+}
+
+/// The note's title and the ids its own set holds, read on the account
+/// under the shell, and a shell over that account again.
+fn title_and_ids(
+    shell: Shell,
+    note_id: &str,
+) -> (Shell, String, BTreeSet<String>) {
+    let mut device = shell.into_account();
+    let note = device.note(note_id).unwrap();
+    (
+        keepclone_core::Application::new(device),
+        note.title,
+        note.labels,
+    )
+}
+
+/// A shell over a laptop holding open a note that carries both ids of a
+/// merged label, with nothing to undo yet; the note's id and the
+/// survivor's.
+fn an_open_note_carrying_a_merged_label() -> (Shell, String, String) {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    let note_id = a_note_carrying(&mut laptop, &[&survivor, &alias]);
+    laptop.open_note(&note_id).unwrap();
+    (keepclone_core::Application::new(laptop), note_id, survivor)
+}
+
+#[test]
+fn purging_a_label_leaves_an_open_note_no_undo_step_and_no_id_to_undo() {
+    let (mut shell, note_id, survivor) = an_open_note_carrying_a_merged_label();
+
+    purged(&mut shell, &survivor);
+    let undo = Command::Undo {
+        note_id: note_id.clone(),
+    };
+    let undone = send(&mut shell, undo);
+
+    assert!(
+        matches!(
+            undone,
+            Reply::Edited {
+                changed: false,
+                can_undo: false,
+                ..
+            }
+        ),
+        "the purge left the note an undo step: {undone:?}"
+    );
+    let (_, _, carried) = title_and_ids(shell, &note_id);
+    assert!(carried.is_empty(), "an undo brought back {carried:?}");
+}
+
+/// The view the core holds for an open note, which is the one a shell
+/// drawing it as it stands computes against.
+fn current_view(shell: &mut Shell, note_id: &str) -> u32 {
+    let read = Command::Note {
+        note_id: note_id.to_owned(),
+    };
+    match send(shell, read) {
+        Reply::NoteRead { note } => note.view,
+        other => panic!("the note was not read: {other:?}"),
+    }
+}
+
+fn title_typed(shell: &mut Shell, note_id: &str, text: &str) {
+    let view = current_view(shell, note_id);
+    let operation = Operation::TitleInsert {
+        at: 0,
+        text: text.to_owned(),
+    };
+    let command = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation,
+        view,
+    };
+    assert!(matches!(send(shell, command), Reply::Edited { .. }));
+}
+
+#[test]
+fn an_edit_made_before_a_purge_is_one_undo_away_and_brings_back_no_id() {
+    let (mut shell, note_id, survivor) = an_open_note_carrying_a_merged_label();
+    title_typed(&mut shell, &note_id, "oat ");
+    purged(&mut shell, &survivor);
+
+    let note = || note_id.clone();
+    let undone = send(&mut shell, Command::Undo { note_id: note() });
+    let (mut shell, after_undo, ids_after_undo) =
+        title_and_ids(shell, &note_id);
+    let redone = send(&mut shell, Command::Redo { note_id: note() });
+    let (_, after_redo, ids_after_redo) = title_and_ids(shell, &note_id);
+
+    assert_eq!(after_undo, "milk");
+    assert!(
+        matches!(
+            undone,
+            Reply::Edited {
+                can_undo: false,
+                ..
+            }
+        ),
+        "one undo left another step: {undone:?}"
+    );
+    assert!(ids_after_undo.is_empty(), "undo brought {ids_after_undo:?}");
+    assert_eq!(after_redo, "oat milk");
+    assert!(ids_after_redo.is_empty(), "redo brought {ids_after_redo:?}");
+    assert!(matches!(redone, Reply::Edited { changed: true, .. }));
 }

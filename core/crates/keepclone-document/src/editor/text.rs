@@ -470,6 +470,22 @@ pub fn remove_labels<D: Document>(
     })
 }
 
+/// Takes off every id in `ids` the note carries, for a purge (ADR-0018).
+/// Says whether it wrote; does not commit, so the caller decides whose
+/// undo step it is, if anyone's.
+pub fn strip_labels<D: Document>(
+    document: &mut D,
+    ids: &BTreeSet<String>,
+) -> Result<bool, DocumentError> {
+    let carried = document.labels();
+    let mut changed = false;
+    for id in ids.iter().filter(|id| carried.contains(*id)) {
+        document.remove_label(id)?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
 /// Adds a blob reference; the same reference again writes nothing.
 pub fn add_attachment<D: Document>(
     document: &mut D,

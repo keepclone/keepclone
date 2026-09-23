@@ -1,14 +1,17 @@
 //! What lives only while a note is open: the automatic edit a backspace
-//! takes back, the mark toggled under a caret, the typing step, and a
-//! caret held across an import (`frontend/doc/architecture/
+//! takes back, the mark toggled under a caret, the typing step, a caret
+//! held across an import (`frontend/doc/architecture/
 //! editor-screen.md`, "A list marker is text on the line" and
-//! "Formatting belongs to the body"; D4, D13, D14).
+//! "Formatting belongs to the body"; D4, D13, D14), and the ids a purge
+//! strips outside undo.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod support;
 
-use keepclone_document::{Document, Mark, TYPING_STEP_MILLISECONDS};
+use std::collections::BTreeSet;
+
+use keepclone_document::{Document, Mark, TYPING_STEP_MILLISECONDS, editor};
 use support::*;
 
 /// Types `text` one character at a time from `at`, as a keyboard does.
@@ -252,4 +255,107 @@ fn a_forward_delete_disarms_the_automatic_edit() {
     session.backspace(2).unwrap();
 
     assert_eq!(texts(&session), ["•b"]);
+}
+
+// ---- the ids a purge strips -----------------------------------------------
+
+fn ids(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+/// A session over a note carrying `labels`, with nothing to undo yet.
+fn carrying(labels: &[&str]) -> (Tested, ManualClock) {
+    let mut document = document_with(&[plain("")]);
+    for label in labels {
+        editor::add_label(&mut document, label).unwrap();
+    }
+    session_over(reopened(&document))
+}
+
+#[test]
+fn stripping_ids_the_note_does_not_carry_answers_false_and_writes_nothing() {
+    let (mut session, _) = carrying(&["home"]);
+    let mut document = document_with(&[]);
+    editor::add_label(&mut document, "home").unwrap();
+    let absent = ids(&["work", "trip"]);
+    let before = session.document().version();
+
+    let stripped_here = editor::strip_labels(&mut document, &absent).unwrap();
+    let stripped = session.strip_labels(&absent).unwrap();
+
+    assert!(!stripped_here);
+    assert!(!stripped);
+    assert!(wrote_nothing(&session, &before));
+    assert_eq!(session.note().labels, ids(&["home"]));
+}
+
+#[test]
+fn a_strip_inside_a_typing_step_leaves_the_step_one_undo_and_no_id() {
+    let (mut session, _) = carrying(&["work", "home"]);
+    type_in(&mut session, 0, "tea");
+
+    session.strip_labels(&ids(&["work"])).unwrap();
+    session.undo().unwrap();
+    let after_undo = (texts(&session), session.note().labels);
+    let another_step = session.can_undo();
+    session.redo().unwrap();
+
+    assert_eq!(after_undo, (vec!["".to_owned()], ids(&["home"])));
+    assert!(!another_step, "one undo left another step");
+    assert_eq!(texts(&session), ["tea"]);
+    assert_eq!(session.note().labels, ids(&["home"]));
+}
+
+#[test]
+fn typing_on_after_a_strip_is_a_step_of_its_own() {
+    let (mut session, _) = carrying(&["work", "home"]);
+    type_in(&mut session, 0, "tea");
+    session.strip_labels(&ids(&["work"])).unwrap();
+    type_in(&mut session, 3, "cup");
+
+    session.undo().unwrap();
+    let after_one = texts(&session);
+    session.undo().unwrap();
+
+    assert_eq!(after_one, ["tea"]);
+    assert_eq!(texts(&session), [""]);
+    assert!(!session.can_undo());
+    assert_eq!(session.note().labels, ids(&["home"]));
+}
+
+#[test]
+fn a_strip_of_ids_the_note_does_not_carry_leaves_the_typing_one_step() {
+    let (mut session, _) = carrying(&["home"]);
+    type_in(&mut session, 0, "tea");
+
+    let stripped = session.strip_labels(&ids(&["work"])).unwrap();
+    type_in(&mut session, 3, "cup");
+    session.undo().unwrap();
+
+    assert!(!stripped);
+    assert_eq!(texts(&session), [""]);
+    assert!(!session.can_undo());
+}
+
+#[test]
+fn a_toggle_pressed_before_a_strip_still_shapes_the_next_keystroke() {
+    let (mut session, _) = carrying(&["work"]);
+    session.toggle_mark(0..0, Mark::Bold).unwrap();
+
+    session.strip_labels(&ids(&["work"])).unwrap();
+    type_in(&mut session, 0, "c");
+
+    assert!(bold_at(&session, 0));
+}
+
+#[test]
+fn the_backspace_after_a_strip_still_takes_the_automatic_edit_back() {
+    let (mut session, _) = carrying(&["work"]);
+    type_in(&mut session, 0, "* ");
+    assert_eq!(texts(&session), ["• "]);
+
+    session.strip_labels(&ids(&["work"])).unwrap();
+    session.backspace(2).unwrap();
+
+    assert_eq!(texts(&session), ["* "]);
 }
