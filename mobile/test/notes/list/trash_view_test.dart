@@ -8,6 +8,7 @@ import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/editor/note_editor_screen.dart';
 import 'package:keepclone/notes/list/notes_list_screen.dart';
+import 'package:keepclone/notes/list/trash_view.dart';
 import 'package:keepclone/notes/list/widgets/note_card.dart';
 import 'package:keepclone/notes/list/widgets/selection_app_bar.dart';
 import 'package:keepclone/notes/list/widgets/trash_card_actions.dart';
@@ -546,8 +547,39 @@ void main() {
       check(trash.sentSince<Command_Restore>(from)).length.equals(1);
     });
 
-    testWidgets('a second tap on Delete forever while the first is out '
-        'asks nothing and sends nothing more', (tester) async {
+    testWidgets('a second Delete forever that reaches the handler while '
+        'the first is out asks nothing and sends nothing more', (tester) async {
+      final trash = _Trash([_Note('a'), _Note('b')]);
+      final withheld = _Withholding(
+        trash.core,
+        (command) => command is Command_DeleteForever,
+      );
+      await _pump(tester, withheld);
+      final from = trash.core.commands.length;
+
+      // Called, not tapped: pushing the first question makes the
+      // Navigator absorb every pointer until the next frame, and that
+      // frame draws the buttons off, so no tap reaches the handler's
+      // own guard. Two calls in one frame are what it is there for.
+      final view = tester.widget<TrashView>(find.byType(TrashView));
+      view.onDeleteForever(view.cards.first);
+      view.onDeleteForever(view.cards.last);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Delete forever'));
+      await tester.pump();
+
+      check(
+        trash.sentSince<Command_DeleteForever>(from).map((c) => c.noteId),
+      ).deepEquals(['a']);
+      withheld.release();
+      await tester.pumpAndSettle();
+      check(trash.sentSince<Command_DeleteForever>(from)).length.equals(1);
+    });
+
+    testWidgets('while one Delete forever is out, every other is drawn off', (
+      tester,
+    ) async {
       final trash = _Trash([_Note('a'), _Note('b')]);
       final withheld = _Withholding(
         trash.core,
@@ -560,6 +592,13 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'Delete forever'));
       await tester.pump();
 
+      final other = tester.widget<IconButton>(
+        find.ancestor(
+          of: _action('Delete forever', 'b'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      check(other.onPressed).isNull();
       await tester.tap(_action('Delete forever', 'b'));
       await tester.pumpAndSettle();
 
