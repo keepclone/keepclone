@@ -607,8 +607,8 @@ the window line:                TrashWindow's days, above the cards,
 sections:                       one masonry, no Pinned header; the
                                 pinned count is not read
 a tap:                          the editor with readOnly: true — the
-                                note carries no trashed flag, so the
-                                screen that opened it says so
+                                trash screen says so, rather than the
+                                editor reading the note's trashedAt
 Empty trash:                    n DeleteForever through actOnEach, over
                                 the ids the view holds once the question
                                 is answered; the view paused for the run

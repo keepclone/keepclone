@@ -205,6 +205,7 @@ final class _Trash {
     checkedRows: [ChecklistRow(line: 1, parent: null, context: false)],
     pinned: false,
     archived: false,
+    trashedAt: 1700000000,
     canUndo: false,
     canRedo: false,
   );
@@ -229,6 +230,7 @@ final class _Trash {
     checkedRows: const [],
     pinned: false,
     archived: false,
+    trashedAt: 1700000000,
     canUndo: false,
     canRedo: false,
   );

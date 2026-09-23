@@ -308,6 +308,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Line> dco_decode_list_line(dynamic raw);
 
   @protected
+  List<NoteWithPicturesTooLarge> dco_decode_list_note_with_pictures_too_large(
+    dynamic raw,
+  );
+
+  @protected
   List<Notice> dco_decode_list_notice(dynamic raw);
 
   @protected
@@ -342,6 +347,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoteLayout dco_decode_note_layout(dynamic raw);
+
+  @protected
+  NoteWithPicturesTooLarge dco_decode_note_with_pictures_too_large(dynamic raw);
 
   @protected
   Notice dco_decode_notice(dynamic raw);
@@ -746,6 +754,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Line> sse_decode_list_line(SseDeserializer deserializer);
 
   @protected
+  List<NoteWithPicturesTooLarge> sse_decode_list_note_with_pictures_too_large(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<Notice> sse_decode_list_notice(SseDeserializer deserializer);
 
   @protected
@@ -782,6 +795,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoteLayout sse_decode_note_layout(SseDeserializer deserializer);
+
+  @protected
+  NoteWithPicturesTooLarge sse_decode_note_with_pictures_too_large(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Notice sse_decode_notice(SseDeserializer deserializer);
@@ -1276,6 +1294,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_line(List<Line> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_note_with_pictures_too_large(
+    List<NoteWithPicturesTooLarge> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_notice(List<Notice> self, SseSerializer serializer);
 
   @protected
@@ -1325,6 +1349,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_note_layout(NoteLayout self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_note_with_pictures_too_large(
+    NoteWithPicturesTooLarge self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_notice(Notice self, SseSerializer serializer);

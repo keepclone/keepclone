@@ -20,10 +20,12 @@
 use std::collections::BTreeSet;
 
 use keepclone_crypto::blob_envelope::{open_blob, seal_blob};
-use keepclone_document::{AttachmentRef, Document, Edit};
+use keepclone_document::{
+    AttachmentRef, Document, Edit, MetaKey, MetaValue, Note,
+};
 use keepclone_sync::{BlobState, Clock, Downloaded, Http, Undelivered};
 
-use super::{Account, AccountError, TransferOutcome};
+use super::{Account, AccountError, NoteListing, TransferOutcome};
 use crate::image::{MAX_PIXELS, MAX_PLAINTEXT_BYTES, sniff_media_type};
 
 /// What this device still owes the account, by address, as one plain
@@ -40,6 +42,15 @@ pub struct UndeliveredAttachments {
     /// Sealed here and refused by the account as past its per-blob
     /// ceiling (a 413).
     pub too_large: BTreeSet<String>,
+}
+
+/// A live note naming pictures the account refused as too large, and
+/// how many of its pictures that is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefusedPictures {
+    pub note_id: String,
+    /// One or more: a note naming none is not one of these.
+    pub count: usize,
 }
 
 impl From<Undelivered> for UndeliveredAttachments {
@@ -214,15 +225,17 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(self.engine.undelivered_blobs()?.into())
     }
 
-    /// The notes naming a picture the account refused as too large, in
-    /// id order; empty when there are none.
+    /// The live notes naming a picture the account refused as too large,
+    /// each with how many of its pictures that is, in id order; empty
+    /// when there are none. A trashed note is left out: nothing can be
+    /// done about it in the trash, and a restore brings it back here.
     ///
     /// Asks the blob table first, and decodes no note unless a refused
     /// row exists: the status is read after every writing command, and a
     /// walk of every note there would be one per keystroke.
     pub fn notes_with_refused_attachments(
         &mut self,
-    ) -> Result<Vec<String>, AccountError> {
+    ) -> Result<Vec<RefusedPictures>, AccountError> {
         if !self.engine.holds_refused_blobs()? {
             return Ok(Vec::new());
         }
@@ -230,14 +243,8 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(self
             .notes()?
             .into_iter()
-            .filter(|listing| {
-                listing
-                    .note
-                    .attachments
-                    .iter()
-                    .any(|entry| refused.contains(&entry.hash))
-            })
-            .map(|listing| listing.id)
+            .filter(|listing| !is_trashed(&listing.note))
+            .filter_map(|listing| refused_in(listing, &refused))
             .collect())
     }
 
@@ -315,4 +322,31 @@ struct DescribedPicture {
     media_type: &'static str,
     width: u32,
     height: u32,
+}
+
+/// How many of the listed note's pictures are among `refused`, or
+/// nothing when none is.
+fn refused_in(
+    listing: NoteListing,
+    refused: &BTreeSet<String>,
+) -> Option<RefusedPictures> {
+    let count = listing
+        .note
+        .attachments
+        .iter()
+        .filter(|entry| refused.contains(&entry.hash))
+        .count();
+    (count > 0).then_some(RefusedPictures {
+        note_id: listing.id,
+        count,
+    })
+}
+
+/// Whether the note stands in the trash, read from its stamp as the
+/// views read it (ADR-0013).
+fn is_trashed(note: &Note) -> bool {
+    matches!(
+        note.meta.get(&MetaKey::TrashedAt),
+        Some(MetaValue::Integer(_))
+    )
 }

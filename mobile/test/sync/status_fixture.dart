@@ -17,7 +17,7 @@ Status aStatus({
   int heldCount = 0,
   int quarantinedCount = 0,
   List<String> notesWaitingForRoom = const [],
-  List<String> notesWithPicturesTooLarge = const [],
+  List<NoteWithPicturesTooLarge> notesWithPicturesTooLarge = const [],
   bool hasUndeliveredWork = false,
   int? lastSyncedAt,
   bool isStale = false,
@@ -103,6 +103,7 @@ Note aNote({String title = 'Shopping', String body = 'milk', int view = 1}) =>
       checkedRows: const [],
       pinned: false,
       archived: false,
+      trashedAt: null,
       canUndo: false,
       canRedo: false,
     );

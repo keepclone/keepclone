@@ -224,6 +224,7 @@ Note _note(Map<String, Object?> it) => Note(
   ).map(_checklistRow).toList(growable: false),
   pinned: _bool(it, 'pinned'),
   archived: _bool(it, 'archived'),
+  trashedAt: _maybeInt(it, 'trashedAt'),
   colour: _maybeString(it, 'colour'),
   updatedAt: _maybeInt(it, 'updatedAt'),
   canUndo: _bool(it, 'canUndo'),

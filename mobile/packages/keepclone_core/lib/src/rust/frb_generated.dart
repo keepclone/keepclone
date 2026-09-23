@@ -2391,6 +2391,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<NoteWithPicturesTooLarge> dco_decode_list_note_with_pictures_too_large(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_note_with_pictures_too_large)
+        .toList();
+  }
+
+  @protected
   List<Notice> dco_decode_list_notice(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_notice).toList();
@@ -2454,8 +2464,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Note dco_decode_note(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
     return Note(
       view: dco_decode_u_32(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -2467,10 +2477,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       checkedRows: dco_decode_list_checklist_row(arr[7]),
       pinned: dco_decode_bool(arr[8]),
       archived: dco_decode_bool(arr[9]),
-      colour: dco_decode_opt_String(arr[10]),
-      updatedAt: dco_decode_opt_box_autoadd_i_64(arr[11]),
-      canUndo: dco_decode_bool(arr[12]),
-      canRedo: dco_decode_bool(arr[13]),
+      trashedAt: dco_decode_opt_box_autoadd_i_64(arr[10]),
+      colour: dco_decode_opt_String(arr[11]),
+      updatedAt: dco_decode_opt_box_autoadd_i_64(arr[12]),
+      canUndo: dco_decode_bool(arr[13]),
+      canRedo: dco_decode_bool(arr[14]),
     );
   }
 
@@ -2478,6 +2489,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   NoteLayout dco_decode_note_layout(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return NoteLayout.values[raw as int];
+  }
+
+  @protected
+  NoteWithPicturesTooLarge dco_decode_note_with_pictures_too_large(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return NoteWithPicturesTooLarge(
+      noteId: dco_decode_String(arr[0]),
+      pictureCount: dco_decode_u_32(arr[1]),
+    );
   }
 
   @protected
@@ -2976,7 +3001,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       heldCount: dco_decode_u_32(arr[8]),
       quarantinedCount: dco_decode_u_32(arr[9]),
       notesWaitingForRoom: dco_decode_list_String(arr[10]),
-      notesWithPicturesTooLarge: dco_decode_list_String(arr[11]),
+      notesWithPicturesTooLarge: dco_decode_list_note_with_pictures_too_large(
+        arr[11],
+      ),
       hasUndeliveredWork: dco_decode_bool(arr[12]),
       lastSyncedAt: dco_decode_opt_box_autoadd_i_64(arr[13]),
       isStale: dco_decode_bool(arr[14]),
@@ -4272,6 +4299,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<NoteWithPicturesTooLarge> sse_decode_list_note_with_pictures_too_large(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <NoteWithPicturesTooLarge>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_note_with_pictures_too_large(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<Notice> sse_decode_list_notice(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -4381,6 +4422,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_checkedRows = sse_decode_list_checklist_row(deserializer);
     var var_pinned = sse_decode_bool(deserializer);
     var var_archived = sse_decode_bool(deserializer);
+    var var_trashedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_colour = sse_decode_opt_String(deserializer);
     var var_updatedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_canUndo = sse_decode_bool(deserializer);
@@ -4396,6 +4438,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       checkedRows: var_checkedRows,
       pinned: var_pinned,
       archived: var_archived,
+      trashedAt: var_trashedAt,
       colour: var_colour,
       updatedAt: var_updatedAt,
       canUndo: var_canUndo,
@@ -4408,6 +4451,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return NoteLayout.values[inner];
+  }
+
+  @protected
+  NoteWithPicturesTooLarge sse_decode_note_with_pictures_too_large(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_noteId = sse_decode_String(deserializer);
+    var var_pictureCount = sse_decode_u_32(deserializer);
+    return NoteWithPicturesTooLarge(
+      noteId: var_noteId,
+      pictureCount: var_pictureCount,
+    );
   }
 
   @protected
@@ -4983,7 +5039,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_heldCount = sse_decode_u_32(deserializer);
     var var_quarantinedCount = sse_decode_u_32(deserializer);
     var var_notesWaitingForRoom = sse_decode_list_String(deserializer);
-    var var_notesWithPicturesTooLarge = sse_decode_list_String(deserializer);
+    var var_notesWithPicturesTooLarge =
+        sse_decode_list_note_with_pictures_too_large(deserializer);
     var var_hasUndeliveredWork = sse_decode_bool(deserializer);
     var var_lastSyncedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_isStale = sse_decode_bool(deserializer);
@@ -6315,6 +6372,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_note_with_pictures_too_large(
+    List<NoteWithPicturesTooLarge> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_note_with_pictures_too_large(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_notice(List<Notice> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
@@ -6424,6 +6493,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_checklist_row(self.checkedRows, serializer);
     sse_encode_bool(self.pinned, serializer);
     sse_encode_bool(self.archived, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.trashedAt, serializer);
     sse_encode_opt_String(self.colour, serializer);
     sse_encode_opt_box_autoadd_i_64(self.updatedAt, serializer);
     sse_encode_bool(self.canUndo, serializer);
@@ -6434,6 +6504,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_note_layout(NoteLayout self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_note_with_pictures_too_large(
+    NoteWithPicturesTooLarge self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.noteId, serializer);
+    sse_encode_u_32(self.pictureCount, serializer);
   }
 
   @protected
@@ -6952,7 +7032,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.heldCount, serializer);
     sse_encode_u_32(self.quarantinedCount, serializer);
     sse_encode_list_String(self.notesWaitingForRoom, serializer);
-    sse_encode_list_String(self.notesWithPicturesTooLarge, serializer);
+    sse_encode_list_note_with_pictures_too_large(
+      self.notesWithPicturesTooLarge,
+      serializer,
+    );
     sse_encode_bool(self.hasUndeliveredWork, serializer);
     sse_encode_opt_box_autoadd_i_64(self.lastSyncedAt, serializer);
     sse_encode_bool(self.isStale, serializer);

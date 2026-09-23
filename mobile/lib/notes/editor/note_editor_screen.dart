@@ -37,8 +37,8 @@ class NoteEditorScreen extends StatefulWidget {
   final String noteId;
 
   /// Whether this note refuses edits. The screen that opened the editor
-  /// says so: [Note] carries no `trashed` field, so a trash screen
-  /// passes `true` and nothing here derives it.
+  /// says so — a trash screen passes `true` — and nothing here derives
+  /// it from [Note.trashedAt].
   final bool readOnly;
 
   /// Whether the screen that pushed this made the note, which is what

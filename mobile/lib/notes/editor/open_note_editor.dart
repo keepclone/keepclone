@@ -72,8 +72,8 @@ class OpenNoteEditor extends ChangeNotifier {
   final String noteId;
 
   /// Whether this note refuses edits. A parameter and not a derivation:
-  /// [Note] carries no `trashed` field, so the screen that opened the
-  /// editor is what knows.
+  /// the screen that opened the editor decides it, and nothing here
+  /// reads [Note.trashedAt].
   final bool readOnly;
 
   /// Whether the screen that pushed this editor made the note. A note

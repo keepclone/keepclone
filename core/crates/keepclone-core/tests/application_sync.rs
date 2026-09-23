@@ -11,8 +11,8 @@ mod two_devices;
 
 use keepclone_core::application::{
     AccountState, Activity, Command, CoreEvent, Delivery, Failure, Health,
-    LifecycleEvent, Loudness, Note, Operation, Origin, PassOutcome, Remedy,
-    Reply, Severity, ViewFilter, ViewSort,
+    LifecycleEvent, Loudness, Note, NoteWithPicturesTooLarge, Operation,
+    Origin, PassOutcome, Remedy, Reply, Severity, ViewFilter, ViewSort,
 };
 use keepclone_core::{Application, SettingValue};
 use two_devices::{
@@ -686,7 +686,13 @@ fn a_picture_refused_as_too_large_reads_too_large_and_leaves_health_alone() {
     assert_eq!(on_card(&mut shell, &view_id, &note_id), Delivery::TooLarge);
     assert_eq!(in_note(&mut shell, &note_id), Delivery::TooLarge);
     assert!(before.notes_with_pictures_too_large.is_empty());
-    assert_eq!(after.notes_with_pictures_too_large, vec![note_id]);
+    assert_eq!(
+        after.notes_with_pictures_too_large,
+        vec![NoteWithPicturesTooLarge {
+            note_id,
+            picture_count: 1,
+        }]
+    );
     assert_eq!(
         (after.health, after.severity, after.loudness, after.remedy),
         (
@@ -697,6 +703,77 @@ fn a_picture_refused_as_too_large_reads_too_large_and_leaves_health_alone() {
         ),
     );
     assert_eq!(after.queued, before.queued, "the badge counts edits");
+}
+
+/// Another picture for an open note, told apart from the first by its
+/// bytes: the address is the content's, so equal bytes are one picture.
+fn attach_bytes(shell: &mut Shell, note_id: &str, bytes: Vec<u8>) {
+    let attach_one = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation: Operation::AttachPicture {
+            bytes,
+            width: 10,
+            height: 10,
+            mime: "image/png".to_owned(),
+        },
+        view: 0,
+    };
+    let reply = send(shell, attach_one);
+    assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
+}
+
+fn png_numbered(number: u8) -> Vec<u8> {
+    [PNG_HEADER, &[number]].concat()
+}
+
+/// The sync screen lists what a person can act on: a trashed note is
+/// read-only and a restore brings its card back, so it is left out, and
+/// a live one says how many of its pictures the account refused.
+#[test]
+fn the_too_large_list_counts_live_pictures_and_leaves_the_trash_out() {
+    let devices = TwoDevices::new();
+    devices.server.set_max_blob_bytes(8);
+    let mut shell = devices.shell();
+    let (live_id, _) = an_open_note_with_a_picture(&mut shell);
+    attach_bytes(&mut shell, &live_id, png_numbered(1));
+    let (trashed_id, _) = an_open_note_with_a_picture(&mut shell);
+    attach_bytes(&mut shell, &trashed_id, png_numbered(2));
+    let trash = Command::Trash {
+        note_id: trashed_id,
+    };
+    assert_eq!(send(&mut shell, trash), Reply::Done);
+
+    send(&mut shell, Command::TransferPass);
+
+    assert_eq!(
+        status(&mut shell).notes_with_pictures_too_large,
+        vec![NoteWithPicturesTooLarge {
+            note_id: live_id,
+            picture_count: 2,
+        }]
+    );
+}
+
+/// The count is of the pictures the account refused, not of the note's
+/// pictures: one it stored beside the refused one is not counted.
+#[test]
+fn the_too_large_count_leaves_a_delivered_picture_out() {
+    let devices = TwoDevices::new();
+    devices.server.set_max_blob_bytes(1000);
+    let mut shell = devices.shell();
+    let (note_id, _) = an_open_note_with_a_picture(&mut shell);
+    let large = [PNG_HEADER, &[0; 2000]].concat();
+    attach_bytes(&mut shell, &note_id, large);
+
+    send(&mut shell, Command::TransferPass);
+
+    assert_eq!(
+        status(&mut shell).notes_with_pictures_too_large,
+        vec![NoteWithPicturesTooLarge {
+            note_id,
+            picture_count: 1,
+        }]
+    );
 }
 
 /// A device removed the picture while this one's upload was out: the

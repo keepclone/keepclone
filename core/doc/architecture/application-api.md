@@ -497,6 +497,14 @@ Note answers the whole note, unbounded:
 it is asked of an open note:
   can_undo and can_redo are a session's, so a note no session holds
   answers NoteNotOpen rather than a stack that does not exist
+trashed_at is on the Note and not on the Card:
+  a note is opened by id — from the trash, from a copy review's notice —
+  with no view behind it to say where it stands; a card is answered by
+  a view whose filter already decided that (Trash admits only trashed
+  notes, every other filter none), so on a card it would be a constant.
+  The seconds rather than a flag, so a shell can say how long ago; a
+  shell reads "in the trash" as present. OpenNote opens a trashed note
+  all the same: the trash screen shows one read-only
 Operation is a sum type, one variant per editor operation:
   never a struct with a `kind` and six nullable fields. U008 priced that
   shape — thirty lines of "this one was required after all" on the way
@@ -776,9 +784,23 @@ synced, so
 [ADR-0032](../../../doc/adr/0032-what-the-app-says-about-sync.md)'s
 2026-09-14 revision says it on the picture, in its viewer and on the
 sync screen, and never through health, severity, loudness or the badge.
-`notes_with_pictures_too_large` is what the sync screen lists: the ids
-of the notes naming a refused picture, empty while there are none, as
-`notes_waiting_for_room` names what a full account holds back. The
+`notes_with_pictures_too_large` is what the sync screen lists: one
+entry per live note naming a refused picture, in note-id order and
+empty while there are none, as `notes_waiting_for_room` names what a
+full account holds back.
+
+```yaml
+NoteWithPicturesTooLarge:
+  note_id:        the note, to open or draw a card for
+  picture_count:  how many of its pictures the account refused; the
+                  number the sync screen says, one or more
+```
+
+**A trashed note is left out of it.** The trash is read-only, so the
+sync screen could offer nothing to do about one there, and a restore
+brings the note back into the list with the rest. The shell cannot
+work either fact out itself: a `Note` read per id needs an `OpenNote`
+first, a session an editor may share, so the core answers both. The
 status is restated after every writing command, so the list is built
 only when a probe of the blob table finds a refused row; without one it
 costs no note decode.
@@ -1159,6 +1181,14 @@ is never told to redraw an editor that did not move. A note the pass
 deleted is reported as changed once and then answers `NoSuchNote` to a
 read: one event, one refusal, and no second event type.
 
+**A note trashed on another device while it is open here is a
+`NoteChanged { Remote }` like any pulled edit.** The trash stamp is a
+register in the note's document, so the pass imports it into the open
+session as it would a keystroke, and the `Note` read after it answers
+`trashed_at`; a restore clears it the same way. There is no
+`NoteTrashed` event: the event says the note moved, and the read says
+where it stands.
+
 **A list command on a note an editor holds open raises `NoteChanged
 { Local }` as well as `ViewChanged`.** Otherwise a second screen open on
 one note draws a stale colour, which is the exact hole `origin` exists
@@ -1203,7 +1233,8 @@ nothing about it either way.
 `tests/application_editor.rs` carries the editor session's own claims
 over the same fixture: the seal, every operation reaching the session,
 the refusals, the note a screen draws, the undo step, the carets, the
-pictures, the events and a session's lifetime.
+pictures, the trash the note stands in, the events and a session's
+lifetime.
 
 Three more files carry the sync surface, over the same fixture:
 

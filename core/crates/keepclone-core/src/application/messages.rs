@@ -1088,11 +1088,13 @@ pub struct Status {
     /// account is full: ids that rode along at every other moment would
     /// be a list nothing draws (ADR-0032).
     pub notes_waiting_for_room: Vec<String>,
-    /// The notes naming a picture the account refused as too large, in
-    /// id order; empty when there are none. Off the health axis: health,
-    /// severity, loudness and the badge do not move for it, because the
-    /// note itself synced (ADR-0032).
-    pub notes_with_pictures_too_large: Vec<String>,
+    /// The live notes naming a picture the account refused as too large,
+    /// in note-id order; empty when there are none. A trashed note is
+    /// left out: the trash is read-only, so there is nothing to do about
+    /// it there, and a restore brings its card back. Off the health
+    /// axis: health, severity, loudness and the badge do not move for
+    /// it, because the note itself synced (ADR-0032).
+    pub notes_with_pictures_too_large: Vec<NoteWithPicturesTooLarge>,
     /// Anything on this device the account does not have: a queued row,
     /// an edit not sealed yet, or a picture no transfer pass has taken.
     pub has_undelivered_work: bool,
@@ -1108,6 +1110,16 @@ pub struct Status {
     /// and unreachable. Nothing feeds the core connectivity.
     pub is_offline: bool,
     pub attachments_not_on_device: u32,
+}
+
+/// One live note holding a picture the account refused as too large:
+/// what the sync screen names, and the number it says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteWithPicturesTooLarge {
+    pub note_id: String,
+    /// How many of the note's pictures the account refused; one or more.
+    pub picture_count: u32,
 }
 
 /// What the last pass moved, held for a moment so it can be seen.
@@ -1318,6 +1330,14 @@ pub struct Note {
     pub checked_rows: Vec<ChecklistRow>,
     pub pinned: bool,
     pub archived: bool,
+    /// When the note was trashed, in Unix seconds; `None` on a note that
+    /// is not in the trash (ADR-0013). On the note and not on
+    /// [`Card`]: a card is answered by a view whose filter already
+    /// decided it, while a note is opened by id with no view behind it.
+    /// A trash on another device while the note is open is a
+    /// [`CoreEvent::NoteChanged`] like any pulled edit, and this is what
+    /// the read after it says.
+    pub trashed_at: Option<i64>,
     /// The editor's surface as the note carries it, verbatim (ADR-0033).
     pub colour: Option<String>,
     /// The newest change's Unix seconds, `None` before the first edit.

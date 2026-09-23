@@ -1190,6 +1190,140 @@ fn opening_a_note_that_is_already_open_keeps_the_session_it_has() {
     ));
 }
 
+// ---- the trash the note stands in ---------------------------------------
+
+/// The instant the test clock reads, as the seconds a note is stamped.
+fn seconds_now(account: &TwoDevices) -> i64 {
+    account.clock.millis() / 1000
+}
+
+fn trash(shell: &mut Shell, note_id: &str) {
+    let command = Command::Trash {
+        note_id: note_id.to_owned(),
+    };
+    assert_eq!(send(shell, command), Reply::Done);
+}
+
+/// A note opened from the trash says it is there, and since when: the
+/// editor is opened by id, with no view behind it to say so.
+#[test]
+fn a_trashed_note_opened_answers_when_it_was_trashed() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    send(
+        &mut shell,
+        Command::CloseNote {
+            note_id: note_id.clone(),
+        },
+    );
+    trash(&mut shell, &note_id);
+    let trashed_at = seconds_now(&account);
+
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, open), Reply::Done);
+
+    assert_eq!(read(&mut shell, &note_id).trashed_at, Some(trashed_at));
+}
+
+#[test]
+fn a_restored_note_answers_that_it_is_not_in_the_trash() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    trash(&mut shell, &note_id);
+    let restore = Command::Restore {
+        note_id: note_id.clone(),
+    };
+
+    assert_eq!(send(&mut shell, restore), Reply::Done);
+
+    assert_eq!(read(&mut shell, &note_id).trashed_at, None);
+}
+
+/// The stamp is when the note went to the trash, not when it last
+/// changed: an edit after the trash leaves it where it was.
+#[test]
+fn an_edit_after_the_trash_leaves_the_stamp_at_the_trash() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    trash(&mut shell, &note_id);
+    let trashed_at = seconds_now(&account);
+    account.clock.advance(60_000);
+
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 0,
+            text: "milk".to_owned(),
+        },
+    );
+
+    let note = read(&mut shell, &note_id);
+    assert_eq!(note.trashed_at, Some(trashed_at));
+    assert_ne!(note.updated_at, note.trashed_at, "the edit moved nothing");
+}
+
+/// A note trashed, restored and trashed again answers the second trash:
+/// the stamp is the latest, not the first.
+#[test]
+fn a_note_trashed_again_answers_the_second_trash() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    trash(&mut shell, &note_id);
+    let restore = Command::Restore {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, restore), Reply::Done);
+    account.clock.advance(60_000);
+
+    trash(&mut shell, &note_id);
+
+    let trashed_again_at = seconds_now(&account);
+    assert_eq!(
+        read(&mut shell, &note_id).trashed_at,
+        Some(trashed_again_at)
+    );
+}
+
+/// A note trashed on another device while it is open here: the pass
+/// that pulls the trash says the note moved, as any pulled edit does,
+/// and the read after it says where it stands.
+#[test]
+fn a_note_trashed_elsewhere_while_open_moves_and_says_it_is_trashed() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let mut there = account.shell();
+    let note_id = opened(&mut shell);
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 0,
+            text: "milk".to_owned(),
+        },
+    );
+    send(&mut shell, Command::SyncPass);
+    send(&mut there, Command::SyncPass);
+    trash(&mut there, &note_id);
+    let trashed_at = seconds_now(&account);
+    account.clock.advance(CADENCE * 2);
+    send(&mut there, Command::SyncPass);
+
+    let (_, events) = send_as(&mut shell, 7, Command::SyncPass);
+
+    assert_eq!(
+        note_events(&events),
+        vec![(note_id.clone(), Origin::Remote)]
+    );
+    assert_eq!(read(&mut shell, &note_id).trashed_at, Some(trashed_at));
+}
+
 // ---- the events ----------------------------------------------------------
 
 /// Every `NoteChanged` a command or a pass raised, in order.

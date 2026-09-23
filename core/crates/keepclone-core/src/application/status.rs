@@ -11,8 +11,8 @@
 use keepclone_sync::{Clock, Http, error_types};
 
 use super::messages::{
-    AccountState, Activity, Health, Loudness, PassOutcome, Remedy, Reply,
-    Severity, Status,
+    AccountState, Activity, Health, Loudness, NoteWithPicturesTooLarge,
+    PassOutcome, Remedy, Reply, Severity, Status,
 };
 use super::sync::Latched;
 use super::{Application, refusal};
@@ -105,8 +105,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             // Off the axes above: a refused picture's note synced, so the
             // picture says it and health does not (ADR-0032).
             notes_with_pictures_too_large: self
-                .account
-                .notes_with_refused_attachments()?,
+                .notes_with_pictures_too_large()?,
             has_undelivered_work: reported.has_undelivered_work,
             last_synced_at: reported.last_pull_at,
             is_stale,
@@ -152,6 +151,22 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         self.account
             .set_device_meta(WATCHING_SINCE_KEY, &now.to_string())?;
         Ok(now)
+    }
+
+    /// The live notes holding a picture the account refused as too
+    /// large, each with how many, as the sync screen lists them.
+    fn notes_with_pictures_too_large(
+        &mut self,
+    ) -> Result<Vec<NoteWithPicturesTooLarge>, AccountError> {
+        Ok(self
+            .account
+            .notes_with_refused_attachments()?
+            .into_iter()
+            .map(|refused| NoteWithPicturesTooLarge {
+                note_id: refused.note_id,
+                picture_count: count(refused.count),
+            })
+            .collect())
     }
 
     /// The notes a full account is holding back. Empty at every other

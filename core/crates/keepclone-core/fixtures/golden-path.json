@@ -153,6 +153,7 @@
           "checkedRows": [],
           "pinned": false,
           "archived": false,
+          "trashedAt": null,
           "colour": null,
           "updatedAt": 1700000000,
           "canUndo": true,

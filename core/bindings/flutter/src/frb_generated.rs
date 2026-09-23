@@ -862,10 +862,19 @@ let _: i64 = most;
             Note.checked_rows;
         let _: bool = Note.pinned;
         let _: bool = Note.archived;
+        let _: Option<i64> = Note.trashed_at;
         let _: Option<String> = Note.colour;
         let _: Option<i64> = Note.updated_at;
         let _: bool = Note.can_undo;
         let _: bool = Note.can_redo;
+    }
+    {
+        let NoteWithPicturesTooLarge = None::<
+            keepclone_core::application::messages::NoteWithPicturesTooLarge,
+        >
+            .unwrap();
+        let _: String = NoteWithPicturesTooLarge.note_id;
+        let _: u32 = NoteWithPicturesTooLarge.picture_count;
     }
     {
         let Notice =
@@ -1170,7 +1179,9 @@ let _: String = mime;
         let _: u32 = Status.held_count;
         let _: u32 = Status.quarantined_count;
         let _: Vec<String> = Status.notes_waiting_for_room;
-        let _: Vec<String> = Status.notes_with_pictures_too_large;
+        let _: Vec<
+            keepclone_core::application::messages::NoteWithPicturesTooLarge,
+        > = Status.notes_with_pictures_too_large;
         let _: bool = Status.has_undelivered_work;
         let _: Option<i64> = Status.last_synced_at;
         let _: bool = Status.is_stale;
@@ -2781,6 +2792,22 @@ impl SseDecode for Vec<keepclone_core::application::messages::Line> {
     }
 }
 
+impl SseDecode
+    for Vec<keepclone_core::application::messages::NoteWithPicturesTooLarge>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<keepclone_core::application::messages::NoteWithPicturesTooLarge>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<keepclone_core::application::messages::Notice> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -2946,6 +2973,7 @@ impl SseDecode for keepclone_core::application::messages::Note {
         >>::sse_decode(deserializer);
         let mut var_pinned = <bool>::sse_decode(deserializer);
         let mut var_archived = <bool>::sse_decode(deserializer);
+        let mut var_trashedAt = <Option<i64>>::sse_decode(deserializer);
         let mut var_colour = <Option<String>>::sse_decode(deserializer);
         let mut var_updatedAt = <Option<i64>>::sse_decode(deserializer);
         let mut var_canUndo = <bool>::sse_decode(deserializer);
@@ -2961,6 +2989,7 @@ impl SseDecode for keepclone_core::application::messages::Note {
             checked_rows: var_checkedRows,
             pinned: var_pinned,
             archived: var_archived,
+            trashed_at: var_trashedAt,
             colour: var_colour,
             updated_at: var_updatedAt,
             can_undo: var_canUndo,
@@ -2980,6 +3009,19 @@ impl SseDecode for keepclone_core::application::messages::NoteLayout {
             1 => keepclone_core::application::messages::NoteLayout::List,
             _ => unreachable!("Invalid variant for NoteLayout: {}", inner),
         };
+    }
+}
+
+impl SseDecode
+    for keepclone_core::application::messages::NoteWithPicturesTooLarge
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut var_noteId = <String>::sse_decode(deserializer);
+        let mut var_pictureCount = <u32>::sse_decode(deserializer);
+        return keepclone_core::application::messages::NoteWithPicturesTooLarge{note_id: var_noteId, picture_count: var_pictureCount};
     }
 }
 
@@ -3813,7 +3855,9 @@ impl SseDecode for keepclone_core::application::messages::Status {
         let mut var_notesWaitingForRoom =
             <Vec<String>>::sse_decode(deserializer);
         let mut var_notesWithPicturesTooLarge =
-            <Vec<String>>::sse_decode(deserializer);
+            <Vec<
+                keepclone_core::application::messages::NoteWithPicturesTooLarge,
+            >>::sse_decode(deserializer);
         let mut var_hasUndeliveredWork = <bool>::sse_decode(deserializer);
         let mut var_lastSyncedAt = <Option<i64>>::sse_decode(deserializer);
         let mut var_isStale = <bool>::sse_decode(deserializer);
@@ -5370,6 +5414,7 @@ impl flutter_rust_bridge::IntoDart
             self.0.checked_rows.into_into_dart().into_dart(),
             self.0.pinned.into_into_dart().into_dart(),
             self.0.archived.into_into_dart().into_dart(),
+            self.0.trashed_at.into_into_dart().into_dart(),
             self.0.colour.into_into_dart().into_dart(),
             self.0.updated_at.into_into_dart().into_dart(),
             self.0.can_undo.into_into_dart().into_dart(),
@@ -5421,6 +5466,41 @@ impl
     fn into_into_dart(
         self,
     ) -> FrbWrapper<keepclone_core::application::messages::NoteLayout> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<
+        keepclone_core::application::messages::NoteWithPicturesTooLarge,
+    >
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.note_id.into_into_dart().into_dart(),
+            self.0.picture_count.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<
+        keepclone_core::application::messages::NoteWithPicturesTooLarge,
+    >
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<
+            keepclone_core::application::messages::NoteWithPicturesTooLarge,
+        >,
+    > for keepclone_core::application::messages::NoteWithPicturesTooLarge
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<
+        keepclone_core::application::messages::NoteWithPicturesTooLarge,
+    > {
         self.into()
     }
 }
@@ -7395,6 +7475,21 @@ impl SseEncode for Vec<keepclone_core::application::messages::Line> {
     }
 }
 
+impl SseEncode
+    for Vec<keepclone_core::application::messages::NoteWithPicturesTooLarge>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <keepclone_core::application::messages::NoteWithPicturesTooLarge>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<keepclone_core::application::messages::Notice> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -7558,6 +7653,7 @@ impl SseEncode for keepclone_core::application::messages::Note {
         );
         <bool>::sse_encode(self.pinned, serializer);
         <bool>::sse_encode(self.archived, serializer);
+        <Option<i64>>::sse_encode(self.trashed_at, serializer);
         <Option<String>>::sse_encode(self.colour, serializer);
         <Option<i64>>::sse_encode(self.updated_at, serializer);
         <bool>::sse_encode(self.can_undo, serializer);
@@ -7581,6 +7677,19 @@ impl SseEncode for keepclone_core::application::messages::NoteLayout {
             },
             serializer,
         );
+    }
+}
+
+impl SseEncode
+    for keepclone_core::application::messages::NoteWithPicturesTooLarge
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <String>::sse_encode(self.note_id, serializer);
+        <u32>::sse_encode(self.picture_count, serializer);
     }
 }
 
@@ -8192,10 +8301,7 @@ impl SseEncode for keepclone_core::application::messages::Status {
         <u32>::sse_encode(self.held_count, serializer);
         <u32>::sse_encode(self.quarantined_count, serializer);
         <Vec<String>>::sse_encode(self.notes_waiting_for_room, serializer);
-        <Vec<String>>::sse_encode(
-            self.notes_with_pictures_too_large,
-            serializer,
-        );
+        <Vec<keepclone_core::application::messages::NoteWithPicturesTooLarge>>::sse_encode(self.notes_with_pictures_too_large, serializer);
         <bool>::sse_encode(self.has_undelivered_work, serializer);
         <Option<i64>>::sse_encode(self.last_synced_at, serializer);
         <bool>::sse_encode(self.is_stale, serializer);

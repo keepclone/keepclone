@@ -566,7 +566,7 @@ not batched:   no operation is coalesced or debounced before it is sent.
                The typing undo step ends 1000 ms after its first edit or
                at any non-character operation, and that is the core's
                rule — a shell-side batch re-decides it
-not derived:   readOnly is a parameter of the screen. `Note` carries no
-               `trashed` field, so the screen that opened the editor
-               says which it is
+not derived:   readOnly is a parameter of the screen: the screen that
+               opened the editor says which it is, and the editor does
+               not read it from the note's trashedAt
 ```

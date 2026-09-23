@@ -204,9 +204,11 @@ attachments_not_on_device() -> usize:
 undelivered_attachments() -> UndeliveredAttachments:
   the addresses this device still owes the account, and those the
   account refused as too large: one read of the pending rows
-notes_with_refused_attachments() -> Vec<String>:
-  the notes naming a refused picture; no note is decoded unless a
-  refused row exists
+notes_with_refused_attachments() -> Vec<RefusedPictures>:
+  the live notes naming a refused picture, each with how many of its
+  pictures that is; a trashed note is left out. No note is decoded
+  unless a refused row exists, and the listing that is decoded carries
+  both the entries and the trash stamp, so neither costs a second read
 ```
 
 **Where the `too_large` mark surfaces.** `blobs::pending()` filters it
@@ -214,8 +216,10 @@ out, because that is the upload queue; a separate read of every
 pending row, refused ones included, answers each picture's `delivery`
 on a card and in a note
 (`Owed` or `TooLarge`, and `Delivered` for any address with no pending
-row), and the status's `notes_with_pictures_too_large` names the notes
-holding one. None of it touches health: the note synced, so ADR-0032
+row), and the status's `notes_with_pictures_too_large` names each live
+note holding one, with how many — a trashed note is left out, because
+the trash is read-only and a restore brings it back into the list.
+None of it touches health: the note synced, so ADR-0032
 has the picture, its viewer and the sync screen say it
 (`application-api.md`, "The card" and "The status"). An upload the
 account answers deleted (410) moves the picture from `Owed` to

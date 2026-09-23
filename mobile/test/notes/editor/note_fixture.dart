@@ -34,6 +34,7 @@ Note noteOfLines(
   List<String> labels = const [],
   bool pinned = false,
   bool archived = false,
+  int? trashedAt,
   bool canUndo = false,
   bool canRedo = false,
   int view = 0,
@@ -51,6 +52,7 @@ Note noteOfLines(
   checkedRows: checkedRows,
   pinned: pinned,
   archived: archived,
+  trashedAt: trashedAt,
   canUndo: canUndo,
   canRedo: canRedo,
 );

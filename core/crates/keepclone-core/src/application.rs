@@ -68,10 +68,10 @@ pub use messages::{
     CardPreview, CarriedLabel, ChecklistRow, Command, CoreEvent, Delivery,
     Device, DeviceSettings, Failure, Heading, Health, HeldRow, HoldReason,
     Label, LabelCoverage, LifecycleEvent, Line, Loudness, Mark, NoAccountCause,
-    Note, NoteLayout, Notice, NoticeCause, Operation, Origin, PassOutcome,
-    Phase, PreviewLine, PreviewRun, QuarantinedRow, RecordKind, Remedy, Reply,
-    RowKind, Schedule, ServerDescription, Settings, Severity, Span, Status,
-    Transfer, ViewFilter, ViewSort,
+    Note, NoteLayout, NoteWithPicturesTooLarge, Notice, NoticeCause, Operation,
+    Origin, PassOutcome, Phase, PreviewLine, PreviewRun, QuarantinedRow,
+    RecordKind, Remedy, Reply, RowKind, Schedule, ServerDescription, Settings,
+    Severity, Span, Status, Transfer, ViewFilter, ViewSort,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use session::Session;

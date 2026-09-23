@@ -644,6 +644,7 @@ fn note_of(
         checked_rows: rows_of(&checklist.checked),
         pinned: standing.pinned,
         archived: standing.archived,
+        trashed_at: standing.trashed_at,
         colour: text(note, MetaKey::Colour).map(str::to_owned),
         updated_at: note.updated_at,
         can_undo: history.can_undo,

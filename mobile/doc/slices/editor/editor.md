@@ -36,9 +36,8 @@ shell sends operations and draws answers.
 The list of notes, the trash screen, the label sheet, the palette, the
 sync strip and the picture grid are not here: they are their own
 slices, and what this one takes from them is a parameter. `readOnly`
-is the clearest case — `Note` carries no `trashed` field, so the
-screen that opened the editor says which it is rather than the editor
-deriving it.
+is the clearest case — the screen that opened the editor says which it
+is, rather than the editor deriving it from `Note.trashedAt`.
 
 ## Why `input/` is a directory and not three functions in the screen
 
