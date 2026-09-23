@@ -13,6 +13,7 @@
 library;
 
 import '../core/core_bindings.dart';
+import 'relative_time.dart';
 
 /// The one sentence the whole status has.
 String sentenceFor(Status status, DateTime now) => switch (status.health) {
@@ -260,22 +261,3 @@ String _staleSentence(Status status, DateTime now) {
   return 'Not synced since ${relativeTime(last, now)}. Check the connection '
       'and sync again.';
 }
-
-/// How long ago a Unix-millis instant was, in words.
-///
-/// Coarse on purpose: it answers "is this recent, or has it been a
-/// while", which is all the status asks of a timestamp. A time in the
-/// future reads as `just now` — a device whose clock is behind the one
-/// that wrote the instant is the ordinary cause, and "in 3 hours" would
-/// be a confusing way to report a clock skew.
-String relativeTime(int millis, DateTime now) {
-  final when = DateTime.fromMillisecondsSinceEpoch(millis);
-  final elapsed = now.difference(when);
-  if (elapsed.inMinutes < 1) return 'just now';
-  if (elapsed.inHours < 1) return _plural(elapsed.inMinutes, 'minute');
-  if (elapsed.inDays < 1) return _plural(elapsed.inHours, 'hour');
-  return _plural(elapsed.inDays, 'day');
-}
-
-String _plural(int count, String unit) =>
-    '$count $unit${count == 1 ? '' : 's'} ago';

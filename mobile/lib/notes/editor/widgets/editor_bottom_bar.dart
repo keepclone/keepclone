@@ -1,6 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../../sync/relative_time.dart';
 import 'say_why_disabled.dart';
+
+/// A note's last edit and its trash stamp, in Unix seconds, each null
+/// while the note has none — or has not been read.
+typedef NoteStamps = ({int? updatedAt, int? trashedAt});
 
 /// The strip under the note: add, colour, formatting, undo, redo, more.
 ///
@@ -14,6 +19,8 @@ class EditorBottomBar extends StatelessWidget {
     required this.canFormat,
     required this.readOnly,
     required this.trashed,
+    required this.readStamps,
+    required this.now,
     required this.showsCheckboxes,
     required this.onShowCheckboxes,
     required this.onTakePhoto,
@@ -43,6 +50,19 @@ class EditorBottomBar extends StatelessWidget {
   /// Whether the note is in the trash, which makes the more sheet the
   /// trash's: Restore and Delete forever.
   final bool trashed;
+
+  /// The note's stamps as the core has them, read each time the more
+  /// sheet opens: the note last drawn does not move with every
+  /// keystroke. The sheet is headed with the one its branch has
+  /// something to say about: a trashed note by how long it has been in
+  /// the trash, which is what decides whether it is about to go on its
+  /// own.
+  final Future<NoteStamps> Function() readStamps;
+
+  /// The clock the heading is said against, read when the sheet opens.
+  /// Nothing redraws it while the sheet is up: the words are coarse and
+  /// the sheet is gone in a tap.
+  final DateTime Function() now;
 
   /// Whether the note already shows its checkboxes, which takes the add
   /// sheet's `Checkboxes` row away: from there on the mode is managed,
@@ -167,55 +187,89 @@ class EditorBottomBar extends StatelessWidget {
     );
   }
 
-  Future<void> _openMoreSheet(BuildContext context) {
+  /// "Deleted …" on a trashed note, "Edited …" on a live one, or
+  /// nothing while the stamp its branch reads is missing: a note never
+  /// edited is not said to have been edited just now.
+  String? _heading(NoteStamps stamps, DateTime now) {
+    final seconds = trashed ? stamps.trashedAt : stamps.updatedAt;
+    if (seconds == null) return null;
+    final when = relativeTime(seconds * 1000, now);
+    return trashed ? 'Deleted $when' : 'Edited $when';
+  }
+
+  Future<void> _openMoreSheet(BuildContext context) async {
+    final heading = _heading(await readStamps(), now());
+    if (!context.mounted) {
+      return;
+    }
     return showModalBottomSheet<void>(
       context: context,
       builder: (sheet) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          children: trashed
-              ? [
-                  ListTile(
-                    title: const Text('Restore'),
-                    onTap: () {
-                      Navigator.of(sheet).pop();
-                      onRestore();
-                    },
-                  ),
-                  ListTile(
-                    title: const Text('Delete forever'),
-                    onTap: () {
-                      Navigator.of(sheet).pop();
-                      onDeleteForever();
-                    },
-                  ),
-                ]
-              : [
-                  ListTile(
-                    title: const Text('Delete'),
-                    onTap: () {
-                      Navigator.of(sheet).pop();
-                      onDelete();
-                    },
-                  ),
-                  for (final what in const ['Search in note', 'Copy', 'Send'])
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (heading != null) _SheetHeading(heading),
+            ...trashed
+                ? [
                     ListTile(
-                      title: Text(what),
+                      title: const Text('Restore'),
                       onTap: () {
                         Navigator.of(sheet).pop();
-                        sayItIsNotBuiltYet(context, what);
+                        onRestore();
                       },
                     ),
-                  ListTile(
-                    title: const Text('Labels'),
-                    onTap: () {
-                      Navigator.of(sheet).pop();
-                      onLabels();
-                    },
-                  ),
-                ],
+                    ListTile(
+                      title: const Text('Delete forever'),
+                      onTap: () {
+                        Navigator.of(sheet).pop();
+                        onDeleteForever();
+                      },
+                    ),
+                  ]
+                : [
+                    ListTile(
+                      title: const Text('Delete'),
+                      onTap: () {
+                        Navigator.of(sheet).pop();
+                        onDelete();
+                      },
+                    ),
+                    for (final what in const ['Search in note', 'Copy', 'Send'])
+                      ListTile(
+                        title: Text(what),
+                        onTap: () {
+                          Navigator.of(sheet).pop();
+                          sayItIsNotBuiltYet(context, what);
+                        },
+                      ),
+                    ListTile(
+                      title: const Text('Labels'),
+                      onTap: () {
+                        Navigator.of(sheet).pop();
+                        onLabels();
+                      },
+                    ),
+                  ],
+          ],
         ),
       ),
+    );
+  }
+}
+
+/// The more sheet's first line, above its entries, in the old client's
+/// style.
+class _SheetHeading extends StatelessWidget {
+  const _SheetHeading(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      child: Text(text, style: Theme.of(context).textTheme.titleMedium),
     );
   }
 }

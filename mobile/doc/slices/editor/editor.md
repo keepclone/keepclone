@@ -75,7 +75,9 @@ that attaches a pick: the collage above the title is the card's own
 packing, measured at the editor's width. `sync`, through
 `sync_presence.dart` for the type alone: the presence the list was
 under is handed across the push, because a pushed route is not under
-`SyncRunning`, and on to the pictures.
+`SyncRunning`, and on to the pictures. And through `relative_time.dart`,
+the words the more sheet's "Edited …" and "Deleted …" say time in: one
+wording, said in one place.
 
 `labels`, through `open_label_sheet.dart` and nothing under it: a
 label chip and the more sheet's `Labels` open the batch bar's label

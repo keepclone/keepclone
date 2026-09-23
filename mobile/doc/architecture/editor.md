@@ -436,6 +436,25 @@ here or anywhere — unlocks silently with the keyboard down until a tap.
 A snackbar's Restore restores in place and keeps the editor open; the
 more sheet's Restore restores and leaves.
 
+## The more sheet says when the note last moved
+
+The sheet is headed as the old client's was: "Edited 3 hours ago" on a
+live note, from `Note.updatedAt`, and "Deleted 2 days ago" on a trashed
+one, from `Note.trashedAt` — in the trash, how long the note has been
+there is the stamp with something to say. At most one heading, the one
+the branch `trashed` selects; none while that stamp is missing, so a
+note never edited is not said to have been edited just now, and none
+before the first read. Both stamps are Unix seconds, read raw, and the
+words are sync's own `relativeTime` (`lib/sync/relative_time.dart`), so
+the sheet and the sync screen say time the same way.
+
+The stamps are read from the core each time the sheet opens, not taken
+off the last note drawn: a keystroke the core took as asked re-reads
+nothing, so the drawn note can be hours older than the edit just typed,
+and a new note would still have none. The branch is still the drawn
+note's, as the lock is. The heading is worked out against the screen's
+clock when the sheet opens and not redrawn while it is up.
+
 ## What the markup strip can show, and what it cannot
 
 The heading controls draw which of the three is on; **the mark controls

@@ -19,6 +19,8 @@ lib/sync/
   sync_words.dart            the status sentences, the set-aside
                              reasons and the too-large sentence; pure
                              functions, no widgets
+  relative_time.dart         "3 hours ago": the one way the app says
+                             how long ago, which the editor reaches
   copy_words.dart            the notice's and the review's wording
   sync_screen.dart           the page the indicator opens
   copy_review_screen.dart    the copy beside the note, the copy alone,

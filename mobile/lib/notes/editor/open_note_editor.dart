@@ -1232,6 +1232,19 @@ class OpenNoteEditor extends ChangeNotifier {
     await _asked(asked);
   }
 
+  /// The note as the core has it now, drawing nothing from it: what
+  /// the more sheet's heading reads, since a keystroke the core took as
+  /// asked re-reads nothing and [note] can be older than the last edit.
+  /// Null when the core refuses the read; the caller falls back on
+  /// [note].
+  Future<Note?> readAgain() async {
+    try {
+      return await _core.note(noteId);
+    } on CoreRefused {
+      return null;
+    }
+  }
+
   /// Re-reads the note and repaints, writing no value.
   ///
   /// What a mark, a heading or a label needs: the chrome and the runs

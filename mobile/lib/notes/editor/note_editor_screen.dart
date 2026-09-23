@@ -49,6 +49,7 @@ class NoteEditorScreen extends StatefulWidget {
     this.justCreated = false,
     this.presence,
     this.picker = const DevicePicturePicker(),
+    this.now,
     super.key,
   });
 
@@ -66,6 +67,11 @@ class NoteEditorScreen extends StatefulWidget {
   /// Whether the screen that pushed this made the note, which is what
   /// decides whether leaving it empty discards it.
   final bool justCreated;
+
+  /// The clock the more sheet says "Edited …" and "Deleted …" against.
+  /// Injected so a test sets the time rather than racing it; the real
+  /// app takes the platform's clock.
+  final DateTime Function()? now;
 
   @override
   State<NoteEditorScreen> createState() => _NoteEditorScreenState();
@@ -618,6 +624,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       canFormat: _caretInBody,
       readOnly: !_editor.acceptsEdits,
       trashed: _editor.trashed,
+      readStamps: _readStamps,
+      now: widget.now ?? DateTime.now,
       showsCheckboxes: _editor.showsCheckboxes,
       onShowCheckboxes: () => unawaited(_editor.showCheckboxes()),
       onTakePhoto: () => _addPictures(fromTheCamera: true),
@@ -631,6 +639,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       onLabels: () => unawaited(_openLabels()),
       onDisabledTap: _onDisabledTap,
     );
+  }
+
+  Future<NoteStamps> _readStamps() async {
+    final note = await _editor.readAgain() ?? _editor.note;
+    return (updatedAt: note?.updatedAt, trashedAt: note?.trashedAt);
   }
 
   Future<void> _trash() async {

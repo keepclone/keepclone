@@ -684,6 +684,99 @@ void main() {
     });
   });
 
+  group('the more sheet says when the note last moved', () {
+    testWidgets('a note trashed two days and an hour ago was deleted '
+        '2 days ago', (tester) async {
+      final note = _Note(
+        body: 'milk',
+        trashedAt: _secondsBefore(const Duration(days: 2, hours: 1)),
+      );
+      await _pump(tester, note, now: () => _clock);
+
+      await _openTheMoreSheet(tester);
+
+      expect(find.text('Deleted 2 days ago'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Restore'), findsOneWidget);
+    });
+
+    testWidgets('a live note updated three hours ago was edited 3 hours ago, '
+        'and says nothing of a deletion', (tester) async {
+      final note = _Note(
+        body: 'milk',
+        updatedAt: _secondsBefore(const Duration(hours: 3, minutes: 5)),
+      );
+      await _pump(tester, note, now: () => _clock);
+
+      await _openTheMoreSheet(tester);
+
+      expect(find.text('Edited 3 hours ago'), findsOneWidget);
+      expect(find.textContaining('Deleted'), findsNothing);
+    });
+
+    testWidgets("a trashed note's sheet says when it was deleted and not "
+        'when it was edited', (tester) async {
+      final note = _Note(
+        body: 'milk',
+        updatedAt: _secondsBefore(const Duration(hours: 1)),
+        trashedAt: _secondsBefore(const Duration(days: 2, hours: 1)),
+      );
+      await _pump(tester, note, now: () => _clock);
+
+      await _openTheMoreSheet(tester);
+
+      expect(find.text('Deleted 2 days ago'), findsOneWidget);
+      expect(find.textContaining('Edited'), findsNothing);
+    });
+
+    testWidgets('a note never edited has no heading', (tester) async {
+      await _pump(tester, _Note(body: 'milk'), now: () => _clock);
+
+      await _openTheMoreSheet(tester);
+
+      expect(find.textContaining('Edited'), findsNothing);
+      expect(find.textContaining('ago'), findsNothing);
+      expect(find.text('just now'), findsNothing);
+    });
+
+    testWidgets('a note typed into since it opened was edited just now', (
+      tester,
+    ) async {
+      final note = _Note(
+        body: 'milk',
+        updatedAt: _secondsBefore(const Duration(hours: 3)),
+      );
+      await _pump(tester, note, now: () => _clock);
+
+      await tester.enterText(find.byType(TextField).last, 'milk and eggs');
+      await tester.pumpAndSettle();
+      // What the core stamps the edit with; a keystroke re-reads nothing.
+      note
+        ..body = 'milk and eggs'
+        ..updatedAt = _secondsBefore(Duration.zero);
+      await _openTheMoreSheet(tester);
+
+      expect(find.text('Edited just now'), findsOneWidget);
+    });
+
+    testWidgets('a note trashed on another device while open says when', (
+      tester,
+    ) async {
+      final note = _Note(
+        body: 'milk',
+        updatedAt: _secondsBefore(const Duration(hours: 1)),
+      );
+      await _pump(tester, note, now: () => _clock);
+
+      note.trashedAt = _secondsBefore(const Duration(days: 2, hours: 1));
+      note.client.raise(_remoteChange);
+      await tester.pumpAndSettle();
+      await _openTheMoreSheet(tester);
+
+      expect(find.text('Deleted 2 days ago'), findsOneWidget);
+      expect(find.textContaining('Edited'), findsNothing);
+    });
+  });
+
   testWidgets('a control that belongs to a later unit says so', (tester) async {
     await _pump(tester, _Note(body: 'milk'));
 
@@ -705,10 +798,19 @@ const _remoteChange = CoreEvent.noteChanged(
   origin: Origin.remote(),
 );
 
-Future<void> _pump(WidgetTester tester, _Note note) async {
+Future<void> _pump(
+  WidgetTester tester,
+  _Note note, {
+  DateTime Function()? now,
+}) async {
   await CoreHarness(core: note.client).pump(
     tester,
-    (core) => NoteEditorScreen(core: core, noteId: _noteId, justCreated: true),
+    (core) => NoteEditorScreen(
+      core: core,
+      noteId: _noteId,
+      justCreated: true,
+      now: now,
+    ),
   );
 }
 
@@ -824,6 +926,19 @@ class _Host extends StatelessWidget {
   }
 }
 
+/// The clock the more sheet's tests run on, far from the real now, so a
+/// sheet that read the platform's clock says something else.
+final _clock = DateTime.utc(2031, 5, 17, 12);
+
+/// The Unix seconds [elapsed] before [_clock], as the core stamps them.
+int _secondsBefore(Duration elapsed) =>
+    _clock.subtract(elapsed).millisecondsSinceEpoch ~/ 1000;
+
+Future<void> _openTheMoreSheet(WidgetTester tester) async {
+  await tester.tap(find.bySemanticsLabel('More'));
+  await tester.pumpAndSettle();
+}
+
 Future<void> _openLabelsFromTheMoreSheet(WidgetTester tester) async {
   await tester.tap(find.bySemanticsLabel('More'));
   await tester.pumpAndSettle();
@@ -860,6 +975,7 @@ final class _Note {
     this.labels = const [],
     this.canUndo = false,
     this.trashedAt,
+    this.updatedAt,
   }) {
     client = FakeCoreClient(answering: _answer);
   }
@@ -875,6 +991,9 @@ final class _Note {
 
   /// The trash stamp the next read answers; a restore clears it.
   int? trashedAt;
+
+  /// The last edit's Unix seconds the next read answers.
+  int? updatedAt;
 
   /// How many of the next reads answer with a reply of the wrong kind,
   /// which is trouble and not a refusal.
@@ -931,6 +1050,7 @@ final class _Note {
         labels: labels,
         canUndo: canUndo,
         trashedAt: trashedAt,
+        updatedAt: updatedAt,
       ),
     );
   }

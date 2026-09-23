@@ -49,11 +49,14 @@ may_depend_on:
   - slice: sync
     via:
       - mobile/lib/sync/sync_presence.dart
+      - mobile/lib/sync/relative_time.dart
     why: >
       The presence the list was under is handed across the push and on
       to the pictures, which say "waiting for space" from it. A pushed
       route is not under `SyncRunning`, so the type is the port and a
-      lookup of sync's scope is not.
+      lookup of sync's scope is not. The more sheet's "Edited …" and
+      "Deleted …" say time in sync's words, through the one function
+      that writes them, so the sheet and the sync screen cannot drift.
 
 approved_exceptions: []
 
