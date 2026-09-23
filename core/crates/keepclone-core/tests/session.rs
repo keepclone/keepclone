@@ -368,6 +368,9 @@ fn account_commands() -> Vec<Command> {
         Command::Notices,
         Command::Settings,
         Command::Labels,
+        Command::LabelsCarried {
+            note_ids: vec!["a-note".to_owned()],
+        },
         Command::Devices,
     ]
 }

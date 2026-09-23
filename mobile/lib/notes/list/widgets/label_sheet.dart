@@ -2,9 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../../core/core_bindings.dart';
 
-/// How much of a selection carries one label.
-enum LabelCoverage { all, some, none }
-
 /// Opens the label sheet over a selection: every untrashed label, in the
 /// order `Labels` answered them, each ticked, dashed or empty by
 /// [coverage].
@@ -19,8 +16,8 @@ enum LabelCoverage { all, some, none }
 /// **Nothing here orders, folds or compares a name.** The labels come
 /// ordered by the core's own fold, with merged and purged ids already
 /// out; the only thing dropped is a label carrying `trashed`, which the
-/// core calls hidden from the picker. [coverage] is answered by label
-/// id.
+/// core calls hidden from the picker. [coverage] is the core's answer
+/// to `LabelsCarried` over the selection, keyed by label id.
 ///
 /// Like the colour sheet it stays open and applies live, holding each
 /// row's new state itself so the tick moves without waiting for the

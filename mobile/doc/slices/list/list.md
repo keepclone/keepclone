@@ -84,9 +84,9 @@ What follows from that is easy to get wrong, and each is checked:
 What is not here: the labels screen (its own slice, `labels`), the
 settings screen (its own slice, `settings`), search, and the bytes behind a
 picture. Each is a sibling unit's; the space each needs is left and
-named. The label sheet is built and not offered: nothing the core
-answers says which selected notes carry a label by id
-(`../../architecture/notes-list.md`).
+named. The label sheet is built and not offered: the core answers
+which selected notes carry each label (`LabelsCarried`), and the batch
+bar's wiring is `F129`'s (`../../architecture/notes-list.md`).
 
 ## Its edges
 

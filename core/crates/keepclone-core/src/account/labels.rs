@@ -42,6 +42,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(self.labels_view()?.1.resolve(label_id))
     }
 
+    /// The labels record as it reads now, for a caller resolving many
+    /// ids: one read of the settings and the record, where each
+    /// [`Account::resolve_label`] makes its own.
+    pub(crate) fn labels_snapshot(&mut self) -> Result<Labels, AccountError> {
+        Ok(self.labels_view()?.1)
+    }
+
     /// Every id a note may carry for the label `label_id` resolves to:
     /// its own and its aliases'. Empty when it resolves to nothing.
     pub(super) fn carried_label_ids(

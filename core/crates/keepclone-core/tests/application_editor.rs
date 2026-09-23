@@ -10,7 +10,7 @@ use keepclone_core::application::{
     ChecklistRow, Command, CoreEvent, Failure, Heading, Mark, Note, Operation,
     Origin, Reply, Span, ViewFilter, ViewSort,
 };
-use keepclone_core::{Application, NoteOperation};
+use keepclone_core::{Application, NoteOperation, SettingValue};
 use two_devices::{
     CADENCE, Device, PNG_HEADER, Shell, TwoDevices, block_on, open_view, pass,
     send, send_as,
@@ -570,6 +570,30 @@ fn the_note_answers_a_screen_everything_it_draws() {
     assert!(!note.lines[0].checked);
     assert!(note.lines[1].indented);
     assert!(note.lines[1].checked);
+}
+
+#[test]
+fn a_note_read_is_refused_when_the_labels_record_will_not_read() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note_id = open_note_titled(&mut device, "milk");
+    let pointed_at = SettingValue::Text(note_id.clone());
+    device
+        .settings_set("labels_record_id", Some(pointed_at))
+        .unwrap();
+    let mut shell = Application::new(device);
+
+    let reply = send(&mut shell, Command::Note { note_id });
+
+    assert!(
+        matches!(
+            reply,
+            Reply::Refused {
+                failure: Failure::Internal { .. }
+            }
+        ),
+        "a note drawn without its chips: {reply:?}"
+    );
 }
 
 // ---- the checklist the editor answers ------------------------------------

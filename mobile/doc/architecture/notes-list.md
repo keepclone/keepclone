@@ -490,17 +490,19 @@ The colour sheet is a modal bottom sheet, not a route: the list stays
 visible under it, so it does not go through `_pushAndDrainOnReturn`. It
 applies live and stays open, and each tap is a run of its own.
 
-### The label sheet has nothing to seed it from
+### The label sheet's marks are the core's answer
 
 The sheet is built (`widgets/label_sheet.dart`, tri-state over the
-untrashed labels, answered by label id) and the batch bar does not offer
-it. To tick, dash or empty a row it has to know which selected notes
-carry each label, **by id**, and nothing the core answers says so: a
-`Card` and a `Note` both carry label *names*, resolved through the alias
-chain, and `Labels` carries ids and names. Matching the two would be
-comparing label names in Dart, which is the core's fold to make
-(`core/doc/architecture/application-api.md`). The missing piece is a
-message, and it is the core's.
+untrashed labels, answered by label id) and the batch bar does not
+offer it: wiring it is `F129`'s. To tick, dash or empty a row it has
+to know which selected notes carry each label, **by id**, and a `Card`
+or a `Note` carries label *names*, resolved through the alias chain.
+Matching those against `Labels` would be comparing label names in
+Dart, which is the core's fold to make. So the core answers the sheet
+whole: `LabelsCarried { note_ids }` lists every active label with its
+id, its name and a `LabelCoverage` — the generated enum the sheet takes
+— counted over the notes through the same rule the cards' label strip
+uses (`core/doc/architecture/application-api.md`).
 
 ## One screen, several destinations
 

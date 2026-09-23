@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'messages.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What every device on the account reads.
 class AccountSettings {
@@ -234,6 +234,31 @@ class CardPreview {
           truncated == other.truncated;
 }
 
+/// One active label, and how much of a set of notes carries it.
+class CarriedLabel {
+  final String id;
+  final String name;
+  final LabelCoverage coverage;
+
+  const CarriedLabel({
+    required this.id,
+    required this.name,
+    required this.coverage,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ coverage.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CarriedLabel &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          coverage == other.coverage;
+}
+
 /// One row of the checklist a shell draws, naming a line of
 /// [`Note::lines`] rather than repeating it.
 ///
@@ -334,6 +359,22 @@ sealed class Command with _$Command {
   /// shell holds no rank, and the core computes one between what those
   /// two carry (ADR-0015). `None` on either side is the end of the
   /// order.
+  ///
+  /// Neighbours whose ranks do not ascend still answer `Done`, and the
+  /// note lands directly after `previous_note_id` in the manual order.
+  /// It stands before whatever follows that note now. Where that one
+  /// holds the same rank, the notes holding it are re-ranked in their
+  /// order with the moved one after `previous_note_id` among them, and
+  /// none of them changes place against a note outside the tie; where
+  /// `previous_note_id` is the last of its twins, only the moved note
+  /// is written.
+  ///
+  /// A note named here that this device does not hold, or that was
+  /// deleted for good, refuses the move with [`Failure::NoSuchNote`]
+  /// carrying the missing note's id: the moved note's when it is gone,
+  /// else `previous_note_id`'s, else `next_note_id`'s. Nothing is
+  /// written. An id other than `note_id` means the card is still there
+  /// and its neighbours changed: the view redrawn shows the new ones.
   const factory Command.moveNote({
     required String noteId,
     String? previousNoteId,
@@ -531,6 +572,15 @@ sealed class Command with _$Command {
   /// in the order a reader expects. An alias is not a label a screen
   /// shows, so merged and purged ids are in no list.
   const factory Command.labels() = Command_Labels;
+
+  /// How much of the named notes carries each active label: what a
+  /// sheet over a selection ticks, dashes or leaves empty. The count
+  /// runs over the ids a note carries as the alias chain resolves
+  /// them, which is why a shell cannot make it from names. A named
+  /// note this device does not hold is left out, and no named note
+  /// answers every label [`LabelCoverage::None`]. It writes nothing.
+  const factory Command.labelsCarried({required List<String> noteIds}) =
+      Command_LabelsCarried;
   const factory Command.createLabel({required String name}) =
       Command_CreateLabel;
   const factory Command.renameLabel({
@@ -706,6 +756,11 @@ sealed class Failure with _$Failure {
   /// [`Command::Start`].
   const factory Failure.noSuchView({required String viewId}) =
       Failure_NoSuchView;
+
+  /// A note the command named is not on this device, or was deleted
+  /// for good. `note_id` is the note that is missing, which on a
+  /// [`Command::MoveNote`] may be a neighbour rather than the note
+  /// moved.
   const factory Failure.noSuchNote({required String noteId}) =
       Failure_NoSuchNote;
 
@@ -1007,6 +1062,19 @@ class Label {
           id == other.id &&
           name == other.name &&
           trashed == other.trashed;
+}
+
+/// How much of a set of notes carries one label, counted in notes: a
+/// note carrying a label under two ids that merged counts once.
+enum LabelCoverage {
+  /// Every note counted carries it.
+  all,
+
+  /// At least one note counted carries it, and not every one.
+  some,
+
+  /// No note counted carries it, or no note was counted.
+  none,
 }
 
 /// What the shell tells the core about its own life.
@@ -1511,6 +1579,10 @@ sealed class Reply with _$Reply {
   const factory Reply.settings({required Settings settings}) = Reply_Settings;
   const factory Reply.trashDueUnder({required int count}) = Reply_TrashDueUnder;
   const factory Reply.labels({required List<Label> labels}) = Reply_Labels;
+
+  /// Every active label, in the order [`Reply::Labels`] lists them.
+  const factory Reply.labelsCarried({required List<CarriedLabel> labels}) =
+      Reply_LabelsCarried;
 
   /// The label the name belongs to, which may be a trashed one brought
   /// back under the id it always had.

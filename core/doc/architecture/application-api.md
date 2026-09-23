@@ -109,6 +109,7 @@ settings:
   TrashDueUnder(days)   -> TrashDueUnder { count }
 labels:
   Labels                -> Labels { labels }
+  LabelsCarried(note_ids)  -> LabelsCarried { labels }
   CreateLabel(name)     -> LabelCreated { label_id }
   RenameLabel(id, name) -> Done, or NoSuchLabel / LabelNameInUse
   TrashLabel, RestoreLabel, PurgeLabel  -> Done, or NoSuchLabel
@@ -923,6 +924,8 @@ RenameLabel:   blank              -> LabelNameEmpty
                another's name     -> LabelNameInUse
 Trash/Restore/Purge:              -> Done, or NoSuchLabel
 Labels:        the active and the trashed, by name_order's fold
+LabelsCarried: the active, in that order, each All, Some or None over
+               the named notes; a note not held here is not counted
 ```
 
 **A name in use is refused, never merged into.** A merge nobody asked
@@ -979,6 +982,42 @@ takes it off again — no press in between does nothing visible.
 cleanup-on-write ADR-0018 rejects, and a shell has no alias to send;
 removal resolves only because taking the label off is the change the
 person asked for.
+
+### Which labels a selection carries is answered, not compared
+
+A sheet over a selection ticks a label every selected note carries,
+dashes one only some carry and leaves the rest empty — Keep's
+tri-state. What a card and a note carry are label *names*, resolved
+through the alias chain; `Labels` carries ids and names. A shell that
+matched the two would be comparing names in its own language, and a
+merged or renamed label is exactly where that comparison and the alias
+chain part. So `LabelsCarried { note_ids }` answers the sheet whole:
+every active label in `Labels`' order, each with its id, its name and
+its `LabelCoverage`.
+
+The count is in notes, over the rule the card's strip draws by
+(`active_carried` in `application.rs`): an id counts only when it
+resolves to an active label, and two ids of one merged label are that
+label once. A note named twice counts once. A note in the trash or the
+archive counts like any other: the read answers for the notes it is
+named, and which notes a screen lets a person select is the screen's.
+A note this device does not hold is left out rather than refused,
+because a selection can outlive a note another device deleted for good,
+and the notes still held are still the ones to mark; no note counted
+answers every label `None`.
+
+Each named note is read once and the labels record once per answer:
+the list, its names and every id the notes carry are resolved against
+that one read, as a projection resolves its cards. Names come in the
+same reply as the marks, so no pass lands between them. What is left is
+a document read per note, which is what opening a view over the same
+notes costs.
+
+It is a read over a set, not a write over one. What `T061` has to
+settle for a command over several notes — what a refusal part-way
+through leaves — does not arise: nothing is written, no event is
+raised, and there is no partial outcome. What the two share is the
+argument's spelling, `note_ids`.
 
 ## Devices
 

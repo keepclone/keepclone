@@ -9,12 +9,14 @@
 //! locally — a name that is blank, a label id nothing resolves — and
 //! reads the rest off the answers `create_label` and `rename_label` give.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use keepclone_document::LabelEntry;
 use keepclone_sync::{Clock, Http};
 
-use super::messages::{Failure, Label, Reply};
+use super::messages::{CarriedLabel, Failure, Label, LabelCoverage, Reply};
 use super::name_order::compare_names;
-use super::{Application, refusal};
+use super::{Application, active_carried, refusal, resolve_all};
 use crate::account::{Account, AccountError};
 
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
@@ -23,20 +25,74 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// Merged and purged ids are in no list: an alias is not a label
     /// anybody chose, and a purged one has no name left to draw.
     pub(super) fn labels(&mut self) -> Reply {
-        let entries = match self.account.labels() {
-            Ok(entries) => entries,
-            Err(error) => {
-                return Reply::Refused {
-                    failure: refusal(error),
-                };
-            }
-        };
-        let mut labels: Vec<Label> = entries
-            .into_iter()
-            .filter_map(|(id, entry)| label(id, &entry))
+        match self.account.labels() {
+            Ok(entries) => Reply::Labels {
+                labels: listed(entries),
+            },
+            Err(error) => Reply::Refused {
+                failure: refusal(error),
+            },
+        }
+    }
+
+    /// Every active label, marked with how much of `note_ids` carries
+    /// it. A read: it writes nothing and raises nothing.
+    pub(super) fn labels_carried(&mut self, note_ids: &[String]) -> Reply {
+        match self.carried_marks(note_ids) {
+            Ok(labels) => Reply::LabelsCarried { labels },
+            Err(error) => Reply::Refused {
+                failure: refusal(error),
+            },
+        }
+    }
+
+    /// The marks, over one read of each note and one of the labels
+    /// record: the list and every carried id are answered from that one
+    /// snapshot.
+    fn carried_marks(
+        &mut self,
+        note_ids: &[String],
+    ) -> Result<Vec<CarriedLabel>, AccountError> {
+        let held = self.held_labels(note_ids)?;
+        let labels = self.account.labels_snapshot()?;
+        let resolved = resolve_all(&labels, held.iter().flatten());
+        let carriers: Vec<BTreeSet<String>> = held
+            .iter()
+            .map(|carried| active_carried(carried, &resolved).into_keys())
+            .map(Iterator::collect)
             .collect();
-        labels.sort_by(|left, right| compare_names(&left.name, &right.name));
-        Reply::Labels { labels }
+        let marks = listed(labels.entries())
+            .into_iter()
+            .filter(|label| !label.trashed)
+            .map(|label| CarriedLabel {
+                coverage: coverage(&carriers, &label.id),
+                id: label.id,
+                name: label.name,
+            })
+            .collect();
+        Ok(marks)
+    }
+
+    /// The label ids each named note this device holds carries, as the
+    /// note stores them. A note named twice is read once, and a note the
+    /// device does not hold is not counted: a selection can outlive a
+    /// note another device deleted for good. A note in the trash or the
+    /// archive is held like any other.
+    fn held_labels(
+        &mut self,
+        note_ids: &[String],
+    ) -> Result<Vec<BTreeSet<String>>, AccountError> {
+        let named: BTreeSet<&String> = note_ids.iter().collect();
+        let mut held = Vec::new();
+        for note_id in named {
+            match self.account.note(note_id) {
+                Ok(note) => held.push(note.labels),
+                Err(AccountError::NoSuchNote | AccountError::RecordDeleted) => {
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(held)
     }
 
     /// Creates the label, or brings back the trashed one that already
@@ -131,6 +187,29 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Err(_) => None,
         }
     }
+}
+
+/// How much of `carriers` holds `label_id`, counted in notes.
+fn coverage(carriers: &[BTreeSet<String>], label_id: &str) -> LabelCoverage {
+    let carrying = carriers
+        .iter()
+        .filter(|carried| carried.contains(label_id))
+        .count();
+    match carrying {
+        0 => LabelCoverage::None,
+        all if all == carriers.len() => LabelCoverage::All,
+        _ => LabelCoverage::Some,
+    }
+}
+
+/// The labels a list draws, in the order a reader expects.
+fn listed(entries: BTreeMap<String, LabelEntry>) -> Vec<Label> {
+    let mut labels: Vec<Label> = entries
+        .into_iter()
+        .filter_map(|(id, entry)| label(id, &entry))
+        .collect();
+    labels.sort_by(|left, right| compare_names(&left.name, &right.name));
+    labels
 }
 
 /// An entry as a list draws it, or nothing where a list draws none.

@@ -9,7 +9,8 @@ mod two_devices;
 
 use keepclone_core::application::{
     Card, CardAttachment, Command, CoreEvent, Delivery, Failure, Heading,
-    Operation, Origin, PassOutcome, PreviewRun, Reply, ViewFilter, ViewSort,
+    LabelCoverage, Operation, Origin, PassOutcome, PreviewRun, Reply,
+    ViewFilter, ViewSort,
 };
 use keepclone_core::{
     Heading as LineHeading, Mark, MetaKey, MetaValue, NoteOperation,
@@ -2237,4 +2238,206 @@ fn an_edit_made_before_a_purge_is_one_undo_away_and_brings_back_no_id() {
     assert_eq!(after_redo, "oat milk");
     assert!(ids_after_redo.is_empty(), "redo brought {ids_after_redo:?}");
     assert!(matches!(redone, Reply::Edited { changed: true, .. }));
+}
+
+/// What a sheet over `note_ids` ticks, dashes and leaves empty, as
+/// (id, name, coverage) in the order the core lists them.
+fn carried(
+    shell: &mut Shell,
+    note_ids: &[&str],
+) -> Vec<(String, String, LabelCoverage)> {
+    let command = Command::LabelsCarried {
+        note_ids: note_ids.iter().map(|id| (*id).to_owned()).collect(),
+    };
+    match send(shell, command) {
+        Reply::LabelsCarried { labels } => labels
+            .into_iter()
+            .map(|label| (label.id, label.name, label.coverage))
+            .collect(),
+        other => panic!("the labels carried were not answered: {other:?}"),
+    }
+}
+
+fn marked(
+    id: &str,
+    name: &str,
+    coverage: LabelCoverage,
+) -> (String, String, LabelCoverage) {
+    (id.to_owned(), name.to_owned(), coverage)
+}
+
+/// Labels named `names`, answered in that order, whose ids sort the same
+/// way: ids are random, so the names are given once the ids are known.
+/// Names given in reverse name order put the id order against it.
+fn labels_in_id_order(device: &mut Device, names: &[&str]) -> Vec<String> {
+    let mut ids: Vec<String> = (0..names.len())
+        .map(|index| {
+            let placeholder = format!("placeholder {index}");
+            device.create_label(&placeholder).unwrap().unwrap()
+        })
+        .collect();
+    ids.sort();
+    for (id, name) in ids.iter().zip(names) {
+        assert!(device.rename_label(id, name).unwrap());
+    }
+    ids
+}
+
+#[test]
+fn a_label_both_notes_carry_is_all_one_carries_some_and_neither_none() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let [work, ideas, home] = <[String; 3]>::try_from(labels_in_id_order(
+        &mut device,
+        &["work", "ideas", "home"],
+    ))
+    .unwrap();
+    let first = a_note_carrying(&mut device, &[&work, &home]);
+    let second = a_note_carrying(&mut device, &[&work]);
+    a_note_carrying(&mut device, &[]);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let marks = carried(&mut shell, &[&first, &second]);
+
+    assert_eq!(
+        marks,
+        vec![
+            marked(&home, "home", LabelCoverage::Some),
+            marked(&ideas, "ideas", LabelCoverage::None),
+            marked(&work, "work", LabelCoverage::All),
+        ]
+    );
+}
+
+#[test]
+fn two_notes_carrying_the_two_ids_of_a_merged_label_carry_the_survivor() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    let by_survivor = a_note_carrying(&mut laptop, &[&survivor]);
+    let by_alias = a_note_carrying(&mut laptop, &[&alias]);
+    let mut shell = keepclone_core::Application::new(laptop);
+
+    let marks = carried(&mut shell, &[&by_survivor, &by_alias]);
+
+    assert_eq!(marks, vec![marked(&survivor, "work", LabelCoverage::All)]);
+    assert!(marks.iter().all(|(id, _, _)| *id != alias));
+}
+
+#[test]
+fn a_note_carrying_both_ids_of_a_merge_counts_once() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    let both = a_note_carrying(&mut laptop, &[&survivor, &alias]);
+    let neither = a_note_carrying(&mut laptop, &[]);
+    let mut shell = keepclone_core::Application::new(laptop);
+
+    let marks = carried(&mut shell, &[&both, &neither]);
+
+    assert_eq!(marks, vec![marked(&survivor, "work", LabelCoverage::Some)]);
+}
+
+#[test]
+fn a_trashed_label_is_not_listed_and_counts_toward_nothing() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let old = device.create_label("old").unwrap().unwrap();
+    let with_work = a_note_carrying(&mut device, &[&work]);
+    let with_old = a_note_carrying(&mut device, &[&old]);
+    device.trash_label(&old).unwrap();
+    let mut shell = keepclone_core::Application::new(device);
+
+    let marks = carried(&mut shell, &[&with_work, &with_old]);
+
+    assert_eq!(marks, vec![marked(&work, "work", LabelCoverage::Some)]);
+}
+
+#[test]
+fn a_note_in_the_trash_is_counted_like_any_other() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let bare = a_note_carrying(&mut device, &[]);
+    let binned = a_note_carrying(&mut device, &[&work]);
+    trashed(&mut device, &binned, 1);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let marks = carried(&mut shell, &[&bare, &binned]);
+
+    assert_eq!(marks, vec![marked(&work, "work", LabelCoverage::Some)]);
+}
+
+#[test]
+fn a_note_carrying_both_ids_of_a_merged_label_draws_one_chip() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    a_note_carrying(&mut laptop, &[&survivor, &alias]);
+    let mut shell = keepclone_core::Application::new(laptop);
+
+    let drawn = chips(&mut shell);
+
+    assert!(alias > survivor, "the lowest id survives a merge");
+    assert_eq!(drawn, vec!["work".to_owned()]);
+}
+
+#[test]
+fn a_named_note_this_device_does_not_hold_is_left_out_of_the_count() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let carrier = a_note_carrying(&mut device, &[&work]);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let marks = carried(&mut shell, &[&carrier, "a-note-never-held-here"]);
+
+    assert_eq!(marks, vec![marked(&work, "work", LabelCoverage::All)]);
+}
+
+#[test]
+fn no_named_note_answers_every_label_none() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    a_note_carrying(&mut device, &[&work]);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let marks = carried(&mut shell, &[]);
+
+    assert_eq!(marks, vec![marked(&work, "work", LabelCoverage::None)]);
+}
+
+#[test]
+fn asking_which_labels_notes_carry_writes_nothing_and_raises_no_event() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let carrier = a_note_carrying(&mut device, &[&work]);
+    let mut shell = keepclone_core::Application::new(device);
+    notes_view(&mut shell);
+    let command = Command::LabelsCarried {
+        note_ids: vec![carrier.clone()],
+    };
+
+    let (reply, events) = send_as(&mut shell, 7, command);
+
+    assert!(matches!(reply, Reply::LabelsCarried { .. }), "{reply:?}");
+    assert!(events.is_empty(), "a read raised {events:?}");
+    let mut device = shell.into_account();
+    assert_eq!(
+        device.note(&carrier).unwrap().labels,
+        BTreeSet::from([work])
+    );
+}
+
+#[test]
+fn a_note_that_lost_a_merged_label_under_both_ids_reads_none() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    let note_id = a_note_carrying(&mut laptop, &[&survivor, &alias]);
+    let mut shell = keepclone_core::Application::new(laptop);
+    send(&mut shell, remove(&note_id, &survivor));
+
+    let marks = carried(&mut shell, &[&note_id]);
+
+    assert_eq!(marks, vec![marked(&survivor, "work", LabelCoverage::None)]);
 }

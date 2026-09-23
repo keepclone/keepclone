@@ -65,12 +65,13 @@ mod views;
 
 pub use messages::{
     AccountSettings, AccountState, Activity, ApiKey, Card, CardAttachment,
-    CardPreview, ChecklistRow, Command, CoreEvent, Delivery, Device,
-    DeviceSettings, Failure, Heading, Health, HeldRow, HoldReason, Label,
-    LifecycleEvent, Line, Loudness, Mark, Note, Notice, NoticeCause, Operation,
-    Origin, PassOutcome, Phase, PreviewLine, PreviewRun, QuarantinedRow,
-    RecordKind, Remedy, Reply, RowKind, Schedule, ServerDescription, Settings,
-    Severity, Span, Status, Transfer, ViewFilter, ViewSort,
+    CardPreview, CarriedLabel, ChecklistRow, Command, CoreEvent, Delivery,
+    Device, DeviceSettings, Failure, Heading, Health, HeldRow, HoldReason,
+    Label, LabelCoverage, LifecycleEvent, Line, Loudness, Mark, Note, Notice,
+    NoticeCause, Operation, Origin, PassOutcome, Phase, PreviewLine,
+    PreviewRun, QuarantinedRow, RecordKind, Remedy, Reply, RowKind, Schedule,
+    ServerDescription, Settings, Severity, Span, Status, Transfer, ViewFilter,
+    ViewSort,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use session::Session;
@@ -79,7 +80,7 @@ pub use session::Session;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-use keepclone_document::{LabelEntry, MetaKey, MetaValue};
+use keepclone_document::{LabelEntry, Labels, MetaKey, MetaValue};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use keepclone_sync::{Clock, Http};
 
@@ -177,6 +178,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Command::Settings => self.settings(),
             Command::TrashDueUnder { days } => self.trash_due_under(days),
             Command::Labels => self.labels(),
+            Command::LabelsCarried { note_ids } => {
+                self.labels_carried(&note_ids)
+            }
             Command::OpenView { sort, filter } => self.open_view(sort, filter),
             Command::CloseView { view_id } => self.close_view(&view_id),
             Command::ViewCount { view_id } => self.view_count(&view_id),
@@ -488,7 +492,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let resolved = self.resolve_carried(&listings, filter)?;
         let target = match filter {
             ViewFilter::Label { label_id } => {
-                Some(resolved.get(label_id).map_or("", String::as_str))
+                Some(resolved.get(label_id).map_or("", |(into, _)| into))
             }
             _ => None,
         };
@@ -513,7 +517,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             {
                 continue;
             }
-            let names = self.names_of(&listing.note.labels, &resolved);
+            let names = names_of(&listing.note.labels, &resolved);
             let key =
                 order_key(sort, &listing.id, &listing.note, &standing, filter);
             let card = card_of(
@@ -538,59 +542,71 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     /// Where every label id in play ends up: the one the view filters on,
-    /// and every one a note carries. Resolved once per projection, since
-    /// each answer re-reads the settings and the labels record.
+    /// and every one a note carries, against one read of the labels
+    /// record for the whole projection.
     fn resolve_carried(
         &mut self,
         listings: &[crate::account::NoteListing],
         filter: &ViewFilter,
-    ) -> Result<BTreeMap<String, String>, AccountError> {
-        let mut asked: BTreeSet<&str> = BTreeSet::new();
-        if let ViewFilter::Label { label_id } = filter {
-            asked.insert(label_id);
-        }
-        for listing in listings {
-            asked.extend(listing.note.labels.iter().map(String::as_str));
-        }
-        let asked: Vec<String> = asked.into_iter().map(str::to_owned).collect();
-        let mut resolved = BTreeMap::new();
-        for id in asked {
-            if let Some((into, _)) = self.account.resolve_label(&id)? {
-                resolved.insert(id, into);
-            }
-        }
-        Ok(resolved)
+    ) -> Result<Resolved, AccountError> {
+        let labels = self.account.labels_snapshot()?;
+        let filtered = match filter {
+            ViewFilter::Label { label_id } => Some(label_id),
+            _ => None,
+        };
+        let carried = listings.iter().flat_map(|listing| &listing.note.labels);
+        Ok(resolve_all(&labels, filtered.into_iter().chain(carried)))
     }
+}
 
-    /// The names the card's strip draws, in order.
-    ///
-    /// A label that is trashed, purged or unknown here contributes no
-    /// chip, and two ids that merged into one entry contribute one. A
-    /// note's labels are a set, so name order is the only order there is
-    /// — the same fold the title order uses.
-    fn names_of(
-        &mut self,
-        carried: &BTreeSet<String>,
-        resolved: &BTreeMap<String, String>,
-    ) -> Vec<String> {
-        let mut seen = BTreeSet::new();
-        let mut names = Vec::new();
-        for id in carried {
-            let Some(into) = resolved.get(id) else {
-                continue;
-            };
-            if !seen.insert(into.clone()) {
-                continue;
+/// Where each label id ends up: its surviving id and that id's entry.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+type Resolved = BTreeMap<String, (String, LabelEntry)>;
+
+/// Every one of `ids` resolved against one read of the labels record,
+/// which is what a caller asking about many ids reads once. An id that
+/// resolves to nothing is not in the map.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn resolve_all<'a>(
+    labels: &Labels,
+    ids: impl IntoIterator<Item = &'a String>,
+) -> Resolved {
+    ids.into_iter()
+        .filter_map(|id| Some((id.clone(), labels.resolve(id)?)))
+        .collect()
+}
+
+/// The names the card's strip draws, in order. A note's labels are a
+/// set, so name order is the only order there is — the same fold the
+/// title order uses.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn names_of(carried: &BTreeSet<String>, resolved: &Resolved) -> Vec<String> {
+    let mut names: Vec<String> =
+        active_carried(carried, resolved).into_values().collect();
+    names.sort_by(|left, right| compare_names(left, right));
+    names
+}
+
+/// The active labels a note carries, keyed by the id each survives
+/// under, with its name: the one rule a card's strip and a question
+/// about a set of notes both ask.
+///
+/// A label that is trashed, purged or unknown here is not among them,
+/// and two ids that merged into one entry are one key.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn active_carried(
+    carried: &BTreeSet<String>,
+    resolved: &Resolved,
+) -> BTreeMap<String, String> {
+    carried
+        .iter()
+        .filter_map(|id| match resolved.get(id)? {
+            (into, LabelEntry::Active { name }) => {
+                Some((into.clone(), name.clone()))
             }
-            if let Ok(Some((_, LabelEntry::Active { name }))) =
-                self.account.resolve_label(id)
-            {
-                names.push(name);
-            }
-        }
-        names.sort_by(|left, right| compare_names(left, right));
-        names
-    }
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]

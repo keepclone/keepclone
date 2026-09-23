@@ -82,3 +82,6 @@ pub enum Heading {}
 
 #[frb(non_opaque)]
 pub enum Phase {}
+
+#[frb(non_opaque)]
+pub enum LabelCoverage {}

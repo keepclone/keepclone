@@ -124,7 +124,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Ok(undelivered) => undelivered,
             Err(error) => return refused(error, note_id),
         };
-        let labels = self.label_names(&stored.labels);
+        let labels = match self.label_names(&stored.labels) {
+            Ok(labels) => labels,
+            Err(error) => return refused(error, note_id),
+        };
         let view = self.log_of(note_id).view();
         Reply::NoteRead {
             note: note_of(&stored, labels, history, view, &undelivered),
@@ -412,14 +415,15 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ///
     /// A label that is trashed, purged or unknown here contributes no
     /// chip, and two ids that merged into one entry contribute one.
-    fn label_names(&mut self, carried: &BTreeSet<String>) -> Vec<String> {
-        let mut resolved = BTreeMap::new();
-        for id in carried {
-            if let Ok(Some((into, _))) = self.account.resolve_label(id) {
-                resolved.insert(id.clone(), into);
-            }
-        }
-        self.names_of(carried, &resolved)
+    fn label_names(
+        &mut self,
+        carried: &BTreeSet<String>,
+    ) -> Result<Vec<String>, AccountError> {
+        let labels = self.account.labels_snapshot()?;
+        Ok(super::names_of(
+            carried,
+            &super::resolve_all(&labels, carried),
+        ))
     }
 }
 

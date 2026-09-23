@@ -293,6 +293,15 @@ pub enum Command {
     /// in the order a reader expects. An alias is not a label a screen
     /// shows, so merged and purged ids are in no list.
     Labels,
+    /// How much of the named notes carries each active label: what a
+    /// sheet over a selection ticks, dashes or leaves empty. The count
+    /// runs over the ids a note carries as the alias chain resolves
+    /// them, which is why a shell cannot make it from names. A named
+    /// note this device does not hold is left out, and no named note
+    /// answers every label [`LabelCoverage::None`]. It writes nothing.
+    LabelsCarried {
+        note_ids: Vec<String>,
+    },
     CreateLabel {
         name: String,
     },
@@ -563,6 +572,10 @@ pub enum Reply {
     },
     Labels {
         labels: Vec<Label>,
+    },
+    /// Every active label, in the order [`Reply::Labels`] lists them.
+    LabelsCarried {
+        labels: Vec<CarriedLabel>,
     },
     /// The label the name belongs to, which may be a trashed one brought
     /// back under the id it always had.
@@ -1434,6 +1447,28 @@ pub struct Label {
     pub name: String,
     /// In the label trash: hidden from the picker, and reversible.
     pub trashed: bool,
+}
+
+/// One active label, and how much of a set of notes carries it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CarriedLabel {
+    pub id: String,
+    pub name: String,
+    pub coverage: LabelCoverage,
+}
+
+/// How much of a set of notes carries one label, counted in notes: a
+/// note carrying a label under two ids that merged counts once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum LabelCoverage {
+    /// Every note counted carries it.
+    All,
+    /// At least one note counted carries it, and not every one.
+    Some,
+    /// No note counted carries it, or no note was counted.
+    None,
 }
 
 /// One device on the account, as a list shows it.

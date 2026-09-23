@@ -1,8 +1,6 @@
 //! What an open view is: which notes it holds, in what order, and the
 //! diff that says which of its cards moved.
 
-use std::collections::BTreeMap;
-
 use keepclone_document::{MetaKey, MetaValue, Note};
 
 use super::messages::{Card, ViewFilter, ViewSort};
@@ -141,12 +139,12 @@ pub(super) fn admits(
 /// the chosen label is in the view.
 pub(super) fn carries(
     carried: &std::collections::BTreeSet<String>,
-    resolved: &BTreeMap<String, String>,
+    resolved: &super::Resolved,
     target: &str,
 ) -> bool {
     carried
         .iter()
-        .any(|id| resolved.get(id).map(String::as_str) == Some(target))
+        .any(|id| resolved.get(id).is_some_and(|(into, _)| into == target))
 }
 
 /// What one note is ordered by, with the terms in the order they are
