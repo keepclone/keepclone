@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/core_sync.dart';
+import 'package:keepclone/notes/editor/note_editor_screen.dart';
 import 'package:keepclone/sync/sync_presence.dart';
 import 'package:keepclone/sync/sync_screen.dart';
 
@@ -253,7 +254,148 @@ void main() {
       expect(find.text('Note · abcdef01'), findsNothing);
     });
   });
+
+  group('the notes holding a picture too large for the server', () {
+    testWidgets('each is named by its id head and says how many', (
+      tester,
+    ) async {
+      final world = _World(
+        status: aStatus(
+          notesWithPicturesTooLarge: const [
+            NoteWithPicturesTooLarge(noteId: '1a2b3c4d5e', pictureCount: 1),
+            NoteWithPicturesTooLarge(noteId: '9f8e7d6c5b', pictureCount: 2),
+          ],
+        ),
+      );
+
+      await world.pump(tester);
+
+      expect(find.text('Note · 1a2b3c4d'), findsOneWidget);
+      expect(find.text('Note · 9f8e7d6c'), findsOneWidget);
+      expect(
+        find.text(
+          '1 picture is too large for this server. Delete it from its '
+          'note.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          '2 pictures are too large for this server. Delete them from '
+          'their note.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Open note'), findsNWidgets(2));
+      expect(find.text('Retry'), findsNothing);
+    });
+
+    testWidgets('one of them alone means something is set aside', (
+      tester,
+    ) async {
+      final world = _World(
+        status: aStatus(
+          notesWithPicturesTooLarge: const [
+            NoteWithPicturesTooLarge(noteId: 'note-1', pictureCount: 1),
+          ],
+        ),
+      );
+
+      await world.pump(tester);
+
+      expect(find.text('Note · note-1'), findsOneWidget);
+      expect(find.text(_nothingIsSetAside), findsNothing);
+    });
+
+    testWidgets('they follow the held and quarantined rows', (tester) async {
+      final world = _World(
+        status: aStatus(
+          notesWithPicturesTooLarge: const [
+            NoteWithPicturesTooLarge(noteId: 'too-large', pictureCount: 1),
+          ],
+        ),
+        held: [aHeldRow(recordId: 'held-row')],
+        quarantined: [aQuarantinedRow(recordId: 'quarantd')],
+      );
+
+      await world.pump(tester);
+
+      final held = tester.getTopLeft(find.text('Note · held-row')).dy;
+      final quarantined = tester.getTopLeft(find.text('Note · quarantd')).dy;
+      final tooLarge = tester.getTopLeft(find.text('Note · too-larg')).dy;
+      check(held).isLessThan(quarantined);
+      check(quarantined).isLessThan(tooLarge);
+    });
+
+    testWidgets('Open note opens the editor on that card\'s note, under '
+        'this screen\'s presence', (tester) async {
+      final world = _World(
+        status: aStatus(
+          notesWithPicturesTooLarge: const [
+            NoteWithPicturesTooLarge(noteId: 'first-note', pictureCount: 1),
+            NoteWithPicturesTooLarge(noteId: 'second-note', pictureCount: 3),
+          ],
+        ),
+      );
+      await world.pump(tester);
+
+      await tester.tap(find.text('Open note').last);
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<NoteEditorScreen>(
+        find.byType(NoteEditorScreen),
+      );
+      check(editor.noteId).equals('second-note');
+      check(editor.presence).identicalTo(world.presence);
+      check(
+        world.core.commands,
+      ).contains(const Command.openNote(noteId: 'second-note'));
+    });
+
+    testWidgets('a status that no longer names them takes their cards '
+        'away', (tester) async {
+      final world = _World(
+        status: aStatus(
+          notesWithPicturesTooLarge: const [
+            NoteWithPicturesTooLarge(noteId: 'note-1', pictureCount: 1),
+          ],
+        ),
+      );
+      await world.pump(tester);
+      expect(find.text('Note · note-1'), findsOneWidget);
+
+      world.status = aStatus(lastSyncedAt: 1);
+      await world.presence.readStatus();
+      await tester.pump();
+
+      expect(find.text('Note · note-1'), findsNothing);
+      expect(find.text(_nothingIsSetAside), findsOneWidget);
+    });
+
+    testWidgets('a list of rows the core will not give leaves them '
+        'drawn', (tester) async {
+      final world = _World(
+        status: aStatus(
+          notesWithPicturesTooLarge: const [
+            NoteWithPicturesTooLarge(noteId: 'note-1', pictureCount: 1),
+          ],
+        ),
+        refusingHeldRows: const Failure.signedOut(),
+      );
+
+      await world.pump(tester);
+
+      expect(
+        find.text('This device is no longer signed in to the account.'),
+        findsOneWidget,
+      );
+      expect(find.text('Note · note-1'), findsOneWidget);
+    });
+  });
 }
+
+const _nothingIsSetAside =
+    'No record is held, and none arrived that could not be read.';
 
 final class _World {
   _World({
@@ -266,7 +408,7 @@ final class _World {
     this.passNow,
   }) : status = status ?? aStatus(lastSyncedAt: 1);
 
-  final Status status;
+  Status status;
   List<HeldRow> held;
   List<QuarantinedRow> quarantined;
   final DateTime? nextPassAt;
@@ -287,6 +429,8 @@ final class _World {
       Command_HeldRows() when refusingHeldRows != null => Reply.refused(
         failure: refusingHeldRows!,
       ),
+      Command_OpenNote() => const Reply.done(),
+      Command_Note() => Reply.noteRead(note: aNote()),
       Command_HeldRows() => Reply.heldRows(
         held: held,
         quarantined: quarantined,
@@ -301,12 +445,13 @@ final class _World {
     },
   );
 
+  late final SyncPresence presence = SyncPresence(
+    core: core,
+    passNow: passNow ?? core.syncPass,
+  );
+
   Future<void> pump(WidgetTester tester) async {
     addTearDown(core.close);
-    final presence = SyncPresence(
-      core: core,
-      passNow: passNow ?? core.syncPass,
-    );
     addTearDown(presence.dispose);
     await presence.readStatus();
     await tester.pumpWidget(MaterialApp(home: SyncScreen(presence: presence)));

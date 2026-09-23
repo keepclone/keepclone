@@ -194,6 +194,15 @@ const String behindAHeldVersion = 'behind-a-held-version';
 const String nothingIsSetAside =
     'No record is held, and none arrived that could not be read.';
 
+/// What a note holding [count] pictures the server refused as too large
+/// says. The remedy is in the note, where the picture's viewer deletes
+/// it: the server's limit is its administrator's, and nothing on this
+/// device moves it, so there is no retry to offer.
+String picturesTooLargeFor(int count) => count == 1
+    ? '1 picture is too large for this server. Delete it from its note.'
+    : '$count pictures are too large for this server. Delete them from '
+          'their note.';
+
 /// What is said when the core refuses something this slice asked for.
 /// Nothing the core answered is rendered.
 String refusalSentenceFor(Failure failure) => switch (failure) {

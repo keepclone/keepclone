@@ -7,23 +7,37 @@ import 'package:flutter/material.dart';
 import '../../core/core_bindings.dart' hide Card;
 import '../../core/core_client.dart';
 import '../../core/core_sync.dart';
+import '../../notes/editor/note_editor_screen.dart';
+import '../sync_presence.dart';
 import '../sync_words.dart';
 
 /// The sync screen's last section: every row of this device's that is
-/// not being sent, and every version from the account this device could
-/// not apply (ADR-0024 §9, ADR-0028 §5).
+/// not being sent, every version from the account this device could
+/// not apply (ADR-0024 §9, ADR-0028 §5), and every note holding a
+/// picture the server refused as too large (ADR-0032).
 ///
-/// Read when the screen opens and again after every retry, because a
-/// retry that worked takes its row off the list and a list that still
-/// showed it would be claiming the retry did nothing.
+/// The rows are read when the screen opens and again after every retry,
+/// because a retry that worked takes its row off the list and a list
+/// that still showed it would be claiming the retry did nothing.
+///
+/// **The notes come from the status, never from that read**, handed in
+/// on every build: a picture deleted in the editor takes its note off
+/// the next status, and a copy kept here would outlive it. A refused
+/// read of the rows still draws the notes.
 ///
 /// **A list the core will not give is said, not left blank.** Drawing
 /// nothing here reads as "nothing is set aside", which is the one answer
 /// this section must not give when it does not have it.
 class SetAsideSection extends StatefulWidget {
-  const SetAsideSection({required this.core, super.key});
+  const SetAsideSection({
+    required this.presence,
+    required this.notesWithPicturesTooLarge,
+    super.key,
+  });
 
-  final CoreClient core;
+  /// What the rows are read from, and what a note's editor is handed.
+  final SyncPresence presence;
+  final List<NoteWithPicturesTooLarge> notesWithPicturesTooLarge;
 
   @override
   State<SetAsideSection> createState() => _SetAsideSectionState();
@@ -49,7 +63,7 @@ class _SetAsideSectionState extends State<SetAsideSection> {
     final read = ++_reads;
     final Reply_HeldRows rows;
     try {
-      rows = await widget.core.heldRows();
+      rows = await widget.presence.core.heldRows();
     } on CoreRefused catch (refused) {
       _say(read, refusalSentenceFor(refused.failure));
       return;
@@ -70,45 +84,68 @@ class _SetAsideSectionState extends State<SetAsideSection> {
   void _say(int read, String trouble) {
     if (!mounted || read != _reads) return;
     setState(() {
+      _held = const [];
+      _quarantined = const [];
       _trouble = trouble;
       _read = true;
     });
   }
 
+  /// The sentence heading the section, if it has one: why there are no
+  /// rows, or that nothing at all is set aside.
+  String? get _sentence {
+    if (!_read) return null;
+    if (_trouble != null) return _trouble;
+    final nothing =
+        _held.isEmpty &&
+        _quarantined.isEmpty &&
+        widget.notesWithPicturesTooLarge.isEmpty;
+    return nothing ? nothingIsSetAside : null;
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (!_read) return const SliverToBoxAdapter(child: SizedBox.shrink());
-    final trouble = _trouble;
-    if (trouble != null) return _Said(trouble);
-    if (_held.isEmpty && _quarantined.isEmpty) {
-      return const _Said(nothingIsSetAside);
-    }
+    final sentence = _sentence;
+    final lead = sentence == null ? 0 : 1;
+    final rows = _held.length + _quarantined.length;
     return SliverList.builder(
-      itemCount: _held.length + _quarantined.length,
-      itemBuilder: (context, index) => index < _held.length
-          ? HeldRowCard(
-              row: _held[index],
-              core: widget.core,
-              onRetried: _reread,
-            )
-          : QuarantinedRowCard(row: _quarantined[index - _held.length]),
+      itemCount: lead + rows + widget.notesWithPicturesTooLarge.length,
+      itemBuilder: (context, index) =>
+          index < lead ? _Said(sentence!) : _entryAt(index - lead),
+    );
+  }
+
+  /// The held rows, then the quarantined ones, then the notes.
+  Widget _entryAt(int index) {
+    if (index < _held.length) {
+      return HeldRowCard(
+        row: _held[index],
+        core: widget.presence.core,
+        onRetried: _reread,
+      );
+    }
+    final quarantined = index - _held.length;
+    if (quarantined < _quarantined.length) {
+      return QuarantinedRowCard(row: _quarantined[quarantined]);
+    }
+    return PicturesTooLargeCard(
+      note: widget.notesWithPicturesTooLarge[quarantined - _quarantined.length],
+      presence: widget.presence,
     );
   }
 }
 
-/// The whole section as one sentence: nothing is set aside, or nobody
-/// would say what is.
+/// The section's one sentence: nothing is set aside, or nobody would
+/// say which rows are.
 class _Said extends StatelessWidget {
   const _Said(this.sentence);
 
   final String sentence;
 
   @override
-  Widget build(BuildContext context) => SliverToBoxAdapter(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-      child: Text(sentence),
-    ),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+    child: Text(sentence),
   );
 }
 
@@ -176,6 +213,48 @@ class QuarantinedRowCard extends StatelessWidget {
     title: recordTitleFor(row.recordKind, row.recordId),
     sentence: reasonForQuarantinedRow(row),
     action: null,
+  );
+}
+
+/// A note holding pictures the server refused as too large, and the way
+/// to it.
+///
+/// **It opens the note rather than deleting from here**: which picture
+/// it is shows in the note, where the tile wears its mark and the viewer
+/// asks before it deletes. **There is no retry**: a picture refused for
+/// its size is refused for good, and only removing or replacing it
+/// takes the note off this list.
+class PicturesTooLargeCard extends StatelessWidget {
+  const PicturesTooLargeCard({
+    required this.note,
+    required this.presence,
+    super.key,
+  });
+
+  final NoteWithPicturesTooLarge note;
+
+  /// Handed on to the editor, which is pushed from here and so is not
+  /// under `SyncRunning`.
+  final SyncPresence presence;
+
+  @override
+  Widget build(BuildContext context) => _RowCard(
+    title: recordTitleFor(RecordKind.note, note.noteId),
+    sentence: picturesTooLargeFor(note.pictureCount),
+    action: TextButton(
+      onPressed: () => unawaited(_open(context)),
+      child: const Text('Open note'),
+    ),
+  );
+
+  Future<void> _open(BuildContext context) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => NoteEditorScreen(
+        core: presence.core,
+        noteId: note.noteId,
+        presence: presence,
+      ),
+    ),
   );
 }
 

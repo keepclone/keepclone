@@ -16,8 +16,9 @@ lib/sync/
                              and the AppLifecycleState mapping
   sync_presence.dart         the Status and the unacknowledged notices,
                              read on mount and refreshed on the stream
-  sync_words.dart            the status sentences and the set-aside
-                             reasons; pure functions, no widgets
+  sync_words.dart            the status sentences, the set-aside
+                             reasons and the too-large sentence; pure
+                             functions, no widgets
   copy_words.dart            the notice's and the review's wording
   sync_screen.dart           the page the indicator opens
   copy_review_screen.dart    the copy beside the note, the copy alone,
@@ -53,13 +54,20 @@ no reply carries the account's bytes — and any comparison the core
 computes between a copy and its note. The review screen reads the two
 notes itself, because there is no reply that holds both.
 
-## Its one edge, and the two slices that reach it
+## Its two edges, and the slices that reach it
 
-`core`, through `mobile/lib/core/**`, and nothing else.
+`core`, through `mobile/lib/core/**`, for every answer it draws; and
+`editor`, through `note_editor_screen.dart`, for the one route out of
+the sync screen into a note: a note holding a picture the server
+refused as too large is put right in its editor, so its card's
+*Open note* pushes that screen, as the list does.
 
 `app` reaches this slice through `sync_running.dart`, which wraps the
 whole open phase; `list` reaches it through the two widgets it hosts,
 `widgets/sync_status_action.dart` in the app bar and
 `widgets/sync_banners.dart` as the first sliver of its scroll view.
 Both are `const` and read the presence from the tree, so the list's own
-constructor carries nothing of sync.
+constructor carries nothing of sync. `editor` and `pictures` reach
+`sync_presence.dart`, the type a pushed editor is handed; so `sync` and
+`editor` reach each other, each through one file and neither building
+the other's state.

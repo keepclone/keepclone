@@ -60,7 +60,9 @@ lapsing, or the stale or stuck boundary — so what it costs is one
 answers:
   Status:    both of ADR-0032's axes, already classified: activity,
              health, loudness, severity, remedy, systemic_remedy,
-             account_state, the counts and the facts
+             account_state, the counts and the facts, and the notes
+             holding a picture the server refused as too large, each
+             with how many (a trashed note is left out)
   Schedule:  three absolute instants
   HeldRows:  the rows this device is not sending and the versions it
              could not apply, neither carrying a payload
@@ -204,6 +206,7 @@ main.dart  Phase.open
   └─ SyncRunning                          the timer, the observer, the
        └─ NotesListScreen                 presence
             ├─ AppBar action  SyncStatusAction   → SyncScreen
+            │     "Open note" on a too-large card  → NoteEditorScreen
             └─ first sliver   SyncBanners
                                 UpdateRequiredBanner
                                 SystemicHoldBanner
@@ -309,6 +312,30 @@ not be read". So a read that failed and left the section blank would
 have been read as that sentence's quieter twin: nothing is wrong. A
 refusal is worded like any other in this slice and put where the list
 would have been.
+
+The notes holding a too-large picture are not part of that read. They
+come from the `Status` the screen is already drawing, handed to the
+section on every build, so a refused read of the rows still draws them
+under its sentence, and the one that says nothing is set aside shows
+only when the rows and the notes are all empty.
+
+## A picture refused as too large is opened, never retried
+
+`ADR-0032` says the refusal in three places: on the picture, in its
+viewer, and here. The server's per-picture limit is its administrator's,
+and nothing on this device moves it, so the refusal is for good and a
+card for it carries no *Retry*. It carries *Open note*, which pushes the
+editor on that note — the `sync → editor` edge — because which picture
+it is shows there: the tile wears the mark and the viewer asks before
+it deletes. Deleting or replacing the picture takes the note off the
+next status, and its card off this screen.
+
+The card is titled as a held row is, `Note · <id head>`, and never with
+the note's title: this screen shows records, not content.
+
+The editor is handed this screen's presence, since a route pushed from
+here is not under `SyncRunning` either. The notes list underneath is not
+paused while it is open, as it is under an editor the list pushed.
 
 ## Android may never deliver `detached`
 

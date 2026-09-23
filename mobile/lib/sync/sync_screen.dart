@@ -15,7 +15,8 @@ import 'widgets/set_aside_card.dart';
 /// The indicator says the state in a glyph and a sentence; this says the
 /// same sentence with room around it — the impact in both directions,
 /// when the next pass is, and then which records are held or could not
-/// be applied, with the retry where one can work.
+/// be applied, with the retry where one can work, and which notes hold a
+/// picture the server refused as too large, with the way to them.
 ///
 /// **The two impact sentences are independent**, because either can be
 /// the whole story: an empty outbox with no way to pull looks settled
@@ -23,8 +24,9 @@ import 'widgets/set_aside_card.dart';
 ///
 /// **It shows records, never note content.** A record is named by its
 /// kind and the head of its id; which note that is, is answered on the
-/// note's own card. Neither row type has a field that could carry a
-/// payload (ADR-0024 §9).
+/// note's own card. No row type, and no entry naming a note with a
+/// refused picture, has a field that could carry a payload
+/// (ADR-0024 §9).
 ///
 /// **No storage bar.** No reply carries what the account stores, so what
 /// is drawn is the account's state, what a full one costs and how many
@@ -78,7 +80,10 @@ class _SyncScreenState extends State<SyncScreen> {
                 ),
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
-                  sliver: SetAsideSection(core: widget.presence.core),
+                  sliver: SetAsideSection(
+                    presence: widget.presence,
+                    notesWithPicturesTooLarge: status.notesWithPicturesTooLarge,
+                  ),
                 ),
               ],
             ),
