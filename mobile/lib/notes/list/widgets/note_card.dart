@@ -244,18 +244,22 @@ class NoteCard extends StatelessWidget {
   static const _selectedBorderWidth = 2.0;
 
   /// The selection's border, or else a hairline round a note with no
-  /// fill of its own in dark, where the card's default container is a
-  /// step from the ground too small to see. In light the card's shadow
-  /// sets it off, and no line is drawn.
+  /// fill of its own, in both brightnesses. The card's default container
+  /// is a step from the ground too small to see in dark and a faint one
+  /// in light; the line sets it off, as Keep's does, in place of the
+  /// shadow [_elevation] takes away.
   BorderSide _side(ColorScheme scheme, Color? fill) {
     if (selected) {
       return BorderSide(color: scheme.primary, width: _selectedBorderWidth);
     }
-    if (fill == null && scheme.brightness == Brightness.dark) {
-      return BorderSide(color: scheme.outlineVariant);
-    }
+    if (fill == null) return BorderSide(color: scheme.outlineVariant);
     return BorderSide.none;
   }
+
+  /// Flat for a note with no fill of its own, which its hairline sets
+  /// off: a line and a shadow together read as a doubled edge. A
+  /// coloured note keeps the card's own shadow. Null is Material's.
+  static double? _elevation(Color? fill) => fill == null ? 0 : null;
 
   @override
   Widget build(BuildContext context) {
@@ -279,6 +283,7 @@ class NoteCard extends StatelessWidget {
             side: _side(theme.colorScheme, fill),
           ),
           color: fill,
+          elevation: _elevation(fill),
           // Cleared so the card paints the swatch rather than something near
           // it. `Material` blends `surfaceTintColor` in at the card's
           // elevation, and a colour that is nearly the one asked for is

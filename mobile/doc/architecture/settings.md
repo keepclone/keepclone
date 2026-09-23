@@ -142,13 +142,19 @@ Default and Chalk notes melt into it. The note colours' own darks are
 An uncoloured note's card is `surfaceContainerLow`, one tonal step
 above `surface`, which is too small a step to see in dark. `NoteCard`
 outlines a note with no fill of its own in `outlineVariant`, one pixel,
-**in dark only**; in light the card's shadow sets it off. The stroke is inside the card's shape, so it
-changes no height the packing predicted.
+**in both brightnesses**, and gives it no shadow: in light the line is
+what sets it off, as Keep's Default note is, and a shadow beside it
+reads as a doubled edge. A coloured note is not outlined and keeps the
+card's shadow; a selected one wears the selection's border instead of
+the hairline. The stroke is inside the card's shape and elevation is
+paint, so neither changes a height the packing predicted.
 
-The ground and the hairline are the two named constants
-`AppTheme.darkGround` and `AppTheme.darkHairline`, laid over the seed's
-dark scheme as `surface` and `outlineVariant`; both equal what the seed
-derives, and swapping the ground is those two lines.
+The ground and the hairlines are named constants: `AppTheme.darkGround`
+and `AppTheme.darkHairline`, laid over the seed's dark scheme as
+`surface` and `outlineVariant`, and `AppTheme.lightHairline`, laid over
+the light one as `outlineVariant`. Each equals what the seed derives,
+and changing one is one line; a different light line also moves the
+markup toolbar's group divider, which reads `outlineVariant` too.
 
 ## The kit row stands until the core says saved
 
