@@ -18,7 +18,7 @@ use keepclone_core::{Application, SettingValue};
 use two_devices::{
     CADENCE, DAY, PNG_HEADER, Shell, TwoDevices, attach, block_on, cards,
     create_note, lifecycle, open_view, pass, schedule, send, send_as, status,
-    status_events, sync, titled_note,
+    status_events, sync, titled_note, type_body,
 };
 
 /// The loop the schedule runs on, as `sync_scheduler.dart` ran it.
@@ -780,4 +780,186 @@ fn a_pass_that_downloads_nothing_raises_no_arrival() {
     let (_, events) = send_as(&mut shell, 2, Command::TransferPass);
 
     assert!(arrivals(&events).is_empty(), "{events:?}");
+}
+
+// ---- the exit flush ----------------------------------------------------
+
+/// Long enough since the last pull that a flush pulls before it sends:
+/// the horizon less the margin the flush keeps, and a day over.
+const PAST_THE_FLUSH_WINDOW: i64 = 61 * DAY;
+
+/// A note the shell holds open under an open view, pushed, so another
+/// device can reach it.
+fn an_open_note_on_the_account(shell: &mut Shell) -> String {
+    open_view(shell, ViewSort::Manual, ViewFilter::Notes);
+    let note_id = create_note(shell);
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(shell, open), Reply::Done);
+    sync(shell);
+    note_id
+}
+
+/// The same, then another device writes into it, and the clock moves on
+/// far enough that the next flush pulls what it wrote.
+fn an_open_note_edited_elsewhere(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> String {
+    let note_id = an_open_note_on_the_account(shell);
+    let mut there = devices.device();
+    pass(&mut there);
+    type_body(&mut there, &note_id, 0, "oat milk");
+    pass(&mut there);
+    devices.clock.advance(PAST_THE_FLUSH_WINDOW);
+    note_id
+}
+
+fn note_events(events: &[CoreEvent]) -> Vec<&CoreEvent> {
+    events
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::NoteChanged { .. }))
+        .collect()
+}
+
+/// The note the flush moved is announced once, from elsewhere, between
+/// the views and the status — and nothing a flush has no news of rides
+/// along with it.
+fn a_flush_announces_the_open_note_it_moved(event: LifecycleEvent) {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = an_open_note_edited_elsewhere(&devices, &mut shell);
+
+    let (_, events) = lifecycle(&mut shell, event);
+
+    let moved = CoreEvent::NoteChanged {
+        note_id,
+        origin: Origin::Remote,
+    };
+    assert_eq!(note_events(&events), vec![&moved], "{events:?}");
+    let last_view = events
+        .iter()
+        .rposition(|event| matches!(event, CoreEvent::ViewChanged { .. }))
+        .unwrap_or_else(|| panic!("no view moved: {events:?}"));
+    let note = position(&events, |event| *event == moved);
+    let summary =
+        position(&events, |event| matches!(event, CoreEvent::StatusChanged));
+    assert!(last_view < note && note < summary, "{events:?}");
+    let only_moves = events.iter().all(|event| {
+        matches!(
+            event,
+            CoreEvent::ViewChanged { .. }
+                | CoreEvent::NoteChanged { .. }
+                | CoreEvent::StatusChanged
+        )
+    });
+    assert!(only_moves, "{events:?}");
+}
+
+#[test]
+fn going_to_the_background_announces_the_open_note_the_flush_moved() {
+    a_flush_announces_the_open_note_it_moved(LifecycleEvent::Background);
+}
+
+#[test]
+fn going_away_announces_the_open_note_the_flush_moved() {
+    a_flush_announces_the_open_note_it_moved(LifecycleEvent::GoingAway);
+}
+
+/// The flush pulled a note of another device's, so a view moved; the
+/// note an editor holds did not, and is not redrawn.
+#[test]
+fn a_flush_that_moved_no_open_note_announces_none() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    an_open_note_on_the_account(&mut shell);
+    let mut there = devices.device();
+    titled_note(&mut there, "elsewhere");
+    pass(&mut there);
+    devices.clock.advance(PAST_THE_FLUSH_WINDOW);
+
+    let (_, events) = lifecycle(&mut shell, LifecycleEvent::Background);
+
+    let view_moved =
+        |event: &CoreEvent| matches!(event, CoreEvent::ViewChanged { .. });
+    assert!(events.iter().any(view_moved), "no pull: {events:?}");
+    assert!(note_events(&events).is_empty(), "{events:?}");
+}
+
+/// What the flush announced is spent: the pass that follows it on the
+/// way back does not tell the editor about the same change twice.
+#[test]
+fn the_pass_after_a_flush_does_not_announce_its_change_again() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    an_open_note_edited_elsewhere(&devices, &mut shell);
+    lifecycle(&mut shell, LifecycleEvent::Background);
+    lifecycle(&mut shell, LifecycleEvent::Foreground);
+
+    let (_, events) = send_as(&mut shell, 2, Command::SyncPass);
+
+    assert!(note_events(&events).is_empty(), "{events:?}");
+}
+
+/// An open note another device wrote to, and a pass that pulled the
+/// edit and was then refused at its push: the edit is on this device,
+/// and nothing has announced it.
+fn an_edit_a_refused_pass_did_not_announce(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> String {
+    let note_id = an_open_note_on_the_account(shell);
+    let mut there = devices.device();
+    pass(&mut there);
+    type_body(&mut there, &note_id, 0, "oat milk");
+    pass(&mut there);
+    let view = note_of(shell, &note_id).view;
+    let operation = Operation::InsertText {
+        at: 0,
+        text: "x".to_owned(),
+    };
+    let typed = Command::Edit {
+        note_id: note_id.clone(),
+        operation,
+        view,
+    };
+    send(shell, typed);
+    devices.clock.advance(CADENCE);
+    devices.server.answer_pushes_with(Some(418));
+    let (reply, _) = send_as(shell, 2, Command::SyncPass);
+    devices.server.answer_pushes_with(None);
+    assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
+    note_id
+}
+
+/// Coming back runs no pass and no flush, so it moves no open note:
+/// what is waiting is the next pass's to announce, and only the status
+/// says the core wants one now.
+#[test]
+fn coming_back_to_the_foreground_announces_no_open_note() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    an_edit_a_refused_pass_did_not_announce(&devices, &mut shell);
+
+    let (_, events) = lifecycle(&mut shell, LifecycleEvent::Foreground);
+
+    assert_eq!(events, vec![CoreEvent::StatusChanged]);
+}
+
+/// A flush announces every open note that moved since the last
+/// announcement, as a pass does — what a refused pass pulled included.
+#[test]
+fn a_flush_announces_what_a_refused_pass_left_unannounced() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = an_edit_a_refused_pass_did_not_announce(&devices, &mut shell);
+
+    let (_, events) = lifecycle(&mut shell, LifecycleEvent::Background);
+
+    let moved = CoreEvent::NoteChanged {
+        note_id,
+        origin: Origin::Remote,
+    };
+    assert_eq!(note_events(&events), vec![&moved], "{events:?}");
 }

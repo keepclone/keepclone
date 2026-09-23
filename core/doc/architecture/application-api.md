@@ -1011,10 +1011,11 @@ a date dependency this core does not carry.
 
 ```yaml
 ViewChanged { view_id, from, to, origin }:
-  at most one per open view per command or pass
+  at most one per open view per command, pass or flush
 NoteChanged { note_id, origin }:
-  one per open note a pass moved, after the ViewChanged events, in id
-  order; and one for a command naming a note an editor holds open
+  one per open note a pass or a lifecycle flush moved, after the
+  ViewChanged events, in id order; and one for a command naming a note
+  an editor holds open
 NoticeRaised { notice }:
   one per copy this shell has not been told about, after a pass and on
   a Start
@@ -1032,6 +1033,22 @@ where the account stands once everything else has moved, so it is
 stated after what moved and never before it. A record pass raises
 notices and no arrivals; a transfer pass raises arrivals and no
 notices.
+
+**A lifecycle flush raises the views, the open notes and the status,
+in that order, and nothing else.** `Background` and `GoingAway` flush;
+what the flush pulled is announced then and not at the next pass, so an
+editor a shell keeps open behind them is not stale until the app comes
+back, and a note the flush reset stops answering the view numbers drawn
+before it at once. Like a pass, it announces every open note that
+moved since the last announcement: what it pulled, and what an earlier
+refused pass pulled and never announced — a refused pass or transfer
+marks nothing, because the account marks only after the engine
+answers, and the flush's own refresh finds the edit. The marks it
+drains are spent, so the pass that follows does not announce the same
+change again. It raises no notices, which a shell in the background
+may drop unseen, and no arrivals, because a flush downloads nothing.
+`Foreground` runs no flush, so it announces no note: what is waiting
+is the next pass's, due at once.
 
 **A transfer pass that stores or refuses a picture moves its card and
 its open note**, because each draws the picture's delivery: the card's

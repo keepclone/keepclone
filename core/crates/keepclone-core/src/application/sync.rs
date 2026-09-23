@@ -207,9 +207,23 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         if matches!(reply, Reply::Refused { .. }) {
             return (reply, Vec::new());
         }
+        (reply, self.flushed())
+    }
+
+    /// What a flush raises, in the order a pass does: the views whose
+    /// cards moved, the open notes it moved, and the status last.
+    ///
+    /// The open notes are said here and not left to the next pass: a
+    /// shell that goes to the background and stays open draws a stale
+    /// editor until then, and a note the flush reset would keep
+    /// answering the view numbers drawn before it. Nothing else a pass
+    /// raises has news here: no notices, which a background shell may
+    /// drop unseen; no arrivals, because a flush downloads nothing.
+    fn flushed(&mut self) -> Vec<CoreEvent> {
         let mut events = self.reproject(super::Origin::Remote);
+        events.extend(self.changed_notes(super::Origin::Remote));
         events.extend(self.restate());
-        (reply, events)
+        events
     }
 
     /// Everything owed, sealed now and sent.

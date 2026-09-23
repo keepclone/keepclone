@@ -13,11 +13,12 @@ mod two_devices;
 
 use keepclone_core::NoteOperation;
 use keepclone_core::application::{
-    Command, Failure, Heading, Mark, Note, Operation, Reply,
+    Command, Failure, Heading, LifecycleEvent, Mark, Note, Operation, Reply,
 };
 use std::ops::Range;
 use two_devices::{
-    DAY, Device, Shell, TwoDevices, create_note, operate, pass, send, sync,
+    DAY, Device, Shell, TwoDevices, create_note, lifecycle, operate, pass,
+    send, sync,
 };
 
 /// A note the shell is writing, another device holding the same note,
@@ -795,18 +796,43 @@ fn a_view_the_shell_has_already_drawn_past_is_not_answered_again() {
 #[test]
 fn a_note_a_fork_reset_forgets_what_was_counted_against_it() {
     let account = TwoDevices::new();
-    let mut window = Window::over(&account, "Oat milk");
+    let (mut window, drawn) = a_window_a_fork_will_reset(&account);
+
+    sync(&mut window.shell);
+
+    assert_the_old_view_is_spent(&mut window, drawn);
+}
+
+/// The same reset, pulled by the flush a shell asks for on its way to
+/// the background rather than by a pass: an editor left open through it
+/// is just as unable to write through the numbers it drew before.
+#[test]
+fn a_note_a_flush_reset_forgets_what_was_counted_against_it() {
+    let account = TwoDevices::new();
+    let (mut window, drawn) = a_window_a_fork_will_reset(&account);
+
+    lifecycle(&mut window.shell, LifecycleEvent::Background);
+
+    assert_the_old_view_is_spent(&mut window, drawn);
+}
+
+/// An open note with a view the shell has drawn, whose history the
+/// other device has since run past this device's horizon; the next
+/// pull resets it. Answers the window and the view it drew.
+fn a_window_a_fork_will_reset(account: &TwoDevices) -> (Window, u32) {
+    let mut window = Window::over(account, "Oat milk");
     window.lands([insert(0, "oat ")]);
     let drawn = window.view();
     assert_eq!(drawn, 1, "the shell has drawn the import");
-
     for _ in 0..12 {
-        window.lands_far_away(&account, "x");
+        window.lands_far_away(account, "x");
     }
     account.clock.advance(99 * DAY);
-    window.lands_far_away(&account, "y");
-    sync(&mut window.shell);
+    window.lands_far_away(account, "y");
+    (window, drawn)
+}
 
+fn assert_the_old_view_is_spent(window: &mut Window, drawn: u32) {
     let refused = window.edit(drawn, typing(0, "Z"));
 
     assert!(
