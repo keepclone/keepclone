@@ -134,6 +134,15 @@ SetColour(None) clears the register:
 MoveNote names its neighbours by id, never a rank:
   the shell holds no rank. The core reads what those two notes carry and
   computes a rank between them (ADR-0015)
+A refused MoveNote names the note that is missing:
+  NoSuchNote carries the moved note's id when it is gone, else the
+  previous neighbour's, else the next's, and nothing is written. A
+  neighbour deleted for good on another device leaves the card in
+  place, so a shell tells that from "your note is gone" by comparing
+  the id with the note it moved; the redrawn view names the new
+  neighbours, and no variant of its own is needed. The core finds the
+  id by reading the three after the refusal, on DeleteForever's
+  argument: one command at a time, a pull only inside SyncPass
 ViewSort carries its own direction:
   one variant per thing the sort sheet offers, so "manual, descending" —
   which the Dart list silently ignored — cannot be sent at all

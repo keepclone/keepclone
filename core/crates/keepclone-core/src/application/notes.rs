@@ -63,13 +63,47 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         done(written, note_id)
     }
 
+    /// Moves the note between the two named. A refusal for a note that
+    /// is not there names the one missing: the moved note first, then
+    /// `previous`, then `next`, so a shell tells "the card is gone" from
+    /// "a neighbour moved away" by comparing the id with the note it
+    /// moved. Nothing is written.
+    ///
+    /// **The probe after the refusal needs no shared transaction**, on
+    /// [`Self::delete_forever`]'s argument: one command runs at a time
+    /// and a pull happens only inside a sync pass, so what would not
+    /// read in the move still does not read here.
     pub(super) fn move_note(
         &mut self,
         note_id: &str,
         previous: Option<&str>,
         next: Option<&str>,
     ) -> Reply {
-        done(self.account.move_note(note_id, previous, next), note_id)
+        let written = self.account.move_note(note_id, previous, next);
+        if written.as_ref().is_err_and(is_missing) {
+            let missing = self.first_missing(note_id, [previous, next]);
+            return done(written, &missing);
+        }
+        done(written, note_id)
+    }
+
+    /// The first of the notes a move named that is not there, the moved
+    /// note first; the moved note when none of them is missing.
+    ///
+    /// **A read failing for another reason names nothing**: a note that
+    /// will not decode is there, and naming it missing would send the
+    /// shell after a card that is still on screen.
+    fn first_missing(
+        &mut self,
+        note_id: &str,
+        neighbours: [Option<&str>; 2],
+    ) -> String {
+        let mut named =
+            std::iter::once(note_id).chain(neighbours.into_iter().flatten());
+        let missing = named.find(|named_id| {
+            self.account.note(named_id).as_ref().is_err_and(is_missing)
+        });
+        missing.unwrap_or(note_id).to_owned()
     }
 
     /// Takes the note off this device and out of the account, if it is
@@ -123,6 +157,15 @@ fn done(written: Result<(), AccountError>, note_id: &str) -> Reply {
         Ok(()) => Reply::Done,
         Err(error) => refused(error, note_id),
     }
+}
+
+/// Whether the facade's error says the note is not there: never held on
+/// this device, or deleted for good.
+fn is_missing(error: &AccountError) -> bool {
+    matches!(
+        error,
+        AccountError::NoSuchNote | AccountError::RecordDeleted
+    )
 }
 
 /// The facade's error as a refusal, with the one that names a note

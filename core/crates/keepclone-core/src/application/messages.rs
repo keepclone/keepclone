@@ -88,6 +88,13 @@ pub enum Command {
     /// shell holds no rank, and the core computes one between what those
     /// two carry (ADR-0015). `None` on either side is the end of the
     /// order.
+    ///
+    /// A note named here that this device does not hold, or that was
+    /// deleted for good, refuses the move with [`Failure::NoSuchNote`]
+    /// carrying the missing note's id: the moved note's when it is gone,
+    /// else `previous_note_id`'s, else `next_note_id`'s. Nothing is
+    /// written. An id other than `note_id` means the card is still there
+    /// and its neighbours changed: the view redrawn shows the new ones.
     MoveNote {
         note_id: String,
         previous_note_id: Option<String>,
@@ -570,6 +577,10 @@ pub enum Failure {
     NoSuchView {
         view_id: String,
     },
+    /// A note the command named is not on this device, or was deleted
+    /// for good. `note_id` is the note that is missing, which on a
+    /// [`Command::MoveNote`] may be a neighbour rather than the note
+    /// moved.
     NoSuchNote {
         note_id: String,
     },

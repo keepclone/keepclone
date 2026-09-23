@@ -939,6 +939,111 @@ fn a_note_moved_between_two_neighbours_lands_between_them() {
     assert_eq!(twice, vec![first, third, second]);
 }
 
+const NOBODY_WROTE: &str = "note-nobody-wrote";
+
+fn moved_between(
+    note_id: &str,
+    previous: Option<&str>,
+    next: Option<&str>,
+) -> Command {
+    Command::MoveNote {
+        note_id: note_id.to_owned(),
+        previous_note_id: previous.map(str::to_owned),
+        next_note_id: next.map(str::to_owned),
+    }
+}
+
+fn no_such_note(note_id: &str) -> Reply {
+    Reply::Refused {
+        failure: Failure::NoSuchNote {
+            note_id: note_id.to_owned(),
+        },
+    }
+}
+
+/// A note written on the device and then deleted from the account.
+fn deleted_for_good(device: &mut Device, title: &str) -> String {
+    let note_id = titled_note(device, title);
+    device.delete_record(&note_id).unwrap();
+    note_id
+}
+
+#[test]
+fn a_move_after_a_neighbour_deleted_for_good_names_that_neighbour() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let moved = titled_note(&mut device, "moved");
+    let gone = deleted_for_good(&mut device, "gone");
+    let next = titled_note(&mut device, "next");
+    let mut shell = keepclone_core::Application::new(device);
+
+    let before = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let answer =
+        send(&mut shell, moved_between(&moved, Some(&gone), Some(&next)));
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    assert_eq!(answer, no_such_note(&gone));
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_move_before_a_neighbour_this_device_does_not_hold_names_that_neighbour() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let moved = titled_note(&mut device, "moved");
+    let previous = titled_note(&mut device, "previous");
+    let mut shell = keepclone_core::Application::new(device);
+
+    let before = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let answer = send(
+        &mut shell,
+        moved_between(&moved, Some(&previous), Some(NOBODY_WROTE)),
+    );
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    assert_eq!(answer, no_such_note(NOBODY_WROTE));
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_move_of_a_note_deleted_for_good_names_the_moved_note() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let previous = titled_note(&mut device, "previous");
+    let moved = deleted_for_good(&mut device, "moved");
+    let next = titled_note(&mut device, "next");
+    let mut shell = keepclone_core::Application::new(device);
+
+    let before = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let answer = send(
+        &mut shell,
+        moved_between(&moved, Some(&previous), Some(&next)),
+    );
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    assert_eq!(answer, no_such_note(&moved));
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_move_with_the_note_and_a_neighbour_both_gone_names_the_moved_note() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let gone = deleted_for_good(&mut device, "gone");
+    let next = titled_note(&mut device, "next");
+    let mut shell = keepclone_core::Application::new(device);
+
+    let before = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let answer = send(
+        &mut shell,
+        moved_between(NOBODY_WROTE, Some(&gone), Some(&next)),
+    );
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    assert_eq!(answer, no_such_note(NOBODY_WROTE));
+    assert_eq!(after, before);
+}
+
 // ---- the trash window ---------------------------------------------------
 
 #[test]
