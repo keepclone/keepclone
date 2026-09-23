@@ -1189,17 +1189,19 @@ notes whatever the engine answered: a note the pull reset is re-opened,
 one it purged is closed, one it moved is marked, and a pull that
 applied nothing marks nothing. A refresh that succeeds is followed by
 the strip of purged label ids (under "Labels"), which marks an open
-note it takes one off. The reply is the refusal, the engine's
-own error when the refresh fails too. A refresh that fails is not
-retried: the resets it took from the engine go with it, so a reset
-note it did not reach stays on the discarded document, as it would
-after a completed pass. The events are a flush's — the views, the open
-notes, the status, in that order — and the marks they drain are spent,
-so the next pass or flush does not announce the same change again. It
-raises no notices, which the ledger keeps for the next completed pass,
-and enters no activity, which only a finished pass earns. It is
-recorded as a failed attempt (under "The status"), so the status it
-raises reads at least `Blocked`.
+note it takes one off. The reply is the refusal, the engine's own error
+when the refresh fails too. A refresh that fails on one open note still
+refreshes the others, answers the first failure in id order (after a
+completed pass as well) and is not retried; a note the pull reset that
+would not read keeps its reset, so the first refresh that reads it
+re-opens it, and closing it drops the reset, because a note opened
+again is read as it is stored. The events are a flush's — the views,
+the open notes, the status, in that order — and the marks they drain
+are spent, so the next pass or flush does not announce the same change
+again. It raises no notices, which the ledger keeps for the next
+completed pass, and enters no activity, which only a finished pass
+earns. It is recorded as a failed attempt (under "The status"), so the
+status it raises reads at least `Blocked`.
 
 **A transfer pass that stores or refuses a picture moves its card and
 its open note**, because each draws the picture's delivery: the card's

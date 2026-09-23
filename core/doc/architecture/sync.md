@@ -449,6 +449,8 @@ SD  a device back after more than the horizon
                                                seq arrived before it)
  seal ─▶ the copy's first row is a checkpoint ─▶ push
  Account::sync_pass ─▶ a reset note a shell holds open is reopened
+                      (one that would not read keeps its reset until a
+                       refresh reads it)
 ```
 
 **Step 2 seals the copy's pictures again**, in the same transaction:

@@ -7,12 +7,17 @@
 #[path = "../../keepclone-sync/tests/support/mod.rs"]
 mod support;
 
+#[path = "support/unreadable_note.rs"]
+mod unreadable_note;
+
 use keepclone_core::account_api::PassOutcome;
 use keepclone_core::{
-    Account, Heading, LabelEntry, NoteOperation, ServerConfig, Storage,
+    Account, AccountError, Heading, LabelEntry, NoteOperation, ServerConfig,
+    Storage,
 };
 use keepclone_crypto::keyring::Keyring;
 use support::{AlwaysCheckpoint, DAY, Device, FakeServer, ManualClock};
+use unreadable_note::StoredRows;
 
 type Shell = Account<FakeServer, ManualClock>;
 
@@ -32,6 +37,10 @@ impl Fixture {
     }
 
     fn shell(&self) -> Shell {
+        self.shell_over(":memory:")
+    }
+
+    fn shell_over(&self, location: &str) -> Shell {
         let keyring_json =
             String::from_utf8(self.keyring.encode().unwrap()).unwrap();
         let server = ServerConfig {
@@ -40,7 +49,7 @@ impl Fixture {
             app_version: "1.0.0".to_owned(),
         };
         Account::open_with(
-            Storage::open(":memory:").unwrap(),
+            Storage::open(location).unwrap(),
             &keyring_json,
             server,
             self.server.clone(),
@@ -359,4 +368,150 @@ fn an_open_note_a_fork_resets_is_opened_again_on_the_accounts_state() {
     assert_eq!(phone.note_text(&id), "shopping list milk eggs");
     laptop.acknowledge_fork_notice(&notices[0].copy_id).unwrap();
     assert!(laptop.fork_notices().unwrap().is_empty());
+}
+
+/// A laptop over a database file, the rows under it, and a phone.
+struct ResetScene {
+    fixture: Fixture,
+    laptop: Shell,
+    rows: StoredRows,
+    phone: Device<AlwaysCheckpoint>,
+}
+
+impl ResetScene {
+    fn new() -> Self {
+        let fixture = Fixture::new();
+        let location = support::temporary_location();
+        let laptop = fixture.shell_over(&location);
+        let rows = StoredRows::open(&location);
+        let phone =
+            Device::new(&fixture.server, &fixture.clock, &fixture.keyring)
+                .with_policy(AlwaysCheckpoint);
+        Self {
+            fixture,
+            laptop,
+            rows,
+            phone,
+        }
+    }
+
+    /// Two notes the laptop holds open, which the laptop's next pass
+    /// resets: the phone's checkpoints are cut after an edit the laptop
+    /// never pulled. The lower id first.
+    fn two_open_notes_a_pull_resets(&mut self) -> (String, String) {
+        let mut ids = [
+            pushed_note(&mut self.laptop, "list"),
+            pushed_note(&mut self.laptop, "list"),
+        ];
+        ids.sort();
+        self.phone.pass();
+        for id in &ids {
+            self.laptop.open_note(id).unwrap();
+        }
+        self.phone_types_after_the_horizon(&ids);
+        let [lower, higher] = ids;
+        (lower, higher)
+    }
+
+    fn phone_types_after_the_horizon(&mut self, ids: &[String]) {
+        self.fixture.clock.advance(DAY);
+        for id in ids {
+            self.phone.type_into(id, " milk");
+        }
+        self.phone.settle();
+        self.fixture.clock.advance(99 * DAY);
+        for id in ids {
+            self.phone.type_into(id, " eggs");
+        }
+        self.phone.settle();
+    }
+
+    fn pass(&mut self) -> Result<PassOutcome, AccountError> {
+        support::block_on(self.laptop.sync_pass())
+    }
+}
+
+#[test]
+fn a_refresh_failing_on_one_reset_note_still_reopens_the_others() {
+    let mut scene = ResetScene::new();
+    let (failing, other) = scene.two_open_notes_a_pull_resets();
+    scene.rows.break_note_once_refetched(&failing);
+
+    let _ = scene.pass();
+
+    assert_eq!(scene.laptop.take_reset_open_notes(), vec![other.clone()]);
+    assert_eq!(text_of(&mut scene.laptop, &other), "list milk eggs");
+}
+
+#[test]
+fn a_reset_note_that_would_not_read_is_reopened_once_it_reads() {
+    let mut scene = ResetScene::new();
+    let (failing, _) = scene.two_open_notes_a_pull_resets();
+    scene.rows.break_note_once_refetched(&failing);
+    let _ = scene.pass();
+    scene.laptop.take_reset_open_notes();
+    scene.rows.heal_note(&failing);
+
+    pass(&mut scene.laptop);
+
+    assert_eq!(scene.laptop.take_reset_open_notes(), vec![failing.clone()]);
+    assert_eq!(text_of(&mut scene.laptop, &failing), "list milk eggs");
+}
+
+#[test]
+fn a_pass_whose_refresh_fails_answers_that_failure() {
+    let mut scene = ResetScene::new();
+    let (failing, _) = scene.two_open_notes_a_pull_resets();
+    scene.rows.break_note_once_refetched(&failing);
+
+    let answered = scene.pass();
+
+    assert!(
+        matches!(answered, Err(AccountError::Record(_))),
+        "{answered:?}"
+    );
+}
+
+#[test]
+fn a_reset_the_refresh_applied_is_not_applied_again() {
+    let mut scene = ResetScene::new();
+    let (lower, higher) = scene.two_open_notes_a_pull_resets();
+    pass(&mut scene.laptop);
+    assert_eq!(scene.laptop.take_reset_open_notes(), vec![lower, higher]);
+
+    pass(&mut scene.laptop);
+
+    assert!(scene.laptop.take_reset_open_notes().is_empty());
+}
+
+#[test]
+fn a_note_closed_while_its_reset_waits_opens_as_it_is_stored() {
+    let mut scene = ResetScene::new();
+    let (failing, _) = scene.two_open_notes_a_pull_resets();
+    scene.rows.break_note_once_refetched(&failing);
+    let _ = scene.pass();
+    scene.laptop.take_reset_open_notes();
+    scene.laptop.close_note(&failing).unwrap();
+    scene.rows.heal_note(&failing);
+    scene.laptop.open_note(&failing).unwrap();
+
+    pass(&mut scene.laptop);
+
+    assert!(scene.laptop.take_reset_open_notes().is_empty());
+    assert_eq!(text_of(&mut scene.laptop, &failing), "list milk eggs");
+}
+
+#[test]
+fn a_note_a_pull_reset_while_it_was_closed_opens_as_it_is_stored() {
+    let mut scene = ResetScene::new();
+    let (closed, open) = scene.two_open_notes_a_pull_resets();
+    scene.laptop.close_note(&closed).unwrap();
+    pass(&mut scene.laptop);
+    assert_eq!(scene.laptop.take_reset_open_notes(), vec![open]);
+    scene.laptop.open_note(&closed).unwrap();
+
+    pass(&mut scene.laptop);
+
+    assert!(scene.laptop.take_reset_open_notes().is_empty());
+    assert_eq!(text_of(&mut scene.laptop, &closed), "list milk eggs");
 }

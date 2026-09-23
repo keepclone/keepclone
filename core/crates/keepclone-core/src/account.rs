@@ -103,6 +103,10 @@ pub struct Account<
     /// The open notes a fork reset, for the editor above to drop what it
     /// counted against the document that is gone.
     reset_open_notes: BTreeSet<String>,
+    /// The open notes a fork reset that a refresh could not re-open,
+    /// because the note would not read: the engine hands out each reset
+    /// once, so the next refresh applies them from here.
+    unapplied_resets: BTreeSet<String>,
     /// How many notes the strip after a pull has read since the account
     /// opened ([`Account::notes_read_after_pulls`]).
     notes_read_after_pulls: u64,
@@ -166,6 +170,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             open_notes: BTreeMap::new(),
             changed_open_notes: BTreeSet::new(),
             reset_open_notes: BTreeSet::new(),
+            unapplied_resets: BTreeSet::new(),
             notes_read_after_pulls: 0,
         })
     }
@@ -304,14 +309,14 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// engine's error is the one answered when both fail: it is what the
     /// pass was about.
     ///
-    /// A refresh that fails is not retried. The next one imports what
-    /// the store holds for each open note, but the resets this one took
-    /// from the engine are gone with it, so a reset note it did not reach
-    /// stays on the discarded document — on either answer of the engine.
-    /// Nor is the strip: a purge the pull brought is one there was by the
-    /// next pass, so a note it missed is read again only when a pull
-    /// brings that note — and the device the note came from strips it
-    /// when that purge reaches it.
+    /// A refresh that fails is not retried, but it has still refreshed
+    /// every open note it could, and an open note a fork reset that it
+    /// could not read keeps its reset for the next refresh that can
+    /// ([`Account::refresh_open_notes`]). The strip does not run after a
+    /// failed refresh and is not retried either: a purge the pull brought
+    /// is one there was by the next pass, so a note it missed is read
+    /// again only when a pull brings that note — and the device the note
+    /// came from strips it when that purge reaches it.
     fn refresh_after(
         &mut self,
         answered: Result<keepclone_sync::PassOutcome, SyncError>,

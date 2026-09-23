@@ -8,8 +8,8 @@ use std::ops::Range;
 
 use keepclone_document::{
     Anchor, Document, DocumentError, Edit, Heading, Labels, LoroDocument, Mark,
-    MetaKey, MetaValue, Note, RankError, Session, TextChange, editor,
-    rank_between,
+    MetaKey, MetaValue, Note, RankError, Session, TextChange, Timestamp,
+    editor, rank_between,
 };
 use keepclone_sync::{Clock, Http, RecordType, new_random_id};
 
@@ -291,8 +291,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
 
     /// Closes the session: what it owes is sealed on the next pass, and
     /// its undo stack is gone.
+    ///
+    /// A reset a refresh could not apply to it goes too: opened again,
+    /// the note is read as it is stored, and an editor told it was reset
+    /// would drop what it counted against that very document.
     pub fn close_note(&mut self, note_id: &str) -> Result<(), AccountError> {
         self.open_notes.remove(note_id);
+        self.unapplied_resets.remove(note_id);
         Ok(self.engine.close(note_id)?)
     }
 
@@ -416,32 +421,55 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// the note open has to redraw, and it is only here that anybody
     /// knows which notes those are. A note nothing arrived for is not one
     /// of them, so a pass that brought nothing tells no editor to redraw.
+    ///
+    /// **A note that fails is passed over, not the notes after it.** The
+    /// engine hands out a reset once, so a reset note that would not read
+    /// keeps its reset here and is opened afresh by the first refresh
+    /// that reads it. The reset of a note no session holds goes: the
+    /// engine names every note a fork reset, open or not, and one opened
+    /// later is read as it is stored. Answers the first failure in id
+    /// order, once every note was tried.
     pub(super) fn refresh_open_notes(&mut self) -> Result<(), AccountError> {
-        let reset = self.engine.take_reset_records();
+        let taken = self.engine.take_reset_records();
+        self.unapplied_resets.extend(taken);
         let now = self.seconds();
         let ids: Vec<String> = self.open_notes.keys().cloned().collect();
+        let mut refreshed = Ok(());
         for id in ids {
-            let Some(stored) = self.engine.read_note(&id)? else {
-                self.open_notes.remove(&id);
-                self.changed_open_notes.insert(id);
-                continue;
-            };
-            if reset.contains(&id) {
-                self.open_session(&id, stored);
-                self.reset_open_notes.insert(id.clone());
-                self.changed_open_notes.insert(id);
-                continue;
-            }
-            let Some(session) = self.open_notes.get_mut(&id) else {
-                continue;
-            };
-            let arrived = stored.export_delta(&session.document().version())?;
-            session.stamp_commits_at(now);
-            let imported = session.import(&arrived)?;
-            self.engine.write_note(&id, session.document())?;
-            if imported.applied {
-                self.changed_open_notes.insert(id);
-            }
+            let answered = self.refresh_open_note(&id, now);
+            refreshed = refreshed.and(answered);
+        }
+        let open_notes = &self.open_notes;
+        self.unapplied_resets
+            .retain(|id| open_notes.contains_key(id));
+        refreshed
+    }
+
+    fn refresh_open_note(
+        &mut self,
+        id: &str,
+        now: Timestamp,
+    ) -> Result<(), AccountError> {
+        let Some(stored) = self.engine.read_note(id)? else {
+            self.open_notes.remove(id);
+            self.changed_open_notes.insert(id.to_owned());
+            return Ok(());
+        };
+        if self.unapplied_resets.remove(id) {
+            self.open_session(id, stored);
+            self.reset_open_notes.insert(id.to_owned());
+            self.changed_open_notes.insert(id.to_owned());
+            return Ok(());
+        }
+        let Some(session) = self.open_notes.get_mut(id) else {
+            return Ok(());
+        };
+        let arrived = stored.export_delta(&session.document().version())?;
+        session.stamp_commits_at(now);
+        let imported = session.import(&arrived)?;
+        self.engine.write_note(id, session.document())?;
+        if imported.applied {
+            self.changed_open_notes.insert(id.to_owned());
         }
         Ok(())
     }
