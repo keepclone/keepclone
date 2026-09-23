@@ -19,9 +19,9 @@ import 'widgets/label_rows.dart';
 /// (`mobile/doc/architecture/labels.md`).
 ///
 /// **It re-reads after every write** rather than patching a list of its
-/// own: there is no event saying the labels changed, and a list edited
-/// here would be a second answer to a question the core already
-/// answers. The one piece of state it keeps is which row is open.
+/// own: a list edited here would be a second answer to a question the
+/// core already answers. The one piece of state it keeps is which row
+/// is open.
 ///
 /// Ticking labels onto notes is not here: that is the list's label
 /// sheet, over a selection.

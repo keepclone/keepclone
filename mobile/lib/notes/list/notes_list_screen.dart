@@ -108,6 +108,16 @@ class _NotesListScreenState extends State<NotesListScreen> {
 
   var _labelsUnread = false;
 
+  /// Follows the core's events for `LabelsChanged`; the view follows
+  /// its own.
+  StreamSubscription<core.CoreEvent>? _labelEvents;
+
+  /// How many routes this screen pushed are over it now.
+  var _covering = 0;
+
+  /// A `Labels` read is owed for when the last covering route is left.
+  var _labelsOwed = false;
+
   /// A label sheet is being read or is open: a second press on
   /// `Label` while the first read is out would open a second sheet.
   var _labelling = false;
@@ -120,11 +130,13 @@ class _NotesListScreenState extends State<NotesListScreen> {
     super.initState();
     _view.addListener(_redraw);
     _selection.addListener(_redraw);
+    _labelEvents = widget.core.events.listen(_heard);
     unawaited(_start());
   }
 
   @override
   void dispose() {
+    unawaited(_labelEvents?.cancel());
     _view
       ..removeListener(_redraw)
       ..dispose();
@@ -170,16 +182,33 @@ class _NotesListScreenState extends State<NotesListScreen> {
     await _view.open(_sort, _showing.filter);
   }
 
+  /// The labels moved, here or on another device: read them now, or,
+  /// while a route this screen pushed covers it, once that is left.
+  ///
+  /// **Deferred under a route, not acted on**: a label trashed and
+  /// restored on the labels screen raises twice, and a read between the
+  /// two would send its view home before the restore brought the label
+  /// back. Only the labels as they stand on return decide.
+  void _heard(core.CoreEvent event) {
+    if (event is! core.CoreEvent_LabelsChanged) return;
+    if (_covering > 0) {
+      _labelsOwed = true;
+      return;
+    }
+    unawaited(_readLabels());
+  }
+
   /// Reads the labels the drawer lists. Asked at start, each time the
-  /// drawer opens and on return from the labels screen, so a label made
-  /// or renamed is there the next time it is looked for.
+  /// drawer opens, on return from the labels screen and on
+  /// `LabelsChanged`, so a label made or renamed is there the next time
+  /// it is looked for.
   ///
   /// The same answer is how the list learns the label it shows was
-  /// deleted, here or on another device: the core raises no event for
-  /// labels, so this is the moment. The view goes home without a word:
-  /// a deleted label's view would be empty under a title that names
-  /// nothing.
+  /// deleted, here or on another device. The view goes home without a
+  /// word: a deleted label's view would be empty under a title that
+  /// names nothing.
   Future<void> _readLabels() async {
+    _labelsOwed = false;
     final List<core.Label> labels;
     try {
       labels = await widget.core.labels();
@@ -223,7 +252,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// the resume are one call, `OpenNotesView.pausedDuring`, so that a
   /// push cannot have one without the other even when it throws.
   Future<void> _pushAndDrainOnReturn(Widget screen) async {
-    final returned = await _view.pausedDuring(
+    final returned = await _covered(
       () => Navigator.of(
         context,
       ).push(MaterialPageRoute<void>(builder: (_) => screen)),
@@ -231,11 +260,31 @@ class _NotesListScreenState extends State<NotesListScreen> {
     if (!returned) _say('That screen could not be opened. Try again.');
   }
 
-  /// The labels screen, and the labels read again on return: a label
-  /// renamed there is the list's title if it is the one showing.
+  /// Runs [elsewhere] — a route over this screen — with the view paused
+  /// and any `LabelsChanged` held back, and reads the labels on leaving
+  /// it if one was. Answers whether it ended without throwing.
+  ///
+  /// Counted apart from the view's pause, which a drag and a batch take
+  /// too: the list is in sight under those, and a read they deferred
+  /// would wait for a route that may never come.
+  Future<bool> _covered(Future<void> Function() elsewhere) async {
+    _covering++;
+    try {
+      return await _view.pausedDuring(elsewhere);
+    } finally {
+      _covering--;
+      if (_covering == 0 && _labelsOwed && mounted) {
+        unawaited(_readLabels());
+      }
+    }
+  }
+
+  /// The labels screen, and the labels read again on return whatever
+  /// was raised there: a label renamed there is the list's title if it
+  /// is the one showing.
   Future<void> _theLabels(LabelsScreen screen) async {
+    _labelsOwed = true;
     await _pushAndDrainOnReturn(screen);
-    await _readLabels();
   }
 
   Future<void> _writeANewNote() async {
@@ -626,13 +675,13 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// The account, under the same pause as the editor: a route on top is
   /// a route on top, whichever slice owns it.
   Future<void> _theAccount() async {
-    final returned = await _view.pausedDuring(widget.onAccount);
+    final returned = await _covered(widget.onAccount);
     if (!returned) _say('Your account could not be opened. Try again.');
   }
 
   /// Settings, under the same pause as the account.
   Future<void> _theSettings() async {
-    final returned = await _view.pausedDuring(widget.onSettings);
+    final returned = await _covered(widget.onSettings);
     if (!returned) _say('Settings could not be opened. Try again.');
   }
 

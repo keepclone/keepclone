@@ -21,9 +21,9 @@ use keepclone_crypto::keyring::Keyring;
 use support::{FakeSecureStore, temporary_location};
 use two_devices::{
     CADENCE, DAY, FakeServer, ManualClock, Shell, TwoDevices, block_on, cards,
-    create_label, create_note, ids, label_names, labels, labels_rows,
-    listed_devices, open_view, send, send_as, settings, status, sync,
-    titled_note,
+    create_label, create_note, ids, label_names, labels, labels_events,
+    labels_rows, listed_devices, open_view, send, send_as, settings, status,
+    sync, titled_note,
 };
 
 const SERVER: &str = "https://notes.test";
@@ -750,6 +750,156 @@ fn a_label_operation_loses_no_name_and_brings_none_back() {
     assert_ne!(again, shopping);
     settle(&devices, &mut here, &mut there);
     assert_eq!(label_names(&mut there), vec!["chores", "shopping"]);
+}
+
+// ---- the labels event ----------------------------------------------------
+
+/// `LabelsChanged` is raised once, and before the status when the
+/// status moved too.
+fn assert_labels_announced_once(events: &[CoreEvent]) {
+    assert_eq!(labels_events(events), 1, "{events:?}");
+    let labels = events
+        .iter()
+        .position(|event| *event == CoreEvent::LabelsChanged)
+        .unwrap();
+    if let Some(status) = events
+        .iter()
+        .position(|event| *event == CoreEvent::StatusChanged)
+    {
+        assert!(labels < status, "{events:?}");
+    }
+}
+
+#[test]
+fn each_label_command_that_moves_the_labels_raises_one_labels_changed() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let (_, created) = send_as(
+        &mut shell,
+        1,
+        Command::CreateLabel {
+            name: "shopping".to_owned(),
+        },
+    );
+    assert_labels_announced_once(&created);
+    let shopping = labels(&mut shell)[0].id.clone();
+    let label_id = || shopping.clone();
+
+    for command in [
+        Command::RenameLabel {
+            label_id: label_id(),
+            name: "errands".to_owned(),
+        },
+        Command::TrashLabel {
+            label_id: label_id(),
+        },
+        Command::RestoreLabel {
+            label_id: label_id(),
+        },
+        Command::TrashLabel {
+            label_id: label_id(),
+        },
+        Command::PurgeLabel {
+            label_id: label_id(),
+        },
+    ] {
+        let (reply, events) = send_as(&mut shell, 2, command);
+
+        assert_eq!(reply, Reply::Done);
+        assert_labels_announced_once(&events);
+    }
+}
+
+#[test]
+fn a_refused_label_command_and_a_note_command_raise_no_labels_changed() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let shopping = create_label(&mut shell, "shopping");
+    let note_id = create_note(&mut shell);
+
+    let refused = [
+        Command::CreateLabel {
+            name: "Shopping".to_owned(),
+        },
+        Command::PurgeLabel {
+            label_id: shopping.clone(),
+        },
+    ];
+    let taken = [
+        Command::AddLabel {
+            note_id: note_id.clone(),
+            label_id: shopping.clone(),
+        },
+        Command::SetPinned {
+            note_id: note_id.clone(),
+            pinned: true,
+        },
+    ];
+    for command in refused {
+        let (reply, events) = send_as(&mut shell, 2, command);
+
+        assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
+        assert_eq!(labels_events(&events), 0, "{events:?}");
+    }
+    for command in taken {
+        let (reply, events) = send_as(&mut shell, 3, command);
+
+        assert_eq!(reply, Reply::Done);
+        assert_eq!(labels_events(&events), 0, "{events:?}");
+    }
+}
+
+#[test]
+fn a_trash_of_a_label_already_in_the_trash_raises_no_labels_changed() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let shopping = create_label(&mut shell, "shopping");
+    trash_label(&mut shell, &shopping);
+
+    let (reply, events) =
+        send_as(&mut shell, 2, Command::TrashLabel { label_id: shopping });
+
+    assert_eq!(reply, Reply::Done);
+    assert_eq!(labels_events(&events), 0, "{events:?}");
+}
+
+/// A label written beside the application, through a second account over
+/// its database, is the only change a comparison could find that no pass
+/// or label command announced: a command that read the labels would say
+/// so. A refused one moved nothing, and a note command does not pay for
+/// the read, because every keystroke comes through the same path (T040
+/// counts what each writing command costs).
+#[test]
+fn a_refused_command_and_a_note_command_do_not_read_the_labels() {
+    let devices = TwoDevices::new();
+    let location = temporary_location();
+    let mut shell = Application::new(devices.device_at(&location));
+    let note_id = create_note(&mut shell);
+    create_label(&mut shell, "shopping");
+    let mut beside = devices.device_at(&location);
+    beside.create_label("errands").unwrap();
+    assert_eq!(label_names(&mut shell), vec!["errands", "shopping"]);
+
+    let (refusal, refused) = send_as(
+        &mut shell,
+        2,
+        Command::CreateLabel {
+            name: "Shopping".to_owned(),
+        },
+    );
+    let (reply, taken) = send_as(
+        &mut shell,
+        3,
+        Command::SetPinned {
+            note_id,
+            pinned: true,
+        },
+    );
+
+    assert!(matches!(refusal, Reply::Refused { .. }), "{refusal:?}");
+    assert_eq!(labels_events(&refused), 0, "{refused:?}");
+    assert_eq!(reply, Reply::Done);
+    assert_eq!(labels_events(&taken), 0, "{taken:?}");
 }
 
 // ---- devices -------------------------------------------------------------

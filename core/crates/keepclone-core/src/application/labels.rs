@@ -16,7 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use keepclone_document::LabelEntry;
 use keepclone_sync::{Clock, Http};
 
-use super::messages::{CarriedLabel, Failure, Label, LabelCoverage, Reply};
+use super::messages::{
+    CarriedLabel, Command, CoreEvent, Failure, Label, LabelCoverage, Reply,
+};
 use super::name_order::compare_names;
 use super::{Application, active_carried, refusal, resolve_all};
 use crate::account::{Account, AccountError};
@@ -95,6 +97,26 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             }
         }
         Ok(held)
+    }
+
+    /// One [`CoreEvent::LabelsChanged`] when the entries differ from the
+    /// ones it last said, and none when they do not.
+    ///
+    /// **Compared, never counted per write**: a trash of a label already
+    /// in the trash moves nothing, a pull has no write to hook, and a
+    /// merge `keep_labels` collapsed leaves the names a list reads as
+    /// they were while the ids behind them moved. A read that fails says
+    /// nothing and keeps what was said, so the next compare still sees
+    /// the difference.
+    pub(super) fn announce_labels(&mut self) -> Vec<CoreEvent> {
+        let Ok(entries) = self.account.labels() else {
+            return Vec::new();
+        };
+        if self.announced_labels.as_ref() == Some(&entries) {
+            return Vec::new();
+        }
+        self.announced_labels = Some(entries);
+        vec![CoreEvent::LabelsChanged]
     }
 
     /// Creates the label, or brings back the trashed one that already
@@ -221,6 +243,19 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Err(_) => None,
         }
     }
+}
+
+/// Whether the command is one of the five that write the labels record,
+/// the only local commands after which the labels are compared.
+pub(super) fn moves_the_labels(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::CreateLabel { .. }
+            | Command::RenameLabel { .. }
+            | Command::TrashLabel { .. }
+            | Command::RestoreLabel { .. }
+            | Command::PurgeLabel { .. }
+    )
 }
 
 /// `Done` for an edit the account took, its refusal for one it did not.

@@ -65,10 +65,12 @@ answers it by bringing that label back under its old id, and the next
 
 ## Every write re-reads `Labels`
 
-There is no event saying the labels changed, and a list patched here
-would be a second answer to a question the core already answers. So
-each command that the core took is followed by a `Labels` read, and
-the screen draws only what that answered. A refusal sends nothing
+A list patched here would be a second answer to a question the core
+already answers. So each command that the core took is followed by a
+`Labels` read, and the screen draws only what that answered. It does
+not listen for `LabelsChanged`: after its own write the read already
+answers what the event would say, and a change another device made
+while it is open is drawn at its next read. A refusal sends nothing
 further — except `NoSuchLabel`, which says the label is gone, and
 `LabelNotInTrash`, which says a label under Deleted labels was restored
 meanwhile: either way the row closes and the list is read again, so the
@@ -135,8 +137,9 @@ A label the notes list is showing that is trashed or purged here
 sends the list back to `Notes` when this screen is left: the list
 reads `Labels` on return and finds the label gone by its id. Only that
 answer counts, so a label deleted and restored before leaving keeps
-its view. Another device deleting it does the same at the list's next
-read, when the drawer opens (`notes-list.md`, "One screen, several
+its view. Another device deleting it does the same the moment the
+pass that pulled it raises `LabelsChanged`, or on return when a route
+covers the list (`notes-list.md`, "One screen, several
 destinations"). A label merged into another goes home too, as a known
 limit: `Labels` omits merged ids, so the list cannot tell a merge from
 a purge.

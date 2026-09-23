@@ -1980,6 +1980,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return CoreEvent_AttachmentsArrived(
           hashes: dco_decode_list_String(raw[1]),
         );
+      case 6:
+        return CoreEvent_LabelsChanged();
       default:
         throw Exception("unreachable");
     }
@@ -3799,6 +3801,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 5:
         var var_hashes = sse_decode_list_String(deserializer);
         return CoreEvent_AttachmentsArrived(hashes: var_hashes);
+      case 6:
+        return CoreEvent_LabelsChanged();
       default:
         throw UnimplementedError('');
     }
@@ -5929,6 +5933,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case CoreEvent_AttachmentsArrived(hashes: final hashes):
         sse_encode_i_32(5, serializer);
         sse_encode_list_String(hashes, serializer);
+      case CoreEvent_LabelsChanged():
+        sse_encode_i_32(6, serializer);
     }
   }
 

@@ -252,7 +252,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 
     /// What a flush, or a pass refused after its pull, raises, in the
     /// order a pass does: the views whose cards moved, the open notes it
-    /// moved, and the status last.
+    /// moved, the labels if it moved them, and the status last.
     ///
     /// The open notes are said here and not left to the next pass: a
     /// shell that goes to the background and stays open draws a stale
@@ -265,6 +265,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     pub(super) fn pulled(&mut self) -> Vec<CoreEvent> {
         let mut events = self.reproject(super::Origin::Remote);
         events.extend(self.changed_notes(super::Origin::Remote));
+        events.extend(self.announce_labels());
         events.extend(self.restate());
         events
     }

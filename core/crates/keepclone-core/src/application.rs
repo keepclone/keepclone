@@ -111,17 +111,25 @@ pub struct Application<H: Http, C: Clock + Clone + 'static> {
     next_view: u64,
     editors: Editors,
     sync: SyncState,
+    /// The label entries [`CoreEvent::LabelsChanged`] last said, or
+    /// `None` when none have been read.
+    announced_labels: Option<BTreeMap<String, LabelEntry>>,
 }
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
-    pub fn new(account: Account<H, C>) -> Self {
+    /// The application over `account`, which takes the labels it holds
+    /// now as already said: a shell reads them at start, so only what
+    /// moves after that is news.
+    pub fn new(mut account: Account<H, C>) -> Self {
+        let announced_labels = account.labels().ok();
         Self {
             account,
             views: BTreeMap::new(),
             next_view: 0,
             editors: Editors::default(),
             sync: SyncState::new(),
+            announced_labels,
         }
     }
 
@@ -215,6 +223,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         command: Command,
     ) -> (Reply, Vec<CoreEvent>) {
         let written = editor::note_id_of(&command).map(str::to_owned);
+        let labelling = labels::moves_the_labels(&command);
         let reply = self.write(command);
         if matches!(reply, Reply::Refused { .. }) {
             return (reply, Vec::new());
@@ -229,6 +238,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             && self.account.holds_note_open(&note_id)
         {
             events.push(CoreEvent::NoteChanged { note_id, origin });
+        }
+        // Only a label command pays for the read: every keystroke comes
+        // through here too.
+        if labelling {
+            events.extend(self.announce_labels());
         }
         events.extend(self.restate());
         (reply, events)
@@ -260,6 +274,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         self.record_pass(outcome_of(outcome));
         let mut events = self.reproject(Origin::Remote);
         events.extend(self.changed_notes(Origin::Remote));
+        events.extend(self.announce_labels());
         events.extend(self.raise_notices());
         events.extend(self.restate());
         (

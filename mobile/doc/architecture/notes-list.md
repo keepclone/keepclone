@@ -550,18 +550,30 @@ replaced is closed.
 The labels are drawn in the order `Labels` answered them — the core's
 fold, merged and purged ids already out — and only a label carrying
 `trashed` is dropped. They are read at start, each time the drawer
-opens and on return from the labels screen, and each read retitles a
-label destination by its id: the name is only the title, so a label
-renamed while its view shows is renamed in the app bar too.
+opens, on return from the labels screen and on `LabelsChanged`, and
+each read retitles a label destination by its id: the name is only the
+title, so a label renamed while its view shows is renamed in the app
+bar too.
 
 A label that stops existing while its view is open sends the list
 home, because that view would be empty under a title that names
 nothing: the read that finds its id absent, or carrying `trashed`,
 shows `Notes` — the title, the view under the notes filter, the
 drawer's mark — through the same `showAnother`, and says nothing. A name is never compared. Deleted on
-the labels screen, that read is the one on return; deleted on another
-device, it is the next time the drawer opens, because the core raises
-no event for labels and the list reads them at no other moment.
+another device, that read is the one `LabelsChanged` asks for, the
+moment the pass that pulled it lands, drawer shut or open.
+
+**`LabelsChanged` waits while a route this screen pushed covers it.**
+The editor, the labels screen, the account and settings go through one
+wrapper that pauses the view and counts the route; an event heard
+under it is owed and read once the last one is left. Acting on it
+there would be wrong for the labels screen: a label trashed and
+restored on it raises twice, and a read between the two would send its
+view home before the restore brought the label back. Only the labels
+as they stand on return decide, which is why the return from the
+labels screen always reads. The count is not the view's pause: a drag
+and a batch pause the view too, with the list in sight, and an event
+deferred by them would wait for a route that may not come.
 
 The sort sheet sends `SetNoteSort`, which writes this device's setting
 and re-sorts no open view; the screen then re-opens its view under the

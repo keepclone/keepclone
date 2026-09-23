@@ -854,6 +854,19 @@ pub enum CoreEvent {
     AttachmentsArrived {
         hashes: Vec<String>,
     },
+    /// The account's labels are not what this event last said they were:
+    /// one was created, renamed, trashed, restored, deleted forever or
+    /// merged, here or on another device. At most one per command or
+    /// pass, raised when the entries differ from the last announced and
+    /// never per label written, so a trash that trashed nothing raises
+    /// none and a pull of many labels raises one.
+    ///
+    /// A pass, a flush or a refused pass raises it after the views and
+    /// the open notes and before the notices and the status; a label
+    /// command, after the views and before the status. It carries no payload and no [`Origin`]: a
+    /// shell re-reads [`Command::Labels`] whatever moved, and a list on
+    /// a label that is gone goes home either way.
+    LabelsChanged,
 }
 
 /// What moved the account: this shell's own command coming back, or

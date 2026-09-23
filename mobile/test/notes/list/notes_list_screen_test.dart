@@ -100,8 +100,15 @@ final class _Account {
         labelId,
         name,
       ),
-      Command_TrashLabel(:final labelId) => _trashLabel(labelId),
-      Command_PurgeLabel(:final labelId) => _purgeLabel(labelId),
+      Command_TrashLabel(:final labelId) => _announced(
+        () => _trashLabel(labelId),
+      ),
+      Command_RestoreLabel(:final labelId) => _announced(
+        () => _restoreLabel(labelId),
+      ),
+      Command_PurgeLabel(:final labelId) => _announced(
+        () => _purgeLabel(labelId),
+      ),
       Command_TrashWindow() => const Reply.trashWindow(days: 7),
       _ => const Reply.done(),
     },
@@ -114,26 +121,43 @@ extension on _Account {
     return const Reply.done();
   }
 
-  /// What another device trashing [labelId] leaves behind: the entry,
-  /// marked, and no event about it.
+  /// What another device trashing [labelId] leaves behind once pulled:
+  /// the entry, marked. The event the pass raises is the test's to
+  /// send, with [announce].
   void trashElsewhere(String labelId) => _trashLabel(labelId);
 
-  Reply _trashLabel(String labelId) {
-    labels = [
-      for (final label in labels)
-        label.id == labelId
-            ? Label(id: label.id, name: label.name, trashed: true)
-            : label,
-    ];
+  /// What another device deleting [labelId] for good leaves behind.
+  void purgeElsewhere(String labelId) => _purgeLabel(labelId);
+
+  /// The event a pass that moved the labels raises.
+  void announce() => core.raise(const CoreEvent.labelsChanged());
+
+  /// A label command the core took raises `LabelsChanged` before it
+  /// answers, as the bridge orders them.
+  Reply _announced(void Function() write) {
+    write();
+    core.raisesNext.add(const CoreEvent.labelsChanged());
     return const Reply.done();
   }
 
-  Reply _purgeLabel(String labelId) {
+  void _trashLabel(String labelId) => _markTrashed(labelId, trashed: true);
+
+  void _restoreLabel(String labelId) => _markTrashed(labelId, trashed: false);
+
+  void _markTrashed(String labelId, {required bool trashed}) {
+    labels = [
+      for (final label in labels)
+        label.id == labelId
+            ? Label(id: label.id, name: label.name, trashed: trashed)
+            : label,
+    ];
+  }
+
+  void _purgeLabel(String labelId) {
     labels = [
       for (final label in labels)
         if (label.id != labelId) label,
     ];
-    return const Reply.done();
   }
 
   Reply _rename(String labelId, String name) {
@@ -651,6 +675,104 @@ void main() {
 
       await checkHome(tester, account);
       expect(find.byType(SnackBar), findsNothing);
+    });
+
+    /// The notes view by its title and the filter it was last opened
+    /// under, asked without opening the drawer, whose opening reads
+    /// the labels itself.
+    void checkHomeWithTheDrawerShut(_Account account) {
+      expect(find.byType(Drawer), findsNothing);
+      expect(inTheAppBar('Notes'), findsOneWidget);
+      check(
+        account.core.commands.whereType<Command_OpenView>().last.filter,
+      ).equals(const ViewFilter.notes());
+    }
+
+    testWidgets('a label trashed elsewhere sends its view home on '
+        'LabelsChanged, the drawer shut', (tester) async {
+      final account = withWorkShowing();
+      await _pump(tester, account);
+      await openTheDrawerAndTap(tester, 'Work');
+
+      account
+        ..trashElsewhere('l-work')
+        ..announce();
+      await tester.pumpAndSettle();
+
+      checkHomeWithTheDrawerShut(account);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('a label deleted for good elsewhere does the same', (
+      tester,
+    ) async {
+      final account = withWorkShowing();
+      await _pump(tester, account);
+      await openTheDrawerAndTap(tester, 'Work');
+
+      account
+        ..purgeElsewhere('l-work')
+        ..announce();
+      await tester.pumpAndSettle();
+
+      checkHomeWithTheDrawerShut(account);
+    });
+
+    testWidgets('LabelsChanged for another label leaves the view where it '
+        'is', (tester) async {
+      final account = withWorkShowing();
+      await _pump(tester, account);
+      await openTheDrawerAndTap(tester, 'Work');
+      final opened = account.core.commands.whereType<Command_OpenView>();
+      final openedBefore = opened.length;
+
+      account
+        ..trashElsewhere('l-home')
+        ..announce();
+      await tester.pumpAndSettle();
+
+      expect(inTheAppBar('Work'), findsOneWidget);
+      check(opened.length).equals(openedBefore);
+    });
+
+    testWidgets('a label trashed and restored on the labels screen keeps '
+        'its view on return', (tester) async {
+      final account = withWorkShowing();
+      await _pump(tester, account);
+      await openTheDrawerAndTap(tester, 'Work');
+      final opened = account.core.commands.whereType<Command_OpenView>();
+      final openedBefore = opened.length;
+
+      await openTheDrawerAndTap(tester, 'Edit');
+      await trashThere(tester, 'Work');
+      await tester.tap(find.bySemanticsLabel('Restore Work'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(inTheAppBar('Work'), findsOneWidget);
+      check(opened.length).equals(openedBefore);
+    });
+
+    testWidgets('a label trashed elsewhere while a note is open sends its '
+        'view home on return', (tester) async {
+      final account = withWorkShowing();
+      await _pump(tester, account);
+      await openTheDrawerAndTap(tester, 'Work');
+      final opened = account.core.commands.whereType<Command_OpenView>();
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      final openedUnderTheEditor = opened.length;
+
+      account
+        ..trashElsewhere('l-work')
+        ..announce();
+      await tester.pumpAndSettle();
+      check(opened.length).equals(openedUnderTheEditor);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      checkHomeWithTheDrawerShut(account);
     });
 
     testWidgets('Edit lands on an idle labels screen', (tester) async {

@@ -62,6 +62,13 @@ impl TwoDevices {
 
     /// Another device of the account, over a database of its own.
     pub fn device(&self) -> Device {
+        self.device_at(":memory:")
+    }
+
+    /// A device of the account over the database at `location`; a second
+    /// one over the same file is how a test writes under an application
+    /// without that application hearing of it.
+    pub fn device_at(&self, location: &str) -> Device {
         let keyring_json =
             String::from_utf8(self.keyring.encode().unwrap()).unwrap();
         let server = ServerConfig {
@@ -70,7 +77,7 @@ impl TwoDevices {
             app_version: "1.0.0".to_owned(),
         };
         Account::open_with(
-            Storage::open(":memory:").unwrap(),
+            Storage::open(location).unwrap(),
             &keyring_json,
             server,
             self.server.clone(),
@@ -223,6 +230,14 @@ pub fn status_events(events: &[CoreEvent]) -> usize {
     events
         .iter()
         .filter(|event| matches!(event, CoreEvent::StatusChanged))
+        .count()
+}
+
+/// How many of the events are [`CoreEvent::LabelsChanged`].
+pub fn labels_events(events: &[CoreEvent]) -> usize {
+    events
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::LabelsChanged))
         .count()
 }
 

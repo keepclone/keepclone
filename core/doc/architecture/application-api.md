@@ -1154,30 +1154,50 @@ AttachmentsArrived { hashes }:
   one per transfer pass that downloaded something, refused ones
   included, naming exactly the hashes it landed; none for a pass that
   downloaded nothing
+LabelsChanged:
+  at most one per label command, pass or lifecycle flush, refused
+  passes and flushes included, and only where the label entries differ
+  from the ones it last said; no payload
 StatusChanged:
   at most one, and only where the status or the schedule a shell would
   read back has actually moved
 ```
 
 **The order is fixed**: the views, then the open note, then the
-notices or the arrivals, then the status. The status is the summary of
-where the account stands once everything else has moved, so it is
-stated after what moved and never before it. A completed record pass
-raises notices and no arrivals; a transfer pass raises arrivals and no
-notices.
+labels, then the notices or the arrivals, then the status. The status
+is the summary of where the account stands once everything else has
+moved, so it is stated after what moved and never before it. A
+completed record pass raises notices and no arrivals; a transfer pass
+raises arrivals and no notices, and no labels, since it pulls no
+record.
 
-**A lifecycle flush raises the views, the open notes and the status,
-in that order, and nothing else.** `Background` and `GoingAway` flush;
-what the flush pulled is announced then and not at the next pass, so an
-editor a shell keeps open behind them is not stale until the app comes
-back, and a note the flush reset stops answering the view numbers drawn
-before it at once. Like a pass, it announces every open note that
-moved since the last announcement, and the marks it drains are spent,
-so the pass that follows does not announce the same change again. It
-raises no notices, which a shell in the background may drop unseen,
-and no arrivals, because a flush downloads nothing. `Foreground` runs
-no flush, so it announces no note: what is waiting is the next pass's,
-due at once.
+**`LabelsChanged` is a comparison, not a count of writes.** The
+application keeps the entries it last announced — read when it is
+built, since a shell reads `Labels` at start — and after a pass, a
+flush or one of the five label commands the core took it reads them
+again and raises the event only when they differ. So a trash of a label
+already in the trash raises nothing, a pull of many label changes
+raises one, and a merge `keep_labels` collapsed on the pull raises one
+though every name a list reads is what it was: the entries are
+compared, never the names. A read that fails raises nothing and keeps
+what was said, so the next comparison still sees the change. No other
+command pays for the read — a keystroke comes through the same path —
+and a refused command moved nothing. It carries no payload and no
+`Origin`: whatever moved, a shell asks `Labels`, and a list on a label
+that is gone goes home whichever device deleted it.
+
+**A lifecycle flush raises the views, the open notes, the labels and
+the status, in that order, and nothing else.** `Background` and
+`GoingAway` flush; what the flush pulled is announced then and not at
+the next pass, so an editor a shell keeps open behind them is not stale
+until the app comes back, and a note the flush reset stops answering
+the view numbers drawn before it at once. Like a pass, it announces
+every open note that moved since the last announcement, and the marks
+it drains are spent, so the pass that follows does not announce the
+same change again. It raises no notices, which a shell in the
+background may drop unseen, and no arrivals, because a flush downloads
+nothing. `Foreground` runs no flush, so it announces no note: what is
+waiting is the next pass's, due at once.
 
 **A pass or flush refused after its pull still announces what the pull
 landed.** An unexpected status at the push, an unreadable answer or a
@@ -1196,10 +1216,10 @@ completed pass as well) and is not retried; a note the pull reset that
 would not read keeps its reset, so the first refresh that reads it
 re-opens it, and closing it drops the reset, because a note opened
 again is read as it is stored. The events are a flush's — the views,
-the open notes, the status, in that order — and the marks they drain
-are spent, so the next pass or flush does not announce the same change
-again. It raises no notices, which the ledger keeps for the next
-completed pass, and enters no activity, which only a finished pass
+the open notes, the labels, the status, in that order — and the marks
+they drain are spent, so the next pass or flush does not announce the
+same change again. It raises no notices, which the ledger keeps for the
+next completed pass, and enters no activity, which only a finished pass
 earns. It is recorded as a failed attempt (under "The status"), so the
 status it raises reads at least `Blocked`.
 

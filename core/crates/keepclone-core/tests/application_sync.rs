@@ -17,8 +17,9 @@ use keepclone_core::application::{
 use keepclone_core::{Application, SettingValue};
 use two_devices::{
     CADENCE, DAY, PNG_HEADER, Shell, TwoDevices, attach, block_on, cards,
-    create_note, lifecycle, open_view, pass, schedule, send, send_as, status,
-    status_events, sync, titled_note, type_body,
+    create_label, create_note, label_names, labels_events, lifecycle,
+    open_view, pass, schedule, send, send_as, status, status_events, sync,
+    titled_note, type_body,
 };
 
 /// The loop the schedule runs on, as `sync_scheduler.dart` ran it.
@@ -1310,6 +1311,200 @@ fn a_flush_after_a_refused_pass_does_not_announce_its_change_again() {
     let (_, events) = lifecycle(&mut shell, LifecycleEvent::Background);
 
     assert!(note_events(&events).is_empty(), "{events:?}");
+}
+
+// ---- the labels event ----------------------------------------------------
+
+/// Two shells of one account that both hold the labels `shopping` and
+/// `errands`, and the note `here` holds open under an open view.
+struct TwoLabelledShells {
+    here: Shell,
+    there: Shell,
+    note_id: String,
+    shopping: String,
+    errands: String,
+}
+
+fn two_labelled_shells(devices: &TwoDevices) -> TwoLabelledShells {
+    let mut here = devices.shell();
+    let note_id = an_open_note_on_the_account(&mut here);
+    let shopping = create_label(&mut here, "shopping");
+    let errands = create_label(&mut here, "errands");
+    devices.clock.advance(CADENCE);
+    sync(&mut here);
+    let mut there = devices.shell();
+    sync(&mut there);
+    TwoLabelledShells {
+        here,
+        there,
+        note_id,
+        shopping,
+        errands,
+    }
+}
+
+/// Sends each command on `there` and pushes what they wrote.
+fn written_there(
+    devices: &TwoDevices,
+    there: &mut Shell,
+    commands: Vec<Command>,
+) {
+    for command in commands {
+        assert_eq!(send(there, command), Reply::Done);
+    }
+    devices.clock.advance(CADENCE);
+    sync(there);
+}
+
+fn pinned(note_id: &str) -> Command {
+    Command::SetPinned {
+        note_id: note_id.to_owned(),
+        pinned: true,
+    }
+}
+
+fn trashed(label_id: &str) -> Command {
+    Command::TrashLabel {
+        label_id: label_id.to_owned(),
+    }
+}
+
+#[test]
+fn a_pass_that_pulls_a_label_trash_says_so_after_the_notes_and_the_views() {
+    let devices = TwoDevices::new();
+    let mut shells = two_labelled_shells(&devices);
+    let commands = vec![trashed(&shells.shopping), pinned(&shells.note_id)];
+    written_there(&devices, &mut shells.there, commands);
+
+    let (_, events) = send_as(&mut shells.here, 2, Command::SyncPass);
+
+    assert_eq!(labels_events(&events), 1, "{events:?}");
+    assert_eq!(note_events(&events).len(), 1, "{events:?}");
+    let labels = position(&events, |event| *event == CoreEvent::LabelsChanged);
+    let last_move = events
+        .iter()
+        .rposition(|event| {
+            matches!(
+                event,
+                CoreEvent::ViewChanged { .. } | CoreEvent::NoteChanged { .. }
+            )
+        })
+        .unwrap();
+    let summary =
+        position(&events, |event| matches!(event, CoreEvent::StatusChanged));
+    assert!(last_move < labels && labels < summary, "{events:?}");
+}
+
+#[test]
+fn a_pass_that_pulls_two_label_changes_raises_one_labels_changed() {
+    let devices = TwoDevices::new();
+    let mut shells = two_labelled_shells(&devices);
+    let renamed = Command::RenameLabel {
+        label_id: shells.errands.clone(),
+        name: "chores".to_owned(),
+    };
+    let commands = vec![trashed(&shells.shopping), renamed];
+    written_there(&devices, &mut shells.there, commands);
+
+    let (_, events) = send_as(&mut shells.here, 2, Command::SyncPass);
+
+    assert_eq!(labels_events(&events), 1, "{events:?}");
+}
+
+#[test]
+fn a_pass_that_pulls_only_a_note_change_raises_no_labels_changed() {
+    let devices = TwoDevices::new();
+    let mut shells = two_labelled_shells(&devices);
+    written_there(&devices, &mut shells.there, vec![pinned(&shells.note_id)]);
+
+    let (_, events) = send_as(&mut shells.here, 2, Command::SyncPass);
+
+    assert_eq!(note_events(&events).len(), 1, "no pull: {events:?}");
+    assert_eq!(labels_events(&events), 0, "{events:?}");
+}
+
+/// Two devices made one name apart, so the pass that brings them
+/// together collapses one into the other: a list reads the same names,
+/// and one of the ids it held is now an alias.
+#[test]
+fn a_pulled_merge_raises_labels_changed_though_the_names_read_the_same() {
+    let devices = TwoDevices::new();
+    let mut here = devices.shell();
+    let mut there = devices.shell();
+    sync(&mut here);
+    sync(&mut there);
+    create_label(&mut here, "shopping");
+    devices.clock.advance(CADENCE);
+    sync(&mut here);
+    create_label(&mut there, "shopping");
+    let before = label_names(&mut there);
+
+    let (_, events) = send_as(&mut there, 2, Command::SyncPass);
+
+    assert_eq!(labels_events(&events), 1, "{events:?}");
+    assert_eq!(label_names(&mut there), before);
+}
+
+/// The flush pulled another device's label trash, so it says so, before
+/// the status, and the pass after it has nothing more to say of it.
+#[test]
+fn a_flush_that_pulls_a_label_trash_says_so_and_the_next_pass_does_not() {
+    let devices = TwoDevices::new();
+    let mut shells = two_labelled_shells(&devices);
+    let commands = vec![trashed(&shells.shopping)];
+    written_there(&devices, &mut shells.there, commands);
+    devices.clock.advance(PAST_THE_FLUSH_WINDOW);
+
+    let (_, flushed) = lifecycle(&mut shells.here, LifecycleEvent::Background);
+    lifecycle(&mut shells.here, LifecycleEvent::Foreground);
+    let (_, passed) = send_as(&mut shells.here, 2, Command::SyncPass);
+
+    assert_eq!(labels_events(&flushed), 1, "{flushed:?}");
+    let labels = position(&flushed, |event| *event == CoreEvent::LabelsChanged);
+    let summary =
+        position(&flushed, |event| matches!(event, CoreEvent::StatusChanged));
+    assert!(labels < summary, "{flushed:?}");
+    assert_eq!(labels_events(&passed), 0, "{passed:?}");
+}
+
+/// An application takes the labels it opens over as already said, since
+/// a shell reads them at start: a first pass that pulls none says
+/// nothing of them.
+#[test]
+fn a_first_pass_that_pulls_no_label_raises_no_labels_changed() {
+    let devices = TwoDevices::new();
+    let mut device = devices.device();
+    device.create_label("shopping").unwrap();
+    let mut shell = Application::new(device);
+
+    let (_, events) = send_as(&mut shell, 1, Command::SyncPass);
+
+    assert_eq!(labels_events(&events), 0, "{events:?}");
+}
+
+/// The labels are part of what moved, so they are said before the
+/// notices a pass raises about what it pulled, as they are before the
+/// status.
+#[test]
+fn a_pass_says_the_labels_moved_before_its_notices() {
+    let devices = TwoDevices::new();
+    let mut behind = devices.device();
+    let mut ahead = devices.device();
+    two_devices::a_note_behind_the_horizon(&devices, &mut behind, &mut ahead);
+    ahead.create_label("shopping").unwrap();
+    devices.clock.advance(CADENCE);
+    pass(&mut ahead);
+    let mut shell = Application::new(behind);
+
+    let (_, events) = send_as(&mut shell, 1, Command::SyncPass);
+
+    assert_eq!(labels_events(&events), 1, "{events:?}");
+    assert_eq!(notices_raised(&events), 1, "{events:?}");
+    let labels = position(&events, |event| *event == CoreEvent::LabelsChanged);
+    let notice = position(&events, |event| {
+        matches!(event, CoreEvent::NoticeRaised { .. })
+    });
+    assert!(labels < notice, "{events:?}");
 }
 
 // ---- a refused transfer -------------------------------------------------

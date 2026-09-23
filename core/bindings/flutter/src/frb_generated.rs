@@ -759,7 +759,7 @@ let _: keepclone_core::application::messages::Origin = origin;
  },keepclone_core::application::messages::CoreEvent::StatusChanged => {},keepclone_core::application::messages::CoreEvent::PhaseChanged { phase } => { let _: keepclone_core::application::messages::Phase = phase;
  },keepclone_core::application::messages::CoreEvent::NoticeRaised { notice } => { let _: keepclone_core::application::messages::Notice = notice;
  },keepclone_core::application::messages::CoreEvent::AttachmentsArrived { hashes } => { let _: Vec<String> = hashes;
- } }
+ },keepclone_core::application::messages::CoreEvent::LabelsChanged => {} }
     {
         let Device =
             None::<keepclone_core::application::messages::Device>.unwrap();
@@ -2062,6 +2062,9 @@ impl SseDecode for keepclone_core::application::messages::CoreEvent {
             5 => {
                 let mut var_hashes = <Vec<String>>::sse_decode(deserializer);
                 return keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes: var_hashes};
+            }
+            6 => {
+                return keepclone_core::application::messages::CoreEvent::LabelsChanged;
             }
             _ => {
                 unimplemented!("");
@@ -4660,6 +4663,7 @@ keepclone_core::application::messages::CoreEvent::NoticeRaised{notice} => { [4.i
 notice.into_into_dart().into_dart()].into_dart() }
 keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes} => { [5.into_dart(),
 hashes.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::CoreEvent::LabelsChanged => { [6.into_dart()].into_dart() }
  _ => { unimplemented!(""); }}
     }
 }
@@ -6887,6 +6891,7 @@ keepclone_core::application::messages::CoreEvent::NoticeRaised{notice} => { <i32
  }
 keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes} => { <i32>::sse_encode(5, serializer); <Vec<String>>::sse_encode(hashes, serializer);
  }
+keepclone_core::application::messages::CoreEvent::LabelsChanged => { <i32>::sse_encode(6, serializer);  }
  _ => { unimplemented!(""); }}
     }
 }
