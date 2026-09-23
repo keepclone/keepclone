@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide Card;
+import 'package:flutter/material.dart' as material show Card;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/core_client.dart';
@@ -241,6 +242,22 @@ bool _isSelected(WidgetTester tester, String id) => tester
     )
     .selected;
 
+/// How high every card on screen stands, the list's and the copy in
+/// the hand alike.
+List<double?> _elevationsOnScreen(WidgetTester tester) => [
+  for (final card in tester.widgetList<material.Card>(_cards)) card.elevation,
+];
+
+/// How high the list's own cards stand, never the copy in the hand.
+List<double?> _elevationsInList(WidgetTester tester) => [
+  for (final card in tester.widgetList<material.Card>(
+    find.descendant(of: find.byType(CustomScrollView), matching: _cards),
+  ))
+    card.elevation,
+];
+
+final _cards = find.byType(material.Card);
+
 /// The upper half of [rect]: a card dropped there goes before it.
 Offset _upperHalfOf(Rect rect) => rect.topCenter.translate(0, rect.height / 4);
 
@@ -405,6 +422,19 @@ void main() {
       await _drop(tester, gesture);
     });
 
+    testWidgets('the copy in the hand casts a shadow and no card in the '
+        'list does', (tester) async {
+      final keep = _Keep(_others(['d', 'e', 'f', 'g', 'h']));
+      await _pump(tester, keep);
+
+      final gesture = await _lift(tester, 'f');
+      await _carryTo(tester, gesture, _upperHalfOf(_slotOf(tester, 'e')));
+
+      check(_elevationsInList(tester)).every((it) => it.equals(0));
+      check(_elevationsOnScreen(tester).where((it) => it != 0)).deepEquals([6]);
+      await _drop(tester, gesture);
+    });
+
     testWidgets('the drag survives the section re-packing several times', (
       tester,
     ) async {
@@ -523,6 +553,15 @@ void main() {
       check(_slotOf(tester, 'f').topLeft).equals(e.topLeft);
     });
 
+    testWidgets('no card on screen casts a shadow', (tester) async {
+      final keep = _Keep(_others(['d', 'e', 'f', 'g', 'h']));
+      await _pump(tester, keep);
+
+      await _dragTo(tester, 'f', _upperHalfOf(_slotOf(tester, 'e')));
+
+      check(_elevationsOnScreen(tester)).every((it) => it.equals(0));
+    });
+
     testWidgets('a refused move puts the card back and says so, and the '
         'list is live again', (tester) async {
       final keep = _Keep(_others(['d', 'e', 'f', 'g', 'h']))..refusing.add('f');
@@ -563,6 +602,20 @@ void main() {
       keep.changedElsewhere();
       await tester.pumpAndSettle();
       expect(_inList('h'), findsNothing);
+    });
+
+    testWidgets('a cancel mid-drag leaves no card with a shadow', (
+      tester,
+    ) async {
+      final keep = _Keep(_others(['d', 'e', 'f', 'g', 'h']));
+      await _pump(tester, keep);
+
+      final gesture = await _lift(tester, 'f');
+      await _carryTo(tester, gesture, _upperHalfOf(_slotOf(tester, 'e')));
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+
+      check(_elevationsOnScreen(tester)).every((it) => it.equals(0));
     });
 
     testWidgets('no card lifts while a drop is waiting for its answer', (
@@ -892,6 +945,21 @@ void main() {
       check(_isSelected(tester, 'f')).isTrue();
       expect(find.byTooltip('Cancel selection'), findsOneWidget);
       check(keep.moves).isEmpty();
+    });
+
+    testWidgets('a held card that has not moved is selected, not lifted', (
+      tester,
+    ) async {
+      final keep = _Keep(_others(['d', 'e', 'f']));
+      await _pump(tester, keep);
+
+      final gesture = await tester.startGesture(tester.getCenter(_inList('f')));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+
+      check(_isSelected(tester, 'f')).isTrue();
+      check(_elevationsOnScreen(tester)).every((it) => it.equals(0));
+      await gesture.up();
+      await tester.pumpAndSettle();
     });
   });
 }

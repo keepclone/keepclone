@@ -7,11 +7,13 @@ import 'package:keepclone/notes/list/layout/note_card_metrics.dart';
 import 'package:keepclone/notes/list/theme/note_palette.dart';
 import 'package:keepclone/notes/list/widgets/note_card.dart';
 
-/// An uncoloured note is set off from the ground by a hairline and no
-/// shadow, in both brightnesses; a coloured one by its fill and the
-/// card's shadow. The selection's border wins over the hairline.
+/// Every card in the list is flat, in both brightnesses: an uncoloured
+/// note is set off from the ground by a hairline, a coloured one by its
+/// fill. The selection's border wins over the hairline. The one card
+/// with a shadow is the copy in the hand, lifted as a checklist row in
+/// the hand is: a shadow in light, a halo of the text's colour in dark.
 void main() {
-  final chalk = NotePalette.swatches.first.value;
+  final coral = NotePalette.swatches.first.value;
 
   for (final (brightness, hairline) in [
     (Brightness.light, AppTheme.lightHairline),
@@ -37,14 +39,14 @@ void main() {
       check(_cardOf(tester).elevation).equals(0);
     });
 
-    testWidgets('a coloured note in $mode is not outlined and keeps its '
+    testWidgets('a coloured note in $mode is not outlined and casts no '
         'shadow', (tester) async {
-      await tester.pumpWidget(_cardIn(brightness, colour: chalk));
+      await tester.pumpWidget(_cardIn(brightness, colour: coral));
 
       final card = _cardOf(tester);
 
       check(card.shape!.side.style).equals(BorderStyle.none);
-      check(card.elevation).isNull();
+      check(card.elevation).equals(0);
     });
 
     testWidgets('a selected uncoloured note in $mode wears the selection, '
@@ -55,8 +57,47 @@ void main() {
 
       check(side.color).equals(_themeOf(brightness).colorScheme.primary);
       check(side.width).equals(2);
+      check(_cardOf(tester).elevation).equals(0);
     });
+
+    for (final colour in [null, coral]) {
+      final fill = colour == null ? 'an uncoloured' : 'a coloured';
+
+      testWidgets('$fill card in the hand in $mode wears the selection and '
+          'is lifted', (tester) async {
+        await tester.pumpWidget(
+          _cardIn(brightness, colour: colour, selected: true, inHand: true),
+        );
+
+        final card = _cardOf(tester);
+
+        check(card.shape!.side.color).equals(_scheme(brightness).primary);
+        check(card.shape!.side.width).equals(2);
+        check(card.elevation).equals(6);
+      });
+    }
   }
+
+  testWidgets('the card in the hand in light casts the scheme\'s shadow', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _cardIn(Brightness.light, selected: true, inHand: true),
+    );
+
+    check(_cardOf(tester).shadowColor).equals(_scheme(Brightness.light).shadow);
+  });
+
+  testWidgets('the card in the hand in dark casts a halo of the text\'s '
+      'colour', (tester) async {
+    await tester.pumpWidget(
+      _cardIn(Brightness.dark, selected: true, inHand: true),
+    );
+
+    final text = _scheme(Brightness.dark).onSurface;
+
+    check(_cardOf(tester).shadowColor).equals(text.withValues(alpha: 0.35));
+  });
 }
 
 Card _cardOf(WidgetTester tester) => tester.widget<Card>(find.byType(Card));
@@ -68,10 +109,13 @@ extension on ShapeBorder {
 ThemeData _themeOf(Brightness brightness) =>
     brightness == Brightness.dark ? AppTheme.dark : AppTheme.light;
 
+ColorScheme _scheme(Brightness brightness) => _themeOf(brightness).colorScheme;
+
 Widget _cardIn(
   Brightness brightness, {
   String? colour,
   bool selected = false,
+  bool inHand = false,
 }) => MaterialApp(
   theme: _themeOf(brightness),
   home: Scaffold(
@@ -85,6 +129,7 @@ Widget _cardIn(
           attachments: metrics.attachmentsFor(card),
           onTap: () {},
           selected: selected,
+          inHand: inHand,
         );
       },
     ),

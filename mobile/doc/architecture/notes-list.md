@@ -337,9 +337,11 @@ SC  one drag, two columns, Others; f is dragged over e
 
 - **The lift.** The long press selects; moving past `kTouchSlop` turns
   it into a drag, which ends the selection and pauses the view. A copy
-  of the card — the selected border, solid, no shadow of its own — is
-  drawn on the overlay and follows the finger (`drag/floating_card.dart`).
-  A press that never moves stays a selection.
+  of the card — the selected border, solid, and the one shadow on a
+  list of flat cards, the checklist row in the hand's lift (elevation
+  6; in dark a halo of the text's colour) — is drawn on the overlay and
+  follows the finger (`drag/floating_card.dart`). It goes at the drop
+  and at a cancel. A press that never moves stays a selection.
 - **Making room.** The section re-packs in the preview order, and only
   when the target changes; each card slides from its old place to its
   new one in 180 ms, as paint (`drag/settling_card.dart`), so the

@@ -180,6 +180,10 @@ abstract final class NoteCardGeometry {
 /// what keeps a coloured card and an uncoloured one with the same
 /// content exactly as tall as each other, so nothing about colour
 /// reaches the prediction.
+///
+/// **Every card is flat**, coloured or not, in both brightnesses, as
+/// Keep's are. The one card with a shadow is the copy in the hand
+/// ([inHand]), so a shadow on screen means a card being moved.
 class NoteCard extends StatelessWidget {
   const NoteCard({
     super.key,
@@ -188,6 +192,7 @@ class NoteCard extends StatelessWidget {
     required this.attachments,
     required this.onTap,
     this.selected = false,
+    this.inHand = false,
     this.onLongPressStart,
     this.onLongPressMoveUpdate,
     this.onLongPressEnd,
@@ -214,6 +219,14 @@ class NoteCard extends StatelessWidget {
   /// given, so a selected card is exactly as tall as an unselected one
   /// and [NoteCardGeometry] never hears about it.
   final bool selected;
+
+  /// Whether this is the copy that follows the finger during a drag in
+  /// the manual order, which is lifted off the list by a shadow.
+  ///
+  /// Never a card in the list: the one being moved leaves an empty slot
+  /// there, and every other card stays flat. A shadow is paint, so the
+  /// lifted card is as tall as the one it copies.
+  final bool inHand;
 
   /// The long press that starts a selection.
   ///
@@ -244,11 +257,22 @@ class NoteCard extends StatelessWidget {
 
   static const _selectedBorderWidth = 2.0;
 
+  /// How far the card in the hand is lifted: `RowInHand`'s, the
+  /// checklist row in the hand, so a card and a row picked up read as
+  /// the same act. Stated again rather than shared, because the list
+  /// may not reach the editor's drag.
+  static const inHandElevation = 6.0;
+
+  /// How strong the card in the hand's halo is in dark, of the text's
+  /// colour: `RowInHand`'s too. Black under a card on a near-black
+  /// ground is nothing at all, so dark lifts it with a faint light.
+  static const inHandDarkHalo = 0.35;
+
   /// The selection's border, or else a hairline round a note with no
   /// fill of its own, in both brightnesses. The card's default container
   /// is a step from the ground too small to see in dark and a faint one
-  /// in light; the line sets it off, as Keep's does, in place of the
-  /// shadow [_elevation] takes away.
+  /// in light, and the card has no shadow to set it off; the line does,
+  /// as Keep's does.
   BorderSide _side(ColorScheme scheme, Color? fill) {
     if (selected) {
       return BorderSide(color: scheme.primary, width: _selectedBorderWidth);
@@ -257,10 +281,14 @@ class NoteCard extends StatelessWidget {
     return BorderSide.none;
   }
 
-  /// Flat for a note with no fill of its own, which its hairline sets
-  /// off: a line and a shadow together read as a doubled edge. A
-  /// coloured note keeps the card's own shadow. Null is Material's.
-  static double? _elevation(Color? fill) => fill == null ? 0 : null;
+  double get _elevation => inHand ? inHandElevation : 0;
+
+  /// The shadow's colour, which only the card in the hand casts: the
+  /// scheme's own in light, the halo in dark.
+  Color _shadowColour(ColorScheme scheme) =>
+      scheme.brightness == Brightness.light
+      ? scheme.shadow
+      : scheme.onSurface.withValues(alpha: inHandDarkHalo);
 
   @override
   Widget build(BuildContext context) {
@@ -284,7 +312,8 @@ class NoteCard extends StatelessWidget {
             side: _side(theme.colorScheme, fill),
           ),
           color: fill,
-          elevation: _elevation(fill),
+          elevation: _elevation,
+          shadowColor: _shadowColour(theme.colorScheme),
           // Cleared so the card paints the swatch rather than something near
           // it. `Material` blends `surfaceTintColor` in at the card's
           // elevation, and a colour that is nearly the one asked for is

@@ -280,8 +280,9 @@ class _MasonrySectionState extends State<MasonrySection> {
     });
   }
 
-  /// The copy in the hand: the selected border, solid, and nothing to
-  /// press on it.
+  /// The copy in the hand: the selected border, solid, lifted by a
+  /// shadow off a list whose cards are all flat, and nothing to press
+  /// on it.
   FloatingCard _float(
     core.Card card,
     NoteCardMetrics metrics, {
@@ -297,6 +298,7 @@ class _MasonrySectionState extends State<MasonrySection> {
       attachments: metrics.attachmentsFor(card),
       onTap: () {},
       selected: true,
+      inHand: true,
     ),
   );
 
