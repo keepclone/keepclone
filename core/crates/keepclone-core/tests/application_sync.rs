@@ -10,13 +10,15 @@
 mod two_devices;
 
 use keepclone_core::application::{
-    AccountState, Activity, Command, CoreEvent, Health, LifecycleEvent,
-    Loudness, PassOutcome, Remedy, Reply, Severity, ViewFilter, ViewSort,
+    AccountState, Activity, Command, CoreEvent, Delivery, Health,
+    LifecycleEvent, Loudness, Note, Operation, Origin, PassOutcome, Remedy,
+    Reply, Severity, ViewFilter, ViewSort,
 };
 use keepclone_core::{Application, SettingValue};
 use two_devices::{
-    CADENCE, DAY, TwoDevices, create_note, lifecycle, open_view, pass,
-    schedule, send, send_as, status, status_events, sync, titled_note,
+    CADENCE, DAY, PNG_HEADER, Shell, TwoDevices, attach, block_on, cards,
+    create_note, lifecycle, open_view, pass, schedule, send, send_as, status,
+    status_events, sync, titled_note,
 };
 
 /// The loop the schedule runs on, as `sync_scheduler.dart` ran it.
@@ -554,4 +556,228 @@ fn the_schedule_names_the_next_boundary_the_status_crosses() {
         schedule(&mut shell).next_status_change_at,
         Some(drained_at + 7 * DAY)
     );
+}
+
+// ---- a picture's delivery, and its arrival ------------------------------
+
+/// A note with a picture attached through the vocabulary, left open, as
+/// an editor showing a photo just taken holds it. Answers the note and
+/// the picture's hash.
+fn an_open_note_with_a_picture(shell: &mut Shell) -> (String, String) {
+    let note_id = create_note(shell);
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    send(shell, open);
+    let attach_one = Command::Edit {
+        note_id: note_id.clone(),
+        operation: Operation::AttachPicture {
+            bytes: PNG_HEADER.to_vec(),
+            width: 10,
+            height: 10,
+            mime: "image/png".to_owned(),
+        },
+        view: 0,
+    };
+    let reply = send(shell, attach_one);
+    assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
+    let hash = note_of(shell, &note_id).attachments[0].hash.clone();
+    (note_id, hash)
+}
+
+fn note_of(shell: &mut Shell, note_id: &str) -> Note {
+    let read = Command::Note {
+        note_id: note_id.to_owned(),
+    };
+    match send(shell, read) {
+        Reply::NoteRead { note } => note,
+        other => panic!("the note was refused: {other:?}"),
+    }
+}
+
+/// The delivery the note's card draws for its first picture.
+fn on_card(shell: &mut Shell, view_id: &str, note_id: &str) -> Delivery {
+    let drawn = cards(shell, view_id);
+    let card = drawn.iter().find(|card| card.id == note_id).unwrap();
+    card.attachments[0].delivery
+}
+
+fn in_note(shell: &mut Shell, note_id: &str) -> Delivery {
+    note_of(shell, note_id).attachments[0].delivery
+}
+
+/// Where the first event matching `wanted` stands among `events`.
+fn position(
+    events: &[CoreEvent],
+    wanted: impl Fn(&CoreEvent) -> bool,
+) -> usize {
+    events.iter().position(wanted).unwrap_or_else(|| {
+        panic!("no such event among {events:?}");
+    })
+}
+
+fn arrivals(events: &[CoreEvent]) -> Vec<&CoreEvent> {
+    events
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::AttachmentsArrived { .. }))
+        .collect()
+}
+
+#[test]
+fn a_picture_attached_here_reads_owed_on_its_card_and_in_its_note() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    let (note_id, _) = an_open_note_with_a_picture(&mut shell);
+
+    assert_eq!(on_card(&mut shell, &view_id, &note_id), Delivery::Owed);
+    assert_eq!(in_note(&mut shell, &note_id), Delivery::Owed);
+}
+
+#[test]
+fn a_picture_the_account_stored_reads_delivered_and_the_pass_says_so() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let (note_id, _) = an_open_note_with_a_picture(&mut shell);
+
+    let (_, events) = send_as(&mut shell, 2, Command::TransferPass);
+
+    assert_eq!(on_card(&mut shell, &view_id, &note_id), Delivery::Delivered);
+    assert_eq!(in_note(&mut shell, &note_id), Delivery::Delivered);
+    assert_card_and_note_moved(&events, &view_id, &note_id);
+}
+
+/// A pass that moved a picture's delivery moved its card and the open
+/// note drawing it, and says both as something that arrived.
+fn assert_card_and_note_moved(
+    events: &[CoreEvent],
+    view_id: &str,
+    note_id: &str,
+) {
+    let card_moved = |event: &CoreEvent| {
+        matches!(event, CoreEvent::ViewChanged { view_id: id, origin, .. }
+            if id == view_id && *origin == Origin::Remote)
+    };
+    assert!(events.iter().any(card_moved), "{events:?}");
+    let note_moved = CoreEvent::NoteChanged {
+        note_id: note_id.to_owned(),
+        origin: Origin::Remote,
+    };
+    assert!(events.contains(&note_moved), "{events:?}");
+}
+
+/// ADR-0032: the note synced, so the refusal is the picture's to say and
+/// the sync screen's to list — never the health axis's.
+#[test]
+fn a_picture_refused_as_too_large_reads_too_large_and_leaves_health_alone() {
+    let devices = TwoDevices::new();
+    devices.server.set_max_blob_bytes(8);
+    let mut shell = devices.shell();
+    let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let (note_id, _) = an_open_note_with_a_picture(&mut shell);
+    let before = status(&mut shell);
+
+    let (_, events) = send_as(&mut shell, 2, Command::TransferPass);
+
+    let after = status(&mut shell);
+    assert_card_and_note_moved(&events, &view_id, &note_id);
+    assert_eq!(on_card(&mut shell, &view_id, &note_id), Delivery::TooLarge);
+    assert_eq!(in_note(&mut shell, &note_id), Delivery::TooLarge);
+    assert!(before.notes_with_pictures_too_large.is_empty());
+    assert_eq!(after.notes_with_pictures_too_large, vec![note_id]);
+    assert_eq!(
+        (after.health, after.severity, after.loudness, after.remedy),
+        (
+            before.health,
+            before.severity,
+            before.loudness,
+            before.remedy
+        ),
+    );
+    assert_eq!(after.queued, before.queued, "the badge counts edits");
+}
+
+/// A device removed the picture while this one's upload was out: the
+/// account keeps a marker, and this device owes it nothing more.
+#[test]
+fn a_picture_deleted_on_the_account_reads_delivered() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
+    devices.server.delete_blob(&hash);
+
+    send(&mut shell, Command::TransferPass);
+
+    assert_eq!(on_card(&mut shell, &view_id, &note_id), Delivery::Delivered);
+    assert_eq!(in_note(&mut shell, &note_id), Delivery::Delivered);
+}
+
+/// This device owes the account nothing for a picture another device
+/// sealed, whether or not its bytes are here yet.
+#[test]
+fn a_picture_another_device_added_reads_delivered_before_it_is_here() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let note_id = titled_note(&mut there, "a holiday");
+    attach(&mut there, &note_id, 10, 10);
+    pass(&mut there);
+    block_on(there.transfer_pass()).unwrap();
+    let mut shell = devices.shell();
+    let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    sync(&mut shell);
+
+    assert_eq!(status(&mut shell).attachments_not_on_device, 1);
+    assert_eq!(on_card(&mut shell, &view_id, &note_id), Delivery::Delivered);
+}
+
+/// One event per pass, naming what landed and nothing else, and in the
+/// fixed order: what moved first, the arrivals, the summary last.
+#[test]
+fn a_pass_that_downloads_one_picture_raises_one_arrival_naming_it() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let theirs = titled_note(&mut there, "a holiday");
+    let arriving = attach(&mut there, &theirs, 10, 10).hash;
+    pass(&mut there);
+    block_on(there.transfer_pass()).unwrap();
+    let mut shell = devices.shell();
+    open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    sync(&mut shell);
+    let (ours, _) = an_open_note_with_a_picture(&mut shell);
+
+    let (_, events) = send_as(&mut shell, 2, Command::TransferPass);
+
+    let arrived = CoreEvent::AttachmentsArrived {
+        hashes: vec![arriving],
+    };
+    assert_eq!(arrivals(&events), vec![&arrived], "{events:?}");
+    let view = position(&events, |event| {
+        matches!(event, CoreEvent::ViewChanged { .. })
+    });
+    let note = position(&events, |event| {
+        matches!(event, CoreEvent::NoteChanged { note_id, .. }
+            if *note_id == ours)
+    });
+    let arrival = position(&events, |event| *event == arrived);
+    let summary =
+        position(&events, |event| matches!(event, CoreEvent::StatusChanged));
+    assert!(
+        view < note && note < arrival && arrival < summary,
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_pass_that_downloads_nothing_raises_no_arrival() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    an_open_note_with_a_picture(&mut shell);
+
+    let (_, events) = send_as(&mut shell, 2, Command::TransferPass);
+
+    assert!(arrivals(&events).is_empty(), "{events:?}");
 }

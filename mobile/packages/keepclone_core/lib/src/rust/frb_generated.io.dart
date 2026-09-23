@@ -224,6 +224,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CoreUnlockErrorKind dco_decode_core_unlock_error_kind(dynamic raw);
 
   @protected
+  Delivery dco_decode_delivery(dynamic raw);
+
+  @protected
   Device dco_decode_device(dynamic raw);
 
   @protected
@@ -625,6 +628,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CoreUnlockErrorKind sse_decode_core_unlock_error_kind(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Delivery sse_decode_delivery(SseDeserializer deserializer);
 
   @protected
   Device sse_decode_device(SseDeserializer deserializer);
@@ -1112,6 +1118,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     CoreUnlockErrorKind self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_delivery(Delivery self, SseSerializer serializer);
 
   @protected
   void sse_encode_device(Device self, SseSerializer serializer);

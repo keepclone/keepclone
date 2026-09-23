@@ -250,6 +250,57 @@ pub fn pending(db: &Connection) -> Result<Vec<BlobRow>, SyncError> {
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+/// What this device still owes the account, by address: the pictures it
+/// has sealed and the account has not stored, and among them the ones
+/// the account refused as too large.
+///
+/// An address in neither set is one this device owes nothing for: the
+/// account holds it, a device removed it, or another device sealed it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Undelivered {
+    /// Sealed here, not stored by the account, and not refused.
+    pub owed: BTreeSet<String>,
+    /// Sealed here and refused by the account as past its per-blob
+    /// ceiling. No pass sends these again on its own.
+    pub too_large: BTreeSet<String>,
+}
+
+/// Every pending row, refused ones included, in one read: what a note's
+/// pictures are answered against.
+///
+/// [`pending`] is the upload queue and leaves the refused rows out; this
+/// is the question "what does this device still owe", which counts them.
+pub fn undelivered(db: &Connection) -> Result<Undelivered, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT address, state, size_bytes, sealed_at, too_large \
+         FROM blobs WHERE state = ?1",
+    )?;
+    let rows =
+        statement.query_map(params![BlobState::Pending.name()], read_row)?;
+    let mut undelivered = Undelivered::default();
+    for row in rows {
+        let row = row?;
+        if row.too_large {
+            undelivered.too_large.insert(row.address);
+        } else {
+            undelivered.owed.insert(row.address);
+        }
+    }
+    Ok(undelivered)
+}
+
+/// Whether the account has refused any picture this device still owes
+/// it. A probe of the blob table alone, so a caller can skip a walk of
+/// every note when the answer is no.
+pub fn holds_refused(db: &Connection) -> Result<bool, SyncError> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM blobs \
+         WHERE state = ?1 AND too_large = 1)",
+        params![BlobState::Pending.name()],
+        |row| row.get(0),
+    )?)
+}
+
 /// Every row this device holds, address order: what the free considers.
 fn all_rows(db: &Connection) -> Result<Vec<BlobRow>, SyncError> {
     let mut statement = db.prepare(

@@ -134,14 +134,14 @@ fn a_picture_a_note_names_is_uploaded_and_stops_being_owed() {
 
     let outcome = transfer(&mut device);
 
-    assert_eq!(outcome.uploaded, 1);
+    assert_eq!(outcome.uploaded.len(), 1);
     assert!(account.server.blob(&address).is_some());
     assert_eq!(
         device.engine.blob_state(&address).unwrap(),
         Some(BlobState::Confirmed),
     );
     // Confirmed, so a second pass has nothing to send.
-    assert_eq!(transfer(&mut device).uploaded, 0);
+    assert_eq!(transfer(&mut device).uploaded.len(), 0);
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn a_blob_no_record_names_is_never_uploaded() {
 
     let outcome = transfer(&mut device);
 
-    assert_eq!(outcome.uploaded, 0);
+    assert_eq!(outcome.uploaded.len(), 0);
     assert_eq!(account.server.stored_blobs(), Vec::<String>::new());
 }
 
@@ -218,7 +218,7 @@ fn a_second_device_downloads_no_picture_before_its_pull_reaches_the_end() {
 
     let before_pull = transfer(&mut restarted);
 
-    assert_eq!(before_pull.downloaded, 0);
+    assert_eq!(before_pull.downloaded.len(), 0);
     assert_eq!(account.server.blob_requests(), Vec::new());
 }
 
@@ -237,7 +237,7 @@ fn a_second_device_downloads_every_picture_its_notes_name() {
 
     let outcome = transfer(&mut phone);
 
-    assert_eq!(outcome.downloaded, 2);
+    assert_eq!(outcome.downloaded.len(), 2);
     assert!(holds(&mut phone, &one));
     assert!(holds(&mut phone, &two));
     assert_eq!(phone.engine.attachments_not_on_device().unwrap(), 0);
@@ -264,7 +264,7 @@ fn a_device_that_keeps_no_picture_downloads_only_what_was_asked_for() {
 
     let outcome = transfer(&mut browser);
 
-    assert_eq!(outcome.downloaded, 1);
+    assert_eq!(outcome.downloaded.len(), 1);
     assert!(holds(&mut browser, &one));
     assert!(!holds(&mut browser, &two));
 }
@@ -286,7 +286,7 @@ fn bytes_that_do_not_hash_to_the_address_are_kept_nowhere() {
     assert!(!holds(&mut phone, &address));
     // Refused for this process: a pass does not spend the uplink on it
     // again.
-    assert_eq!(transfer(&mut phone).downloaded, 0);
+    assert_eq!(transfer(&mut phone).downloaded.len(), 0);
 }
 
 #[test]
@@ -310,7 +310,7 @@ fn a_full_account_stops_the_uploads_and_lets_the_rest_through() {
     laptop.pass();
     let outcome = transfer(&mut laptop);
 
-    assert_eq!(outcome.uploaded, 0, "a full account sends no blob");
+    assert_eq!(outcome.uploaded.len(), 0, "a full account sends no blob");
     assert_eq!(account.server.blob(&third), None);
     assert!(account.server.blob_is_deleted(&goes), "the delete went out");
     assert!(holds(&mut laptop, &waiting), "the download went through");
@@ -336,6 +336,26 @@ fn a_picture_refused_too_large_waits_for_a_sync_the_user_asks_for() {
     assert_eq!(uploads_of(&account.server), 2);
 }
 
+/// What a caller redraws is one picture, so the pass says which address
+/// went where: the stored one is not among the refused, nor the other
+/// way round.
+#[test]
+fn the_outcome_names_the_address_a_413_refused_and_the_one_it_stored() {
+    let account = Account::new();
+    let mut device = account.device();
+    let note_id = device.create_note("a holiday");
+    account.server.set_max_blob_bytes(OVERHEAD_BYTES + 16);
+    let small = attach(&mut device, &note_id, b"small");
+    let large = attach(&mut device, &note_id, &[7; 64]);
+    device.settle();
+
+    let outcome = transfer(&mut device);
+
+    assert_eq!(outcome.uploaded, vec![small]);
+    assert_eq!(outcome.refused, vec![large]);
+    assert!(outcome.downloaded.is_empty());
+}
+
 #[test]
 fn an_upload_the_account_answers_deleted_settles_the_debt() {
     let account = Account::new();
@@ -352,7 +372,7 @@ fn an_upload_the_account_answers_deleted_settles_the_debt() {
         device.engine.blob_state(&address).unwrap(),
         Some(BlobState::DeletedOnAccount),
     );
-    assert_eq!(transfer(&mut device).uploaded, 0, "the debt is gone");
+    assert_eq!(transfer(&mut device).uploaded.len(), 0, "the debt is gone");
     // The bytes stay until the edit that removed the picture arrives
     // (ADR-0014 §6); the free is what takes them.
     assert!(holds(&mut device, &address));
@@ -420,7 +440,7 @@ fn a_picture_named_again_before_the_free_is_kept_and_still_uploaded() {
     let outcome = transfer(&mut device);
 
     assert_eq!(outcome.freed, 0);
-    assert_eq!(outcome.uploaded, 1);
+    assert_eq!(outcome.uploaded.len(), 1);
     assert!(holds(&mut device, &address));
     assert!(account.server.blob(&address).is_some());
 }

@@ -83,6 +83,7 @@ core.CardAttachment _picture(
   isImage: true,
   width: width,
   height: height,
+  delivery: core.Delivery.delivered,
 );
 
 List<core.CardAttachment> _pictures(int count) => [
@@ -91,7 +92,12 @@ List<core.CardAttachment> _pictures(int count) => [
 
 /// A voice memo: an entry the collage draws nowhere and the strip leads
 /// with one play icon for.
-const _memo = core.CardAttachment(hash: 'b', mime: 'audio/mp4', isImage: false);
+const _memo = core.CardAttachment(
+  hash: 'b',
+  mime: 'audio/mp4',
+  isImage: false,
+  delivery: core.Delivery.delivered,
+);
 
 /// Every arrangement of a card that changes its height.
 ///

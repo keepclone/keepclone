@@ -32,6 +32,7 @@ use keepclone_sync::{
     Clock, Http, NativeHttp, RecordType, SyncConfig, SyncEngine, SyncError,
 };
 
+pub use attachments::UndeliveredAttachments;
 pub use devices::{ApiKeyListing, DeviceListing, MintedApiKey};
 pub use keys::RecoveryKit;
 pub use labels::ForkNotice;
@@ -412,13 +413,17 @@ pub struct PassMoved {
     pub sent: u32,
 }
 
-/// What one transfer pass moved, beside the record flush (ADR-0014 §7).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What one transfer pass moved, beside the record flush (ADR-0014 §7),
+/// by address: a caller redraws one picture, not a count.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransferOutcome {
     /// Pictures this device sealed that the account now holds.
-    pub uploaded: usize,
+    pub uploaded: Vec<String>,
+    /// Pictures this device sealed that the account refused as too
+    /// large. No pass sends them again on its own.
+    pub refused: Vec<String>,
     /// Pictures the notes name that this device now holds.
-    pub downloaded: usize,
+    pub downloaded: Vec<String>,
     /// Copies let go of: bytes kept for a picture no note names any
     /// more. It tells the account nothing, so a wrong answer here costs
     /// a download and never a picture.
@@ -714,6 +719,7 @@ impl From<keepclone_sync::TransferOutcome> for TransferOutcome {
     fn from(outcome: keepclone_sync::TransferOutcome) -> Self {
         Self {
             uploaded: outcome.uploaded,
+            refused: outcome.refused,
             downloaded: outcome.downloaded,
             freed: outcome.freed,
             ended: outcome.ended.into(),

@@ -1651,14 +1651,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CardAttachment dco_decode_card_attachment(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return CardAttachment(
       hash: dco_decode_String(arr[0]),
       mime: dco_decode_String(arr[1]),
       isImage: dco_decode_bool(arr[2]),
       width: dco_decode_opt_box_autoadd_u_32(arr[3]),
       height: dco_decode_opt_box_autoadd_u_32(arr[4]),
+      delivery: dco_decode_delivery(arr[5]),
     );
   }
 
@@ -1944,6 +1945,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return CoreEvent_NoticeRaised(
           notice: dco_decode_box_autoadd_notice(raw[1]),
         );
+      case 5:
+        return CoreEvent_AttachmentsArrived(
+          hashes: dco_decode_list_String(raw[1]),
+        );
       default:
         throw Exception("unreachable");
     }
@@ -2034,6 +2039,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CoreUnlockErrorKind dco_decode_core_unlock_error_kind(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return CoreUnlockErrorKind.values[raw as int];
+  }
+
+  @protected
+  Delivery dco_decode_delivery(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return Delivery.values[raw as int];
   }
 
   @protected
@@ -2872,8 +2883,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Status dco_decode_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 18)
-      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
+    if (arr.length != 19)
+      throw Exception('unexpected arr length: expect 19 but see ${arr.length}');
     return Status(
       activity: dco_decode_activity(arr[0]),
       health: dco_decode_health(arr[1]),
@@ -2886,13 +2897,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       heldCount: dco_decode_u_32(arr[8]),
       quarantinedCount: dco_decode_u_32(arr[9]),
       notesWaitingForRoom: dco_decode_list_String(arr[10]),
-      hasUndeliveredWork: dco_decode_bool(arr[11]),
-      lastSyncedAt: dco_decode_opt_box_autoadd_i_64(arr[12]),
-      isStale: dco_decode_bool(arr[13]),
-      isStuck: dco_decode_bool(arr[14]),
-      lastAttemptFailed: dco_decode_bool(arr[15]),
-      isOffline: dco_decode_bool(arr[16]),
-      attachmentsNotOnDevice: dco_decode_u_32(arr[17]),
+      notesWithPicturesTooLarge: dco_decode_list_String(arr[11]),
+      hasUndeliveredWork: dco_decode_bool(arr[12]),
+      lastSyncedAt: dco_decode_opt_box_autoadd_i_64(arr[13]),
+      isStale: dco_decode_bool(arr[14]),
+      isStuck: dco_decode_bool(arr[15]),
+      lastAttemptFailed: dco_decode_bool(arr[16]),
+      isOffline: dco_decode_bool(arr[17]),
+      attachmentsNotOnDevice: dco_decode_u_32(arr[18]),
     );
   }
 
@@ -3313,12 +3325,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_isImage = sse_decode_bool(deserializer);
     var var_width = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_height = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_delivery = sse_decode_delivery(deserializer);
     return CardAttachment(
       hash: var_hash,
       mime: var_mime,
       isImage: var_isImage,
       width: var_width,
       height: var_height,
+      delivery: var_delivery,
     );
   }
 
@@ -3642,6 +3656,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 4:
         var var_notice = sse_decode_box_autoadd_notice(deserializer);
         return CoreEvent_NoticeRaised(notice: var_notice);
+      case 5:
+        var var_hashes = sse_decode_list_String(deserializer);
+        return CoreEvent_AttachmentsArrived(hashes: var_hashes);
       default:
         throw UnimplementedError('');
     }
@@ -3724,6 +3741,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return CoreUnlockErrorKind.values[inner];
+  }
+
+  @protected
+  Delivery sse_decode_delivery(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return Delivery.values[inner];
   }
 
   @protected
@@ -4786,6 +4810,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_heldCount = sse_decode_u_32(deserializer);
     var var_quarantinedCount = sse_decode_u_32(deserializer);
     var var_notesWaitingForRoom = sse_decode_list_String(deserializer);
+    var var_notesWithPicturesTooLarge = sse_decode_list_String(deserializer);
     var var_hasUndeliveredWork = sse_decode_bool(deserializer);
     var var_lastSyncedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_isStale = sse_decode_bool(deserializer);
@@ -4805,6 +4830,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       heldCount: var_heldCount,
       quarantinedCount: var_quarantinedCount,
       notesWaitingForRoom: var_notesWaitingForRoom,
+      notesWithPicturesTooLarge: var_notesWithPicturesTooLarge,
       hasUndeliveredWork: var_hasUndeliveredWork,
       lastSyncedAt: var_lastSyncedAt,
       isStale: var_isStale,
@@ -5323,6 +5349,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.isImage, serializer);
     sse_encode_opt_box_autoadd_u_32(self.width, serializer);
     sse_encode_opt_box_autoadd_u_32(self.height, serializer);
+    sse_encode_delivery(self.delivery, serializer);
   }
 
   @protected
@@ -5631,6 +5658,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case CoreEvent_NoticeRaised(notice: final notice):
         sse_encode_i_32(4, serializer);
         sse_encode_box_autoadd_notice(notice, serializer);
+      case CoreEvent_AttachmentsArrived(hashes: final hashes):
+        sse_encode_i_32(5, serializer);
+        sse_encode_list_String(hashes, serializer);
     }
   }
 
@@ -5713,6 +5743,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     CoreUnlockErrorKind self,
     SseSerializer serializer,
   ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_delivery(Delivery self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
   }
@@ -6656,6 +6692,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.heldCount, serializer);
     sse_encode_u_32(self.quarantinedCount, serializer);
     sse_encode_list_String(self.notesWaitingForRoom, serializer);
+    sse_encode_list_String(self.notesWithPicturesTooLarge, serializer);
     sse_encode_bool(self.hasUndeliveredWork, serializer);
     sse_encode_opt_box_autoadd_i_64(self.lastSyncedAt, serializer);
     sse_encode_bool(self.isStale, serializer);

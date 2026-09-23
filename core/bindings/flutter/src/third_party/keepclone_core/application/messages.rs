@@ -42,6 +42,9 @@ pub enum ViewFilter {}
 pub enum PassOutcome {}
 
 #[frb(non_opaque)]
+pub enum Delivery {}
+
+#[frb(non_opaque)]
 pub enum LifecycleEvent {}
 
 #[frb(non_opaque)]

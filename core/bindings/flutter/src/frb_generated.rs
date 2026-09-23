@@ -654,6 +654,8 @@ const _: fn() = || {
         let _: bool = CardAttachment.is_image;
         let _: Option<u32> = CardAttachment.width;
         let _: Option<u32> = CardAttachment.height;
+        let _: keepclone_core::application::messages::Delivery =
+            CardAttachment.delivery;
     }
     {
         let CardPreview =
@@ -737,37 +739,16 @@ let _: String = name;
 let _: String = name;
  },keepclone_core::application::messages::Command::RevokeDevice { device_row_id } => { let _: String = device_row_id;
  } }
-    match None::<keepclone_core::application::messages::CoreEvent>.unwrap() {
-        keepclone_core::application::messages::CoreEvent::ViewChanged {
-            view_id,
-            from,
-            to,
-            origin,
-        } => {
-            let _: String = view_id;
-            let _: u32 = from;
-            let _: u32 = to;
-            let _: keepclone_core::application::messages::Origin = origin;
-        }
-        keepclone_core::application::messages::CoreEvent::NoteChanged {
-            note_id,
-            origin,
-        } => {
-            let _: String = note_id;
-            let _: keepclone_core::application::messages::Origin = origin;
-        }
-        keepclone_core::application::messages::CoreEvent::StatusChanged => {}
-        keepclone_core::application::messages::CoreEvent::PhaseChanged {
-            phase,
-        } => {
-            let _: keepclone_core::application::messages::Phase = phase;
-        }
-        keepclone_core::application::messages::CoreEvent::NoticeRaised {
-            notice,
-        } => {
-            let _: keepclone_core::application::messages::Notice = notice;
-        }
-    }
+    match None::<keepclone_core::application::messages::CoreEvent>.unwrap() { keepclone_core::application::messages::CoreEvent::ViewChanged { view_id,from,to,origin } => { let _: String = view_id;
+let _: u32 = from;
+let _: u32 = to;
+let _: keepclone_core::application::messages::Origin = origin;
+ },keepclone_core::application::messages::CoreEvent::NoteChanged { note_id,origin } => { let _: String = note_id;
+let _: keepclone_core::application::messages::Origin = origin;
+ },keepclone_core::application::messages::CoreEvent::StatusChanged => {},keepclone_core::application::messages::CoreEvent::PhaseChanged { phase } => { let _: keepclone_core::application::messages::Phase = phase;
+ },keepclone_core::application::messages::CoreEvent::NoticeRaised { notice } => { let _: keepclone_core::application::messages::Notice = notice;
+ },keepclone_core::application::messages::CoreEvent::AttachmentsArrived { hashes } => { let _: Vec<String> = hashes;
+ } }
     {
         let Device =
             None::<keepclone_core::application::messages::Device>.unwrap();
@@ -1161,6 +1142,7 @@ let _: String = mime;
         let _: u32 = Status.held_count;
         let _: u32 = Status.quarantined_count;
         let _: Vec<String> = Status.notes_waiting_for_room;
+        let _: Vec<String> = Status.notes_with_pictures_too_large;
         let _: bool = Status.has_undelivered_work;
         let _: Option<i64> = Status.last_synced_at;
         let _: bool = Status.is_stale;
@@ -1588,12 +1570,17 @@ impl SseDecode for keepclone_core::application::messages::CardAttachment {
         let mut var_isImage = <bool>::sse_decode(deserializer);
         let mut var_width = <Option<u32>>::sse_decode(deserializer);
         let mut var_height = <Option<u32>>::sse_decode(deserializer);
+        let mut var_delivery =
+            <keepclone_core::application::messages::Delivery>::sse_decode(
+                deserializer,
+            );
         return keepclone_core::application::messages::CardAttachment {
             hash: var_hash,
             mime: var_mime,
             is_image: var_isImage,
             width: var_width,
             height: var_height,
+            delivery: var_delivery,
         };
     }
 }
@@ -2004,6 +1991,10 @@ impl SseDecode for keepclone_core::application::messages::CoreEvent {
                     );
                 return keepclone_core::application::messages::CoreEvent::NoticeRaised{notice: var_notice};
             }
+            5 => {
+                let mut var_hashes = <Vec<String>>::sse_decode(deserializer);
+                return keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes: var_hashes};
+            }
             _ => {
                 unimplemented!("");
             }
@@ -2146,6 +2137,21 @@ impl SseDecode for crate::api::CoreUnlockErrorKind {
                 "Invalid variant for CoreUnlockErrorKind: {}",
                 inner
             ),
+        };
+    }
+}
+
+impl SseDecode for keepclone_core::application::messages::Delivery {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => keepclone_core::application::messages::Delivery::Delivered,
+            1 => keepclone_core::application::messages::Delivery::Owed,
+            2 => keepclone_core::application::messages::Delivery::TooLarge,
+            _ => unreachable!("Invalid variant for Delivery: {}", inner),
         };
     }
 }
@@ -3654,6 +3660,8 @@ impl SseDecode for keepclone_core::application::messages::Status {
         let mut var_quarantinedCount = <u32>::sse_decode(deserializer);
         let mut var_notesWaitingForRoom =
             <Vec<String>>::sse_decode(deserializer);
+        let mut var_notesWithPicturesTooLarge =
+            <Vec<String>>::sse_decode(deserializer);
         let mut var_hasUndeliveredWork = <bool>::sse_decode(deserializer);
         let mut var_lastSyncedAt = <Option<i64>>::sse_decode(deserializer);
         let mut var_isStale = <bool>::sse_decode(deserializer);
@@ -3673,6 +3681,7 @@ impl SseDecode for keepclone_core::application::messages::Status {
             held_count: var_heldCount,
             quarantined_count: var_quarantinedCount,
             notes_waiting_for_room: var_notesWaitingForRoom,
+            notes_with_pictures_too_large: var_notesWithPicturesTooLarge,
             has_undelivered_work: var_hasUndeliveredWork,
             last_synced_at: var_lastSyncedAt,
             is_stale: var_isStale,
@@ -4123,6 +4132,7 @@ impl flutter_rust_bridge::IntoDart
             self.0.is_image.into_into_dart().into_dart(),
             self.0.width.into_into_dart().into_dart(),
             self.0.height.into_into_dart().into_dart(),
+            self.0.delivery.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4413,6 +4423,8 @@ keepclone_core::application::messages::CoreEvent::PhaseChanged{phase} => { [3.in
 phase.into_into_dart().into_dart()].into_dart() }
 keepclone_core::application::messages::CoreEvent::NoticeRaised{notice} => { [4.into_dart(),
 notice.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes} => { [5.into_dart(),
+hashes.into_into_dart().into_dart()].into_dart() }
  _ => { unimplemented!(""); }}
     }
 }
@@ -4617,6 +4629,40 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::CoreUnlockErrorKind>
 {
     fn into_into_dart(self) -> crate::api::CoreUnlockErrorKind {
         self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::Delivery>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self.0 {
+            keepclone_core::application::messages::Delivery::Delivered => {
+                0.into_dart()
+            }
+            keepclone_core::application::messages::Delivery::Owed => {
+                1.into_dart()
+            }
+            keepclone_core::application::messages::Delivery::TooLarge => {
+                2.into_dart()
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::Delivery>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::Delivery>,
+    > for keepclone_core::application::messages::Delivery
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::Delivery> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -5810,6 +5856,10 @@ impl flutter_rust_bridge::IntoDart
             self.0.held_count.into_into_dart().into_dart(),
             self.0.quarantined_count.into_into_dart().into_dart(),
             self.0.notes_waiting_for_room.into_into_dart().into_dart(),
+            self.0
+                .notes_with_pictures_too_large
+                .into_into_dart()
+                .into_dart(),
             self.0.has_undelivered_work.into_into_dart().into_dart(),
             self.0.last_synced_at.into_into_dart().into_dart(),
             self.0.is_stale.into_into_dart().into_dart(),
@@ -6215,6 +6265,10 @@ impl SseEncode for keepclone_core::application::messages::CardAttachment {
         <bool>::sse_encode(self.is_image, serializer);
         <Option<u32>>::sse_encode(self.width, serializer);
         <Option<u32>>::sse_encode(self.height, serializer);
+        <keepclone_core::application::messages::Delivery>::sse_encode(
+            self.delivery,
+            serializer,
+        );
     }
 }
 
@@ -6435,6 +6489,8 @@ keepclone_core::application::messages::CoreEvent::PhaseChanged{phase} => { <i32>
  }
 keepclone_core::application::messages::CoreEvent::NoticeRaised{notice} => { <i32>::sse_encode(4, serializer); <keepclone_core::application::messages::Notice>::sse_encode(notice, serializer);
  }
+keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes} => { <i32>::sse_encode(5, serializer); <Vec<String>>::sse_encode(hashes, serializer);
+ }
  _ => { unimplemented!(""); }}
     }
 }
@@ -6555,6 +6611,26 @@ impl SseEncode for crate::api::CoreUnlockErrorKind {
                 crate::api::CoreUnlockErrorKind::WrongSecret => 0,
                 crate::api::CoreUnlockErrorKind::Format => 1,
                 crate::api::CoreUnlockErrorKind::Cost => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for keepclone_core::application::messages::Delivery {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <i32>::sse_encode(
+            match self {
+                keepclone_core::application::messages::Delivery::Delivered => 0,
+                keepclone_core::application::messages::Delivery::Owed => 1,
+                keepclone_core::application::messages::Delivery::TooLarge => 2,
                 _ => {
                     unimplemented!("");
                 }
@@ -7716,6 +7792,10 @@ impl SseEncode for keepclone_core::application::messages::Status {
         <u32>::sse_encode(self.held_count, serializer);
         <u32>::sse_encode(self.quarantined_count, serializer);
         <Vec<String>>::sse_encode(self.notes_waiting_for_room, serializer);
+        <Vec<String>>::sse_encode(
+            self.notes_with_pictures_too_large,
+            serializer,
+        );
         <bool>::sse_encode(self.has_undelivered_work, serializer);
         <Option<i64>>::sse_encode(self.last_synced_at, serializer);
         <bool>::sse_encode(self.is_stale, serializer);

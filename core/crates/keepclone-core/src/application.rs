@@ -65,12 +65,12 @@ mod views;
 
 pub use messages::{
     AccountSettings, AccountState, Activity, ApiKey, Card, CardAttachment,
-    CardPreview, ChecklistRow, Command, CoreEvent, Device, DeviceSettings,
-    Failure, Heading, Health, HeldRow, HoldReason, Label, LifecycleEvent, Line,
-    Loudness, Mark, Note, Notice, NoticeCause, Operation, Origin, PassOutcome,
-    Phase, PreviewLine, PreviewRun, QuarantinedRow, RecordKind, Remedy, Reply,
-    RowKind, Schedule, ServerDescription, Settings, Severity, Span, Status,
-    Transfer, ViewFilter, ViewSort,
+    CardPreview, ChecklistRow, Command, CoreEvent, Delivery, Device,
+    DeviceSettings, Failure, Heading, Health, HeldRow, HoldReason, Label,
+    LifecycleEvent, Line, Loudness, Mark, Note, Notice, NoticeCause, Operation,
+    Origin, PassOutcome, Phase, PreviewLine, PreviewRun, QuarantinedRow,
+    RecordKind, Remedy, Reply, RowKind, Schedule, ServerDescription, Settings,
+    Severity, Span, Status, Transfer, ViewFilter, ViewSort,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use session::Session;
@@ -499,6 +499,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             _ => PreviewBounds::LIST,
         };
         let trashed_after = self.trash_window_start();
+        // Once per projection, never once per picture: every card's
+        // pictures are answered against the same read.
+        let undelivered = self.account.undelivered_attachments()?;
         let mut placed = Vec::new();
         for listing in &listings {
             let standing = Standing::of(&listing.note);
@@ -513,8 +516,14 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             let names = self.names_of(&listing.note.labels, &resolved);
             let key =
                 order_key(sort, &listing.id, &listing.note, &standing, filter);
-            let card =
-                card_of(&listing.id, &listing.note, &standing, names, &bounds);
+            let card = card_of(
+                &listing.id,
+                &listing.note,
+                &standing,
+                names,
+                &bounds,
+                &undelivered,
+            );
             placed.push((key, card));
         }
         placed.sort_by(|left, right| left.0.cmp(&right.0));

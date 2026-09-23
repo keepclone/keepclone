@@ -251,17 +251,33 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             }
         };
         let transfer = Transfer {
-            uploaded: count(moved.uploaded),
-            downloaded: count(moved.downloaded),
+            uploaded: count(moved.uploaded.len()),
+            downloaded: count(moved.downloaded.len()),
             freed: count(moved.freed),
             outcome: outcome_of(moved.ended),
         };
         let now = self.account.now_millis();
         self.sync
             .report(activity_of(transfer.downloaded, transfer.uploaded), now);
-        let mut events = self.reproject(super::Origin::Remote);
-        events.extend(self.restate());
+        let events = self.transferred(moved.downloaded);
         (Reply::TransferFinished { transfer }, events)
+    }
+
+    /// What a transfer pass raises, in the fixed order: the views whose
+    /// cards moved, the open notes whose pictures' delivery moved, the
+    /// pictures that arrived, and the status last.
+    ///
+    /// An upload or a refusal moves a card and an open note, because
+    /// each draws the picture's delivery. A download moves neither, so
+    /// it is said once, by hash, and only when something came.
+    fn transferred(&mut self, arrived: Vec<String>) -> Vec<CoreEvent> {
+        let mut events = self.reproject(super::Origin::Remote);
+        events.extend(self.changed_notes(super::Origin::Remote));
+        if !arrived.is_empty() {
+            events.push(CoreEvent::AttachmentsArrived { hashes: arrived });
+        }
+        events.extend(self.restate());
+        events
     }
 
     /// At most one [`CoreEvent::StatusChanged`], and only where the

@@ -229,6 +229,10 @@ labels:          the names, not a count — a chip is measured by its
 shows_checkboxes: picks the checklist plan over the one-row text plan
 attachments:     is_image/width/height are the grid plan's only inputs;
                  hash and mime are what fetches and decodes the bytes
+  delivery:      Delivered | Owed | TooLarge — whether this device still
+                 owes the account the picture's bytes, and whether the
+                 account refused them; the same field on a Note's
+                 attachments
 ```
 
 **What the card does not carry**: the body; `updated_at`, which nothing
@@ -238,6 +242,21 @@ the shell.
 
 **`is_image` is the core's answer, not a prefix test a shell
 re-invents.** What counts as a drawable picture is the core's to own.
+One function, `cards::attachments_of`, builds a card's attachments and
+an editor's alike, so the two cannot come to disagree about it.
+
+**A picture's delivery is read from the blob table on every answer.**
+One read of this device's pending rows per projection and per `Note`
+answer, never one per attachment: an address among them is `Owed`, or
+`TooLarge` when the account refused it with a 413, and any other
+address is `Delivered` — the account holds it, a device removed it, or
+another device sealed it, and in each case this device owes nothing.
+Because nothing is cached, a mark the retry clears reads `Owed` on the
+very next answer. There is no "waiting for room": a shell joins `Owed`
+with `Status.account_state` being `Full`, as the marker slot joins the
+other account-level facts; a variant for it would move every open note
+each time the account's state did. The words — "Not uploaded yet",
+"Too large to upload" — are the shell's.
 
 **The preview follows the view, because it follows the card the view
 draws.** A list card holds ten lines and three per checklist item and
@@ -713,10 +732,23 @@ loudness:   Calm | Warn | Alarm               how loudly to say it
 severity:   Local | Systemic                  whose problem it is
 remedy:     None | SyncNow | UpdateTheApp | FreeSpace | Report
 counts:     queued, held_count, quarantined_count,
-            attachments_not_on_device, notes_waiting_for_room
+            attachments_not_on_device, notes_waiting_for_room,
+            notes_with_pictures_too_large
 facts:      account_state, has_undelivered_work, last_synced_at,
             is_stale, is_stuck, last_attempt_failed, is_offline
 ```
+
+**A picture refused as too large is named, and moves no axis.** Its note
+synced, so
+[ADR-0032](../../../doc/adr/0032-what-the-app-says-about-sync.md)'s
+2026-09-14 revision says it on the picture, in its viewer and on the
+sync screen, and never through health, severity, loudness or the badge.
+`notes_with_pictures_too_large` is what the sync screen lists: the ids
+of the notes naming a refused picture, empty while there are none, as
+`notes_waiting_for_room` names what a full account holds back. The
+status is restated after every writing command, so the list is built
+only when a probe of the blob table finds a refused row; without one it
+costs no note decode.
 
 **"Last synced" is the last pull that drained, not the last whole
 pass.** ADR-0032 §6 asks the inbound question — since when may this
@@ -947,15 +979,31 @@ NoteChanged { note_id, origin }:
 NoticeRaised { notice }:
   one per copy this shell has not been told about, after a pass and on
   a Start
+AttachmentsArrived { hashes }:
+  one per transfer pass that downloaded something, naming exactly the
+  hashes it landed; none for a pass that downloaded nothing
 StatusChanged:
   at most one, and only where the status or the schedule a shell would
   read back has actually moved
 ```
 
 **The order is fixed**: the views, then the open note, then the
-notices, then the status. The status is the summary of where the
-account stands once everything else has moved, so it is stated after
-what moved and never before it.
+notices or the arrivals, then the status. The status is the summary of
+where the account stands once everything else has moved, so it is
+stated after what moved and never before it. A record pass raises
+notices and no arrivals; a transfer pass raises arrivals and no
+notices.
+
+**A transfer pass that stores or refuses a picture moves its card and
+its open note**, because each draws the picture's delivery: the card's
+diff reports it as `ViewChanged`, and the account marks every open note
+naming a stored or refused address, so `NoteChanged { Remote }` follows.
+**A download moves neither**: the delivery of a picture this device did
+not seal is `Delivered` before its bytes arrive and after. So it is said
+once per pass by `AttachmentsArrived`, by hash and with no note id — a
+tile is keyed on its hash, and the same picture may be drawn on a card,
+in an editor and in a viewer at once. A `NoteChanged` for it would
+redraw an editor that did not move.
 
 **A pass that changed no open note raises no `NoteChanged`**, so a shell
 is never told to redraw an editor that did not move. A note the pass

@@ -194,12 +194,34 @@ remove_attachment(note_id, address) -> Edit:
   takes the entry off and queues the blob's delete in the same
   transaction, unless a note still names the address by then
 transfer_pass() -> TransferOutcome:
-  the pass beside sync_pass
+  the pass beside sync_pass. It names the addresses it uploaded, the
+  ones a 413 refused and the ones it downloaded, and marks every open
+  note naming an uploaded or refused address as changed
 retry_refused_attachments():
   the user asked for a sync: the too-large marks go and every wait ends
 attachments_not_on_device() -> usize:
   what a sync screen says; a count, because an entry carries no size
+undelivered_attachments() -> UndeliveredAttachments:
+  the addresses this device still owes the account, and those the
+  account refused as too large: one read of the pending rows
+notes_with_refused_attachments() -> Vec<String>:
+  the notes naming a refused picture; no note is decoded unless a
+  refused row exists
 ```
+
+**Where the `too_large` mark surfaces.** `blobs::pending()` filters it
+out, because that is the upload queue; a separate read of every
+pending row, refused ones included, answers each picture's `delivery`
+on a card and in a note
+(`Owed` or `TooLarge`, and `Delivered` for any address with no pending
+row), and the status's `notes_with_pictures_too_large` names the notes
+holding one. None of it touches health: the note synced, so ADR-0032
+has the picture, its viewer and the sync screen say it
+(`application-api.md`, "The card" and "The status"). An upload the
+account answers deleted (410) moves the picture from `Owed` to
+`Delivered` and its card with it, but marks no open note, so an editor
+holding that note hears nothing until the edit that removed the
+picture arrives on the next pass and raises `NoteChanged` of its own.
 
 Every refusal is a variant carrying its numbers, so a binding turns it
 into a kind and a sentence: `AttachmentTooLarge`, `PictureTooManyPixels`,

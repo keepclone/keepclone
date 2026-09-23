@@ -241,6 +241,26 @@ fn a_picture_a_note_names_and_this_device_holds_is_not_counted_as_missing() {
     assert_eq!(account.attachments_not_on_device().unwrap(), 0);
 }
 
+/// The delivery is read from the blob table on every answer, so the
+/// retry a sync screen offers is seen at once: no reopen, no restart.
+#[test]
+fn a_cleared_too_large_mark_reads_owed_on_the_next_answer() {
+    let server = FakeServer::new();
+    server.set_max_blob_bytes(8);
+    let mut account = account_over(&server);
+    let note_id = account.create_note().unwrap();
+    let entry = attach(&mut account, &note_id, &png(b"too big"), 4, 4).unwrap();
+    block_on(account.transfer_pass()).unwrap();
+    let refused = account.undelivered_attachments().unwrap();
+
+    account.retry_refused_attachments().unwrap();
+
+    let answered = account.undelivered_attachments().unwrap();
+    assert!(refused.too_large.contains(&entry.hash), "{refused:?}");
+    assert!(answered.owed.contains(&entry.hash), "{answered:?}");
+    assert!(answered.too_large.is_empty(), "{answered:?}");
+}
+
 #[test]
 fn deleting_a_note_leaves_no_picture_of_it_named_on_this_device() {
     let mut account = account();

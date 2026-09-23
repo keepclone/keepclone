@@ -787,6 +787,17 @@ pub enum CoreEvent {
     NoticeRaised {
         notice: Notice,
     },
+    /// A transfer pass landed the bytes of these pictures on this
+    /// device. One per pass that downloaded something, naming exactly
+    /// what it landed, and none for a pass that downloaded nothing.
+    ///
+    /// It names hashes and no note, because a tile is keyed on its hash
+    /// and the same picture may be drawn on a card, in an editor and in
+    /// a viewer at once. A download changes no card's or note's answer,
+    /// so nothing else is raised for it.
+    AttachmentsArrived {
+        hashes: Vec<String>,
+    },
 }
 
 /// What moved the account: this shell's own command coming back, or
@@ -913,7 +924,8 @@ pub struct PreviewRun {
 
 /// One picture or file on the note, as the collage plans it.
 /// `is_image`, `width` and `height` are the plan's only inputs; `hash`
-/// and `mime` are what fetches and decodes the bytes.
+/// and `mime` are what fetches and decodes the bytes; `delivery` is what
+/// the tile says about the account holding it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardAttachment {
@@ -924,6 +936,30 @@ pub struct CardAttachment {
     pub is_image: bool,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// Read from this device's blob table on every answer, so a mark
+    /// cleared since the last one is already gone from this one.
+    pub delivery: Delivery,
+}
+
+/// Whether this device still owes the account a picture's bytes.
+///
+/// There is no "waiting for room": a shell joins [`Delivery::Owed`] with
+/// [`Status::account_state`] being full, as a card's marker slot joins
+/// the other account-wide facts. A variant for it would move every open
+/// note each time the account's state did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Delivery {
+    /// This device owes the account nothing for it: the account holds
+    /// it, a device removed it, or another device sealed it.
+    Delivered,
+    /// Sealed here, not yet stored by the account, and not refused: a
+    /// transfer pass sends it.
+    Owed,
+    /// Sealed here and refused by the account as past its per-blob
+    /// ceiling. No pass sends it again on its own (ADR-0032: said on the
+    /// picture, never on the health axis).
+    TooLarge,
 }
 
 /// What the shell tells the core about its own life.
@@ -1000,6 +1036,11 @@ pub struct Status {
     /// account is full: ids that rode along at every other moment would
     /// be a list nothing draws (ADR-0032).
     pub notes_waiting_for_room: Vec<String>,
+    /// The notes naming a picture the account refused as too large, in
+    /// id order; empty when there are none. Off the health axis: health,
+    /// severity, loudness and the badge do not move for it, because the
+    /// note itself synced (ADR-0032).
+    pub notes_with_pictures_too_large: Vec<String>,
     /// Anything on this device the account does not have: a queued row,
     /// an edit not sealed yet, or a picture no transfer pass has taken.
     pub has_undelivered_work: bool,

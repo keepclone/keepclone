@@ -1,10 +1,12 @@
-//! A note as the card a list draws — and sizes, before it lays it out.
+//! A note as the card a list draws — and sizes, before it lays it out —
+//! and its pictures as both the card and the editor plan them.
 
 use keepclone_document::{AttachmentRef, MetaKey, Note};
 
-use super::messages::{Card, CardAttachment};
+use super::messages::{Card, CardAttachment, Delivery};
 use super::preview::{PreviewBounds, preview_of};
 use super::views::{Standing, text};
+use crate::account::UndeliveredAttachments;
 
 /// The card for a note, with the label names the strip draws already
 /// resolved and ordered, and its standing already read.
@@ -18,6 +20,7 @@ pub(super) fn card_of(
     standing: &Standing,
     labels: Vec<String>,
     bounds: &PreviewBounds,
+    undelivered: &UndeliveredAttachments,
 ) -> Card {
     Card {
         id: id.to_owned(),
@@ -27,22 +30,44 @@ pub(super) fn card_of(
         colour: text(note, MetaKey::Colour).map(str::to_owned),
         labels,
         shows_checkboxes: note.shows_checkboxes(),
-        attachments: note.attachments.iter().map(attachment_of).collect(),
+        attachments: attachments_of(&note.attachments, undelivered),
     }
 }
 
-/// One attachment as the collage plans it.
+/// A note's attachments as the collage plans them, on a card and in the
+/// editor alike: one function, so the two cannot come to disagree.
 ///
-/// **Whether it is a drawable picture is the core's answer**, not a
+/// **Whether each is a drawable picture is the core's answer**, not a
 /// prefix test each shell re-invents: two shells that disagreed about it
-/// would pack two different collages for one note.
-fn attachment_of(attachment: &AttachmentRef) -> CardAttachment {
-    CardAttachment {
-        hash: attachment.hash.clone(),
-        mime: attachment.mime.clone(),
-        is_image: is_image(&attachment.mime),
-        width: attachment.width,
-        height: attachment.height,
+/// would pack two different collages for one note. Its delivery is
+/// answered against `undelivered`, which the caller reads once for the
+/// whole answer and never once per attachment.
+pub(super) fn attachments_of(
+    attachments: &[AttachmentRef],
+    undelivered: &UndeliveredAttachments,
+) -> Vec<CardAttachment> {
+    attachments
+        .iter()
+        .map(|attachment| CardAttachment {
+            hash: attachment.hash.clone(),
+            mime: attachment.mime.clone(),
+            is_image: is_image(&attachment.mime),
+            width: attachment.width,
+            height: attachment.height,
+            delivery: delivery_of(&attachment.hash, undelivered),
+        })
+        .collect()
+}
+
+/// An address this device holds no pending row for is one it owes the
+/// account nothing for, whoever sealed it.
+fn delivery_of(hash: &str, undelivered: &UndeliveredAttachments) -> Delivery {
+    if undelivered.too_large.contains(hash) {
+        Delivery::TooLarge
+    } else if undelivered.owed.contains(hash) {
+        Delivery::Owed
+    } else {
+        Delivery::Delivered
     }
 }
 

@@ -289,4 +289,12 @@ CardAttachment _attachment(Map<String, Object?> it) => CardAttachment(
   isImage: _bool(it, 'isImage'),
   width: _maybeInt(it, 'width'),
   height: _maybeInt(it, 'height'),
+  delivery: _delivery(it['delivery']! as Map<String, Object?>),
 );
+
+Delivery _delivery(Map<String, Object?> it) => switch (_tag(it)) {
+  'delivered' => Delivery.delivered,
+  'owed' => Delivery.owed,
+  'tooLarge' => Delivery.tooLarge,
+  final tag => _unknown('Delivery', tag),
+};

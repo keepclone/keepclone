@@ -17,12 +17,39 @@
 //! bytes behind it, which is the one thing content addressing cannot
 //! recover from.
 
+use std::collections::BTreeSet;
+
 use keepclone_crypto::blob_envelope::{open_blob, seal_blob};
-use keepclone_document::{AttachmentRef, Edit};
-use keepclone_sync::{BlobState, Clock, Downloaded, Http};
+use keepclone_document::{AttachmentRef, Document, Edit};
+use keepclone_sync::{BlobState, Clock, Downloaded, Http, Undelivered};
 
 use super::{Account, AccountError, TransferOutcome};
 use crate::image::{MAX_PIXELS, MAX_PLAINTEXT_BYTES, sniff_media_type};
+
+/// What this device still owes the account, by address, as one plain
+/// value read in one go: the pictures sealed here that the account has
+/// not stored, and among them those it refused as too large.
+///
+/// An address in neither set is one this device owes nothing for —
+/// stored, removed, or sealed by another device — which is why the
+/// question is asked of the owed rows and not of every address.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UndeliveredAttachments {
+    /// Sealed here, not yet stored, and not refused.
+    pub owed: BTreeSet<String>,
+    /// Sealed here and refused by the account as past its per-blob
+    /// ceiling (a 413).
+    pub too_large: BTreeSet<String>,
+}
+
+impl From<Undelivered> for UndeliveredAttachments {
+    fn from(undelivered: Undelivered) -> Self {
+        Self {
+            owed: undelivered.owed,
+            too_large: undelivered.too_large,
+        }
+    }
+}
 
 impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Attaches `bytes` to an open note: checked, refused or sealed, and
@@ -146,10 +173,72 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     ///
     /// Beside [`Account::sync_pass`] and never inside it (ADR-0014 §7).
     /// When it is due is the shell's to decide; this runs one.
+    ///
+    /// **An open note naming a picture the account stored or refused is
+    /// written down as changed**, for [`Account::take_changed_open_notes`]
+    /// to report: its pictures' delivery moved, so the note an editor
+    /// draws did too. A download moves no note's answer and marks none.
     pub async fn transfer_pass(
         &mut self,
     ) -> Result<TransferOutcome, AccountError> {
-        Ok(self.engine.transfer_pass().await?.into())
+        let outcome: TransferOutcome =
+            self.engine.transfer_pass().await?.into();
+        self.mark_open_notes_naming(&outcome.uploaded);
+        self.mark_open_notes_naming(&outcome.refused);
+        Ok(outcome)
+    }
+
+    /// Every open note naming one of `addresses` joins the notes a pass
+    /// changed.
+    fn mark_open_notes_naming(&mut self, addresses: &[String]) {
+        if addresses.is_empty() {
+            return;
+        }
+        for (note_id, session) in &self.open_notes {
+            let names_one = session
+                .document()
+                .attachments()
+                .iter()
+                .any(|entry| addresses.contains(&entry.hash));
+            if names_one {
+                self.changed_open_notes.insert(note_id.clone());
+            }
+        }
+    }
+
+    /// What this device still owes the account, as of this call: one read of
+    /// the blob table, whatever the number of pictures asked about.
+    pub fn undelivered_attachments(
+        &mut self,
+    ) -> Result<UndeliveredAttachments, AccountError> {
+        Ok(self.engine.undelivered_blobs()?.into())
+    }
+
+    /// The notes naming a picture the account refused as too large, in
+    /// id order; empty when there are none.
+    ///
+    /// Asks the blob table first, and decodes no note unless a refused
+    /// row exists: the status is read after every writing command, and a
+    /// walk of every note there would be one per keystroke.
+    pub fn notes_with_refused_attachments(
+        &mut self,
+    ) -> Result<Vec<String>, AccountError> {
+        if !self.engine.holds_refused_blobs()? {
+            return Ok(Vec::new());
+        }
+        let refused = self.engine.undelivered_blobs()?.too_large;
+        Ok(self
+            .notes()?
+            .into_iter()
+            .filter(|listing| {
+                listing
+                    .note
+                    .attachments
+                    .iter()
+                    .any(|entry| refused.contains(&entry.hash))
+            })
+            .map(|listing| listing.id)
+            .collect())
     }
 
     /// The user asked for a sync: every picture the account refused as

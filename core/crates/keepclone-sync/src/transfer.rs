@@ -53,11 +53,17 @@ pub(crate) struct Wait {
     pub(crate) waited_millis: i64,
 }
 
-/// What one transfer pass moved, and the state that stopped it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What one transfer pass moved, by address, and the state that stopped
+/// it. Addresses rather than counts, because what a caller redraws is
+/// one picture's state, and a count beside a list could disagree with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransferOutcome {
-    pub uploaded: usize,
-    pub downloaded: usize,
+    /// The account stored these, in the order they went.
+    pub uploaded: Vec<String>,
+    /// The account refused these as past its per-blob ceiling (a 413).
+    pub refused: Vec<String>,
+    /// The pass landed these on this device, in the order they came.
+    pub downloaded: Vec<String>,
     /// Rows the free let go of: bytes this device kept for a picture no
     /// note names any more.
     pub freed: usize,
@@ -80,17 +86,19 @@ pub enum Downloaded {
     Ended(PassOutcome),
 }
 
-/// How many of a step's calls went through, and what stopped it when
-/// something did.
+/// The addresses a step's calls moved, the ones the account refused as
+/// too large, and what stopped the step when something did.
 struct Moved {
-    count: usize,
+    addresses: Vec<String>,
+    refused: Vec<String>,
     ended: Option<PassOutcome>,
 }
 
 impl Moved {
     fn none() -> Self {
         Self {
-            count: 0,
+            addresses: Vec::new(),
+            refused: Vec::new(),
             ended: None,
         }
     }
@@ -103,8 +111,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         &mut self,
     ) -> Result<TransferOutcome, SyncError> {
         let mut outcome = TransferOutcome {
-            uploaded: 0,
-            downloaded: 0,
+            uploaded: Vec::new(),
+            refused: Vec::new(),
+            downloaded: Vec::new(),
             freed: 0,
             ended: PassOutcome::Completed,
         };
@@ -120,13 +129,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             .storage
             .transaction(|db| blobs::addresses_notes_name(db, peer))?;
         let uploads = self.upload_owed(&named).await?;
-        outcome.uploaded = uploads.count;
+        outcome.uploaded = uploads.addresses;
+        outcome.refused = uploads.refused;
         if let Some(ended) = uploads.ended {
             outcome.ended = ended;
             return Ok(outcome);
         }
         let downloads = self.download_missing().await?;
-        outcome.downloaded = downloads.count;
+        outcome.downloaded = downloads.addresses;
         if let Some(ended) = downloads.ended {
             outcome.ended = ended;
         }
@@ -245,7 +255,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             // or not this call is what put them there.
             BlobExchange::Answered(_) => {
                 self.storage.transaction(|db| blobs::confirm(db, address))?;
-                moved.count += 1;
+                moved.addresses.push(address.to_owned());
             }
             BlobExchange::Ended(ended) => return Ok(Some(ended)),
             // The row stays pending and the account becomes full: the
@@ -256,6 +266,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             BlobExchange::TooLarge => {
                 self.storage
                     .transaction(|db| blobs::mark_too_large(db, address))?;
+                moved.refused.push(address.to_owned());
             }
             // The debt goes and the address is remembered deleted. The
             // bytes stay until the edit that removed the picture
@@ -294,7 +305,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 continue;
             }
             match self.fetch_blob(&address).await? {
-                Downloaded::Bytes(_) => moved.count += 1,
+                Downloaded::Bytes(_) => moved.addresses.push(address),
                 Downloaded::Ended(ended) => {
                     moved.ended = Some(ended);
                     break;

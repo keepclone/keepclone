@@ -12,7 +12,7 @@ use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
 use crate::apply::Reader;
-use crate::blobs::{self, BlobState};
+use crate::blobs::{self, BlobState, Undelivered};
 use crate::header::RecordType;
 use crate::peer;
 use crate::ports::{Clock, Http};
@@ -678,6 +678,20 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let peer = self.peer;
         self.storage
             .transaction(|db| blobs::not_on_device(db, peer))
+    }
+
+    /// What this device still owes the account, refused pictures
+    /// included, in one read: what every picture on a note is answered
+    /// against. Read afresh on every call, so a mark cleared since the
+    /// last one is already gone from it.
+    pub fn undelivered_blobs(&mut self) -> Result<Undelivered, SyncError> {
+        self.storage.transaction(blobs::undelivered)
+    }
+
+    /// Whether the account has refused any picture this device still
+    /// owes it. It reads the blob table and no note.
+    pub fn holds_refused_blobs(&mut self) -> Result<bool, SyncError> {
+        self.storage.transaction(blobs::holds_refused)
     }
 
     /// The notes a fork reset since the last call: a session open over

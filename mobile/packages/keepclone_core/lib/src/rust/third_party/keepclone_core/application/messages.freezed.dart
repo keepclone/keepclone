@@ -4210,7 +4210,7 @@ extension CoreEventPatterns on CoreEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_ViewChanged value)?  viewChanged,TResult Function( CoreEvent_NoteChanged value)?  noteChanged,TResult Function( CoreEvent_StatusChanged value)?  statusChanged,TResult Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult Function( CoreEvent_NoticeRaised value)?  noticeRaised,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_ViewChanged value)?  viewChanged,TResult Function( CoreEvent_NoteChanged value)?  noteChanged,TResult Function( CoreEvent_StatusChanged value)?  statusChanged,TResult Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
@@ -4218,7 +4218,8 @@ return viewChanged(_that);case CoreEvent_NoteChanged() when noteChanged != null:
 return noteChanged(_that);case CoreEvent_StatusChanged() when statusChanged != null:
 return statusChanged(_that);case CoreEvent_PhaseChanged() when phaseChanged != null:
 return phaseChanged(_that);case CoreEvent_NoticeRaised() when noticeRaised != null:
-return noticeRaised(_that);case _:
+return noticeRaised(_that);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
+return attachmentsArrived(_that);case _:
   return orElse();
 
 }
@@ -4236,7 +4237,7 @@ return noticeRaised(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_ViewChanged value)  viewChanged,required TResult Function( CoreEvent_NoteChanged value)  noteChanged,required TResult Function( CoreEvent_StatusChanged value)  statusChanged,required TResult Function( CoreEvent_PhaseChanged value)  phaseChanged,required TResult Function( CoreEvent_NoticeRaised value)  noticeRaised,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_ViewChanged value)  viewChanged,required TResult Function( CoreEvent_NoteChanged value)  noteChanged,required TResult Function( CoreEvent_StatusChanged value)  statusChanged,required TResult Function( CoreEvent_PhaseChanged value)  phaseChanged,required TResult Function( CoreEvent_NoticeRaised value)  noticeRaised,required TResult Function( CoreEvent_AttachmentsArrived value)  attachmentsArrived,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged():
@@ -4244,7 +4245,8 @@ return viewChanged(_that);case CoreEvent_NoteChanged():
 return noteChanged(_that);case CoreEvent_StatusChanged():
 return statusChanged(_that);case CoreEvent_PhaseChanged():
 return phaseChanged(_that);case CoreEvent_NoticeRaised():
-return noticeRaised(_that);}
+return noticeRaised(_that);case CoreEvent_AttachmentsArrived():
+return attachmentsArrived(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -4258,7 +4260,7 @@ return noticeRaised(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_ViewChanged value)?  viewChanged,TResult? Function( CoreEvent_NoteChanged value)?  noteChanged,TResult? Function( CoreEvent_StatusChanged value)?  statusChanged,TResult? Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult? Function( CoreEvent_NoticeRaised value)?  noticeRaised,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_ViewChanged value)?  viewChanged,TResult? Function( CoreEvent_NoteChanged value)?  noteChanged,TResult? Function( CoreEvent_StatusChanged value)?  statusChanged,TResult? Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult? Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult? Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
@@ -4266,7 +4268,8 @@ return viewChanged(_that);case CoreEvent_NoteChanged() when noteChanged != null:
 return noteChanged(_that);case CoreEvent_StatusChanged() when statusChanged != null:
 return statusChanged(_that);case CoreEvent_PhaseChanged() when phaseChanged != null:
 return phaseChanged(_that);case CoreEvent_NoticeRaised() when noticeRaised != null:
-return noticeRaised(_that);case _:
+return noticeRaised(_that);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
+return attachmentsArrived(_that);case _:
   return null;
 
 }
@@ -4283,14 +4286,15 @@ return noticeRaised(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult Function( String noteId,  Origin origin)?  noteChanged,TResult Function()?  statusChanged,TResult Function( Phase phase)?  phaseChanged,TResult Function( Notice notice)?  noticeRaised,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult Function( String noteId,  Origin origin)?  noteChanged,TResult Function()?  statusChanged,TResult Function( Phase phase)?  phaseChanged,TResult Function( Notice notice)?  noticeRaised,TResult Function( List<String> hashes)?  attachmentsArrived,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
 return viewChanged(_that.viewId,_that.from,_that.to,_that.origin);case CoreEvent_NoteChanged() when noteChanged != null:
 return noteChanged(_that.noteId,_that.origin);case CoreEvent_StatusChanged() when statusChanged != null:
 return statusChanged();case CoreEvent_PhaseChanged() when phaseChanged != null:
 return phaseChanged(_that.phase);case CoreEvent_NoticeRaised() when noticeRaised != null:
-return noticeRaised(_that.notice);case _:
+return noticeRaised(_that.notice);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
+return attachmentsArrived(_that.hashes);case _:
   return orElse();
 
 }
@@ -4308,14 +4312,15 @@ return noticeRaised(_that.notice);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String viewId,  int from,  int to,  Origin origin)  viewChanged,required TResult Function( String noteId,  Origin origin)  noteChanged,required TResult Function()  statusChanged,required TResult Function( Phase phase)  phaseChanged,required TResult Function( Notice notice)  noticeRaised,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String viewId,  int from,  int to,  Origin origin)  viewChanged,required TResult Function( String noteId,  Origin origin)  noteChanged,required TResult Function()  statusChanged,required TResult Function( Phase phase)  phaseChanged,required TResult Function( Notice notice)  noticeRaised,required TResult Function( List<String> hashes)  attachmentsArrived,}) {final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged():
 return viewChanged(_that.viewId,_that.from,_that.to,_that.origin);case CoreEvent_NoteChanged():
 return noteChanged(_that.noteId,_that.origin);case CoreEvent_StatusChanged():
 return statusChanged();case CoreEvent_PhaseChanged():
 return phaseChanged(_that.phase);case CoreEvent_NoticeRaised():
-return noticeRaised(_that.notice);}
+return noticeRaised(_that.notice);case CoreEvent_AttachmentsArrived():
+return attachmentsArrived(_that.hashes);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -4329,14 +4334,15 @@ return noticeRaised(_that.notice);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult? Function( String noteId,  Origin origin)?  noteChanged,TResult? Function()?  statusChanged,TResult? Function( Phase phase)?  phaseChanged,TResult? Function( Notice notice)?  noticeRaised,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult? Function( String noteId,  Origin origin)?  noteChanged,TResult? Function()?  statusChanged,TResult? Function( Phase phase)?  phaseChanged,TResult? Function( Notice notice)?  noticeRaised,TResult? Function( List<String> hashes)?  attachmentsArrived,}) {final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
 return viewChanged(_that.viewId,_that.from,_that.to,_that.origin);case CoreEvent_NoteChanged() when noteChanged != null:
 return noteChanged(_that.noteId,_that.origin);case CoreEvent_StatusChanged() when statusChanged != null:
 return statusChanged();case CoreEvent_PhaseChanged() when phaseChanged != null:
 return phaseChanged(_that.phase);case CoreEvent_NoticeRaised() when noticeRaised != null:
-return noticeRaised(_that.notice);case _:
+return noticeRaised(_that.notice);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
+return attachmentsArrived(_that.hashes);case _:
   return null;
 
 }
@@ -4660,6 +4666,78 @@ class _$CoreEvent_NoticeRaisedCopyWithImpl<$Res>
   return _then(CoreEvent_NoticeRaised(
 notice: null == notice ? _self.notice : notice // ignore: cast_nullable_to_non_nullable
 as Notice,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_AttachmentsArrived extends CoreEvent {
+  const CoreEvent_AttachmentsArrived({required final  List<String> hashes}): _hashes = hashes,super._();
+  
+
+ final  List<String> _hashes;
+ List<String> get hashes {
+  if (_hashes is EqualUnmodifiableListView) return _hashes;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_hashes);
+}
+
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_AttachmentsArrivedCopyWith<CoreEvent_AttachmentsArrived> get copyWith => _$CoreEvent_AttachmentsArrivedCopyWithImpl<CoreEvent_AttachmentsArrived>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_AttachmentsArrived&&const DeepCollectionEquality().equals(other._hashes, _hashes));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_hashes));
+
+@override
+String toString() {
+  return 'CoreEvent.attachmentsArrived(hashes: $hashes)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_AttachmentsArrivedCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_AttachmentsArrivedCopyWith(CoreEvent_AttachmentsArrived value, $Res Function(CoreEvent_AttachmentsArrived) _then) = _$CoreEvent_AttachmentsArrivedCopyWithImpl;
+@useResult
+$Res call({
+ List<String> hashes
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_AttachmentsArrivedCopyWithImpl<$Res>
+    implements $CoreEvent_AttachmentsArrivedCopyWith<$Res> {
+  _$CoreEvent_AttachmentsArrivedCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_AttachmentsArrived _self;
+  final $Res Function(CoreEvent_AttachmentsArrived) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? hashes = null,}) {
+  return _then(CoreEvent_AttachmentsArrived(
+hashes: null == hashes ? _self._hashes : hashes // ignore: cast_nullable_to_non_nullable
+as List<String>,
   ));
 }
 

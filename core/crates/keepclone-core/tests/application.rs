@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 mod two_devices;
 
 use keepclone_core::application::{
-    Card, CardAttachment, Command, CoreEvent, Failure, Heading, Origin,
-    PassOutcome, PreviewRun, Reply, ViewFilter, ViewSort,
+    Card, CardAttachment, Command, CoreEvent, Delivery, Failure, Heading,
+    Origin, PassOutcome, PreviewRun, Reply, ViewFilter, ViewSort,
 };
 use keepclone_core::{
     Heading as LineHeading, Mark, MetaKey, MetaValue, NoteOperation,
@@ -543,6 +543,7 @@ fn a_card_carries_everything_a_height_is_predicted_from() {
             is_image: true,
             width: Some(800),
             height: Some(600),
+            delivery: Delivery::Owed,
         }]
     );
     assert_eq!(card.labels, vec!["work".to_owned()]);

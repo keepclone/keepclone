@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'messages.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What every device on the account reads.
 class AccountSettings {
@@ -150,7 +150,8 @@ class Card {
 
 /// One picture or file on the note, as the collage plans it.
 /// `is_image`, `width` and `height` are the plan's only inputs; `hash`
-/// and `mime` are what fetches and decodes the bytes.
+/// and `mime` are what fetches and decodes the bytes; `delivery` is what
+/// the tile says about the account holding it.
 class CardAttachment {
   final String hash;
   final String mime;
@@ -161,12 +162,17 @@ class CardAttachment {
   final int? width;
   final int? height;
 
+  /// Read from this device's blob table on every answer, so a mark
+  /// cleared since the last one is already gone from this one.
+  final Delivery delivery;
+
   const CardAttachment({
     required this.hash,
     required this.mime,
     required this.isImage,
     this.width,
     this.height,
+    required this.delivery,
   });
 
   @override
@@ -175,7 +181,8 @@ class CardAttachment {
       mime.hashCode ^
       isImage.hashCode ^
       width.hashCode ^
-      height.hashCode;
+      height.hashCode ^
+      delivery.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -186,7 +193,8 @@ class CardAttachment {
           mime == other.mime &&
           isImage == other.isImage &&
           width == other.width &&
-          height == other.height;
+          height == other.height &&
+          delivery == other.delivery;
 }
 
 /// What the card draws of the note's body, already cut to what one card
@@ -591,6 +599,38 @@ sealed class CoreEvent with _$CoreEvent {
   /// is told, never asked (ADR-0027).
   const factory CoreEvent.noticeRaised({required Notice notice}) =
       CoreEvent_NoticeRaised;
+
+  /// A transfer pass landed the bytes of these pictures on this
+  /// device. One per pass that downloaded something, naming exactly
+  /// what it landed, and none for a pass that downloaded nothing.
+  ///
+  /// It names hashes and no note, because a tile is keyed on its hash
+  /// and the same picture may be drawn on a card, in an editor and in
+  /// a viewer at once. A download changes no card's or note's answer,
+  /// so nothing else is raised for it.
+  const factory CoreEvent.attachmentsArrived({required List<String> hashes}) =
+      CoreEvent_AttachmentsArrived;
+}
+
+/// Whether this device still owes the account a picture's bytes.
+///
+/// There is no "waiting for room": a shell joins [`Delivery::Owed`] with
+/// [`Status::account_state`] being full, as a card's marker slot joins
+/// the other account-wide facts. A variant for it would move every open
+/// note each time the account's state did.
+enum Delivery {
+  /// This device owes the account nothing for it: the account holds
+  /// it, a device removed it, or another device sealed it.
+  delivered,
+
+  /// Sealed here, not yet stored by the account, and not refused: a
+  /// transfer pass sends it.
+  owed,
+
+  /// Sealed here and refused by the account as past its per-blob
+  /// ceiling. No pass sends it again on its own (ADR-0032: said on the
+  /// picture, never on the health axis).
+  tooLarge,
 }
 
 /// One device on the account, as a list shows it.
@@ -1674,6 +1714,12 @@ class Status {
   /// be a list nothing draws (ADR-0032).
   final List<String> notesWaitingForRoom;
 
+  /// The notes naming a picture the account refused as too large, in
+  /// id order; empty when there are none. Off the health axis: health,
+  /// severity, loudness and the badge do not move for it, because the
+  /// note itself synced (ADR-0032).
+  final List<String> notesWithPicturesTooLarge;
+
   /// Anything on this device the account does not have: a queued row,
   /// an edit not sealed yet, or a picture no transfer pass has taken.
   final bool hasUndeliveredWork;
@@ -1704,6 +1750,7 @@ class Status {
     required this.heldCount,
     required this.quarantinedCount,
     required this.notesWaitingForRoom,
+    required this.notesWithPicturesTooLarge,
     required this.hasUndeliveredWork,
     this.lastSyncedAt,
     required this.isStale,
@@ -1726,6 +1773,7 @@ class Status {
       heldCount.hashCode ^
       quarantinedCount.hashCode ^
       notesWaitingForRoom.hashCode ^
+      notesWithPicturesTooLarge.hashCode ^
       hasUndeliveredWork.hashCode ^
       lastSyncedAt.hashCode ^
       isStale.hashCode ^
@@ -1750,6 +1798,7 @@ class Status {
           heldCount == other.heldCount &&
           quarantinedCount == other.quarantinedCount &&
           notesWaitingForRoom == other.notesWaitingForRoom &&
+          notesWithPicturesTooLarge == other.notesWithPicturesTooLarge &&
           hasUndeliveredWork == other.hasUndeliveredWork &&
           lastSyncedAt == other.lastSyncedAt &&
           isStale == other.isStale &&

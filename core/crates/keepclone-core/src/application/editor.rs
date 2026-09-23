@@ -25,16 +25,19 @@ use keepclone_document::{
 };
 use keepclone_sync::{Clock, Http};
 
+use super::cards::attachments_of;
 use super::messages::{
-    CardAttachment, ChecklistRow, Command, Failure, Heading, Line, Mark, Note,
-    Operation, Reply, Span,
+    ChecklistRow, Command, Failure, Heading, Line, Mark, Note, Operation,
+    Reply, Span,
 };
 use super::view_log::{
     Anchoring, ViewLog, normalised, rebase_operation, written_by,
 };
 use super::views::{Standing, text};
 use super::{Application, refusal};
-use crate::account::{AccountError, NoteHistory, NoteOperation};
+use crate::account::{
+    AccountError, NoteHistory, NoteOperation, UndeliveredAttachments,
+};
 
 /// What the editor's commands hold between them.
 ///
@@ -117,10 +120,14 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Ok(note) => note,
             Err(error) => return refused(error, note_id),
         };
+        let undelivered = match self.account.undelivered_attachments() {
+            Ok(undelivered) => undelivered,
+            Err(error) => return refused(error, note_id),
+        };
         let labels = self.label_names(&stored.labels);
         let view = self.log_of(note_id).view();
         Reply::NoteRead {
-            note: note_of(&stored, labels, history, view),
+            note: note_of(&stored, labels, history, view, &undelivered),
         }
     }
 
@@ -618,6 +625,7 @@ fn note_of(
     labels: Vec<String>,
     history: NoteHistory,
     view: u32,
+    undelivered: &UndeliveredAttachments,
 ) -> Note {
     let standing = Standing::of(note);
     let checklist = checklist_of(note);
@@ -626,7 +634,7 @@ fn note_of(
         title: note.title.clone(),
         lines: lines_of(&note.lines),
         labels,
-        attachments: note.attachments.iter().map(attachment_of).collect(),
+        attachments: attachments_of(&note.attachments, undelivered),
         shows_checkboxes: note.shows_checkboxes(),
         unchecked_rows: rows_of(&checklist.unchecked),
         checked_rows: rows_of(&checklist.checked),
@@ -695,21 +703,6 @@ fn span_of(span: &StoredSpan) -> Span {
         bold: span.marks.bold,
         italic: span.marks.italic,
         underline: span.marks.underline,
-    }
-}
-
-/// One attachment as the editor's collage plans it. Whether it is a
-/// drawable picture is the core's answer and not a prefix test a shell
-/// re-invents.
-fn attachment_of(
-    attachment: &keepclone_document::AttachmentRef,
-) -> CardAttachment {
-    CardAttachment {
-        hash: attachment.hash.clone(),
-        mime: attachment.mime.clone(),
-        is_image: attachment.mime.starts_with("image/"),
-        width: attachment.width,
-        height: attachment.height,
     }
 }
 

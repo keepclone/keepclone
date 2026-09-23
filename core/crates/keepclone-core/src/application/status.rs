@@ -102,6 +102,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             held_count: count(reported.held.len()),
             quarantined_count: count(reported.quarantined.len()),
             notes_waiting_for_room: self.notes_waiting_for_room(reported)?,
+            // Off the axes above: a refused picture's note synced, so the
+            // picture says it and health does not (ADR-0032).
+            notes_with_pictures_too_large: self
+                .account
+                .notes_with_refused_attachments()?,
             has_undelivered_work: reported.has_undelivered_work,
             last_synced_at: reported.last_pull_at,
             is_stale,

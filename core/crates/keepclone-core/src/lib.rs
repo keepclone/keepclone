@@ -37,6 +37,7 @@ pub use account::{
     Account, AccountError, AccountStatus, ApiKeyListing, DeviceListing,
     ForkNotice, MintedApiKey, NoteListing, NoteOperation, PassMoved,
     RecoveryKit, ServerConfig, SettingValue, SystemClock, TransferOutcome,
+    UndeliveredAttachments,
 };
 
 /// What [`Account`] itself speaks in, for a caller holding one directly

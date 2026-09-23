@@ -51,7 +51,7 @@ mod store;
 mod transfer;
 pub mod wire;
 
-pub use blobs::BlobState;
+pub use blobs::{BlobState, Undelivered};
 pub use change_id::new_random_id;
 pub use engine::{
     CheckpointPolicy, CheckpointQuestion, Edited, SyncConfig, SyncEngine,
