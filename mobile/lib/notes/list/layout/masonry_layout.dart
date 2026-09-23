@@ -1,13 +1,14 @@
 import 'dart:math' as math;
-import 'dart:ui' show Rect;
+import 'dart:ui' show Offset, Rect;
 
 /// Where every card of a masonry sits, worked out from their heights
 /// before any of them is built.
 ///
 /// Plain Dart with no widget in it. Given the ordered card heights, a
 /// column count and the two spacings, it answers where each card is, how
-/// tall the whole section is, and which indices a scroll offset can see
-/// — which is the entirety of one section's geometry. The sliver that
+/// tall the whole section is, which indices a scroll offset can see,
+/// and where a card dropped at a point would go ([insertionIndexAt]) —
+/// which is the entirety of one section's geometry. The sliver that
 /// renders it is an adapter over this value
 /// (`masonry_grid_delegate.dart`).
 ///
@@ -133,6 +134,46 @@ class MasonryLayout {
   /// how the render sliver learns it has scrolled off the end.
   int minIndexAt(double scrollOffset) =>
       _firstAbove(_deepestBottomUpTo, scrollOffset);
+
+  /// Where a card dropped at [point] would be inserted, as an index in
+  /// `0..cardCount`.
+  ///
+  /// [point] is in the packed area's own coordinates, the space [rectOf]
+  /// answers in. The rule: the card whose rect holds the point, else the
+  /// card whose centre is nearest it; then that index, plus one when the
+  /// point is below that card's centre.
+  ///
+  /// The nearest-centre fallback is not a nicety: a masonry has gaps in
+  /// it — the ragged bottom of a short column, the space beside a tall
+  /// card — and a point in one has to resolve to something.
+  ///
+  /// **Above the packed area is its head and below it is its tail.** A
+  /// point over the section above this one, or its header, answers 0,
+  /// whatever column it is level with; the nearest centre there would be
+  /// the second card as often as the first. Past [extent] answers
+  /// [cardCount]. An empty layout answers 0, the only insertion there is.
+  int insertionIndexAt(Offset point) {
+    if (_rects.isEmpty || point.dy < 0) return 0;
+    if (point.dy >= extent) return _rects.length;
+    final index = _indexNearest(point);
+    return point.dy > _rects[index].center.dy ? index + 1 : index;
+  }
+
+  /// The card [point] is in, or the one whose centre is closest to it.
+  int _indexNearest(Offset point) {
+    var nearest = 0;
+    var shortest = double.infinity;
+    for (var index = 0; index < _rects.length; index++) {
+      final rect = _rects[index];
+      if (rect.contains(point)) return index;
+      final distance = (rect.center - point).distanceSquared;
+      if (distance < shortest) {
+        shortest = distance;
+        nearest = index;
+      }
+    }
+    return nearest;
+  }
 
   /// The largest index whose leading edge is at or before
   /// [scrollOffset].

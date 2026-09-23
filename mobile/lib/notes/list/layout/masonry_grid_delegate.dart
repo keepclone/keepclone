@@ -36,8 +36,8 @@ class MasonryGridDelegate extends SliverGridDelegate {
   /// means.
   ///
   /// The layout is a value that is recomputed only when the cards, the
-  /// column count, the width or the text scale move
-  /// (`../notes_list_screen.dart`). A new instance is therefore exactly
+  /// column count, the width, the text scale or a drag's target move
+  /// (`../masonry_section.dart`). A new instance is therefore exactly
   /// the signal to lay out again, and comparing the packed rectangles
   /// instead would walk the account on every frame to learn the same
   /// thing.

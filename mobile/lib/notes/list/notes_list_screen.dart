@@ -11,15 +11,13 @@ import '../../sync/widgets/sync_status_action.dart';
 import '../editor/note_editor_screen.dart';
 import '../labels/labels_screen.dart';
 import 'act_on_selection.dart';
-import 'layout/masonry_grid_delegate.dart';
-import 'layout/masonry_layout.dart';
-import 'layout/note_card_metrics.dart';
+import 'drag/card_drag.dart';
+import 'masonry_section.dart';
 import 'notes_destination.dart';
 import 'open_notes_view.dart';
 import 'selection.dart';
 import 'trash_screen.dart';
 import 'widgets/confirm_trash.dart';
-import 'widgets/note_card.dart';
 import 'widgets/note_colour_sheet.dart';
 import 'widgets/notes_drawer.dart';
 import 'widgets/selection_app_bar.dart';
@@ -229,6 +227,60 @@ class _NotesListScreenState extends State<NotesListScreen> {
   }
 
   void _pressed(core.Card card) => _selection.select(card.id);
+
+  /// Whether a held press may drag a card to a new place: the notes,
+  /// under the manual order, and nowhere else.
+  ///
+  /// The other sorts are the notes' own dates and title, with nothing
+  /// for a drag to write. The archive and a label view are the one
+  /// order seen through a filter, and a drop there would name
+  /// neighbours the person cannot see. Nothing says so on screen: the
+  /// press still selects, and the card does not lift — as in Keep.
+  bool get _offersDrag =>
+      _showing == NotesDestination.notes && _sort is core.ViewSort_Manual;
+
+  SectionDrag? get _sectionDrag =>
+      _offersDrag ? SectionDrag(onLift: _lifted, onDrop: _dropped) : null;
+
+  /// The press became a drag. The selection it made ends, and the view
+  /// is paused, so no changed range redraws a card under the finger;
+  /// what arrives meanwhile is drawn after the drop.
+  void _lifted() {
+    _selection.clear();
+    _view.pause();
+  }
+
+  /// Sends the one move a drop asks for, if it asks for one, and lifts
+  /// the pause the lift took — in a `finally`, because a pause left
+  /// standing by a refused or thrown send would keep the list quiet for
+  /// good. The resume is what draws the core's order.
+  Future<void> _dropped(CardMove? move) async {
+    try {
+      if (move != null) await _move(move);
+    } finally {
+      await _view.resume();
+    }
+  }
+
+  Future<void> _move(CardMove move) async {
+    try {
+      await widget.core.moveNote(
+        noteId: move.noteId,
+        previousNoteId: move.previousNoteId,
+        nextNoteId: move.nextNoteId,
+      );
+    } on CoreRefused catch (refused) {
+      _say(_sentenceForRefusedMove(refused.failure));
+    } on Object {
+      _say(_coreIsGone);
+    }
+  }
+
+  String _sentenceForRefusedMove(core.Failure failure) => switch (failure) {
+    core.Failure_SignedOut() => _signedOut,
+    core.Failure_AccountFull() => _accountFull,
+    _ => 'That note could not be moved. Try again.',
+  };
 
   /// One sentence per refusal, written here. Nothing the core answered
   /// is rendered.
@@ -535,6 +587,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
       columnCount: _columnCount,
       onTap: _tapped,
       onPress: _pressed,
+      drag: _sectionDrag,
     );
   }
 
@@ -646,6 +699,7 @@ class _NotesScrollView extends StatelessWidget {
     required this.columnCount,
     required this.onTap,
     required this.onPress,
+    required this.drag,
   });
 
   final OpenNotesView view;
@@ -654,6 +708,9 @@ class _NotesScrollView extends StatelessWidget {
   final int columnCount;
   final void Function(core.Card card) onTap;
   final void Function(core.Card card) onPress;
+
+  /// Handed to both sections: a drag in either stays in it.
+  final SectionDrag? drag;
 
   @override
   Widget build(BuildContext context) {
@@ -665,23 +722,25 @@ class _NotesScrollView extends StatelessWidget {
         const SyncBanners(),
         if (pinned.isNotEmpty) ...[
           const _SectionHeader('Pinned'),
-          _MasonrySection(
+          MasonrySection(
             key: const ValueKey('pinned'),
             cards: pinned,
             selection: selection,
             columnCount: columnCount,
             onTap: onTap,
             onPress: onPress,
+            drag: drag,
           ),
           const _SectionHeader('Others'),
         ],
-        _MasonrySection(
+        MasonrySection(
           key: const ValueKey('others'),
           cards: others,
           selection: selection,
           columnCount: columnCount,
           onTap: onTap,
           onPress: onPress,
+          drag: drag,
         ),
       ],
     );
@@ -702,87 +761,6 @@ class _SectionHeader extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
         child: Text(title, style: Theme.of(context).textTheme.labelLarge),
       ),
-    );
-  }
-}
-
-/// One section's cards, packed from heights worked out before any card
-/// is built.
-///
-/// The metrics instance is kept across rebuilds by a
-/// [NoteCardMetricsCache], so a column toggle one way and back measures
-/// nothing twice, and a changed range that replaced one card measures
-/// that card and not the account.
-class _MasonrySection extends StatefulWidget {
-  const _MasonrySection({
-    required this.cards,
-    required this.selection,
-    required this.columnCount,
-    required this.onTap,
-    required this.onPress,
-    super.key,
-  });
-
-  final List<core.Card> cards;
-
-  /// Read only for each card's border. Selection is not a layout input:
-  /// nothing about it reaches the heights the packer is given.
-  final NotesSelection selection;
-  final int columnCount;
-  final void Function(core.Card card) onTap;
-  final void Function(core.Card card) onPress;
-
-  @override
-  State<_MasonrySection> createState() => _MasonrySectionState();
-}
-
-class _MasonrySectionState extends State<_MasonrySection> {
-  final _kept = NoteCardMetricsCache();
-
-  /// The gap between two cards is the two margins meeting, so the
-  /// spacings the packer is given are zero and the card's own margin is
-  /// the whole of it.
-  static const _spacing = 0.0;
-
-  @override
-  Widget build(BuildContext context) {
-    if (widget.cards.isEmpty) {
-      return const SliverToBoxAdapter(child: SizedBox.shrink());
-    }
-    return SliverLayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.crossAxisExtent;
-        final columnWidth = MasonryLayout.columnWidthFor(
-          width: width,
-          columnCount: widget.columnCount,
-          crossAxisSpacing: _spacing,
-        );
-        final metrics = _kept.take(
-          NoteCardMetrics.of(context, columnWidth: columnWidth),
-        );
-        metrics.retain(widget.cards);
-        final layout = MasonryLayout(
-          heights: [for (final card in widget.cards) metrics.heightOf(card)],
-          columnCount: widget.columnCount,
-          width: width,
-          crossAxisSpacing: _spacing,
-          mainAxisSpacing: _spacing,
-        );
-        return SliverGrid(
-          gridDelegate: MasonryGridDelegate(layout),
-          delegate: SliverChildBuilderDelegate((context, index) {
-            final card = widget.cards[index];
-            return NoteCard(
-              card: card,
-              preview: metrics.planFor(card),
-              attachments: metrics.attachmentsFor(card),
-              onTap: () => widget.onTap(card),
-              selected: widget.selection.contains(card.id),
-              onLongPressStart: (_) => widget.onPress(card),
-            );
-          }, childCount: widget.cards.length),
-        );
-      },
     );
   }
 }

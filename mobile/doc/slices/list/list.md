@@ -9,8 +9,14 @@ traps that bind the layout.
 ```text
 lib/notes/list/
   notes_list_screen.dart     the scaffold, the two app bars, the
-                             sections, the drawer hook, the plus, the
-                             pause, the batch runs and their sentences
+                             two sections over one scroll view, the
+                             drawer hook, the plus, the pause, the batch
+                             runs, where a drag is offered, the move a
+                             drop sends, and their sentences
+  masonry_section.dart       one section's masonry, and the host of a
+                             drag in it: the lift, the preview order,
+                             the edge scroll, the drop and the order
+                             held until the answer
   open_notes_view.dart       the view state: the id, the sort and the
                              filter it was opened under, the cards that
                              arrived, the pinned count, the pending
@@ -26,7 +32,11 @@ lib/notes/list/
                              Empty trash, the read-only editor push
   layout/                    the packing, the sliver adapter, the
                              height prediction, the reserved picture
-                             boxes
+                             boxes, and where a point drops a card
+  drag/                      a drag as a value — its target, the order
+                             it previews, the neighbours a drop names —
+                             the copy in the hand, and the slide a card
+                             makes when the section re-packs
   preview/                   the rows a card draws of a note's text,
                              planned once and drawn from that plan
   widgets/                   one card, the drawer, the batch bar, the
@@ -46,7 +56,7 @@ a card shows, how a label name folds and what a rank is are the core's
 shell opens a view with the sort the device's settings carry, asks how
 many cards it has, asks for a range of them, and draws what comes back.
 
-Three things follow that are easy to get wrong and are checked:
+What follows from that is easy to get wrong, and each is checked:
 
 - **`pinned_count` sections the list, never a card's own `pinned`.** A
   windowed shell cannot find the boundary by scanning, and a card that
@@ -57,13 +67,17 @@ Three things follow that are easy to get wrong and are checked:
   only statement of a view's length.
 - **The list never scans, filters or sorts what it holds.** A changed
   range is answered by asking the core again.
+- **A drop names neighbours from its own section.** The core ranks
+  between the two it is given without checking their order, so a
+  neighbour from across the pinned boundary would land the card where
+  nobody dropped it; a drag never pins or unpins either.
 
 - **A batch is one command per note.** The core has no command over a
   set of notes, so what a batch did is composed from one reply each,
   with the view paused for the run and drained once.
 
-What is not here: dragging a card, the labels screen (its own slice,
-`labels`), the settings screen (its own slice, `settings`), search, and the bytes behind a
+What is not here: the labels screen (its own slice, `labels`), the
+settings screen (its own slice, `settings`), search, and the bytes behind a
 picture. Each is a sibling unit's; the space each needs is left and
 named. The label sheet is built and not offered: nothing the core
 answers says which selected notes carry a label by id

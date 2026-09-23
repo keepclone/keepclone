@@ -188,6 +188,9 @@ class NoteCard extends StatelessWidget {
     required this.onTap,
     this.selected = false,
     this.onLongPressStart,
+    this.onLongPressMoveUpdate,
+    this.onLongPressEnd,
+    this.onLongPressCancel,
   });
 
   final core.Card card;
@@ -215,10 +218,23 @@ class NoteCard extends StatelessWidget {
   ///
   /// Hung off one `GestureDetector` rather than `InkWell.onLongPress`:
   /// a detector builds a single long-press recognizer for the whole
-  /// `onLongPress*` family, so dragging a card (`F119`) adds its move
-  /// and end to the recognizer that selects rather than a second one
-  /// that loses the gesture arena to it.
+  /// `onLongPress*` family, so dragging a card adds its move and end to
+  /// the recognizer that selects rather than a second one that loses
+  /// the gesture arena to it.
   final GestureLongPressStartCallback? onLongPressStart;
+
+  /// The finger moving while the card is held, which is how a drag
+  /// starts and follows. Null where no drag is offered.
+  final GestureLongPressMoveUpdateCallback? onLongPressMoveUpdate;
+
+  /// The finger lifting after a long press: a drop, when there was a
+  /// drag. Null where no drag is offered.
+  final GestureLongPressEndCallback? onLongPressEnd;
+
+  /// The system taking the pointer mid-press — a home or back gesture,
+  /// a call, the screen going off. A held card is dropped nowhere. The
+  /// recognizer reports this and never [onLongPressEnd].
+  final VoidCallback? onLongPressCancel;
 
   /// The corner Material 3 gives a card. Stated because a selected card
   /// has to name its shape to carry a side, and an unselected one wears
@@ -253,6 +269,9 @@ class NoteCard extends StatelessWidget {
       selected: selected,
       child: GestureDetector(
         onLongPressStart: onLongPressStart,
+        onLongPressMoveUpdate: onLongPressMoveUpdate,
+        onLongPressEnd: onLongPressEnd,
+        onLongPressCancel: onLongPressCancel,
         child: Card(
           margin: NoteCardGeometry.margin,
           shape: RoundedRectangleBorder(

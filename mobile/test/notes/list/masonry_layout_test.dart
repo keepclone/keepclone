@@ -141,4 +141,41 @@ void main() {
       }
     }
   });
+
+  group('where a card dropped at a point goes', () {
+    // Two columns 100 wide, cards 100 tall: 0 and 1 side by side, 2 and 3
+    // under them, 4 alone on the left.
+    final layout = _packed([100, 100, 100, 100, 100]);
+
+    test("above a card's centre it goes before that card", () {
+      check(layout.insertionIndexAt(const Offset(150, 120))).equals(3);
+    });
+
+    test("below a card's centre it goes after that card", () {
+      check(layout.insertionIndexAt(const Offset(150, 180))).equals(4);
+    });
+
+    test('the column the point is in picks the card, not the index', () {
+      check(layout.insertionIndexAt(const Offset(50, 120))).equals(2);
+    });
+
+    test('in the gap under a short column it takes the nearest card', () {
+      // Nothing sits at the right of row three: the nearest centre is
+      // card 3's, above the point, so the drop lands after it.
+      check(layout.insertionIndexAt(const Offset(150, 240))).equals(4);
+    });
+
+    test('past the packed height it goes last', () {
+      check(layout.insertionIndexAt(const Offset(150, 400))).equals(5);
+    });
+
+    test('above the packed area it goes first, in either column', () {
+      check(layout.insertionIndexAt(const Offset(150, -40))).equals(0);
+      check(layout.insertionIndexAt(const Offset(50, -40))).equals(0);
+    });
+
+    test('an empty layout has one place to put a card', () {
+      check(_packed(const []).insertionIndexAt(const Offset(10, 10))).equals(0);
+    });
+  });
 }

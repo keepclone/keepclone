@@ -77,9 +77,10 @@ every push and the account route go through — is what makes it hard to
 have one without the other: it resumes in a `finally`, so a route that
 throws leaves the list live and the screen says it could not open it.
 
-**Pauses nest.** A batch pauses too (below), and the colour sheet's taps
-can start a second run before the first has finished; the view drains
-when the last pause is lifted, not the first.
+**Pauses nest.** A batch pauses too (below), and so does a drag, from
+the lift to the answer; the colour sheet's taps can start a second run
+before the first has finished. The view drains when the last pause is
+lifted, not the first.
 
 ## How much of the view is asked for
 
@@ -172,6 +173,7 @@ release moves any of this.
 trap:
   binds:
     - mobile/lib/notes/list/notes_list_screen.dart
+    - mobile/lib/notes/list/masonry_section.dart
     - mobile/lib/notes/list/layout/masonry_layout.dart
 ```
 
@@ -296,7 +298,143 @@ for the whole `onLongPress*` family, so dragging a card adds its move
 and end callbacks to the recognizer that selects. A second recognizer
 beside it — `InkWell`'s — enters the same gesture arena and one of the
 two loses: press-to-select and hold-and-move-to-drag stop being one
-gesture.
+gesture. The drag is `onLongPressMoveUpdate` and `onLongPressEnd` on
+that detector, of the card still in the list, which is why that card
+stays in the tree for the whole drag (below). A pointer the system
+takes mid-drag arrives as `onLongPressCancel` on the same detector,
+never as `onLongPressEnd`.
+
+## Dragging a card
+
+Under the manual sort, in the notes view, a card held and then moved
+lifts and can be put somewhere else in its section. Under any other
+sort, and in the archive or a label view, the press selects and nothing
+lifts — and nothing says so, as in Keep. The other sorts are the notes'
+own dates and title, with nothing for a drag to write; the archive and
+a label view are the one order seen through a filter, where a drop
+would name neighbours nobody can see.
+
+```text
+SC  one drag, two columns, Others; f is dragged over e
+
+ rest            lifted            making room       dropped
+ [d ] [e ]       [d ] [e ]         [d ] [::]<-gap    [d ] [f ]
+ [f ] [g ]       [  ] [g ]         [e ] [g ]         [e ] [g ]
+ [h ]            [h ]              [h ]              [h ]
+                   ╔f═╗              ╔f═╗
+                   ╚══╝ finger       ╚══╝ finger
+ long press:     past the slop:    target moved:     one MoveNote(f,
+ f selected      selection ends,   [d f e g h] packs previous d,
+                 view paused,      shortest column   next e); f held
+                 a copy follows,   first: only e     at the gap until
+                 the slot is empty slides, 180 ms,   the answer
+                                   into f's old slot
+```
+
+- **The lift.** The long press selects; moving past `kTouchSlop` turns
+  it into a drag, which ends the selection and pauses the view. A copy
+  of the card — the selected border, solid, no shadow of its own — is
+  drawn on the overlay and follows the finger (`drag/floating_card.dart`).
+  A press that never moves stays a selection.
+- **Making room.** The section re-packs in the preview order, and only
+  when the target changes; each card slides from its old place to its
+  new one in 180 ms, as paint (`drag/settling_card.dart`), so the
+  height prediction hears nothing of it. The pointer is read against
+  the layout on screen through an origin captured once, at the lift,
+  plus the scroll since (`drag/card_drag.dart`).
+- **The edge.** Held near the top or bottom of the list, the card
+  scrolls it (`EdgeDraggingAutoScroller`), and each scroll aims again.
+  The scroller takes the card's rect in the list's coordinates, so it
+  is handed the rect again after every step, or it stops once the rect
+  it had is on screen.
+- **The drop.** One `MoveNote`, naming the two cards either side of the
+  gap by id. The core writes the rank; no rank exists in Dart. A drop
+  on the card's own slot sends nothing.
+- **The answer.** The dropped order is held until the core's answer has
+  been drawn: the send, then the resume that draws the view, then the
+  hold is let go — so the card does not go back to its old slot for a
+  frame and come again. A refused move says so in one sentence and the
+  card slides back. The resume is in a `finally`, so a refused or
+  thrown send does not leave the list paused. While an answer is out
+  no card in that section lifts — the order drawn is one the core has
+  not confirmed — and a press there only selects. The lift is tried
+  again on every move of the finger, so an answer that lands while the
+  same press is still moving lifts the card then, late.
+- **A cancel.** The system taking the pointer — a home or back gesture,
+  a call, the screen going off — is a drop nowhere: the copy goes, the
+  card is back in its slot, the scroll stops, the view resumes, and
+  nothing is sent. The recognizer reports it as a cancel and never as
+  an end, so a drag that listened only for the end would leave the copy
+  on screen and the list paused for good.
+
+Every range raised between the lift and the answer — another device's
+pass, say — waits in the pause, and is drawn after the drop: no card
+moves under the finger that the finger did not move.
+
+### A drop's neighbours come from the card's own section
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/masonry_section.dart
+    - mobile/lib/notes/list/drag/card_drag.dart
+    - mobile/lib/notes/list/layout/masonry_layout.dart
+```
+
+`MoveNote` writes the rank between the ranks of the two notes it is
+given, and **does not check that they are in order.** Pinned and Others
+are two runs of one rank order, so the last pinned card's rank says
+nothing about the first other card's: named as the `previous` of a card
+dropped at the head of Others, it gives a rank that is not between the
+two, and the card lands somewhere nobody dropped it.
+
+So a drag works on its own section's ids and nothing else. The
+neighbours are two of them, and `null` at either end of the section —
+never a card from across the boundary. The pause stops every redraw but
+one already in flight at the lift, and that one can move a card — pinned
+on another device, say — out of the section mid-drag. So the neighbours
+are the two the person saw either side of the gap, each replaced by the
+nearest card beyond it that the section still holds at the drop: a card
+that left is skipped and never named, a drop on the card's own slot
+sends nothing, and a card that itself left sends nothing
+(`CardDrag.moveAcross`). If the two kept are out of order in the section
+now, the next becomes the card after the previous there; a pair that a
+card arriving between them made non-adjacent is still sent as it is,
+since the core ranks between the two whatever lies between them. Reading
+the drop's position as an index into the changed section instead lands
+it one slot off for every card that left before it. The pointer is read
+against the section's own layout only: over the other section, or its
+header, it aims at the nearest end of its own — above it is the head,
+below it the tail (`MasonryLayout.insertionIndexAt`). No pinned card
+moves when an other card is carried over them, and a drag never pins or
+unpins anything: the pin is `SetPinned`'s. The test that holds this
+drops at the head of Others with notes pinned above it and expects
+`previous` to be `null`.
+
+### The dragged card's element outlives every re-pack
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/masonry_section.dart
+```
+
+The gesture is running on the recognizer of the card **in the list**,
+not on the copy in the hand. Three things would dispose that recognizer
+mid-drag, and each loses the drop — the finger lifts, no `MoveNote` is
+sent, and the pause is never lifted:
+
+- **A re-pack.** Without `findChildIndexCallback`, the sliver rebuilds
+  each index with whatever card is there now, and the dragged card's
+  element goes the first time the target moves. With it, a card keeps
+  its element by its key, which is also what gives the slide a state to
+  start from.
+- **An empty slot.** The slot draws nothing by `Opacity(0)`, not by
+  swapping the card for a box: the card has to stay in the tree.
+- **The scroll.** The sliver drops an element scrolled past its cache.
+  The gap follows the finger, so this bites only where the gap cannot:
+  a pinned card carried far down Others, whose gap stays at the tail of
+  Pinned. The slot is kept alive while it is the one dragged.
 
 ## A batch is one command per note, drained once
 
