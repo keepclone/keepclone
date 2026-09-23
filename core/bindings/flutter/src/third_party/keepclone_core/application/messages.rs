@@ -84,4 +84,7 @@ pub enum Heading {}
 pub enum Phase {}
 
 #[frb(non_opaque)]
+pub enum NoAccountCause {}
+
+#[frb(non_opaque)]
 pub enum LabelCoverage {}

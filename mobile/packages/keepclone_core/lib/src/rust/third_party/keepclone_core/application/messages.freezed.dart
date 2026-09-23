@@ -4661,7 +4661,7 @@ $Res call({
 });
 
 
-
+$PhaseCopyWith<$Res> get phase;
 
 }
 /// @nodoc
@@ -4681,7 +4681,16 @@ as Phase,
   ));
 }
 
-
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$PhaseCopyWith<$Res> get phase {
+  
+  return $PhaseCopyWith<$Res>(_self.phase, (value) {
+    return _then(_self.copyWith(phase: value));
+  });
+}
 }
 
 /// @nodoc
@@ -10058,6 +10067,302 @@ String toString() {
 
 
 /// @nodoc
+mixin _$Phase {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Phase);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'Phase()';
+}
+
+
+}
+
+/// @nodoc
+class $PhaseCopyWith<$Res>  {
+$PhaseCopyWith(Phase _, $Res Function(Phase) __);
+}
+
+
+/// Adds pattern-matching-related methods to [Phase].
+extension PhasePatterns on Phase {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Phase_NoAccount value)?  noAccount,TResult Function( Phase_Enrolled value)?  enrolled,TResult Function( Phase_Open value)?  open,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case Phase_NoAccount() when noAccount != null:
+return noAccount(_that);case Phase_Enrolled() when enrolled != null:
+return enrolled(_that);case Phase_Open() when open != null:
+return open(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Phase_NoAccount value)  noAccount,required TResult Function( Phase_Enrolled value)  enrolled,required TResult Function( Phase_Open value)  open,}){
+final _that = this;
+switch (_that) {
+case Phase_NoAccount():
+return noAccount(_that);case Phase_Enrolled():
+return enrolled(_that);case Phase_Open():
+return open(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Phase_NoAccount value)?  noAccount,TResult? Function( Phase_Enrolled value)?  enrolled,TResult? Function( Phase_Open value)?  open,}){
+final _that = this;
+switch (_that) {
+case Phase_NoAccount() when noAccount != null:
+return noAccount(_that);case Phase_Enrolled() when enrolled != null:
+return enrolled(_that);case Phase_Open() when open != null:
+return open(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( NoAccountCause? cause)?  noAccount,TResult Function()?  enrolled,TResult Function()?  open,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case Phase_NoAccount() when noAccount != null:
+return noAccount(_that.cause);case Phase_Enrolled() when enrolled != null:
+return enrolled();case Phase_Open() when open != null:
+return open();case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( NoAccountCause? cause)  noAccount,required TResult Function()  enrolled,required TResult Function()  open,}) {final _that = this;
+switch (_that) {
+case Phase_NoAccount():
+return noAccount(_that.cause);case Phase_Enrolled():
+return enrolled();case Phase_Open():
+return open();}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( NoAccountCause? cause)?  noAccount,TResult? Function()?  enrolled,TResult? Function()?  open,}) {final _that = this;
+switch (_that) {
+case Phase_NoAccount() when noAccount != null:
+return noAccount(_that.cause);case Phase_Enrolled() when enrolled != null:
+return enrolled();case Phase_Open() when open != null:
+return open();case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class Phase_NoAccount extends Phase {
+  const Phase_NoAccount({this.cause}): super._();
+  
+
+ final  NoAccountCause? cause;
+
+/// Create a copy of Phase
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$Phase_NoAccountCopyWith<Phase_NoAccount> get copyWith => _$Phase_NoAccountCopyWithImpl<Phase_NoAccount>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Phase_NoAccount&&(identical(other.cause, cause) || other.cause == cause));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,cause);
+
+@override
+String toString() {
+  return 'Phase.noAccount(cause: $cause)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $Phase_NoAccountCopyWith<$Res> implements $PhaseCopyWith<$Res> {
+  factory $Phase_NoAccountCopyWith(Phase_NoAccount value, $Res Function(Phase_NoAccount) _then) = _$Phase_NoAccountCopyWithImpl;
+@useResult
+$Res call({
+ NoAccountCause? cause
+});
+
+
+
+
+}
+/// @nodoc
+class _$Phase_NoAccountCopyWithImpl<$Res>
+    implements $Phase_NoAccountCopyWith<$Res> {
+  _$Phase_NoAccountCopyWithImpl(this._self, this._then);
+
+  final Phase_NoAccount _self;
+  final $Res Function(Phase_NoAccount) _then;
+
+/// Create a copy of Phase
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? cause = freezed,}) {
+  return _then(Phase_NoAccount(
+cause: freezed == cause ? _self.cause : cause // ignore: cast_nullable_to_non_nullable
+as NoAccountCause?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class Phase_Enrolled extends Phase {
+  const Phase_Enrolled(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Phase_Enrolled);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'Phase.enrolled()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class Phase_Open extends Phase {
+  const Phase_Open(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Phase_Open);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'Phase.open()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
 mixin _$Reply {
 
 
@@ -11386,7 +11691,7 @@ $Res call({
 });
 
 
-
+$PhaseCopyWith<$Res> get phase;
 
 }
 /// @nodoc
@@ -11406,7 +11711,16 @@ as Phase,
   ));
 }
 
-
+/// Create a copy of Reply
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$PhaseCopyWith<$Res> get phase {
+  
+  return $PhaseCopyWith<$Res>(_self.phase, (value) {
+    return _then(_self.copyWith(phase: value));
+  });
+}
 }
 
 /// @nodoc

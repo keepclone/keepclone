@@ -25,11 +25,11 @@ void main() {
     final keystore = _Keystore();
     final store = ThemeModeStore(keystore);
     await ThemeChoice(ThemeMode.system, store).choose(ThemeMode.dark);
-    final core = _core(phase: Phase.open);
+    final core = _core(phase: Phase.open());
     await _pumpApp(tester, core, await ThemeChoice.read(store));
 
     keystore.signOut();
-    core.raise(const CoreEvent.phaseChanged(phase: Phase.noAccount));
+    core.raise(const CoreEvent.phaseChanged(phase: Phase.noAccount()));
     await tester.pumpAndSettle();
 
     check(await store.read()).equals(ThemeMode.dark);
@@ -45,7 +45,7 @@ void main() {
 
     await tester.pumpWidget(
       KeepcloneApp(
-        core: _core(phase: Phase.noAccount),
+        core: _core(phase: Phase.noAccount()),
         themeChoice: choice!,
       ),
     );
@@ -58,7 +58,7 @@ void main() {
   ) async {
     final keystore = _Keystore();
     final choice = ThemeChoice(ThemeMode.system, ThemeModeStore(keystore));
-    await _pumpApp(tester, _core(phase: Phase.open), choice);
+    await _pumpApp(tester, _core(phase: Phase.open()), choice);
     await _openSettings(tester);
 
     await tester.tap(find.text('Theme'));

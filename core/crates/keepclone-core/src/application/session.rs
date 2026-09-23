@@ -18,7 +18,8 @@ use keepclone_sync::{Clock, Http, NativeHttp};
 
 use super::Application;
 use super::messages::{
-    Command, CoreEvent, Failure, Phase, Reply, ServerDescription,
+    Command, CoreEvent, Failure, NoAccountCause, Phase, Reply,
+    ServerDescription,
 };
 use crate::account::SystemClock;
 use crate::device::account_settings_id;
@@ -96,7 +97,7 @@ where
         let enrolment = Enrolment::new(storage, http.clone(), secrets.clone())?;
         Ok(Self {
             held: Held::Closed(enrolment),
-            phase: Phase::NoAccount,
+            phase: Phase::NoAccount { cause: None },
             http,
             secrets,
             clock,
@@ -164,7 +165,7 @@ where
             Command::Enrol { .. } | Command::RestoreKeysAndEnrol { .. }
         );
         match self.phase {
-            Phase::NoAccount => match command {
+            Phase::NoAccount { .. } => match command {
                 Command::CreateAccount { .. } => None,
                 _ if joins => None,
                 _ => Some(Failure::NoAccount),
@@ -223,7 +224,8 @@ where
     /// A device holding the keyring, the token and a database bound to
     /// an account is enrolled; one missing any of the three is not —
     /// which is also what a keychain that lost the keyring looks like,
-    /// and is treated the same on purpose.
+    /// and is treated the same on purpose. Which one is missing is what
+    /// says whether the server dropped it ([`phase_holding`]).
     async fn settle(&mut self) -> Result<Phase, SecureStoreError> {
         let Held::Closed(enrolment) = &self.held else {
             return Ok(self.phase);
@@ -234,13 +236,12 @@ where
             .is_some();
         let keyring = self.secrets.read(KEYRING_ENTRY).await?.is_some();
         let token = self.secrets.read(DEVICE_TOKEN_ENTRY).await?.is_some();
-        Ok(match bound && keyring && token {
-            true => Phase::Enrolled,
-            false => Phase::NoAccount,
-        })
+        Ok(phase_holding(bound, keyring, token))
     }
 
-    /// Records the phase, and announces it exactly when it moved.
+    /// Records the phase, and announces it exactly when it moved — the
+    /// cause included, so a sign-out after the server's drop is
+    /// announced although the phase stays `NoAccount`.
     fn moved_to(&mut self, phase: Phase) -> Vec<CoreEvent> {
         if self.phase == phase {
             return Vec::new();
@@ -357,7 +358,9 @@ where
         let done = enrolment.sign_out().await;
         self.held = Held::Closed(enrolment);
         match done {
-            Ok(()) => (Reply::Done, self.moved_to(Phase::NoAccount)),
+            Ok(()) => {
+                (Reply::Done, self.moved_to(Phase::NoAccount { cause: None }))
+            }
             Err(error) => (refused(enrolment_refusal(error)), Vec::new()),
         }
     }
@@ -396,7 +399,7 @@ where
             Ok(enrolment) => self.held = Held::Closed(enrolment),
             Err(_) => return Vec::new(),
         }
-        self.moved_to(Phase::NoAccount)
+        self.moved_to(left_by_the_servers_drop())
     }
 
     /// The lifecycle, whatever the session was holding: the open account
@@ -425,6 +428,29 @@ where
             Held::Moving => Err(lost()),
         }
     }
+}
+
+/// Which phase a device holding these adds up to, and why it has no
+/// account when it has none.
+///
+/// A database bound to an account and its keyring, with no token, is
+/// what the server's drop leaves, and the cause is read off that state
+/// wherever it is found: a restart finds the one the drop announced. A
+/// join cut off between binding the database and writing the token
+/// leaves the same state and reads the same; a sign-out removes all
+/// three and a fresh install has none, so neither carries a cause.
+fn phase_holding(bound: bool, keyring: bool, token: bool) -> Phase {
+    if bound && keyring && token {
+        return Phase::Enrolled;
+    }
+    let cause = (bound && keyring).then_some(NoAccountCause::SignedOut);
+    Phase::NoAccount { cause }
+}
+
+/// The server's drop removes the token alone, from an account that was
+/// open and so bound and holding its keyring.
+fn left_by_the_servers_drop() -> Phase {
+    phase_holding(true, true, false)
 }
 
 /// Whether the answer says the server has stopped accepting this

@@ -176,12 +176,15 @@ class _PhaseRouteState extends State<PhaseRoute> {
     }
     return switch (_phase) {
       null => const _Probe(what: 'starting'),
-      Phase.noAccount => ConnectScreen(core: widget.core),
-      Phase.enrolled => OpeningScreen(
+      Phase_NoAccount(:final cause) => ConnectScreen(
+        core: widget.core,
+        cause: cause,
+      ),
+      Phase_Enrolled() => OpeningScreen(
         core: widget.core,
         appVersion: _appVersion,
       ),
-      Phase.open => _open(),
+      Phase_Open() => _open(),
     };
   }
 

@@ -21,8 +21,8 @@ use keepclone_core::application::{
     Transfer, ViewFilter, ViewSort,
 };
 use keepclone_core::{
-    Application, DEVICE_TOKEN_ENTRY, Enrolment, KEYRING_ENTRY, Phase,
-    SecretString, SecureStore, Session, Storage,
+    Application, DEVICE_TOKEN_ENTRY, Enrolment, KEYRING_ENTRY, NoAccountCause,
+    Phase, SecretString, SecureStore, Session, Storage,
 };
 use keepclone_crypto::vault;
 use keepclone_sync::{Http, Request, Response, Unreachable};
@@ -36,6 +36,16 @@ const APP_VERSION: &str = "1.0.0";
 const TYPED_SECRET: &str = "correct-horse-battery-staple-9f21";
 
 type Shell = Session<FakeSecureStore, FakeServer, ManualClock>;
+
+/// Where a device holding nothing of an account stands: a fresh
+/// install, and one that signed itself out.
+const NO_ACCOUNT: Phase = Phase::NoAccount { cause: None };
+
+/// Where a device the server stopped accepting stands: its keyring and
+/// records kept, its token gone.
+const SIGNED_OUT: Phase = Phase::NoAccount {
+    cause: Some(NoAccountCause::SignedOut),
+};
 
 /// One device: its own database file and secret store, against a server.
 struct Device {
@@ -215,7 +225,7 @@ fn a_device_with_nothing_on_it_is_in_the_no_account_phase() {
 
     assert!(matches!(reply, Reply::Started), "{reply:?}");
     assert_eq!(events, Vec::new(), "nothing moved, so nothing is announced");
-    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+    assert_eq!(phase_of(&mut shell), NO_ACCOUNT);
 }
 
 #[test]
@@ -251,11 +261,13 @@ fn a_device_whose_keychain_lost_the_keyring_is_not_enrolled() {
     let mut restarted = device.session();
     send(&mut restarted, Command::Start);
 
-    assert_eq!(phase_of(&mut restarted), Phase::NoAccount);
+    assert_eq!(phase_of(&mut restarted), NO_ACCOUNT);
 }
 
+/// It is the state the server's drop leaves, so it reads the same: the
+/// keyring and the records are here, and joining again is the way back.
 #[test]
-fn a_device_whose_keychain_lost_the_token_is_not_enrolled() {
+fn a_device_whose_keychain_lost_the_token_reads_as_signed_out() {
     let server = FakeServer::new();
     let device = Device::new(&server);
     let mut shell = device.session();
@@ -266,7 +278,28 @@ fn a_device_whose_keychain_lost_the_token_is_not_enrolled() {
     let mut restarted = device.session();
     send(&mut restarted, Command::Start);
 
-    assert_eq!(phase_of(&mut restarted), Phase::NoAccount);
+    assert_eq!(phase_of(&mut restarted), SIGNED_OUT);
+}
+
+/// A database restored from a backup without the keystore's secrets:
+/// bound, and nothing to read it with. Joining again cannot bring its
+/// notes back, so it is not told that it can.
+#[test]
+fn a_bound_database_with_neither_entry_carries_no_cause() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    drop(shell);
+    block_on(device.secrets.remove(KEYRING_ENTRY)).unwrap();
+    block_on(device.secrets.remove(DEVICE_TOKEN_ENTRY)).unwrap();
+
+    let mut restarted = device.session();
+    send(&mut restarted, Command::Start);
+
+    assert_eq!(phase_of(&mut restarted), NO_ACCOUNT);
+    drop(restarted);
+    assert!(device.still_bound(), "the arrangement kept the records");
 }
 
 #[test]
@@ -279,7 +312,7 @@ fn a_database_bound_to_no_account_is_not_enrolled_whatever_the_store_holds() {
     let mut shell = device.session();
     send(&mut shell, Command::Start);
 
-    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+    assert_eq!(phase_of(&mut shell), NO_ACCOUNT);
 }
 
 #[test]
@@ -478,12 +511,7 @@ fn every_transition_announces_its_phase_once_and_a_still_command_none() {
         vec![CoreEvent::PhaseChanged { phase: Phase::Open }]
     );
     assert_eq!(reading, Vec::new(), "a read moved nothing");
-    assert_eq!(
-        leaving,
-        vec![CoreEvent::PhaseChanged {
-            phase: Phase::NoAccount
-        }]
-    );
+    assert_eq!(leaving, vec![CoreEvent::PhaseChanged { phase: NO_ACCOUNT }]);
 }
 
 #[test]
@@ -526,7 +554,7 @@ fn a_sign_out_on_a_device_with_no_account_succeeds_and_changes_nothing() {
 
     assert_eq!(reply, Reply::Done);
     assert_eq!(events, Vec::new());
-    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+    assert_eq!(phase_of(&mut shell), NO_ACCOUNT);
 }
 
 #[test]
@@ -541,10 +569,29 @@ fn a_sign_out_from_an_open_account_leaves_neither_entry_and_no_records() {
     let reply = send(&mut shell, Command::SignOut);
 
     assert_eq!(reply, Reply::Done);
-    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+    assert_eq!(phase_of(&mut shell), NO_ACCOUNT);
     assert_eq!(device.secrets.names(), Vec::<String>::new());
     drop(shell);
     assert!(!device.still_bound(), "every table was emptied");
+}
+
+/// A device that signed itself out keeps nothing of the account, so a
+/// restart cannot tell it from a fresh install — and says nothing.
+#[test]
+fn a_restart_after_an_own_sign_out_carries_no_cause() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    send(&mut shell, Command::SignOut);
+    drop(shell);
+
+    let mut restarted = device.session();
+    let (_, events) = send_watched(&mut restarted, Command::Start);
+
+    assert_eq!(phase_events(&events), Vec::new(), "it starts where it was");
+    assert_eq!(phase_of(&mut restarted), NO_ACCOUNT);
 }
 
 #[test]
@@ -557,7 +604,7 @@ fn a_sign_out_from_an_enrolled_device_leaves_neither_entry() {
     let reply = send(&mut shell, Command::SignOut);
 
     assert_eq!(reply, Reply::Done);
-    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+    assert_eq!(phase_of(&mut shell), NO_ACCOUNT);
     assert_eq!(device.secrets.names(), Vec::<String>::new());
 }
 
@@ -580,12 +627,10 @@ fn a_server_side_sign_out_drops_the_token_and_keeps_the_keyring() {
         }
     );
     assert!(
-        events.contains(&CoreEvent::PhaseChanged {
-            phase: Phase::NoAccount
-        }),
+        events.contains(&CoreEvent::PhaseChanged { phase: SIGNED_OUT }),
         "{events:?}"
     );
-    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+    assert_eq!(phase_of(&mut shell), SIGNED_OUT);
     assert_eq!(
         device.secrets.names(),
         vec![KEYRING_ENTRY.to_owned()],
@@ -595,6 +640,136 @@ fn a_server_side_sign_out_drops_the_token_and_keeps_the_keyring() {
     assert!(
         device.still_bound(),
         "the records stay: nothing else can read the unsynced work"
+    );
+}
+
+/// An open account the server has just stopped accepting, by the pass
+/// that found out.
+fn dropped_by_the_server(shell: &mut Shell, server: &FakeServer) {
+    enrolled(shell);
+    opened(shell);
+    server.answer_every_request_with(Some(401));
+    send(shell, Command::SyncPass);
+    server.answer_every_request_with(None);
+}
+
+/// The cause is read off what the device holds, so the process that
+/// saw the drop and a later launch agree about it.
+#[test]
+fn a_restart_after_the_server_signed_this_device_out_still_says_so() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    dropped_by_the_server(&mut shell, &server);
+
+    let (_, settled_again) = send_watched(&mut shell, Command::Start);
+    drop(shell);
+    let mut restarted = device.session();
+    let (_, relaunched) = send_watched(&mut restarted, Command::Start);
+
+    assert_eq!(
+        phase_events(&settled_again),
+        Vec::new(),
+        "a Start agrees with what the drop announced"
+    );
+    assert_eq!(
+        relaunched,
+        vec![CoreEvent::PhaseChanged { phase: SIGNED_OUT }]
+    );
+    assert_eq!(phase_of(&mut restarted), SIGNED_OUT);
+}
+
+/// A join that could not reach the server wrote nothing, so the device
+/// still holds what the drop left, and still says why.
+#[test]
+fn a_join_that_fails_after_the_drop_keeps_the_cause() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    dropped_by_the_server(&mut shell, &server);
+    let api_key = SecretString::from(server.mint_api_key());
+
+    server.set_unreachable(true);
+    let (reply, events) = block_on(shell.dispatch(
+        1,
+        Command::Enrol {
+            base_url: SERVER.to_owned(),
+            api_key,
+            secret: None,
+        },
+    ));
+
+    assert_eq!(failure_of(reply), Failure::Offline);
+    assert_eq!(events, Vec::new(), "nothing moved");
+    assert_eq!(phase_of(&mut shell), SIGNED_OUT);
+}
+
+/// Signing out takes the notes the cause was about, so the phase moves
+/// even though it stays `NoAccount`.
+#[test]
+fn a_sign_out_on_a_device_the_server_dropped_announces_no_cause() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    dropped_by_the_server(&mut shell, &server);
+
+    let (reply, events) = send_watched(&mut shell, Command::SignOut);
+
+    assert_eq!(reply, Reply::Done);
+    assert_eq!(events, vec![CoreEvent::PhaseChanged { phase: NO_ACCOUNT }]);
+    assert_eq!(phase_of(&mut shell), NO_ACCOUNT);
+}
+
+/// An open whose bootstrap met the refusal leaves the account open
+/// until the next pass (T035); the drop that pass makes carries the
+/// cause like any other.
+#[test]
+fn a_bootstrap_that_ended_signed_out_drops_with_the_cause_on_the_next_pass() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    server.answer_every_request_with(Some(401));
+
+    let opening = send(
+        &mut shell,
+        Command::Open {
+            app_version: APP_VERSION.to_owned(),
+        },
+    );
+    let (_, events) = send_watched(&mut shell, Command::SyncPass);
+
+    assert_eq!(
+        opening,
+        Reply::Opened {
+            bootstrap: PassOutcome::SignedOut
+        }
+    );
+    assert_eq!(
+        phase_events(&events),
+        vec![CoreEvent::PhaseChanged { phase: SIGNED_OUT }]
+    );
+}
+
+/// The form a web client reads off the worker's messages.
+#[test]
+fn a_drop_to_no_account_reads_on_the_wire_with_its_cause() {
+    let dropped = CoreEvent::PhaseChanged { phase: SIGNED_OUT };
+    let fresh = Reply::Phase { phase: NO_ACCOUNT };
+
+    assert_eq!(
+        serde_json::to_value(&dropped).unwrap(),
+        serde_json::json!({
+            "type": "phaseChanged",
+            "phase": {"type": "noAccount", "cause": {"type": "signedOut"}}
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(&fresh).unwrap(),
+        serde_json::json!({
+            "type": "phase",
+            "phase": {"type": "noAccount", "cause": null}
+        })
     );
 }
 
@@ -657,12 +832,10 @@ fn a_transfer_pass_that_ends_signed_out_reaches_the_same_place() {
         "{reply:?}"
     );
     assert!(
-        events.contains(&CoreEvent::PhaseChanged {
-            phase: Phase::NoAccount
-        }),
+        events.contains(&CoreEvent::PhaseChanged { phase: SIGNED_OUT }),
         "{events:?}"
     );
-    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+    assert_eq!(phase_of(&mut shell), SIGNED_OUT);
 }
 
 /// A shell that restarted over an open account has to learn where the
@@ -698,12 +871,7 @@ fn a_refused_account_call_reaches_the_same_place_as_a_refused_pass() {
     let (reply, events) = send_watched(&mut shell, Command::Passphrase);
 
     assert_eq!(failure_of(reply), Failure::SignedOut);
-    assert_eq!(
-        events,
-        vec![CoreEvent::PhaseChanged {
-            phase: Phase::NoAccount
-        }]
-    );
+    assert_eq!(events, vec![CoreEvent::PhaseChanged { phase: SIGNED_OUT }]);
     assert_eq!(
         device.secrets.names(),
         vec![KEYRING_ENTRY.to_owned()],
@@ -803,7 +971,7 @@ fn a_wrong_secret_says_nothing_more_than_that() {
 
     assert_eq!(failure_of(refused), Failure::WrongSecret);
     assert_eq!(second.secrets.names(), Vec::<String>::new());
-    assert_eq!(phase_of(&mut joining), Phase::NoAccount);
+    assert_eq!(phase_of(&mut joining), NO_ACCOUNT);
 }
 
 #[test]
@@ -1408,7 +1576,7 @@ fn a_revocation_seals_what_an_editor_holds_open_before_the_account_closes() {
 
     server.answer_every_request_with(Some(401));
     send(&mut shell, Command::SyncPass);
-    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+    assert_eq!(phase_of(&mut shell), SIGNED_OUT);
     server.answer_every_request_with(None);
 
     // The keyring and the records survived, so the same device comes

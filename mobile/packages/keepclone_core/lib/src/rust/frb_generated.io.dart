@@ -125,6 +125,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  NoAccountCause dco_decode_box_autoadd_no_account_cause(dynamic raw);
+
+  @protected
   Note dco_decode_box_autoadd_note(dynamic raw);
 
   @protected
@@ -138,6 +141,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PassOutcome dco_decode_box_autoadd_pass_outcome(dynamic raw);
+
+  @protected
+  Phase dco_decode_box_autoadd_phase(dynamic raw);
 
   @protected
   RecordKind dco_decode_box_autoadd_record_kind(dynamic raw);
@@ -329,6 +335,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mark dco_decode_mark(dynamic raw);
 
   @protected
+  NoAccountCause dco_decode_no_account_cause(dynamic raw);
+
+  @protected
   Note dco_decode_note(dynamic raw);
 
   @protected
@@ -351,6 +360,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  NoAccountCause? dco_decode_opt_box_autoadd_no_account_cause(dynamic raw);
 
   @protected
   RecordKind? dco_decode_opt_box_autoadd_record_kind(dynamic raw);
@@ -526,6 +538,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  NoAccountCause sse_decode_box_autoadd_no_account_cause(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Note sse_decode_box_autoadd_note(SseDeserializer deserializer);
 
   @protected
@@ -539,6 +556,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PassOutcome sse_decode_box_autoadd_pass_outcome(SseDeserializer deserializer);
+
+  @protected
+  Phase sse_decode_box_autoadd_phase(SseDeserializer deserializer);
 
   @protected
   RecordKind sse_decode_box_autoadd_record_kind(SseDeserializer deserializer);
@@ -752,6 +772,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mark sse_decode_mark(SseDeserializer deserializer);
 
   @protected
+  NoAccountCause sse_decode_no_account_cause(SseDeserializer deserializer);
+
+  @protected
   Note sse_decode_note(SseDeserializer deserializer);
 
   @protected
@@ -774,6 +797,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  NoAccountCause? sse_decode_opt_box_autoadd_no_account_cause(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RecordKind? sse_decode_opt_box_autoadd_record_kind(
@@ -987,6 +1015,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_no_account_cause(
+    NoAccountCause self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_note(Note self, SseSerializer serializer);
 
   @protected
@@ -1006,6 +1040,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     PassOutcome self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_phase(Phase self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_record_kind(
@@ -1272,6 +1309,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_mark(Mark self, SseSerializer serializer);
 
   @protected
+  void sse_encode_no_account_cause(
+    NoAccountCause self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_note(Note self, SseSerializer serializer);
 
   @protected
@@ -1296,6 +1339,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_no_account_cause(
+    NoAccountCause? self,
     SseSerializer serializer,
   );
 

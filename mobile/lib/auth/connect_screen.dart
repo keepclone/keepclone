@@ -21,11 +21,17 @@ import 'widgets/secret_field.dart';
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({
     required this.core,
+    this.cause,
     this.crossing = const SecretCrossing(),
     super.key,
   });
 
   final CoreClient core;
+
+  /// Why the device has no account, as the phase carries it; `null` for
+  /// a device that never joined one or signed itself out, which have
+  /// nothing to be told.
+  final NoAccountCause? cause;
 
   /// The one way a typed secret reaches the core. Injected so a widget
   /// test can run with no core library present.
@@ -233,6 +239,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text('keepclone', style: theme.textTheme.headlineMedium),
+                if (widget.cause == NoAccountCause.signedOut) ...[
+                  const SizedBox(height: 16),
+                  const _SignedOutNotice(),
+                ],
                 const SizedBox(height: 8),
                 const Text(
                   'Connect this device to your server to sync your notes.',
@@ -345,6 +355,36 @@ const _theAccountWasMade =
     'Your account was made on that server, and this device did not '
     'finish joining it. Nothing else was made — joining again uses the '
     'same key.';
+
+/// What a device the server stopped accepting is told on arrival.
+///
+/// Keep says only that the device was signed out. This says what the
+/// person needs next as well: the notes this device kept are here, and
+/// joining the same account is what brings them back into sync. The
+/// server cannot say whether it was a revocation or ninety idle days,
+/// so neither does this.
+class _SignedOutNotice extends StatelessWidget {
+  const _SignedOutNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.info_outline, color: theme.colorScheme.primary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            'This device was signed out. Its notes are still here — join '
+            'the same account again to sync them.',
+            style: theme.textTheme.bodyLarge,
+          ),
+        ),
+      ],
+    );
+  }
+}
 
 /// What a plain `http://` address to somewhere that is not local costs,
 /// and what it does not cost.

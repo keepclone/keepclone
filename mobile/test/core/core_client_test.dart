@@ -40,7 +40,7 @@ void main() {
       sent.commandId,
     ).equals(1);
     check(answered).isFalse();
-    pending.complete(const Reply.phase(phase: Phase.noAccount));
+    pending.complete(const Reply.phase(phase: Phase.noAccount()));
   });
 
   test('a command raises its events as it is sent', () async {
@@ -106,10 +106,10 @@ void main() {
 
   test('the typed surface answers the value a screen wants', () async {
     final core = FakeCoreClient(
-      answering: (_) => const Reply.phase(phase: Phase.enrolled),
+      answering: (_) => const Reply.phase(phase: Phase.enrolled()),
     );
 
-    check(await core.phase()).equals(Phase.enrolled);
+    check(await core.phase()).equals(Phase.enrolled());
     check(core.lastCommand).equals(const Command.phase());
   });
 

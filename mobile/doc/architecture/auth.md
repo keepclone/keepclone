@@ -17,10 +17,12 @@ SC  what routes on what
   main.dart · PhaseRoute — routes on Phase, and on nothing else
         │
    ┌────┴──────────────────────────────────────────────────────────┐
- Phase.noAccount               Phase.enrolled              Phase.open
+ Phase_NoAccount(:cause)       Phase_Enrolled()            Phase_Open()
    │                              │                              │
  ConnectScreen                 OpeningScreen                 a probe, until
-  the address + the caution     Command.open on arrival       F112's list
+  cause signedOut -> the        Command.open on arrival       F112's list
+   sentence, above the rest
+  the address + the caution
   Test connection (ServerInfo)  offline still opens           │
   too old -> a dead end         refused -> the reason,        └─ "account"
   API key + secret                Try again, Sign out            │
@@ -173,7 +175,7 @@ The permanent ones:
 | `Enrol` refuses after `CreateAccount` succeeded | whatever `Enrol` answers | **not** "nothing was changed": the account is on the server. The screen says so, keeps the key it was handed — a handle, never rendered — and offers `Join the account just created`, which sends `Enrol` alone. `Create a new account instead` goes away until the join lands, so a second tap cannot leave a second empty account |
 | the core is not there at all | nothing: the typed call throws `CoreUnavailable` rather than refusing | one fixed sentence, and the row works again. Every handler catches `Object`, not only `CoreRefused` — a row left busy for ever is the worse failure, and the thrown value is never rendered |
 | `Open` fails part-way | whatever it answers | the reason, `Try again`, `Sign out`. The screen never claims the account is open; the partial-open recovery is `B040` and is not fixed here |
-| the server signed this device out | `Failure.signedOut`, or a pass ending there | the core moves the phase and announces it; the route changes by itself to the connect screen, which is the message |
+| the server signed this device out | `Failure.signedOut`, or a pass ending there; the phase then carries `cause: NoAccountCause.signedOut` | the core moves the phase and announces it, and the route changes by itself to the connect screen. The screen says "This device was signed out. Its notes are still here — join the same account again to sync them." above its standing copy, after a restart too, until the person joins the account again. Keep says only "You've been signed out"; the rest is what the person needs next. Revoked, idle for 90 days and an unknown token are one cause, because the server answers all three with one bodiless 401. A sign-out asked for here, or a device that never joined, carries no cause and is told nothing |
 | revoking a device already gone | `NoSuchDevice` | "That device was already removed." and the list reloads |
 | revoking this device from the list | `ThisDeviceCannotBeRevoked` | never sent: the current device's tile offers `Sign out`, which goes back to the account screen |
 | the account will take no more devices | `Failure.accountFull` | the sentence, on enrol and on a new key |

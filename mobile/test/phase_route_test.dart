@@ -19,7 +19,7 @@ void main() {
       core: FakeCoreClient(
         answering: (command) => switch (command) {
           Command_Start() => const Reply.started(),
-          Command_Phase() => const Reply.phase(phase: Phase.enrolled),
+          Command_Phase() => const Reply.phase(phase: Phase.enrolled()),
           Command_Open() => const Reply.opened(
             bootstrap: PassOutcome.completed(),
           ),
@@ -42,7 +42,7 @@ void main() {
       core: FakeCoreClient(
         answering: (command) => switch (command) {
           Command_Start() => const Reply.started(),
-          Command_Phase() => const Reply.phase(phase: Phase.noAccount),
+          Command_Phase() => const Reply.phase(phase: Phase.noAccount()),
           _ => const Reply.done(),
         },
       ),
@@ -57,12 +57,105 @@ void main() {
     expect(find.text('Test connection'), findsOneWidget);
   });
 
+  testWidgets('a device the server signed out is told so', (tester) async {
+    final harness = CoreHarness(
+      core: FakeCoreClient(
+        answering: (command) => switch (command) {
+          Command_Start() => const Reply.started(),
+          Command_Phase() => const Reply.phase(phase: _droppedByTheServer),
+          _ => const Reply.done(),
+        },
+      ),
+    );
+
+    await harness.pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
+
+    expect(find.text(_signedOutSentence), findsOneWidget);
+    expect(find.text('Server address'), findsOneWidget);
+  });
+
+  testWidgets('a device with no cause on its phase is told nothing', (
+    tester,
+  ) async {
+    final harness = CoreHarness(
+      core: FakeCoreClient(
+        answering: (command) => switch (command) {
+          Command_Start() => const Reply.started(),
+          Command_Phase() => const Reply.phase(phase: Phase.noAccount()),
+          _ => const Reply.done(),
+        },
+      ),
+    );
+
+    await harness.pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
+
+    expect(find.text(_signedOutSentence), findsNothing);
+    expect(find.text('Server address'), findsOneWidget);
+  });
+
+  testWidgets('an open account the server drops lands on the sentence', (
+    tester,
+  ) async {
+    final harness = CoreHarness(core: _openAccount());
+    await harness.pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
+    expect(find.text('No notes yet'), findsOneWidget);
+
+    harness.core.raise(
+      const CoreEvent.phaseChanged(phase: _droppedByTheServer),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(_signedOutSentence), findsOneWidget);
+  });
+
+  testWidgets(
+    'a device that joined again and then signed out is told nothing',
+    (tester) async {
+      final harness = CoreHarness(
+        core: FakeCoreClient(
+          answering: (command) => switch (command) {
+            Command_Start() => const Reply.started(),
+            Command_Phase() => const Reply.phase(phase: _droppedByTheServer),
+            Command_Open() => const Reply.opened(
+              bootstrap: PassOutcome.unreachable(),
+            ),
+            _ => const Reply.done(),
+          },
+        ),
+      );
+      await harness.pump(
+        tester,
+        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      );
+      expect(find.text(_signedOutSentence), findsOneWidget);
+
+      harness.core.raise(const CoreEvent.phaseChanged(phase: Phase.enrolled()));
+      await tester.pumpAndSettle();
+      harness.core.raise(
+        const CoreEvent.phaseChanged(phase: Phase.noAccount()),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(_signedOutSentence), findsNothing);
+      expect(find.text('Server address'), findsOneWidget);
+    },
+  );
+
   testWidgets('a phase the core announces moves the route', (tester) async {
     final harness = CoreHarness(
       core: FakeCoreClient(
         answering: (command) => switch (command) {
           Command_Start() => const Reply.started(),
-          Command_Phase() => const Reply.phase(phase: Phase.noAccount),
+          Command_Phase() => const Reply.phase(phase: Phase.noAccount()),
           _ => const Reply.done(),
         },
       ),
@@ -72,7 +165,7 @@ void main() {
       (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
     );
 
-    harness.core.raise(const CoreEvent.phaseChanged(phase: Phase.open));
+    harness.core.raise(const CoreEvent.phaseChanged(phase: Phase.open()));
     await tester.pumpAndSettle();
 
     expect(find.widgetWithText(AppBar, 'Notes'), findsOneWidget);
@@ -83,7 +176,7 @@ void main() {
       core: FakeCoreClient(
         answering: (command) => switch (command) {
           Command_Start() => const Reply.started(),
-          Command_Phase() => const Reply.phase(phase: Phase.open),
+          Command_Phase() => const Reply.phase(phase: Phase.open()),
           Command_Settings() => const Reply.settings(
             settings: Settings(
               account: AccountSettings(
@@ -123,7 +216,7 @@ void main() {
       core: FakeCoreClient(
         answering: (command) => switch (command) {
           Command_Start() => const Reply.started(),
-          Command_Phase() => const Reply.phase(phase: Phase.open),
+          Command_Phase() => const Reply.phase(phase: Phase.open()),
           Command_Settings() => const Reply.settings(
             settings: Settings(
               account: AccountSettings(
@@ -171,7 +264,7 @@ void main() {
       core: FakeCoreClient(
         answering: (command) => switch (command) {
           Command_Start() => const Reply.started(),
-          Command_Phase() => const Reply.phase(phase: Phase.open),
+          Command_Phase() => const Reply.phase(phase: Phase.open()),
           Command_Settings() => const Reply.settings(
             settings: Settings(
               account: AccountSettings(
@@ -205,7 +298,7 @@ void main() {
       core: FakeCoreClient(
         answering: (command) => switch (command) {
           Command_Start() => const Reply.started(),
-          Command_Phase() => const Reply.phase(phase: Phase.open),
+          Command_Phase() => const Reply.phase(phase: Phase.open()),
           Command_Settings() => Reply.settings(
             settings: const Settings(
               account: AccountSettings(
@@ -261,6 +354,34 @@ void main() {
     expect(find.textContaining('the core did not start'), findsOneWidget);
   });
 }
+
+const _droppedByTheServer = Phase.noAccount(cause: NoAccountCause.signedOut);
+
+const _signedOutSentence =
+    'This device was signed out. Its notes are still here — join the same '
+    'account again to sync them.';
+
+/// An open account with no notes, answering what the list asks on
+/// arrival.
+FakeCoreClient _openAccount() => FakeCoreClient(
+  answering: (command) => switch (command) {
+    Command_Start() => const Reply.started(),
+    Command_Phase() => const Reply.phase(phase: Phase.open()),
+    Command_Settings() => const Reply.settings(
+      settings: Settings(
+        account: AccountSettings(
+          trashWindowDays: 7,
+          snapshotCadenceSeconds: 60,
+          recoveryKitSaved: true,
+        ),
+        device: DeviceSettings(noteSort: ViewSort.manual()),
+      ),
+    ),
+    Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
+    Command_ViewCount() => const Reply.counted(count: 0, pinnedCount: 0),
+    _ => const Reply.done(),
+  },
+);
 
 /// A theme choice over a keystore that holds nothing and keeps nothing:
 /// what the route is handed where the theme is not what is tested.

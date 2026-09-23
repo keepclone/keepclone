@@ -117,7 +117,8 @@ happy path is one line and a screen that cares switches inside a
 `catch`. `CoreUnavailable` is a different thing and means the actor is
 not there; the answer to it is another `start()`.
 
-`Phase.noAccount` and `Phase.enrolled` draw their screens
+`Phase.noAccount` — with the cause the connect screen reads — and
+`Phase.enrolled` draw their screens
 (`architecture/auth.md`) and `Phase.open` draws the notes list
 (`architecture/notes-list.md`) with sync running over the whole of it
 (`architecture/sync.md`). The picture grid and the screens the list's

@@ -340,7 +340,7 @@ mod tests {
         assert_eq!(
             second.events(),
             vec![CoreEvent::PhaseChanged {
-                phase: Phase::NoAccount
+                phase: Phase::NoAccount { cause: None }
             }]
         );
         assert_eq!(first.events().len(), 1);
@@ -370,7 +370,7 @@ mod tests {
         assert_eq!(
             live.events(),
             vec![CoreEvent::PhaseChanged {
-                phase: Phase::NoAccount
+                phase: Phase::NoAccount { cause: None }
             }]
         );
     }

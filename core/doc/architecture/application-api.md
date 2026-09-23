@@ -1205,15 +1205,18 @@ SC  the phases, what each takes, and what moves between them
         │                                 (NativeHttp + SystemClock by
         ▼                                  default; new_with names them)
   ┌─────────────────────────────────────────────────────────────────┐
-  │ NoAccount                                                        │
+  │ NoAccount { cause }                                              │
   │   no keyring, or no token, or a database bound to no account     │
+  │   cause  SignedOut: bound and the keyring held, no token         │
+  │          None:      anything else                                │
   │   takes  Start · Phase · ServerInfo · CreateAccount · Enrol ·    │
   │          RestoreKeysAndEnrol · SignOut (a no-op that succeeds)   │
   │   every other command -> Failure::NoAccount                      │
   └───────────────┬──────────────────────────────────▲───────────────┘
                   │ Enrol | RestoreKeysAndEnrol      │ SignOut
                   │   -> Reply::Enrolled             │   (entries gone,
-                  ▼                                  │    tables emptied)
+                  │                                  │    tables emptied,
+                  ▼                                  │    cause None)
   ┌─────────────────────────────────────────────────────────────────┐ │
   │ Enrolled                                                         │ │
   │   keyring + token held, database bound; the Account is not open  │ │
@@ -1236,8 +1239,33 @@ SC  the phases, what each takes, and what moves between them
                      pass ending there)
                        the token entry alone is removed; the keyring and
                        every record stay
-                       -> NoAccount, announced by PhaseChanged
+                       -> NoAccount { cause: SignedOut }, announced by
+                          PhaseChanged
 ```
+
+**The cause is read off what the device holds, not remembered.** A
+database bound to an account and its keyring with no token is the state
+the server's drop leaves, and it reads as `SignedOut` whenever it is
+found; a sign-out removes all three and a fresh install has none, so
+neither carries a cause. So `Start` after a restart settles the same
+`SignedOut` the drop announced, and it lasts exactly as long as that
+state — until the device joins an account again or signs out. A
+keychain that lost the token alone, and a join cut off between binding
+the database and writing the token (`enrolment.rs`, `bind`), leave the
+same state and read the same; the way back from each is joining the
+account again.
+
+**Which refusal it was is not knowable here.** A device revoked from
+another one, one signed out after 90 days without a call (ADR-0003) and
+a token the server never knew all meet one bodiless 401, so there is
+one cause. A device that signed itself out carries none: its shell holds
+the `Done` it asked for, and after a restart nothing tells it from a
+fresh install. The core names the cause and never words it; the
+sentence is the shell's.
+
+**`PhaseChanged` compares the whole phase, cause included.** A sign-out
+on a device the server dropped announces `NoAccount { cause: None }`,
+because the notes the cause was about are gone.
 
 **Both passes carry the token, so both reach that edge.** A record pass
 says so as `PassFinished { SignedOut }` and a transfer pass inside its
@@ -1289,7 +1317,8 @@ anything to dispatch to. `Start` already means "the shell is
 Session::new / new_with:  synchronous, Result. The phase starts
                           NoAccount and is not announced
 Command::Start:           re-reads KEYRING_ENTRY, DEVICE_TOKEN_ENTRY and
-                          account_settings_id, settles the phase, drops
+                          account_settings_id, settles the phase and a
+                          NoAccount's cause from the three, drops
                           every open view when the account is open, and
                           answers Started. PhaseChanged only if it moved,
                           and the open account's own announcement — the
@@ -1343,10 +1372,14 @@ secret a reply carries, appears in any string this API produces.
 ### What each shape carries, and why
 
 ```yaml
-Phase has no payload:
-  a shell routes on it. Anything else it wants — which server, how many
-  devices — is a command, and putting it on the phase would make a route
-  change a reason to redraw
+Phase carries one thing, a NoAccount's cause:
+  a shell routes on the phase, and the cause decides what the screen it
+  routes to says — a device holding an account's notes the server no
+  longer accepts it for, or one holding nothing. Riding the phase, it
+  reaches PhaseChanged and Reply::Phase alike, a restart needs no second
+  read, and a cause on Open cannot be written. Anything else a shell
+  wants — which server, how many devices — is a command, and putting it
+  on the phase would make a route change a reason to redraw
 ServerDescription carries the derived verdict AND both numbers:
   `too_old` is the branch; the numbers are the sentence ("needs version
   N; this build speaks M"). Two surfaces deriving the floor

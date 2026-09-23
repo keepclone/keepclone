@@ -117,7 +117,7 @@ async fn the_facade_alone_gets_a_device_from_an_address_to_an_open_account() {
     assert_eq!(
         reply,
         Reply::Phase {
-            phase: Phase::NoAccount
+            phase: Phase::NoAccount { cause: None }
         }
     );
 
@@ -190,7 +190,7 @@ async fn the_facade_alone_gets_a_device_from_an_address_to_an_open_account() {
     assert_eq!(
         events,
         vec![CoreEvent::PhaseChanged {
-            phase: Phase::NoAccount
+            phase: Phase::NoAccount { cause: None }
         }]
     );
     assert_eq!(secrets.names(), Vec::<String>::new());

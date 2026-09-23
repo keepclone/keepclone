@@ -56,7 +56,7 @@ void main() {
       final seen = EventLog(core);
 
       await core.startSession();
-      check(await core.phase()).equals(Phase.noAccount);
+      check(await core.phase()).equals(Phase.noAccount());
 
       final server = serverUrl();
       final described = await core.serverInfo(server);
@@ -68,10 +68,10 @@ void main() {
         apiKey: account.apiKey,
       );
       check(enrolled.deviceId).isNotEmpty();
-      check(await core.phase()).equals(Phase.enrolled);
+      check(await core.phase()).equals(Phase.enrolled());
 
       await core.openAccount('f110-measure');
-      check(await core.phase()).equals(Phase.open);
+      check(await core.phase()).equals(Phase.open());
 
       // The list: a view, a note in it, and a window over it.
       final viewId = await core.openView(
@@ -166,7 +166,7 @@ void main() {
       // Whatever ran before this left the process's one session
       // somewhere; `Command.signOut` is the one command every phase
       // accepts, and it puts this test back where it can enrol.
-      if (await first.phase() != Phase.noAccount) {
+      if (await first.phase() is! Phase_NoAccount) {
         await first.signOut();
       }
       final server = serverUrl();
@@ -175,7 +175,7 @@ void main() {
       check(
         because: 'the arrangement is a phase the next start will move',
         await first.phase(),
-      ).equals(Phase.enrolled);
+      ).equals(Phase.enrolled());
       final heardBefore = before.length;
 
       final second = BridgeCoreClient.starting(
@@ -191,11 +191,11 @@ void main() {
       check(
         because: 'the second start answers rather than throwing',
         await second.phase(),
-      ).equals(Phase.noAccount);
+      ).equals(Phase.noAccount());
       check(
         because: 'events arrive again, on the new stream',
         after,
-      ).deepEquals([const CoreEvent.phaseChanged(phase: Phase.noAccount)]);
+      ).deepEquals([const CoreEvent.phaseChanged(phase: Phase.noAccount())]);
       check(
         because: 'and nothing more reaches the old one',
         before.length,

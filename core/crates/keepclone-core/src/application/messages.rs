@@ -1363,12 +1363,38 @@ pub struct ChecklistRow {
 /// `Enrolled` is where a gate would later go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
+#[serde(rename_all_fields = "camelCase")]
 pub enum Phase {
     /// No keyring, or no token, or a database bound to no account.
-    NoAccount,
+    ///
+    /// `cause` is derived from what the device holds, as the phase is,
+    /// so a restart reads the same one for as long as that state lasts:
+    /// until the device joins an account again or signs out.
+    NoAccount {
+        cause: Option<NoAccountCause>,
+    },
     /// All three held; the account is not open.
     Enrolled,
     Open,
+}
+
+/// Why a device holding an account's notes has no way onto it.
+///
+/// Absent on a device that signed itself out or never joined: neither
+/// keeps anything of an account, and after a restart nothing tells the
+/// two apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum NoAccountCause {
+    /// The device holds a database bound to an account and its keyring,
+    /// and no token: what the server's drop leaves. A device revoked
+    /// from another one, one signed out after 90 days without a call
+    /// and a token the server never knew all meet one bodiless 401, so
+    /// they are one cause. The state is read as this whenever it is
+    /// found, so a keychain that lost the token alone, or a join cut
+    /// off before it wrote the token, reads the same; joining the
+    /// account again is the way back from each.
+    SignedOut,
 }
 
 /// What a server says about itself, and whether this build can speak to

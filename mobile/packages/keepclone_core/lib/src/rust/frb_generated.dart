@@ -1534,6 +1534,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  NoAccountCause dco_decode_box_autoadd_no_account_cause(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_no_account_cause(raw);
+  }
+
+  @protected
   Note dco_decode_box_autoadd_note(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_note(raw);
@@ -1561,6 +1567,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PassOutcome dco_decode_box_autoadd_pass_outcome(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_pass_outcome(raw);
+  }
+
+  @protected
+  Phase dco_decode_box_autoadd_phase(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_phase(raw);
   }
 
   @protected
@@ -1955,7 +1967,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 2:
         return CoreEvent_StatusChanged();
       case 3:
-        return CoreEvent_PhaseChanged(phase: dco_decode_phase(raw[1]));
+        return CoreEvent_PhaseChanged(
+          phase: dco_decode_box_autoadd_phase(raw[1]),
+        );
       case 4:
         return CoreEvent_NoticeRaised(
           notice: dco_decode_box_autoadd_notice(raw[1]),
@@ -2426,6 +2440,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  NoAccountCause dco_decode_no_account_cause(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return NoAccountCause.values[raw as int];
+  }
+
+  @protected
   Note dco_decode_note(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -2584,6 +2604,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  NoAccountCause? dco_decode_opt_box_autoadd_no_account_cause(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_no_account_cause(raw);
+  }
+
+  @protected
   RecordKind? dco_decode_opt_box_autoadd_record_kind(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_record_kind(raw);
@@ -2642,7 +2668,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   Phase dco_decode_phase(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
-    return Phase.values[raw as int];
+    switch (raw[0]) {
+      case 0:
+        return Phase_NoAccount(
+          cause: dco_decode_opt_box_autoadd_no_account_cause(raw[1]),
+        );
+      case 1:
+        return Phase_Enrolled();
+      case 2:
+        return Phase_Open();
+      default:
+        throw Exception("unreachable");
+    }
   }
 
   @protected
@@ -2746,7 +2783,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 14:
         return Reply_Bytes(bytes: dco_decode_list_prim_u_8_strict(raw[1]));
       case 15:
-        return Reply_Phase(phase: dco_decode_phase(raw[1]));
+        return Reply_Phase(phase: dco_decode_box_autoadd_phase(raw[1]));
       case 16:
         return Reply_ServerDescribed(
           server: dco_decode_box_autoadd_server_description(raw[1]),
@@ -3224,6 +3261,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  NoAccountCause sse_decode_box_autoadd_no_account_cause(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_no_account_cause(deserializer));
+  }
+
+  @protected
   Note sse_decode_box_autoadd_note(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_note(deserializer));
@@ -3253,6 +3298,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_pass_outcome(deserializer));
+  }
+
+  @protected
+  Phase sse_decode_box_autoadd_phase(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_phase(deserializer));
   }
 
   @protected
@@ -3694,7 +3745,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 2:
         return CoreEvent_StatusChanged();
       case 3:
-        var var_phase = sse_decode_phase(deserializer);
+        var var_phase = sse_decode_box_autoadd_phase(deserializer);
         return CoreEvent_PhaseChanged(phase: var_phase);
       case 4:
         var var_notice = sse_decode_box_autoadd_notice(deserializer);
@@ -4296,6 +4347,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  NoAccountCause sse_decode_no_account_cause(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return NoAccountCause.values[inner];
+  }
+
+  @protected
   Note sse_decode_note(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_view = sse_decode_u_32(deserializer);
@@ -4481,6 +4539,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  NoAccountCause? sse_decode_opt_box_autoadd_no_account_cause(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_no_account_cause(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   RecordKind? sse_decode_opt_box_autoadd_record_kind(
     SseDeserializer deserializer,
   ) {
@@ -4567,8 +4638,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   Phase sse_decode_phase(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    var inner = sse_decode_i_32(deserializer);
-    return Phase.values[inner];
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_cause = sse_decode_opt_box_autoadd_no_account_cause(
+          deserializer,
+        );
+        return Phase_NoAccount(cause: var_cause);
+      case 1:
+        return Phase_Enrolled();
+      case 2:
+        return Phase_Open();
+      default:
+        throw UnimplementedError('');
+    }
   }
 
   @protected
@@ -4692,7 +4776,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_bytes = sse_decode_list_prim_u_8_strict(deserializer);
         return Reply_Bytes(bytes: var_bytes);
       case 15:
-        var var_phase = sse_decode_phase(deserializer);
+        var var_phase = sse_decode_box_autoadd_phase(deserializer);
         return Reply_Phase(phase: var_phase);
       case 16:
         var var_server = sse_decode_box_autoadd_server_description(
@@ -5267,6 +5351,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_no_account_cause(
+    NoAccountCause self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_no_account_cause(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_note(Note self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_note(self, serializer);
@@ -5300,6 +5393,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_pass_outcome(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_phase(Phase self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_phase(self, serializer);
   }
 
   @protected
@@ -5732,7 +5831,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(2, serializer);
       case CoreEvent_PhaseChanged(phase: final phase):
         sse_encode_i_32(3, serializer);
-        sse_encode_phase(phase, serializer);
+        sse_encode_box_autoadd_phase(phase, serializer);
       case CoreEvent_NoticeRaised(notice: final notice):
         sse_encode_i_32(4, serializer);
         sse_encode_box_autoadd_notice(notice, serializer);
@@ -6278,6 +6377,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_no_account_cause(
+    NoAccountCause self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_note(Note self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.view, serializer);
@@ -6443,6 +6551,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_no_account_cause(
+    NoAccountCause? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_no_account_cause(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_record_kind(
     RecordKind? self,
     SseSerializer serializer,
@@ -6524,7 +6645,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_phase(Phase self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_i_32(self.index, serializer);
+    switch (self) {
+      case Phase_NoAccount(cause: final cause):
+        sse_encode_i_32(0, serializer);
+        sse_encode_opt_box_autoadd_no_account_cause(cause, serializer);
+      case Phase_Enrolled():
+        sse_encode_i_32(1, serializer);
+      case Phase_Open():
+        sse_encode_i_32(2, serializer);
+    }
   }
 
   @protected
@@ -6629,7 +6758,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_list_prim_u_8_strict(bytes, serializer);
       case Reply_Phase(phase: final phase):
         sse_encode_i_32(15, serializer);
-        sse_encode_phase(phase, serializer);
+        sse_encode_box_autoadd_phase(phase, serializer);
       case Reply_ServerDescribed(server: final server):
         sse_encode_i_32(16, serializer);
         sse_encode_box_autoadd_server_description(server, serializer);

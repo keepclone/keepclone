@@ -61,7 +61,7 @@ pub mod account_api {
     };
 }
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-pub use application::{Application, Phase, Session};
+pub use application::{Application, NoAccountCause, Phase, Session};
 /// The note model and the label entry a shell renders, as the document
 /// crate defines them; and the clock a shell may hand the account.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]

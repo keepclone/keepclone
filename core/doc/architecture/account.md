@@ -337,9 +337,8 @@ compiles and cannot tell the time.
 ## The phases a session puts in front of the ladder
 
 The ladder above is what happens; the phases are what a shell is allowed
-to ask for. Nothing in the core used to say "this device is enrolled" —
-the Dart gate derived it from two reads — and `Session` now does, from
-three: the `KEYRING_ENTRY`, the `DEVICE_TOKEN_ENTRY` and
+to ask for. `Session` says which one this device is in, from three
+reads: the `KEYRING_ENTRY`, the `DEVICE_TOKEN_ENTRY` and
 `account_settings_id` in `meta`. A device holding all three is
 `Enrolled`; one missing any of them is `NoAccount`, which is also what a
 keychain that lost the keyring looks like and is deliberately treated
@@ -367,6 +366,16 @@ seeing a refusal or a pass that ended `SignedOut`, rather than waiting
 to be told, so a refused call and the account's `signed_out` state reach
 the same place. That is the same split the two secret-store entries
 exist for (ADR-0008).
+
+**That state is recognisable, so `NoAccount` says when it is found.**
+A bound database and a keyring with no token is what the drop leaves,
+and it reads as `NoAccount { cause: SignedOut }` wherever it is found —
+from the drop onwards, across restarts, until the device joins an
+account again or signs out. A join cut off between binding the
+database and writing the token leaves the same state and reads the
+same. A sign-out removes all three and a fresh install has none, so
+neither carries a cause. Revoked, inactive for 90
+days and an unknown token are one bodiless 401 and one cause.
 
 The whole routing rule, the events and the vocabulary are on
 [`application-api.md`](application-api.md).

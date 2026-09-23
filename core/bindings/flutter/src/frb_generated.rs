@@ -913,6 +913,15 @@ let _: String = mime;
     }
     match None::<keepclone_core::application::messages::PassOutcome>.unwrap() { keepclone_core::application::messages::PassOutcome::Completed => {},keepclone_core::application::messages::PassOutcome::Unreachable => {},keepclone_core::application::messages::PassOutcome::ServerUnavailable { status } => { let _: u16 = status;
  },keepclone_core::application::messages::PassOutcome::UpgradeRequired => {},keepclone_core::application::messages::PassOutcome::SignedOut => {} }
+    match None::<keepclone_core::application::messages::Phase>.unwrap() {
+        keepclone_core::application::messages::Phase::NoAccount { cause } => {
+            let _: Option<
+                keepclone_core::application::messages::NoAccountCause,
+            > = cause;
+        }
+        keepclone_core::application::messages::Phase::Enrolled => {}
+        keepclone_core::application::messages::Phase::Open => {}
+    }
     {
         let PreviewLine =
             None::<keepclone_core::application::messages::PreviewLine>.unwrap();
@@ -2886,6 +2895,21 @@ impl SseDecode for keepclone_core::application::messages::Mark {
     }
 }
 
+impl SseDecode for keepclone_core::application::messages::NoAccountCause {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => {
+                keepclone_core::application::messages::NoAccountCause::SignedOut
+            }
+            _ => unreachable!("Invalid variant for NoAccountCause: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for keepclone_core::application::messages::Note {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -3125,6 +3149,21 @@ impl SseDecode for Option<i64> {
     }
 }
 
+impl SseDecode
+    for Option<keepclone_core::application::messages::NoAccountCause>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<keepclone_core::application::messages::NoAccountCause>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<keepclone_core::application::messages::RecordKind> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -3243,13 +3282,24 @@ impl SseDecode for keepclone_core::application::messages::Phase {
     fn sse_decode(
         deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
     ) -> Self {
-        let mut inner = <i32>::sse_decode(deserializer);
-        return match inner {
-            0 => keepclone_core::application::messages::Phase::NoAccount,
-            1 => keepclone_core::application::messages::Phase::Enrolled,
-            2 => keepclone_core::application::messages::Phase::Open,
-            _ => unreachable!("Invalid variant for Phase: {}", inner),
-        };
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_cause = <Option<
+                    keepclone_core::application::messages::NoAccountCause,
+                >>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Phase::NoAccount{cause: var_cause};
+            }
+            1 => {
+                return keepclone_core::application::messages::Phase::Enrolled;
+            }
+            2 => {
+                return keepclone_core::application::messages::Phase::Open;
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
     }
 }
 
@@ -5248,6 +5298,32 @@ impl
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::NoAccountCause>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self.0 {
+                    keepclone_core::application::messages::NoAccountCause::SignedOut => 0.into_dart(),
+                    _ => unreachable!(),
+                }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::NoAccountCause>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::NoAccountCause>,
+    > for keepclone_core::application::messages::NoAccountCause
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::NoAccountCause> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
     for FrbWrapper<keepclone_core::application::messages::Note>
 {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
@@ -5489,14 +5565,20 @@ impl flutter_rust_bridge::IntoDart
 {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self.0 {
-            keepclone_core::application::messages::Phase::NoAccount => {
-                0.into_dart()
+            keepclone_core::application::messages::Phase::NoAccount {
+                cause,
+            } => {
+                [0.into_dart(), cause.into_into_dart().into_dart()].into_dart()
             }
             keepclone_core::application::messages::Phase::Enrolled => {
-                1.into_dart()
+                [1.into_dart()].into_dart()
             }
-            keepclone_core::application::messages::Phase::Open => 2.into_dart(),
-            _ => unreachable!(),
+            keepclone_core::application::messages::Phase::Open => {
+                [2.into_dart()].into_dart()
+            }
+            _ => {
+                unimplemented!("");
+            }
         }
     }
 }
@@ -7372,6 +7454,17 @@ impl SseEncode for keepclone_core::application::messages::Mark {
     }
 }
 
+impl SseEncode for keepclone_core::application::messages::NoAccountCause {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <i32>::sse_encode(match self {keepclone_core::application::messages::NoAccountCause::SignedOut => { 0 }
+ _ => { unimplemented!(""); }}, serializer);
+    }
+}
+
 impl SseEncode for keepclone_core::application::messages::Note {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -7542,6 +7635,23 @@ impl SseEncode for Option<i64> {
     }
 }
 
+impl SseEncode
+    for Option<keepclone_core::application::messages::NoAccountCause>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <keepclone_core::application::messages::NoAccountCause>::sse_encode(
+                value, serializer,
+            );
+        }
+    }
+}
+
 impl SseEncode for Option<keepclone_core::application::messages::RecordKind> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -7643,17 +7753,23 @@ impl SseEncode for keepclone_core::application::messages::Phase {
         self,
         serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
     ) {
-        <i32>::sse_encode(
-            match self {
-                keepclone_core::application::messages::Phase::NoAccount => 0,
-                keepclone_core::application::messages::Phase::Enrolled => 1,
-                keepclone_core::application::messages::Phase::Open => 2,
-                _ => {
-                    unimplemented!("");
-                }
-            },
-            serializer,
-        );
+        match self {
+            keepclone_core::application::messages::Phase::NoAccount {
+                cause,
+            } => {
+                <i32>::sse_encode(0, serializer);
+                <Option<keepclone_core::application::messages::NoAccountCause>>::sse_encode(cause, serializer);
+            }
+            keepclone_core::application::messages::Phase::Enrolled => {
+                <i32>::sse_encode(1, serializer);
+            }
+            keepclone_core::application::messages::Phase::Open => {
+                <i32>::sse_encode(2, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
     }
 }
 

@@ -524,7 +524,7 @@ FakeCoreClient _core({
       return const Reply.started();
     }
     if (open && command is Command_Phase) {
-      return const Reply.phase(phase: Phase.open);
+      return const Reply.phase(phase: Phase.open());
     }
     if (answeringLabels && command is Command_Labels) {
       return const Reply.labels(labels: _labels);
