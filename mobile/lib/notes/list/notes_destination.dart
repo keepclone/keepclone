@@ -2,8 +2,9 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/core_bindings.dart';
 
-/// Which of the list's views is showing: the notes, the archive, or one
-/// label's notes — a [ViewFilter] and the title the app bar says it by.
+/// Which of the list's views is showing: the notes, the archive, one
+/// label's notes or the trash — a [ViewFilter] and the title the app bar
+/// says it by.
 ///
 /// **One screen, several destinations.** The drawer sets one of these
 /// and the view is re-opened under its filter; no route is pushed. The
@@ -22,6 +23,8 @@ class NotesDestination {
 
   static const archive = NotesDestination._(ViewFilter.archive(), 'Archive');
 
+  static const trash = NotesDestination._(ViewFilter.trash(), 'Trash');
+
   final ViewFilter filter;
 
   /// What the app bar says, which is how a person knows which view is
@@ -31,6 +34,10 @@ class NotesDestination {
   /// Whether the batch bar's overflow offers `Unarchive` rather than
   /// `Archive`.
   bool get isArchive => filter is ViewFilter_Archive;
+
+  /// Whether the list draws the trash: its bar, its window line and its
+  /// cards' own actions, with no plus and no selection.
+  bool get isTrash => filter is ViewFilter_Trash;
 
   /// What an empty view of this destination says. A label's view is
   /// empty while the label holds no notes; one whose label is deleted

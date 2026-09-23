@@ -8,9 +8,11 @@ traps that bind the layout.
 
 ```text
 lib/notes/list/
-  notes_list_screen.dart     the scaffold, the two app bars, the
-                             two sections over one scroll view, the
-                             drawer hook, the plus, the pause, the batch
+  notes_list_screen.dart     the scaffold, its app bars, the two
+                             sections over one scroll view or the
+                             trash, the destination showing and the
+                             trash's actions while it shows, the drawer
+                             hook, the plus, the pause, the batch
                              runs, where a drag is offered, the move a
                              drop sends, and their sentences
   masonry_section.dart       one section's masonry, and the host of a
@@ -27,9 +29,12 @@ lib/notes/list/
                              each answered
   notes_destination.dart     a view the drawer shows: a filter and the
                              title beside it
-  trash_screen.dart          the trash: the same view under the Trash
-                             filter, the window line, one masonry,
-                             Empty trash, the read-only editor push
+  trash_view.dart            the trash as a destination draws it: its
+                             bar with Empty trash, the window line, one
+                             masonry with each card's action row
+  trash_actions.dart         what the trash sends while it shows: the
+                             window read, restore, delete forever and
+                             Empty trash, one at a time
   layout/                    the packing, the sliver adapter, the
                              height prediction, the reserved picture
                              boxes, and where a point drops a card

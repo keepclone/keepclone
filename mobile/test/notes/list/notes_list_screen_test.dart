@@ -1,11 +1,12 @@
 import 'package:checks/checks.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide Card;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/notes/labels/labels_screen.dart';
 import 'package:keepclone/notes/list/notes_list_screen.dart';
-import 'package:keepclone/notes/list/trash_screen.dart';
 import 'package:keepclone/notes/list/widgets/note_card.dart';
+import 'package:keepclone/notes/list/widgets/selection_app_bar.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
@@ -567,17 +568,33 @@ void main() {
       expect(find.byType(LabelsScreen), findsOneWidget);
       check(createRowFocused(tester)).isTrue();
     });
+  });
 
-    testWidgets('Trash opens the trash under the device\'s sort, with the '
-        'list paused behind it', (tester) async {
+  group('the trash, as a destination', () {
+    Future<void> choose(WidgetTester tester, String title) async {
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: find.byType(Drawer), matching: find.text(title)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Finder titled(String title) =>
+        find.descendant(of: find.byType(AppBar), matching: find.text(title));
+
+    testWidgets('Trash shows in place, under the menu button, titled '
+        'Trash, re-opened under the device\'s sort', (tester) async {
       final account = _Account(cards: [_card('a')])
         ..sort = const ViewSort.title(zToA: false);
       await _pump(tester, account);
       account.viewId = 'view-trash';
 
-      await openTheDrawerAndTap(tester, 'Trash');
+      await choose(tester, 'Trash');
 
-      expect(find.byType(TrashScreen), findsOneWidget);
+      expect(find.byTooltip('Open navigation menu'), findsOneWidget);
+      expect(find.byType(BackButton), findsNothing);
+      expect(titled('Trash'), findsOneWidget);
       check(account.core.commands.whereType<Command_OpenView>().last).equals(
         const Command.openView(
               sort: ViewSort.title(zToA: false),
@@ -585,29 +602,32 @@ void main() {
             )
             as Command_OpenView,
       );
+      check(
+        account.core.commands.whereType<Command_CloseView>().single.viewId,
+      ).equals('view-1');
+    });
 
-      // A change to the notes while the trash is on top is drawn on
-      // return, and not before.
-      account.cards = [_card('a'), _card('b')];
-      account.core.raise(
-        const CoreEvent.viewChanged(
-          viewId: 'view-1',
-          from: 0,
-          to: 2,
-          origin: Origin.remote(),
-        ),
-      );
-      await tester.pumpAndSettle();
-      Iterable<Command_ViewCount> countsOfTheList() => account.core.commands
-          .whereType<Command_ViewCount>()
-          .where((count) => count.viewId == 'view-1');
-      check(countsOfTheList()).length.equals(1);
+    testWidgets('under Trash there is no plus and a long press selects '
+        'nothing; Notes brings the plus back', (tester) async {
+      final account = _Account(cards: [_card('a')]);
+      await _pump(tester, account);
+      await choose(tester, 'Trash');
 
-      await tester.pageBack();
+      expect(find.byTooltip('New note'), findsNothing);
+      final press = await tester.startGesture(tester.getCenter(find.text('a')));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      expect(find.byType(SelectionAppBar), findsNothing);
+      expect(titled('Trash'), findsOneWidget);
+      await press.cancel();
       await tester.pumpAndSettle();
 
-      check(countsOfTheList()).length.equals(2);
-      expect(find.text('b'), findsOneWidget);
+      await choose(tester, 'Notes');
+
+      check(
+        account.core.commands.whereType<Command_OpenView>().last.filter,
+      ).equals(const ViewFilter.notes());
+      expect(titled('Notes'), findsOneWidget);
+      expect(find.byTooltip('New note'), findsOneWidget);
     });
   });
 }

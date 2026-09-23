@@ -1,13 +1,15 @@
 import 'dart:async';
 
 import 'package:checks/checks.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide Card;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/editor/note_editor_screen.dart';
-import 'package:keepclone/notes/list/trash_screen.dart';
+import 'package:keepclone/notes/list/notes_list_screen.dart';
 import 'package:keepclone/notes/list/widgets/note_card.dart';
+import 'package:keepclone/notes/list/widgets/selection_app_bar.dart';
 import 'package:keepclone/notes/list/widgets/trash_card_actions.dart';
 
 import '../../support/fake_core_client.dart';
@@ -87,12 +89,21 @@ final class _Trash {
   String get viewId => 'view-$_opened';
 
   List<_Note> _in(ViewFilter filter) => [
-    if (filter is ViewFilter_Trash)
-      for (final note in notes)
-        if (note.trashed) note,
+    for (final note in notes)
+      if (filter is ViewFilter_Trash ? note.trashed : !note.trashed) note,
   ];
 
   Reply _answer(Command command) => switch (command) {
+    Command_Settings() => const Reply.settings(
+      settings: Settings(
+        account: AccountSettings(
+          trashWindowDays: 7,
+          snapshotCadenceSeconds: 60,
+          recoveryKitSaved: true,
+        ),
+        device: DeviceSettings(noteSort: ViewSort.manual()),
+      ),
+    ),
     Command_TrashWindow() when refusingWindow => const Reply.refused(
       failure: Failure.internal(message: 'core-words'),
     ),
@@ -222,7 +233,9 @@ final class _Trash {
       core.commands.skip(from).whereType<T>().toList();
 }
 
-/// The trash pushed over a host, so backing out has somewhere to go.
+/// The list pushed over a host, so backing out has somewhere to go, and
+/// the drawer's Trash chosen on it — in [columnCount] columns, which the
+/// list's own toggle sets before the trash is shown.
 Future<void> _pump(
   WidgetTester tester,
   CoreClient core, {
@@ -232,31 +245,42 @@ Future<void> _pump(
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    MaterialApp(
-      home: _Host(
-        screen: TrashScreen(
-          core: core,
-          sort: const ViewSort.manual(),
-          columnCount: columnCount,
-        ),
-      ),
-    ),
+  await tester.pumpWidget(MaterialApp(home: _Host(screen: _listOver(core))));
+  await tester.tap(find.text('open the list'));
+  await tester.pumpAndSettle();
+  if (columnCount == 1) {
+    await tester.tap(find.byTooltip('List view'));
+    await tester.pumpAndSettle();
+  }
+  await _choose(tester, 'Trash');
+}
+
+NotesListScreen _listOver(CoreClient core) => NotesListScreen(
+  core: core,
+  onAccount: () async {},
+  onSettings: () async {},
+);
+
+/// Opens the drawer and chooses the destination titled [title].
+Future<void> _choose(WidgetTester tester, String title) async {
+  await tester.tap(find.byTooltip('Open navigation menu'));
+  await tester.pumpAndSettle();
+  await tester.tap(
+    find.descendant(of: find.byType(Drawer), matching: find.text(title)),
   );
-  await tester.tap(find.text('open the trash'));
   await tester.pumpAndSettle();
 }
 
-/// The route the host last pushed the trash on, so a test can take the
+/// The route the host last pushed the list on, so a test can take the
 /// screen away while a question it asked is still up.
-Route<void>? _trashRoute;
+Route<void>? _listRoute;
 
-/// Takes the trash off the navigator from under whatever is above it —
+/// Takes the list off the navigator from under whatever is above it —
 /// what a sign-out does to a screen with a dialog open over it.
-Future<void> _removeTheTrash(WidgetTester tester) async {
+Future<void> _removeTheList(WidgetTester tester) async {
   tester
       .state<NavigatorState>(find.byType(Navigator).first)
-      .removeRoute(_trashRoute!);
+      .removeRoute(_listRoute!);
   await tester.pump();
 }
 
@@ -272,8 +296,8 @@ class _Host extends StatelessWidget {
         child: FilledButton(
           onPressed: () => Navigator.of(
             context,
-          ).push(_trashRoute = MaterialPageRoute<void>(builder: (_) => screen)),
-          child: const Text('open the trash'),
+          ).push(_listRoute = MaterialPageRoute<void>(builder: (_) => screen)),
+          child: const Text('open the list'),
         ),
       ),
     );
@@ -316,21 +340,37 @@ Future<void> _emptyTheTrash(WidgetTester tester) async {
 
 void main() {
   group('the view', () {
-    testWidgets('is opened under the Trash filter and closed with the '
-        'screen', (tester) async {
+    testWidgets('is opened under the Trash filter and closed on leaving '
+        'it', (tester) async {
       final trash = _Trash([_Note('a')]);
       await _pump(tester, trash.core);
+      final trashView = trash.viewId;
 
       check(
-        trash.core.commands.whereType<Command_OpenView>().single.filter,
+        trash.core.commands.whereType<Command_OpenView>().last.filter,
       ).equals(const ViewFilter.trash());
       expect(find.text('a'), findsOneWidget);
 
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+      await _choose(tester, 'Notes');
 
-      check(trash.closed).deepEquals([trash.viewId]);
+      check(trash.closed).contains(trashView);
+      check(trash.closed).not((it) => it.contains(trash.viewId));
     });
+
+    for (final destination in ['Archive', 'Trash']) {
+      testWidgets('back from $destination leaves the screen', (tester) async {
+        final trash = _Trash([_Note('a')]);
+        await _pump(tester, trash.core);
+        await _choose(tester, destination);
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+
+        await navigator.maybePop();
+        await tester.pumpAndSettle();
+
+        expect(find.byType(NotesListScreen), findsNothing);
+        expect(find.text('open the list'), findsOneWidget);
+      });
+    }
 
     testWidgets('states the window TrashWindow answered, not seven days', (
       tester,
@@ -348,12 +388,10 @@ void main() {
     testWidgets('follows a different window on a re-open', (tester) async {
       final trash = _Trash([_Note('a')])..windowDays = 30;
       await _pump(tester, trash.core);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+      await _choose(tester, 'Notes');
       trash.windowDays = 1;
 
-      await tester.tap(find.text('open the trash'));
-      await tester.pumpAndSettle();
+      await _choose(tester, 'Trash');
 
       expect(
         find.text('Notes in Trash are deleted after 1 day.'),
@@ -441,6 +479,33 @@ void main() {
 
       expect(find.text('Nothing in Trash'), findsOneWidget);
       expect(find.byTooltip('More options'), findsNothing);
+    });
+
+    testWidgets('under the manual sort a card held and moved lifts '
+        'nothing, selects nothing and sends nothing', (tester) async {
+      final trash = _Trash([_Note('a'), _Note('b'), _Note('c')]);
+      await _pump(tester, trash.core);
+      final from = trash.core.commands.length;
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('a')),
+      );
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      await gesture.moveBy(const Offset(0, kTouchSlop + 2));
+      await tester.pump();
+      await gesture.moveTo(tester.getCenter(find.text('c')));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('a'), findsOneWidget);
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(trash.sentSince<Command_MoveNote>(from)).isEmpty();
+      expect(find.byType(FloatingActionButton), findsNothing);
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('Trash')),
+        findsOneWidget,
+      );
     });
   });
 
@@ -560,7 +625,7 @@ void main() {
       await tester.tap(_action('Delete forever', 'a'));
       await tester.pumpAndSettle();
 
-      await _removeTheTrash(tester);
+      await _removeTheList(tester);
       await tester.tap(find.widgetWithText(TextButton, 'Delete forever'));
       await tester.pumpAndSettle();
 
@@ -661,6 +726,54 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('core-words'), findsNothing);
+    });
+
+    testWidgets('a refusal that lands after the trash was left says '
+        'nothing on the view chosen', (tester) async {
+      final trash = _Trash([_Note('a'), _Note('n')])..refusing.add('a');
+      trash.notes.last.trashed = false;
+      final withheld = _Withholding(
+        trash.core,
+        (command) => command is Command_Restore,
+      );
+      await _pump(tester, withheld);
+
+      await tester.tap(_action('Restore', 'a'));
+      await tester.pump();
+      await _choose(tester, 'Notes');
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      expect(find.text('n'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.textContaining('no longer in the trash'), findsNothing);
+    });
+
+    testWidgets('a selection made on Notes is gone in the trash and on '
+        'the way back', (tester) async {
+      final trash = _Trash([_Note('a'), _Note('n')]);
+      trash.notes.last.trashed = false;
+      await _pump(tester, trash.core);
+      await _choose(tester, 'Notes');
+      await tester.longPress(find.text('n'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectionAppBar), findsOneWidget);
+
+      tester.state<ScaffoldState>(find.byType(Scaffold).last).openDrawer();
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: find.byType(Drawer), matching: find.text('Trash')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SelectionAppBar), findsNothing);
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('Trash')),
+        findsOneWidget,
+      );
+      await _choose(tester, 'Notes');
+      expect(find.byType(SelectionAppBar), findsNothing);
+      expect(find.byTooltip('New note'), findsOneWidget);
     });
 
     testWidgets('a reply that lands after the screen went touches nothing', (
@@ -772,7 +885,7 @@ void main() {
       final from = trash.core.commands.length;
       await _emptyTheTrash(tester);
 
-      await _removeTheTrash(tester);
+      await _removeTheList(tester);
       await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
       await tester.pumpAndSettle();
 
@@ -898,6 +1011,42 @@ void main() {
       );
       expect(find.textContaining('core-words'), findsNothing);
       expect(find.byType(NoteCard), findsNWidgets(2));
+    });
+
+    testWidgets('a destination chosen during the run is left open and '
+        'unpaused, even when part of the run was refused', (tester) async {
+      final trash = _Trash([_Note('a'), _Note('b'), _Note('n')])
+        ..refusing.add('b');
+      trash.notes.last.trashed = false;
+      final withheld = _Withholding(
+        trash.core,
+        (command) => command is Command_DeleteForever,
+      );
+      await _pump(tester, withheld);
+      await _emptyTheTrash(tester);
+      await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
+      await tester.pump();
+
+      await _choose(tester, 'Notes');
+      withheld.release();
+      await tester.pumpAndSettle();
+      trash.notes.add(_Note('m')..trashed = false);
+      trash.core.raise(
+        CoreEvent.viewChanged(
+          viewId: trash.viewId,
+          from: 0,
+          to: 2,
+          origin: const Origin.remote(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      check(
+        trash.core.commands.whereType<Command_OpenView>().last.filter,
+      ).equals(const ViewFilter.notes());
+      expect(find.text('n'), findsOneWidget);
+      expect(find.text('m'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     testWidgets('a run whose screen went meanwhile touches nothing', (

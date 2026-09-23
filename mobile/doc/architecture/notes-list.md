@@ -258,8 +258,8 @@ feedback. The drawer is drawn whole so that each unit changes one tile
 rather than re-laying the drawer out; a tile that is not built yet
 answers a tap by saying so. The label rows sit under a `Labels`
 heading, drawn with no labels too; its Edit and Create new label push
-the labels screen (`architecture/labels.md`), and Trash pushes the
-trash, below.
+the labels screen (`architecture/labels.md`), and Trash is a
+destination, below.
 Settings and Account are callbacks, `onSettings` and `onAccount`, run
 under the same pause as a pushed screen: both are pushed by the
 composition root, which already reaches the slices they belong to
@@ -314,7 +314,8 @@ sort, and in the archive or a label view, the press selects and nothing
 lifts — and nothing says so, as in Keep. The other sorts are the notes'
 own dates and title, with nothing for a drag to write; the archive and
 a label view are the one order seen through a filter, where a drop
-would name neighbours nobody can see.
+would name neighbours nobody can see. In the trash a press neither
+selects nor lifts: its cards are drawn without a long press at all.
 
 ```text
 SC  one drag, two columns, Others; f is dragged over e
@@ -503,11 +504,14 @@ message, and it is the core's.
 
 ## One screen, several destinations
 
-The drawer's Notes, Archive and one row per untrashed label each set a
-`NotesDestination` — a `ViewFilter` and the title the app bar shows —
-on the one `NotesListScreen`. No route is pushed. A view's sort and
-filter are fixed when it is opened, so choosing a destination, or a
-sort from the sort sheet, is `OpenNotesView.showAnother`: the id is
+The drawer's Notes, one row per untrashed label, Archive and Trash each
+set a `NotesDestination` — a `ViewFilter` and the title the app bar
+shows — on the one `NotesListScreen`, and the drawer marks the one
+showing. No route is pushed, so the bar keeps the menu button, and back
+does the same from every destination: it leaves the app, as the old
+client's did. A view's sort and filter are fixed when it is opened, so
+choosing a destination, or a sort from the sort sheet, is
+`OpenNotesView.showAnother`: the id is
 cleared before anything is sent, the cards go with it, the old view is
 closed and the new one opened. Clearing the id first is what makes a
 window answer still in flight for the old view fail the generation
@@ -541,13 +545,22 @@ sort chosen. The sort already in force writes and re-opens nothing.
 
 ## The trash is the same view under another filter
 
-The drawer's Trash pushes `TrashScreen` under the list's pause — a
-route on top, not a destination, because nothing on it is what the
-list's bar and selection act on. It opens its own `OpenNotesView` under
-`ViewFilter.trash()` and the sort the list is showing, and draws it
-with the list's own `NoteCard`, metrics and masonry. Everything about
-the view's lifecycle — the generation guard, the `NoSuchView` re-open,
-the pause while the read-only editor is on top — is the list's, reused.
+The trash is `NotesDestination.trash`: the list's one `OpenNotesView`,
+re-opened under `ViewFilter.trash()` and the sort the list is showing,
+drawn with the list's own `NoteCard`, metrics and masonry. Everything
+about the view's lifecycle — the generation guard, the `NoSuchView`
+re-open, the pause while the read-only editor is on top — is the
+list's, because it is the list's view.
+
+Under it the screen draws `TrashAppBar` and `TrashView`
+(`trash_view.dart`): the menu button, `Trash`, `Empty trash` in the
+overflow and the sync indicator, with no sort and no column toggle;
+there is no plus, and nothing is selected. What the trash sends is a
+`TrashActions` (`trash_actions.dart`), made on entering the trash and
+disposed on leaving it, so a reply that lands after the person left
+says nothing. The questions — delete forever, Empty trash — are the
+screen's to ask; `TrashActions` is handed each one and sends only on a
+yes.
 
 What differs is what the trash is:
 
@@ -564,7 +577,9 @@ a tap:                          the editor with readOnly: true — the
 Empty trash:                    n DeleteForever through actOnEach, over
                                 the ids the view holds once the question
                                 is answered; the view paused for the run
-                                and drained once; a note gone elsewhere
+                                and drained once, in a finally, since a
+                                destination chosen mid-run opens on the
+                                same, still paused view; a note gone elsewhere
                                 is counted as no longer there, a note
                                 the core refuses as restored is passed
                                 over in silence, and the rest go
@@ -594,7 +609,7 @@ told.
 ```yaml
 trap:
   binds:
-    - mobile/lib/notes/list/trash_screen.dart
+    - mobile/lib/notes/list/trash_view.dart
     - mobile/lib/notes/list/widgets/trash_card_actions.dart
 ```
 

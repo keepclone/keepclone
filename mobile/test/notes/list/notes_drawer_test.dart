@@ -35,7 +35,6 @@ Future<List<NotesDestination>> _open(
           onDestination: shown.add,
           onLabels: () => _pushed.add('labels'),
           onCreateLabel: () => _pushed.add('create'),
-          onTrash: () => _pushed.add('trash'),
           onSettings: () => _pushed.add('settings'),
           onAccount: () {},
         ),
@@ -94,10 +93,30 @@ void main() {
     check(shown.single).equals(NotesDestination.archive);
   });
 
+  testWidgets('Trash shows the trash, and pushes nothing', (tester) async {
+    final shown = await _open(tester);
+
+    await tester.tap(find.text('Trash'));
+    await tester.pumpAndSettle();
+
+    check(shown.single).equals(NotesDestination.trash);
+    check(_pushed).isEmpty();
+    expect(find.byType(Drawer), findsNothing);
+  });
+
   testWidgets('the destination showing is the one marked', (tester) async {
     await _open(tester, showing: NotesDestination.label(_work));
 
     check(_marked(tester, 'Work')).isTrue();
+    check(_marked(tester, 'Notes')).isFalse();
+    check(_marked(tester, 'Archive')).isFalse();
+    check(_marked(tester, 'Trash')).isFalse();
+  });
+
+  testWidgets('Trash is marked while the trash is showing', (tester) async {
+    await _open(tester, showing: NotesDestination.trash);
+
+    check(_marked(tester, 'Trash')).isTrue();
     check(_marked(tester, 'Notes')).isFalse();
     check(_marked(tester, 'Archive')).isFalse();
   });
@@ -167,13 +186,13 @@ void main() {
   for (final (tile, asked) in [
     ('Edit', 'labels'),
     ('Create new label', 'create'),
-    ('Trash', 'trash'),
     ('Settings', 'settings'),
   ]) {
     for (final showing in [
       NotesDestination.notes,
       NotesDestination.archive,
       NotesDestination.label(_work),
+      NotesDestination.trash,
     ]) {
       testWidgets('$tile closes the drawer and asks for its screen, over '
           '${showing.title}', (tester) async {

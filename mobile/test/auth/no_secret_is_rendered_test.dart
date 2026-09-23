@@ -320,7 +320,10 @@ Future<void> _walkTheDrawer(WidgetTester tester, {bool refused = false}) async {
   await tester.pumpAndSettle();
   _nothingShows(tester);
   await _walkTheTrash(tester, refused: refused);
-  await tester.pageBack();
+  await _openTheDrawer(tester);
+  await tester.tap(
+    find.descendant(of: find.byType(Drawer), matching: find.text('Notes')),
+  );
   await tester.pumpAndSettle();
 
   for (final entry in ['Edit', 'Create new label']) {

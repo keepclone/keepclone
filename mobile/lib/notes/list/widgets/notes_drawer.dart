@@ -14,11 +14,11 @@ import '../notes_destination.dart';
 /// exists, and the sibling units that fill these in change one tile
 /// each rather than re-laying the drawer out.
 ///
-/// The label rows sit under a "Labels" heading whose Edit button, like
-/// Create new label, pushes the labels screen; Trash pushes the trash.
-/// Each is a screen of its own, pushed over the list rather than shown
-/// in it: none of them is a view of notes the list's bar and selection
-/// act on. The heading is drawn with no labels too, as the old client
+/// Notes, each label, Archive and Trash are destinations: the list shows
+/// them in place and the drawer marks the one showing. The label rows
+/// sit under a "Labels" heading whose Edit button, like Create new
+/// label, pushes the labels screen over the list: neither is a view of
+/// notes. The heading is drawn with no labels too, as the old client
 /// drew it.
 ///
 /// **The labels are drawn in the order `Labels` answered them**, which
@@ -34,7 +34,6 @@ class NotesDrawer extends StatelessWidget {
     required this.onDestination,
     required this.onLabels,
     required this.onCreateLabel,
-    required this.onTrash,
     required this.onSettings,
     required this.onAccount,
   });
@@ -55,7 +54,6 @@ class NotesDrawer extends StatelessWidget {
   /// Each of these pushes a screen. The drawer has closed by then.
   final VoidCallback onLabels;
   final VoidCallback onCreateLabel;
-  final VoidCallback onTrash;
   final VoidCallback onSettings;
   final VoidCallback onAccount;
 
@@ -107,10 +105,11 @@ class NotesDrawer extends StatelessWidget {
               icon: Icons.archive_outlined,
               destination: NotesDestination.archive,
             ),
-            _ScreenTile(
+            _DestinationTile(
+              showing: showing,
+              onDestination: onDestination,
               icon: Icons.delete_outline,
-              label: 'Trash',
-              onTap: onTrash,
+              destination: NotesDestination.trash,
             ),
             _ScreenTile(
               icon: Icons.settings_outlined,

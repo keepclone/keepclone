@@ -16,7 +16,9 @@ import 'masonry_section.dart';
 import 'notes_destination.dart';
 import 'open_notes_view.dart';
 import 'selection.dart';
-import 'trash_screen.dart';
+import 'trash_actions.dart';
+import 'trash_view.dart';
+import 'widgets/confirm_delete_forever.dart';
 import 'widgets/confirm_trash.dart';
 import 'widgets/note_colour_sheet.dart';
 import 'widgets/notes_drawer.dart';
@@ -79,6 +81,10 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// Which view is showing. Not persisted: Keep opens on the notes too.
   NotesDestination _showing = NotesDestination.notes;
 
+  /// What the trash sends, held while the trash is showing and disposed
+  /// on leaving it; null under every other destination.
+  TrashActions? _trash;
+
   /// The account's labels as `Labels` last answered them, for the drawer.
   List<core.Label> _labels = const [];
 
@@ -103,6 +109,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     _selection
       ..removeListener(_redraw)
       ..dispose();
+    _leaveTheTrash();
     _scroll.dispose();
     super.dispose();
   }
@@ -225,13 +232,20 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// A card's tap: the editor, or while selecting, in or out of the
   /// selection. The editor answers a note that is no longer there
   /// itself, so nothing is checked here first.
+  ///
+  /// Under the trash the editor is told the note refuses edits, because
+  /// nothing it reads says the note is trashed.
   Future<void> _tapped(core.Card card) async {
     if (_selection.isSelecting) {
       _selection.toggle(card.id);
       return;
     }
     await _pushAndDrainOnReturn(
-      NoteEditorScreen(core: widget.core, noteId: card.id),
+      NoteEditorScreen(
+        core: widget.core,
+        noteId: card.id,
+        readOnly: _showing.isTrash,
+      ),
     );
   }
 
@@ -478,11 +492,44 @@ class _NotesListScreenState extends State<NotesListScreen> {
 
   /// A destination from the drawer: the view is closed and another
   /// opened under its filter. No route is pushed.
+  ///
+  /// The trash's actions are made on entering it and disposed on
+  /// leaving it: a reply that lands after the trash went says nothing.
   Future<void> _show(NotesDestination destination) async {
     if (destination == _showing) return;
-    setState(() => _showing = destination);
+    setState(() {
+      _leaveTheTrash();
+      _showing = destination;
+      if (destination.isTrash) _trash = _enterTheTrash();
+    });
     await _view.showAnother(sort: _sort, filter: destination.filter);
   }
+
+  TrashActions _enterTheTrash() {
+    final actions = TrashActions(core: widget.core, view: _view, say: _say)
+      ..addListener(_redraw);
+    unawaited(actions.readWindow());
+    return actions;
+  }
+
+  void _leaveTheTrash() {
+    _trash
+      ?..removeListener(_redraw)
+      ..dispose();
+    _trash = null;
+  }
+
+  /// Asks, then deletes forever — the question is this screen's, the
+  /// sending the trash's.
+  void _deleteForever(core.Card card) => unawaited(
+    _trash?.deleteForever(card, confirm: () => confirmDeleteForever(context)),
+  );
+
+  void _emptyTrash() => unawaited(
+    _trash?.emptyTrash(
+      confirm: (count) => confirmEmptyTrash(context, count: count),
+    ),
+  );
 
   /// The account, under the same pause as the editor: a route on top is
   /// a route on top, whichever slice owns it.
@@ -509,7 +556,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
         if (!didPop) _selection.clear();
       },
       child: Scaffold(
-        appBar: selecting ? _selectionBar() : _listBar(),
+        appBar: selecting ? _selectionBar() : _bar(),
         drawer: NotesDrawer(
           showing: _showing,
           labels: _labels,
@@ -519,15 +566,6 @@ class _NotesListScreenState extends State<NotesListScreen> {
               unawaited(_theLabels(LabelsScreen.edit(core: widget.core))),
           onCreateLabel: () =>
               unawaited(_theLabels(LabelsScreen.create(core: widget.core))),
-          onTrash: () => unawaited(
-            _pushAndDrainOnReturn(
-              TrashScreen(
-                core: widget.core,
-                sort: _sort,
-                columnCount: _columnCount,
-              ),
-            ),
-          ),
           onSettings: () => unawaited(_theSettings()),
           onAccount: _theAccount,
         ),
@@ -537,7 +575,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
         // The edge swipe would fight the long press that starts a
         // selection, and the drawer goes nowhere a selection survives.
         drawerEnableOpenDragGesture: !selecting,
-        floatingActionButton: selecting
+        floatingActionButton: selecting || _showing.isTrash
             ? null
             : FloatingActionButton(
                 onPressed: _writeANewNote,
@@ -555,6 +593,16 @@ class _NotesListScreenState extends State<NotesListScreen> {
     onToggleColumns: () =>
         setState(() => _columnCount = _columnCount == 1 ? 2 : 1),
     onSort: () => unawaited(_chooseSort()),
+  );
+
+  PreferredSizeWidget _bar() {
+    final trash = _trash;
+    return trash == null ? _listBar() : _trashBar(trash);
+  }
+
+  PreferredSizeWidget _trashBar(TrashActions trash) => TrashAppBar(
+    offersEmpty: _view.cards.isNotEmpty && !trash.busy,
+    onEmpty: _emptyTrash,
   );
 
   PreferredSizeWidget _selectionBar() => SelectionAppBar(
@@ -586,6 +634,17 @@ class _NotesListScreenState extends State<NotesListScreen> {
     if (!_view.isOpen) {
       return const Center(child: CircularProgressIndicator());
     }
+    final trash = _trash;
+    if (trash != null) {
+      return TrashView(
+        cards: _view.cards,
+        actions: trash,
+        columnCount: _columnCount,
+        controller: _scroll,
+        onTap: _tapped,
+        onDeleteForever: _deleteForever,
+      );
+    }
     if (_view.cards.isEmpty) {
       return Center(child: Text(_showing.emptySentence));
     }
@@ -604,6 +663,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     NotesViewTrouble.coreIsGone => _coreIsGone,
     NotesViewTrouble.refused => switch (_view.refusal) {
       core.Failure_SignedOut() => _signedOut,
+      _ when _showing.isTrash => 'The trash could not be read. Try again.',
       _ => 'Your notes could not be read. Try again.',
     },
   };
