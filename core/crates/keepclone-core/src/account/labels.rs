@@ -42,6 +42,15 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(self.labels_view()?.1.resolve(label_id))
     }
 
+    /// Every id a note may carry for the label `label_id` resolves to:
+    /// its own and its aliases'. Empty when it resolves to nothing.
+    pub(super) fn carried_label_ids(
+        &mut self,
+        label_id: &str,
+    ) -> Result<BTreeSet<String>, AccountError> {
+        Ok(self.labels_view()?.1.carried_ids(label_id))
+    }
+
     /// Creates a label, or restores a trashed one of that name, and
     /// answers its id; `None` for an empty name or an active one's. The
     /// first label of the account creates the labels record and points
@@ -113,7 +122,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             }
             let mut note = self.stored_note(&note_id)?;
             note.stamp_commits_at(now);
-            if strip(&mut note, &carried)? {
+            if editor::remove_labels(&mut note, &carried)?.changed {
                 stored.push((note_id, note));
             }
         }
@@ -265,19 +274,6 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
 enum Write {
     RemovesAName,
     KeepsEveryName,
-}
-
-/// Takes every id in `carried` off a stored note, in one commit; answers
-/// whether it took any.
-fn strip(
-    note: &mut LoroDocument,
-    carried: &BTreeSet<String>,
-) -> Result<bool, AccountError> {
-    let mut stripped = false;
-    for id in carried {
-        stripped |= editor::remove_label(note, id)?.changed;
-    }
-    Ok(stripped)
 }
 
 fn random_id() -> Result<String, AccountError> {

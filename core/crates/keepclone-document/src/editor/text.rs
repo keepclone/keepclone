@@ -1,5 +1,6 @@
 //! Characters, marks, the title, the registers and the two sets.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::checklist::untick_items_holding_unticked_rows;
@@ -450,6 +451,23 @@ pub fn remove_label<D: Document>(
     }
     document.remove_label(id)?;
     Ok(finish(document, true))
+}
+
+/// Takes every id in `ids` off, one commit each; changed when any of
+/// them was carried.
+pub fn remove_labels<D: Document>(
+    document: &mut D,
+    ids: &BTreeSet<String>,
+) -> Result<Edit, DocumentError> {
+    let mut changed = false;
+    for id in ids {
+        changed |= remove_label(document, id)?.changed;
+    }
+    Ok(if changed {
+        Edit::changed()
+    } else {
+        Edit::unchanged()
+    })
 }
 
 /// Adds a blob reference; the same reference again writes nothing.

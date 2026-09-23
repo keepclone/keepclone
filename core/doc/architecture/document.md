@@ -435,9 +435,11 @@ the same name on `Session`, returning `Edit {changed, automatic,
 caret}`; `caret` is set where the operation decides where the caret
 goes. Four rules hold for all of them:
 
-- **One operation, one commit, one undo step.** The two exceptions are
-  the automatic edits below, each a second commit of its own. The
-  session's untick of a ticked item holding an unticked row (Checkboxes)
+- **One operation, one commit, one undo step.** The exceptions are the
+  two automatic edits below, each a second commit of its own, and
+  `remove_labels`, a commit per id it takes off, which the session
+  holds in one undo group so it stays one undo step. The session's
+  untick of a ticked item holding an unticked row (Checkboxes)
   is no operation: a commit outside undo, after an import, undo or redo.
 - **An operation that would change nothing writes nothing** — no commit,
   no undo step — because every change is a delta another device has to
@@ -1000,6 +1002,8 @@ clear_meta(key):          removes the key; a key the note does not
                           carry writes nothing
 add_label / remove_label: a member added, or a non-member removed,
                           writes nothing
+remove_labels(ids):       remove_label per id; through a session one
+                          undo step for all of them
 add_attachment(ref):      an identical reference writes nothing; the
                           same hash with other dimensions is a new add
 remove_attachment(hash):  every add of that hash

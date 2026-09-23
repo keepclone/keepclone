@@ -8,8 +8,10 @@
 
 mod support;
 
+use std::collections::BTreeSet;
+
 use keepclone_document::{
-    AttachmentRef, DocumentError, Heading, Mark, MetaKey, MetaValue,
+    AttachmentRef, DocumentError, Heading, Mark, MetaKey, MetaValue, editor,
 };
 use support::*;
 
@@ -623,6 +625,22 @@ fn labels_are_added_and_removed() {
 
     let labels: Vec<String> = session.note().labels.into_iter().collect();
     assert_eq!(labels, ["home"]);
+}
+
+#[test]
+fn removing_labels_a_note_does_not_carry_writes_nothing() {
+    let mut document = document_with(&[]);
+    editor::add_label(&mut document, "home").unwrap();
+    let absent = BTreeSet::from(["work".to_owned(), "trip".to_owned()]);
+    let mut session = session_over(reopened(&document)).0;
+
+    let edit = editor::remove_labels(&mut document, &absent).unwrap();
+    let through_session = session.remove_labels(&absent).unwrap();
+
+    assert!(!edit.changed);
+    assert!(!through_session.changed);
+    assert!(!session.can_undo(), "an undo step that undoes nothing");
+    assert_eq!(document.labels(), BTreeSet::from(["home".to_owned()]));
 }
 
 #[test]

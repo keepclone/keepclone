@@ -3,6 +3,7 @@
 //! Every operation's result is stored at once; the engine seals it after
 //! the cadence, or when the note closes.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use keepclone_document::{
@@ -197,10 +198,10 @@ enum NoteWrite {
         /// `None` clears the register.
         value: Option<MetaValue>,
     },
-    Label {
-        id: String,
-        carried: bool,
-    },
+    /// The one id given, as given: an alias stays an alias (ADR-0018).
+    AddLabel { id: String },
+    /// Every id of one label, so none of them resolves it back.
+    RemoveLabels { ids: BTreeSet<String> },
 }
 
 impl NoteWrite {
@@ -214,8 +215,8 @@ impl NoteWrite {
                 value: Some(value),
             } => session.set_meta(key, value),
             Self::Meta { key, value: None } => session.clear_meta(key),
-            Self::Label { id, carried: true } => session.add_label(&id),
-            Self::Label { id, carried: false } => session.remove_label(&id),
+            Self::AddLabel { id } => session.add_label(&id),
+            Self::RemoveLabels { ids } => session.remove_labels(&ids),
         }
     }
 
@@ -226,10 +227,8 @@ impl NoteWrite {
                 value: Some(value),
             } => editor::set_meta(note, key, value),
             Self::Meta { key, value: None } => editor::clear_meta(note, key),
-            Self::Label { id, carried: true } => editor::add_label(note, &id),
-            Self::Label { id, carried: false } => {
-                editor::remove_label(note, &id)
-            }
+            Self::AddLabel { id } => editor::add_label(note, &id),
+            Self::RemoveLabels { ids } => editor::remove_labels(note, &ids),
         }
     }
 }
@@ -491,15 +490,26 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     }
 
     /// Puts a label on the note or takes it off, `carried` saying which.
+    ///
+    /// Putting it on writes `label_id` as given. Taking it off resolves:
+    /// every id the label is carried under comes off — its own and its
+    /// aliases', so a merged label does not come back at the next read —
+    /// and `label_id` itself, so an id that resolves to nothing still
+    /// comes off.
     pub fn set_note_label(
         &mut self,
         note_id: &str,
         label_id: &str,
         carried: bool,
     ) -> Result<(), AccountError> {
-        let write = NoteWrite::Label {
-            id: label_id.to_owned(),
-            carried,
+        let write = if carried {
+            NoteWrite::AddLabel {
+                id: label_id.to_owned(),
+            }
+        } else {
+            let mut ids = self.carried_label_ids(label_id)?;
+            ids.insert(label_id.to_owned());
+            NoteWrite::RemoveLabels { ids }
         };
         self.apply_to_note(note_id, write)
     }

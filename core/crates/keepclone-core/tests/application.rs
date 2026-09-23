@@ -2,6 +2,8 @@
 //! cards it draws them from.
 #![allow(clippy::unwrap_used)]
 
+use std::collections::BTreeSet;
+
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
@@ -1584,4 +1586,205 @@ fn a_cleared_colour_converges_with_one_set_elsewhere() {
         here[0].colour.is_none()
             || here[0].colour.as_deref() == Some("#80D8FF")
     );
+}
+
+/// A laptop on which its own "work" and the phone's have merged, which
+/// two devices creating one name offline leave behind, and the two ids:
+/// the survivor, the one `Labels` lists, and the alias.
+fn a_merged_label(account: &TwoDevices) -> (Device, String, String) {
+    let mut laptop = account.device();
+    let mut phone = account.device();
+    let on_laptop = laptop.create_label("work").unwrap().unwrap();
+    let on_phone = phone.create_label("work").unwrap().unwrap();
+    account.clock.advance(CADENCE);
+    for _ in 0..2 {
+        pass(&mut laptop);
+        pass(&mut phone);
+    }
+    let survivor = laptop.resolve_label(&on_phone).unwrap().unwrap().0;
+    let alias = if survivor == on_laptop {
+        on_phone
+    } else {
+        on_laptop
+    };
+    (laptop, survivor, alias)
+}
+
+/// A closed note carrying exactly `label_ids`, written as given.
+fn a_note_carrying(device: &mut Device, label_ids: &[&str]) -> String {
+    let note_id = titled_note(device, "milk");
+    for label_id in label_ids {
+        add_label(device, &note_id, label_id);
+    }
+    note_id
+}
+
+/// Sends `command` for the device's one note, and answers the ids the
+/// note's own set holds afterwards and the chips its card draws.
+fn labels_after(
+    device: Device,
+    note_id: &str,
+    command: Command,
+) -> (BTreeSet<String>, Vec<String>) {
+    let mut shell = keepclone_core::Application::new(device);
+    assert_eq!(send(&mut shell, command), Reply::Done);
+    let chips = fresh_cards(&mut shell, ViewFilter::Notes)[0].labels.clone();
+    let mut device = shell.into_account();
+    (device.note(note_id).unwrap().labels, chips)
+}
+
+fn remove(note_id: &str, label_id: &str) -> Command {
+    Command::RemoveLabel {
+        note_id: note_id.to_owned(),
+        label_id: label_id.to_owned(),
+    }
+}
+
+#[test]
+fn a_label_taken_off_a_note_carrying_it_under_an_alias_stays_off() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    let note_id = a_note_carrying(&mut laptop, &[&alias]);
+
+    let (carried, chips) =
+        labels_after(laptop, &note_id, remove(&note_id, &survivor));
+
+    assert!(carried.is_empty(), "the note still carries {carried:?}");
+    assert!(chips.is_empty());
+}
+
+#[test]
+fn a_note_carrying_both_ids_of_a_merged_label_loses_both() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    let note_id = a_note_carrying(&mut laptop, &[&survivor, &alias]);
+
+    let (carried, chips) =
+        labels_after(laptop, &note_id, remove(&note_id, &survivor));
+
+    assert!(carried.is_empty(), "the note still carries {carried:?}");
+    assert!(chips.is_empty());
+}
+
+#[test]
+fn a_merged_label_comes_off_a_note_an_editor_holds_open() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    let note_id = a_note_carrying(&mut laptop, &[&survivor, &alias]);
+    laptop.open_note(&note_id).unwrap();
+
+    let (carried, chips) =
+        labels_after(laptop, &note_id, remove(&note_id, &survivor));
+
+    assert!(carried.is_empty(), "the note still carries {carried:?}");
+    assert!(chips.is_empty());
+}
+
+#[test]
+fn a_merged_label_taken_off_by_its_alias_comes_off() {
+    let account = TwoDevices::new();
+    let (mut laptop, _, alias) = a_merged_label(&account);
+    let note_id = a_note_carrying(&mut laptop, &[&alias]);
+
+    let (carried, chips) =
+        labels_after(laptop, &note_id, remove(&note_id, &alias));
+
+    assert!(carried.is_empty(), "the note still carries {carried:?}");
+    assert!(chips.is_empty());
+}
+
+#[test]
+fn a_label_id_the_account_does_not_know_still_comes_off() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let unknown = "a-label-this-account-never-had";
+    let note_id = a_note_carrying(&mut device, &[unknown]);
+
+    let (carried, _) =
+        labels_after(device, &note_id, remove(&note_id, unknown));
+
+    assert!(carried.is_empty(), "the note still carries {carried:?}");
+}
+
+#[test]
+fn adding_a_merged_label_by_its_alias_writes_the_alias_alone() {
+    let account = TwoDevices::new();
+    let (mut laptop, _, alias) = a_merged_label(&account);
+    let note_id = a_note_carrying(&mut laptop, &[]);
+    let add = Command::AddLabel {
+        note_id: note_id.clone(),
+        label_id: alias.clone(),
+    };
+
+    let (carried, chips) = labels_after(laptop, &note_id, add);
+
+    assert_eq!(carried, BTreeSet::from([alias]));
+    assert_eq!(chips, vec!["work".to_owned()]);
+}
+
+#[test]
+fn a_merged_label_taken_off_by_its_alias_takes_both_ids_off() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    let note_id = a_note_carrying(&mut laptop, &[&survivor, &alias]);
+
+    let (carried, chips) =
+        labels_after(laptop, &note_id, remove(&note_id, &alias));
+
+    assert!(carried.is_empty(), "the note still carries {carried:?}");
+    assert!(chips.is_empty());
+}
+
+#[test]
+fn a_merged_label_in_the_trash_comes_off_under_both_ids() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    laptop.trash_label(&survivor).unwrap();
+    let note_id = a_note_carrying(&mut laptop, &[&survivor, &alias]);
+
+    let (carried, _) =
+        labels_after(laptop, &note_id, remove(&note_id, &survivor));
+
+    assert!(carried.is_empty(), "the note still carries {carried:?}");
+}
+
+/// The chips of the device's one note, drawn by a view opened now.
+fn chips(shell: &mut Shell) -> Vec<String> {
+    fresh_cards(shell, ViewFilter::Notes)[0].labels.clone()
+}
+
+#[test]
+fn one_undo_puts_back_a_merged_label_an_open_note_lost_and_one_redo() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    let note_id = a_note_carrying(&mut laptop, &[&survivor, &alias]);
+    laptop.open_note(&note_id).unwrap();
+    let mut shell = keepclone_core::Application::new(laptop);
+    send(&mut shell, remove(&note_id, &survivor));
+
+    let note = || note_id.clone();
+    let undone = send(&mut shell, Command::Undo { note_id: note() });
+    let after_undo = chips(&mut shell);
+    let redone = send(&mut shell, Command::Redo { note_id: note() });
+    let after_redo = chips(&mut shell);
+
+    assert_eq!(after_undo, vec!["work".to_owned()]);
+    assert!(
+        matches!(
+            undone,
+            Reply::Edited {
+                can_undo: false,
+                ..
+            }
+        ),
+        "a second undo would bring back nothing visible: {undone:?}"
+    );
+    assert!(after_redo.is_empty(), "one redo left {after_redo:?}");
+    assert!(matches!(
+        redone,
+        Reply::Edited {
+            can_redo: false,
+            ..
+        }
+    ));
 }

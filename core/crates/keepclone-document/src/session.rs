@@ -20,6 +20,7 @@
 //! undo, so it is exactly one undo step, and the editor ends the typing
 //! step before writing it so the two never merge.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::document::{Document, DocumentError, ImportOutcome, TextChange};
@@ -412,6 +413,20 @@ impl<D: Document> Session<D> {
 
     pub fn remove_label(&mut self, id: &str) -> Result<Edit, DocumentError> {
         self.run(|document| editor::remove_label(document, id))
+    }
+
+    /// Takes every id in `ids` off as one undo step: a label carried
+    /// under several ids comes back, and goes again, with one press.
+    pub fn remove_labels(
+        &mut self,
+        ids: &BTreeSet<String>,
+    ) -> Result<Edit, DocumentError> {
+        self.run(|document| {
+            document.begin_undo_group()?;
+            let removed = editor::remove_labels(document, ids);
+            document.end_undo_group();
+            removed
+        })
     }
 
     pub fn add_attachment(

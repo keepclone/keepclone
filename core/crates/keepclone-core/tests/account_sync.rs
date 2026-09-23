@@ -210,6 +210,45 @@ fn purging_a_label_takes_it_off_every_note_carrying_it() {
     }
 }
 
+/// A closed note titled `title`, carrying `label_ids` as given.
+fn closed_note(shell: &mut Shell, title: &str, label_ids: &[&str]) -> String {
+    let note_id = shell.create_note().unwrap();
+    let text = title.to_owned();
+    edit(shell, &note_id, NoteOperation::TitleInsert { at: 0, text });
+    for label_id in label_ids {
+        let id = (*label_id).to_owned();
+        edit(shell, &note_id, NoteOperation::AddLabel { id });
+    }
+    shell.close_note(&note_id).unwrap();
+    note_id
+}
+
+#[test]
+fn purging_a_merged_label_takes_its_alias_off_a_stored_note() {
+    let fixture = Fixture::new();
+    let mut laptop = fixture.shell();
+    let mut phone = fixture.shell();
+    let on_laptop = laptop.create_label("work").unwrap().unwrap();
+    let on_phone = phone.create_label("work").unwrap().unwrap();
+    fixture.clock.advance(support::CADENCE);
+    for _ in 0..2 {
+        pass(&mut laptop);
+        pass(&mut phone);
+    }
+    let survivor = laptop.resolve_label(&on_phone).unwrap().unwrap().0;
+    let alias = if survivor == on_laptop {
+        on_phone
+    } else {
+        on_laptop
+    };
+    let note_id = closed_note(&mut laptop, "milk", &[&alias]);
+
+    laptop.purge_label(&survivor).unwrap();
+
+    let carried = laptop.note(&note_id).unwrap().labels;
+    assert!(carried.is_empty(), "the note still carries {carried:?}");
+}
+
 /// Whether any row the server holds carries `name` once opened. It finds
 /// one in a record that has not cut, so a clean answer says something.
 fn a_row_carries(fixture: &Fixture, name: &str) -> bool {

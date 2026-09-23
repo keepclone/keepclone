@@ -878,6 +878,37 @@ purged one resurrected.
 Merged and purged ids are in no list: an alias is not a label anybody
 chose, and a purged one has no name left to draw.
 
+### Taking a label off a note takes off every id it resolves from
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/account/notes.rs
+    - core/crates/keepclone-core/src/account/labels.rs
+```
+
+A note keeps the ids it was given: a merge aliases the losing id and
+rewrites no note (ADR-0018), and every read resolves what a note
+carries. So a note can carry a label under its alias, while the shell
+only ever holds the survivor's id, the one `Labels` lists. Writing
+`RemoveLabel`'s id verbatim would take off an id the note may not
+carry, leave the alias, and the next projection would resolve the
+label straight back onto the card.
+
+`set_note_label` therefore resolves on removal, the way `purge_label`
+does: it takes off `Labels::carried_ids` of the id given — the label's
+own and every alias's, whatever state the label is in — and the id
+given itself, so an id that resolves to nothing still comes off. It is
+one write to a stored note; through an open session it is
+`Session::remove_labels`, one undo group around a removal per id, so
+one undo brings the label back under every id it had and one redo
+takes it off again — no press in between does nothing visible.
+
+`AddLabel` stays verbatim. Normalising an add would be the
+cleanup-on-write ADR-0018 rejects, and a shell has no alias to send;
+removal resolves only because taking the label off is the change the
+person asked for.
+
 ## Devices
 
 `Devices` and `RevokeDevice` reach the server, because the list is the

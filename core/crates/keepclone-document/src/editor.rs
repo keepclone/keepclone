@@ -45,8 +45,8 @@ pub use checklist::{
 pub use lines::{delete_forward, join_with_previous, set_heading, split_line};
 pub use text::{
     add_attachment, add_label, clear_marks, clear_meta, delete_spans,
-    delete_text, insert_text, remove_attachment, remove_label, set_meta,
-    title_delete, title_delete_spans, title_insert, toggle_mark,
+    delete_text, insert_text, remove_attachment, remove_label, remove_labels,
+    set_meta, title_delete, title_delete_spans, title_insert, toggle_mark,
 };
 
 use std::ops::Range;

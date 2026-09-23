@@ -223,10 +223,24 @@ impl Labels {
         Ok(())
     }
 
-    /// Purges the label `id` resolves to, and answers every id a note may
-    /// carry for it — the label's own and its aliases' — for the caller to
-    /// strip from the notes in the same transaction. Empty when `id`
-    /// resolves to nothing.
+    /// Every id a note may carry for the label `id` resolves to — the
+    /// label's own and its aliases', whatever state it is in. Empty when
+    /// `id` resolves to nothing.
+    pub fn carried_ids(&self, id: &str) -> BTreeSet<String> {
+        let Some((target, _)) = self.resolve(id) else {
+            return BTreeSet::new();
+        };
+        self.entries()
+            .into_keys()
+            .filter(|other| {
+                self.resolve(other).is_some_and(|(end, _)| end == target)
+            })
+            .collect()
+    }
+
+    /// Purges the label `id` resolves to, and answers its
+    /// [`Labels::carried_ids`] for the caller to strip from the notes in
+    /// the same transaction. Empty when `id` resolves to nothing.
     ///
     /// The write removes a name, so the caller cuts the record's history
     /// after it: the marker and the bare entry are what stays, and the
@@ -239,13 +253,7 @@ impl Labels {
         let Some((target, _)) = self.resolve(id) else {
             return Ok(BTreeSet::new());
         };
-        let carried: BTreeSet<String> = self
-            .entries()
-            .into_keys()
-            .filter(|other| {
-                self.resolve(other).is_some_and(|(end, _)| end == target)
-            })
-            .collect();
+        let carried = self.carried_ids(&target);
         let marker = Some(MapValue::Bool(true));
         self.record.set(&marker_for(&target), marker, at)?;
         self.write(&target, LabelEntry::Purged, at)?;
