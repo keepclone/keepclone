@@ -36,8 +36,8 @@ lib/notes/list/
                              window read, restore, delete forever and
                              Empty trash, one at a time
   layout/                    the packing, the sliver adapter, the
-                             height prediction, the reserved picture
-                             boxes, and where a point drops a card
+                             height prediction, and where a point
+                             drops a card
   drag/                      a drag as a value — its target, the order
                              it previews, the neighbours a drop names —
                              the copy in the hand, and the slide a card
@@ -83,13 +83,17 @@ What follows from that is easy to get wrong, and each is checked:
 
 What is not here: the labels screen and the label sheet (their own
 slice, `labels`), the settings screen (its own slice, `settings`),
-search, and the bytes behind a picture. Each is a sibling unit's; the
-space each needs is left and named.
+search, and a picture: the collage's packing, the tile in each box a
+card reserves and the viewer are `pictures`'. Each is a sibling unit's;
+the space each needs is left and named.
 
 ## Its edges
 
 `core`, through `mobile/lib/core/**`; `editor` and `sync` through one
-screen or widget each, which is what a route or a hosted surface is,
+screen or widget each, which is what a route or a hosted surface is —
+and `sync` also through the presence, which the list hands to the
+pictures it draws and the editor it pushes; `pictures` through the
+packing, the tile and what a tile reaches;
 and `labels` through its screen and the function that opens its
 sheet. Nothing here names `package:keepclone_core`, opens a
 database or reaches a server.

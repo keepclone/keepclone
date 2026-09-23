@@ -173,6 +173,11 @@ class OpenNoteEditor extends ChangeNotifier {
   /// before the read says where it is.
   bool get acceptsEdits => isOpen && !_trashed;
   List<String> get labels => _note?.labels ?? const [];
+
+  /// The note's pictures and files, in the record's order, each with
+  /// what the account holds of it — as the note was last drawn, so a
+  /// delivery that moved arrives with the reconcile that draws it.
+  List<CardAttachment> get attachments => _note?.attachments ?? const [];
   bool get pinned => _note?.pinned ?? false;
   bool get archived => _note?.archived ?? false;
 
@@ -812,35 +817,32 @@ class OpenNoteEditor extends ChangeNotifier {
   /// keeps the selection where the person left it.
   Future<void> toggleMark(Mark mark) async {
     final selection = _bodySelection;
-    await _operation(
+    await _styled(
       Operation.toggleMark(
         at: scalarsBefore(_shown, selection.start),
         end: scalarsBefore(_shown, selection.end),
         mark: mark,
       ),
     );
-    await refresh();
   }
 
   Future<void> clearMarks() async {
     final selection = _bodySelection;
-    await _operation(
+    await _styled(
       Operation.clearMarks(
         at: scalarsBefore(_shown, selection.start),
         end: scalarsBefore(_shown, selection.end),
       ),
     );
-    await refresh();
   }
 
   Future<void> setHeading(Heading heading) async {
-    await _operation(
+    await _styled(
       Operation.setHeading(
         line: lineAtUnits(_shown, _bodySelection.baseOffset),
         heading: heading,
       ),
     );
-    await refresh();
   }
 
   /// The heading of the line the caret is in, for a toolbar that shows
@@ -1279,6 +1281,86 @@ class OpenNoteEditor extends ChangeNotifier {
       _inFlight -= 1;
     }
   }
+
+  /// A mark or a heading: the operation, then the runs repainted.
+  ///
+  /// **The reconcile is asked for again at the end.** A refusal's own
+  /// reconcile, or another device's edit, asked while the operation was
+  /// in flight and so did not run; without this it would wait for a
+  /// keystroke that may never come. A checklist operation asks in
+  /// [_checklist], once for the refusal and its own reason together.
+  Future<void> _styled(Operation operation) async {
+    await _operation(operation);
+    await refresh();
+    _reconcileWhenReady();
+  }
+
+  /// Puts a picture on the note: its bytes, and what this shell's
+  /// decoder measured. Answers the core's refusal, or null once it is
+  /// on.
+  ///
+  /// Throws [StateError] on a note that takes no edits or has been left
+  /// — trashed, or closed, while the picker was open — since nothing
+  /// was refused and nothing went on.
+  Future<Failure?> attachPicture({
+    required Uint8List bytes,
+    required int width,
+    required int height,
+    required String mime,
+  }) => _picture(
+    Operation.attachPicture(
+      bytes: bytes,
+      width: width,
+      height: height,
+      mime: mime,
+    ),
+  );
+
+  /// Takes a picture off the note. Answers as [attachPicture] does.
+  Future<Failure?> removeAttachment(String hash) =>
+      _picture(Operation.removeAttachment(hash: hash));
+
+  /// One picture operation, awaited as [_operation] is and redrawn as a
+  /// mark is: the attachments move, the text does not.
+  ///
+  /// **A refusal that wrote nothing is answered, not reconciled.** The
+  /// three picture refusals mean the note is as it was, and a reconcile
+  /// would be a round trip that can rewrite a field for nothing. The
+  /// session's own refusals still reconcile, as everywhere else.
+  Future<Failure?> _picture(Operation operation) async {
+    if (!acceptsEdits || _closed) {
+      throw StateError('the note takes no edits');
+    }
+    _inFlight += 1;
+    _lastSentCaretMove = false;
+    final named = _view;
+    Failure? refusal;
+    try {
+      _answered(
+        await _core.edit(noteId: noteId, operation: operation, view: named),
+      );
+    } on CoreRefused catch (refused) {
+      refusal = refused.failure;
+      if (!_wroteNothing(refusal)) {
+        _afterRefusal(refused);
+      }
+    } finally {
+      _inFlight -= 1;
+    }
+    // As in [_styled]: what was asked while this was in flight runs
+    // now, whether the picture went on or not.
+    _reconcileWhenReady();
+    if (refusal != null) return refusal;
+    await refresh();
+    return null;
+  }
+
+  static bool _wroteNothing(Failure failure) => switch (failure) {
+    Failure_PictureTooLarge() ||
+    Failure_PictureTooManyPixels() ||
+    Failure_PictureUnreadable() => true,
+    _ => false,
+  };
 
   /// Undo and redo: the core rewrote the body, so the field is written
   /// back from it.

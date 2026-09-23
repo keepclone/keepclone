@@ -250,8 +250,9 @@ person at the new end rather than at zero.
 The card reserves the exact box its pictures will fill, from the
 dimensions on the core's own `CardAttachment` and never from a byte
 (ADR-0034). A card is therefore the same height before a download as
-after — which is why the space is computed in this unit and `F116` fills
-it.
+after. The packing and the tile that fills each box are `pictures`'
+(`architecture/pictures.md`), shared with the editor's collage; the
+card adds the packing's height and draws its boxes.
 
 The drawer's remaining tile is a slot and nothing more: Help &
 feedback. The drawer is drawn whole so that each unit changes one tile

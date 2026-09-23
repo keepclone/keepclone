@@ -18,7 +18,11 @@ SC  what is pinned and what scrolls
 │ AppBar   scrolledUnderElevation: 0           │ PINNED
 │                       [ Pin ]  [ Archive ]   │ rounded pills
 └──────────────────────────────────────────────┘
-│ ONE scroll view, horizontal inset 16         │
+│ ONE scroll view                              │
+│┌────────────────────────────────────────────┐│
+││ the pictures, edge to edge, every row      ││ SCROLLS
+│└────────────────────────────────────────────┘│
+│   12dp, then everything below inset 16       │
 │   45dp                                       │
 │   Title           hint "Title", wraps        │ SCROLLS
 │                              [x] Clear title │
@@ -33,6 +37,9 @@ SC  what is pinned and what scrolls
 
 The title and the chips are inside the scroll view because Keep scrolls
 them away with the body. Only the app bar and the strip are outside it.
+The note's pictures are above the title, edge to edge and every row of
+them, which is where Keep draws them; the packing is the card's
+(`architecture/pictures.md`), so the two never disagree about a note.
 
 ## No keystroke waits for the core
 
@@ -263,6 +270,12 @@ Repainting the **marks** is not a write: bold over a selection changes
 `Note.lines[].spans` and not the text, so the run list is refreshed and
 `notifyListeners()` repaints it. No value write, no platform push, no
 restart, and the selection stays where the person left it.
+
+A reconcile asked for while something is in flight does not run then, so **whatever answers an operation asks for it
+again**. A keystroke's reply does, and so do a checklist operation, a
+mark or heading (`_styled`) and a picture (`_picture`) once their answer
+is in; otherwise a refusal, or another device's edit landing meanwhile,
+waits for a keystroke that may never come.
 
 What a real keyboard does is the maintainer's by-hand gate: the emulator
 that `U009` ran on never opened a composing region at all — every value

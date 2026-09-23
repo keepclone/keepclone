@@ -18,10 +18,12 @@ Note noteSaying(
   bool canUndo = false,
   bool canRedo = false,
   int view = 0,
+  List<CardAttachment> attachments = const [],
 }) => noteOfLines(
   [for (final line in text.split('\n')) lineSaying(line)],
   title: title,
   labels: labels,
+  attachments: attachments,
   pinned: pinned,
   archived: archived,
   trashedAt: trashedAt,
@@ -34,6 +36,7 @@ Note noteOfLines(
   List<Line> lines, {
   String title = '',
   List<String> labels = const [],
+  List<CardAttachment> attachments = const [],
   bool pinned = false,
   bool archived = false,
   int? trashedAt,
@@ -48,7 +51,7 @@ Note noteOfLines(
   title: title,
   lines: lines,
   labels: labels,
-  attachments: const [],
+  attachments: attachments,
   showsCheckboxes: showsCheckboxes,
   uncheckedRows: uncheckedRows,
   checkedRows: checkedRows,
@@ -80,6 +83,23 @@ Note checklistOf(
   showsCheckboxes: true,
   uncheckedRows: unchecked,
   checkedRows: checked,
+);
+
+/// A picture on a note, at the shape its box is reserved in. The
+/// delivery is `required` on the core's value; a test that is not about
+/// the mark takes the one with none.
+CardAttachment pictureOf(
+  String hash, {
+  int width = 400,
+  int height = 300,
+  Delivery delivery = Delivery.delivered,
+}) => CardAttachment(
+  hash: hash,
+  mime: 'image/jpeg',
+  isImage: true,
+  width: width,
+  height: height,
+  delivery: delivery,
 );
 
 /// One row of a section: the line it names, the flat line it renders

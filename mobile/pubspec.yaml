@@ -16,6 +16,12 @@ dependencies:
   # to be, and it costs a platform channel on every store call — which
   # the core makes twice per launch and along the enrolment ladder.
   flutter_secure_storage: ^11.2.0
+  # The gallery and the camera, as a bounded copy the platform re-encodes.
+  # Android's Photo Picker and the camera app's own intent need no
+  # permission of this app's, and the bound is what keeps a photo under
+  # the core's byte cap and turns a HEIC into a type the core reads
+  # (mobile/doc/architecture/pictures.md).
+  image_picker: ^1.2.3
   # The Dart half of the binding to the core, generated from
   # core/bindings/flutter/src/api.rs and living beside this app because
   # fvm runs only where the Flutter pin is (ADR-0010, ADR-0038).

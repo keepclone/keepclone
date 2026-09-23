@@ -6,11 +6,15 @@ import '../../core/core_bindings.dart' as core;
 import '../../core/core_client.dart';
 import '../../core/core_notes.dart';
 import '../../core/core_sync.dart';
+import '../../sync/sync_presence.dart';
+import '../../sync/sync_running.dart';
 import '../../sync/widgets/sync_banners.dart';
 import '../../sync/widgets/sync_status_action.dart';
 import '../editor/note_editor_screen.dart';
 import '../labels/labels_screen.dart';
 import '../labels/open_label_sheet.dart';
+import '../pictures/picture_arrivals.dart';
+import '../pictures/picture_source.dart';
 import 'act_on_selection.dart';
 import 'drag/card_drag.dart';
 import 'masonry_section.dart';
@@ -63,6 +67,10 @@ class NotesListScreen extends StatefulWidget {
 
 class _NotesListScreenState extends State<NotesListScreen> {
   late final OpenNotesView _view = OpenNotesView(core: widget.core);
+
+  /// What makes a card's picture ask again once its bytes arrive; one
+  /// for every card this screen draws.
+  late final _arrivals = PictureArrivals(widget.core);
 
   final _selection = NotesSelection();
 
@@ -125,6 +133,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
       ..dispose();
     _leaveTheTrash();
     _scroll.dispose();
+    _arrivals.dispose();
     super.dispose();
   }
 
@@ -242,7 +251,12 @@ class _NotesListScreenState extends State<NotesListScreen> {
     }
     if (!mounted) return;
     await _pushAndDrainOnReturn(
-      NoteEditorScreen(core: widget.core, noteId: noteId, justCreated: true),
+      NoteEditorScreen(
+        core: widget.core,
+        noteId: noteId,
+        justCreated: true,
+        presence: _presence,
+      ),
     );
   }
 
@@ -256,9 +270,20 @@ class _NotesListScreenState extends State<NotesListScreen> {
       return;
     }
     await _pushAndDrainOnReturn(
-      NoteEditorScreen(core: widget.core, noteId: card.id),
+      NoteEditorScreen(core: widget.core, noteId: card.id, presence: _presence),
     );
   }
+
+  /// The sync presence this screen is under, handed to the editor it
+  /// pushes: a pushed route is not under `SyncRunning`, and a picture
+  /// waiting for space says so only through it.
+  ///
+  /// **Read without depending on it.** `SyncPresenceScope.maybeOf`
+  /// registers this screen as a dependent, so after the first tap every
+  /// status the presence publishes would rebuild the whole list. The
+  /// editor listens to the presence itself; this only hands it over.
+  SyncPresence? get _presence =>
+      context.getInheritedWidgetOfExactType<SyncPresenceScope>()?.notifier;
 
   void _pressed(core.Card card) => _selection.select(card.id);
 
@@ -622,37 +647,43 @@ class _NotesListScreenState extends State<NotesListScreen> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _selection.clear();
       },
-      child: Scaffold(
-        appBar: selecting ? _selectionBar() : _bar(),
-        drawer: NotesDrawer(
-          showing: _showing,
-          labels: _labels,
-          labelsUnread: _labelsUnread,
-          onDestination: (destination) => unawaited(_show(destination)),
-          onLabels: () =>
-              unawaited(_theLabels(LabelsScreen.edit(core: widget.core))),
-          onCreateLabel: () =>
-              unawaited(_theLabels(LabelsScreen.create(core: widget.core))),
-          onSettings: () => unawaited(_theSettings()),
-          onAccount: _theAccount,
-        ),
-        onDrawerChanged: (opened) {
-          if (opened) unawaited(_readLabels());
-        },
-        // The edge swipe would fight the long press that starts a
-        // selection, and the drawer goes nowhere a selection survives.
-        drawerEnableOpenDragGesture: !selecting,
-        floatingActionButton: selecting || _showing.isTrash
-            ? null
-            : FloatingActionButton(
-                onPressed: _writeANewNote,
-                tooltip: 'New note',
-                child: const Icon(Icons.add, semanticLabel: 'New note'),
-              ),
-        body: _body(),
+      child: _Pictures(
+        core: widget.core,
+        arrivals: _arrivals,
+        child: _scaffold(selecting),
       ),
     );
   }
+
+  Widget _scaffold(bool selecting) => Scaffold(
+    appBar: selecting ? _selectionBar() : _bar(),
+    drawer: NotesDrawer(
+      showing: _showing,
+      labels: _labels,
+      labelsUnread: _labelsUnread,
+      onDestination: (destination) => unawaited(_show(destination)),
+      onLabels: () =>
+          unawaited(_theLabels(LabelsScreen.edit(core: widget.core))),
+      onCreateLabel: () =>
+          unawaited(_theLabels(LabelsScreen.create(core: widget.core))),
+      onSettings: () => unawaited(_theSettings()),
+      onAccount: _theAccount,
+    ),
+    onDrawerChanged: (opened) {
+      if (opened) unawaited(_readLabels());
+    },
+    // The edge swipe would fight the long press that starts a
+    // selection, and the drawer goes nowhere a selection survives.
+    drawerEnableOpenDragGesture: !selecting,
+    floatingActionButton: selecting || _showing.isTrash
+        ? null
+        : FloatingActionButton(
+            onPressed: _writeANewNote,
+            tooltip: 'New note',
+            child: const Icon(Icons.add, semanticLabel: 'New note'),
+          ),
+    body: _body(),
+  );
 
   PreferredSizeWidget _listBar() => _ListAppBar(
     title: _showing.title,
@@ -742,6 +773,32 @@ const _accountFull =
 /// "3 notes", or "1 note", which is how every notice on this screen
 /// counts.
 String _countOf(int count) => '$count ${count == 1 ? 'note' : 'notes'}';
+
+/// What a card's pictures reach: the core, the arrivals, and the sync
+/// presence this screen is under.
+///
+/// A widget of its own so that the presence is looked up here and the
+/// dependency is this one's: the presence notifying rebuilds this and
+/// nothing under it, since the screen it wraps is the same widget.
+class _Pictures extends StatelessWidget {
+  const _Pictures({
+    required this.core,
+    required this.arrivals,
+    required this.child,
+  });
+
+  final CoreClient core;
+  final PictureArrivals arrivals;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PictureSource(
+    core: core,
+    arrivals: arrivals,
+    presence: SyncPresenceScope.maybeOf(context),
+    child: child,
+  );
+}
 
 /// The list's own bar: which view is showing, the sort, the column
 /// toggle, and the sync indicator.

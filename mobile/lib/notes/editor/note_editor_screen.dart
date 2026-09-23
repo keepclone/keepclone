@@ -12,9 +12,15 @@ import 'package:keepclone/core/core_bindings.dart'
         Label;
 import 'package:keepclone/core/core_client.dart';
 
+import '../../sync/sync_presence.dart';
 import '../labels/open_label_sheet.dart';
+import '../pictures/picking/device_picture_picker.dart';
+import '../pictures/picking/picture_picker.dart';
+import '../pictures/picture_arrivals.dart';
+import '../pictures/picture_source.dart';
 import 'note_body_field.dart';
 import 'note_checklist_body.dart';
+import 'note_pictures.dart';
 import 'note_title_field.dart';
 import 'open_note_editor.dart';
 import 'widgets/checklist_menu.dart';
@@ -41,11 +47,21 @@ class NoteEditorScreen extends StatefulWidget {
     required this.core,
     required this.noteId,
     this.justCreated = false,
+    this.presence,
+    this.picker = const DevicePicturePicker(),
     super.key,
   });
 
   final CoreClient core;
   final String noteId;
+
+  /// The sync presence the list was under, handed across the push: this
+  /// route is not under `SyncRunning`, and a picture waiting for space
+  /// says so only through it. Null where sync is not running.
+  final SyncPresence? presence;
+
+  /// Where the add sheet's two picture rows get their pictures.
+  final PicturePicker picker;
 
   /// Whether the screen that pushed this made the note, which is what
   /// decides whether leaving it empty discards it.
@@ -57,6 +73,11 @@ class NoteEditorScreen extends StatefulWidget {
 
 class _NoteEditorScreenState extends State<NoteEditorScreen> {
   late final OpenNoteEditor _editor;
+  late final _arrivals = PictureArrivals(widget.core);
+
+  /// The collage, so a tap on a picture of a trashed note opens it
+  /// rather than saying the note cannot be edited.
+  final _collage = GlobalKey();
   final _titleFocus = FocusNode();
   final _bodyFocus = FocusNode();
 
@@ -111,6 +132,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _bodyFocus.dispose();
     _rowsFocus.dispose();
     _editor.dispose();
+    _arrivals.dispose();
     super.dispose();
   }
 
@@ -366,9 +388,14 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           unawaited(_leave());
         }
       },
-      child: ListenableBuilder(
-        listenable: _editor,
-        builder: (context, _) => _scaffold(context),
+      child: PictureSource(
+        core: widget.core,
+        arrivals: _arrivals,
+        presence: widget.presence,
+        child: ListenableBuilder(
+          listenable: _editor,
+          builder: (context, _) => _scaffold(context),
+        ),
       ),
     );
   }
@@ -419,69 +446,128 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     final hashtag = _hashtag;
     final readOnly = !_editor.acceptsEdits;
     final note = SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: NoteTitleField(
-                  controller: _editor.title,
-                  focusNode: _titleFocus,
-                  readOnly: readOnly,
-                  onMoveToBody: _handOffToTheBody,
+          if (_editor.attachments.isNotEmpty)
+            NoteCollage(
+              key: _collage,
+              attachments: _editor.attachments,
+              onOpen: _openPicture,
+            ),
+          // Edge to edge above, inset below: the collage is drawn where
+          // Keep draws it, and the text keeps its margin.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: NoteTitleField(
+                        controller: _editor.title,
+                        focusNode: _titleFocus,
+                        readOnly: readOnly,
+                        onMoveToBody: _handOffToTheBody,
+                      ),
+                    ),
+                    if (_editor.showsCheckboxes)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 36),
+                        child: ChecklistMenu(
+                          anythingTicked: _anythingTicked,
+                          readOnly: readOnly,
+                          onSelected: (command) => unawaited(_run(command)),
+                        ),
+                      ),
+                  ],
                 ),
-              ),
-              if (_editor.showsCheckboxes)
-                Padding(
-                  padding: const EdgeInsets.only(top: 36),
-                  child: ChecklistMenu(
-                    anythingTicked: _anythingTicked,
+                if (_editor.showsCheckboxes)
+                  Focus(
+                    focusNode: _rowsFocus,
+                    canRequestFocus: false,
+                    child: NoteChecklistBody(
+                      editor: _editor,
+                      readOnly: readOnly,
+                    ),
+                  )
+                else
+                  NoteBodyField(
+                    controller: _editor.body,
+                    focusNode: _bodyFocus,
                     readOnly: readOnly,
-                    onSelected: (command) => unawaited(_run(command)),
                   ),
+                if (hashtag != null)
+                  InlineLabelPicker(
+                    token: hashtag.token,
+                    labels: _labelsOnFile ?? const [],
+                    onCreate: (name) => unawaited(_create(name, hashtag)),
+                    onPick: (label) => unawaited(_pick(label, hashtag)),
+                  ),
+                NoteLabelChips(
+                  labels: _editor.labels,
+                  readOnly: readOnly,
+                  onTap: () => unawaited(_openLabels()),
                 ),
-            ],
-          ),
-          if (_editor.showsCheckboxes)
-            Focus(
-              focusNode: _rowsFocus,
-              canRequestFocus: false,
-              child: NoteChecklistBody(editor: _editor, readOnly: readOnly),
-            )
-          else
-            NoteBodyField(
-              controller: _editor.body,
-              focusNode: _bodyFocus,
-              readOnly: readOnly,
+              ],
             ),
-          if (hashtag != null)
-            InlineLabelPicker(
-              token: hashtag.token,
-              labels: _labelsOnFile ?? const [],
-              onCreate: (name) => unawaited(_create(name, hashtag)),
-              onPick: (label) => unawaited(_pick(label, hashtag)),
-            ),
-          NoteLabelChips(
-            labels: _editor.labels,
-            readOnly: readOnly,
-            onTap: () => unawaited(_openLabels()),
           ),
         ],
       ),
     );
     if (_editor.trashed) {
       // A `Listener` and not a gesture: it never enters the arena, so
-      // selecting and scrolling a trashed note still work.
-      return Listener(onPointerUp: (_) => _sayItCannotBeEdited(), child: note);
+      // selecting and scrolling a trashed note still work. A picture is
+      // still opened, to be looked at.
+      return Listener(
+        onPointerUp: (event) {
+          if (!_onTheCollage(event.position)) _sayItCannotBeEdited();
+        },
+        child: note,
+      );
     }
     return RaiseKeyboardOnTap(
       focusNode: _editor.showsCheckboxes ? _rowsFocus : _bodyFocus,
       child: note,
     );
   }
+
+  // -----------------------------------------------------------------
+  // The pictures
+  // -----------------------------------------------------------------
+
+  bool _onTheCollage(Offset position) {
+    final box = _collage.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return false;
+    return (Offset.zero & box.size).contains(box.globalToLocal(position));
+  }
+
+  /// The source is built from what this screen holds, never looked up:
+  /// the one it mounts is below this context, not above it.
+  void _openPicture(int index) {
+    FocusScope.of(context).unfocus();
+    unawaited(
+      openPictureViewer(
+        context,
+        editor: _editor,
+        core: widget.core,
+        arrivals: _arrivals,
+        presence: widget.presence,
+        index: index,
+      ),
+    );
+  }
+
+  void _addPictures({required bool fromTheCamera}) => unawaited(
+    addPictures(
+      context,
+      editor: _editor,
+      picker: widget.picker,
+      fromTheCamera: fromTheCamera,
+    ),
+  );
 
   // -----------------------------------------------------------------
   // The checklist's menu
@@ -534,6 +620,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       trashed: _editor.trashed,
       showsCheckboxes: _editor.showsCheckboxes,
       onShowCheckboxes: () => unawaited(_editor.showCheckboxes()),
+      onTakePhoto: () => _addPictures(fromTheCamera: true),
+      onAddImage: () => _addPictures(fromTheCamera: false),
       onFormatting: () => setState(() => _formatting = true),
       onUndo: () => unawaited(_editor.undo()),
       onRedo: () => unawaited(_editor.redo()),

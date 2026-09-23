@@ -21,13 +21,18 @@ may_depend_on:
     via:
       - mobile/lib/sync/widgets/sync_status_action.dart
       - mobile/lib/sync/widgets/sync_banners.dart
+      - mobile/lib/sync/sync_running.dart
+      - mobile/lib/sync/sync_presence.dart
     why: >
       The list hosts two of sync's surfaces — the indicator in its app
       bar and the banners as the first sliver of its scroll view — and
       hosts is all it does: both are `const`, both read the presence
       the open phase published, and nothing about a status, a schedule
-      or a notice is decided here. The ports are those two widgets and
-      nothing under them.
+      or a notice is decided here. Its other two ports carry the
+      presence itself: found through `SyncPresenceScope`, it is handed
+      to the pictures a card draws and to the editor the list pushes,
+      which is a route outside that scope. The list reads nothing on
+      it.
 
   - slice: editor
     via:
@@ -52,6 +57,19 @@ may_depend_on:
       function that reads and then opens it, handing it a run that
       pauses the view. Neither reaches anything of the list's back, so
       the edge runs one way.
+
+  - slice: pictures
+    via:
+      - mobile/lib/notes/pictures/attachment_box_plan.dart
+      - mobile/lib/notes/pictures/attachment_tile.dart
+      - mobile/lib/notes/pictures/picture_arrivals.dart
+      - mobile/lib/notes/pictures/picture_source.dart
+    why: >
+      A card's height is predicted with the collage's packing, the same
+      one the editor draws, and each box the card reserved is filled
+      with a tile; the screen mounts what those tiles reach. The packing
+      lives in `pictures` because the editor and the card share it, and
+      `pictures` reaches nothing of the list back.
 
 approved_exceptions: []
 

@@ -3,7 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../../core/core_bindings.dart' as core;
-import '../layout/attachment_box_plan.dart';
+import '../../pictures/attachment_box_plan.dart';
+import '../../pictures/attachment_tile.dart';
 import '../preview/card_preview_plan.dart';
 import '../preview/card_preview_view.dart';
 import '../theme/note_palette.dart';
@@ -325,13 +326,13 @@ class NoteCard extends StatelessWidget {
   }
 }
 
-/// The space the note's pictures take, drawn flat.
+/// The note's pictures, each in the box it was given.
 ///
-/// **The slot `F116` fills.** The boxes are exactly the ones
-/// `AttachmentBoxPlan` reserved, so the card is the height the list
-/// packed it at both before the pictures are fetched and after — which
-/// is why the space is computed here and the bytes arrive later. What
-/// goes inside each box is `F116`'s and nothing of it is built.
+/// The boxes are exactly the ones `AttachmentBoxPlan` reserved, so the
+/// card is the height the list packed it at both before the pictures
+/// are fetched and after — which is why the space is computed here and
+/// the bytes arrive later. A tile answers no tap: a tap anywhere on a
+/// card opens the note.
 class ReservedAttachmentBoxes extends StatelessWidget {
   const ReservedAttachmentBoxes({super.key, required this.plan});
 
@@ -339,7 +340,6 @@ class ReservedAttachmentBoxes extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fill = Theme.of(context).colorScheme.surfaceContainerHighest;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -351,7 +351,10 @@ class ReservedAttachmentBoxes extends StatelessWidget {
                 if (box > 0) const SizedBox(width: AttachmentBoxGeometry.gap),
                 SizedBox.fromSize(
                   size: plan.rows[index].boxes[box].size,
-                  child: ColoredBox(color: fill),
+                  child: AttachmentTile(
+                    attachment: plan.rows[index].boxes[box].attachment,
+                    size: plan.rows[index].boxes[box].size,
+                  ),
                 ),
               ],
             ],

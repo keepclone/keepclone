@@ -16,6 +16,8 @@ class EditorBottomBar extends StatelessWidget {
     required this.trashed,
     required this.showsCheckboxes,
     required this.onShowCheckboxes,
+    required this.onTakePhoto,
+    required this.onAddImage,
     required this.onFormatting,
     required this.onUndo,
     required this.onRedo,
@@ -47,6 +49,10 @@ class EditorBottomBar extends StatelessWidget {
   /// and switched off, from the menu beside the title (V4).
   final bool showsCheckboxes;
   final VoidCallback onShowCheckboxes;
+
+  /// The add sheet's two picture rows: the camera, and the gallery.
+  final VoidCallback onTakePhoto;
+  final VoidCallback onAddImage;
 
   final VoidCallback onFormatting;
   final VoidCallback onUndo;
@@ -124,14 +130,22 @@ class EditorBottomBar extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // The pictures belong to F116, and the drawing and the
-            // recording to nothing yet.
-            for (final what in const [
-              'Take photo',
-              'Add image',
-              'Drawing',
-              'Recording',
-            ])
+            ListTile(
+              title: const Text('Take photo'),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                onTakePhoto();
+              },
+            ),
+            ListTile(
+              title: const Text('Add image'),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                onAddImage();
+              },
+            ),
+            // The drawing and the recording belong to nothing yet.
+            for (final what in const ['Drawing', 'Recording'])
               ListTile(
                 title: Text(what),
                 onTap: () {

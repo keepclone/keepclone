@@ -17,6 +17,8 @@ lib/notes/editor/
   checklist_fields.dart      a controller and a focus per row, and
                              their lifetime
   note_title_field.dart      the title, its `next` key, its clear
+  note_pictures.dart         the collage above the title, the viewer
+                             pushed over it, a pick attached
   input/                     the mapping, and nothing else
   drag/                      the drag as a value, and the handle
   widgets/                   the bars, the chips, the picker, a row,
@@ -33,9 +35,12 @@ steps, what a checklist is — every one of those is the core's
 (`core/doc/architecture/document.md`), and `ADR-0038` r4 is why. The
 shell sends operations and draws answers.
 
-The list of notes, the trash screen, the label sheet, the palette, the
-sync strip and the picture grid are not here: they are their own
-slices, and what this one takes from them is a parameter. Whether
+The list of notes, the trash screen, the label sheet, the palette and
+the sync strip are not here: they are their own slices, and what this
+one takes from them is a parameter. The note's pictures are drawn here
+with `pictures`' grid, tile and viewer, and sent as the note's own
+operations — `AttachPicture`, `RemoveAttachment` — through this
+session. Whether
 the note is in the trash is not one of them: it is the note's own
 `Note.trashedAt`, read on every draw, so a note trashed on another
 device while it is open locks in place.
@@ -64,6 +69,13 @@ by one emoji is the defect that is hardest to see. Nothing under
 
 `core`, through `mobile/lib/core/**`. Nothing here names
 `package:keepclone_core`, opens a database or reaches a server.
+
+`pictures`, through its grid, its viewer, its picker port and the loop
+that attaches a pick: the collage above the title is the card's own
+packing, measured at the editor's width. `sync`, through
+`sync_presence.dart` for the type alone: the presence the list was
+under is handed across the push, because a pushed route is not under
+`SyncRunning`, and on to the pictures.
 
 `labels`, through `open_label_sheet.dart` and nothing under it: a
 label chip and the more sheet's `Labels` open the batch bar's label

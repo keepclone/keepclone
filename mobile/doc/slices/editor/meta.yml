@@ -27,6 +27,34 @@ may_depend_on:
       nothing under it; `labels` reaches nothing of the editor back, so
       the edge runs one way.
 
+  - slice: pictures
+    via:
+      - mobile/lib/notes/pictures/attach_pictures.dart
+      - mobile/lib/notes/pictures/attachment_box_plan.dart
+      - mobile/lib/notes/pictures/attachment_grid.dart
+      - mobile/lib/notes/pictures/attachment_viewer.dart
+      - mobile/lib/notes/pictures/picture_arrivals.dart
+      - mobile/lib/notes/pictures/picture_source.dart
+      - mobile/lib/notes/pictures/picking/device_picture_picker.dart
+      - mobile/lib/notes/pictures/picking/picked_picture.dart
+      - mobile/lib/notes/pictures/picking/picture_picker.dart
+    why: >
+      The editor draws the note's collage above the title with the same
+      packing a card uses, pushes the viewer over it, and fills the add
+      sheet's two picture rows through the picker port and the loop
+      that attaches a pick. What it sends is the note's own operations,
+      `AttachPicture` and `RemoveAttachment`, through its session;
+      `pictures` reaches nothing of the editor back.
+
+  - slice: sync
+    via:
+      - mobile/lib/sync/sync_presence.dart
+    why: >
+      The presence the list was under is handed across the push and on
+      to the pictures, which say "waiting for space" from it. A pushed
+      route is not under `SyncRunning`, so the type is the port and a
+      lookup of sync's scope is not.
+
 approved_exceptions: []
 
 doc:

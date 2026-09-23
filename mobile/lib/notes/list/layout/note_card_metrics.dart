@@ -3,9 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../../core/core_bindings.dart' as core;
+import '../../pictures/attachment_box_plan.dart';
 import '../preview/card_preview_plan.dart';
 import '../widgets/note_card.dart';
-import 'attachment_box_plan.dart';
 
 /// How tall a [NoteCard] will be, worked out before the card is built.
 ///

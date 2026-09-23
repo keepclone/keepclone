@@ -1,0 +1,240 @@
+# A note's pictures
+
+The collage on a card and above the editor's title, the tile and its
+mark, the viewer, and the picker that brings a picture in. The core
+holds the pictures end to end — sealed, stored, transferred, freed
+(`core/doc/architecture/attachments.md`); this page is the shell's
+half. Everything named here is under `lib/notes/pictures/`
+([`slices/pictures`](../slices/pictures/pictures.md)).
+
+```text
+CD  the slice, and who draws it
+
+ pictures ─────────────────────────────── core (lib/core/**)
+   picking/  PicturePicker (port) ─┐
+             DevicePicturePicker ──┴─ image_picker, a bounded copy
+             measurePicture           the header, no frame
+   attachPictures(...)                the loop, and the one sentence
+   AttachmentBoxPlan                  the packing, card and editor
+   BlobImage                          ImageProvider<String>, key = hash
+   PictureArrivals                    AttachmentsArrived{hashes}
+   PictureSource                      core, arrivals, sync presence
+   PictureMarkBuilder, DeliveryBadge, DeliveryCaption
+   AttachmentGrid, AttachmentTile, AttachmentViewer
+       │ SyncPresence (the type) ───── sync
+       ▲                          ▲
+     editor                      list
+  the collage above the title,   a tile in each box the
+  the add sheet's two rows,      card reserved, and the
+  AttachPicture, RemoveAttachment  PictureSource over them
+```
+
+## Bringing a picture in
+
+The add sheet's *Take photo* and *Add image* ask the `PicturePicker`
+port; `DevicePicturePicker` is the only implementation and the only
+file naming `image_picker`. Android's Photo Picker hands a picture over
+without a storage permission and the camera is the camera app's own
+intent, so **no `<uses-permission>` is declared** — declaring the camera
+permission is what turns that intent into a runtime dialog.
+
+Each picture is **measured before the core is asked**: the header, read
+through `ui.ImageDescriptor.encoded`, decoding no frame. The bytes go
+over with their `width`, `height` and the picker's declared `mime` as
+plain data in `Operation.attachPicture`, and the core enforces both caps
+from those numbers and sniffs the type itself. No callback crosses the
+bridge. A picture the decoder cannot read is refused here, before any
+command: *"That picture is in a format this app cannot show."*
+
+A pick of several is attached **one by one, each in its own `try`**, and
+answered with one sentence (`attach_pictures.dart`): the reason is named
+only when every refusal was the same one — "too large to attach" for
+either cap, "in a format this app cannot show" for the decoder or the
+core reading no picture — and otherwise *"n pictures could not be
+attached."* One refusal never costs the others.
+
+**A refusal that wrote nothing is answered, not reconciled.**
+`OpenNoteEditor.attachPicture` hands the three picture refusals back to
+the caller; a reconcile on them would be a round trip that changes
+nothing and can rewrite a field. The session's own refusals —
+`noteNotOpen`, `viewOutOfDate` — reconcile as they do everywhere.
+
+### A photo's shape is the decoder's answer, not its header's
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/pictures/picking/device_picture_picker.dart
+    - mobile/lib/notes/pictures/picking/measure_picture.dart
+```
+
+A phone stores most photos as the sensor saw them, on their side, with
+an EXIF tag saying which way to turn them. **The picker does not turn
+them**: asking `image_picker` for a bounded copy
+(`maxWidth`/`maxHeight: 2560`, `imageQuality: 88`) re-encodes the
+pixels as they were stored and copies the tag across
+(`ImageResizer` in `image_picker_android`). What makes the measurement
+true is that `ui.ImageDescriptor` applies the tag before it answers, as
+Flutter does when it draws the picture: a JPEG stored six wide and two
+tall under a quarter-turn tag measures two by six
+(`measure_picture_test.dart` pins it).
+
+So the width and height the core records are the picture as seen, on
+every device that draws it. Measured any other way — reading the size
+off the JPEG header, or dropping the descriptor for a parser of this
+shell's own — an upright photo would be recorded transposed. That is not
+a crash: the record carries the wrong shape, and every device lays the
+note out wrong.
+
+The bound does two other things. The re-encode turns a gallery HEIC —
+which the core deliberately does not sniff — into a JPEG it does, and it
+keeps a phone camera's photo under the core's byte cap, which is why
+both cap refusals are proven by widget test rather than on a device: the
+picker cannot produce them.
+
+## The collage
+
+`AttachmentBoxPlan` is the one packing, and it lays out **from the
+record, never from a byte**: `CardAttachment.width`/`height` are the
+only inputs, so a box is exactly the picture it will hold before the
+bytes are here (ADR-0034). Keep's rule: at most three to a row, newest
+first, nothing cropped. The card takes two rows
+(`NoteCardGeometry.attachmentGridRows`) and says nothing about the
+rest; the editor draws every row, edge to edge above the title, and its
+text keeps its 16 dp margin below. The viewer swipes in the same order
+(`picturesInCollageOrder`), read back from the plan rather than packed
+a second way.
+
+## A tile, and what it shows
+
+Every tile is a `SizedBox` at the plan's size; what is inside never
+moves it, so **a card is exactly as tall before a picture's bytes arrive
+as after** and `NoteCardMetrics` never hears about a download.
+
+| What the load answers | What the tile draws |
+|---|---|
+| the bytes | the picture, `BoxFit.cover` |
+| nothing yet, in flight | a flat `surfaceContainerHighest` box — never a spinner |
+| `blobNotYetStored`, `pictureUnreadable`, offline, anything else | the same box |
+| `blobDeleted`, `blobAddressMismatch` | `Icons.broken_image_outlined`, "This image cannot be displayed", logged severe |
+
+A tile with no `PictureSource` above it — a card pumped on its own —
+draws the box and nothing else. On a card a tile answers no tap: a tap
+anywhere on a card opens the note. In the editor a tile opens the
+viewer, on a trashed note too; the trash's "cannot be edited" answers
+every other tap there.
+
+`BlobImage` is an `ImageProvider<String>` keyed on the hash, so Flutter's
+`ImageCache` keeps one decode per picture and surface, and there is no
+cache of this slice's own. **A tile decodes at the width of its box**
+(`ResizeImage` over `BlobImage`, `decodedWidthOf`), never at the
+picture's: a bounded copy is up to 2560 pixels across, about 26 MB
+decoded, and a list of picture notes at full size would outgrow the
+cache and decode again on every scroll. The cost is a decode per
+surface — the card, the editor and the viewer, which alone draws the
+picture whole, each hold their own. Asking for the bytes also puts the
+address on what the next transfer pass fetches.
+
+### A failed image load stays in the cache for the life of the process
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/pictures/blob_image.dart
+    - mobile/lib/notes/pictures/picture_arrivals.dart
+    - mobile/lib/notes/pictures/attachment_viewer.dart
+```
+
+Flutter's `ImageCache` listens to a load for its first frame and has no
+error listener, so a load that failed — `blobNotYetStored`, on a device
+that has the note before the picture — stays in its pending map as long
+as the process runs. `putIfAbsent` checks that map first: a rebuild, a
+remount after scrolling away and another screen resolving the same key
+are all handed the same failed stream, and the core is never asked
+again.
+
+So a tile that hears its bytes arrived **evicts the key before it loads
+again** (`RedrawnOnArrival`), and keys the `Image` afresh so its state
+resolves the provider instead of keeping the stream it has. What it
+hears is the core's `AttachmentsArrived { hashes }`, one per transfer
+pass that downloaded something (`PictureArrivals`); a tile whose hash is
+not named does nothing. The box does not move.
+
+A tile's `ResizeImage` happens to evict its own key when a load fails,
+as `NetworkImage` does; `BlobImage` does not, and the viewer draws it
+with no size. The eviction is kept for both rather than trusted to the
+wrapper, and the viewer's test is the one that fails without it.
+
+## The mark
+
+On the device that attached a picture, a tile wears a mark in its
+bottom-right corner while the account does not hold the bytes — on the
+card, in the editor, and in the viewer's corner. The state is the core's
+`CardAttachment.delivery`; the words are this shell's, the ones
+`frontend/` shipped:
+
+| Delivery | Tile | Viewer caption |
+|---|---|---|
+| `delivered` | nothing | nothing |
+| `owed` | a cloud on a `black54` circle, "Not uploaded yet" | nothing; the mark goes a moment later |
+| `owed`, account full | the same cloud, "Not uploaded yet, waiting for space" | "Waiting for space on your account." |
+| `tooLarge` (wins over full) | a red "!", "Too large to upload" | "Too large for this server. Delete it from the note." |
+
+"Waiting for space" is `Delivery.owed` joined with the sync presence's
+`Status.accountState == full` — the core puts no fourth variant on the
+wire and documents the join as the shell's, and `markOf` is the one
+place it is made. **A refusal as too large is permanent**: there is no
+retry anywhere, and the person deletes or replaces the picture, which
+the caption says. The mark is 24 dp with a 16 dp glyph, 4 dp in from the
+corner, and not drawn on a tile whose shorter side is under 32 dp.
+
+**The mark moves with the card and the note, never with the arrival
+event.** An upload or a 413 lands no bytes on this device; it changes a
+picture's delivery, which reaches a card as `ViewChanged` (the window is
+read again) and an open editor as `NoteChanged { Remote }`. In the
+editor that is the reconcile as `B070` left it: it waits for every sent
+operation to be answered, drops a read the typing overtook, and draws
+the note — writing no field, because neither text nor caret moved — so
+the mark goes in the first gap between keystrokes, with the keyboard's
+composing word untouched. `F125`'s accepted gap: an upload answered 410
+moves the card to `delivered` and marks no open note, so an open editor
+keeps the mark until the edit that removed the picture arrives.
+
+### A pushed route is not under `SyncRunning`
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/pictures/picture_source.dart
+    - mobile/lib/notes/pictures/delivery_mark.dart
+    - mobile/lib/notes/editor/note_editor_screen.dart
+    - mobile/lib/notes/editor/note_pictures.dart
+```
+
+`SyncRunning` sits inside `MaterialApp.home` (`main.dart`), so it is an
+ancestor of the list and of nothing the list pushes: a route is a
+sibling in the navigator's overlay. `SyncPresenceScope.maybeOf` answers
+null in the editor and in the viewer, and a picture waiting for space
+there would read as merely owed — with no test failing unless one
+pushes the route the way the app does.
+
+So the presence is **handed across every push**, as `SyncStatusAction`
+hands `SyncScreen` its own: the list mounts `PictureSource` with the
+presence it finds, passes it to the `NoteEditorScreen` it pushes (from
+the notes and from the trash alike), and the editor mounts
+`PictureSource` again over the viewer it pushes. A null presence — no
+account open, as in most widget tests — reads as an account with room.
+
+## The viewer
+
+Full screen on black, a `PageView` over the note's pictures in collage
+order at the tapped index, an `InteractiveViewer` per page: pinch
+zooms, a drag pans only once zoomed in, and the pager holds still while
+a page is zoomed so the drag is the picture's. The app bar's Delete asks
+*"Delete this image?"* with Cancel and Delete — dismissing is Cancel —
+and sends `RemoveAttachment` through the editor's session, an edit of
+the note like any other. A note that takes no edits offers no Delete.
+The route is rebuilt from the open editor, so the picture deleted goes
+from the viewer and from the grid under it together, a mark that moved
+moves here too, and the viewer closes itself when the note has nothing
+left to look at. No share, no save.

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:checks/checks.dart';
 import 'package:flutter/widgets.dart';
@@ -579,6 +580,70 @@ void main() {
 
     check(editor.title.text).equals('one two');
     await _leave(editor);
+  });
+
+  group('an operation a button sent does not leave a reconcile waiting', () {
+    test('a heading refused on a view the core moved draws the note '
+        'without a keystroke', () async {
+      final core = _Core(body: 'Oat milk');
+      final editor = await _opened(core);
+      core.refusesTheNextEdit(
+        const Failure.viewOutOfDate(noteId: _noteId, view: 0, held: 1),
+      );
+      core.body = 'oat Oat milk';
+      core.view = 1;
+
+      await editor.setHeading(Heading.one);
+      await _settle();
+
+      check(editor.body.text).equals('oat Oat milk');
+      check(editor.pendingReconcile).isNull();
+      await _leave(editor);
+    });
+
+    test("another device's edit landing while a mark is sent is drawn "
+        "once the mark is answered", () async {
+      final core = _Core(body: 'Oat milk');
+      final editor = await _opened(core);
+      core.withholds((command) => command is Command_Edit);
+      final marking = editor.toggleMark(Mark.bold);
+      await _settle();
+
+      core.body = 'oat Oat milk';
+      core.raiseRemoteChange();
+      await _settle();
+      core.releaseWhatIsHeld();
+      await marking;
+      await _settle();
+
+      check(editor.body.text).equals('oat Oat milk');
+      check(editor.pendingReconcile).isNull();
+      await _leave(editor);
+    });
+    test("another device's edit landing while a picture is attached is "
+        'drawn once the picture is on', () async {
+      final core = _Core(body: 'Oat milk');
+      final editor = await _opened(core);
+      core.withholds((command) => command is Command_Edit);
+      final attaching = editor.attachPicture(
+        bytes: Uint8List(1),
+        width: 4,
+        height: 3,
+        mime: 'image/jpeg',
+      );
+      await _settle();
+
+      core.body = 'oat Oat milk';
+      core.raiseRemoteChange();
+      await _settle();
+      core.releaseWhatIsHeld();
+      await attaching;
+      await _settle();
+
+      check(editor.body.text).equals('oat Oat milk');
+      check(editor.pendingReconcile).isNull();
+      await _leave(editor);
+    });
   });
 
   group('an operation names the view its offsets were counted in', () {

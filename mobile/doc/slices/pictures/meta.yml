@@ -1,0 +1,32 @@
+id: pictures
+title: A note's pictures — the picker and its measurement, the collage's packing, the tile and its mark, the arrivals, and the full-screen viewer
+
+owns:
+  - mobile/lib/notes/pictures/**
+  - mobile/test/notes/pictures/**
+
+may_depend_on:
+  - slice: core
+    via:
+      - mobile/lib/core/**
+    why: >
+      A picture's bytes are `AttachmentBytes`, its arrival is
+      `AttachmentsArrived`, what the account holds of it is
+      `CardAttachment.delivery` and every refusal is a typed `Failure`,
+      all over `CoreClient`. The caps, the media type and the address
+      are the core's; nothing here re-derives one.
+
+  - slice: sync
+    via:
+      - mobile/lib/sync/sync_presence.dart
+    why: >
+      "Waiting for space" is `Delivery.owed` joined with the account
+      being full, which is on the `Status` the sync presence already
+      holds. The port is that type, handed in; nothing here reads a
+      status of its own or looks the presence up from sync's scope.
+
+approved_exceptions: []
+
+doc:
+  - mobile/doc/slices/pictures/pictures.md
+  - mobile/doc/architecture/pictures.md

@@ -15,6 +15,7 @@ An index. Each page below is the whole of its scope.
 | [`architecture/editor.md`](architecture/editor.md) | writing one note: why no keystroke waits for the core, what a write does to the keyboard's open composition, the view an offset is counted in, and checklist mode: a field per row, the rows the core answers, the drag |
 | [`architecture/labels.md`](architecture/labels.md) | the labels screen: what it may decide and what only the core may, why every write re-reads `Labels`, and the sentence for each refusal |
 | [`architecture/notes-list.md`](architecture/notes-list.md) | the notes list: how a view is opened, counted, windowed and closed, how a card's height is known before it exists, the two traps under the packing, selecting notes and what a batch of them is, the drawer's destinations, and the trash as the same view under another filter |
+| [`architecture/pictures.md`](architecture/pictures.md) | a note's pictures: the picker and why a photo's shape is the decoder's answer, the collage the card and the editor share, a tile's states and its mark, why a failed load is evicted before it loads again, the presence handed across every push, and the viewer |
 | [`architecture/settings.md`](architecture/settings.md) | the settings screen: the menus the shell offers and the bounds the core keeps, the trash window asked about before every write, the theme mode the shell keeps and why it survives a sign-out, the dark theme, and the standing kit row |
 | [`architecture/sync.md`](architecture/sync.md) | whether the notes are getting through: the timer over the core's schedule, what the core answers about sync and what it does not, the lifecycle mapping, the copy a horizon kept, and the four traps under them |
 | [`slices/README.md`](../doc/slices/README.md) | how the shell is cut, and why the binding package is the core's and not this registry's |
@@ -60,6 +61,10 @@ lib/notes/editor/              the note editor: one text field, or one
 lib/notes/list/                the notes list: the view's lifecycle, the
                                masonry over it, the screen that holds
                                both, and the trash over the same view
+
+lib/notes/pictures/            a note's pictures: the picker, the
+                               collage the card and the editor share,
+                               the tile and its mark, the viewer
 
 lib/notes/labels/              the labels screen: the account's labels,
                                each write through the core
@@ -121,10 +126,10 @@ not there; the answer to it is another `start()`.
 `Phase.enrolled` draw their screens
 (`architecture/auth.md`) and `Phase.open` draws the notes list
 (`architecture/notes-list.md`) with sync running over the whole of it
-(`architecture/sync.md`). The picture grid and the screens the list's
-drawer names arrive a unit at a time; what is not built answers a tap by
-saying so, and a screen written before its feature is one the next task
-deletes.
+(`architecture/sync.md`); a card and the editor draw the note's pictures
+(`architecture/pictures.md`). The screens the list's drawer names arrive
+a unit at a time; what is not built answers a tap by saying so, and a
+screen written before its feature is one the next task deletes.
 
 The probe that is left is what a route draws when there is no screen to
 draw: the core starting, and the core that would not start.

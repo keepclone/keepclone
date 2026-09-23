@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show Size;
 
-import '../../../core/core_bindings.dart';
+import '../../core/core_bindings.dart';
 
 /// The collage's own two numbers: how many pictures share a row, and the
 /// hairline between two boxes.
@@ -54,8 +54,8 @@ class AttachmentBoxRow {
 /// **It lays out from the record and never from a byte.** The dimensions
 /// are on the core's own `CardAttachment`, which is what lets a card
 /// reserve the space before anything is fetched (ADR-0034); a box whose
-/// bytes have not arrived is exactly the box the picture will fill. That
-/// is why this unit computes the space and `F116` fills it.
+/// bytes have not arrived is exactly the box the picture will fill, so
+/// the space is known before the bytes and a tile only fills it.
 ///
 /// The order is Keep's: **newest first**, a picture joining the current
 /// row from the right and a full row pushing a new row in above it. Four
