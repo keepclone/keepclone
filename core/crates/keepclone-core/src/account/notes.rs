@@ -8,7 +8,8 @@ use std::ops::Range;
 
 use keepclone_document::{
     Anchor, Document, DocumentError, Edit, Heading, LoroDocument, Mark,
-    MetaKey, MetaValue, Note, Session, TextChange, editor, rank_between,
+    MetaKey, MetaValue, Note, RankError, Session, TextChange, editor,
+    rank_between,
 };
 use keepclone_sync::{Clock, Http, RecordType, new_random_id};
 
@@ -520,16 +521,154 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// The neighbours are named by id and never by a rank: a shell holds
     /// no rank, and what they carry is what the new one is computed from.
     /// `None` on either side is the end of the order.
+    ///
+    /// **Neighbours whose ranks do not ascend still take the note**, and
+    /// it lands directly after `previous` in the account's manual order:
+    /// the person dropped it under that card. Out of order is a view a
+    /// pass reordered under the drag; equal is twins, two devices having
+    /// dropped between the same pair and minted one rank. Where the note
+    /// following `previous` holds `previous`'s rank, every note holding
+    /// it is re-ranked with the moved one, since nothing sorts between
+    /// equal ranks; otherwise, `previous` the last of its twins included,
+    /// only the moved note is written.
     pub fn move_note(
         &mut self,
         note_id: &str,
         previous: Option<&str>,
         next: Option<&str>,
     ) -> Result<(), AccountError> {
-        let previous = self.rank_of(previous)?;
-        let next = self.rank_of(next)?;
-        let rank = rank_between(previous.as_deref(), next.as_deref())
-            .map_err(|error| AccountError::Record(error.to_string()))?;
+        let lower = self.rank_of(previous)?;
+        let upper = self.rank_of(next)?;
+        match (previous, lower, upper) {
+            (Some(previous), Some(lower), Some(upper)) if lower >= upper => {
+                self.move_after(note_id, previous, &lower)
+            }
+            (_, lower, upper) => self.write_rank_between(
+                note_id,
+                lower.as_deref(),
+                upper.as_deref(),
+            ),
+        }
+    }
+
+    /// Lands the note directly after `previous`, which carries `rank`,
+    /// in the account's manual order; where the note that follows
+    /// `previous` there holds the same rank, the tie is re-ranked.
+    fn move_after(
+        &mut self,
+        note_id: &str,
+        previous: &str,
+        rank: &str,
+    ) -> Result<(), AccountError> {
+        self.note(note_id)?;
+        let order = self.manual_order(note_id)?;
+        let following = order.iter().find(|(placed, id)| {
+            (placed.as_str(), id.as_str()) > (rank, previous)
+        });
+        match following {
+            Some((tied, _)) if tied == rank => {
+                self.spread_tie(note_id, previous, rank, &order)
+            }
+            following => self.write_rank_between(
+                note_id,
+                Some(rank),
+                following.map(|(placed, _)| placed.as_str()),
+            ),
+        }
+    }
+
+    /// Every note but the moved one that carries a rank, as `(rank, id)`
+    /// in the manual order the views sort by. Reads every note, so only
+    /// a move whose neighbours do not ascend asks for it.
+    fn manual_order(
+        &mut self,
+        moved_id: &str,
+    ) -> Result<Vec<(String, String)>, AccountError> {
+        let mut order = Vec::new();
+        for id in self.engine.record_ids(RecordType::Note)? {
+            if id == moved_id {
+                continue;
+            }
+            if let Some(rank) = self.rank_of(Some(&id))? {
+                order.push((rank, id));
+            }
+        }
+        order.sort();
+        Ok(order)
+    }
+
+    /// Re-ranks every note holding `tie`, in its order, with the moved
+    /// note after `previous` among them, between the ranks around the
+    /// tie: the checklist's way (D16).
+    ///
+    /// **The ranks around the tie are the whole account's**, never a
+    /// view's: a twin spread up to the next rank the view shows would
+    /// pass a note the view hides, archived or trashed, and stand after
+    /// it once that note is back.
+    fn spread_tie(
+        &mut self,
+        note_id: &str,
+        previous: &str,
+        tie: &str,
+        order: &[(String, String)],
+    ) -> Result<(), AccountError> {
+        let lower = order.iter().rev().find(|(rank, _)| rank.as_str() < tie);
+        let upper = order.iter().find(|(rank, _)| rank.as_str() > tie);
+        let mut placed: Vec<&str> = order
+            .iter()
+            .filter(|(rank, _)| rank == tie)
+            .map(|(_, id)| id.as_str())
+            .collect();
+        let after = placed.iter().position(|id| *id == previous);
+        placed.insert(after.map_or(0, |at| at + 1), note_id);
+        let ranks = spread(
+            lower.map(|(rank, _)| rank.as_str()),
+            upper.map(|(rank, _)| rank.as_str()),
+            placed.len(),
+        )?;
+        self.write_spread(note_id, tie, placed.into_iter().zip(ranks))
+    }
+
+    /// Writes a spread tie: the twins first, the moved note last.
+    ///
+    /// **The order keeps the twins in theirs if a write fails midway.**
+    /// Those spread below the tie go from the first up, those above it
+    /// from the last down, so a twin still holding the tie sorts after
+    /// every one written below it and before every one written above.
+    /// The move itself lands with the last write, or not at all.
+    fn write_spread<'a>(
+        &mut self,
+        note_id: &str,
+        tie: &str,
+        spread: impl Iterator<Item = (&'a str, String)>,
+    ) -> Result<(), AccountError> {
+        let (moved, twins): (Vec<_>, Vec<_>) =
+            spread.partition(|(id, _)| *id == note_id);
+        let (below, above): (Vec<_>, Vec<_>) =
+            twins.into_iter().partition(|(_, rank)| rank.as_str() < tie);
+        let twins = below.into_iter().chain(above.into_iter().rev());
+        let changed = twins.filter(|(_, rank)| rank != tie);
+        for (id, rank) in changed.chain(moved) {
+            self.write_rank(id, rank)?;
+        }
+        Ok(())
+    }
+
+    fn write_rank_between(
+        &mut self,
+        note_id: &str,
+        previous: Option<&str>,
+        next: Option<&str>,
+    ) -> Result<(), AccountError> {
+        let rank = rank_between(previous, next).map_err(unwritable_rank)?;
+        self.write_rank(note_id, rank)
+    }
+
+    fn write_rank(
+        &mut self,
+        note_id: &str,
+        rank: String,
+    ) -> Result<(), AccountError> {
         self.set_note_meta(note_id, MetaKey::Rank, Some(MetaValue::Text(rank)))
     }
 
@@ -594,4 +733,29 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         }
         Ok(rank_between(None, lowest.as_deref()).ok())
     }
+}
+
+/// `count` ranks in ascending order strictly between `lower` and
+/// `upper`, spread by halving so that none grows longer than it has to.
+fn spread(
+    lower: Option<&str>,
+    upper: Option<&str>,
+    count: usize,
+) -> Result<Vec<String>, AccountError> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let middle = rank_between(lower, upper).map_err(unwritable_rank)?;
+    let half = count / 2;
+    let mut ranks = spread(lower, Some(&middle), half)?;
+    let above = spread(Some(&middle), upper, count - half - 1)?;
+    ranks.push(middle);
+    ranks.extend(above);
+    Ok(ranks)
+}
+
+/// A bound no rank can be minted against: a rank this build did not
+/// write, which is a record it cannot use.
+fn unwritable_rank(error: RankError) -> AccountError {
+    AccountError::Record(error.to_string())
 }

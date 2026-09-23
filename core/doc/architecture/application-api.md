@@ -134,6 +134,27 @@ SetColour(None) clears the register:
 MoveNote names its neighbours by id, never a rank:
   the shell holds no rank. The core reads what those two notes carry and
   computes a rank between them (ADR-0015)
+A MoveNote whose neighbours do not ascend lands after the previous:
+  a pass can reorder the view under a drag, and two devices dropping
+  between one pair mint one rank, twins nothing sorts between. Neither
+  is refused: the person dropped the card under the previous one, and
+  a refusal would cost them the drop for a state they cannot see. Out
+  of order, the note lands directly after the previous in the account's
+  manual order, before whatever follows it there. Where that note holds
+  the previous one's rank, every note holding it is re-ranked in its
+  order, with the moved note after the previous among them, between the
+  ranks around the tie in the whole account, the checklist's way (D16):
+  bounds from the view would pass a note it hides, archived or trashed.
+  Where the previous is the last of its twins, only the moved note is
+  written, between it and the next rank above. A re-ranked note open in
+  an editor is written through its session, one undo step there, like
+  any register. The twins are written before the moved note, from the
+  outermost towards the tie, so a storage error midway leaves them in
+  their order and the move undone; that is argued, not tested, since no
+  storage fake fails midway. Two devices that drop, offline, between
+  the same twins naming different twins as the previous each spread the
+  tie their own way, and after the merge one note can stand a slot off
+  where it was dropped, the same on both devices
 A refused MoveNote names the note that is missing:
   NoSuchNote carries the moved note's id when it is gone, else the
   previous neighbour's, else the next's, and nothing is written. A

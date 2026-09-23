@@ -178,3 +178,23 @@ fn the_refusal_names_the_parameter_and_the_rank() {
         })
     );
 }
+
+#[test]
+fn bounds_equal_or_out_of_order_are_refused_naming_both() {
+    for (previous, next) in [("n", "n"), ("u", "g")] {
+        let refused = rank_between(Some(previous), Some(next));
+
+        assert_eq!(
+            refused,
+            Err(RankError::NotAscending {
+                previous: previous.into(),
+                next: next.into()
+            })
+        );
+    }
+}
+
+#[test]
+fn an_empty_bound_is_no_bound_and_never_out_of_order() {
+    assert_eq!(rank_between(Some("n"), Some("")).unwrap(), "u");
+}

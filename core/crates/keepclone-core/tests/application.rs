@@ -17,8 +17,8 @@ use keepclone_core::{
 };
 use two_devices::{
     CADENCE, Device, Shell, TwoDevices, add_label, attach, body, cards, ids,
-    open_view, operate, pass, send, send_as, set_meta, titled_note, type_body,
-    window,
+    open_view, operate, pass, send, send_as, set_meta, sync, titled_note,
+    type_body, window,
 };
 
 /// A view over the live notes, in the manual order.
@@ -1042,6 +1042,232 @@ fn a_move_with_the_note_and_a_neighbour_both_gone_names_the_moved_note() {
 
     assert_eq!(answer, no_such_note(NOBODY_WROTE));
     assert_eq!(after, before);
+}
+
+/// A note titled `title` carrying `rank`, the way a pass could leave it.
+fn ranked_note(device: &mut Device, title: &str, rank: &str) -> String {
+    let note_id = titled_note(device, title);
+    let rank = MetaValue::Text(rank.to_owned());
+    set_meta(device, &note_id, MetaKey::Rank, rank);
+    note_id
+}
+
+/// Notes titled `titles`, all carrying `rank`, in the order a view
+/// shows twins: by id. Each title is then prefixed so that the titles
+/// sort against the ids, and a tie ordered by anything but the id shows.
+fn twins(device: &mut Device, titles: &[&str], rank: &str) -> Vec<String> {
+    let mut note_ids: Vec<String> = titles
+        .iter()
+        .map(|title| ranked_note(device, title, rank))
+        .collect();
+    note_ids.sort();
+    for (note_id, prefix) in note_ids.iter().zip(('a'..='z').rev()) {
+        let text = format!("{prefix} ");
+        let prefixed = NoteOperation::TitleInsert { at: 0, text };
+        operate(device, note_id, [prefixed]);
+    }
+    note_ids
+}
+
+/// The ranks the notes carry on this device, read under the shell.
+fn ranks_carried(shell: Shell, note_ids: &[&str]) -> (Shell, Vec<String>) {
+    let mut account = shell.into_account();
+    let ranks = note_ids
+        .iter()
+        .map(|note_id| {
+            match account.note(note_id).unwrap().meta.get(&MetaKey::Rank) {
+                Some(MetaValue::Text(rank)) => rank.clone(),
+                other => panic!("{note_id} carries no rank: {other:?}"),
+            }
+        })
+        .collect();
+    (keepclone_core::Application::new(account), ranks)
+}
+
+/// B078's "nothing is written" on the tie path: the moved note is read
+/// before any twin is re-ranked.
+#[test]
+fn a_move_between_twins_of_a_note_deleted_for_good_leaves_the_twins_alone() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let tied = twins(&mut device, &["one twin", "other twin"], "n");
+    let moved = deleted_for_good(&mut device, "moved");
+    let shell = keepclone_core::Application::new(device);
+    let (mut shell, before) = ranks_carried(shell, &[&tied[0], &tied[1]]);
+
+    let answer = send(
+        &mut shell,
+        moved_between(&moved, Some(&tied[0]), Some(&tied[1])),
+    );
+    let (_, after) = ranks_carried(shell, &[&tied[0], &tied[1]]);
+
+    assert_eq!(answer, no_such_note(&moved));
+    assert_eq!(before, vec!["n", "n"]);
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_move_of_a_note_deleted_for_good_between_ascending_neighbours_is_refused() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let previous = ranked_note(&mut device, "previous", "g");
+    let next = ranked_note(&mut device, "next", "u");
+    let moved = deleted_for_good(&mut device, "moved");
+    let mut shell = keepclone_core::Application::new(device);
+
+    let before = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let answer = send(
+        &mut shell,
+        moved_between(&moved, Some(&previous), Some(&next)),
+    );
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let (_, ranks) = ranks_carried(shell, &[&previous, &next]);
+
+    assert_eq!(answer, no_such_note(&moved));
+    assert_eq!(after, before);
+    assert_eq!(ranks, vec!["g", "u"]);
+}
+
+#[test]
+fn a_drop_between_neighbours_out_of_order_lands_after_the_previous() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let low = ranked_note(&mut device, "low", "g");
+    let middle = ranked_note(&mut device, "middle", "n");
+    let high = ranked_note(&mut device, "high", "u");
+    let moved = ranked_note(&mut device, "moved", "c");
+    let mut shell = keepclone_core::Application::new(device);
+
+    let answer =
+        send(&mut shell, moved_between(&moved, Some(&middle), Some(&low)));
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    assert_eq!(answer, Reply::Done);
+    assert_eq!(after, vec![low, middle, moved, high]);
+}
+
+#[test]
+fn a_drop_between_twins_lands_between_them() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let low = ranked_note(&mut device, "low", "g");
+    let tied = twins(&mut device, &["one twin", "other twin"], "n");
+    let high = ranked_note(&mut device, "high", "u");
+    let moved = ranked_note(&mut device, "moved", "c");
+    let mut shell = keepclone_core::Application::new(device);
+
+    let answer = send(
+        &mut shell,
+        moved_between(&moved, Some(&tied[0]), Some(&tied[1])),
+    );
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    assert_eq!(answer, Reply::Done);
+    let [first, second] = [tied[0].clone(), tied[1].clone()];
+    assert_eq!(after, vec![low, first, moved, second, high]);
+}
+
+/// The twins are re-ranked between the ranks around the tie in the
+/// whole account, not in the view the drop was made in: an archived
+/// note ranked just above the tie is still above both once it is back.
+#[test]
+fn re_ranked_twins_keep_their_place_against_a_note_the_view_hides() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let low = ranked_note(&mut device, "low", "g");
+    let tied = twins(&mut device, &["one twin", "other twin"], "n");
+    let hidden = ranked_note(&mut device, "hidden", "p");
+    archived(&mut device, &hidden);
+    let high = ranked_note(&mut device, "high", "u");
+    let moved = ranked_note(&mut device, "moved", "c");
+    let mut shell = keepclone_core::Application::new(device);
+
+    let dropped = moved_between(&moved, Some(&tied[0]), Some(&tied[1]));
+    send(&mut shell, dropped);
+    let unarchived = Command::SetArchived {
+        note_id: hidden.clone(),
+        archived: false,
+    };
+    send(&mut shell, unarchived);
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    let [first, second] = [tied[0].clone(), tied[1].clone()];
+    assert_eq!(after, vec![low, first, moved, second, hidden, high]);
+}
+
+#[test]
+fn a_note_that_is_itself_a_twin_of_both_neighbours_lands_between_them() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let low = ranked_note(&mut device, "low", "g");
+    let tied = twins(&mut device, &["a", "b", "c"], "n");
+    let high = ranked_note(&mut device, "high", "u");
+    let mut shell = keepclone_core::Application::new(device);
+    // The highest id is the one moved: left in the tie, it would be
+    // placed at its own place too, after the other two.
+    let [first, second, moved] = [&tied[0], &tied[1], &tied[2]];
+
+    let answer =
+        send(&mut shell, moved_between(moved, Some(first), Some(second)));
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    assert_eq!(answer, Reply::Done);
+    let expected = [&low, first, moved, second, &high].map(String::clone);
+    assert_eq!(after, expected.to_vec());
+}
+
+/// Two devices dropping a note between the same two mint the same rank:
+/// the notes are twins once synced, and a drop between them still lands
+/// between them, on both devices.
+#[test]
+fn a_drop_between_twins_two_devices_made_lands_between_them_on_both() {
+    let account = TwoDevices::new();
+    let mut here = account.device();
+    let mut there = account.device();
+    let previous = ranked_note(&mut here, "previous", "g");
+    let next = ranked_note(&mut here, "next", "u");
+    pass(&mut here);
+    pass(&mut there);
+    let from_here = titled_note(&mut here, "from here");
+    let from_there = titled_note(&mut there, "from there");
+    let third = titled_note(&mut here, "third");
+    let mut here = keepclone_core::Application::new(here);
+    let mut there = keepclone_core::Application::new(there);
+
+    let between =
+        |moved: &str| moved_between(moved, Some(&previous), Some(&next));
+    send(&mut here, between(&from_here));
+    send(&mut there, between(&from_there));
+    settle(&account, &mut here, &mut there);
+    let twins_here = fresh_ids(&mut here, ViewSort::Manual, ViewFilter::Notes);
+    let twins_there =
+        fresh_ids(&mut there, ViewSort::Manual, ViewFilter::Notes);
+    let mut tied = [from_here, from_there];
+    tied.sort();
+    let [first, second] = tied;
+    let dropped = moved_between(&third, Some(&first), Some(&second));
+    let answer = send(&mut here, dropped);
+    settle(&account, &mut here, &mut there);
+    let after_here = fresh_ids(&mut here, ViewSort::Manual, ViewFilter::Notes);
+    let after_there =
+        fresh_ids(&mut there, ViewSort::Manual, ViewFilter::Notes);
+
+    // The third note, created last, is still ranked before every note.
+    let [p, f, s, n, t] =
+        [&previous, &first, &second, &next, &third].map(String::clone);
+    assert_eq!(twins_here, vec![t, p, f, s, n]);
+    assert_eq!(twins_there, twins_here);
+    assert_eq!(answer, Reply::Done);
+    assert_eq!(after_here, vec![previous, first, third, second, next]);
+    assert_eq!(after_there, after_here);
+}
+
+/// Every write either device made, on the server and on both devices.
+fn settle(account: &TwoDevices, here: &mut Shell, there: &mut Shell) {
+    account.clock.advance(CADENCE);
+    sync(here);
+    sync(there);
+    sync(here);
 }
 
 // ---- the trash window ---------------------------------------------------

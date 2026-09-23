@@ -34,13 +34,20 @@ pub enum RankError {
         parameter: &'static str,
         rank: String,
     },
+    #[error(
+        "previous {previous:?} does not sort before next {next:?}: \
+         nothing sorts between them"
+    )]
+    NotAscending { previous: String, next: String },
 }
 
 /// A rank sorting strictly between `previous` and `next`.
 ///
 /// `None` or `""` is no bound on that side: `(None, None)` is `"n"`, the
-/// middle of the alphabet. `previous` must sort before `next`; equal
-/// bounds have no answer between them, and the caller breaks the tie.
+/// middle of the alphabet. `previous` must sort strictly before `next`:
+/// equal bounds have nothing between them, and bounds out of order have
+/// only answers outside them, which would reorder the list on every
+/// device. Where two items tie, the caller re-ranks the tie.
 ///
 /// ```
 /// use keepclone_document::rank::rank_between;
@@ -55,13 +62,15 @@ pub enum RankError {
 /// # Errors
 ///
 /// [`RankError`] names the parameter and the rank when a bound is
-/// written outside `a`-`z` or ends in `a`.
+/// written outside `a`-`z` or ends in `a`, and both bounds when
+/// `previous` does not sort strictly before `next`.
 pub fn rank_between(
     previous: Option<&str>,
     next: Option<&str>,
 ) -> Result<String, RankError> {
     require_insertable(previous, "previous")?;
     require_insertable(next, "next")?;
+    require_ascending(previous, next)?;
     let prev: Vec<u32> =
         previous.unwrap_or("").chars().map(u32::from).collect();
     let next: Vec<u32> = next.unwrap_or("").chars().map(u32::from).collect();
@@ -109,6 +118,28 @@ pub fn rank_between(
 /// or written in `a`-`z` and not ending in `a`.
 pub fn is_insertable(rank: &str) -> bool {
     require_insertable(Some(rank), "rank").is_ok()
+}
+
+/// Refuses two bounds that are not strictly ascending. An empty bound
+/// is no bound, so it is never out of order.
+fn require_ascending(
+    previous: Option<&str>,
+    next: Option<&str>,
+) -> Result<(), RankError> {
+    match (bound(previous), bound(next)) {
+        (Some(previous), Some(next)) if previous >= next => {
+            Err(RankError::NotAscending {
+                previous: previous.to_owned(),
+                next: next.to_owned(),
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The rank a bound holds, `None` for none and for `""`.
+fn bound(rank: Option<&str>) -> Option<&str> {
+    rank.filter(|rank| !rank.is_empty())
 }
 
 fn require_insertable(

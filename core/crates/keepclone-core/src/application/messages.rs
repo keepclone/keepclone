@@ -89,6 +89,15 @@ pub enum Command {
     /// two carry (ADR-0015). `None` on either side is the end of the
     /// order.
     ///
+    /// Neighbours whose ranks do not ascend still answer `Done`, and the
+    /// note lands directly after `previous_note_id` in the manual order.
+    /// It stands before whatever follows that note now. Where that one
+    /// holds the same rank, the notes holding it are re-ranked in their
+    /// order with the moved one after `previous_note_id` among them, and
+    /// none of them changes place against a note outside the tie; where
+    /// `previous_note_id` is the last of its twins, only the moved note
+    /// is written.
+    ///
     /// A note named here that this device does not hold, or that was
     /// deleted for good, refuses the move with [`Failure::NoSuchNote`]
     /// carrying the missing note's id: the moved note's when it is gone,
