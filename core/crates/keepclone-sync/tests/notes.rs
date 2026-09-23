@@ -283,6 +283,40 @@ fn a_note_behind_the_horizon_forks_once_into_a_copy_and_a_notice() {
     assert!(laptop.status().quarantined.is_empty());
 }
 
+/// The copy is made from this device's whole document of the note, so
+/// it owns its text and its history: `forked_from` is a mark, and a
+/// purge of the note it names reaches nothing the copy holds.
+#[test]
+fn a_note_deleted_for_good_takes_nothing_from_the_copy_that_forked_off_it() {
+    let Stale {
+        account,
+        mut laptop,
+        mut phone,
+        id,
+    } = a_laptop_offline_since_day_zero(99 * DAY);
+    laptop.pass();
+    laptop.pass();
+    let copy_id = laptop.engine.fork_notices().unwrap()[0].copy_id.clone();
+    let version = SyncSurface::version(&laptop.stored_note(&copy_id));
+
+    phone.engine.delete_record(&id).unwrap();
+    phone.pass();
+    laptop.pass();
+    phone.pass();
+    let mut stranger = account.device();
+    stranger.pass();
+
+    assert!(!laptop.note_ids().contains(&id), "the original is gone");
+    assert_eq!(laptop.note_text(&copy_id), "list bread");
+    assert_eq!(SyncSurface::version(&laptop.stored_note(&copy_id)), version);
+    assert_eq!(stranger.note_ids(), vec![copy_id.clone()]);
+    assert_eq!(stranger.note_text(&copy_id), "list bread");
+    assert_eq!(
+        SyncSurface::version(&stranger.stored_note(&copy_id)),
+        version
+    );
+}
+
 #[test]
 fn a_note_behind_within_the_horizon_merges_its_queued_row_with_no_copy() {
     let Stale {

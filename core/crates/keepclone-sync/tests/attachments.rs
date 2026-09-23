@@ -533,7 +533,10 @@ fn uploads_of(server: &FakeServer) -> usize {
 /// picture of its own, and a phone that checkpointed meanwhile. The
 /// laptop's next pull forks the note.
 struct Stale {
+    account: Account,
     laptop: Device,
+    /// Holds the note and has not pulled since its own last edit.
+    phone: Device<AlwaysCheckpoint>,
     /// On both notes before the laptop went quiet.
     shared: String,
     /// Named only by the branch the laptop could not push.
@@ -565,7 +568,9 @@ fn a_laptop_behind_the_horizon(picture_bytes: usize) -> Stale {
     phone.type_into(&note_id, " again");
     phone.settle();
     Stale {
+        account,
         laptop,
+        phone,
         shared,
         only_local,
         note_id,
@@ -591,6 +596,7 @@ fn a_horizon_copy_and_the_note_that_stays_share_no_address() {
         shared,
         only_local,
         note_id,
+        ..
     } = a_laptop_behind_the_horizon(64);
 
     laptop.pass();
@@ -634,6 +640,57 @@ fn a_picture_both_notes_show_is_sealed_again_for_the_copy() {
         laptop.engine.blob_state(resealed).unwrap(),
         Some(BlobState::Pending),
     );
+}
+
+/// The purge comes from a device that has not pulled the copy. That is
+/// the one device whose delete could take a picture the copy shared: a
+/// device holding both notes sends no delete of an address another of
+/// its notes names.
+#[test]
+fn a_picture_the_copy_shared_with_its_original_survives_the_originals_purge() {
+    let picture = vec![7u8; 64];
+    let Stale {
+        account,
+        mut laptop,
+        mut phone,
+        shared,
+        only_local,
+        note_id,
+    } = a_laptop_behind_the_horizon(picture.len());
+    laptop.pass();
+    laptop.pass();
+    transfer(&mut laptop);
+    let copy_id = laptop.engine.fork_notices().unwrap()[0].copy_id.clone();
+    assert!(
+        !phone.note_ids().contains(&copy_id),
+        "the phone lacks the copy"
+    );
+
+    phone.engine.delete_record(&note_id).unwrap();
+    phone.settle();
+    laptop.pass();
+    transfer(&mut laptop);
+    let mut stranger = account.device();
+    stranger.pass();
+    transfer(&mut stranger);
+
+    assert!(
+        account.server.blob_is_deleted(&shared),
+        "the delete went out"
+    );
+    let copied = addresses(&mut stranger, &copy_id);
+    assert_eq!(copied, addresses(&mut laptop, &copy_id));
+    let from_the_note = copied
+        .iter()
+        .find(|address| **address != only_local)
+        .unwrap();
+    for device in [&mut laptop, &mut stranger] {
+        let held = device.engine.blob_bytes(from_the_note).unwrap();
+        let Some(sealed) = held else {
+            panic!("the copy's picture is gone from a device")
+        };
+        assert_eq!(open_blob(&account.keyring, &sealed).unwrap(), picture);
+    }
 }
 
 #[test]

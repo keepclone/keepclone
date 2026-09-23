@@ -10,7 +10,7 @@ built_note: >-
   copy a device behind the horizon makes (F098); the web shell's copy
   notice is not built (F099)
 decided: 2026-08-09
-revised: [2026-09-16, 2026-09-17]
+revised: [2026-09-16, 2026-09-17, 2026-09-23]
 rationale:
   - id: r1
     kind: empirical
@@ -33,13 +33,6 @@ rationale:
       A fork is resolved on the device, so a row nobody can import is
       never pushed: a device whose edit depends on history behind the
       horizon makes it a copy rather than a delta.
-  - id: r4
-    kind: logical
-    claim: >-
-      History is referenced, never copied. Pre-fork versions belong to
-      both notes equally, duplicating them fabricates two independent
-      pasts, and the client retains no version log to copy from at the
-      moment a fork is detected.
   - id: r5
     kind: preference
     claim: >-
@@ -253,6 +246,35 @@ trash as the undo that makes cleanup reversible, and on
 §3 hands resolution to.
 
 ## Revisions
+
+- **2026-09-23** — A copy is an independent note, and deleting the note
+  it was copied from takes nothing from it (`T056`). r4 is removed.
+
+  r4 kept the history from before a fork only under the original's
+  record, for two reasons: the client kept no version log to copy from,
+  and copying the history would give two notes separate copies of one
+  past. Under
+  [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
+  neither reason holds. The one copy still made is built from the
+  device's own document of the note, which contains the note's history,
+  and it reaches the account as the first checkpoint of a record of its
+  own. A device makes that copy only when its history of the note ends
+  before the account's checkpoint of the note, so everything the two
+  notes have in common is older than that checkpoint. The account keeps
+  that part of the original as content, not as history, so there is no
+  shared history to duplicate: what the copy holds of the past is in its
+  own document. Every picture the copy shows that the original also
+  shows is sealed again for the copy under a new address
+  ([ADR-0014](0014-attachments-as-content-addressed-blobs.md) §4).
+
+  Deleting the original for good removes its record and the pictures
+  only it shows. The copy keeps its text, its version, its pictures and
+  its history. `forked_from` records which note the copy came from, and
+  no sync or delete reads it. A history view
+  reads a note's own document and its retained checkpoints, and does
+  not follow `forked_from` into another note. So the warning the
+  2026-08-23 revision added has nothing to count for such a copy, and a
+  delete forever asks the same question for every note.
 
 - **2026-09-17** — The horizon copy is built in the core (`F098`): the
   device behind forks on the pull, a note it owes nothing on resets with no

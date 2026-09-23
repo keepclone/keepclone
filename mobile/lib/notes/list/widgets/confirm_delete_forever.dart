@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 ///
 /// A delete forever is the one act on a note that destroys something,
 /// on every device, with no way back (ADR-0013), so it is asked about
-/// every time. What a delete takes from the copies forked off the note
-/// is not said: the core counts no fork descendants, and no count of
-/// them may be worked out here.
+/// every time. It says nothing about copies made of the note: a copy
+/// owns its text, its pictures and its history, so a delete takes
+/// nothing from one (`core/doc/architecture/sync.md`).
 Future<bool> confirmDeleteForever(BuildContext context) => _confirm(
   context,
   title: 'Delete forever?',

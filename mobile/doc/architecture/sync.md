@@ -253,8 +253,8 @@ The trash goes first: a copy trashed with the notice still standing is a
 banner the person can act on again, where the reverse is a copy nothing
 explains. `ADR-0027`'s third outcome — make the copy the note — is not
 offered, because no command writes one record's content onto another,
-and trashing the note instead would throw away the shared history and
-every other device's edits with it.
+and trashing the note instead would throw away every other device's
+edits since the fork, and the note's history with them.
 
 The screen reads the two notes itself: `Command.Note` is asked of an
 *open* note, so it opens both, reads both and closes both on the way

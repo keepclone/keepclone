@@ -623,8 +623,10 @@ one tap, one send:              while a restore, a delete or an Empty
                                 Empty trash are off
 ```
 
-What a delete forever costs the copies forked off a note is not said:
-the core counts no fork descendants, and no Dart may.
+A delete forever says nothing about copies made of the note, because
+it takes nothing from them: a copy owns its text, its pictures and its
+history (`core/doc/architecture/sync.md`, *A note deleted for good
+takes nothing from its copy*).
 
 **The core refuses to delete forever a note that is not in the
 trash.** A note restored while the question is up — here, or on a

@@ -167,9 +167,9 @@ only that device, forks the note when it pulls
 this one case):
 
 ```yaml
-1: if it owes an edit of the note, it keeps its own state of the note as a
-   new note: a new random id, `forked_from` naming the note, `copy_cause:
-   horizon`, ranked first
+1: if it owes an edit of the note, it keeps its own document of the note,
+   history included, as a new note: a new random id, `forked_from` naming
+   the note, `copy_cause: horizon`, ranked first
 2: drops the note's queued and quarantined rows (they are in the copy)
 3: resets the note to the account's state: the checkpoint, then its rows
    fetched again
@@ -178,10 +178,17 @@ this one case):
 ```
 
 One transaction for the lot. A note the device owed nothing on resets with
-no copy and no notice, since nothing of the user's is lost. **The receiver
-of an unmergeable delta does not fork**: a delta another device pushed
-without pulling, built on history before a checkpoint, is held in
-quarantine. The writer is the one behind, and it forks when it pulls;
+no copy and no notice, since nothing of the user's is lost.
+
+**The copy is an independent note.** It owns its text, its history and
+its pictures — every one the note also shows is sealed again at an
+address of its own — so deleting the note for good takes none of it, and
+a delete forever says nothing about copies
+([the core's trap](../../core/doc/architecture/sync.md#a-note-deleted-for-good-takes-nothing-from-its-copy)).
+
+**The receiver of an unmergeable delta does not fork**: a delta another
+device pushed without pulling, built on history before a checkpoint, is
+held in quarantine. The writer is the one behind, and it forks when it pulls;
 were every receiver to fork, each would make its own copy of one edit.
 
 ## A device that rejoins starts the log over

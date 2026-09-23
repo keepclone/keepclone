@@ -462,6 +462,37 @@ is in the account's history, so the reset loses nothing of the user's.
 the record. Every other device would otherwise make its own copy of the
 same edit; the writer is the one behind, and it forks when it pulls.
 
+## A note deleted for good takes nothing from its copy
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/fork.rs
+    - mobile/lib/notes/list/widgets/confirm_delete_forever.dart
+```
+
+A copy is an independent note. `keep_as_copy` builds it with
+`LoroDocument::from_local` from this device's whole document of the
+note, history included, under a new id, and its first row on the
+account is a checkpoint of its own record. The fork's step 2 has
+already sealed again every picture the copy shows that the note also
+shows, so the copy names no address the note names. What the two
+notes have in
+common is older than the checkpoint the device could not import, so
+the account holds it in the note as content, not as history.
+`forked_from` records which note the copy came from; no sync or delete
+reads it, and the copy review reads the notice instead.
+
+So a delete forever of the note — `delete_record`, or its tombstone
+arriving in `apply.rs` — forgets one record and queues the deletes of
+the pictures only it names, and the copy keeps its text, its version,
+its pictures and its history. There is nothing to count and nothing to
+warn about, so no query counts what a delete takes from copies. A
+history view reads a record's own document and its retained
+checkpoints, and does not follow `forked_from`. `tests/notes.rs` and
+`tests/attachments.rs` each hold the test that fails the day this
+stops being true.
+
 ## A write that removes a name cuts its record's history
 
 `purge_label`, `rename_label` and `rename_device` go through

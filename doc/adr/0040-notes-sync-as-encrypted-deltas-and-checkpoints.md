@@ -337,7 +337,10 @@ replays it after its own rebuild, where quarantine would freeze the record
 on every other device for good.
 Refines [ADR-0027](0027-fork-detection-and-resolution.md): keep-both
 survives as the horizon fallback, and the parent inside the payload
-becomes the document's own version vector.
+becomes the document's own version vector. The copy is made from the
+device's own document of the note, history included, so nothing it
+shows is stored only under the original's record, and deleting the
+original for good takes nothing from it.
 Refines [ADR-0028](0028-outbox-gate.md): the gate has no stale-parent
 reason, and its outbound freeze keeps a checkpoint from claiming a row it
 lacks.

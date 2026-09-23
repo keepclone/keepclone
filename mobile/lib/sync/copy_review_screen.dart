@@ -34,8 +34,9 @@ const _padding = EdgeInsets.all(16);
 /// *Delete the copy* trashes the copy and then acknowledges it. The
 /// third outcome a fork review would offer — make the copy the note —
 /// is not offered, because no core command writes one record's content
-/// onto another, and trashing the note instead would throw away the
-/// shared history and every other device's edits with it.
+/// onto another, and trashing the note instead would throw away every
+/// other device's edits since the fork, and the note's history with
+/// them.
 ///
 /// **It reads both notes itself.** `Command.Note` is asked of an open
 /// note, so this opens both, reads both, and closes on the way out —
