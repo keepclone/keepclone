@@ -12,7 +12,7 @@ mod two_devices;
 use keepclone_core::application::{
     AccountState, Activity, Command, CoreEvent, Delivery, Failure, Health,
     LifecycleEvent, Loudness, Note, NoteWithPicturesTooLarge, Operation,
-    Origin, PassOutcome, Remedy, Reply, Severity, ViewFilter, ViewSort,
+    Origin, PassOutcome, Remedy, Reply, Severity, Status, ViewFilter, ViewSort,
 };
 use keepclone_core::{Application, SettingValue};
 use two_devices::{
@@ -1004,6 +1004,10 @@ fn type_into(shell: &mut Shell, note_id: &str, text: &str) {
 
 /// A pass whose push the server answers with a status no pass expects:
 /// whatever the pass pulled, it ends in an error.
+///
+/// Only a pass with something owed pushes, so the refusal is asserted
+/// here: a caller that forgot to owe an edit would otherwise watch a
+/// pass complete and read the wrong ending.
 fn a_pass_refused_at_its_push(
     devices: &TwoDevices,
     shell: &mut Shell,
@@ -1011,6 +1015,7 @@ fn a_pass_refused_at_its_push(
     devices.server.answer_pushes_with(Some(418));
     let answered = send_as(shell, 2, Command::SyncPass);
     devices.server.answer_pushes_with(None);
+    assert!(matches!(answered.0, Reply::Refused { .. }), "{answered:?}");
     answered
 }
 
@@ -1108,16 +1113,87 @@ fn a_refused_pass_enters_no_activity() {
     assert_eq!(status(&mut shell).activity, Activity::Idle);
 }
 
-/// The status is restated after a refused pass, not recorded by it: the
-/// last attempt reads as the completed pass before it left it.
+/// A refused pass is a failed attempt: after a completed pass, one the
+/// server refused at its push reads blocked, and says so once.
 #[test]
-fn a_refused_pass_leaves_the_last_attempt_as_it_found_it() {
+fn a_refused_pass_after_a_completed_one_reads_as_a_failed_attempt() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
+    let note_id = an_open_note_on_the_account(&mut shell);
+    type_into(&mut shell, &note_id, "x");
+    devices.clock.advance(CADENCE);
 
+    let (_, events) = a_pass_refused_at_its_push(&devices, &mut shell);
+
+    assert_eq!(status_events(&events), 1, "{events:?}");
+    assert_a_failed_attempt(&status(&mut shell));
+}
+
+/// The same holds for a flush the server refused on its way out.
+#[test]
+fn a_refused_flush_reads_as_a_failed_attempt() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = an_open_note_on_the_account(&mut shell);
+    type_into(&mut shell, &note_id, "x");
+    devices.server.answer_pushes_with(Some(418));
+
+    let (reply, events) = lifecycle(&mut shell, LifecycleEvent::Background);
+
+    assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
+    assert_eq!(status_events(&events), 1, "{events:?}");
+    assert_a_failed_attempt(&status(&mut shell));
+}
+
+/// A pass with an edit of this device's owed, refused at its push.
+fn a_refused_pass(devices: &TwoDevices, shell: &mut Shell) {
+    create_note(shell);
+    devices.clock.advance(CADENCE);
+    a_pass_refused_at_its_push(devices, shell);
+}
+
+fn assert_a_failed_attempt(answer: &Status) {
+    assert!(answer.last_attempt_failed);
+    assert!(!answer.is_offline);
+    assert_eq!(answer.health, Health::Blocked);
+    assert_eq!(answer.remedy, Remedy::SyncNow);
+}
+
+/// A refusal stands until a pass completes, and a pass that could not
+/// reach the server replaces it with its own ending.
+#[test]
+fn the_next_pass_replaces_what_a_refused_pass_recorded() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
     an_edit_a_refused_pass_pulled(&devices, &mut shell);
 
-    assert!(!status(&mut shell).last_attempt_failed);
+    assert_eq!(sync(&mut shell), PassOutcome::Completed);
+    let completed = status(&mut shell);
+    a_refused_pass(&devices, &mut shell);
+    devices.server.set_unreachable(true);
+    assert_eq!(sync(&mut shell), PassOutcome::Unreachable);
+
+    assert!(!completed.last_attempt_failed);
+    assert_eq!(completed.health, Health::Healthy);
+    let unreachable = status(&mut shell);
+    assert!(unreachable.is_offline);
+    assert!(unreachable.last_attempt_failed);
+}
+
+/// A refusal is an answer, so the server was reached: a device that read
+/// offline does not any more, and the attempt still failed.
+#[test]
+fn a_refusal_the_server_answered_says_the_device_is_not_offline() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    devices.server.set_unreachable(true);
+    assert_eq!(sync(&mut shell), PassOutcome::Unreachable);
+    devices.server.set_unreachable(false);
+
+    a_refused_pass(&devices, &mut shell);
+
+    assert_a_failed_attempt(&status(&mut shell));
 }
 
 /// A copy the refused pass's pull made waits in the ledger: the refused

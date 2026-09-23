@@ -779,6 +779,18 @@ facts:      account_state, has_undelivered_work, last_synced_at,
             is_stale, is_stuck, last_attempt_failed, is_offline
 ```
 
+**A pass or flush refused with an error is a failed attempt.**
+`last_attempt_failed` answers the last pass or flush, whatever it
+ended in: an outcome other than `Completed`, or an error — an answer
+from the server this build does not read, or a fault on this device.
+`PassOutcome` has no word for the error and needs none, because the
+shell draws either the same: health at least `Blocked` until a pass
+completes, with `SyncNow` where no other rung stands. `is_offline` is
+read off the same ending: an `Unreachable` outcome sets it; a refusal
+the server answered clears it, since an answer is proof of a route;
+and a fault on this device leaves it as the ending before it left it,
+since it says nothing about the server.
+
 **A picture refused as too large is named, and moves no axis.** Its note
 synced, so
 [ADR-0032](../../../doc/adr/0032-what-the-app-says-about-sync.md)'s
@@ -1161,9 +1173,10 @@ note it did not reach stays on the discarded document, as it would
 after a completed pass. The events are a flush's — the views, the open
 notes, the status, in that order — and the marks they drain are spent,
 so the next pass or flush does not announce the same change again. It
-raises no notices, which the ledger keeps for the next completed pass;
-it records no outcome and enters no activity, which only a finished
-pass earns, so the status it raises is restated, not moved by it.
+raises no notices, which the ledger keeps for the next completed pass,
+and enters no activity, which only a finished pass earns. It is
+recorded as a failed attempt (under "The status"), so the status it
+raises reads at least `Blocked`.
 
 **A transfer pass that stores or refuses a picture moves its card and
 its open note**, because each draws the picture's delivery: the card's

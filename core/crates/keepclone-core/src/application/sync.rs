@@ -35,10 +35,10 @@ pub(super) struct SyncState {
     /// automatic one five seconds out rather than keeping a phase.
     pub(super) last_pass_at: Option<i64>,
     pub(super) last_transfer_at: Option<i64>,
-    /// How the last pass of this process ended; `None` before any has
-    /// run. Offline is read off it, because the pass is the only source
-    /// that cannot lie about reachability.
-    pub(super) last_outcome: Option<PassOutcome>,
+    /// How the last pass or flush of this process ended; `None` before
+    /// any has run. Offline is read off it, because the pass is the only
+    /// source that cannot lie about reachability.
+    pub(super) last_ending: Option<Ending>,
     /// The activity standing, and when it was entered.
     pub(super) latched: Option<Latched>,
     /// The answer last given, so `StatusChanged` fires when it moves and
@@ -55,7 +55,7 @@ impl SyncState {
             lifecycle: LifecycleEvent::Foreground,
             last_pass_at: None,
             last_transfer_at: None,
-            last_outcome: None,
+            last_ending: None,
             latched: None,
             stated: None,
             told_of: BTreeSet::new(),
@@ -77,11 +77,44 @@ impl SyncState {
     /// The last pass did not complete. `false` before any has run: a
     /// device that has not tried has not failed.
     pub(super) fn last_attempt_failed(&self) -> bool {
-        self.last_outcome.is_some_and(attempt_failed)
+        match self.last_ending {
+            None => false,
+            Some(Ending::Finished(outcome)) => attempt_failed(outcome),
+            Some(Ending::Refused { .. }) => true,
+        }
     }
 
     pub(super) fn is_offline(&self) -> bool {
-        self.last_outcome.is_some_and(went_offline)
+        match self.last_ending {
+            None => false,
+            Some(Ending::Finished(outcome)) => went_offline(outcome),
+            Some(Ending::Refused { is_offline }) => is_offline,
+        }
+    }
+
+    /// Records a pass or flush that ended in an error as a failed
+    /// attempt.
+    ///
+    /// **A refusal the server answered says the device is online**, and
+    /// one that arose on this device says nothing about reachability, so
+    /// offline is left as the ending before it left it. The error is
+    /// read here, before `refusal()` consumes it into the reply.
+    pub(super) fn record_refusal(&mut self, error: &AccountError) {
+        self.last_ending = Some(match error {
+            AccountError::Unreachable => {
+                Ending::Finished(PassOutcome::Unreachable)
+            }
+            AccountError::Server(_)
+            | AccountError::ServerUnavailable { .. }
+            | AccountError::UpgradeRequired { .. }
+            | AccountError::SignedOut
+            | AccountError::AccountFull => {
+                Ending::Refused { is_offline: false }
+            }
+            _ => Ending::Refused {
+                is_offline: self.is_offline(),
+            },
+        });
     }
 
     /// What is showing now. Health is never latched — only this is — so
@@ -116,6 +149,16 @@ impl SyncState {
             entered_at,
         });
     }
+}
+
+/// How a pass or flush ended, as the status reads it.
+#[derive(Clone, Copy)]
+pub(super) enum Ending {
+    /// It returned an outcome, which is what a shell was answered.
+    Finished(PassOutcome),
+    /// It ended in an error. There is no outcome to say it in, and it
+    /// failed whatever the error was.
+    Refused { is_offline: bool },
 }
 
 /// An activity, and when it was entered.
@@ -234,16 +277,19 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 self.record_pass(outcome);
                 Reply::PassFinished { outcome }
             }
-            Err(error) => Reply::Refused {
-                failure: refusal(error),
-            },
+            Err(error) => {
+                self.sync.record_refusal(&error);
+                Reply::Refused {
+                    failure: refusal(error),
+                }
+            }
         }
     }
 
     /// What a finished pass leaves behind on the status: how it ended,
     /// and the activity it earned.
     pub(super) fn record_pass(&mut self, outcome: PassOutcome) {
-        self.sync.last_outcome = Some(outcome);
+        self.sync.last_ending = Some(Ending::Finished(outcome));
         let moved = self.account.last_pass_moved();
         let now = self.account.now_millis();
         self.sync
@@ -326,4 +372,56 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 /// a count that is wrong rather than a panic in a shell.
 fn count(figure: usize) -> u32 {
     u32::try_from(figure).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fault on this device says nothing about the server, so a device
+    /// that read offline still does, and the attempt failed.
+    #[test]
+    fn a_fault_on_this_device_leaves_offline_as_it_found_it() {
+        let mut state = SyncState::new();
+        state.last_ending = Some(Ending::Finished(PassOutcome::Unreachable));
+
+        state.record_refusal(&AccountError::Record("unreadable".to_owned()));
+
+        assert!(state.is_offline());
+        assert!(state.last_attempt_failed());
+    }
+
+    /// An answer is proof of a route, whichever answer it was. Only
+    /// `Server` reaches a refused pass through a command: a pass answers
+    /// the rest as outcomes, so the class is pinned here.
+    #[test]
+    fn every_answer_from_the_server_says_the_device_is_not_offline() {
+        let answers = [
+            AccountError::Server("418".to_owned()),
+            AccountError::ServerUnavailable { status: 503 },
+            AccountError::UpgradeRequired { min_api_version: 2 },
+            AccountError::SignedOut,
+            AccountError::AccountFull,
+        ];
+        for answer in answers {
+            let mut state = SyncState::new();
+            state.last_ending =
+                Some(Ending::Finished(PassOutcome::Unreachable));
+
+            state.record_refusal(&answer);
+
+            assert!(!state.is_offline(), "{answer:?}");
+            assert!(state.last_attempt_failed(), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn an_unreachable_server_as_an_error_reads_offline() {
+        let mut state = SyncState::new();
+
+        state.record_refusal(&AccountError::Unreachable);
+
+        assert!(state.is_offline());
+        assert!(state.last_attempt_failed());
+    }
 }
