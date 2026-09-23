@@ -37,6 +37,7 @@ class NotesListScreen extends StatefulWidget {
   const NotesListScreen({
     required this.core,
     required this.onAccount,
+    required this.onSettings,
     super.key,
   });
 
@@ -49,6 +50,11 @@ class NotesListScreen extends StatefulWidget {
   /// drawer naming one would put an edge in the registry for one
   /// destination. The pause around it is this screen's either way.
   final Future<void> Function() onAccount;
+
+  /// Opens settings, and answers when that route is left again. A
+  /// callback for the reason [onAccount] is one: the kit row on it is
+  /// `auth`'s, and the composition root already reaches it.
+  final Future<void> Function() onSettings;
 
   @override
   State<NotesListScreen> createState() => _NotesListScreenState();
@@ -424,6 +430,12 @@ class _NotesListScreenState extends State<NotesListScreen> {
     if (!returned) _say('Your account could not be opened. Try again.');
   }
 
+  /// Settings, under the same pause as the account.
+  Future<void> _theSettings() async {
+    final returned = await _view.pausedDuring(widget.onSettings);
+    if (!returned) _say('Settings could not be opened. Try again.');
+  }
+
   @override
   Widget build(BuildContext context) {
     final selecting = _selection.isSelecting;
@@ -455,6 +467,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
               ),
             ),
           ),
+          onSettings: () => unawaited(_theSettings()),
           onAccount: _theAccount,
         ),
         onDrawerChanged: (opened) {

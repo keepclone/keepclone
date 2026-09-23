@@ -227,9 +227,27 @@ class NoteCard extends StatelessWidget {
 
   static const _selectedBorderWidth = 2.0;
 
+  /// The selection's border, or else a hairline round a note with no
+  /// fill of its own in dark, where the card's default container is a
+  /// step from the ground too small to see. In light the card's shadow
+  /// sets it off, and no line is drawn.
+  BorderSide _side(ColorScheme scheme, Color? fill) {
+    if (selected) {
+      return BorderSide(color: scheme.primary, width: _selectedBorderWidth);
+    }
+    if (fill == null && scheme.brightness == Brightness.dark) {
+      return BorderSide(color: scheme.outlineVariant);
+    }
+    return BorderSide.none;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final fill = NotePalette.surfaceOf(
+      card.colour,
+      theme.colorScheme.brightness,
+    );
     return Semantics(
       // A border is a state only a sighted person can read.
       selected: selected,
@@ -239,17 +257,9 @@ class NoteCard extends StatelessWidget {
           margin: NoteCardGeometry.margin,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(_cornerRadius),
-            side: selected
-                ? BorderSide(
-                    color: theme.colorScheme.primary,
-                    width: _selectedBorderWidth,
-                  )
-                : BorderSide.none,
+            side: _side(theme.colorScheme, fill),
           ),
-          color: NotePalette.surfaceOf(
-            card.colour,
-            theme.colorScheme.brightness,
-          ),
+          color: fill,
           // Cleared so the card paints the swatch rather than something near
           // it. `Material` blends `surfaceTintColor` in at the card's
           // elevation, and a colour that is nearly the one asked for is

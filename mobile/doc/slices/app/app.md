@@ -1,10 +1,12 @@
 # app — the composition root, and what it routes on
 
 ```text
-lib/main.dart          opens the core's packed library, starts the core
-                       over the keystore and a database path, and routes
-                       on the phase
-test/                  the routing, over the shared fake
+lib/main.dart          opens the core's packed library, reads the theme
+                       mode, starts the core over the keystore and a
+                       database path, and routes on the phase
+lib/app_theme.dart     the app's light and dark, decided in one place
+test/                  the routing and the theme mode, over the shared
+                       fake and a fake keystore
 ```
 
 ## What it owns and why the boundary is where it is
@@ -16,7 +18,17 @@ database is opened here, and nothing here talks to a server.
 
 The slices this tree grows — `notes`, `auth`, `sync`, `settings`,
 mirroring the client's — arrive with the features they are for, and each
-will reach `core` through the same port this one does.
+reaches `core` through the same port this one does.
+
+## The theme mode is read before the first frame, and held above the route
+
+`main()` awaits the stored mode beside the support directory, before
+`runApp`, so the first frame of any phase — the probe, the welcome, the
+sign-in — is already in the chosen mode; the read gives up after a
+second and answers system. `KeepcloneApp` holds the `ThemeChoice`
+above `PhaseRoute`, so no phase change builds a new one, and repaints
+`MaterialApp.themeMode` from it
+([`architecture/settings.md`](../../architecture/settings.md)).
 
 ## Routing is on the phase, and on nothing else
 

@@ -12,7 +12,7 @@ import '../notes_destination.dart';
 /// **Drawn whole, with the entries that are not built yet saying so.**
 /// The shape of the app is legible on a handset before every part of it
 /// exists, and the sibling units that fill these in change one tile
-/// each rather than re-laying the drawer out: `F121` Settings.
+/// each rather than re-laying the drawer out.
 ///
 /// Labels, Create new label and Trash are screens of their own, pushed
 /// over the list rather than shown in it: none of them is a view of
@@ -32,6 +32,7 @@ class NotesDrawer extends StatelessWidget {
     required this.onLabels,
     required this.onCreateLabel,
     required this.onTrash,
+    required this.onSettings,
     required this.onAccount,
   });
 
@@ -52,6 +53,7 @@ class NotesDrawer extends StatelessWidget {
   final VoidCallback onLabels;
   final VoidCallback onCreateLabel;
   final VoidCallback onTrash;
+  final VoidCallback onSettings;
   final VoidCallback onAccount;
 
   @override
@@ -111,9 +113,10 @@ class NotesDrawer extends StatelessWidget {
               label: 'Trash',
               onTap: onTrash,
             ),
-            const _NotBuiltYet(
+            _ScreenTile(
               icon: Icons.settings_outlined,
               label: 'Settings',
+              onTap: onSettings,
             ),
             const _NotBuiltYet(
               icon: Icons.help_outline,

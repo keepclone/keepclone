@@ -8,8 +8,8 @@ import '../core/core_client.dart';
 import '../core/core_sync.dart';
 import 'devices_screen.dart';
 import 'passphrase_screen.dart';
-import 'recovery_kit_dialog.dart';
 import 'secret_crossing.dart';
+import 'show_recovery_kit.dart';
 import 'widgets/refusal_text.dart';
 
 /// The account: the devices on it, the passphrase, the recovery kit,
@@ -150,33 +150,14 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   Future<void> _showTheKit() async {
-    final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
-    final Reply_RecoveryKit kit;
-    try {
-      kit = await widget.core.recoveryKit();
-    } on CoreRefused catch (refused) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(refusalSentence(refused.failure))),
-      );
-      _stopBusy();
-      return;
-    } on Object {
-      messenger.showSnackBar(const SnackBar(content: Text(nothingChanged)));
-      _stopBusy();
-      return;
-    }
-    if (!mounted) {
-      return;
-    }
-    setState(() => _busy = false);
-    await showRecoveryKitDialog(
+    final shown = await showRecoveryKit(
       context: context,
       core: widget.core,
       crossing: widget.crossing,
-      kit: kit,
+      onMinted: _stopBusy,
     );
-    if (!mounted) {
+    if (!shown || !mounted) {
       return;
     }
     await _load();

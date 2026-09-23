@@ -18,6 +18,8 @@ lib/auth/
   devices_screen.dart        the devices on the account and the keys
                              that add more
   recovery_kit_dialog.dart   the one widget that reveals a secret
+  show_recovery_kit.dart     the kit asked for: minted, then shown; the
+                             account's row and settings' row both
   secret_crossing.dart       the only file here naming either crossing
   server_address.dart        pure: what can be said about typed text
   widgets/                   the secret field, the refusal sentences,

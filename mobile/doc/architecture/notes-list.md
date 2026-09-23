@@ -251,12 +251,15 @@ dimensions on the core's own `CardAttachment` and never from a byte
 after — which is why the space is computed in this unit and `F116` fills
 it.
 
-The drawer's remaining tiles are slots and nothing more: Settings
-(`F121`) and Help & feedback. The drawer is drawn whole so that each
-unit changes one tile rather than re-laying the drawer out; a tile that
-is not built yet answers a tap by saying so. Labels and Create new
-label push the labels screen (`architecture/labels.md`), and Trash
-pushes the trash, below.
+The drawer's remaining tile is a slot and nothing more: Help &
+feedback. The drawer is drawn whole so that each unit changes one tile
+rather than re-laying the drawer out; a tile that is not built yet
+answers a tap by saying so. Labels and Create new label push the labels
+screen (`architecture/labels.md`), and Trash pushes the trash, below.
+Settings and Account are callbacks, `onSettings` and `onAccount`, run
+under the same pause as a pushed screen: both are pushed by the
+composition root, which already reaches the slices they belong to
+(`architecture/settings.md`).
 
 ## Selecting notes
 
@@ -471,7 +474,8 @@ It is offered **once per process, while the account has not recorded the
 kit as saved**. The core raises `PhaseChanged` before the `Open` reply
 lands, so enrolment's own screen is already being replaced when it could
 ask; whatever draws the open phase is the only host there is. The
-standing row in settings is `F121`'s and is a different affordance.
+standing row on the settings screen (`architecture/settings.md`) is a
+different affordance.
 
 **The offer asks before it sends `RecoveryKit`.** That command mints a
 fresh API key on the server (`mobile/doc/architecture/auth.md`), and

@@ -219,6 +219,12 @@ or while the account is merely enrolled: the account screen's kit row
 is where it is reached, and the row reads "Not saved yet" while
 `settings.account.recoveryKitSaved` is false.
 
+The settings screen carries the same kit as a standing row while it is
+unsaved (`architecture/settings.md`). Both rows take one path,
+`show_recovery_kit.dart`: mint, say a refusal on the nearest messenger,
+show the dialog, and let the caller read `Settings` again once it is
+closed.
+
 The open phase offers the kit once as well, from `offer_recovery_kit.dart`.
 Because the command mints, that offer asks first and sends nothing until
 the person says yes; `mobile/doc/architecture/notes-list.md` carries the

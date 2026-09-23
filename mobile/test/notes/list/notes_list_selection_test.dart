@@ -200,9 +200,14 @@ Future<void> _pump(WidgetTester tester, _Keep keep) async {
   tester.view.physicalSize = _screen;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  await CoreHarness(
-    core: keep.core,
-  ).pump(tester, (core) => NotesListScreen(core: core, onAccount: () async {}));
+  await CoreHarness(core: keep.core).pump(
+    tester,
+    (core) => NotesListScreen(
+      core: core,
+      onAccount: () async {},
+      onSettings: () async {},
+    ),
+  );
 }
 
 /// A core whose replies to the commands [withholds] picks are held until
@@ -238,7 +243,11 @@ Future<void> _pumpOver(
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
-      home: NotesListScreen(core: core, onAccount: onAccount ?? () async {}),
+      home: NotesListScreen(
+        core: core,
+        onAccount: onAccount ?? () async {},
+        onSettings: () async {},
+      ),
     ),
   );
   await tester.pumpAndSettle();

@@ -158,12 +158,14 @@ in the root `CLAUDE.md`. Dart specifics:
 ## Theming
 
 Material 3, seeded, with both brightnesses derived from one seed colour
-and `themeMode` following the device. **Take colours from the scheme**
+in `lib/app_theme.dart`, the only place the app's light and dark are
+decided; a note's own colours are `lib/notes/list/theme/note_palette.dart`'s.
+`themeMode` follows the choice the settings screen stores for this
+device — system, light or dark — read before the first frame
+(`doc/architecture/settings.md`). **Take colours from the scheme**
 (`Theme.of(context).colorScheme`) and text styles from
 `Theme.of(context).textTheme`: a hardcoded `Color` in a widget is a bug
-in one brightness or the other. When colours grow past the entry point
-they get a file of their own, and that file is the only place they are
-decided.
+in one brightness or the other.
 
 ## Layout
 

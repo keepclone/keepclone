@@ -19,13 +19,28 @@ may_depend_on:
       - mobile/lib/auth/opening_screen.dart
       - mobile/lib/auth/account_screen.dart
       - mobile/lib/auth/offer_recovery_kit.dart
+      - mobile/lib/auth/show_recovery_kit.dart
     why: >
       Two phases route straight at a screen and the third reaches the
       account from the list's drawer, which is what a route is. The
       fourth port is the one-shot kit offer: the dialog needs a secret
       crossing, and that is `auth`'s, so the offer is made from here
       rather than giving the notes slice an edge into auth for one
-      dialog. The ports are those four and nothing under them.
+      dialog. The fifth is the kit asked for from settings' row, handed
+      to that screen as a callback for the same reason. The ports are
+      those five and nothing under them.
+  - slice: settings
+    via:
+      - mobile/lib/settings/settings_screen.dart
+      - mobile/lib/settings/theme_choice.dart
+      - mobile/lib/settings/theme_mode_store.dart
+    why: >
+      The list's drawer reaches settings, which is what a route is, and
+      the root paints the theme mode it keeps: read once before
+      `runApp`, held above the phase route so no phase change resets
+      it, and followed at once when the screen writes it. The ports
+      are the screen, the choice and its store, and nothing under
+      them.
   - slice: sync
     via:
       - mobile/lib/sync/sync_running.dart

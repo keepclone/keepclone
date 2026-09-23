@@ -3,7 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/offer_recovery_kit.dart';
 import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/core/secure_store_adapter.dart';
 import 'package:keepclone/main.dart';
+import 'package:keepclone/settings/theme_choice.dart';
+import 'package:keepclone/settings/theme_mode_store.dart';
 
 import 'support/core_harness.dart';
 import 'support/fake_core_client.dart';
@@ -25,7 +28,10 @@ void main() {
       ),
     );
 
-    await harness.pump(tester, (core) => PhaseRoute(core: core));
+    await harness.pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
 
     expect(find.text('Opening your account…'), findsOneWidget);
     check(harness.core.commands.first).equals(const Command.start());
@@ -42,7 +48,10 @@ void main() {
       ),
     );
 
-    await harness.pump(tester, (core) => PhaseRoute(core: core));
+    await harness.pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
 
     expect(find.text('Server address'), findsOneWidget);
     expect(find.text('Test connection'), findsOneWidget);
@@ -58,7 +67,10 @@ void main() {
         },
       ),
     );
-    await harness.pump(tester, (core) => PhaseRoute(core: core));
+    await harness.pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
 
     harness.core.raise(const CoreEvent.phaseChanged(phase: Phase.open));
     await tester.pumpAndSettle();
@@ -89,7 +101,10 @@ void main() {
       ),
     );
 
-    await harness.pump(tester, (core) => PhaseRoute(core: core));
+    await harness.pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
 
     expect(find.text('No notes yet'), findsOneWidget);
   });
@@ -132,7 +147,10 @@ void main() {
       ),
     );
 
-    await harness.pump(tester, (core) => PhaseRoute(core: core));
+    await harness.pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
 
     check(
       harness.core.commands,
@@ -171,7 +189,10 @@ void main() {
       ),
     );
 
-    await harness.pump(tester, (core) => PhaseRoute(core: core));
+    await harness.pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
 
     expect(find.text('Save your recovery kit?'), findsOneWidget);
     // The question is asked before anything is minted: `RecoveryKit`
@@ -200,7 +221,10 @@ void main() {
         },
       ),
     );
-    await harness.pump(tester, (core) => PhaseRoute(core: core));
+    await harness.pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
 
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
@@ -229,8 +253,30 @@ void main() {
       ),
     );
 
-    await harness.pump(tester, (core) => PhaseRoute(core: core));
+    await harness.pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
 
     expect(find.textContaining('the core did not start'), findsOneWidget);
   });
+}
+
+/// A theme choice over a keystore that holds nothing and keeps nothing:
+/// what the route is handed where the theme is not what is tested.
+ThemeChoice _systemTheme() =>
+    ThemeChoice(ThemeMode.system, const ThemeModeStore(_NoKeystore()));
+
+final class _NoKeystore implements ShellSecureStore {
+  const _NoKeystore();
+
+  @override
+  Future<StoreEntry> read(String name) async => const StoreEntry.value();
+
+  @override
+  Future<StoreWrite> write(String name, String value) async =>
+      const StoreWrite.done();
+
+  @override
+  Future<StoreWrite> remove(String name) async => const StoreWrite.done();
 }

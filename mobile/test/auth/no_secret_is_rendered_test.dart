@@ -9,7 +9,10 @@ import 'package:keepclone/auth/passphrase_screen.dart';
 import 'package:keepclone/auth/secret_crossing.dart';
 import 'package:keepclone/auth/offer_recovery_kit.dart';
 import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/core/secure_store_adapter.dart';
 import 'package:keepclone/main.dart';
+import 'package:keepclone/settings/theme_choice.dart';
+import 'package:keepclone/settings/theme_mode_store.dart';
 import 'package:keepclone/notes/labels/labels_screen.dart';
 
 import '../support/core_harness.dart';
@@ -145,9 +148,10 @@ void main() {
   testWidgets('the list on the open phase renders nothing either', (
     tester,
   ) async {
-    await CoreHarness(
-      core: _core(open: true, kitSaved: true),
-    ).pump(tester, (core) => PhaseRoute(core: core));
+    await CoreHarness(core: _core(open: true, kitSaved: true)).pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
     _nothingShows(tester);
 
     await _walkTheBatchBar(tester);
@@ -162,7 +166,10 @@ void main() {
     // sentence they write from a `Failure` is on screen in turn.
     await CoreHarness(
       core: _core(open: true, kitSaved: true, refusingWrites: true),
-    ).pump(tester, (core) => PhaseRoute(core: core));
+    ).pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
 
     await _walkTheBatchBar(tester);
     // The walk's last step is the sort, and its refusal is on screen:
@@ -196,7 +203,10 @@ void main() {
     // core's `Failure`, and that is the only place the list holds one.
     await CoreHarness(
       core: _core(open: true, kitSaved: true, refusingViews: true),
-    ).pump(tester, (core) => PhaseRoute(core: core));
+    ).pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
 
     _nothingShows(tester);
     expect(
@@ -210,9 +220,10 @@ void main() {
   });
 
   testWidgets('and a refused list renders nothing either', (tester) async {
-    await CoreHarness(
-      core: _core(refusing: true, open: true),
-    ).pump(tester, (core) => PhaseRoute(core: core));
+    await CoreHarness(core: _core(refusing: true, open: true)).pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
     _nothingShows(tester);
 
     await tester.tap(find.text('Try again'));
@@ -327,7 +338,7 @@ Future<void> _walkTheDrawer(WidgetTester tester, {bool refused = false}) async {
   await tester.tap(find.text('Settings'));
   await tester.pumpAndSettle();
   _nothingShows(tester);
-  await tester.tap(find.text('OK'));
+  await tester.pageBack();
   await tester.pumpAndSettle();
 
   await _openTheDrawer(tester);
@@ -594,3 +605,22 @@ const _labels = [
   Label(id: 'l-1', name: 'Groceries', trashed: false),
   Label(id: 'l-2', name: 'Old', trashed: true),
 ];
+
+/// A theme choice over a keystore that holds nothing and keeps nothing:
+/// what the route is handed where the theme is not what is tested.
+ThemeChoice _systemTheme() =>
+    ThemeChoice(ThemeMode.system, const ThemeModeStore(_NoKeystore()));
+
+final class _NoKeystore implements ShellSecureStore {
+  const _NoKeystore();
+
+  @override
+  Future<StoreEntry> read(String name) async => const StoreEntry.value();
+
+  @override
+  Future<StoreWrite> write(String name, String value) async =>
+      const StoreWrite.done();
+
+  @override
+  Future<StoreWrite> remove(String name) async => const StoreWrite.done();
+}

@@ -15,6 +15,7 @@ An index. Each page below is the whole of its scope.
 | [`architecture/editor.md`](architecture/editor.md) | writing one note: why no keystroke waits for the core, when a field may be written to, what the platform does around a composing region, the view an offset is counted in, and checklist mode: a field per row, the rows the core answers, the drag |
 | [`architecture/labels.md`](architecture/labels.md) | the labels screen: what it may decide and what only the core may, why every write re-reads `Labels`, and the sentence for each refusal |
 | [`architecture/notes-list.md`](architecture/notes-list.md) | the notes list: how a view is opened, counted, windowed and closed, how a card's height is known before it exists, the two traps under the packing, selecting notes and what a batch of them is, the drawer's destinations, and the trash as the same view under another filter |
+| [`architecture/settings.md`](architecture/settings.md) | the settings screen: the menus the shell offers and the bounds the core keeps, the trash window asked about before every write, the theme mode the shell keeps and why it survives a sign-out, the dark theme, and the standing kit row |
 | [`architecture/sync.md`](architecture/sync.md) | whether the notes are getting through: the timer over the core's schedule, what the core answers about sync and what it does not, the lifecycle mapping, the copy a horizon kept, and the four traps under them |
 | [`slices/README.md`](../doc/slices/README.md) | how the shell is cut, and why the binding package is the core's and not this registry's |
 
@@ -35,8 +36,10 @@ the client that is being replaced:
 ```text
 lib/main.dart                  the composition root
   ├─ loadCoreLibrary('libkeepclone_flutter.so')
+  ├─ ThemeChoice.read(…)        the theme mode, before the first frame
   ├─ BridgeCoreClient.starting(bindings:, databasePath:, store:)
   └─ KeepcloneApp → PhaseRoute → a screen per phase
+lib/app_theme.dart             the app's light and dark, in one place
 
 lib/core/                      the seam, and the only way to the core
   core_bindings.dart           the ONE file naming package:keepclone_core
@@ -60,6 +63,9 @@ lib/notes/list/                the notes list: the view's lifecycle, the
 
 lib/notes/labels/              the labels screen: the account's labels,
                                each write through the core
+
+lib/settings/                  the settings screen, the theme mode the
+                               shell keeps, and the standing kit row
 
 lib/sync/                      sync while the account is open: the timer
                                over the core's schedule, the lifecycle

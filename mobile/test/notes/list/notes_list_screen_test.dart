@@ -110,9 +110,14 @@ Future<void> _pump(WidgetTester tester, _Account account) async {
   tester.view.physicalSize = _screen;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  await CoreHarness(
-    core: account.core,
-  ).pump(tester, (core) => NotesListScreen(core: core, onAccount: () async {}));
+  await CoreHarness(core: account.core).pump(
+    tester,
+    (core) => NotesListScreen(
+      core: core,
+      onAccount: () async {},
+      onSettings: () async {},
+    ),
+  );
 }
 
 void main() {

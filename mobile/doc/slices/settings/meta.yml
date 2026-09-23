@@ -1,0 +1,25 @@
+id: settings
+title: Settings — what the account and this device let a person change, the theme mode the shell keeps, and the standing nudge to save the recovery kit
+
+owns:
+  - mobile/lib/settings/**
+  - mobile/test/settings/**
+
+may_depend_on:
+  - slice: core
+    via:
+      - mobile/lib/core/**
+    why: >
+      The account's two settings are read and written over `CoreClient`,
+      and whether a value is allowed or a trash window costs a note is
+      the core's answer, drawn and never re-decided. The theme mode is
+      kept through the same keystore port the core's entries go
+      through, under a name the core never names. The kit row reaches
+      `auth` through a callback the composition root hands in, so this
+      slice depends on nothing else.
+
+approved_exceptions: []
+
+doc:
+  - mobile/doc/slices/settings/settings.md
+  - mobile/doc/architecture/settings.md

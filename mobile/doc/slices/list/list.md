@@ -63,7 +63,7 @@ Three things follow that are easy to get wrong and are checked:
   with the view paused for the run and drained once.
 
 What is not here: dragging a card, the labels screen (its own slice,
-`labels`), the settings screen, search, and the bytes behind a
+`labels`), the settings screen (its own slice, `settings`), search, and the bytes behind a
 picture. Each is a sibling unit's; the space each needs is left and
 named. The label sheet is built and not offered: nothing the core
 answers says which selected notes carry a label by id

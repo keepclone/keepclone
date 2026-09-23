@@ -11,7 +11,7 @@ const _home = Label(id: 'l-home', name: 'Home', trashed: false);
 
 /// Pumps a scaffold with the drawer open, and answers every destination
 /// it was asked to show.
-/// What the three screen tiles asked for, by name.
+/// What the screen tiles asked for, by name.
 final _pushed = <String>[];
 
 Future<List<NotesDestination>> _open(
@@ -36,6 +36,7 @@ Future<List<NotesDestination>> _open(
           onLabels: () => _pushed.add('labels'),
           onCreateLabel: () => _pushed.add('create'),
           onTrash: () => _pushed.add('trash'),
+          onSettings: () => _pushed.add('settings'),
           onAccount: () {},
         ),
         body: const SizedBox.shrink(),
@@ -113,19 +114,33 @@ void main() {
     ('Labels', 'labels'),
     ('Create new label', 'create'),
     ('Trash', 'trash'),
+    ('Settings', 'settings'),
   ]) {
-    testWidgets('$tile closes the drawer and asks for its screen', (
-      tester,
-    ) async {
-      final shown = await _open(tester);
+    for (final showing in [
+      NotesDestination.notes,
+      NotesDestination.archive,
+      NotesDestination.label(_work),
+    ]) {
+      testWidgets('$tile closes the drawer and asks for its screen, over '
+          '${showing.title}', (tester) async {
+        final shown = await _open(tester, showing: showing);
 
-      await tester.tap(find.text(tile));
-      await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text(tile),
+          100,
+          scrollable: find.descendant(
+            of: find.byType(Drawer),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.tap(find.text(tile));
+        await tester.pumpAndSettle();
 
-      check(_pushed).deepEquals([asked]);
-      check(shown).isEmpty();
-      expect(find.byType(Drawer), findsNothing);
-      expect(find.byType(AlertDialog), findsNothing);
-    });
+        check(_pushed).deepEquals([asked]);
+        check(shown).isEmpty();
+        expect(find.byType(Drawer), findsNothing);
+        expect(find.byType(AlertDialog), findsNothing);
+      });
+    }
   }
 }
