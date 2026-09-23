@@ -949,9 +949,15 @@ sealed class Failure with _$Failure {
 
   /// Another label already answers to the name. Refused rather than
   /// folded into it: a merge the user did not ask for loses one of the
-  /// two names.
-  const factory Failure.labelNameInUse({required String name}) =
-      Failure_LabelNameInUse;
+  /// two names. `name` is the name as sent; `label_id` is the label
+  /// that answers to it, by the one rule that decides whether two names
+  /// are one, so a shell that meant that label can take it without
+  /// comparing names itself. From a create it is always an active
+  /// label; from a rename it may be one in the label trash.
+  const factory Failure.labelNameInUse({
+    required String name,
+    required String labelId,
+  }) = Failure_LabelNameInUse;
 
   /// The account lists no device under that row id — it was revoked
   /// from somewhere else in the meantime. Nothing was revoked.

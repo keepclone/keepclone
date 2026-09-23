@@ -658,6 +658,36 @@ An indent, an outdent or a sideways drop changes no row's text, so no
 field is written at all: the reconcile takes the note, the rows are
 drawn at their new level, and the composing row is not touched.
 
+## The `#` picker decides no name's sameness
+
+A `#` opening a word in the body offers `Create "<typed>"` first, for
+every token, and under it the labels whose name contains what was
+typed, case ignored. That filter is a search and nothing more; whether
+`work` is the name `Work` already has is the core's to answer, by the
+document crate's fold (`ß` as `ss`, case folded, accents kept), and a
+lower-casing here would offer or hide the row by another rule.
+
+```yaml
+Create, taken:               the label goes on the note, the token off
+Create, LabelNameInUse:      the label_id it carries goes on the note,
+                             the token off — as the old client's
+                             idForName ended every create on a label
+a pick:                      AddLabel; the token off once it is taken
+any other refusal:           one sentence, labels.md's words; the
+                             token stays where it was typed
+no answer:                   "The app could not reach its own core.
+                             Try again."; the token stays
+any create answer:           the labels the picker draws are read again
+locked while a create was out: no AddLabel; the token stays, and the
+                             lock's own sentence is the one said
+```
+
+The token comes off only after the core took the label, so a refusal
+has nothing to put back; it comes off only if the body still spells it
+where it was. A create is out for a round trip, and another device's
+edit can move the token meanwhile: the offset the tap saw then names
+other text, which a delete by offset alone would take instead.
+
 ## Where the rules are not
 
 ```yaml
@@ -668,6 +698,9 @@ not in Dart:   what a list marker is, when one continues, how numbered
                row lands and at what level, which notes a view holds
 not sorted:    nothing under lib/notes/editor/ sorts, ranks or compares
                rows; the core answers the order and the shell draws it
+not compared:  no two label names are compared for sameness; the `#`
+               picker offers Create for any token, and a name in use
+               comes back as the id of the label holding it
 not batched:   no operation is coalesced or debounced before it is sent.
                The typing undo step ends 1000 ms after its first edit or
                at any non-character operation, and that is the core's

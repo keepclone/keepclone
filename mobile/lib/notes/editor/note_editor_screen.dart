@@ -1,7 +1,15 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:keepclone/core/core_bindings.dart' show Failure, Label;
+import 'package:keepclone/core/core_bindings.dart'
+    show
+        Failure,
+        Failure_AccountFull,
+        Failure_LabelNameEmpty,
+        Failure_LabelNameInUse,
+        Failure_NoSuchLabel,
+        Failure_SignedOut,
+        Label;
 import 'package:keepclone/core/core_client.dart';
 
 import '../labels/open_label_sheet.dart';
@@ -219,25 +227,88 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     }
   }
 
-  /// Takes the `#token` off the body and puts the label on the note.
+  /// `Create "<typed>"`: the name goes to the core as typed, and
+  /// whether it is a label already is the core's answer. A name in use
+  /// ends on the label that holds it, as the old client's did.
+  Future<void> _create(String name, HashtagUnderCaret hashtag) =>
+      _label(hashtag, () async {
+        try {
+          return await _editor.createLabel(name);
+        } on CoreRefused catch (refused) {
+          if (refused.failure case Failure_LabelNameInUse(:final labelId)) {
+            return labelId;
+          }
+          rethrow;
+        } finally {
+          unawaited(_rereadLabels());
+        }
+      });
+
+  Future<void> _pick(Label label, HashtagUnderCaret hashtag) =>
+      _label(hashtag, () async => label.id);
+
+  /// Every tap on the `#` picker ends here: in the label on the note
+  /// and the `#token` off the body, or in one sentence with the token
+  /// left where it was typed. A note locked meanwhile takes neither;
+  /// the lock has said why.
+  Future<void> _label(
+    HashtagUnderCaret hashtag,
+    Future<String> Function() labelId,
+  ) async {
+    final String? sentence;
+    try {
+      final id = await labelId();
+      // A pass may trash the note while a create is out.
+      if (!_editor.acceptsEdits) return;
+      final refused = await _editor.addLabel(id);
+      sentence = refused == null ? null : _pickerRefused(refused);
+    } on CoreRefused catch (refusal) {
+      _say(_pickerRefused(refusal.failure));
+      return;
+    } on Object {
+      _say(_coreIsGone);
+      return;
+    }
+    if (sentence == null) {
+      _takeOff(hashtag);
+    } else {
+      _say(sentence);
+    }
+  }
+
+  /// Takes the `#token` off the body, if it still reads as it was typed.
   ///
   /// The field is written the way the platform would write it, so the
   /// delete goes to the core down the same path a backspace does.
-  Future<void> _attach(String labelId, HashtagUnderCaret hashtag) async {
+  void _takeOff(HashtagUnderCaret hashtag) {
+    if (!mounted) return;
     final text = _editor.body.text;
-    final caret = _editor.body.selection.baseOffset;
+    final typed = '#${hashtag.token}';
+    if (!text.startsWith(typed, hashtag.start)) return;
     _editor.body.value = TextEditingValue(
-      text: text.replaceRange(hashtag.start, caret, ''),
+      text: text.replaceRange(hashtag.start, hashtag.start + typed.length, ''),
       selection: TextSelection.collapsed(offset: hashtag.start),
     );
-    await _editor.addLabel(labelId);
   }
 
-  Future<void> _create(String name, HashtagUnderCaret hashtag) async {
-    final labelId = await _editor.createLabel(name);
-    _labelsOnFile = null;
-    _askingForLabels = false;
-    await _attach(labelId, hashtag);
+  /// The labels screen's sentences, written here: nothing a `Failure`
+  /// carries is rendered.
+  static String _pickerRefused(Failure failure) => switch (failure) {
+    Failure_LabelNameEmpty() => 'A label needs a name.',
+    Failure_NoSuchLabel() => 'That label is no longer there.',
+    Failure_SignedOut() => 'This device is no longer signed in to the account.',
+    Failure_AccountFull() =>
+      'This account is full. Empty the trash, or remove some pictures.',
+    _ => 'Your labels could not be changed. Try again.',
+  };
+
+  static const _coreIsGone = 'The app could not reach its own core. Try again.';
+
+  void _say(String sentence) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(sentence)));
   }
 
   // -----------------------------------------------------------------
@@ -391,7 +462,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
               token: hashtag.token,
               labels: _labelsOnFile ?? const [],
               onCreate: (name) => unawaited(_create(name, hashtag)),
-              onPick: (label) => unawaited(_attach(label.id, hashtag)),
+              onPick: (label) => unawaited(_pick(label, hashtag)),
             ),
           NoteLabelChips(
             labels: _editor.labels,

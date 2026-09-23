@@ -350,7 +350,7 @@ fn the_label_list_draws_the_active_and_the_trashed_in_a_readers_order() {
 fn a_name_an_active_label_answers_to_is_refused_and_writes_nothing() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
-    create_label(&mut shell, "shopping");
+    let shopping = create_label(&mut shell, "shopping");
 
     assert_eq!(
         send(
@@ -361,12 +361,39 @@ fn a_name_an_active_label_answers_to_is_refused_and_writes_nothing() {
         ),
         Reply::Refused {
             failure: Failure::LabelNameInUse {
-                name: "shopping".to_owned()
+                name: "shopping".to_owned(),
+                label_id: shopping,
             }
         }
     );
 
     assert_eq!(label_names(&mut shell), vec!["shopping"]);
+}
+
+#[test]
+fn a_refused_create_names_the_label_the_document_crate_folds_it_onto() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    create_label(&mut shell, "Strand");
+    let strasse = create_label(&mut shell, "Straße");
+
+    let refused = send(
+        &mut shell,
+        Command::CreateLabel {
+            name: "strasse".to_owned(),
+        },
+    );
+
+    assert_eq!(
+        refused,
+        Reply::Refused {
+            failure: Failure::LabelNameInUse {
+                name: "strasse".to_owned(),
+                label_id: strasse,
+            }
+        }
+    );
+    assert_eq!(label_names(&mut shell), vec!["Strand", "Straße"]);
 }
 
 #[test]
@@ -402,10 +429,10 @@ fn a_name_a_trashed_label_answers_to_brings_it_back_under_its_own_id() {
 }
 
 #[test]
-fn a_rename_onto_a_name_another_label_holds_is_refused() {
+fn a_rename_onto_a_name_another_label_holds_is_refused_naming_the_holder() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
-    create_label(&mut shell, "shopping");
+    let shopping = create_label(&mut shell, "shopping");
     let errands = create_label(&mut shell, "errands");
 
     assert_eq!(
@@ -418,7 +445,8 @@ fn a_rename_onto_a_name_another_label_holds_is_refused() {
         ),
         Reply::Refused {
             failure: Failure::LabelNameInUse {
-                name: "shopping".to_owned()
+                name: "shopping".to_owned(),
+                label_id: shopping,
             }
         }
     );

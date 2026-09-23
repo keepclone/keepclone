@@ -122,7 +122,12 @@ final class _Keep {
 
   Reply _create(String name) {
     if (inUse.contains(name)) {
-      return Reply.refused(failure: Failure.labelNameInUse(name: 'Straße'));
+      return Reply.refused(
+        failure: Failure.labelNameInUse(
+          name: 'Straße',
+          labelId: 'label-strasse',
+        ),
+      );
     }
     labels.add(('l-new', name));
     return const Reply.labelCreated(labelId: 'l-new');

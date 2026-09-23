@@ -42,6 +42,15 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(self.labels_view()?.1.resolve(label_id))
     }
 
+    /// The id of the label a typed name refers to, as the document crate
+    /// folds names; `None` when none does.
+    pub fn label_answering_to(
+        &mut self,
+        name: &str,
+    ) -> Result<Option<String>, AccountError> {
+        Ok(self.labels_view()?.1.answering_to(name))
+    }
+
     /// The labels record as it reads now, for a caller resolving many
     /// ids: one read of the settings and the record, where each
     /// [`Account::resolve_label`] makes its own.

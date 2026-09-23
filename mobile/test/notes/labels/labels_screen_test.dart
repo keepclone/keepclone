@@ -484,7 +484,10 @@ void main() {
     testWidgets('a name in use leaves the row open with one sentence and '
         'writes nothing', (tester) async {
       final labels = _Labels([_work, _home])
-        ..refuseNext = const Failure.labelNameInUse(name: 'core-words');
+        ..refuseNext = const Failure.labelNameInUse(
+          name: 'core-words',
+          labelId: 'label-core',
+        );
       await _pump(tester, labels.core);
       final from = labels.core.commands.length;
 
@@ -504,7 +507,10 @@ void main() {
       tester,
     ) async {
       final labels = _Labels([_work])
-        ..refuseNext = const Failure.labelNameInUse(name: 'core-words');
+        ..refuseNext = const Failure.labelNameInUse(
+          name: 'core-words',
+          labelId: 'label-core',
+        );
       await _pump(tester, labels.core);
 
       await _create(tester, 'work');

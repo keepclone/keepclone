@@ -109,7 +109,9 @@ no answer:       "The app could not reach its own core. Try again."
 
 Each is written here. Nothing a `Failure` carries — not even the name
 `LabelNameInUse` holds — is rendered; `no_secret_is_rendered_test.dart`
-walks the screen answered and refused.
+walks the screen answered and refused. `LabelNameInUse` also carries the
+id of the label holding the name; it is never rendered either, and only
+the editor's `#` picker acts on it (`editor.md`).
 
 ## Deleting a label, and deleting it for good
 

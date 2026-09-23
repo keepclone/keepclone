@@ -8,7 +8,8 @@
 //! new label by the other. So this file decides only what it can decide
 //! locally — a name that is blank, a label id nothing resolves, a purge
 //! of a label outside the label trash — and reads the rest off the
-//! answers `create_label` and `rename_label` give.
+//! answers `create_label` and `rename_label` give, and which label holds
+//! a refused name off `label_answering_to`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -107,11 +108,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
         match self.account.create_label(name) {
             Ok(Some(label_id)) => Reply::LabelCreated { label_id },
-            Ok(None) => Reply::Refused {
-                failure: Failure::LabelNameInUse {
-                    name: name.to_owned(),
-                },
-            },
+            Ok(None) => self.name_refused(name, Failure::LabelNameEmpty),
             Err(error) => Reply::Refused {
                 failure: refusal(error),
             },
@@ -132,11 +129,12 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
         match self.account.rename_label(label_id, name) {
             Ok(true) => Reply::Done,
-            Ok(false) => Reply::Refused {
-                failure: Failure::LabelNameInUse {
-                    name: name.to_owned(),
-                },
-            },
+            Ok(false) => {
+                let gone = Failure::NoSuchLabel {
+                    label_id: label_id.to_owned(),
+                };
+                self.name_refused(name, gone)
+            }
             Err(error) => Reply::Refused {
                 failure: refusal(error),
             },
@@ -192,6 +190,23 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             return Reply::Refused { failure };
         }
         done(edit(&mut self.account))
+    }
+
+    /// The refusal for a name the account would not take, with the id of
+    /// the label that answers to it, found by the document crate's rule
+    /// and never by a fold here. The account answers only that the name
+    /// was not taken; when no label answers to it, the refusal was for
+    /// something else, and `otherwise` is what that was.
+    fn name_refused(&mut self, name: &str, otherwise: Failure) -> Reply {
+        let failure = match self.account.label_answering_to(name) {
+            Ok(Some(label_id)) => Failure::LabelNameInUse {
+                name: name.to_owned(),
+                label_id,
+            },
+            Ok(None) => otherwise,
+            Err(error) => refusal(error),
+        };
+        Reply::Refused { failure }
     }
 
     /// The refusal for an id the account resolves to nothing, and `None`

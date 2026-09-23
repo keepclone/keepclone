@@ -111,7 +111,7 @@ settings:
 labels:
   Labels                -> Labels { labels }
   LabelsCarried(note_ids)  -> LabelsCarried { labels }
-  CreateLabel(name)     -> LabelCreated { label_id }
+  CreateLabel(name)     -> LabelCreated { label_id }, or LabelNameInUse
   RenameLabel(id, name) -> Done, or NoSuchLabel / LabelNameInUse
   TrashLabel, RestoreLabel  -> Done, or NoSuchLabel
   PurgeLabel            -> Done, or NoSuchLabel / LabelNotInTrash
@@ -973,20 +973,24 @@ So the application never folds a name. It decides only what it can
 decide locally — a name that is blank, a label id nothing resolves — and
 reads the rest off the answers the facade gives: `create_label` answers
 `None` for a name an active label already holds, `rename_label` answers
-`false` for one another label holds. A second fold here would let a name
-be refused as a duplicate by one rule and stored as a new label by the
-other.
+`false` for one another label holds, and `label_answering_to` says which
+label that is. A second fold here would let a name be refused as a
+duplicate by one rule and stored as a new label by the other — and the
+same holds one layer out: a shell that decided by its own fold whether
+to offer a create would offer it where the core refuses.
 
 ## Labels, and the names that must not be lost
 
 ```yaml
 CreateLabel:   blank              -> LabelNameEmpty
-               an active name     -> LabelNameInUse
+               an active name     -> LabelNameInUse { name, label_id },
+                                     the active label holding it
                a trashed name     -> LabelCreated, under the trashed
                                      label's own id, with its notes
 RenameLabel:   blank              -> LabelNameEmpty
                no such label      -> NoSuchLabel
-               another's name     -> LabelNameInUse
+               another's name     -> LabelNameInUse { name, label_id },
+                                     the holder, active or trashed
 Trash/Restore:                    -> Done, or NoSuchLabel
 PurgeLabel:    no such label      -> NoSuchLabel, a purged id included
                not in the trash   -> LabelNotInTrash, nothing written
@@ -999,6 +1003,12 @@ LabelsCarried: the active, in that order, each All, Some or None over
 for loses one of the two names and there is no way back to it; the
 merges that do exist are the ones two devices create concurrently, and
 those are the engine's to collapse.
+
+**The refusal names the label that holds the name.** `label_id` is the
+label the document crate's fold finds for the name as sent, so a shell
+that meant that label — `#work` typed with "Work" on file — takes it
+without comparing names itself, as the old client's `idForName` did.
+`name` is the name as sent, and a shell renders neither.
 
 **Trashing keeps the name and purging takes it away.** Trashing is
 reversible, so the label comes back under what it was called. A purge

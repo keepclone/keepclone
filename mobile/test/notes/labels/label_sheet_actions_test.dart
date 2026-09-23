@@ -182,7 +182,12 @@ void main() {
   test('a name in use is said with what was typed, and nothing follows', () {
     final (:core, :actions) = _over(
       answer: (command) => command is Command_CreateLabel
-          ? const Reply.refused(failure: Failure.labelNameInUse(name: 'Straße'))
+          ? const Reply.refused(
+              failure: Failure.labelNameInUse(
+                name: 'Straße',
+                labelId: 'label-strasse',
+              ),
+            )
           : null,
     );
 

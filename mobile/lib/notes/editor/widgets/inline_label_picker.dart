@@ -8,6 +8,12 @@ import 'package:keepclone/core/core_bindings.dart' show Label;
 /// typing `#work` offers `Create "work"` above `Workout`: the person
 /// typed `work`, and the label they meant is more often the one they
 /// are spelling than the one that starts the same way.
+///
+/// **It is offered for every token, `Work` on file or not.** Whether
+/// `work` is the name `Work` already has is the core's to answer — it
+/// folds `ß` and case by one rule, and a second fold here would offer
+/// or hide the row by another — and a create it refuses as in use ends
+/// on the label holding the name.
 class InlineLabelPicker extends StatelessWidget {
   const InlineLabelPicker({
     required this.token,
@@ -29,16 +35,13 @@ class InlineLabelPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final matches = _matches();
-    final named = matches.any(
-      (label) => label.name.toLowerCase() == token.toLowerCase(),
-    );
     return Card(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 280, maxHeight: 220),
         child: ListView(
           shrinkWrap: true,
           children: [
-            if (token.isNotEmpty && !named)
+            if (token.isNotEmpty)
               ListTile(
                 key: const Key('create-label'),
                 dense: true,

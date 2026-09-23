@@ -367,6 +367,14 @@ impl Labels {
         Ok(wrote)
     }
 
+    /// The id of the label a typed name refers to, by the same rule
+    /// [`Labels::create`] and [`Labels::rename`] ask: trimmed and folded,
+    /// an active label before a trashed one. `None` when no label, active
+    /// or trashed, answers to it.
+    pub fn answering_to(&self, name: &str) -> Option<String> {
+        self.find_by_name(name.trim()).map(|(id, _)| id)
+    }
+
     /// The entry a typed name refers to: an active one before a trashed
     /// one, the lowest id first.
     fn find_by_name(&self, name: &str) -> Option<(String, LabelEntry)> {

@@ -782,9 +782,14 @@ pub enum Failure {
     LabelNameEmpty,
     /// Another label already answers to the name. Refused rather than
     /// folded into it: a merge the user did not ask for loses one of the
-    /// two names.
+    /// two names. `name` is the name as sent; `label_id` is the label
+    /// that answers to it, by the one rule that decides whether two names
+    /// are one, so a shell that meant that label can take it without
+    /// comparing names itself. From a create it is always an active
+    /// label; from a rename it may be one in the label trash.
     LabelNameInUse {
         name: String,
+        label_id: String,
     },
     /// The account lists no device under that row id — it was revoked
     /// from somewhere else in the meantime. Nothing was revoked.

@@ -1184,9 +1184,10 @@ class OpenNoteEditor extends ChangeNotifier {
     await _changed(() => _core.setArchived(noteId: noteId, archived: archived));
   }
 
-  Future<void> addLabel(String labelId) async {
-    await _changed(() => _core.addLabel(noteId: noteId, labelId: labelId));
-  }
+  /// Puts the label on the note, and answers the core's refusal when it
+  /// would not — after reading the note again, as for any refusal.
+  Future<Failure?> addLabel(String labelId) =>
+      _changed(() => _core.addLabel(noteId: noteId, labelId: labelId));
 
   Future<void> removeLabel(String labelId) async {
     await _changed(() => _core.removeLabel(noteId: noteId, labelId: labelId));
@@ -1300,12 +1301,16 @@ class OpenNoteEditor extends ChangeNotifier {
     _reconcileWhenReady();
   }
 
-  Future<void> _changed(Future<void> Function() asked) async {
+  /// A write, then the note read again; a refusal is reconciled and
+  /// answered.
+  Future<Failure?> _changed(Future<void> Function() asked) async {
     try {
       await asked();
       await refresh();
+      return null;
     } on CoreRefused catch (refused) {
       _afterRefusal(refused);
+      return refused.failure;
     }
   }
 }
