@@ -35,8 +35,9 @@ In [C4](https://c4model.com) terms a registry is the **component** level,
 one per container. This repository's own words differ and stay:
 
 ```yaml
-C4 container:  a `component` here — frontend | backend | meta, which is
-               also what the roadmap's `components:` field means
+C4 container:  a `component` here — one registry each: backend, core,
+               frontend, mobile. The roadmap's `components:` field is
+               a separate list, defined in the store's schema.yml
 C4 component:  a slice — one directory in a registry
 ```
 
