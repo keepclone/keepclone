@@ -10,7 +10,7 @@
 mod two_devices;
 
 use keepclone_core::application::{
-    AccountState, Activity, Command, CoreEvent, Delivery, Health,
+    AccountState, Activity, Command, CoreEvent, Delivery, Failure, Health,
     LifecycleEvent, Loudness, Note, Operation, Origin, PassOutcome, Remedy,
     Reply, Severity, ViewFilter, ViewSort,
 };
@@ -833,18 +833,24 @@ fn a_flush_announces_the_open_note_it_moved(event: LifecycleEvent) {
 
     let (_, events) = lifecycle(&mut shell, event);
 
+    assert_the_pull_is_announced(&events, note_id);
+}
+
+/// `note_id` is announced once, from elsewhere, after the last view and
+/// before the status, and nothing but moves rides along with it.
+fn assert_the_pull_is_announced(events: &[CoreEvent], note_id: String) {
     let moved = CoreEvent::NoteChanged {
         note_id,
         origin: Origin::Remote,
     };
-    assert_eq!(note_events(&events), vec![&moved], "{events:?}");
+    assert_eq!(note_events(events), vec![&moved], "{events:?}");
     let last_view = events
         .iter()
         .rposition(|event| matches!(event, CoreEvent::ViewChanged { .. }))
         .unwrap_or_else(|| panic!("no view moved: {events:?}"));
-    let note = position(&events, |event| *event == moved);
+    let note = position(events, |event| *event == moved);
     let summary =
-        position(&events, |event| matches!(event, CoreEvent::StatusChanged));
+        position(events, |event| matches!(event, CoreEvent::StatusChanged));
     assert!(last_view < note && note < summary, "{events:?}");
     let only_moves = events.iter().all(|event| {
         matches!(
@@ -902,35 +908,227 @@ fn the_pass_after_a_flush_does_not_announce_its_change_again() {
     assert!(note_events(&events).is_empty(), "{events:?}");
 }
 
-/// An open note another device wrote to, and a pass that pulled the
-/// edit and was then refused at its push: the edit is on this device,
-/// and nothing has announced it.
-fn an_edit_a_refused_pass_did_not_announce(
+// ---- a pass or a flush refused after its pull ---------------------------
+
+/// Types `text` at the head of the body of a note the shell holds open.
+fn type_into(shell: &mut Shell, note_id: &str, text: &str) {
+    let view = note_of(shell, note_id).view;
+    let operation = Operation::InsertText {
+        at: 0,
+        text: text.to_owned(),
+    };
+    let typed = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation,
+        view,
+    };
+    assert!(matches!(send(shell, typed), Reply::Edited { .. }));
+}
+
+/// A pass whose push the server answers with a status no pass expects:
+/// whatever the pass pulled, it ends in an error.
+fn a_pass_refused_at_its_push(
     devices: &TwoDevices,
     shell: &mut Shell,
-) -> String {
+) -> (Reply, Vec<CoreEvent>) {
+    devices.server.answer_pushes_with(Some(418));
+    let answered = send_as(shell, 2, Command::SyncPass);
+    devices.server.answer_pushes_with(None);
+    answered
+}
+
+/// An open note another device wrote to, an edit of this device's owed,
+/// and a pass that pulled the other device's edit and was then refused
+/// at its push. Answers the note, the reply and what the pass raised.
+fn an_edit_a_refused_pass_pulled(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> (String, Reply, Vec<CoreEvent>) {
     let note_id = an_open_note_on_the_account(shell);
     let mut there = devices.device();
     pass(&mut there);
     type_body(&mut there, &note_id, 0, "oat milk");
     pass(&mut there);
-    let view = note_of(shell, &note_id).view;
-    let operation = Operation::InsertText {
-        at: 0,
-        text: "x".to_owned(),
-    };
-    let typed = Command::Edit {
-        note_id: note_id.clone(),
-        operation,
-        view,
-    };
-    send(shell, typed);
+    type_into(shell, &note_id, "x");
     devices.clock.advance(CADENCE);
-    devices.server.answer_pushes_with(Some(418));
-    let (reply, _) = send_as(shell, 2, Command::SyncPass);
-    devices.server.answer_pushes_with(None);
+    let (reply, events) = a_pass_refused_at_its_push(devices, shell);
+    (note_id, reply, events)
+}
+
+fn body_of(note: &Note) -> String {
+    note.lines
+        .iter()
+        .flat_map(|line| line.spans.iter())
+        .map(|span| span.text.as_str())
+        .collect()
+}
+
+/// The pull landed, so the editor is told, in the order a pass keeps,
+/// and the note it reads back holds what the pull brought.
+#[test]
+fn a_refused_pass_announces_the_open_note_its_pull_moved() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    let (note_id, _, events) =
+        an_edit_a_refused_pass_pulled(&devices, &mut shell);
+
+    assert_the_pull_is_announced(&events, note_id.clone());
+    let body = body_of(&note_of(&mut shell, &note_id));
+    assert!(body.contains("oat milk"), "{body:?}");
+}
+
+/// What the pull landed is announced; the failure is still the answer.
+#[test]
+fn a_pass_refused_after_its_pull_still_answers_the_refusal() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    let (_, reply, _) = an_edit_a_refused_pass_pulled(&devices, &mut shell);
+
     assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
-    note_id
+}
+
+/// Only what the pull applied moves an editor: a refused pass that
+/// brought nothing for the open note does not tell it to redraw.
+#[test]
+fn a_refused_pass_whose_pull_brought_nothing_announces_no_note() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = an_open_note_on_the_account(&mut shell);
+    type_into(&mut shell, &note_id, "x");
+    devices.clock.advance(CADENCE);
+
+    let (reply, events) = a_pass_refused_at_its_push(&devices, &mut shell);
+
+    assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
+    assert!(note_events(&events).is_empty(), "{events:?}");
+}
+
+/// What the refused pass announced is spent: the pass that completes
+/// after it does not tell the editor about the same change twice.
+#[test]
+fn the_pass_after_a_refused_pass_does_not_announce_its_change_again() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    an_edit_a_refused_pass_pulled(&devices, &mut shell);
+
+    let (reply, events) = send_as(&mut shell, 3, Command::SyncPass);
+
+    assert!(matches!(reply, Reply::PassFinished { .. }), "{reply:?}");
+    assert!(note_events(&events).is_empty(), "{events:?}");
+}
+
+/// The activity is what a finished pass earned, and a refused pass
+/// finished nothing: it pulled, and it still enters no activity.
+#[test]
+fn a_refused_pass_enters_no_activity() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    an_edit_a_refused_pass_pulled(&devices, &mut shell);
+
+    assert_eq!(status(&mut shell).activity, Activity::Idle);
+}
+
+/// The status is restated after a refused pass, not recorded by it: the
+/// last attempt reads as the completed pass before it left it.
+#[test]
+fn a_refused_pass_leaves_the_last_attempt_as_it_found_it() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    an_edit_a_refused_pass_pulled(&devices, &mut shell);
+
+    assert!(!status(&mut shell).last_attempt_failed);
+}
+
+/// A copy the refused pass's pull made waits in the ledger: the refused
+/// pass raises no notice, and the pass that completes after it does.
+#[test]
+fn a_refused_pass_raises_no_notice_and_the_next_pass_does() {
+    let devices = TwoDevices::new();
+    let mut behind = devices.device();
+    let mut ahead = devices.device();
+    two_devices::a_note_behind_the_horizon(&devices, &mut behind, &mut ahead);
+    let mut shell = Application::new(behind);
+
+    let (reply, events) = a_pass_refused_at_its_push(&devices, &mut shell);
+
+    assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
+    assert_eq!(notices_raised(&events), 0, "{events:?}");
+    let (_, next) = send_as(&mut shell, 3, Command::SyncPass);
+    assert_eq!(notices_raised(&next), 1, "the ledger kept it: {next:?}");
+}
+
+fn notices_raised(events: &[CoreEvent]) -> usize {
+    events
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::NoticeRaised { .. }))
+        .count()
+}
+
+/// A note another device purged, pulled by a pass refused after it: the
+/// editor is told once and the note is closed, answering `NoteNotOpen`.
+#[test]
+fn a_note_a_refused_pass_purged_is_closed_and_announced() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = an_open_note_on_the_account(&mut shell);
+    let mut there = devices.device();
+    pass(&mut there);
+    there.delete_record(&note_id).unwrap();
+    pass(&mut there);
+    create_note(&mut shell);
+    devices.clock.advance(CADENCE);
+
+    let (_, events) = a_pass_refused_at_its_push(&devices, &mut shell);
+
+    let moved = CoreEvent::NoteChanged {
+        note_id: note_id.clone(),
+        origin: Origin::Remote,
+    };
+    assert_eq!(note_events(&events), vec![&moved], "{events:?}");
+    let read = send(&mut shell, Command::Note { note_id });
+    let refused = matches!(
+        read,
+        Reply::Refused {
+            failure: Failure::NoteNotOpen { .. }
+        }
+    );
+    assert!(refused, "{read:?}");
+}
+
+/// A flush that pulls and is then refused at its push announces what the
+/// pull landed, in the order a flush keeps, and still answers the
+/// refusal.
+fn a_refused_flush_announces_the_open_note_its_pull_moved(
+    event: LifecycleEvent,
+) {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = an_open_note_edited_elsewhere(&devices, &mut shell);
+    type_into(&mut shell, &note_id, "x");
+    devices.server.answer_pushes_with(Some(418));
+
+    let (reply, events) = lifecycle(&mut shell, event);
+
+    assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
+    assert_the_pull_is_announced(&events, note_id);
+}
+
+#[test]
+fn going_to_the_background_refused_announces_what_the_flush_pulled() {
+    a_refused_flush_announces_the_open_note_its_pull_moved(
+        LifecycleEvent::Background,
+    );
+}
+
+#[test]
+fn going_away_refused_announces_what_the_flush_pulled() {
+    a_refused_flush_announces_the_open_note_its_pull_moved(
+        LifecycleEvent::GoingAway,
+    );
 }
 
 /// Coming back runs no pass and no flush, so it moves no open note:
@@ -940,7 +1138,7 @@ fn an_edit_a_refused_pass_did_not_announce(
 fn coming_back_to_the_foreground_announces_no_open_note() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
-    an_edit_a_refused_pass_did_not_announce(&devices, &mut shell);
+    an_edit_a_refused_pass_pulled(&devices, &mut shell);
 
     let (_, events) = lifecycle(&mut shell, LifecycleEvent::Foreground);
 
@@ -948,18 +1146,15 @@ fn coming_back_to_the_foreground_announces_no_open_note() {
 }
 
 /// A flush announces every open note that moved since the last
-/// announcement, as a pass does — what a refused pass pulled included.
+/// announcement, as a pass does: what a refused pass pulled, that pass
+/// announced, so the flush after it has nothing to say of it.
 #[test]
-fn a_flush_announces_what_a_refused_pass_left_unannounced() {
+fn a_flush_after_a_refused_pass_does_not_announce_its_change_again() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
-    let note_id = an_edit_a_refused_pass_did_not_announce(&devices, &mut shell);
+    an_edit_a_refused_pass_pulled(&devices, &mut shell);
 
     let (_, events) = lifecycle(&mut shell, LifecycleEvent::Background);
 
-    let moved = CoreEvent::NoteChanged {
-        note_id,
-        origin: Origin::Remote,
-    };
-    assert_eq!(note_events(&events), vec![&moved], "{events:?}");
+    assert!(note_events(&events).is_empty(), "{events:?}");
 }

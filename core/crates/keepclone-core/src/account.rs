@@ -262,23 +262,45 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// labels and devices records it points at arrive before the rest,
     /// then a pass. On a device already bound, a pass.
     pub async fn bootstrap(&mut self) -> Result<PassOutcome, AccountError> {
-        let outcome = self.engine.bootstrap().await?;
-        self.refresh_open_notes()?;
-        Ok(outcome.into())
+        let answered = self.engine.bootstrap().await;
+        self.refresh_after(answered)
     }
 
     /// One pass: what is due goes out, what the account has comes in, and
     /// an open note shows what arrived.
     pub async fn sync_pass(&mut self) -> Result<PassOutcome, AccountError> {
-        let outcome = self.engine.sync_pass().await?;
-        self.refresh_open_notes()?;
-        Ok(outcome.into())
+        let answered = self.engine.sync_pass().await;
+        self.refresh_after(answered)
     }
 
     /// The process is ending: every owed edit is sealed now and sent.
     pub async fn flush_on_exit(&mut self) -> Result<PassOutcome, AccountError> {
-        let outcome = self.engine.flush_on_exit().await?;
-        self.refresh_open_notes()?;
+        let answered = self.engine.flush_on_exit().await;
+        self.refresh_after(answered)
+    }
+
+    /// The open notes are brought up to what the engine stored, however
+    /// it answered, and then its answer is returned.
+    ///
+    /// **A pass that fails after its pull has still landed the pull**:
+    /// an unexpected status at the push, an unreadable answer or a local
+    /// fault ends it with an error, and an open note refreshed only on
+    /// success would be left on a document the stored record has moved
+    /// past — on a reset note, one whose view numbers name nothing. The
+    /// engine's error is the one answered when both fail: it is what the
+    /// pass was about.
+    ///
+    /// A refresh that fails is not retried. The next one imports what
+    /// the store holds for each open note, but the resets this one took
+    /// from the engine are gone with it, so a reset note it did not reach
+    /// stays on the discarded document — on either answer of the engine.
+    fn refresh_after(
+        &mut self,
+        answered: Result<keepclone_sync::PassOutcome, SyncError>,
+    ) -> Result<PassOutcome, AccountError> {
+        let refreshed = self.refresh_open_notes();
+        let outcome = answered?;
+        refreshed?;
         Ok(outcome.into())
     }
 

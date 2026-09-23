@@ -235,6 +235,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// change this shell did not ask for arrives, and a shell that could
     /// not tell the two apart would be back to counting its own commands
     /// in flight.
+    ///
+    /// A refused pass answers the refusal and raises what its pull moved,
+    /// as a flush does; it records no outcome and enters no activity,
+    /// which are what a finished pass earns.
     async fn pass(&mut self) -> (Reply, Vec<CoreEvent>) {
         // Stamped as the pass is dispatched rather than when it returns,
         // so a slow pass does not push the next one out by its own
@@ -244,7 +248,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Ok(outcome) => outcome,
             Err(error) => {
                 let failure = refusal(error);
-                return (Reply::Refused { failure }, Vec::new());
+                return (Reply::Refused { failure }, self.pulled());
             }
         };
         self.record_pass(outcome_of(outcome));

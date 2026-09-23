@@ -816,6 +816,23 @@ fn a_note_a_flush_reset_forgets_what_was_counted_against_it() {
     assert_the_old_view_is_spent(&mut window, drawn);
 }
 
+/// The same reset, pulled by a pass the server then refuses at its push:
+/// the pull landed, so the numbers drawn before it are spent although
+/// the pass answered a refusal.
+#[test]
+fn a_note_a_refused_pass_reset_forgets_what_was_counted_against_it() {
+    let account = TwoDevices::new();
+    let (mut window, drawn) = a_window_a_fork_will_reset(&account);
+    create_note(&mut window.shell);
+    account.server.answer_pushes_with(Some(418));
+
+    let answered = send(&mut window.shell, Command::SyncPass);
+
+    account.server.answer_pushes_with(None);
+    assert!(matches!(answered, Reply::Refused { .. }), "{answered:?}");
+    assert_the_old_view_is_spent(&mut window, drawn);
+}
+
 /// An open note with a view the shell has drawn, whose history the
 /// other device has since run past this device's horizon; the next
 /// pull resets it. Answers the window and the view it drew.

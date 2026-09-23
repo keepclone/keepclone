@@ -204,22 +204,22 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             self.sync.lifecycle = event;
         }
         let reply = self.flush().await;
-        if matches!(reply, Reply::Refused { .. }) {
-            return (reply, Vec::new());
-        }
-        (reply, self.flushed())
+        (reply, self.pulled())
     }
 
-    /// What a flush raises, in the order a pass does: the views whose
-    /// cards moved, the open notes it moved, and the status last.
+    /// What a flush, or a pass refused after its pull, raises, in the
+    /// order a pass does: the views whose cards moved, the open notes it
+    /// moved, and the status last.
     ///
     /// The open notes are said here and not left to the next pass: a
     /// shell that goes to the background and stays open draws a stale
-    /// editor until then, and a note the flush reset would keep
-    /// answering the view numbers drawn before it. Nothing else a pass
-    /// raises has news here: no notices, which a background shell may
-    /// drop unseen; no arrivals, because a flush downloads nothing.
-    fn flushed(&mut self) -> Vec<CoreEvent> {
+    /// editor until then, and a note the pull reset would keep answering
+    /// the view numbers drawn before it. A refusal does not undo what
+    /// the pull landed, so a refused pass or flush raises the same.
+    /// Nothing else a pass raises has news here: no notices, which a
+    /// background shell may drop unseen and a refused pass leaves in the
+    /// ledger for the next; no arrivals, because neither downloads.
+    pub(super) fn pulled(&mut self) -> Vec<CoreEvent> {
         let mut events = self.reproject(super::Origin::Remote);
         events.extend(self.changed_notes(super::Origin::Remote));
         events.extend(self.restate());
