@@ -629,6 +629,49 @@ fn a_caret_held_against_an_older_view_is_anchored_where_it_was() {
     assert_eq!(at, Reply::CaretAt { at: 12 });
 }
 
+impl Window {
+    /// Holds the caret at `at` against `view` and resolves it at once.
+    fn caret_held_at(&mut self, at: u32, view: u32) -> Reply {
+        let held = self.hold_caret(at, view);
+        let Reply::CaretHeld { anchor_id } = held else {
+            panic!("the caret was not held: {held:?}")
+        };
+        let note_id = self.note_id.clone();
+        send(
+            &mut self.shell,
+            Command::ResolveCaret { note_id, anchor_id },
+        )
+    }
+}
+
+/// B070's step 2, with the insert absorbed before the hold: the caret
+/// stands where it would had the insert arrived after it.
+#[test]
+fn a_caret_held_against_a_view_older_than_an_insert_at_it_stays_before_it() {
+    let mut window = Window::showing("Wond");
+    let drawn = window.view();
+    window.lands([insert(4, "REMOTE")]);
+
+    let at = window.caret_held_at(4, drawn);
+
+    assert_eq!(window.body(), "WondREMOTE");
+    assert_eq!(at, Reply::CaretAt { at: 4 });
+}
+
+/// D1 from the view log's side: a line landing at a row-start caret
+/// leaves the caret on its own row.
+#[test]
+fn a_caret_held_on_a_row_start_older_than_a_line_there_stays_on_its_row() {
+    let mut window = Window::showing("milk\ntea");
+    let drawn = window.view();
+    window.lands([insert(5, "oats\n")]);
+
+    let at = window.caret_held_at(5, drawn);
+
+    assert_eq!(window.body(), "milk\noats\ntea");
+    assert_eq!(at, Reply::CaretAt { at: 10 });
+}
+
 #[test]
 fn a_caret_held_against_a_view_the_core_does_not_hold_is_refused() {
     let mut window = Window::showing("Oat milk");

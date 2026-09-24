@@ -48,6 +48,34 @@ void main() {
       check(carried).equals(const TextRange(start: 7, end: 11));
     });
 
+    test('letters landing right after the word leave it', () {
+      final carried = carriedRegion(_wond, before: 'Wond', after: 'Wonder');
+      check(carried).equals(_wond);
+    });
+
+    test('a letter landing right before the word shifts it', () {
+      final carried = carriedRegion(_wond, before: 'Wond', after: 'xWond');
+      check(carried).equals(const TextRange(start: 1, end: 5));
+    });
+
+    test('a space deleted after the word leaves it', () {
+      final carried = carriedRegion(
+        _wond,
+        before: 'Wond tail',
+        after: 'Wondtail',
+      );
+      check(carried).equals(_wond);
+    });
+
+    test('a space deleted before the word shifts it back', () {
+      final carried = carriedRegion(
+        const TextRange(start: 5, end: 9),
+        before: 'head Wond',
+        after: 'headWond',
+      );
+      check(carried).equals(const TextRange(start: 4, end: 8));
+    });
+
     test('the same text leaves it', () {
       final carried = carriedRegion(_wond, before: 'Wond', after: 'Wond');
       check(carried).equals(_wond);
@@ -65,34 +93,6 @@ void main() {
         const TextRange(start: 4, end: 8),
         before: 'the Wond end',
         after: 'the World end',
-      );
-      check(carried).equals(TextRange.empty);
-    });
-
-    test('letters landing right after the word are part of it', () {
-      final carried = carriedRegion(_wond, before: 'Wond', after: 'Wonder');
-      check(carried).equals(TextRange.empty);
-    });
-
-    test('a letter landing right before the word is part of it', () {
-      final carried = carriedRegion(_wond, before: 'Wond', after: 'xWond');
-      check(carried).equals(TextRange.empty);
-    });
-
-    test('a space deleted after the word joins the next word onto it', () {
-      final carried = carriedRegion(
-        _wond,
-        before: 'Wond tail',
-        after: 'Wondtail',
-      );
-      check(carried).equals(TextRange.empty);
-    });
-
-    test('a space deleted before the word joins it onto the one before', () {
-      final carried = carriedRegion(
-        const TextRange(start: 5, end: 9),
-        before: 'head Wond',
-        after: 'headWond',
       );
       check(carried).equals(TextRange.empty);
     });

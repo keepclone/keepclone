@@ -1075,11 +1075,63 @@ remove_attachment(hash):  every add of that hash, not committed;
 
 **A shell never keeps a raw offset across an import** (D14). It asks
 the session for `anchor(at)`, imports, and turns it back with
-`resolve(anchor)`: the anchor names the character, so the offset
-follows it through whatever the other device inserted before it. A
-deleted character resolves to where it was deleted from. An anchor
-from another text is `MalformedAnchor`. It is Loro's cursor, encoded;
-F099 and F100 are its readers.
+`resolve(anchor)`: the anchor names a character, so the offset
+follows it through whatever the other device inserted before it. It
+names the character **before** the caret and resolves one past it, so
+text another device inserts exactly at the caret lands after the
+caret — `Wond|` stays `Wond|REMOTE`, and the word being typed keeps
+its suggestions. On a line's start (the body's start, and its end
+while the body ends in a `\n`) it names the character **after** the
+caret instead, as the trap below says. A deleted character resolves to where it was deleted
+from, with nothing added. An anchor from another text is
+`MalformedAnchor`. It is Loro's cursor, encoded; F099 and F100 are its
+readers.
+
+```yaml
+# caret |, the other device inserting at the caret's offset
+line end   Wond| + REMOTE      ->  Wond|REMOTE
+mid-word   Wo|nd + X           ->  Wo|Xnd
+line start milk\n|tea + REMOTE ->  milk\nREMOTE|tea
+row start  a return on the item above, its \n written after the
+           item's own, at the caret -> the caret stays on its row
+both typed this device's er and the other's XY at one offset ->
+           the caret right after er, in either merge order
+```
+
+The application's `HoldCaret` ties the same way through the view log:
+a caret held against a view older than an insert at it maps to before
+the insert, except where that is a line's start
+(`application-api.md`).
+
+#### An anchor names the character on the caret's side of its line
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-core/src/application/editor.rs
+```
+
+**Loro ignores a cursor's side for a live character**: `get_cursor_pos`
+resolves the id to that character's index whatever `Side` it carries
+(`loro-internal` 1.16, `DocState::get_relative_position`); the side
+matters only for a cursor with no id, on an empty body. A caret biased
+backward cannot be asked of Loro, so the bias is *which* character is
+named: the one before the caret, with `Side::Right` as this
+document's own mark that `resolve` adds one — after converting the
+event index back, and only when Loro answered no `update`, which it
+answers for a character it traced back through a delete.
+
+**On a line's start the character before is the wrong one.** A return
+at the end of a checklist item writes its new `\n` after the item's
+own — exactly at the next row's start. A caret there, above all on an
+empty row a return just made, would follow the `\n` before it into the
+other device's new row and take the focus with it. So a line's start
+names the character after the caret, as a plain cursor would; its cost
+is that a remote insert at the very start of the caret's line lands
+before the caret (`REMOTE|tea`), and a caret on an empty row follows
+it. Anything that holds a caret by offset against an older view has to
+decide the same way against the document, not against that view.
 
 ## Undo
 
@@ -1775,6 +1827,8 @@ D12: registers by Lamport then peer id; an empty checklist is an empty
 D13: typing grouped into steps, an automatic edit its own; the session's
      group, an injected clock, 1000 ms from the first edit # maintainer
 D14: a caret crosses an import as an anchor               # maintainer
+     it stays before a remote insert exactly at it        # maintainer
+     on a line's start it keeps to the character after it       # prep
 D15: backspace at an unticked flat item's start joins the item above in
      the unchecked view, as a cut where it is not the line above; an
      unticked nested line outdents; a ticked line's backspace writes

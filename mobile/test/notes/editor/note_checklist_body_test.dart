@@ -1192,6 +1192,31 @@ void main() {
       check(below.selection).equals(belowWas);
     });
 
+    testWidgets('letters landing right after the word leave it composing, '
+        'and the caret before them', (tester) async {
+      final core = _Checklist(_named(_fourRows));
+      final wond = await _composedWond(tester, core);
+
+      core.rebase = (held) => held;
+      core.note = _named([
+        ('L1', 'a'),
+        ('L2', 'b'),
+        ('WondREMOTE', 'w'),
+        ('L4xx', 'x'),
+      ], view: 1);
+      _changedElsewhere(core);
+      await _frames(tester);
+
+      check(_field(tester, 'WondREMOTE').controller).identicalTo(wond);
+      check(wond.value).equals(
+        const TextEditingValue(
+          text: 'WondREMOTE',
+          selection: TextSelection.collapsed(offset: 4),
+          composing: TextRange(start: 0, end: 4),
+        ),
+      );
+    });
+
     testWidgets('a caret moved away and back before a line is added above '
         'stays at the word\'s end', (tester) async {
       final core = _Checklist(_named(_fourRows));

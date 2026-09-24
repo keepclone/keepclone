@@ -192,12 +192,21 @@ The rules that come out of it, each checked by the suite:
   it. A cleared region is the accepted cost of a change to the word
   itself: the core's text is drawn, and the keyboard starts the word
   afresh.
-- **A change against either end of the word that leaves a letter
-  touching it is a change to the word.** `Wond` becoming `Wonder` or
-  `xWond` clears the region; `Wond tail` and `REMOTE Wond` keep it —
-  whitespace and punctuation are what part two words. Kept over `Wond`
-  inside `Wonder`, the region would let the keyboard's next suggestion
-  replace `Wond` and leave `er` behind it, doubling the letters.
+- **A change against either end of the word is not a change to the
+  word.** `Wond` becoming `WondREMOTE`, `xWond` or `Wondtail` keeps
+  `Wond` composing, and the caret, which the core keeps before text
+  another device inserts exactly at it ("Anchors: a caret across an
+  import" in `core/doc/architecture/document.md`), stays at the
+  word's end: `Wond|REMOTE`, with the keyboard still offering `Wonder`.
+  A suggestion taken then replaces `Wond` and leaves what landed after
+  it — `Wonder er` when another device typed `er` there. That is the
+  accepted price of not restarting the keyboard on every such write.
+- **A region the written caret does not touch is cleared**
+  (`NoteBodyController.writeValue`). Where the same word stands twice
+  the diff can carry the region onto the copy the person is not typing
+  in — `Wond Wond`, the second composing, with `Wond ` inserted at the
+  start — while the caret, from the core's anchor, stays on the one
+  they are.
 - **Two remote changes on both sides of the word clear it.** The diff
   finds one change, and one spanning both sides reaches into the word;
   the restart costs the keyboard its suggestion and nothing else.

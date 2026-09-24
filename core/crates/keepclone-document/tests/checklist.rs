@@ -1533,7 +1533,7 @@ fn a_return_at_the_end_of_an_item_with_nested_lines_nests_the_new_item_first() {
         plain("map"),
     ]);
     let food = session.note().lines[0].clone();
-    let newline = session.anchor(4).unwrap();
+    let own_newline = session.document().newline_key(0).unwrap();
 
     let edit = session.split_line(4).unwrap();
 
@@ -1550,7 +1550,8 @@ fn a_return_at_the_end_of_an_item_with_nested_lines_nests_the_new_item_first() {
     assert_eq!(view(&session).1, strings(&["^food", "bread"]));
     let lines = session.note().lines;
     assert_eq!(lines[0], food);
-    assert_eq!(session.resolve(&newline).unwrap(), 4);
+    let ends_food = session.document().newline_key(0).unwrap();
+    assert_eq!(ends_food, own_newline, "food still ends in its own \\n");
     assert_eq!((lines[1].parent, lines[1].checked), (food.key, false));
 }
 

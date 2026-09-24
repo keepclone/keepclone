@@ -635,6 +635,47 @@ void main() {
       );
     });
 
+    testWidgets('letters landing right after the composed word leave it '
+        'composing, and the caret before them', (tester) async {
+      final note = _Note(body: 'Wond');
+      await _pump(tester, note);
+      await _composes(tester, 'Wond', const TextRange(start: 0, end: 4));
+
+      note
+        ..body = 'WondREMOTE'
+        ..resolvesTo = 4;
+      await _raiseRemote(tester, note);
+
+      check(_bodyField(tester).controller!.value).equals(
+        const TextEditingValue(
+          text: 'WondREMOTE',
+          selection: TextSelection.collapsed(offset: 4),
+          composing: TextRange(start: 0, end: 4),
+        ),
+      );
+    });
+
+    testWidgets('a region the caret no longer touches is cleared, where the '
+        'same word twice lets the change be read on either side of it', (
+      tester,
+    ) async {
+      final note = _Note(body: 'Wond Wond');
+      await _pump(tester, note);
+      await _composes(tester, 'Wond Wond', const TextRange(start: 5, end: 9));
+
+      note
+        ..body = 'Wond Wond Wond'
+        ..resolvesTo = 14;
+      await _raiseRemote(tester, note);
+
+      check(_bodyField(tester).controller!.value).equals(
+        const TextEditingValue(
+          text: 'Wond Wond Wond',
+          selection: TextSelection.collapsed(offset: 14),
+        ),
+      );
+    });
+
     testWidgets('with no anchor to spend, the caret follows the change and '
         'stays inside the shifted word', (tester) async {
       final note = _Note(body: 'Wond');

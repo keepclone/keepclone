@@ -546,6 +546,9 @@ impl Document for Recording {
     fn newline_keys(&self) -> Vec<Key> {
         self.inner.newline_keys()
     }
+    fn starts_a_line(&self, at: usize) -> bool {
+        self.inner.starts_a_line(at)
+    }
     fn anchor(&self, at: usize) -> Result<keepclone_document::Anchor, Error> {
         self.inner.anchor(at)
     }

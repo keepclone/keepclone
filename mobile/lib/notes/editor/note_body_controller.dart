@@ -60,22 +60,30 @@ class NoteBodyController extends TextEditingController {
   /// ([carriedRegion]) unless [composing] says where it goes: a
   /// checklist row's is carried through the whole body, because the
   /// field is kept by its line.
+  ///
+  /// **A region the caret does not touch is written as none.** The
+  /// caret comes from the core's anchor and the region from a diff of
+  /// two texts, and where a word stands twice the diff can carry the
+  /// region onto the copy the person is not typing in.
   void writeValue(String text, int caretUnits, {TextRange? composing}) {
+    final caret = caretUnits.clamp(0, text.length);
+    final region =
+        composing ??
+        carriedRegion(value.composing, before: value.text, after: text);
     _fromCore = true;
     try {
       value = TextEditingValue(
         text: text,
-        selection: TextSelection.collapsed(
-          offset: caretUnits.clamp(0, text.length),
-        ),
-        composing:
-            composing ??
-            carriedRegion(value.composing, before: value.text, after: text),
+        selection: TextSelection.collapsed(offset: caret),
+        composing: _touches(region, caret) ? region : TextRange.empty,
       );
     } finally {
       _fromCore = false;
     }
   }
+
+  static bool _touches(TextRange region, int caret) =>
+      region.isValid && region.start <= caret && caret <= region.end;
 
   /// Paints `value.text` with the core's marks.
   ///

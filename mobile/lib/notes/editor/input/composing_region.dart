@@ -14,19 +14,23 @@ import 'text_delta.dart';
 /// before it, kept when the change starts at or after its end, cleared
 /// when the change reaches into it.
 ///
-/// **A change against either end of the word is part of the word** when
-/// it leaves a letter touching it — anything but whitespace or
-/// punctuation. `Wond` becoming `Wonder` or `xWond` clears the region;
-/// `Wond tail` and `REMOTE Wond` keep it. A region kept over `Wond`
-/// inside `Wonder` would let the keyboard's next suggestion replace
-/// `Wond` and leave the `er` behind it: doubled letters.
+/// **A change against either end of the word leaves the word** as it
+/// was: `Wond` becoming `Wonder`, `xWond` or `Wondtail` keeps `Wond`
+/// composing. The caret stays before text another device inserts at it
+/// (the core's anchor), so the keyboard goes on offering the word being
+/// typed; a suggestion taken replaces `Wond` and leaves what landed
+/// after it: `Wonder er`.
 ///
 /// **A carried region names the same characters by construction**, and
 /// no comparison of them is needed: the diff is exact, so everything
 /// before its start and everything after its end is common to both
 /// texts. A change it places inside the word where another reading
 /// would place it beside the word is cleared, which costs the keyboard
-/// its state for the word and never a character.
+/// its state for the word and never a character. Where the same word
+/// stands twice the diff can carry the region onto the other one while
+/// the caret stays on the word being typed; the controller writing the
+/// two together clears a region its caret does not touch
+/// (`NoteBodyController.writeValue`).
 TextRange carriedRegion(
   TextRange region, {
   required String before,
@@ -35,12 +39,7 @@ TextRange carriedRegion(
   if (!_isOpen(region, before)) {
     return TextRange.empty;
   }
-  final change = diffTexts(before, after);
-  final carried = _throughChange(region, change);
-  if (carried == null || _joinsTheWord(change, region, carried, after)) {
-    return TextRange.empty;
-  }
-  return carried;
+  return _throughChange(region, diffTexts(before, after)) ?? TextRange.empty;
 }
 
 /// Where a caret at `offset` in `before` stands in `after`: before the
@@ -70,32 +69,6 @@ TextRange? _throughChange(TextRange region, TextDelta change) {
   }
   return null;
 }
-
-/// Whether the change touched an end of the region and left a letter
-/// against it in `after`.
-bool _joinsTheWord(
-  TextDelta change,
-  TextRange region,
-  TextRange carried,
-  String after,
-) {
-  if (change.isEmpty) {
-    return false;
-  }
-  if (change.start == region.end) {
-    return carried.end < after.length &&
-        _isLetter(after.substring(carried.end).runes.first);
-  }
-  if (change.removedEnd == region.start) {
-    return carried.start > 0 &&
-        _isLetter(after.substring(0, carried.start).runes.last);
-  }
-  return false;
-}
-
-final _separator = RegExp(r'[\s\p{P}]', unicode: true);
-
-bool _isLetter(int rune) => !_separator.hasMatch(String.fromCharCode(rune));
 
 int _shiftOf(TextDelta change) =>
     change.inserted.length - (change.removedEnd - change.start);

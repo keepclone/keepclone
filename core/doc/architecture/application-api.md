@@ -757,6 +757,15 @@ the operation against the change. The two are the halves of one
 transform: answered differently, they do not compose, and an operation
 carried from one unseen change to the next sits an insertion too early.
 
+**A held caret ties the other way.** `HoldCaret` against a view older
+than an insert exactly at the caret places the caret *before* the
+insert, which is where the anchor keeps it had the insert arrived after
+the hold ([`document.md`](document.md), "Anchors: a caret across an
+import") — except where that is a line's start in the document, where
+it goes after, so a return on the item above leaves a row-start caret
+on its row. Only the caret: what the shell types against that older
+view still lands after the other device's text.
+
 ### Every pass seals the note an editor holds open
 
 ```yaml

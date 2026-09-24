@@ -409,6 +409,15 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(self.open_session_of(note_id)?.anchor(at)?)
     }
 
+    /// Whether `at` is a line's start in the open note's body.
+    pub fn note_starts_a_line(
+        &self,
+        note_id: &str,
+        at: usize,
+    ) -> Result<bool, AccountError> {
+        Ok(self.open_session_of(note_id)?.starts_a_line(at))
+    }
+
     pub fn note_resolve(
         &self,
         note_id: &str,

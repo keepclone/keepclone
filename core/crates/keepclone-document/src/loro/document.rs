@@ -450,23 +450,41 @@ impl Document for LoroDocument {
         body::newline_keys(&self.body())
     }
 
+    fn starts_a_line(&self, at: usize) -> bool {
+        at == 0 || self.body().char_at(at - 1).is_ok_and(|c| c == '\n')
+    }
+
+    /// Off a line's start the cursor names the character before `at`
+    /// and carries [`Side::Right`], which here means "just after it";
+    /// on a line's start it names the character at `at`, with
+    /// [`Side::Middle`]. Loro ignores the side of a live character, so
+    /// the side is only this document's note to [`Document::resolve`].
     fn anchor(&self, at: usize) -> Result<Anchor, DocumentError> {
         let body = self.body();
         let len = body.len_unicode();
         check_range(&(at..at), len)?;
+        let (named, side) = if self.starts_a_line(at) {
+            (at, Side::Middle)
+        } else {
+            (at - 1, Side::Right)
+        };
+        let out_of_bounds = DocumentError::RangeOutOfBounds {
+            start: at,
+            end: at,
+            len,
+        };
         let event = body
-            .convert_pos(at, PosType::Unicode, PosType::Event)
-            .ok_or(DocumentError::RangeOutOfBounds {
-                start: at,
-                end: at,
-                len,
-            })?;
-        let cursor = body.get_cursor(event, Side::Middle).ok_or_else(|| {
+            .convert_pos(named, PosType::Unicode, PosType::Event)
+            .ok_or(out_of_bounds)?;
+        let cursor = body.get_cursor(event, side).ok_or_else(|| {
             DocumentError::Refused(format!("no cursor at {at}"))
         })?;
         Ok(Anchor(cursor.encode()))
     }
 
+    /// A live character named from before the caret resolves one past
+    /// itself; a deleted one to where it stood, which is where the caret
+    /// was. Loro answers `update` only for a character it traced back.
     fn resolve(&self, anchor: &Anchor) -> Result<usize, DocumentError> {
         let cursor = Cursor::decode(&anchor.0)
             .map_err(|_| DocumentError::MalformedAnchor)?;
@@ -477,9 +495,14 @@ impl Document for LoroDocument {
             .doc
             .get_cursor_pos(&cursor)
             .map_err(|_| DocumentError::MalformedAnchor)?;
-        self.body()
+        let at = self
+            .body()
             .convert_pos(found.current.pos, PosType::Event, PosType::Unicode)
-            .ok_or(DocumentError::MalformedAnchor)
+            .ok_or(DocumentError::MalformedAnchor)?;
+        let after_it = cursor.id.is_some()
+            && cursor.side == Side::Right
+            && found.update.is_none();
+        Ok(if after_it { at + 1 } else { at })
     }
 
     fn watch_text_changes(&mut self) {

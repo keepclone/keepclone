@@ -1009,6 +1009,40 @@ fn a_caret_held_across_a_remote_insertion_lands_where_it_should() {
     );
 }
 
+/// B070's step 2: `Wond|` is the line's end, and the other device's
+/// insert there lands after the caret, not under it.
+#[test]
+fn a_caret_held_across_a_remote_insertion_at_it_stays_before_it() {
+    let account = TwoDevices::new();
+    let mut there = account.device();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let wond = Operation::InsertText {
+        at: 0,
+        text: "Wond".to_owned(),
+    };
+    edited(&mut shell, &note_id, wond);
+    send(&mut shell, Command::SyncPass);
+    pass(&mut there);
+    there.open_note(&note_id).unwrap();
+    let remote = NoteOperation::InsertText {
+        at: 4,
+        text: "REMOTE".to_owned(),
+    };
+    there.edit_note(&note_id, remote).unwrap();
+    there.close_note(&note_id).unwrap();
+    pass(&mut there);
+
+    let anchor_id = hold(&mut shell, &note_id, 4);
+    send(&mut shell, Command::SyncPass);
+
+    assert_eq!(drawn(&read(&mut shell, &note_id)), "WondREMOTE");
+    assert_eq!(
+        resolve(&mut shell, &note_id, anchor_id),
+        Reply::CaretAt { at: 4 }
+    );
+}
+
 /// The token is spent by asking, because there is no release command
 /// for a shell to forget to send.
 #[test]

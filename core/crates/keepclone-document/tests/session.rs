@@ -248,6 +248,169 @@ fn an_anchor_on_a_deleted_character_resolves_to_where_it_was() {
     assert_eq!(devices.laptop.resolve(&caret).unwrap(), 1);
 }
 
+/// Where the laptop's caret, anchored at `at` in its own copy, resolves
+/// once the phone's `write` has arrived.
+fn caret_across(
+    devices: &mut Devices,
+    at: usize,
+    write: impl FnOnce(&mut Tested),
+) -> usize {
+    let caret = devices.laptop.anchor(at).unwrap();
+    write(&mut devices.phone);
+    let delta = delta_since(&devices.phone, &devices.laptop);
+    devices.laptop.import(&delta).unwrap();
+    devices.laptop.resolve(&caret).unwrap()
+}
+
+/// B070's step 2: `Wond|` is also the line's end, and the character at
+/// the caret is the line's `\n`, which the insert lands before.
+#[test]
+fn a_remote_insert_at_a_caret_on_a_lines_end_lands_after_the_caret() {
+    let mut devices = devices_with(&[plain("Wond")]);
+
+    let at = caret_across(&mut devices, 4, |phone| {
+        phone.insert_text(4, "REMOTE").unwrap();
+    });
+
+    assert_eq!(texts(&devices.laptop), ["WondREMOTE"]);
+    assert_eq!(at, 4);
+}
+
+#[test]
+fn a_remote_insert_at_a_caret_inside_a_word_lands_after_the_caret() {
+    let mut devices = devices_with(&[plain("Wond")]);
+
+    let at = caret_across(&mut devices, 2, |phone| {
+        phone.insert_text(2, "X").unwrap();
+    });
+
+    assert_eq!(texts(&devices.laptop), ["WoXnd"]);
+    assert_eq!(at, 2);
+}
+
+#[test]
+fn a_remote_return_at_a_caret_on_a_lines_end_leaves_the_caret_on_its_line() {
+    let mut devices = devices_with(&[plain("Wond")]);
+
+    let at = caret_across(&mut devices, 4, |phone| {
+        phone.split_line(4).unwrap();
+    });
+
+    assert_eq!(texts(&devices.laptop), ["Wond", ""]);
+    assert_eq!(at, 4);
+}
+
+/// D1: at a line's start the caret keeps to the character after it.
+#[test]
+fn a_remote_insert_at_a_caret_on_a_lines_start_lands_before_the_caret() {
+    let mut devices = devices_with(&[plain("milk"), plain("tea")]);
+
+    let at = caret_across(&mut devices, 5, |phone| {
+        phone.insert_text(5, "REMOTE").unwrap();
+    });
+
+    assert_eq!(texts(&devices.laptop), ["milk", "REMOTEtea"]);
+    assert_eq!(at, 11);
+}
+
+#[test]
+fn a_remote_insert_at_a_caret_on_the_notes_start_lands_before_the_caret() {
+    let mut devices = devices_with(&[plain("milk")]);
+
+    let at = caret_across(&mut devices, 0, |phone| {
+        phone.insert_text(0, "REMOTE").unwrap();
+    });
+
+    assert_eq!(texts(&devices.laptop), ["REMOTEmilk"]);
+    assert_eq!(at, 6);
+}
+
+/// D1: a return at the end of an item writes its `\n` after the item's
+/// own, which is exactly the next row's start.
+#[test]
+fn a_remote_return_on_the_item_above_leaves_a_row_start_caret_on_its_row() {
+    let document = checklist_document_with(&[plain("milk"), plain("tea")]);
+    let mut devices = devices_over(document, 1);
+
+    let at = caret_across(&mut devices, 5, |phone| {
+        phone.split_line(4).unwrap();
+    });
+
+    assert_eq!(texts(&devices.laptop), ["milk", "", "tea"]);
+    assert_eq!(devices.laptop.plaintext().chars().nth(at), Some('t'));
+}
+
+#[test]
+fn a_remote_return_on_the_item_above_leaves_an_empty_rows_caret_on_it() {
+    let lines = [plain("milk"), plain(""), plain("tea")];
+    let mut devices = devices_over(checklist_document_with(&lines), 1);
+    let empty_row = devices.laptop.document().newline_key(1).unwrap();
+
+    let at = caret_across(&mut devices, 5, |phone| {
+        phone.split_line(4).unwrap();
+    });
+
+    assert_eq!(texts(&devices.laptop), ["milk", "", "", "tea"]);
+    let line = devices.laptop.plaintext()[..at].matches('\n').count();
+    let keys = devices.laptop.document().newline_keys();
+    assert_eq!(keys[line], empty_row);
+}
+
+#[test]
+fn a_remote_delete_spanning_the_caret_resolves_to_where_it_stood() {
+    let mut devices = devices_with(&[plain("Wond")]);
+
+    let at = caret_across(&mut devices, 2, |phone| {
+        phone.delete_text(1..3).unwrap();
+    });
+
+    assert_eq!(texts(&devices.laptop), ["Wd"]);
+    assert_eq!(at, 1);
+}
+
+#[test]
+fn a_deleted_character_before_the_caret_resolves_to_where_it_stood() {
+    let mut devices = devices_with(&[plain("Wond")]);
+
+    let at = caret_across(&mut devices, 2, |phone| {
+        phone.delete_text(1..2).unwrap();
+    });
+
+    assert_eq!(texts(&devices.laptop), ["Wnd"]);
+    assert_eq!(at, 1);
+}
+
+/// Both devices type at one offset, the laptop first; the merge orders
+/// the two texts by peer. Answers the merged text and where the laptop's
+/// caret, held right after its own text, resolves.
+fn typed_at_one_offset(phone_peer: u64) -> (String, usize) {
+    let document = document_with(&[plain("Wond")]);
+    let mut devices = devices_over(document, phone_peer);
+    type_in(&mut devices.laptop, 4, "er");
+
+    let at = caret_across(&mut devices, 6, |phone| type_in(phone, 4, "XY"));
+
+    (devices.laptop.plaintext(), at)
+}
+
+#[test]
+fn a_caret_after_its_own_text_stays_there_when_the_merge_puts_it_first() {
+    let orders = [typed_at_one_offset(1), typed_at_one_offset(2)];
+
+    let found = orders.into_iter().find(|(text, _)| text == "WonderXY");
+
+    assert_eq!(found, Some(("WonderXY".to_owned(), 6)));
+}
+
+#[test]
+fn a_caret_after_its_own_text_stays_there_when_the_merge_puts_it_second() {
+    let orders = [typed_at_one_offset(1), typed_at_one_offset(2)];
+
+    let found = orders.into_iter().find(|(text, _)| text == "WondXYer");
+
+    assert_eq!(found, Some(("WondXYer".to_owned(), 8)));
+}
+
 #[test]
 fn a_forward_delete_disarms_the_automatic_edit() {
     let mut session = session_with(&[plain("ab")]);

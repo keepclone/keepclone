@@ -236,13 +236,23 @@ pub trait Document {
     /// text order, read in one pass over the body.
     fn newline_keys(&self) -> Vec<Key>;
 
-    /// A stable name for the body character at `at`, or for the end of
-    /// the body when `at` is its length.
+    /// Whether `at` is a line's start in the body: the body's start, or
+    /// just after a `\n`. Out of the body's range is not.
+    fn starts_a_line(&self, at: usize) -> bool;
+
+    /// A stable name for the caret at `at`, held by the character on
+    /// its side of its line: the one before it, so text another device
+    /// inserts exactly at the caret lands after the caret; on a line's
+    /// start the one at it, so a `\n` written there — a return on the
+    /// item above — does not pull the caret onto the new row. At the
+    /// body's end, a line's start while the body ends in a `\n`, the
+    /// end itself.
     fn anchor(&self, at: usize) -> Result<Anchor, DocumentError>;
 
-    /// Where the anchored character stands now, after whatever this
-    /// document or an import did since. A deleted character resolves to
-    /// the place it was deleted from.
+    /// Where the anchored caret stands now, after whatever this document
+    /// or an import did since: next to its character, on the side it
+    /// was taken. A deleted character resolves to the place it was
+    /// deleted from.
     fn resolve(&self, anchor: &Anchor) -> Result<usize, DocumentError>;
 
     // ---- commit and undo ---------------------------------------------

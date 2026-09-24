@@ -230,16 +230,13 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         if let Err(error) = self.absorb_unseen(note_id) {
             return refused(error, note_id);
         }
-        let log = self.log_of(note_id);
-        if !log.holds(view) {
+        if !self.log_of(note_id).holds(view) {
             return self.view_out_of_date(note_id, view);
         }
-        let at = log.map_offset(
-            view,
-            TextField::Body,
-            offset(at),
-            Anchoring::Forward,
-        );
+        let at = match self.held_offset(note_id, offset(at), view) {
+            Ok(at) => at,
+            Err(error) => return refused(error, note_id),
+        };
         let anchor = match self.account.note_anchor(note_id, at) {
             Ok(anchor) => anchor,
             Err(error) => return refused(error, note_id),
@@ -252,6 +249,30 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         };
         self.editors.held.insert(anchor_id, held);
         Reply::CaretHeld { anchor_id }
+    }
+
+    /// Where a caret the shell placed against `view` stands in the
+    /// document, tied the way the anchor ties it: text that landed
+    /// exactly at the caret, unseen, stays after it, as it would had it
+    /// arrived after the hold — except where the caret would then be a
+    /// line's start, which keeps to the text after it
+    /// ([`keepclone_document::Document::anchor`]).
+    fn held_offset(
+        &mut self,
+        note_id: &str,
+        at: usize,
+        view: u32,
+    ) -> Result<usize, AccountError> {
+        let log = self.log_of(note_id);
+        let body = TextField::Body;
+        let before = log.map_offset(view, body, at, Anchoring::Backward);
+        let after = log.map_offset(view, body, at, Anchoring::Forward);
+        if before != after
+            && self.account.note_starts_a_line(note_id, before)?
+        {
+            return Ok(after);
+        }
+        Ok(before)
     }
 
     /// Where the held caret is now.

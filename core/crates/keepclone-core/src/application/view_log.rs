@@ -31,7 +31,8 @@ const KEPT: usize = 64;
 /// holds on to the text that followed it, so typing lands where the
 /// person pointed. One that *closes* — the end of a range, a backspace's
 /// caret — holds on to the text before it, so text nobody saw is never
-/// deleted. It is the rule the session's own caret already uses.
+/// deleted. A held caret is neither: it is tied the anchor's way
+/// (`Application::held_offset`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Anchoring {
     Forward,

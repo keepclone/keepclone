@@ -600,8 +600,9 @@ impl Checklist {
 }
 
 /// A caret held across edits another device makes (D14): it names a
-/// character, not an offset, and resolves back to an offset afterwards.
-/// Opaque; only the document that made it reads it.
+/// character — the one before the caret, or the one after it on a
+/// line's start — not an offset, and resolves back to an offset
+/// afterwards. Opaque; only the document that made it reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Anchor(pub(crate) Vec<u8>);
 

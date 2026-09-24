@@ -553,9 +553,17 @@ impl<D: Document> Session<D> {
     }
 
     /// A caret to hold across an import (D14): hand it back to
-    /// [`Session::resolve`] afterwards, never keep the offset.
+    /// [`Session::resolve`] afterwards, never keep the offset. Text
+    /// another device inserts exactly at the caret lands after it,
+    /// except on a line's start ([`Document::anchor`]).
     pub fn anchor(&self, at: usize) -> Result<Anchor, DocumentError> {
         self.document.anchor(at)
+    }
+
+    /// Whether `at` is a line's start in the body
+    /// ([`Document::starts_a_line`]).
+    pub fn starts_a_line(&self, at: usize) -> bool {
+        self.document.starts_a_line(at)
     }
 
     pub fn resolve(&self, anchor: &Anchor) -> Result<usize, DocumentError> {
