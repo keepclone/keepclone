@@ -780,7 +780,9 @@ void main() {
   testWidgets('a control that belongs to a later unit says so', (tester) async {
     await _pump(tester, _Note(body: 'milk'));
 
-    await tester.tap(find.bySemanticsLabel('Colour'));
+    await tester.tap(find.bySemanticsLabel('Add'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Drawing'));
     await tester.pumpAndSettle();
 
     expect(find.text('This is not built yet.'), findsOneWidget);

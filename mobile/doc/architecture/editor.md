@@ -456,6 +456,62 @@ and a new note would still have none. The branch is still the drawn
 note's, as the lock is. The heading is worked out against the screen's
 clock when the sheet opens and not redrawn while it is up.
 
+## The note's colour
+
+The whole screen wears the note's colour, as Keep's editor does and as
+`ADR-0033` settles: `NotePalette.surfaceOf(colour, brightness)` is
+resolved once per draw and handed to everything that paints, so the
+body, both bars and the row in the hand cannot disagree about it.
+
+```yaml
+                 Default (null)               a coloured note
+scaffold         the scheme's surface         surfaceOf(colour)
+app bar          the scheme's                 paints nothing
+bottom strip     paints nothing               paints nothing
+pills, circles   surfaceContainerHighest      controlSurfaceOf(fill)
+label chips      no fill                      no fill
+row in the hand  the scaffold's ground        the fill
+sheets           the app's surface            the app's surface
+```
+
+There is room over a coloured note for **one** visible rung, and it is
+the controls': `controlSurfaceOf` is the largest step that keeps
+`onSurface` on it clear of 4.5:1 over all eleven swatches in both
+brightnesses (`test/notes/colour/note_palette_contrast_test.dart`), so
+a bar that took a tone as well would leave a control nothing to stand
+out with. No scoped `Theme` carries the colour: it would reach the
+sheets opened from the screen too, and the palette's swatches would sit
+on the colour they are compared against. The sheets — Colour, Add,
+More, the label sheet — stay on the app's surface.
+
+`Colour` opens the palette sheet (`lib/notes/colour/`) over this one
+note with its colour ticked. Each pick is one `SetColour`, sent as it
+is made, and the sheet stays up, as the batch bar's does; Default sends
+it with no colour, which clears the register. The screen paints the
+colour the read after the write answers, never the swatch tapped, and
+a remote `NoteChanged` re-reads it like any other field; the sheet
+moves its own tick and does not follow a remote change while it is up.
+A trashed note greys `Colour` with the writing controls, and the core
+refuses a `SetColour` on it all the same.
+
+### A chip paints the canvas colour, and no chip property reaches it
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/widgets/note_label_chips.dart
+```
+
+`RawChip` wraps itself in a `Material` of the canvas type with no
+colour of its own, and such a `Material` paints `ThemeData.canvasColor`
+— the scheme's surface under Material 3. A chip's `backgroundColor`
+reaches only the `Ink` inside it. So on a coloured note a chip with a
+transparent `backgroundColor` is still a surface-coloured blob, and the
+one lever is `canvasColor`, taken away for the strip by a `Theme` around
+it. It costs nothing on Default, where what the chips stop painting is
+the surface behind them. `frontend/`'s `chipsWithoutAFill` is the same
+answer.
+
 ## What the markup strip can show, and what it cannot
 
 The heading controls draw which of the three is on; **the mark controls
@@ -791,6 +847,11 @@ The column keeps a box of the row's height in its slot. One portal
 controller is made per drag and shown before the portal is built, so
 nothing is shown or hidden from inside a build: the portal goes when
 the row stops being in the hand.
+
+The overlay is outside the `Scaffold` that wears the note's colour, so
+nothing the lifted row could look up there knows it: the screen hands
+the fill down through `NoteChecklistBody` and `DraggingRow` to
+`RowInHand`, and only Default falls back to the theme's ground.
 
 ### A drop is held until the note drawn after the send
 

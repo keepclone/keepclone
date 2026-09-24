@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../theme/note_palette.dart';
+import 'note_palette.dart';
 
 /// Opens the palette with [selected] ticked, and reports every tap to
 /// [onChosen].

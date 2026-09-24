@@ -16,6 +16,18 @@ may_depend_on:
       the screen speaks the core's vocabulary with no second set of
       models between them.
 
+  - slice: colour
+    via:
+      - mobile/lib/notes/colour/note_palette.dart
+      - mobile/lib/notes/colour/note_colour_sheet.dart
+    why: >
+      The open note is drawn on its colour as the palette paints it,
+      its controls wear the palette's one rung over that colour, and
+      the strip's `Colour` opens the batch bar's sheet over the one
+      note. The editor sends the pick as the note's own `SetColour`
+      and paints what the core reads back; `colour` reaches nothing
+      of the editor back.
+
   - slice: labels
     via:
       - mobile/lib/notes/labels/open_label_sheet.dart

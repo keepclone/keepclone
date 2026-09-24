@@ -137,7 +137,8 @@ decided, both from the amber seed. The dark ground is the seed's own
 dark (`surface #17130B`), which the old client shipped; Keep's neutral
 `#202124` was the alternative, rejected from a rendering because the
 Default and Chalk notes melt into it. The note colours' own darks are
-`note_palette.dart`'s and do not change with the ground.
+`lib/notes/colour/note_palette.dart`'s and do not change with the
+ground.
 
 An uncoloured note's card is `surfaceContainerLow`, one tonal step
 above `surface`, which is too small a step to see in dark. `NoteCard`

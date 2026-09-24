@@ -2,8 +2,8 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart' as core;
+import 'package:keepclone/notes/colour/note_palette.dart';
 import 'package:keepclone/notes/list/layout/note_card_metrics.dart';
-import 'package:keepclone/notes/list/theme/note_palette.dart';
 import 'package:keepclone/notes/list/widgets/note_card.dart';
 
 /// The narrowest card the list produces: two columns on a small phone,

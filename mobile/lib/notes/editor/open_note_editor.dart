@@ -184,6 +184,11 @@ class OpenNoteEditor extends ChangeNotifier {
   bool get pinned => _note?.pinned ?? false;
   bool get archived => _note?.archived ?? false;
 
+  /// The note's colour as the core last read it, `#RRGGBB` as stored,
+  /// or null on Default. What the screen paints; a pick is never
+  /// painted ahead of the read that follows it.
+  String? get colour => _note?.colour;
+
   /// Whether the body is drawn as rows, one field each, rather than as
   /// one field. The core's register, read and never set here.
   bool get showsCheckboxes => _note?.showsCheckboxes ?? false;
@@ -1187,6 +1192,11 @@ class OpenNoteEditor extends ChangeNotifier {
 
   Future<void> setArchived({required bool archived}) async {
     await _changed(() => _core.setArchived(noteId: noteId, archived: archived));
+  }
+
+  /// Gives the note [colour], or clears it with null: Default.
+  Future<void> setColour(String? colour) async {
+    await _changed(() => _core.setColour(noteId: noteId, colour: colour));
   }
 
   /// Puts the label on the note, and answers the core's refusal when it

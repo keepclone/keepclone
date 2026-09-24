@@ -3,11 +3,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../../core/core_bindings.dart' as core;
+import '../../colour/note_palette.dart';
 import '../../pictures/attachment_box_plan.dart';
 import '../../pictures/attachment_tile.dart';
 import '../preview/card_preview_plan.dart';
 import '../preview/card_preview_view.dart';
-import '../theme/note_palette.dart';
 
 /// Every number a card's height is made of, and the two rules that bound
 /// the parts of it that are text.

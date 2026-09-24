@@ -1,0 +1,358 @@
+import 'package:checks/checks.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/core_bindings.dart' hide Card;
+import 'package:keepclone/notes/colour/note_palette.dart';
+import 'package:keepclone/notes/editor/drag/dragging_row.dart';
+import 'package:keepclone/notes/editor/note_editor_screen.dart';
+
+import '../../support/fake_core_client.dart';
+import 'note_fixture.dart';
+
+const _noteId = 'note-1';
+
+const _coral = '#FAAFA8';
+const _sand = '#FFF8B8';
+const _mint = '#E2F6D3';
+
+/// The open note wears its colour edge to edge, its controls take the
+/// one step the palette allows over it, and its Colour button changes
+/// it from inside the editor (ADR-0033).
+void main() {
+  group('the screen wears the note', () {
+    testWidgets("a coral note is coral's light value in light", (tester) async {
+      await _pump(tester, _Note(colour: _coral));
+
+      check(_ground(tester)).equals(_surface(_coral, Brightness.light));
+    });
+
+    testWidgets("a coral note is coral's dark value in dark", (tester) async {
+      await _pump(tester, _Note(colour: _coral), brightness: Brightness.dark);
+
+      check(_ground(tester)).equals(_surface(_coral, Brightness.dark));
+    });
+
+    testWidgets("a Default note is the scheme's surface in light", (
+      tester,
+    ) async {
+      await _pump(tester, _Note());
+
+      check(_ground(tester)).equals(_scheme(tester).surface);
+    });
+
+    testWidgets("a Default note is the scheme's surface, in dark too", (
+      tester,
+    ) async {
+      await _pump(tester, _Note(), brightness: Brightness.dark);
+
+      check(_ground(tester)).equals(_scheme(tester).surface);
+    });
+
+    testWidgets('the app bar paints nothing over a coloured note', (
+      tester,
+    ) async {
+      await _pump(tester, _Note(colour: _coral));
+
+      final bar = tester.widget<Material>(
+        find
+            .descendant(
+              of: find.byType(AppBar),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      check(bar.color).isNotNull().has((c) => c.a, 'alpha').equals(0);
+    });
+
+    testWidgets('pills and circles on a coloured note wear the control step', (
+      tester,
+    ) async {
+      await _pump(tester, _Note(colour: _coral), brightness: Brightness.dark);
+
+      final control = NotePalette.controlSurfaceOf(
+        _surface(_coral, Brightness.dark),
+        _scheme(tester),
+      );
+      for (final name in ['Pin', 'Archive', 'Add', 'Colour', 'More']) {
+        check(because: name, _fillOf(tester, name)).equals(control);
+      }
+    });
+
+    testWidgets("on a Default note they keep the scheme's step", (
+      tester,
+    ) async {
+      await _pump(tester, _Note());
+
+      final step = _scheme(tester).surfaceContainerHighest;
+      for (final name in ['Pin', 'Colour', 'More']) {
+        check(because: name, _fillOf(tester, name)).equals(step);
+      }
+    });
+
+    for (final (state, trashedAt) in [('live', null), ('trashed', 1)]) {
+      testWidgets('a label chip on a coloured $state note paints no fill', (
+        tester,
+      ) async {
+        await _pump(
+          tester,
+          _Note(colour: _coral, labels: const ['Work'], trashedAt: trashedAt),
+        );
+
+        check(_paintUnder(tester, 'Work')).isEmpty();
+      });
+    }
+    testWidgets('a lifted checklist row is carried on the note', (
+      tester,
+    ) async {
+      final note = _Note(colour: _sand, checklist: true);
+      await _pump(tester, note);
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(RowHandle).first),
+      );
+      await gesture.moveBy(const Offset(0, 30));
+      await tester.pump();
+
+      final surface = tester.widget<Material>(
+        find
+            .descendant(
+              of: find.byType(RowInHand),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      check(surface.color).equals(_surface(_sand, Brightness.light));
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group('the Colour button', () {
+    testWidgets("opens the palette with the note's colour ticked", (
+      tester,
+    ) async {
+      await _pump(tester, _Note(colour: _coral));
+
+      await _openColours(tester);
+
+      check(_ticked(tester, 'Coral')).isTrue();
+      check(_ticked(tester, 'Default')).isFalse();
+    });
+
+    testWidgets('a pick sends one SetColour for this note, and Default '
+        'clears it', (tester) async {
+      final note = _Note(colour: _coral);
+      await _pump(tester, note);
+
+      await _openColours(tester);
+      await tester.tap(find.byTooltip('Sand'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Default'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      check(note.colourCommands).deepEquals([
+        const Command.setColour(noteId: _noteId, colour: _sand),
+        const Command.setColour(noteId: _noteId),
+      ]);
+    });
+
+    testWidgets('the sheet stays up while the note repaints behind it', (
+      tester,
+    ) async {
+      await _pump(tester, _Note(colour: _coral));
+
+      await _openColours(tester);
+      await tester.tap(find.byTooltip('Sand'));
+      await tester.pumpAndSettle();
+
+      check(_ticked(tester, 'Sand')).isTrue();
+      check(_ground(tester)).equals(_surface(_sand, Brightness.light));
+    });
+
+    testWidgets('the screen paints what the core read back, not the tap', (
+      tester,
+    ) async {
+      final note = _Note(colour: _coral)..stores = (_) => _mint;
+      await _pump(tester, note);
+
+      await _openColours(tester);
+      await tester.tap(find.byTooltip('Sand'));
+      await tester.pumpAndSettle();
+
+      check(_ground(tester)).equals(_surface(_mint, Brightness.light));
+    });
+
+    testWidgets('a trashed note offers no palette and sends nothing', (
+      tester,
+    ) async {
+      final note = _Note(colour: _coral, trashedAt: 1);
+      await _pump(tester, note);
+
+      check(_button(tester, 'Colour').onPressed).isNull();
+      await tester.tap(find.bySemanticsLabel('Colour'));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Sand'), findsNothing);
+      expect(find.text('Notes in Trash cannot be edited.'), findsOneWidget);
+      check(note.colourCommands).isEmpty();
+    });
+  });
+
+  testWidgets("another device's colour change repaints the open note", (
+    tester,
+  ) async {
+    final note = _Note(colour: _coral);
+    await _pump(tester, note);
+
+    note.colour = _mint;
+    note.client.raise(
+      const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
+    );
+    await tester.pumpAndSettle();
+
+    check(_ground(tester)).equals(_surface(_mint, Brightness.light));
+  });
+}
+
+// -------------------------------------------------------------------
+
+Future<void> _pump(
+  WidgetTester tester,
+  _Note note, {
+  Brightness brightness = Brightness.light,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: ThemeData(brightness: brightness),
+      home: NoteEditorScreen(core: note.client, noteId: _noteId),
+    ),
+  );
+  await tester.pumpAndSettle();
+  addTearDown(note.client.close);
+}
+
+Future<void> _openColours(WidgetTester tester) async {
+  await tester.tap(find.bySemanticsLabel('Colour'));
+  await tester.pumpAndSettle();
+}
+
+Color _surface(String colour, Brightness brightness) =>
+    NotePalette.surfaceOf(colour, brightness)!;
+
+ColorScheme _scheme(WidgetTester tester) =>
+    Theme.of(tester.element(find.byType(NoteEditorScreen))).colorScheme;
+
+/// What the screen is painted on: the `Material` the editor's
+/// `Scaffold` lays everything out in.
+Color? _ground(WidgetTester tester) => tester
+    .widget<Material>(
+      find
+          .descendant(
+            of: find.byType(Scaffold).first,
+            matching: find.byType(Material),
+          )
+          .first,
+    )
+    .color;
+
+IconButton _button(WidgetTester tester, String name) =>
+    tester.widget<IconButton>(
+      find
+          .ancestor(
+            of: find.bySemanticsLabel(name),
+            matching: find.byType(IconButton),
+          )
+          .first,
+    );
+
+Color? _fillOf(WidgetTester tester, String name) =>
+    _button(tester, name).style?.backgroundColor?.resolve({});
+
+/// Every colour the chip saying [label] paints behind its text.
+Iterable<Color> _paintUnder(WidgetTester tester, String label) {
+  final chip = find.ancestor(
+    of: find.text(label),
+    matching: find.byType(ActionChip),
+  );
+  final materials = find
+      .descendant(of: chip, matching: find.byType(Material))
+      .evaluate()
+      .map(_paintOf);
+  final inks = tester
+      .widgetList<Ink>(find.descendant(of: chip, matching: find.byType(Ink)))
+      .map((ink) => (ink.decoration as ShapeDecoration?)?.color)
+      .whereType<Color>();
+  return [...materials, ...inks].where((colour) => colour.a > 0);
+}
+
+/// What a `Material` paints: its colour, or on the canvas type with
+/// none, the theme's `canvasColor` — which is how a chip paints a fill
+/// no chip property reaches.
+Color _paintOf(Element element) {
+  final material = element.widget as Material;
+  final canvas = material.type == MaterialType.canvas
+      ? Theme.of(element).canvasColor
+      : const Color(0x00000000);
+  return material.color ?? canvas;
+}
+
+bool _ticked(WidgetTester tester, String name) => find
+    .descendant(of: find.byTooltip(name), matching: find.byIcon(Icons.check))
+    .evaluate()
+    .isNotEmpty;
+
+/// The note the core answers with, and the colour it keeps.
+final class _Note {
+  _Note({
+    this.colour,
+    this.labels = const [],
+    this.trashedAt,
+    this.checklist = false,
+  }) {
+    client = FakeCoreClient(answering: _answer);
+  }
+
+  late final FakeCoreClient client;
+
+  /// The colour the next read answers with.
+  String? colour;
+
+  final List<String> labels;
+  final int? trashedAt;
+
+  /// Whether the note is read as a checklist of two rows.
+  final bool checklist;
+
+  /// What a `SetColour` leaves on the note; by default what was sent.
+  String? Function(String? sent) stores = (sent) => sent;
+
+  List<Command_SetColour> get colourCommands =>
+      client.commands.whereType<Command_SetColour>().toList();
+
+  Reply _answer(Command command) => switch (command) {
+    Command_Note() => Reply.noteRead(note: _read()),
+    Command_SetColour(colour: final sent) => _set(sent),
+    _ => const Reply.done(),
+  };
+
+  Note _read() => checklist
+      ? checklistOf(
+          [lineSaying('milk'), lineSaying('bread')],
+          unchecked: [rowOf(0), rowOf(1)],
+          trashedAt: trashedAt,
+          colour: colour,
+        )
+      : noteSaying(
+          'milk',
+          labels: labels,
+          trashedAt: trashedAt,
+          colour: colour,
+        );
+
+  Reply _set(String? sent) {
+    colour = stores(sent);
+    return const Reply.done();
+  }
+}

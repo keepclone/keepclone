@@ -36,9 +36,10 @@ steps, what a checklist is — every one of those is the core's
 shell sends operations and draws answers.
 
 The list of notes, the trash screen, the label sheet, the palette and
-the sync strip are not here: they are their own slices, and what this
-one takes from them is a parameter. The note's pictures are drawn here
-with `pictures`' grid, tile and viewer, and sent as the note's own
+its sheet, and the sync strip are not here: they are their own slices,
+and what this one takes from them is a parameter. The note's pictures
+are drawn here with `pictures`' grid, tile and viewer, and sent as the
+note's own
 operations — `AttachPicture`, `RemoveAttachment` — through this
 session. Whether
 the note is in the trash is not one of them: it is the note's own
@@ -83,3 +84,9 @@ wording, said in one place.
 label chip and the more sheet's `Labels` open the batch bar's label
 sheet over the one note. The sheet is `labels`', and it reaches
 nothing of the editor back.
+
+`colour`, through the palette and its sheet: the screen is drawn on
+the note's colour as the palette paints it, its controls wear the
+palette's one rung over it, and the strip's `Colour` opens the batch
+bar's colour sheet over the one note. What a pick sends is this note's
+`SetColour`; `colour` reaches nothing of the editor back.

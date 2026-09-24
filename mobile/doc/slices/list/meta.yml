@@ -34,6 +34,17 @@ may_depend_on:
       which is a route outside that scope. The list reads nothing on
       it.
 
+  - slice: colour
+    via:
+      - mobile/lib/notes/colour/note_palette.dart
+      - mobile/lib/notes/colour/note_colour_sheet.dart
+    why: >
+      A card is filled with its note's colour as the palette paints it
+      in the brightness the app is in, and the batch bar's `Colour`
+      opens the palette sheet and sends what it reports to every
+      selected note. What a colour looks like is decided there, once,
+      for the editor as well; `colour` reaches nothing back.
+
   - slice: editor
     via:
       - mobile/lib/notes/editor/note_editor_screen.dart

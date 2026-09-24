@@ -14,6 +14,7 @@ typedef NoteStamps = ({int? updatedAt, int? trashedAt});
 /// buttons, and the screen is what lifts it over the keyboard.
 class EditorBottomBar extends StatelessWidget {
   const EditorBottomBar({
+    required this.controlSurface,
     required this.canUndo,
     required this.canRedo,
     required this.canFormat,
@@ -23,6 +24,7 @@ class EditorBottomBar extends StatelessWidget {
     required this.now,
     required this.showsCheckboxes,
     required this.onShowCheckboxes,
+    required this.onColour,
     required this.onTakePhoto,
     required this.onAddImage,
     required this.onFormatting,
@@ -35,6 +37,10 @@ class EditorBottomBar extends StatelessWidget {
     required this.onDisabledTap,
     super.key,
   });
+
+  /// Every circle's fill over a coloured note, or null on Default. The
+  /// strip itself paints nothing: the note's colour runs under it.
+  final Color? controlSurface;
 
   final bool canUndo;
   final bool canRedo;
@@ -70,6 +76,10 @@ class EditorBottomBar extends StatelessWidget {
   final bool showsCheckboxes;
   final VoidCallback onShowCheckboxes;
 
+  /// Opens the palette over the note. Greyed with the writing controls:
+  /// a trashed note's colour is read, not changed.
+  final VoidCallback onColour;
+
   /// The add sheet's two picture rows: the camera, and the gallery.
   final VoidCallback onTakePhoto;
   final VoidCallback onAddImage;
@@ -99,22 +109,21 @@ class EditorBottomBar extends StatelessWidget {
         _Circle(
           icon: Icons.add_box_outlined,
           name: 'Add',
+          surface: controlSurface,
           onPressed: readOnly ? null : () => _openAddSheet(context),
           onDisabledTap: onDisabledTap,
         ),
         _Circle(
           icon: Icons.palette_outlined,
           name: 'Colour',
-          onPressed: readOnly
-              ? null
-              // The palette sheet is F112's, which brings the note's
-              // colours with it.
-              : () => sayItIsNotBuiltYet(context, 'Colour'),
+          surface: controlSurface,
+          onPressed: readOnly ? null : onColour,
           onDisabledTap: onDisabledTap,
         ),
         _Circle(
           icon: Icons.text_format,
           name: 'Formatting',
+          surface: controlSurface,
           onPressed: readOnly || !canFormat ? null : onFormatting,
           onDisabledTap: onDisabledTap,
         ),
@@ -122,12 +131,14 @@ class EditorBottomBar extends StatelessWidget {
           _Circle(
             icon: Icons.undo,
             name: 'Undo',
+            surface: controlSurface,
             onPressed: canUndo ? onUndo : null,
             onDisabledTap: null,
           ),
           _Circle(
             icon: Icons.redo,
             name: 'Redo',
+            surface: controlSurface,
             onPressed: canRedo ? onRedo : null,
             onDisabledTap: null,
           ),
@@ -136,6 +147,7 @@ class EditorBottomBar extends StatelessWidget {
         _Circle(
           icon: Icons.more_vert,
           name: 'More',
+          surface: controlSurface,
           onPressed: () => _openMoreSheet(context),
           onDisabledTap: null,
         ),
@@ -298,12 +310,16 @@ class _Circle extends StatelessWidget {
   const _Circle({
     required this.icon,
     required this.name,
+    required this.surface,
     required this.onPressed,
     required this.onDisabledTap,
   });
 
   final IconData icon;
   final String name;
+
+  /// The fill over a coloured note, or null for the scheme's step.
+  final Color? surface;
   final VoidCallback? onPressed;
   final VoidCallback? onDisabledTap;
 
@@ -317,7 +333,7 @@ class _Circle extends StatelessWidget {
         onPressed: onPressed,
         tooltip: name,
         style: IconButton.styleFrom(
-          backgroundColor: colours.surfaceContainerHighest,
+          backgroundColor: surface ?? colours.surfaceContainerHighest,
           shape: const CircleBorder(),
         ),
         icon: Icon(icon, semanticLabel: name),

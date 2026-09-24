@@ -10,6 +10,7 @@ is still true.
 |---|---|---|
 | [`app`](app/app.md) | `lib/*.dart`, `test/*.dart` | the composition root, and what it routes on |
 | [`auth`](auth/auth.md) | `lib/auth/`, `test/auth/` | getting onto an account and staying on it: enrolment, opening, the account's own screens |
+| [`colour`](colour/colour.md) | `lib/notes/colour/`, `test/notes/colour/` | a note's colour: the eleven swatches, what each paints in either brightness, the control's rung over one, and the sheet a colour is picked from |
 | [`core`](core/core.md) | `lib/core/`, `test/core/`, `test/support/`, `tool/measure/` | the seam in front of the Rust core, and the checks over it |
 | [`editor`](editor/editor.md) | `lib/notes/editor/`, `test/notes/editor/` | writing one note: a text field over the core's session, and the mapping under it |
 | [`labels`](labels/labels.md) | `lib/notes/labels/`, `test/notes/labels/` | the account's labels: made, renamed, trashed, restored and purged through the core |

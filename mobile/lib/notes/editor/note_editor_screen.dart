@@ -13,6 +13,8 @@ import 'package:keepclone/core/core_bindings.dart'
 import 'package:keepclone/core/core_client.dart';
 
 import '../../sync/sync_presence.dart';
+import '../colour/note_colour_sheet.dart';
+import '../colour/note_palette.dart';
 import '../labels/open_label_sheet.dart';
 import '../pictures/picking/device_picture_picker.dart';
 import '../pictures/picking/picture_picker.dart';
@@ -416,16 +418,30 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   VoidCallback? get _onDisabledTap =>
       _editor.trashed ? _sayItCannotBeEdited : null;
 
+  /// The whole screen wears the note's colour, the way Keep does,
+  /// resolved once per draw so the body, both bars and the row in the
+  /// hand cannot disagree about it (ADR-0033). Both bars paint nothing
+  /// of their own over it: the one visible step a coloured note has
+  /// room for is the controls'. Default is null, and every role stays
+  /// the scheme's.
   Widget _scaffold(BuildContext context) {
     final editing = _editor.acceptsEdits;
+    final colours = Theme.of(context).colorScheme;
+    final fill = NotePalette.surfaceOf(_editor.colour, colours.brightness);
+    final control = fill == null
+        ? null
+        : NotePalette.controlSurfaceOf(fill, colours);
     return Scaffold(
+      backgroundColor: fill,
       appBar: AppBar(
+        backgroundColor: fill == null ? null : Colors.transparent,
         scrolledUnderElevation: 0,
         actionsPadding: const EdgeInsetsDirectional.only(end: 12),
         actions: [
           _Pill(
             icon: _editor.pinned ? Icons.push_pin : Icons.push_pin_outlined,
             name: _editor.pinned ? 'Unpin' : 'Pin',
+            surface: control,
             onPressed: editing
                 ? () => unawaited(_editor.setPinned(pinned: !_editor.pinned))
                 : null,
@@ -434,6 +450,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           _Pill(
             icon: _editor.archived ? Icons.unarchive : Icons.archive_outlined,
             name: _editor.archived ? 'Unarchive' : 'Archive',
+            surface: control,
             onPressed: editing
                 ? () => unawaited(
                     _editor.setArchived(archived: !_editor.archived),
@@ -443,12 +460,14 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           ),
         ],
       ),
-      body: _couldNotOpen ? _CouldNotOpen(onRetry: _open) : _note(context),
-      bottomNavigationBar: _AboveTheKeyboard(child: _strip()),
+      body: _couldNotOpen
+          ? _CouldNotOpen(onRetry: _open)
+          : _note(context, fill: fill),
+      bottomNavigationBar: _AboveTheKeyboard(child: _strip(control)),
     );
   }
 
-  Widget _note(BuildContext context) {
+  Widget _note(BuildContext context, {required Color? fill}) {
     final hashtag = _hashtag;
     final readOnly = !_editor.acceptsEdits;
     final note = SingleChildScrollView(
@@ -497,6 +516,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                     child: NoteChecklistBody(
                       editor: _editor,
                       readOnly: readOnly,
+                      surface: fill,
                     ),
                   )
                 else
@@ -608,7 +628,18 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     await _editor.hideCheckboxes(deleteChecked: deleting);
   }
 
-  Widget _strip() {
+  /// The palette over this one note, the current colour ticked. Each
+  /// pick is sent as it is made and the sheet stays up; the screen
+  /// repaints on the colour the core reads back, never on the tap.
+  void _openColours() => unawaited(
+    showNoteColourSheet(
+      context,
+      selected: _editor.colour,
+      onChosen: (colour) => unawaited(_editor.setColour(colour)),
+    ),
+  );
+
+  Widget _strip(Color? control) {
     if (_formatting && _editor.acceptsEdits) {
       return MarkupToolbar(
         heading: _editor.headingUnderCaret,
@@ -619,6 +650,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       );
     }
     return EditorBottomBar(
+      controlSurface: control,
       canUndo: _editor.canUndo,
       canRedo: _editor.canRedo,
       canFormat: _caretInBody,
@@ -628,6 +660,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       now: widget.now ?? DateTime.now,
       showsCheckboxes: _editor.showsCheckboxes,
       onShowCheckboxes: () => unawaited(_editor.showCheckboxes()),
+      onColour: _openColours,
       onTakePhoto: () => _addPictures(fromTheCamera: true),
       onAddImage: () => _addPictures(fromTheCamera: false),
       onFormatting: () => setState(() => _formatting = true),
@@ -738,12 +771,17 @@ class _Pill extends StatelessWidget {
   const _Pill({
     required this.icon,
     required this.name,
+    required this.surface,
     required this.onPressed,
     required this.onDisabledTap,
   });
 
   final IconData icon;
   final String name;
+
+  /// The pill's fill over a coloured note, or null on Default, where it
+  /// takes the scheme's step over `surface`.
+  final Color? surface;
   final VoidCallback? onPressed;
   final VoidCallback? onDisabledTap;
 
@@ -757,7 +795,7 @@ class _Pill extends StatelessWidget {
         onPressed: onPressed,
         tooltip: name,
         style: IconButton.styleFrom(
-          backgroundColor: colours.surfaceContainerHighest,
+          backgroundColor: surface ?? colours.surfaceContainerHighest,
           shape: const RoundedRectangleBorder(
             borderRadius: BorderRadius.all(Radius.circular(12)),
           ),

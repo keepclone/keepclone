@@ -20,6 +20,7 @@ Note noteSaying(
   bool canRedo = false,
   int view = 0,
   List<CardAttachment> attachments = const [],
+  String? colour,
 }) => noteOfLines(
   [for (final line in text.split('\n')) lineSaying(line)],
   title: title,
@@ -32,6 +33,7 @@ Note noteSaying(
   canUndo: canUndo,
   canRedo: canRedo,
   view: view,
+  colour: colour,
 );
 
 Note noteOfLines(
@@ -49,6 +51,7 @@ Note noteOfLines(
   bool showsCheckboxes = false,
   List<ChecklistRow> uncheckedRows = const [],
   List<ChecklistRow> checkedRows = const [],
+  String? colour,
 }) => Note(
   view: view,
   title: title,
@@ -61,6 +64,7 @@ Note noteOfLines(
   pinned: pinned,
   archived: archived,
   trashedAt: trashedAt,
+  colour: colour,
   updatedAt: updatedAt,
   canUndo: canUndo,
   canRedo: canRedo,
@@ -78,6 +82,7 @@ Note checklistOf(
   int? trashedAt,
   bool canUndo = false,
   int view = 0,
+  String? colour,
 }) => noteOfLines(
   lines,
   title: title,
@@ -87,6 +92,7 @@ Note checklistOf(
   showsCheckboxes: true,
   uncheckedRows: unchecked,
   checkedRows: checked,
+  colour: colour,
 );
 
 /// A picture on a note, at the shape its box is reserved in. The

@@ -1,0 +1,13 @@
+id: colour
+title: A note's colour — the eleven swatches and what each paints in either brightness, and the sheet a colour is picked from
+
+owns:
+  - mobile/lib/notes/colour/**
+  - mobile/test/notes/colour/**
+
+may_depend_on: []
+
+approved_exceptions: []
+
+doc:
+  - mobile/doc/slices/colour/colour.md

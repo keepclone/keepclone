@@ -1,8 +1,8 @@
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:keepclone/notes/list/theme/note_palette.dart';
-import 'package:keepclone/notes/list/widgets/note_colour_sheet.dart';
+import 'package:keepclone/notes/colour/note_colour_sheet.dart';
+import 'package:keepclone/notes/colour/note_palette.dart';
 
 /// Opens the sheet over [selected] and answers every colour it reports.
 Future<List<String?>> _open(WidgetTester tester, String? selected) async {

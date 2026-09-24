@@ -33,10 +33,15 @@ class DraggingRow extends StatelessWidget {
     this.slides = false,
     this.hidden = false,
     this.hand,
+    this.surface,
     super.key,
   });
 
   final Widget child;
+
+  /// What the row in the hand is carried on: the note's colour, or null
+  /// for the screen's own ground on Default.
+  final Color? surface;
 
   /// How far down the row is drawn from its slot.
   final double shift;
@@ -58,7 +63,8 @@ class DraggingRow extends StatelessWidget {
     if (hand != null) {
       return OverlayPortal(
         controller: hand.portal,
-        overlayChildBuilder: (context) => _InTheOverlay(hand: hand, row: child),
+        overlayChildBuilder: (context) =>
+            _InTheOverlay(hand: hand, surface: surface, row: child),
         child: SizedBox(height: hand.slot.height),
       );
     }
@@ -113,9 +119,14 @@ class ShiftedBy extends StatelessWidget {
 /// side of it and no edge of its shadow shows; the row keeps the width
 /// and the inset it was measured at, so it wraps as it did in the note.
 class _InTheOverlay extends StatelessWidget {
-  const _InTheOverlay({required this.hand, required this.row});
+  const _InTheOverlay({
+    required this.hand,
+    required this.surface,
+    required this.row,
+  });
 
   final InHand hand;
+  final Color? surface;
   final Widget row;
 
   @override
@@ -126,6 +137,7 @@ class _InTheOverlay extends StatelessWidget {
       right: 0,
       top: at.dy,
       child: RowInHand(
+        surface: surface,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -157,12 +169,16 @@ class _InTheOverlay extends StatelessWidget {
 /// The surface the row in the hand is carried on: what the note is
 /// drawn on, so no row it passes shows through, and a drop shadow.
 ///
+/// **The note's colour has to be handed in.** The row is painted in the
+/// route's overlay, outside the `Scaffold` that wears the colour, so
+/// nothing it could look up there knows it.
+///
 /// **Light casts a shadow and dark cannot.** Black under a row on a
 /// near-black note is nothing at all, so in dark the shadow is cast in
 /// the text's own colour, faint: a halo says lifted where a shadow
 /// cannot, as `frontend/`'s lifted line did.
 class RowInHand extends StatelessWidget {
-  const RowInHand({required this.child, super.key});
+  const RowInHand({required this.child, this.surface, super.key});
 
   /// Enough to read as picked up.
   static const elevation = 6.0;
@@ -172,13 +188,16 @@ class RowInHand extends StatelessWidget {
 
   final Widget child;
 
+  /// The note's colour, or null for the scheme's ground on Default.
+  final Color? surface;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colours = theme.colorScheme;
     return Material(
       elevation: elevation,
-      color: theme.scaffoldBackgroundColor,
+      color: surface ?? theme.scaffoldBackgroundColor,
       shadowColor: colours.brightness == Brightness.light
           ? colours.shadow
           : colours.onSurface.withValues(alpha: darkHalo),

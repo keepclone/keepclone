@@ -40,11 +40,16 @@ class NoteChecklistBody extends StatefulWidget {
   const NoteChecklistBody({
     required this.editor,
     required this.readOnly,
+    this.surface,
     super.key,
   });
 
   final OpenNoteEditor editor;
   final bool readOnly;
+
+  /// The note's colour as the screen paints it, which the row in the
+  /// hand is carried on; null on Default.
+  final Color? surface;
 
   @override
   State<NoteChecklistBody> createState() => _NoteChecklistBodyState();
@@ -215,6 +220,7 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
       slides: _sliding,
       hidden: drag?.hides(index) ?? false,
       hand: lifted && !_held ? _inHand(drag) : null,
+      surface: widget.surface,
       child: KeyedSubtree(
         key: _keyOf(row.id),
         child: ChecklistRowView(

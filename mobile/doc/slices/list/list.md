@@ -45,11 +45,10 @@ lib/notes/list/
   preview/                   the rows a card draws of a note's text,
                              planned once and drawn from that plan
   widgets/                   one card, the drawer, the batch bar, the
-                             colour and sort sheets, the
+                             sort sheet, the
                              question before a trash, and a trashed
                              card's action row and its two questions
-  theme/                     the eleven colours, and the card's own
-                             text numbers
+  theme/                     the card's own text numbers
 ```
 
 ## What it owns, and what it deliberately does not
@@ -82,9 +81,10 @@ What follows from that is easy to get wrong, and each is checked:
   with the view paused for the run and drained once.
 
 What is not here: the labels screen and the label sheet (their own
-slice, `labels`), the settings screen (its own slice, `settings`),
-search, and a picture: the collage's packing, the tile in each box a
-card reserves and the viewer are `pictures`'. Each is a sibling unit's;
+slice, `labels`), the palette and the colour sheet (`colour`), the
+settings screen (its own slice, `settings`), search, and a picture:
+the collage's packing, the tile in each box a card reserves and the
+viewer are `pictures`'. Each is a sibling unit's;
 the space each needs is left and named.
 
 ## Its edges
@@ -94,6 +94,7 @@ screen or widget each, which is what a route or a hosted surface is —
 and `sync` also through the presence, which the list hands to the
 pictures it draws and the editor it pushes; `pictures` through the
 packing, the tile and what a tile reaches;
-and `labels` through its screen and the function that opens its
-sheet. Nothing here names `package:keepclone_core`, opens a
+`labels` through its screen and the function that opens its
+sheet; and `colour` through the palette a card is filled from and the
+sheet the batch bar opens. Nothing here names `package:keepclone_core`, opens a
 database or reaches a server.
