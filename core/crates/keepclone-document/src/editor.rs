@@ -47,7 +47,7 @@ pub use text::{
     add_attachment, add_label, clear_marks, clear_meta, delete_spans,
     delete_text, insert_text, remove_attachment, remove_label, remove_labels,
     set_meta, strip_labels, title_delete, title_delete_spans, title_insert,
-    toggle_mark,
+    toggle_mark, write_trash_stamp,
 };
 
 use std::ops::Range;

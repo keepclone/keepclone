@@ -152,13 +152,14 @@ A MoveNote whose neighbours do not ascend lands after the previous:
   Where the previous is the last of its twins, only the moved note is
   written, between it and the next rank above. A re-ranked note open in
   an editor is written through its session, one undo step there, like
-  any register. The twins are written before the moved note, from the
-  outermost towards the tie, so a storage error midway leaves them in
-  their order and the move undone; that is argued, not tested, since no
-  storage fake fails midway. Two devices that drop, offline, between
-  the same twins naming different twins as the previous each spread the
-  tie their own way, and after the merge one note can stand a slot off
-  where it was dropped, the same on both devices
+  every register but the trash stamp. The twins are written before the
+  moved note, from the outermost towards the tie, so a storage error
+  midway leaves them in their order and the move undone; that is
+  argued, not tested, since no storage fake fails midway. Two devices
+  that drop, offline, between the same twins naming different twins as
+  the previous each spread the tie their own way, and after the merge
+  one note can stand a slot off where it was dropped, the same on both
+  devices
 A refused MoveNote names the note that is missing:
   NoSuchNote carries the moved note's id when it is gone, else the
   previous neighbour's, else the next's, and nothing is written. A
@@ -204,10 +205,12 @@ A note in the trash takes no write but its two ways out:
   refusal: a pass pulls a trash from another device before the shell
   hears NoteChanged, and a keystroke sent in that gap reaches a trashed
   note. The step an undo would have taken is not spent, and undoes once
-  a restore pulled from another device lands. A Restore sent here while
-  the note is open is written through its session and is an undo step
-  of its own, so the next Undo takes that one and trashes the note
-  again. MoveNote is not refused: a drop raced by a
+  a restore pulled from another device lands, and equally once a
+  Restore sent here lands: the stamp is written through an open session
+  in a commit outside undo, a Trash's as well as a Restore's, because
+  Keep's undo takes back what was typed and never where the note
+  stands. An undo step there would light Undo on a note nobody edited
+  and put it back in the trash. MoveNote is not refused: a drop raced by a
   pulled trash would say it failed for a card that has left the view,
   and a rank shows nowhere in the trash. What a pass merges into a
   trashed note is ADR-0013's and not refused: the check is on this
@@ -497,6 +500,16 @@ pin one Ctrl-Z away. It is what
 new; the alternative, writing the stored note under a live session,
 loses the write, because the session goes on writing the whole document
 afterwards.
+
+**The trash stamp is the exception.** Trash and Restore go through
+the session, for the same reason, but in a commit outside undo
+(`Session::write_trash_stamp`): trashing and restoring move the note
+and are not edits of it, and a step for either would be one no press
+can reach while the note is trashed (Undo there is `NoteInTrash`) and
+the first one reached after a restore. The rule is keyed on the
+register in `NoteWrite::on_session`, not on the command, so no command
+writes the stamp as an undo step. The steps already on the stack stay:
+the next Undo after a restore takes the edit made before the trash.
 
 ## Why `CreateNote` leaves the note closed
 

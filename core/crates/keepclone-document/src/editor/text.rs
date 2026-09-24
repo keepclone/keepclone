@@ -477,6 +477,25 @@ pub fn strip_labels<D: Document>(
     Ok(changed)
 }
 
+/// Sets the trash stamp to `stamp`, or takes it off for `None`
+/// (ADR-0013). Says whether it wrote: the stamp the note already holds
+/// writes nothing. Does not commit, so the caller decides whose undo
+/// step it is, if anyone's.
+pub fn write_trash_stamp<D: Document>(
+    document: &mut D,
+    stamp: Option<MetaValue>,
+) -> Result<bool, DocumentError> {
+    let key = MetaKey::TrashedAt;
+    if document.meta(key) == stamp {
+        return Ok(false);
+    }
+    match stamp {
+        Some(value) => document.set_meta(key, value)?,
+        None => document.remove_meta(key)?,
+    }
+    Ok(true)
+}
+
 /// Adds a blob reference; the same reference again writes nothing.
 pub fn add_attachment<D: Document>(
     document: &mut D,

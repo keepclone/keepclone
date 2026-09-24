@@ -212,6 +212,13 @@ impl NoteWrite {
     ) -> Result<Edit, DocumentError> {
         match self {
             Self::Meta {
+                key: MetaKey::TrashedAt,
+                value,
+            } => session.write_trash_stamp(value).map(|wrote| Edit {
+                changed: wrote,
+                ..Edit::default()
+            }),
+            Self::Meta {
                 key,
                 value: Some(value),
             } => session.set_meta(key, value),
@@ -553,7 +560,9 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     ///
     /// `None` clears it, which is what restoring from the trash does to
     /// the stamp (ADR-0013) and what the palette's "Default" does to the
-    /// colour.
+    /// colour. On an open note every register is an undo step of its
+    /// session but the trash stamp, which is written outside undo
+    /// (`apply_to_note` says why).
     pub fn set_note_meta(
         &mut self,
         note_id: &str,
@@ -776,8 +785,14 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// [`Account::purge_label`] already writes labels: a write to the
     /// stored note under a live session is the one that loses. The cost
     /// is that pinning from the list while an editor holds the note open
-    /// puts the pin on that session's undo stack, one step away — which
-    /// is what every register written through a session already does.
+    /// puts the pin on that session's undo stack, one step away, as the
+    /// editor's own register writes are.
+    ///
+    /// **The trash stamp is the exception**: a Trash or Restore of an open
+    /// note is written in one commit outside undo
+    /// ([`Session::write_trash_stamp`]). Trashing and restoring move the
+    /// note and are not edits of it, as in Keep; recorded, a Restore
+    /// would be the next undo and put the note back in the trash.
     fn apply_to_note(
         &mut self,
         note_id: &str,

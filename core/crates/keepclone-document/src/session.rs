@@ -451,6 +451,28 @@ impl<D: Document> Session<D> {
         Ok(stripped)
     }
 
+    /// Sets the trash stamp, or takes it off for `None`, in one commit
+    /// that is no undo step of this device: trashing and restoring move
+    /// the note, they are not edits of it (ADR-0013, ADR-0039 r9), so no
+    /// undo puts a restored note back in the trash or a trashed one out.
+    /// The steps already on both stacks stay, so the next undo after a
+    /// restore takes the edit made before the trash. The pending toggle,
+    /// the armed edit and the typing step stay too, as for
+    /// [`Session::strip_labels`], and Loro splits an open typing group
+    /// at the commit the same way. Says whether it wrote.
+    pub fn write_trash_stamp(
+        &mut self,
+        stamp: Option<MetaValue>,
+    ) -> Result<bool, DocumentError> {
+        let document = &mut self.document;
+        document.commit();
+        let wrote = editor::write_trash_stamp(document, stamp)?;
+        if wrote {
+            document.commit_outside_undo();
+        }
+        Ok(wrote)
+    }
+
     pub fn add_attachment(
         &mut self,
         reference: &AttachmentRef,

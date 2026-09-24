@@ -1512,6 +1512,128 @@ fn an_undo_step_made_before_the_trash_undoes_once_the_note_is_restored() {
     assert_eq!(drawn(&read(&mut shell, &note_id)), "");
 }
 
+fn undo(shell: &mut Shell, note_id: &str) -> Reply {
+    let command = Command::Undo {
+        note_id: note_id.to_owned(),
+    };
+    send(shell, command)
+}
+
+fn redo(shell: &mut Shell, note_id: &str) -> Reply {
+    let command = Command::Redo {
+        note_id: note_id.to_owned(),
+    };
+    send(shell, command)
+}
+
+/// F140's way in: a note opened from the trash and restored from its
+/// snackbar. Keep's undo takes back what was typed, never where the
+/// note stands, so the restore leaves nothing to undo.
+#[test]
+fn a_note_opened_from_the_trash_and_restored_has_nothing_to_undo() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let close = Command::CloseNote {
+        note_id: note_id.clone(),
+    };
+    send(&mut shell, close);
+    trash(&mut shell, &note_id);
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    send(&mut shell, open);
+
+    restored(&mut shell, &note_id);
+    let after_restore = read(&mut shell, &note_id);
+    undo(&mut shell, &note_id);
+    redo(&mut shell, &note_id);
+
+    assert!(!after_restore.can_undo, "the restore is an undo step");
+    assert!(!after_restore.can_redo);
+    assert_eq!(read(&mut shell, &note_id).trashed_at, None);
+}
+
+/// The edit made before the trash is the next undo once the note is
+/// restored, and neither undo nor redo puts the note back in the trash.
+fn the_typing_undoes_and_redoes_on_a_live_note(
+    shell: &mut Shell,
+    note_id: &str,
+) {
+    let undone = undo(shell, note_id);
+    let after_undo = read(shell, note_id);
+    let redone = redo(shell, note_id);
+    let after_redo = read(shell, note_id);
+
+    assert!(matches!(undone, Reply::Edited { .. }), "{undone:?}");
+    assert_eq!(drawn(&after_undo), "");
+    assert_eq!(after_undo.trashed_at, None);
+    assert!(matches!(redone, Reply::Edited { .. }), "{redone:?}");
+    assert_eq!(drawn(&after_redo), "milk");
+    assert_eq!(after_redo.trashed_at, None);
+    assert!(!after_redo.can_redo);
+}
+
+#[test]
+fn an_edit_before_a_trash_sent_here_is_the_next_undo_after_restore() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = a_trashed_note_with_milk(&mut shell);
+
+    restored(&mut shell, &note_id);
+
+    the_typing_undoes_and_redoes_on_a_live_note(&mut shell, &note_id);
+}
+
+#[test]
+fn an_edit_before_a_trash_pulled_is_the_next_undo_after_restore() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let mut there = account.shell();
+    let note_id = milk_trashed_there(&account, &mut shell, &mut there);
+
+    restored(&mut shell, &note_id);
+
+    the_typing_undoes_and_redoes_on_a_live_note(&mut shell, &note_id);
+}
+
+/// Trash is keyed like Restore: a trash sent while the note is open is
+/// no step either, so nothing is left to undo once it is restored.
+#[test]
+fn a_trash_sent_with_the_note_open_leaves_nothing_to_undo_once_restored() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    trash(&mut shell, &note_id);
+
+    restored(&mut shell, &note_id);
+
+    let note = read(&mut shell, &note_id);
+    assert!(!note.can_undo, "the trash or the restore is an undo step");
+    assert_eq!(note.trashed_at, None);
+}
+
+/// The trash stamp is the one register kept out of undo: a pin sent
+/// from the list while the editor holds the note is still a step.
+#[test]
+fn pinning_an_open_note_is_an_undo_step() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let pin = Command::SetPinned {
+        note_id: note_id.clone(),
+        pinned: true,
+    };
+    send(&mut shell, pin);
+    let pinned = read(&mut shell, &note_id);
+
+    let undone = undo(&mut shell, &note_id);
+
+    assert!(pinned.pinned && pinned.can_undo);
+    assert!(matches!(undone, Reply::Edited { .. }), "{undone:?}");
+    assert!(!read(&mut shell, &note_id).pinned);
+}
+
 /// The trash is the reason a shell has to hear, whatever else would
 /// refuse the command: an edit to a trashed note no session holds is
 /// answered by the trash, not by the closed session.

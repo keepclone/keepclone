@@ -11,7 +11,9 @@ mod support;
 
 use std::collections::BTreeSet;
 
-use keepclone_document::{Document, Mark, TYPING_STEP_MILLISECONDS, editor};
+use keepclone_document::{
+    Document, Mark, MetaKey, MetaValue, TYPING_STEP_MILLISECONDS, editor,
+};
 use support::*;
 
 /// Types `text` one character at a time from `at`, as a keyboard does.
@@ -358,4 +360,103 @@ fn the_backspace_after_a_strip_still_takes_the_automatic_edit_back() {
     session.backspace(2).unwrap();
 
     assert_eq!(texts(&session), ["* "]);
+}
+
+// ---- the trash stamp ------------------------------------------------------
+
+fn stamped(seconds: i64) -> Option<MetaValue> {
+    Some(MetaValue::Integer(seconds))
+}
+
+fn trash_stamp(session: &Tested) -> Option<MetaValue> {
+    session.note().meta.get(&MetaKey::TrashedAt).cloned()
+}
+
+#[test]
+fn a_stamp_the_note_already_holds_writes_nothing() {
+    let (mut session, _) = carrying(&[]);
+    session.write_trash_stamp(stamped(60)).unwrap();
+    let trashed = session.document().version();
+    let restamped = session.write_trash_stamp(stamped(60)).unwrap();
+    let restamped_wrote_nothing = wrote_nothing(&session, &trashed);
+    session.write_trash_stamp(None).unwrap();
+    let restored = session.document().version();
+
+    let restored_again = session.write_trash_stamp(None).unwrap();
+
+    assert!(!restamped && restamped_wrote_nothing);
+    assert!(!restored_again);
+    assert!(wrote_nothing(&session, &restored));
+    assert_eq!(trash_stamp(&session), None);
+}
+
+#[test]
+fn trashing_and_restoring_leave_nothing_to_undo() {
+    let (mut session, _) = carrying(&[]);
+
+    let trashed = session.write_trash_stamp(stamped(60)).unwrap();
+    let after_trash = (trash_stamp(&session), session.can_undo());
+    let restored = session.write_trash_stamp(None).unwrap();
+
+    assert!(trashed && restored);
+    assert_eq!(after_trash, (stamped(60), false));
+    assert!(!session.can_undo());
+    assert_eq!(trash_stamp(&session), None);
+}
+
+/// The caret move closes the typing group first, so a stamp committed
+/// as a step would stand on the stack of its own, above the typing.
+#[test]
+fn typing_before_a_trash_and_restore_is_still_the_next_undo() {
+    let (mut session, _) = carrying(&[]);
+    type_in(&mut session, 0, "tea");
+    session.caret_moved();
+
+    session.write_trash_stamp(stamped(60)).unwrap();
+    session.write_trash_stamp(None).unwrap();
+    session.undo().unwrap();
+    let after_undo = (texts(&session), trash_stamp(&session));
+    let another_step = session.can_undo();
+    session.redo().unwrap();
+
+    assert_eq!(after_undo, (vec!["".to_owned()], None));
+    assert!(!another_step, "one undo left another step");
+    assert_eq!(texts(&session), ["tea"]);
+    assert_eq!(trash_stamp(&session), None);
+}
+
+/// The plan's Risk: Loro transforms an older step over the stamp, and
+/// undoing a pin made before the trash leaves the stamp where it is.
+#[test]
+fn a_pin_made_before_a_trash_undoes_without_touching_the_stamp() {
+    let (mut session, _) = carrying(&[]);
+    session
+        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
+        .unwrap();
+
+    session.write_trash_stamp(stamped(60)).unwrap();
+    session.undo().unwrap();
+
+    assert_eq!(session.note().meta.get(&MetaKey::Pinned), None);
+    assert_eq!(trash_stamp(&session), stamped(60));
+}
+
+/// A write the session has not committed yet is the person's, and stays
+/// an undo step: the stamp commits it first, or the origin outside undo
+/// would take it along.
+#[test]
+fn a_pending_write_before_the_stamp_stays_an_undo_step() {
+    let mut document = empty_document(false);
+    document
+        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
+        .unwrap();
+    let (mut session, _) = session_over(document);
+
+    session.write_trash_stamp(stamped(60)).unwrap();
+    let pin_undoable = session.can_undo();
+    session.undo().unwrap();
+
+    assert!(pin_undoable, "the pending pin went out of undo");
+    assert_eq!(session.note().meta.get(&MetaKey::Pinned), None);
+    assert_eq!(trash_stamp(&session), stamped(60));
 }

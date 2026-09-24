@@ -442,10 +442,11 @@ goes. Four rules hold for all of them:
 - **One operation, one commit, one undo step.** The exceptions are the
   two automatic edits below, each a second commit of its own, and
   `remove_labels`, a commit per id it takes off, which the session
-  holds in one undo group so it stays one undo step. Two writes of the
-  session are no operation, each a commit outside undo: its untick of a
-  ticked item holding an unticked row (Checkboxes), after an import,
-  undo or redo, and `strip_labels`, a purge taking a label's ids off an
+  holds in one undo group so it stays one undo step. Three writes of
+  the session are no operation, each a commit outside undo: its untick
+  of a ticked item holding an unticked row (Checkboxes), after an
+  import, undo or redo; `strip_labels`, a purge taking a label's ids
+  off an open note; and `write_trash_stamp`, a Trash or Restore of an
   open note.
 - **An operation that would change nothing writes nothing** — no commit,
   no undo step — because every change is a delta another device has to
@@ -1057,6 +1058,11 @@ strip_labels(ids):        every id the note carries taken off, not
                           committed; through a session one commit
                           outside undo, for a purge or the strip
                           after a pull (ADR-0018)
+write_trash_stamp(stamp): sets the trash stamp, or clears it for
+                          None; the stamp held writes nothing; not
+                          committed; through a session one commit
+                          outside undo, for a Trash or Restore of an
+                          open note (ADR-0013)
 add_attachment(ref):      an identical reference writes nothing; the
                           same hash with other dimensions is a new add
 remove_attachment(hash):  every add of that hash
@@ -1177,6 +1183,19 @@ leaves the typing step open. Measured on Loro 1.16: a commit outside
 undo inside an open group folds into no step and does not close the
 group, but the typing before it and after it undo as two steps. A
 strip that takes nothing off writes nothing, so it splits nothing.
+
+The trash stamp is the third. Trash and Restore move a note and are
+not edits of it — Keep's undo never trashes or restores — so
+`Session::write_trash_stamp` writes the stamp on an open note in one
+commit outside undo, the strip's shape, and `NoteWrite::on_session`
+routes the `TrashedAt` register there whichever command sent it.
+Recorded instead, a Restore would be the next undo and put the note
+back in the trash, and a Trash would be a step no press reaches while
+the note is trashed (Undo there is refused) and the first one reached
+after a restore. The steps on both stacks stay, so the next undo after
+a restore takes the edit made before the trash, and an older step on
+another register (a pin) undoes without touching the stamp. Every
+other register written through a session stays an undo step.
 
 The strip keeps undo from bringing a purged id back, but not a step
 the person made before the purge that holds one: taking the label off
