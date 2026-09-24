@@ -131,6 +131,11 @@ void main() {
       expect(find.text(copyAloneExplanation), findsOneWidget);
       expect(find.text('only mine'), findsOneWidget);
       expect(find.text(keepBothLabel), findsOneWidget);
+      expect(
+        find.text(keepTheCopyLabel),
+        reason: 'the note it would be written onto is gone',
+        findsNothing,
+      );
     });
 
     testWidgets('a horizon copy keeps its own words', (tester) async {
@@ -180,8 +185,7 @@ void main() {
       );
       await world.pumpReview(tester);
 
-      await tester.tap(find.text(keepBothLabel));
-      await tester.pumpAndSettle();
+      await world.choose(tester, keepBothLabel);
 
       check(
         world.core.commands,
@@ -190,16 +194,15 @@ void main() {
       expect(find.byType(CopyReviewScreen), findsNothing);
     });
 
-    testWidgets('Delete the copy trashes it and then acknowledges, in that '
-        'order', (tester) async {
+    testWidgets('Keep the note trashes the copy and then acknowledges, in '
+        'that order', (tester) async {
       final world = _World(
         notices: const [_notice],
         notes: {'copy-1': aNote(), 'note-1': aNote()},
       );
       await world.pumpReview(tester);
 
-      await tester.tap(find.text(deleteTheCopyLabel));
-      await tester.pumpAndSettle();
+      await world.choose(tester, keepTheNoteLabel);
 
       final trashed = world.core.commands.indexOf(
         const Command.trash(noteId: 'copy-1'),
@@ -224,7 +227,8 @@ void main() {
       expect(find.text('only mine'), findsOneWidget);
       expect(find.text(copyAloneExplanation), findsOneWidget);
       expect(find.text(keepBothLabel), findsOneWidget);
-      expect(find.text(deleteTheCopyLabel), findsNothing);
+      expect(find.text(keepTheNoteLabel), findsNothing);
+      expect(find.text(keepTheCopyLabel), findsNothing);
     });
 
     testWidgets('where the copy stands alone, Keep both promises no second '
@@ -233,7 +237,7 @@ void main() {
 
       await world.pumpReview(tester);
 
-      expect(find.text(keepTheCopyExplanation), findsOneWidget);
+      expect(find.text(keepBothAloneExplanation), findsOneWidget);
       expect(find.text(keepBothExplanation), findsNothing);
     });
 
@@ -257,12 +261,17 @@ void main() {
         findsNothing,
       );
       expect(find.text(keepBothLabel), findsOneWidget);
-      expect(find.text(keepTheCopyExplanation), findsOneWidget);
-      expect(find.text(deleteTheCopyLabel), findsNothing);
+      expect(find.text(keepBothAloneExplanation), findsOneWidget);
+      expect(find.text(keepTheNoteLabel), findsNothing);
+      expect(
+        find.text(keepTheCopyLabel),
+        reason: 'writing onto a note in the trash leaves it there',
+        findsNothing,
+      );
     });
 
     testWidgets('a live note beside a live copy offers the comparison and '
-        'both outcomes', (tester) async {
+        'all three outcomes', (tester) async {
       final world = _World(
         notes: {
           'copy-1': aNote(body: 'mine'),
@@ -275,7 +284,10 @@ void main() {
       expect(find.text('mine'), findsOneWidget);
       expect(find.text('theirs'), findsOneWidget);
       expect(find.text(keepBothExplanation), findsOneWidget);
-      expect(find.text(deleteTheCopyLabel), findsOneWidget);
+      expect(find.text(keepTheCopyLabel), findsOneWidget);
+      expect(find.text(keepTheCopyExplanation), findsOneWidget);
+      expect(find.text(keepTheNoteLabel), findsOneWidget);
+      expect(find.text(keepTheNoteExplanation), findsOneWidget);
       expect(find.text(copyOfTrashedNoteExplanation), findsNothing);
       expect(find.text(copyAloneExplanation), findsNothing);
     });
@@ -294,14 +306,14 @@ void main() {
       expect(find.text(copyIsGoneExplanation), findsOneWidget);
       expect(find.text(dismissTheNoticeLabel), findsOneWidget);
       expect(find.text('mine'), findsNothing);
-      expect(find.text(deleteTheCopyLabel), findsNothing);
+      expect(find.text(keepTheNoteLabel), findsNothing);
     });
 
     testWidgets('a note trashed on another device while the review is open '
-        'takes Delete the copy away', (tester) async {
+        'takes both keep-ones away', (tester) async {
       final world = _World(notes: {'copy-1': aNote(), 'note-1': aNote()});
       await world.pumpReview(tester);
-      expect(find.text(deleteTheCopyLabel), findsOneWidget);
+      expect(find.text(keepTheNoteLabel), findsOneWidget);
 
       await world.changeElsewhere(
         tester,
@@ -309,7 +321,8 @@ void main() {
         aNote(trashedAt: 1700000000),
       );
 
-      expect(find.text(deleteTheCopyLabel), findsNothing);
+      expect(find.text(keepTheNoteLabel), findsNothing);
+      expect(find.text(keepTheCopyLabel), findsNothing);
       expect(find.text(copyOfTrashedNoteExplanation), findsOneWidget);
     });
 
@@ -325,7 +338,7 @@ void main() {
       );
 
       expect(find.text(copyIsGoneExplanation), findsOneWidget);
-      expect(find.text(deleteTheCopyLabel), findsNothing);
+      expect(find.text(keepTheNoteLabel), findsNothing);
     });
 
     testWidgets('a note trashed and restored elsewhere ends on the restored '
@@ -342,7 +355,7 @@ void main() {
       await world.changeElsewhere(tester, 'note-1', aNote());
       await world.replies.release(tester);
 
-      expect(find.text(deleteTheCopyLabel), findsOneWidget);
+      expect(find.text(keepTheNoteLabel), findsOneWidget);
       expect(find.text(copyOfTrashedNoteExplanation), findsNothing);
     });
 
@@ -515,6 +528,303 @@ void main() {
       expect(find.byType(CopyReviewScreen), findsOneWidget);
     });
   });
+
+  group('the three outcomes', () {
+    testWidgets('they read Keep both, Keep the copy, Keep the note, top to '
+        'bottom', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final world = _World(notes: {'copy-1': aNote(), 'note-1': aNote()});
+
+      await world.pumpReview(tester);
+
+      final both = tester.getTopLeft(find.text(keepBothLabel)).dy;
+      final copy = tester.getTopLeft(find.text(keepTheCopyLabel)).dy;
+      final note = tester.getTopLeft(find.text(keepTheNoteLabel)).dy;
+      check(both).isLessThan(copy);
+      check(copy).isLessThan(note);
+    });
+
+    testWidgets('Keep the copy sends the one command that writes, for the '
+        'copy', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+
+      await world.choose(tester, keepTheCopyLabel);
+
+      check(
+        world.core.commands,
+      ).contains(const Command.keepCopyContent(copyId: 'copy-1'));
+      check(
+        world.core.commands.whereType<Command_KeepCopyContent>(),
+      ).length.equals(1);
+      check(
+        world.core.commands.whereType<Command_Trash>(),
+        because: 'the core trashes the copy; the note is never trashed',
+      ).isEmpty();
+      check(
+        world.core.commands.whereType<Command_AcknowledgeNotice>(),
+      ).isEmpty();
+      check(world.core.commands.whereType<Command_Edit>()).isEmpty();
+    });
+
+    testWidgets('Keep the copy is sent while both notes are open, and both '
+        'are closed after it', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+
+      await world.choose(tester, keepTheCopyLabel);
+
+      final commands = world.core.commands;
+      final kept = commands.indexOf(
+        const Command.keepCopyContent(copyId: 'copy-1'),
+      );
+      final firstClose = commands.indexWhere((it) => it is Command_CloseNote);
+      check(kept).isGreaterOrEqual(0);
+      check(
+        firstClose,
+        because: 'nothing closes before it',
+      ).isGreaterThan(kept);
+      check(
+        commands.sublist(kept),
+      ).contains(const Command.closeNote(noteId: 'copy-1'));
+      check(
+        commands.sublist(kept),
+      ).contains(const Command.closeNote(noteId: 'note-1'));
+    });
+
+    testWidgets('after Keep the copy the review closes and says the copy '
+        'went to the trash', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+
+      await world.choose(tester, keepTheCopyLabel);
+
+      expect(find.byType(CopyReviewScreen), findsNothing);
+      expect(find.text(copyMovedToTrash), findsOneWidget);
+    });
+
+    testWidgets('what Keep the copy says goes away on its own', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+      await world.choose(tester, keepTheCopyLabel);
+      expect(find.text(copyMovedToTrash), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(copyMovedToTrash),
+        reason: 'an Undo left standing takes back a decision long made',
+        findsNothing,
+      );
+    });
+
+    testWidgets('a review left while Keep the copy is on its way still says '
+        'what it did', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+      world.replies.holdNext(const Command.keepCopyContent(copyId: 'copy-1'));
+      await world.choose(tester, keepTheCopyLabel);
+
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+      await world.replies.release(tester);
+
+      expect(find.byType(CopyReviewScreen), findsNothing);
+      expect(find.text(copyMovedToTrash), findsOneWidget);
+    });
+
+    testWidgets("Keep the copy's Undo restores the copy", (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+      await world.choose(tester, keepTheCopyLabel);
+
+      await tester.tap(find.text(undoLabel));
+      await tester.pumpAndSettle();
+
+      check(
+        world.core.commands,
+      ).last.equals(const Command.restore(noteId: 'copy-1'));
+    });
+
+    testWidgets("Keep the note's Undo restores the copy", (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+      await world.choose(tester, keepTheNoteLabel);
+      expect(find.text(copyMovedToTrash), findsOneWidget);
+
+      await tester.tap(find.text(undoLabel));
+      await tester.pumpAndSettle();
+
+      check(
+        world.core.commands,
+      ).last.equals(const Command.restore(noteId: 'copy-1'));
+    });
+
+    testWidgets('Keep both says both notes were kept, with nothing to undo', (
+      tester,
+    ) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+
+      await world.choose(tester, keepBothLabel);
+
+      expect(find.text(bothNotesKept), findsOneWidget);
+      expect(find.text(undoLabel), findsNothing);
+    });
+
+    testWidgets('a refused Undo is said', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+        refusingRestore: const Failure.noSuchNote(noteId: 'copy-1'),
+      );
+      await world.pumpReview(tester);
+      await world.choose(tester, keepTheCopyLabel);
+
+      await tester.tap(find.text(undoLabel));
+      await tester.pumpAndSettle();
+
+      expect(find.text('That note is no longer here.'), findsOneWidget);
+    });
+
+    testWidgets('the banner stops showing the notice after Keep the copy', (
+      tester,
+    ) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpList(tester);
+      await tester.tap(find.text(reviewLabel));
+      await tester.pumpAndSettle();
+
+      await world.choose(tester, keepTheCopyLabel);
+
+      expect(find.byType(CopyReviewScreen), findsNothing);
+      expect(find.text(copyNoticeSentence(NoticeCause.horizon)), findsNothing);
+    });
+
+    testWidgets('its own local changes to the two notes open neither again', (
+      tester,
+    ) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+      final opensBefore = world.opens;
+      final itsOwn = Origin.local(commandId: world.core.commands.length + 1);
+      world.core.raisesNext.addAll([
+        CoreEvent.noteChanged(noteId: 'note-1', origin: itsOwn),
+        CoreEvent.noteChanged(noteId: 'copy-1', origin: itsOwn),
+      ]);
+
+      await world.choose(tester, keepTheCopyLabel);
+
+      check(
+        world.opens,
+        because: 'a session opened here is one nothing closes',
+      ).equals(opensBefore);
+    });
+
+    testWidgets('a note put in the trash before Keep the copy lands leaves '
+        'the copy alone, with nothing said over it', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+        refusingKeepCopy: const Failure.noteInTrash(noteId: 'note-1'),
+      );
+      await world.pumpReview(tester);
+      world.notes['note-1'] = aNote(trashedAt: 1700000000);
+
+      await world.choose(tester, keepTheCopyLabel);
+
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+      expect(find.text(copyOfTrashedNoteExplanation), findsOneWidget);
+      expect(find.text(keepTheCopyLabel), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('a note deleted for good before Keep the copy lands leaves '
+        'the copy alone, with nothing said over it', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+        refusingKeepCopy: const Failure.noSuchNote(noteId: 'note-1'),
+      );
+      await world.pumpReview(tester);
+      world.notes.remove('note-1');
+
+      await world.choose(tester, keepTheCopyLabel);
+
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+      expect(find.text(copyAloneExplanation), findsOneWidget);
+      expect(find.text(keepTheCopyLabel), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('a copy put in the trash before Keep the copy lands leaves '
+        'the notice alone', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+        refusingKeepCopy: const Failure.noteInTrash(noteId: 'copy-1'),
+      );
+      await world.pumpReview(tester);
+      world.notes['copy-1'] = aNote(trashedAt: 1700000000);
+
+      await world.choose(tester, keepTheCopyLabel);
+
+      expect(find.text(copyIsGoneExplanation), findsOneWidget);
+      expect(find.text(dismissTheNoticeLabel), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('a notice already dealt with is said, and the screen stays', (
+      tester,
+    ) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+        refusingKeepCopy: const Failure.noSuchNotice(copyId: 'copy-1'),
+      );
+      await world.pumpReview(tester);
+
+      await world.choose(tester, keepTheCopyLabel);
+
+      expect(
+        find.text('This copy has already been dealt with.'),
+        findsOneWidget,
+      );
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+    });
+  });
 }
 
 final class _World {
@@ -522,6 +832,8 @@ final class _World {
     this.notices = const [],
     Map<String, Note> notes = const {},
     this.refusingAcknowledge = false,
+    this.refusingKeepCopy,
+    this.refusingRestore,
     this.unreadable = const {},
   }) : notes = {...notes};
 
@@ -531,6 +843,11 @@ final class _World {
   /// stand for another device's edit.
   final Map<String, Note> notes;
   final bool refusingAcknowledge;
+
+  /// What `KeepCopyContent` and `Restore` are refused with, where they
+  /// are; a refusal writes nothing, so neither changes [notes].
+  final Failure? refusingKeepCopy;
+  final Failure? refusingRestore;
 
   /// The notes the core will not answer for at all — not "no such
   /// note", which is a different fact and a different screen.
@@ -547,6 +864,8 @@ final class _World {
       Command_AcknowledgeNotice() when refusingAcknowledge =>
         const Reply.refused(failure: Failure.noSuchNotice(copyId: 'copy-1')),
       Command_AcknowledgeNotice(:final copyId) => _acknowledge(copyId),
+      Command_KeepCopyContent(:final copyId) => _keepCopy(copyId),
+      Command_Restore() => _refusedOrDone(refusingRestore),
       _ => const Reply.done(),
     },
   );
@@ -601,6 +920,25 @@ final class _World {
     return const Reply.done();
   }
 
+  /// The copy's content is the note's now, the copy is in the trash and
+  /// the notice has ended — of which only the notice is read back here.
+  Reply _keepCopy(String copyId) {
+    final refusal = refusingKeepCopy;
+    if (refusal != null) return Reply.refused(failure: refusal);
+    return _acknowledge(copyId);
+  }
+
+  static Reply _refusedOrDone(Failure? refusal) =>
+      refusal == null ? const Reply.done() : Reply.refused(failure: refusal);
+
+  /// One of the ways out, scrolled to first: three of them and two
+  /// versions do not all fit a test's screen.
+  Future<void> choose(WidgetTester tester, String label) async {
+    await tester.ensureVisible(find.text(label));
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
   Future<void> _start(WidgetTester tester) async {
     addTearDown(core.close);
     addTearDown(presence.dispose);
@@ -624,16 +962,23 @@ final class _World {
     await tester.pump();
   }
 
-  /// The review screen on its own, as the banner pushes it.
+  /// The review screen on its own, pushed over a page as the banner
+  /// pushes it, so what it says once it has closed has somewhere to be.
   Future<void> pumpReview(
     WidgetTester tester, {
     Notice notice = _notice,
   }) async {
     await _start(tester);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: CopyReviewScreen(presence: presence, notice: notice),
-      ),
+    await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+    unawaited(
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .push(
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  CopyReviewScreen(presence: presence, notice: notice),
+            ),
+          ),
     );
     await tester.pumpAndSettle();
   }

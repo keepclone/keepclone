@@ -10,7 +10,7 @@ built_note: >-
   copy a device behind the horizon makes (F098); the web shell's copy
   notice is not built (F099)
 decided: 2026-08-09
-revised: [2026-09-16, 2026-09-17, 2026-09-23]
+revised: [2026-09-16, 2026-09-17, 2026-09-23, 2026-09-24]
 rationale:
   - id: r1
     kind: empirical
@@ -246,6 +246,28 @@ trash as the undo that makes cleanup reversible, and on
 §3 hands resolution to.
 
 ## Revisions
+
+- **2026-09-24** — The review's marking is the notice this device keeps,
+  and every outcome ends it; a keep-one's undo brings the copy back,
+  not the marking (`F127`).
+
+  The 2026-08-21 revision derived the marking from the two notes — a
+  copy marked while its cause was set and it stood out of the trash —
+  so restoring a copy from the trash brought its marking back and the
+  undo undid the decision. In the core the marking is a notice the
+  device that made the copy keeps beside its records, and the review
+  reads the notice, not `copy_cause`. Keep both acknowledges it; keep
+  the note trashes the copy and then acknowledges it; keep the copy
+  writes the copy's content onto the note, trashes the copy and ends
+  the notice in one write. A keep-one's undo is the trash's restore,
+  and it brings back the copy as a note of its own, as keep both would
+  have left it; after keep the copy it comes back without pictures,
+  which are the note's now. Re-raising the notice would need a second
+  record, of the decision itself, kept beside the notes, which is the
+  second write that revision's derived marking was chosen to avoid.
+
+  Keep-one still resolves onto the original record in both directions,
+  and the copy is always the thing that goes.
 
 - **2026-09-23** — A copy is an independent note, and deleting the note
   it was copied from takes nothing from it (`T056`). r4 is removed.

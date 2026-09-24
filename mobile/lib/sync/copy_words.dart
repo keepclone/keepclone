@@ -65,8 +65,9 @@ const String copyAloneExplanation =
     'there is nothing left to compare it with.';
 
 /// The other copy-alone case: the note is still the account's, but in
-/// the trash, where there is nothing to compare against and deleting the
-/// copy would leave both notes in the trash.
+/// the trash, where there is nothing to compare against, keeping the
+/// note would leave both notes in the trash, and keeping the copy would
+/// write onto a note that stays in it.
 ///
 /// Not [copyAloneExplanation]: a note one tap away in the trash is not
 /// "no longer in your notes", and restoring it is what brings the
@@ -117,27 +118,42 @@ String copySubheading(NoticeCause cause) => switch (cause) {
 const String accountHeading = 'The note';
 const String accountSubheading = 'The version the account has';
 
+/// The three ways out, in the order the client this shell replaces drew
+/// them: both notes, then which one of the two stays.
 const String keepBothLabel = 'Keep both';
-const String deleteTheCopyLabel = 'Delete the copy';
+const String keepTheCopyLabel = 'Keep the copy';
+const String keepTheNoteLabel = 'Keep the note';
 
 /// What each button will do, said before it is pressed.
 ///
-/// Deleting is undoable for as long as the trash keeps the note
-/// (ADR-0013), which is why the copy is trashed and not deleted for
-/// good. There is no third outcome: writing the copy's content onto the
-/// note is a thing no core command does, and trashing the note instead
-/// would throw away every other device's edits with it.
+/// Either keep-one's copy can be restored for as long as the trash
+/// keeps it (ADR-0013), which is why the copy is trashed and not
+/// deleted for good; after *Keep the copy* the note keeps the copy's
+/// content. Both land on the note, never on the copy: the note is the one
+/// with the account's history, so the copy is always what goes.
 const String keepBothExplanation =
     'Both stay as separate notes, and the banner stops coming back.';
-const String deleteTheCopyExplanation =
+const String keepTheCopyExplanation =
+    'Your edit becomes the note, and this copy goes to the trash.';
+const String keepTheNoteExplanation =
     'The copy goes to the trash, and the note stays as it is.';
 
 /// What *Keep both* does where the copy stands alone: there is one note
 /// on screen, so a sentence about two separate notes would describe
 /// something the reader cannot see.
-const String keepTheCopyExplanation =
+const String keepBothAloneExplanation =
     'The copy stays as a note of its own, and the banner stops coming '
     'back.';
+
+/// What is said once the review has closed on a keep-one, and the undo
+/// beside it: the trash's restore, which brings the copy back as a note
+/// of its own and not the notice (ADR-0027).
+const String copyMovedToTrash = 'Copy moved to trash';
+const String undoLabel = 'Undo';
+
+/// What is said once the review has closed on *Keep both*. There is
+/// nothing to undo: both notes are where they were.
+const String bothNotesKept = 'Both notes kept';
 
 /// An empty side, said rather than drawn as a blank panel.
 const String nothingWritten = 'This note has nothing written in it.';

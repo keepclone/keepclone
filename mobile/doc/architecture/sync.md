@@ -73,9 +73,6 @@ does not answer:
                       a full one costs, and how many notes wait for room
   both sides at once: there is no copy-comparison reply, so the review
                       screen opens and reads the two notes itself
-  an adopt command:   nothing writes the copy's content onto the note,
-                      which is why the review offers two outcomes and
-                      not ADR-0027's three
 ```
 
 **`ADR-0032`'s 2026-09-14 revision on a full account asks for what the
@@ -251,20 +248,46 @@ note always stands alone in the review: its note answers `NoSuchNote`.
 `AcknowledgeNotice` destroys the only record that the note is a copy,
 and a dismissal must not do that.
 
-The review offers **two** outcomes, both of them core commands:
+The review offers **three** outcomes, in the order the Dart client drew
+them, each of them core commands:
 
 ```yaml
-Keep both:       AcknowledgeNotice{copy_id}
-Delete the copy: Trash{copy_id}, then AcknowledgeNotice{copy_id}
+Keep both:     AcknowledgeNotice{copy_id}
+               then "Both notes kept", with no undo
+Keep the copy: KeepCopyContent{copy_id}
+               then "Copy moved to trash", Undo = Restore{copy_id}
+Keep the note: Trash{copy_id}, then AcknowledgeNotice{copy_id}
+               then "Copy moved to trash", Undo = Restore{copy_id}
 ```
 
-`Trash` and not `DeleteForever`, because `ADR-0013`'s window is the undo.
-The trash goes first: a copy trashed with the notice still standing is a
-banner the person can act on again, where the reverse is a copy nothing
-explains. `ADR-0027`'s third outcome — make the copy the note — is not
-offered, because no command writes one record's content onto another,
-and trashing the note instead would throw away every other device's
-edits since the fork, and the note's history with them.
+Both keep-ones land on the note, never on the copy (`ADR-0027`'s
+2026-08-21 revision): the note carries every other device's edits and
+the account's history, so the copy is always what goes. *Keep the copy*
+is one command — the core writes the copy's content onto the note,
+moves the copy's pictures onto it, trashes the copy and ends the notice
+in one write — sent while the review still holds both notes open, and
+no Dart composes one note onto the other. `Trash` and not
+`DeleteForever`, because `ADR-0013`'s window is the undo. For *Keep the
+note* the trash goes first: a copy trashed with the notice still
+standing is a banner the person can act on again, where the reverse is
+a copy nothing explains.
+
+The screen closes on each outcome, and what it says is said on the page
+beneath, through the messenger it read before the command went — also
+where the person pressed back while the command was on its way, since
+the outcome landed all the same. The undo does not persist, as the
+list's does not: one still on screen long after would take back a
+decision long since made. It restores the copy as a note of its own and does not bring the
+notice back (`ADR-0027`'s 2026-09-24 revision); after *Keep the copy*
+the note keeps the copy's content and the pictures. A refused undo is
+said. *Keep both* says "Both notes kept" only where two notes were on
+screen.
+
+A refusal of *Keep the copy* that names either note — `NoSuchNote` or
+`NoteInTrash`, one of them moved since it was read — reads both again
+and draws what the reads now answer, the copy alone or the notice
+alone, with nothing said over it: the redrawn explanation is the
+sentence. Any other refusal is said, and the screen stays.
 
 The screen reads the two notes itself: `Command.Note` is asked of an
 *open* note, so it opens both, reads both and closes both on the way
@@ -273,7 +296,7 @@ rows are not the same fact:
 
 ```yaml
 both read, neither
-  in the trash:         the comparison, Keep both and Delete the copy
+  in the trash:         the comparison, and the three outcomes
 the note answered
   NoSuchNote:           the copy alone, and Keep both
 the note is
@@ -292,10 +315,12 @@ anything else:          the core did not answer. The sentence names
                         and nobody has said the note is gone
 ```
 
-*Delete the copy* is offered only where the note is there to compare:
+The two keep-ones are offered only where the note is there to compare:
 read, and out of the trash. A trashed note still opens and reads, and
 trashing the copy of one would leave both notes in the trash, the note
-to expire first. Wherever the copy stands alone, *Keep both* says the
+to expire first; writing the copy onto one would leave it there. A
+`DeletedElsewhere` notice never offers them, since its note always
+answers `NoSuchNote`. Wherever the copy stands alone, *Keep both* says the
 copy stays as a note of its own, since there is no second note on screen
 for "both" to be.
 
@@ -304,9 +329,10 @@ The answer does not stay as first drawn. A `NoteChanged` with origin
 — reads both again and redraws the choices; a read that finishes after
 a newer one started draws nothing, and one still under way when the
 screen goes closes what it opens rather than leaving a session nothing
-will close. A `Local` change is not listened for: the only command this
-screen sends that changes a note is its own `Trash`, which leaves the
-screen.
+will close. A `Local` change is not listened for: the commands this
+screen sends that change a note are its own — `Trash` of the copy, and
+`KeepCopyContent`, which raises one for each note it holds open — and
+each leaves the screen.
 
 A dead or unreachable core reading as "no longer in your notes" is the
 whole reason the third row is narrowed to `NoSuchNote` by name.

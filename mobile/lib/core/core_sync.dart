@@ -75,6 +75,17 @@ extension CoreSync on CoreClient {
   Future<void> acknowledgeNotice(String copyId) =>
       doing(Command.acknowledgeNotice(copyId: copyId));
 
+  /// Makes the note the notice names read as the copy [copyId], moves
+  /// the copy's pictures onto it, trashes the copy and ends the notice —
+  /// one write, so no Dart composes one note onto the other.
+  ///
+  /// Throws [CoreRefused] with `NoSuchNotice`, or with `NoSuchNote` or
+  /// `NoteInTrash` naming the note or the copy; a refusal writes
+  /// nothing. `NoteChanged` with origin `Local` follows for each note a
+  /// session holds open.
+  Future<void> keepCopyContent(String copyId) =>
+      doing(Command.keepCopyContent(copyId: copyId));
+
   Future<Settings> settings() => reading(
     const Command.settings(),
     (reply) => switch (reply) {

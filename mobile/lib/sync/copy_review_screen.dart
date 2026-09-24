@@ -23,20 +23,21 @@ const double _sideBySideFrom = 600;
 const _gap = 16.0;
 const _padding = EdgeInsets.all(16);
 
-/// The copy the core kept, beside what the account has, and the two ways
-/// out of it (ADR-0027, ADR-0032).
+/// The copy the core kept, beside what the account has, and the three
+/// ways out of it (ADR-0027, ADR-0032).
 ///
 /// **Reading and choosing, never merging.** There is no diff and no
 /// apply-this-change: a merge nobody can use confidently is worse than
-/// two clear buttons, and neither of these versions is wrong.
+/// three clear buttons, and neither of these versions is wrong.
 ///
-/// **Two outcomes and not three.** *Keep both* acknowledges the notice;
-/// *Delete the copy* trashes the copy and then acknowledges it. The
-/// third outcome a fork review would offer — make the copy the note —
-/// is not offered, because no core command writes one record's content
-/// onto another, and trashing the note instead would throw away every
-/// other device's edits since the fork, and the note's history with
-/// them.
+/// **Each outcome is core commands, and a keep-one lands on the note.**
+/// *Keep both* acknowledges the notice; *Keep the note* trashes the copy
+/// and then acknowledges it; *Keep the copy* is `KeepCopyContent`, which
+/// writes the copy's content onto the note, trashes the copy and ends
+/// the notice in one write. The note is never trashed and no Dart
+/// composes one note onto the other: the note carries every other
+/// device's edits and the account's history, so the copy is always what
+/// goes, and its undo is the trash's restore of the copy.
 ///
 /// **It reads both notes itself.** `Command.Note` is asked of an open
 /// note, so this opens both, reads both, and closes on the way out —
@@ -89,8 +90,9 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
 
   /// Another device changed one of the two notes.
   ///
-  /// Only `Remote`: a local change while this screen is open is its own
-  /// `Trash`, which leaves the screen anyway.
+  /// Only `Remote`: a local change while this screen is open is one of
+  /// its own writes — the copy's `Trash`, or the two `NoteChanged` that
+  /// `KeepCopyContent` raises — and each of those leaves the screen.
   void _onEvent(CoreEvent event) {
     if (event is! CoreEvent_NoteChanged) return;
     if (event.origin is! Origin_Remote) return;
@@ -201,15 +203,25 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
       cause: widget.notice.cause,
       copy: copy,
       account: _account,
-      onKeepBoth: _acting ? null : _acknowledge,
-      onDeleteTheCopy: _acting ? null : _deleteTheCopy,
+      onKeepBoth: _acting ? null : _keepBoth,
+      onKeepTheCopy: _acting ? null : _keepTheCopy,
+      onKeepTheNote: _acting ? null : _deleteTheCopy,
     );
   }
 
-  /// Both ways out end here: what the screen closes is the notice.
+  /// Every way out ends the notice; this is the one that ends nothing
+  /// else, which is all that is left once the copy has gone.
   Future<void> _acknowledge() => _finish(() async {
     await widget.presence.acknowledge(widget.notice.copyId);
   });
+
+  /// "Both notes kept" is said only where there were two notes on
+  /// screen: beside a copy standing alone it would describe a note the
+  /// reader cannot see.
+  Future<void> _keepBoth() => _finish(
+    () => widget.presence.acknowledge(widget.notice.copyId),
+    afterwards: _comparedOf(_account) == null ? null : _sayBothKept,
+  );
 
   /// The trash first and the acknowledgement second: a copy trashed with
   /// the notice still standing is a banner the person can act on again,
@@ -217,9 +229,58 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   Future<void> _deleteTheCopy() => _finish(() async {
     await _core.trash(widget.notice.copyId);
     await widget.presence.acknowledge(widget.notice.copyId);
-  });
+  }, afterwards: _sayCopyTrashed);
 
-  Future<void> _finish(Future<void> Function() outcome) async {
+  /// One command: the core writes the copy onto the note, trashes the
+  /// copy and ends the notice together, while both notes are still open
+  /// here. A refusal naming either note means one of them moved since
+  /// they were read, so the answer is to read them again.
+  Future<void> _keepTheCopy() => _finish(
+    () => widget.presence.keepCopyContent(widget.notice.copyId),
+    afterwards: _sayCopyTrashed,
+    rereadOn: _namesEitherNote,
+  );
+
+  bool _namesEitherNote(Failure failure) => switch (failure) {
+    Failure_NoSuchNote(:final noteId) || Failure_NoteInTrash(:final noteId) =>
+      noteId == widget.notice.noteId || noteId == widget.notice.copyId,
+    _ => false,
+  };
+
+  void _sayBothKept(ScaffoldMessengerState messenger) =>
+      _say(messenger, const SnackBar(content: Text(bothNotesKept)));
+
+  /// Built from the seam and the id alone: the undo is pressed after
+  /// this screen has gone, and must not reach back into its state.
+  ///
+  /// `persist: false` because a snackbar carrying an action persists by
+  /// default: an `Undo` still on screen long after would take back a
+  /// decision long since made.
+  void _sayCopyTrashed(ScaffoldMessengerState messenger) {
+    final core = _core;
+    final copyId = widget.notice.copyId;
+    _say(
+      messenger,
+      SnackBar(
+        persist: false,
+        content: const Text(copyMovedToTrash),
+        action: SnackBarAction(
+          label: undoLabel,
+          onPressed: () => unawaited(_restoreCopy(core, copyId, messenger)),
+        ),
+      ),
+    );
+  }
+
+  /// Runs [outcome] and leaves; what it closes is the notice.
+  ///
+  /// The messenger is read before the await: after the pop this
+  /// context is gone, and [afterwards] speaks on the page beneath.
+  Future<void> _finish(
+    Future<void> Function() outcome, {
+    void Function(ScaffoldMessengerState messenger)? afterwards,
+    bool Function(Failure failure) rereadOn = _never,
+  }) async {
     setState(() => _acting = true);
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
@@ -227,24 +288,69 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
       await outcome();
     } on CoreRefused catch (refused) {
       if (!mounted) return;
-      setState(() => _acting = false);
-      messenger
-        ..removeCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(refusalSentenceFor(refused.failure))),
-        );
+      if (rereadOn(refused.failure)) return _reread();
+      _refused(
+        messenger,
+        SnackBar(content: Text(refusalSentenceFor(refused.failure))),
+      );
       return;
     } on Object {
       if (!mounted) return;
-      setState(() => _acting = false);
-      messenger
-        ..removeCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text(coreIsGone)));
+      _refused(messenger, const SnackBar(content: Text(coreIsGone)));
       return;
     }
-    if (!mounted) return;
-    navigator.pop();
+    // Only the pop is the screen's: one left by back while the command
+    // was on its way still landed, and the page beneath says so.
+    if (mounted) navigator.pop();
+    afterwards?.call(messenger);
   }
+
+  /// The redrawn screen is the sentence: the copy alone where the note
+  /// went, the notice alone where the copy did.
+  Future<void> _reread() async {
+    await _read();
+    if (mounted) setState(() => _acting = false);
+  }
+
+  void _refused(ScaffoldMessengerState messenger, SnackBar said) {
+    setState(() => _acting = false);
+    _say(messenger, said);
+  }
+}
+
+bool _never(Failure failure) => false;
+
+void _say(ScaffoldMessengerState messenger, SnackBar said) => messenger
+  ..removeCurrentSnackBar()
+  ..showSnackBar(said);
+
+/// The undo of either keep-one: the copy out of the trash, as a note of
+/// its own. The notice does not come back — it ended with the outcome —
+/// and after *Keep the copy* neither do the note's old words (ADR-0027).
+/// A refusal is said where the undo was pressed.
+Future<void> _restoreCopy(
+  CoreClient core,
+  String copyId,
+  ScaffoldMessengerState messenger,
+) async {
+  try {
+    await core.restore(copyId);
+  } on CoreRefused catch (refused) {
+    _say(
+      messenger,
+      SnackBar(content: Text(refusalSentenceFor(refused.failure))),
+    );
+  } on Object {
+    _say(messenger, const SnackBar(content: Text(coreIsGone)));
+  }
+}
+
+/// The note, where it is out of the trash; null where the copy has
+/// nothing to be compared with, and so nothing either keep-one could
+/// land on.
+Note? _comparedOf(Note? account) {
+  if (account == null || account.trashedAt != null) return null;
+  return account;
 }
 
 /// The copy, the note where it is there to compare, and the ways out.
@@ -258,22 +364,18 @@ class _Review extends StatelessWidget {
     required this.copy,
     required this.account,
     required this.onKeepBoth,
-    required this.onDeleteTheCopy,
+    required this.onKeepTheCopy,
+    required this.onKeepTheNote,
   });
 
   final NoticeCause cause;
   final Note copy;
   final Note? account;
   final Future<void> Function()? onKeepBoth;
-  final Future<void> Function()? onDeleteTheCopy;
+  final Future<void> Function()? onKeepTheCopy;
+  final Future<void> Function()? onKeepTheNote;
 
-  /// The note, where it is out of the trash; null where the copy has
-  /// nothing to be compared with.
-  Note? get _compared {
-    final account = this.account;
-    if (account == null || account.trashedAt != null) return null;
-    return account;
-  }
+  Note? get _compared => _comparedOf(account);
 
   /// Why the copy stands alone, or null where it does not.
   String? get _aloneBecause {
@@ -310,7 +412,7 @@ class _Review extends StatelessWidget {
           _Outcome(
             label: keepBothLabel,
             explanation: compared == null
-                ? keepTheCopyExplanation
+                ? keepBothAloneExplanation
                 : keepBothExplanation,
             filled: true,
             onChosen: onKeepBoth,
@@ -318,10 +420,17 @@ class _Review extends StatelessWidget {
           if (compared != null) ...[
             const SizedBox(height: _gap),
             _Outcome(
-              label: deleteTheCopyLabel,
-              explanation: deleteTheCopyExplanation,
+              label: keepTheCopyLabel,
+              explanation: keepTheCopyExplanation,
               filled: false,
-              onChosen: onDeleteTheCopy,
+              onChosen: onKeepTheCopy,
+            ),
+            const SizedBox(height: _gap),
+            _Outcome(
+              label: keepTheNoteLabel,
+              explanation: keepTheNoteExplanation,
+              filled: false,
+              onChosen: onKeepTheNote,
             ),
           ],
         ],

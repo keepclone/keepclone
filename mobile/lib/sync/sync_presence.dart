@@ -117,4 +117,13 @@ class SyncPresence extends ChangeNotifier implements StatusPresence {
     await core.acknowledgeNotice(copyId);
     await readNotices();
   }
+
+  /// Makes the copy's content the note's and ends the notice, then
+  /// reads the notices again: no event says a notice ended, so the
+  /// banner learns it only by asking. It throws what the core refused,
+  /// as [acknowledge] does.
+  Future<void> keepCopyContent(String copyId) async {
+    await core.keepCopyContent(copyId);
+    await readNotices();
+  }
 }
