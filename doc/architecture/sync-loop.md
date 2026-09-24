@@ -182,9 +182,11 @@ no copy and no notice, since nothing of the user's is lost.
 
 **The copy is an independent note.** It owns its text, its history and
 its pictures — every one the note also shows is sealed again at an
-address of its own — so deleting the note for good takes none of it, and
-a delete forever says nothing about copies
-([the core's trap](../../core/doc/architecture/sync.md#a-note-deleted-for-good-takes-nothing-from-its-copy)).
+address of its own, save one this device cannot read, which is left off
+the copy — so deleting the note for good takes none of what the copy
+holds, and a delete forever says nothing about copies
+([the core's trap](../../core/doc/architecture/sync.md#a-note-deleted-for-good-takes-nothing-from-its-copy),
+which says what the picture left off costs).
 
 **The receiver of an unmergeable delta does not fork**: a delta another
 device pushed without pulling, built on history before a checkpoint, is

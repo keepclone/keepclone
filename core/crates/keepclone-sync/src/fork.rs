@@ -126,9 +126,9 @@ fn keep_as_copy(
 /// only this device's edit named it   the copy takes it as it is, and
 ///                                    the reset note never had it
 /// no bytes here, or no key opens     left off the copy. The picture is
-///                                    still on the note that stays, so
-///                                    nothing is lost by dropping the
-///                                    entry rather than the copy
+///                                    still on the note that stays, and
+///                                    goes when that note loses it
+///                                    (core/doc/architecture/sync.md)
 /// ```
 ///
 /// A shared address would mean removing the picture from either note

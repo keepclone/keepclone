@@ -404,6 +404,10 @@ no bytes here, or no key opens     left off the copy, and the copy is
                                    the note that stays
 ```
 
+The note that stays is then the picture's only holder, so whatever
+takes it off that note deletes it; accepted as rare
+([`sync.md`](sync.md#a-note-deleted-for-good-takes-nothing-from-its-copy)).
+
 A shared address would mean that removing the picture from either note
 queues the blob's delete (§5) and takes it off both. That is the one
 wrong answer in the whole design that costs a picture rather than a

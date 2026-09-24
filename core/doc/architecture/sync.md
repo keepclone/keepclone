@@ -494,8 +494,14 @@ reads it, and the copy review reads the notice instead.
 So a delete forever of the note — `delete_record`, or its tombstone
 arriving in `apply.rs` — forgets one record and queues the deletes of
 the pictures only it names, and the copy keeps its text, its version,
-its pictures and its history. There is nothing to count and nothing to
-warn about, so no query counts what a delete takes from copies. A
+its pictures and its history. Of what the copy holds there is nothing
+to count and nothing to warn about, so no query counts what a delete
+takes from copies. A picture this device held no bytes or no key for
+at the fork is not among them: step 2 leaves it off the copy, and the
+note that stays is then the only note naming it. Whatever takes the
+picture off that note, a delete forever among them, deletes it, and
+the copy never had it. The maintainer accepted this on 2026-09-23 as
+rare, with no warning. A
 history view reads a record's own document and its retained
 checkpoints, and does not follow `forked_from`. `tests/notes.rs` and
 `tests/attachments.rs` each hold the test that fails the day this

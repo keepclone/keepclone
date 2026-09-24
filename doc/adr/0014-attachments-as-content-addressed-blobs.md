@@ -402,7 +402,10 @@ costs, and the notes together add up to what the account stores.
 - **The same picture twice is stored twice.** Accepted as rare; storage can
   be optimised the day it is measured to matter.
 - **A copy costs a seal and an upload** of each picture the note that stays
-  still names, and goes without one this device holds no bytes for.
+  still names, and goes without one this device holds no bytes or no key
+  for; whatever then takes that picture off the note that stays, a delete
+  forever among them, deletes it. Accepted as rare (the maintainer,
+  2026-09-23).
 - **Deletion is final.** An older version of a note that named a deleted
   picture comes back without it.
 - **Every phone holds the whole account's attachments.** A per-device

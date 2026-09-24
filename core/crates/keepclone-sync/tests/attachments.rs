@@ -823,8 +823,53 @@ fn a_copy_is_still_made_when_a_shared_picture_has_no_bytes_here() {
     assert_eq!(notices.len(), 1, "the copy is still made");
     let copied = addresses(&mut laptop, &notices[0].copy_id);
     assert!(copied.is_empty(), "the picture is left off the copy");
-    // It is still on the note that stays, which is why dropping the
-    // entry costs nothing (§4).
+    // It is still on the note that stays, now its only holder (§4).
+    assert_eq!(addresses(&mut laptop, &note_id), vec![shared]);
+}
+
+#[test]
+fn a_copy_is_still_made_when_no_key_here_opens_a_shared_picture() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let mut phone = account.device().with_policy(AlwaysCheckpoint);
+    // Sealed under a key the laptop's keyring does not hold, as a picture
+    // from an epoch that has not arrived here would be.
+    let note_id = phone.create_note("a holiday");
+    let stranger = Keyring::generate().unwrap();
+    let sealed = seal_blob(&stranger, b"the shared picture").unwrap();
+    let mut note = phone.stored_note(&note_id);
+    note.stamp_commits_at(phone.seconds());
+    note.add_attachment(&picture_at(&sealed.address)).unwrap();
+    note.commit();
+    phone
+        .engine
+        .write_note_with_blob(&note_id, &note, &sealed.address, &sealed.bytes)
+        .unwrap();
+    let shared = sealed.address;
+    phone.settle();
+    transfer(&mut phone);
+    laptop.pass();
+    download(&mut laptop, &shared);
+    assert!(holds(&mut laptop, &shared), "the laptop holds the bytes");
+
+    account.server.answer_pushes_with(Some(503));
+    laptop.type_into(&note_id, " and back");
+    laptop.settle();
+    account.server.answer_pushes_with(None);
+    account.clock.advance(DAY);
+    phone.type_into(&note_id, " again");
+    phone.settle();
+    account.clock.advance(99 * DAY);
+    phone.type_into(&note_id, " once more");
+    phone.settle();
+
+    laptop.pass();
+    laptop.pass();
+
+    let notices = laptop.engine.fork_notices().unwrap();
+    assert_eq!(notices.len(), 1, "the copy is still made");
+    let copied = addresses(&mut laptop, &notices[0].copy_id);
+    assert!(copied.is_empty(), "the picture is left off the copy");
     assert_eq!(addresses(&mut laptop, &note_id), vec![shared]);
 }
 
