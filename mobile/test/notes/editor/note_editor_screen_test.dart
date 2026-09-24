@@ -777,6 +777,108 @@ void main() {
     });
   });
 
+  group("the more sheet's Delete asks first", () {
+    testWidgets("it asks with the account's window, and trashes nothing "
+        'while it asks', (tester) async {
+      final note = _Note(body: 'milk')..trashWindowDays = 30;
+      await _pumpPushed(tester, note);
+
+      await _deleteFromTheMoreSheet(tester);
+
+      expect(find.text('Delete note?'), findsOneWidget);
+      expect(find.text(_trashSentence(30)), findsOneWidget);
+      check(note.client.commands.whereType<Command_Trash>()).isEmpty();
+    });
+
+    testWidgets('Delete in the question trashes the note once and leaves', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _deleteFromTheMoreSheet(tester);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_Trash>()).length.equals(1);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+    });
+
+    testWidgets('Cancel trashes nothing and keeps the note open', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _deleteFromTheMoreSheet(tester);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_Trash>()).isEmpty();
+      expect(find.text('Delete note?'), findsNothing);
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+    });
+
+    testWidgets('a tap outside the question trashes nothing and keeps the '
+        'note open', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _deleteFromTheMoreSheet(tester);
+
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_Trash>()).isEmpty();
+      expect(find.text('Delete note?'), findsNothing);
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+    });
+
+    testWidgets('a window that cannot be read asks nothing, trashes nothing '
+        'and says so', (tester) async {
+      final note = _Note(body: 'milk')..refusesTrashWindow = true;
+      await _pumpPushed(tester, note);
+
+      await _deleteFromTheMoreSheet(tester);
+
+      expect(find.text('Delete note?'), findsNothing);
+      expect(
+        find.text('The trash could not be read. Try again.'),
+        findsOneWidget,
+      );
+      check(note.client.commands.whereType<Command_Trash>()).isEmpty();
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+    });
+
+    testWidgets('a note trashed elsewhere while it asks is not trashed '
+        'again, and stays open and locked', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _deleteFromTheMoreSheet(tester);
+
+      await _trashElsewhere(tester, note);
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_Trash>()).isEmpty();
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+      check(_bodyField(tester).readOnly).isTrue();
+    });
+
+    testWidgets("a trashed note's sheet offers Restore and Delete forever, "
+        'and neither asks this question', (tester) async {
+      final note = _Note(body: 'milk', trashedAt: 1);
+      await _pumpPushed(tester, note);
+      await _openTheMoreSheet(tester);
+
+      expect(find.widgetWithText(ListTile, 'Restore'), findsOneWidget);
+      await tester.tap(find.text('Delete forever'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Delete forever?'), findsOneWidget);
+      expect(find.text('Delete note?'), findsNothing);
+    });
+  });
+
   testWidgets('a control that belongs to a later unit says so', (tester) async {
     await _pump(tester, _Note(body: 'milk'));
 
@@ -941,6 +1043,17 @@ Future<void> _openTheMoreSheet(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _deleteFromTheMoreSheet(WidgetTester tester) async {
+  await _openTheMoreSheet(tester);
+  await tester.tap(find.widgetWithText(ListTile, 'Delete'));
+  await tester.pumpAndSettle();
+}
+
+/// The list's sentence for one note, word for word.
+String _trashSentence(int days) =>
+    'This note will be moved to the trash and permanently deleted from '
+    'all your devices after $days days.';
+
 Future<void> _openLabelsFromTheMoreSheet(WidgetTester tester) async {
   await tester.tap(find.bySemanticsLabel('More'));
   await tester.pumpAndSettle();
@@ -1015,7 +1128,16 @@ final class _Note {
   var refusesLabelsCarried = false;
   var refusesAddLabel = false;
 
+  /// The account's trash window `TrashWindow` answers; not 7, so a
+  /// question that said a fixed week reads differently.
+  var trashWindowDays = 14;
+  var refusesTrashWindow = false;
+
   Reply _answer(Command command) => switch (command) {
+    Command_TrashWindow() =>
+      refusesTrashWindow
+          ? const Reply.refused(failure: Failure.internal(message: 'no'))
+          : Reply.trashWindow(days: trashWindowDays),
     Command_Note() => _read(),
     Command_Restore() => _restored(),
     Command_Edit() => Reply.edited(

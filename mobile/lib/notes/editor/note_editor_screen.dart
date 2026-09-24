@@ -11,6 +11,7 @@ import 'package:keepclone/core/core_bindings.dart'
         Failure_SignedOut,
         Label;
 import 'package:keepclone/core/core_client.dart';
+import 'package:keepclone/core/core_notes.dart';
 
 import '../../sync/sync_presence.dart';
 import '../colour/note_colour_sheet.dart';
@@ -26,6 +27,7 @@ import 'note_pictures.dart';
 import 'note_title_field.dart';
 import 'open_note_editor.dart';
 import 'widgets/checklist_menu.dart';
+import 'widgets/confirm_trash.dart';
 import 'widgets/delete_checked_items_dialog.dart';
 import 'widgets/editor_bottom_bar.dart';
 import 'widgets/hashtag_under_caret.dart';
@@ -679,7 +681,25 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     return (updatedAt: note?.updatedAt, trashedAt: note?.trashedAt);
   }
 
+  /// Asks the list's question with the account's window, and trashes
+  /// and leaves only on a yes. A note trashed elsewhere while it asks
+  /// is not sent again and keeps the editor: the lock has said so,
+  /// with Restore.
   Future<void> _trash() async {
+    final int windowDays;
+    try {
+      windowDays = await widget.core.trashWindow();
+    } on Object {
+      _say('The trash could not be read. Try again.');
+      return;
+    }
+    if (!mounted) return;
+    final going = await confirmTrashNotes(
+      context,
+      count: 1,
+      windowDays: windowDays,
+    );
+    if (!going || !_editor.acceptsEdits) return;
     await _editor.trashIt();
     if (mounted) {
       Navigator.of(context).pop();

@@ -4,9 +4,10 @@ import 'package:flutter/material.dart';
 ///
 /// Trashing is reversible, but only from the trash and only for as long
 /// as the account's window lasts, and the notes are gone from every
-/// device meanwhile — so the person is told before it happens. The undo
-/// beside the notice afterwards catches a different mistake: a decision
-/// that changes once the notes have left the list.
+/// device meanwhile — so the person is told before it happens. Where the
+/// list offers an undo beside the notice afterwards, it catches a
+/// different mistake: a decision that changes once the notes have left
+/// the list.
 ///
 /// [windowDays] is the account's own window as `TrashWindow` answered
 /// it, never a literal: a device that has pulled a longer window has to

@@ -456,6 +456,32 @@ and a new note would still have none. The branch is still the drawn
 note's, as the lock is. The heading is worked out against the screen's
 clock when the sheet opens and not redrawn while it is up.
 
+## The more sheet's Delete asks first
+
+A live note's Delete asks the list's question before anything is sent:
+"Delete note?", and that the note leaves every device after the
+account's window, the number `TrashWindow` answers. Delete there trashes
+and leaves; Cancel, or a tap outside, stays. Keep asks nothing and
+offers Undo on the list afterwards; this shell asks, because the note
+leaves every device at once and nothing offers an Undo once the editor
+has left. It is one function, `confirmTrashNotes`, so the editor and the
+list's batch trash say the same words; it lives in the editor because
+the list already reaches the editor and the editor never reaches the
+list.
+
+```yaml
+the window cannot be read:  nothing asked, nothing sent; the list's
+                            sentence, "The trash could not be read.
+                            Try again."
+trashed elsewhere while it asks:
+                            Delete sends nothing and the editor stays,
+                            locked — the lock has said so, with
+                            Restore, and leaving would drop the person
+                            out of a note they may want back
+a trashed note's sheet:     Restore and Delete forever, neither of which
+                            asks this question
+```
+
 ## The note's colour
 
 The whole screen wears the note's colour, as Keep's editor does and as
