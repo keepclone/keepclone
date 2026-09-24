@@ -1175,6 +1175,19 @@ pub struct Status {
     /// axis: health, severity, loudness and the badge do not move for
     /// it, because the note itself synced (ADR-0032).
     pub notes_with_pictures_too_large: Vec<NoteWithPicturesTooLarge>,
+    /// The notes naming a picture this device sealed and the account has
+    /// neither stored nor refused, in note-id order; empty when nothing
+    /// is owed. A trashed note is listed: its picture still goes up, and
+    /// leaving it out would say nothing is waiting while it waits.
+    ///
+    /// Ids and no count. The status is compared by value to decide
+    /// whether it changed (ADR-0032 §7), so a number of pictures would
+    /// republish it once per picture a pass sends; a note's id changes
+    /// the list only when the note gains its first owed picture or loses
+    /// its last. Off every axis: health, severity, loudness, the remedy
+    /// and `queued` do not move for it, because a picture on its way is
+    /// not a fault (ADR-0032 r2026-09-16).
+    pub notes_with_pictures_owed: Vec<String>,
     /// Anything on this device the account does not have: a queued row,
     /// an edit not sealed yet, or a picture no transfer pass has taken.
     pub has_undelivered_work: bool,

@@ -343,7 +343,7 @@ pub fn a_note_behind_the_horizon(
 
 /// Types into the note until the account holds one checkpoint more of it
 /// than it did.
-fn checkpoint_on(devices: &TwoDevices, device: &mut Device, note_id: &str) {
+pub fn checkpoint_on(devices: &TwoDevices, device: &mut Device, note_id: &str) {
     let before = checkpoints_of(devices, note_id);
     let long = "milk and eggs and bread and cheese ".repeat(8);
     for _ in 0..40 {

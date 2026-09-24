@@ -62,7 +62,9 @@ answers:
              health, loudness, severity, remedy, systemic_remedy,
              account_state, the counts and the facts, and the notes
              holding a picture the server refused as too large, each
-             with how many (a trashed note is left out)
+             with how many (a trashed note is left out), and the notes
+             holding a picture not uploaded yet, by id alone (a trashed
+             note is listed)
   Schedule:  three absolute instants
   HeldRows:  the rows this device is not sending and the versions it
              could not apply, neither carrying a payload
@@ -204,6 +206,7 @@ main.dart  Phase.open
        └─ NotesListScreen                 presence
             ├─ AppBar action  SyncStatusAction   → SyncScreen
             │     "Open note" on a too-large card  → NoteEditorScreen
+            │     "Open note" on a not-uploaded card → NoteEditorScreen
             └─ first sliver   SyncBanners
                                 UpdateRequiredBanner
                                 SystemicHoldBanner
@@ -371,6 +374,45 @@ here is not under `SyncRunning` either. It takes it as `core`'s
 `StatusPresence`, which `SyncPresence` implements, so the editor names
 nothing of this slice. The notes list underneath is not paused while it
 is open, as it is under an editor the list pushed.
+
+## A picture not uploaded yet has a section of its own
+
+While a picture made here waits to go up, its tile says "Not uploaded
+yet", and the sync screen has to say so too, or it reads "Nothing is
+waiting to go out" beside a picture that is. The core names the notes
+(`Status.notes_with_pictures_owed`, ids alone, trashed notes included)
+and the screen draws them under *Pictures waiting to go out*, between
+the summary and *What is set aside*, only while there is one:
+
+```yaml
+card:     "Note · <id head>", as every card here
+line:     "Not uploaded yet.", and "Not uploaded yet, waiting for
+          space." while the account is full — the tile's own words in
+          both cases (delivery_mark.dart), so the person finds the
+          picture they were told of
+action:   "Open note", the editor pushed as the too-large card pushes
+          it; no retry, since the picture goes up on its own
+summary:  "Nothing is waiting to go out." only when no row is queued
+          and no note is listed; with rows queued it counts them as
+          before; with none and a note listed it says nothing, because
+          the section right below says it
+```
+
+**Not in *What is set aside*.** That section is what does not move
+without the person; an owed picture moves on its own. Among the set-aside
+cards it would ask for an act nobody needs to take, and "nothing is set
+aside" would read wrong beside it.
+
+**Not in the headline, the badge or the tooltip.** `ADR-0032`'s
+2026-09-16 revision keeps a picture on its way off every axis, and the
+core gives no count to say: a number of pictures would republish the
+status once per picture a pass sends. A card says no number either.
+
+The list comes from the status on every build, as the too-large notes
+do, so an upload or a picture deleted in the editor takes its card
+away with the next status. A trashed note is listed, because its
+picture still goes up; its editor opens it read-only, as the trash
+does.
 
 ## Android may never deliver `detached`
 

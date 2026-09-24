@@ -2,14 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-// `Card` is Material's here; the core's `Card` is a note's card and
-// no surface in this slice draws one.
-import '../../core/core_bindings.dart' hide Card;
+import '../../core/core_bindings.dart';
 import '../../core/core_client.dart';
 import '../../core/core_sync.dart';
-import '../../notes/editor/note_editor_screen.dart';
 import '../sync_presence.dart';
 import '../sync_words.dart';
+import 'row_card.dart';
 
 /// The sync screen's last section: every row of this device's that is
 /// not being sent, every version from the account this device could
@@ -170,7 +168,7 @@ class HeldRowCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _RowCard(
+    return RowCard(
       title: recordTitleFor(row.recordKind, row.recordId),
       sentence: reasonForHeldRow(row),
       action: row.canRetry
@@ -209,7 +207,7 @@ class QuarantinedRowCard extends StatelessWidget {
   final QuarantinedRow row;
 
   @override
-  Widget build(BuildContext context) => _RowCard(
+  Widget build(BuildContext context) => RowCard(
     title: recordTitleFor(row.recordKind, row.recordId),
     sentence: reasonForQuarantinedRow(row),
     action: null,
@@ -238,54 +236,9 @@ class PicturesTooLargeCard extends StatelessWidget {
   final SyncPresence presence;
 
   @override
-  Widget build(BuildContext context) => _RowCard(
+  Widget build(BuildContext context) => RowCard(
     title: recordTitleFor(RecordKind.note, note.noteId),
     sentence: picturesTooLargeFor(note.pictureCount),
-    action: TextButton(
-      onPressed: () => unawaited(_open(context)),
-      child: const Text('Open note'),
-    ),
+    action: OpenNoteButton(noteId: note.noteId, presence: presence),
   );
-
-  Future<void> _open(BuildContext context) => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => NoteEditorScreen(
-        core: presence.core,
-        noteId: note.noteId,
-        presence: presence,
-      ),
-    ),
-  );
-}
-
-class _RowCard extends StatelessWidget {
-  const _RowCard({
-    required this.title,
-    required this.sentence,
-    required this.action,
-  });
-
-  final String title;
-  final String sentence;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: theme.textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text(sentence),
-            if (action != null)
-              Align(alignment: Alignment.centerRight, child: action),
-          ],
-        ),
-      ),
-    );
-  }
 }

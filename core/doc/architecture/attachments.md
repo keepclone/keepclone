@@ -227,6 +227,10 @@ notes_with_refused_attachments() -> Vec<RefusedPictures>:
   pictures that is; a trashed note is left out. No note is decoded
   unless a refused row exists, and the listing that is decoded carries
   both the entries and the trash stamp, so neither costs a second read
+notes_with_owed_attachments() -> Vec<String>:
+  the notes naming a picture still owed, trashed ones included, by id
+  and with no count; no note is decoded unless an owed row exists
+  (application-api.md, "The status")
 ```
 
 **Where the `too_large` mark surfaces.** `blobs::pending()` filters it
@@ -237,6 +241,8 @@ on a card and in a note
 row), and the status's `notes_with_pictures_too_large` names each live
 note holding one, with how many — a trashed note is left out, because
 the trash is read-only and a restore brings it back into the list.
+An owed picture surfaces the same way, as `Owed` on the picture and
+its note's id in `notes_with_pictures_owed`, trashed notes included.
 None of it touches health: the note synced, so ADR-0032
 has the picture, its viewer and the sync screen say it
 (`application-api.md`, "The card" and "The status"). An upload the

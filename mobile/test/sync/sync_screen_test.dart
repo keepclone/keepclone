@@ -392,7 +392,134 @@ void main() {
       expect(find.text('Note · note-1'), findsOneWidget);
     });
   });
+
+  group('the notes holding a picture still waiting to go out', () {
+    Status offline({
+      List<String> owed = const [],
+      AccountState accountState = AccountState.ok,
+    }) => aStatus(
+      health: Health.blocked,
+      isOffline: true,
+      lastSyncedAt: 1,
+      accountState: accountState,
+      notesWithPicturesOwed: owed,
+    );
+
+    testWidgets('each is named by its id head, says it is not uploaded '
+        'yet, and nothing is said to be waiting', (tester) async {
+      final world = _World(status: offline(owed: const ['1a2b3c4d5e']));
+
+      await world.pump(tester);
+
+      expect(find.text(_picturesWaiting), findsOneWidget);
+      expect(find.text('Note · 1a2b3c4d'), findsOneWidget);
+      expect(find.text('Not uploaded yet.'), findsOneWidget);
+      expect(find.text('Open note'), findsOneWidget);
+      expect(find.text('Nothing is waiting to go out.'), findsNothing);
+    });
+
+    testWidgets('on a full account the card says it waits for space, as '
+        'the tile does', (tester) async {
+      final world = _World(
+        status: offline(
+          owed: const ['1a2b3c4d5e'],
+          accountState: AccountState.full,
+        ),
+      );
+
+      await world.pump(tester);
+
+      expect(find.text('Not uploaded yet, waiting for space.'), findsOneWidget);
+    });
+
+    testWidgets('with none, there is no such section', (tester) async {
+      final world = _World(status: offline());
+
+      await world.pump(tester);
+
+      expect(find.text(_picturesWaiting), findsNothing);
+      expect(find.text('Nothing is waiting to go out.'), findsOneWidget);
+    });
+
+    testWidgets('the section sits between the summary and what is set '
+        'aside', (tester) async {
+      final world = _World(status: offline(owed: const ['note-1']));
+
+      await world.pump(tester);
+
+      final heading = tester.getTopLeft(find.text(_picturesWaiting)).dy;
+      final card = tester.getTopLeft(find.text('Note · note-1')).dy;
+      final setAside = tester.getTopLeft(find.text('What is set aside')).dy;
+      check(heading).isLessThan(card);
+      check(card).isLessThan(setAside);
+    });
+
+    testWidgets('Open note opens the editor on that card\'s note, under '
+        'this screen\'s presence', (tester) async {
+      final world = _World(
+        status: offline(owed: const ['first-note', 'second-note']),
+      );
+      await world.pump(tester);
+
+      await tester.tap(find.text('Open note').last);
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<NoteEditorScreen>(
+        find.byType(NoteEditorScreen),
+      );
+      check(editor.noteId).equals('second-note');
+      check(editor.presence).identicalTo(world.presence);
+    });
+
+    testWidgets('a status that no longer names a note takes its card '
+        'away', (tester) async {
+      final world = _World(status: offline(owed: const ['note-1', 'note-2']));
+      await world.pump(tester);
+
+      world.status = offline(owed: const ['note-2']);
+      await world.presence.readStatus();
+      await tester.pump();
+
+      expect(find.text('Note · note-1'), findsNothing);
+      expect(find.text('Note · note-2'), findsOneWidget);
+    });
+
+    testWidgets('the headline is the same with and without them', (
+      tester,
+    ) async {
+      const headline = 'Offline. Your changes are saved on this device.';
+      final world = _World(status: offline(owed: const ['note-1']));
+      await world.pump(tester);
+      expect(find.text(_picturesWaiting), findsOneWidget);
+      expect(find.text(headline), findsOneWidget);
+
+      world.status = offline();
+      await world.presence.readStatus();
+      await tester.pump();
+
+      expect(find.text(headline), findsOneWidget);
+    });
+
+    testWidgets('no number of pictures is said', (tester) async {
+      final world = _World(
+        status: offline(owed: const ['note-1', 'note-2', 'note-3']),
+      );
+
+      await world.pump(tester);
+
+      expect(find.text('Note · note-3'), findsOneWidget);
+      final counted = RegExp(r'\d+\s+pictures?');
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is Text && counted.hasMatch(widget.data ?? ''),
+        ),
+        findsNothing,
+      );
+    });
+  });
 }
+
+const _picturesWaiting = 'Pictures waiting to go out';
 
 const _nothingIsSetAside =
     'No record is held, and none arrived that could not be read.';

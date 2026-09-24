@@ -914,7 +914,7 @@ severity:   Local | Systemic                  whose problem it is
 remedy:     None | SyncNow | UpdateTheApp | FreeSpace | Report
 counts:     queued, held_count, quarantined_count,
             attachments_not_on_device, notes_waiting_for_room,
-            notes_with_pictures_too_large
+            notes_with_pictures_too_large, notes_with_pictures_owed
 facts:      account_state, has_undelivered_work, last_synced_at,
             is_stale, is_stuck, last_attempt_failed, is_offline
 ```
@@ -991,6 +991,37 @@ first, a session an editor may share, so the core answers both. The
 status is restated after every writing command, so the list is built
 only when a probe of the blob table finds a refused row; without one it
 costs no note decode.
+
+**A picture still on its way names its note, and moves no axis
+either.** `notes_with_pictures_owed` lists, in note-id order, the notes
+naming a picture this device sealed and the account has neither stored
+nor refused: the notes whose tile says "Not uploaded yet", so the sync
+screen can say what is waiting to go out besides queued rows. The blob
+tables cannot answer it alone, because a `blobs` row is keyed by
+address and one address can be named by several notes or none; what a
+note names lives only in its document.
+
+- **A trashed note is listed.** Its picture still goes up, because the
+  transfer sends a pending address while any note names it, the trash
+  included; leaving it out would say nothing is waiting while it waits.
+  This is where it parts from the too-large list, which is what to act
+  on; this one is what is in flight.
+- **Ids, not counts.** ADR-0032 r2026-09-16 keeps the status free of a
+  number of pictures: `restate` compares the whole `Status` by value, so
+  a count would republish it once per picture a pass sends. Two owed
+  pictures in a note and three are one entry, so the list moves only
+  when a note gains its first owed picture or loses its last — an
+  attach, a transfer pass, a removal, or a pull taking the picture off
+  the note. Trash and restore do not move it.
+- **The same probe first.** `Account::notes_with_owed_attachments` asks
+  the blob table whether anything is owed (`owes_uploads`) and decodes no
+  note when nothing is; otherwise it walks `Account::notes()`, which
+  reads an open note from its session rather than its row, for the
+  reason the trap below gives. While a picture waits, that is a second walk beside
+  `not_on_device`'s, a constant `T040` owns.
+- **Off every axis.** Health, severity, loudness, the remedy and
+  `queued` do not read it; `has_undelivered_work` already says a
+  picture is owed, and says it as a bool.
 
 **"Last synced" is the last pull that drained, not the last whole
 pass.** ADR-0032 §6 asks the inbound question — since when may this

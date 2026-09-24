@@ -16,6 +16,7 @@ use keepclone_core::{
     MAX_PLAINTEXT_BYTES, ServerConfig, Storage, SystemClock,
 };
 use keepclone_crypto::keyring::Keyring;
+use keepclone_storage::rusqlite::Connection;
 use support::{FakeSecureStore, block_on, temporary_location};
 
 /// What a shell's picker hands over: the bytes, and the size its
@@ -275,6 +276,66 @@ fn deleting_a_note_leaves_no_picture_of_it_named_on_this_device() {
     // The bytes are still the only copy there is until the server has
     // taken the delete, so the picture is still openable here.
     assert!(block_on(account.attachment_bytes(&entry.hash)).is_ok());
+}
+
+/// An account over a database file, so a second connection can reach
+/// the rows under it.
+fn account_on_file(location: &str) -> Account<FakeServer, SystemClock> {
+    let keyring = Keyring::generate().unwrap();
+    let json = String::from_utf8(keyring.encode().unwrap()).unwrap();
+    Account::open_with(
+        Storage::open(location).unwrap(),
+        &json,
+        server_config(),
+        FakeServer::new(),
+        SystemClock,
+    )
+    .unwrap()
+}
+
+/// Overwrites the note's stored document with bytes no decode reads,
+/// from beside the account, as a fault in the row would be.
+fn break_stored_note(location: &str, note_id: &str) {
+    Connection::open(location)
+        .unwrap()
+        .execute(
+            "UPDATE sync_records SET document = x'00ff' WHERE record_id = ?1",
+            [note_id],
+        )
+        .unwrap();
+}
+
+/// The status asks for the notes with a picture owed after every writing
+/// command, so with nothing owed the answer comes from the blob table
+/// alone. Pinned with a note no decode could read: a walk would fail on
+/// it, and an answer that reads no note does not.
+#[test]
+fn with_no_picture_owed_the_owed_notes_are_answered_reading_no_note() {
+    let location = temporary_location();
+    let mut account = account_on_file(&location);
+    let note_id = account.create_note().unwrap();
+    account.close_note(&note_id).unwrap();
+    break_stored_note(&location, &note_id);
+
+    let owed = account.notes_with_owed_attachments();
+
+    assert_eq!(owed.unwrap(), Vec::<String>::new());
+}
+
+/// The open note's row grows with every keystroke, and the list is asked
+/// for after each one, so the open note is read from its session. Pinned
+/// with a row no decode could read under a session that is fine.
+#[test]
+fn an_open_notes_owed_picture_is_listed_from_its_session_not_its_row() {
+    let location = temporary_location();
+    let mut account = account_on_file(&location);
+    let note_id = account.create_note().unwrap();
+    attach(&mut account, &note_id, &png(b"an owed picture"), 10, 10).unwrap();
+    break_stored_note(&location, &note_id);
+
+    let owed = account.notes_with_owed_attachments();
+
+    assert_eq!(owed.unwrap(), vec![note_id]);
 }
 
 /// The sign-out drops every table and builds the schema again, so the

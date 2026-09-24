@@ -7,6 +7,7 @@ import '../core/core_client.dart';
 import '../core/core_sync.dart';
 import 'sync_presence.dart';
 import 'sync_words.dart';
+import 'widgets/pictures_owed_section.dart';
 import 'widgets/set_aside_card.dart';
 
 /// What sync is doing, why it cannot if it cannot, and what that costs
@@ -14,9 +15,10 @@ import 'widgets/set_aside_card.dart';
 ///
 /// The indicator says the state in a glyph and a sentence; this says the
 /// same sentence with room around it — the impact in both directions,
-/// when the next pass is, and then which records are held or could not
-/// be applied, with the retry where one can work, and which notes hold a
-/// picture the server refused as too large, with the way to them.
+/// when the next pass is; then which notes hold a picture not uploaded
+/// yet; and then which records are held or could not be applied, with
+/// the retry where one can work, and which notes hold a picture the
+/// server refused as too large, with the way to them.
 ///
 /// **The two impact sentences are independent**, because either can be
 /// the whole story: an empty outbox with no way to pull looks settled
@@ -78,6 +80,18 @@ class _SyncScreenState extends State<SyncScreen> {
                     child: _Summary(status: status, presence: widget.presence),
                   ),
                 ),
+                if (status.notesWithPicturesOwed.isNotEmpty) ...[
+                  const _HeadingSliver(picturesWaitingHeading),
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    sliver: PicturesOwedSection(
+                      noteIds: status.notesWithPicturesOwed,
+                      accountState: status.accountState,
+                      presence: widget.presence,
+                    ),
+                  ),
+                ],
+                const _HeadingSliver('What is set aside'),
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
                   sliver: SetAsideSection(
@@ -103,6 +117,7 @@ class _Summary extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final now = DateTime.now();
+    final outbound = outboundImpact(status);
     final inbound = inboundImpact(status, now);
     final waiting = notesWaitingForRoom(status);
     final pictures = picturesNotOnDevice(status.attachmentsNotOnDevice);
@@ -118,10 +133,9 @@ class _Summary extends StatelessWidget {
         const SizedBox(height: 4),
         Text(lastSyncedFor(status, now), style: theme.textTheme.bodySmall),
         const SizedBox(height: 16),
-        Text(outboundImpact(status)),
-        if (inbound != null) ...[const SizedBox(height: 8), Text(inbound)],
-        if (pictures != null) ...[const SizedBox(height: 8), Text(pictures)],
-        const SizedBox(height: 8),
+        if (outbound != null) ...[Text(outbound), const SizedBox(height: 8)],
+        if (inbound != null) ...[Text(inbound), const SizedBox(height: 8)],
+        if (pictures != null) ...[Text(pictures), const SizedBox(height: 8)],
         Row(
           children: [
             Expanded(child: _NextPass(presence: presence)),
@@ -129,12 +143,31 @@ class _Summary extends StatelessWidget {
             _SyncNowButton(presence: presence),
           ],
         ),
-        const Divider(height: 24),
-        Text('What is set aside', style: theme.textTheme.titleSmall),
-        const SizedBox(height: 4),
       ],
     );
   }
+}
+
+/// A section's name, under a rule closing the part above it.
+class _HeadingSliver extends StatelessWidget {
+  const _HeadingSliver(this.heading);
+
+  final String heading;
+
+  @override
+  Widget build(BuildContext context) => SliverPadding(
+    padding: const EdgeInsets.symmetric(horizontal: 16),
+    sliver: SliverToBoxAdapter(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Divider(height: 24),
+          Text(heading, style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 4),
+        ],
+      ),
+    ),
+  );
 }
 
 /// How long until the core wants the next pass, counted down where the

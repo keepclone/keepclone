@@ -25,7 +25,8 @@ may_depend_on:
       A note holding a picture the server refused as too large is put
       right in its editor, where the tile wears the mark and the viewer
       deletes, so the set-aside card's "Open note" pushes that screen
-      as the list does: a route, and nothing under it. "Last synced …"
+      as the list does: a route, and nothing under it. A note holding a
+      picture not uploaded yet is reached the same way. "Last synced …"
       says time through the one function the more sheet's "Edited …"
       does, so the two cannot drift. The edge runs one way: the editor
       reads the presence it is handed as the core's `StatusPresence`

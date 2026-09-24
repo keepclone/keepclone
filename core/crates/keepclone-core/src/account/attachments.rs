@@ -265,6 +265,31 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             .collect())
     }
 
+    /// The notes naming a picture this device sealed and the account has
+    /// neither stored nor refused, trashed ones included, in id order;
+    /// empty when nothing is owed. A trashed note's picture still goes
+    /// up, so it is still waiting.
+    ///
+    /// Asks the blob table first and decodes no note while nothing is
+    /// owed, as [`Account::notes_with_refused_attachments`] does. The
+    /// walk goes through [`Account::notes`], which reads an open note
+    /// from its session: its row grows with every keystroke, and this
+    /// runs after each one.
+    pub fn notes_with_owed_attachments(
+        &mut self,
+    ) -> Result<Vec<String>, AccountError> {
+        if !self.engine.owes_uploads()? {
+            return Ok(Vec::new());
+        }
+        let owed = self.engine.undelivered_blobs()?.owed;
+        Ok(self
+            .notes()?
+            .into_iter()
+            .filter(|listing| names_one_of(&listing.note, &owed))
+            .map(|listing| listing.id)
+            .collect())
+    }
+
     /// The user asked for a sync: every picture the account refused as
     /// too large is owed again, and no address is still waiting out a
     /// back-off.
@@ -357,6 +382,12 @@ fn refused_in(
         note_id: listing.id,
         count,
     })
+}
+
+fn names_one_of(note: &Note, addresses: &BTreeSet<String>) -> bool {
+    note.attachments
+        .iter()
+        .any(|entry| addresses.contains(&entry.hash))
 }
 
 /// Whether the note stands in the trash, read from its stamp as the

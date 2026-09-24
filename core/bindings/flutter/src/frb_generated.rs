@@ -1191,6 +1191,7 @@ let _: String = mime;
         let _: Vec<
             keepclone_core::application::messages::NoteWithPicturesTooLarge,
         > = Status.notes_with_pictures_too_large;
+        let _: Vec<String> = Status.notes_with_pictures_owed;
         let _: bool = Status.has_undelivered_work;
         let _: Option<i64> = Status.last_synced_at;
         let _: bool = Status.is_stale;
@@ -3892,6 +3893,8 @@ impl SseDecode for keepclone_core::application::messages::Status {
             <Vec<
                 keepclone_core::application::messages::NoteWithPicturesTooLarge,
             >>::sse_decode(deserializer);
+        let mut var_notesWithPicturesOwed =
+            <Vec<String>>::sse_decode(deserializer);
         let mut var_hasUndeliveredWork = <bool>::sse_decode(deserializer);
         let mut var_lastSyncedAt = <Option<i64>>::sse_decode(deserializer);
         let mut var_isStale = <bool>::sse_decode(deserializer);
@@ -3912,6 +3915,7 @@ impl SseDecode for keepclone_core::application::messages::Status {
             quarantined_count: var_quarantinedCount,
             notes_waiting_for_room: var_notesWaitingForRoom,
             notes_with_pictures_too_large: var_notesWithPicturesTooLarge,
+            notes_with_pictures_owed: var_notesWithPicturesOwed,
             has_undelivered_work: var_hasUndeliveredWork,
             last_synced_at: var_lastSyncedAt,
             is_stale: var_isStale,
@@ -6272,6 +6276,7 @@ impl flutter_rust_bridge::IntoDart
                 .notes_with_pictures_too_large
                 .into_into_dart()
                 .into_dart(),
+            self.0.notes_with_pictures_owed.into_into_dart().into_dart(),
             self.0.has_undelivered_work.into_into_dart().into_dart(),
             self.0.last_synced_at.into_into_dart().into_dart(),
             self.0.is_stale.into_into_dart().into_dart(),
@@ -8351,6 +8356,7 @@ impl SseEncode for keepclone_core::application::messages::Status {
         <u32>::sse_encode(self.quarantined_count, serializer);
         <Vec<String>>::sse_encode(self.notes_waiting_for_room, serializer);
         <Vec<keepclone_core::application::messages::NoteWithPicturesTooLarge>>::sse_encode(self.notes_with_pictures_too_large, serializer);
+        <Vec<String>>::sse_encode(self.notes_with_pictures_owed, serializer);
         <bool>::sse_encode(self.has_undelivered_work, serializer);
         <Option<i64>>::sse_encode(self.last_synced_at, serializer);
         <bool>::sse_encode(self.is_stale, serializer);

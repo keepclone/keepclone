@@ -128,6 +128,34 @@ void main() {
       ).equals('3 changes made here have not reached the server yet.');
     });
 
+    test('nothing is said to be waiting while a picture is still owed, '
+        'which its own section says', () {
+      final status = aStatus(notesWithPicturesOwed: const ['note-1']);
+
+      check(outboundImpact(status)).isNull();
+    });
+
+    test('queued rows are counted whether or not a picture is owed', () {
+      final status = aStatus(
+        queued: 2,
+        notesWithPicturesOwed: const ['note-1'],
+      );
+
+      check(
+        outboundImpact(status),
+      ).equals('2 changes made here have not reached the server yet.');
+    });
+
+    test('a note with a picture owed says what its tile says, and why it '
+        'waits on a full account', () {
+      check(
+        pictureOwedSentenceFor(AccountState.ok),
+      ).equals('Not uploaded yet.');
+      check(
+        pictureOwedSentenceFor(AccountState.full),
+      ).equals('Not uploaded yet, waiting for space.');
+    });
+
     test('a healthy device is told nothing about what it may be missing', () {
       check(inboundImpact(aStatus(), _now)).isNull();
     });

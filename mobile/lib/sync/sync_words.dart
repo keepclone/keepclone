@@ -56,16 +56,37 @@ String lastSyncedFor(Status status, DateTime now) {
   return 'Last synced ${relativeTime(last, now)}';
 }
 
-/// What this device still owes the account, always sayable.
+/// What this device still owes the account in rows, or null while the
+/// rows are all out and a picture is not.
 ///
 /// Half of the impact, and correct on its own: "nothing is waiting to go
 /// out" beside "this device may not be showing the latest" is a real
 /// pair of sentences, and one number for both directions would hide
 /// which of them is happening.
-String outboundImpact(Status status) => switch (status.queued) {
+///
+/// **"Nothing is waiting" needs the pictures out too.** A note with a
+/// picture not uploaded yet is listed right below the summary, under
+/// [picturesWaitingHeading], so with no row queued this says nothing
+/// rather than saying it twice or saying it wrong.
+String? outboundImpact(Status status) => switch (status.queued) {
+  0 when status.notesWithPicturesOwed.isNotEmpty => null,
   0 => 'Nothing is waiting to go out.',
   1 => '1 change made here has not reached the server yet.',
   final count => '$count changes made here have not reached the server yet.',
+};
+
+/// The heading over the notes holding a picture this device has not
+/// uploaded yet. The summary's own phrase, continued: these move on
+/// their own, so they are not among what is set aside.
+const String picturesWaitingHeading = 'Pictures waiting to go out';
+
+/// What a note with a picture not uploaded yet says: the words its tile
+/// wears (`delivery_mark.dart`), on a full account too, so the person
+/// finds the picture they were told of. No number: the core names the
+/// notes and never counts the pictures.
+String pictureOwedSentenceFor(AccountState state) => switch (state) {
+  AccountState.full => 'Not uploaded yet, waiting for space.',
+  _ => 'Not uploaded yet.',
 };
 
 /// What this device may not be seeing, or null while it is up to date.

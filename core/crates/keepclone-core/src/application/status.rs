@@ -106,6 +106,12 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             // picture says it and health does not (ADR-0032).
             notes_with_pictures_too_large: self
                 .notes_with_pictures_too_large()?,
+            // Off the axes too: a picture on its way is not a fault, and
+            // ids change only when a note gains or loses its first owed
+            // picture (ADR-0032 r2026-09-16).
+            notes_with_pictures_owed: self
+                .account
+                .notes_with_owed_attachments()?,
             has_undelivered_work: reported.has_undelivered_work,
             last_synced_at: reported.last_pull_at,
             is_stale,

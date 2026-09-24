@@ -17,9 +17,9 @@ use keepclone_core::application::{
 use keepclone_core::{Application, SettingValue};
 use two_devices::{
     CADENCE, DAY, PNG_HEADER, Shell, TwoDevices, attach, block_on, cards,
-    create_label, create_note, label_names, labels_events, lifecycle,
-    open_view, pass, schedule, send, send_as, status, status_events, sync,
-    titled_note, type_body,
+    checkpoint_on, create_label, create_note, label_names, labels_events,
+    lifecycle, open_view, pass, schedule, send, send_as, status, status_events,
+    sync, titled_note, type_body,
 };
 
 /// The loop the schedule runs on, as `sync_scheduler.dart` ran it.
@@ -775,6 +775,269 @@ fn the_too_large_count_leaves_a_delivered_picture_out() {
             picture_count: 1,
         }]
     );
+}
+
+// ---- the notes holding a picture still owed -----------------------------
+
+/// The notes with a picture waiting to go up, as the status lists them.
+fn owed(shell: &mut Shell) -> Vec<String> {
+    status(shell).notes_with_pictures_owed
+}
+
+fn remove_picture(shell: &mut Shell, note_id: &str, hash: &str) {
+    let remove = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation: Operation::RemoveAttachment {
+            hash: hash.to_owned(),
+        },
+        view: 0,
+    };
+    let reply = send(shell, remove);
+    assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
+}
+
+#[test]
+fn a_note_joins_the_owed_list_when_a_picture_is_attached_to_it() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    create_note(&mut shell);
+    let before = owed(&mut shell);
+
+    let (note_id, _) = an_open_note_with_a_picture(&mut shell);
+
+    assert!(before.is_empty());
+    assert_eq!(owed(&mut shell), vec![note_id]);
+}
+
+#[test]
+fn a_transfer_that_uploads_a_notes_only_owed_picture_takes_it_off() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let (note_id, _) = an_open_note_with_a_picture(&mut shell);
+    assert_eq!(owed(&mut shell), vec![note_id]);
+
+    send(&mut shell, Command::TransferPass);
+
+    assert!(owed(&mut shell).is_empty());
+}
+
+/// Two pictures, one stored and one not: the note is listed until its
+/// last owed picture goes up, not its first.
+#[test]
+fn a_note_stays_listed_while_one_of_its_two_pictures_is_still_owed() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let (note_id, _) = an_open_note_with_a_picture(&mut shell);
+    send(&mut shell, Command::TransferPass);
+
+    attach_bytes(&mut shell, &note_id, png_numbered(1));
+
+    assert_eq!(owed(&mut shell), vec![note_id]);
+    send(&mut shell, Command::TransferPass);
+    assert!(owed(&mut shell).is_empty());
+}
+
+/// A refused picture is not on its way: it is the too-large list's,
+/// and only there.
+#[test]
+fn a_note_holding_only_a_picture_refused_as_too_large_is_not_owed() {
+    let devices = TwoDevices::new();
+    devices.server.set_max_blob_bytes(8);
+    let mut shell = devices.shell();
+    let (note_id, _) = an_open_note_with_a_picture(&mut shell);
+    assert_eq!(owed(&mut shell), vec![note_id.clone()]);
+
+    send(&mut shell, Command::TransferPass);
+
+    let answer = status(&mut shell);
+    assert!(answer.notes_with_pictures_owed.is_empty());
+    assert_eq!(
+        answer.notes_with_pictures_too_large,
+        vec![NoteWithPicturesTooLarge {
+            note_id,
+            picture_count: 1,
+        }]
+    );
+}
+
+#[test]
+fn a_picture_removed_before_going_up_takes_its_note_off_the_owed_list() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
+    assert_eq!(owed(&mut shell), vec![note_id.clone()]);
+
+    remove_picture(&mut shell, &note_id, &hash);
+
+    assert!(owed(&mut shell).is_empty());
+}
+
+/// ADR-0032 r2026-09-16's reason for ids: a note's second owed picture
+/// is one entry with its first, so the status does not move for it.
+#[test]
+fn a_second_owed_picture_on_a_listed_note_changes_nothing_on_the_status() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let (note_id, _) = an_open_note_with_a_picture(&mut shell);
+    status(&mut shell);
+
+    let attach_another = Command::Edit {
+        note_id: note_id.clone(),
+        operation: Operation::AttachPicture {
+            bytes: png_numbered(7),
+            width: 10,
+            height: 10,
+            mime: "image/png".to_owned(),
+        },
+        view: 0,
+    };
+    let (_, events) = send_as(&mut shell, 6, attach_another);
+
+    assert_eq!(status_events(&events), 0);
+    assert_eq!(owed(&mut shell), vec![note_id]);
+}
+
+/// One picture refused and one still owed: the note is in both lists,
+/// each saying its own half.
+#[test]
+fn a_note_with_an_owed_and_a_too_large_picture_is_in_both_lists() {
+    let devices = TwoDevices::new();
+    devices.server.set_max_blob_bytes(1000);
+    let mut shell = devices.shell();
+    let note_id = create_note(&mut shell);
+    send(
+        &mut shell,
+        Command::OpenNote {
+            note_id: note_id.clone(),
+        },
+    );
+    attach_bytes(&mut shell, &note_id, [PNG_HEADER, &[0; 2000]].concat());
+    send(&mut shell, Command::TransferPass);
+
+    attach_bytes(&mut shell, &note_id, png_numbered(3));
+
+    let answer = status(&mut shell);
+    assert_eq!(answer.notes_with_pictures_owed, vec![note_id.clone()]);
+    assert_eq!(
+        answer.notes_with_pictures_too_large,
+        vec![NoteWithPicturesTooLarge {
+            note_id,
+            picture_count: 1,
+        }]
+    );
+}
+
+/// A note whose picture went out as an edit but not as bytes, and the
+/// copy a fork kept of it: the copy names a picture sealed afresh, so
+/// two notes are owed, both are listed, and one transfer takes both off.
+/// (No two notes name one address: every attach seals anew, and so does
+/// a fork's copy, ADR-0014.)
+#[test]
+fn a_fork_copy_and_its_note_are_both_listed_and_one_transfer_clears_both() {
+    let devices = TwoDevices::new();
+    let mut behind = devices.device();
+    let mut ahead = devices.device();
+    let note_id = titled_note(&mut behind, "list");
+    attach(&mut behind, &note_id, 10, 10);
+    devices.clock.advance(CADENCE);
+    pass(&mut behind);
+    pass(&mut ahead);
+    type_body(&mut behind, &note_id, 0, "bread ");
+    devices.server.answer_pushes_with(Some(503));
+    devices.clock.advance(CADENCE);
+    pass(&mut behind);
+    devices.server.answer_pushes_with(None);
+    devices.clock.advance(DAY);
+    checkpoint_on(&devices, &mut ahead, &note_id);
+    devices.clock.advance(99 * DAY);
+    checkpoint_on(&devices, &mut ahead, &note_id);
+    pass(&mut behind);
+
+    let listed = behind.notes_with_owed_attachments().unwrap();
+    block_on(behind.transfer_pass()).unwrap();
+
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert!(listed.contains(&note_id), "{listed:?}");
+    assert!(behind.notes_with_owed_attachments().unwrap().is_empty());
+}
+
+/// A trashed note's picture still goes up, so the note is still said to
+/// be waiting.
+#[test]
+fn a_trashed_note_with_an_owed_picture_stays_listed() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let (note_id, _) = an_open_note_with_a_picture(&mut shell);
+
+    let trash = Command::Trash {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, trash), Reply::Done);
+
+    assert_eq!(owed(&mut shell), vec![note_id]);
+}
+
+/// A full account takes no picture, so a transfer pass leaves the list
+/// as it found it.
+#[test]
+fn a_transfer_on_a_full_account_leaves_the_owed_list_as_it_was() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    let (note_id, _) = an_open_note_with_a_picture(&mut shell);
+    devices.server.set_limit_bytes(Some(0));
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    assert_eq!(status(&mut shell).account_state, AccountState::Full);
+
+    send(&mut shell, Command::TransferPass);
+
+    assert_eq!(owed(&mut shell), vec![note_id]);
+}
+
+/// ADR-0032 r2026-09-16: the list is compared with the rest of the
+/// status, so a note joining it is a change, and it moves no axis.
+#[test]
+fn a_second_note_joining_the_owed_list_is_one_status_change_and_no_axis() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let (first_id, _) = an_open_note_with_a_picture(&mut shell);
+    let second_id = create_note(&mut shell);
+    send(
+        &mut shell,
+        Command::OpenNote {
+            note_id: second_id.clone(),
+        },
+    );
+    let before = status(&mut shell);
+
+    let attach_one = Command::Edit {
+        note_id: second_id.clone(),
+        operation: Operation::AttachPicture {
+            bytes: png_numbered(2),
+            width: 10,
+            height: 10,
+            mime: "image/png".to_owned(),
+        },
+        view: 0,
+    };
+    let (_, events) = send_as(&mut shell, 5, attach_one);
+
+    let after = status(&mut shell);
+    let mut both = vec![first_id, second_id];
+    both.sort();
+    assert_eq!(status_events(&events), 1);
+    assert_eq!(after.notes_with_pictures_owed, both);
+    assert_eq!(
+        (after.health, after.severity, after.loudness, after.remedy),
+        (
+            before.health,
+            before.severity,
+            before.loudness,
+            before.remedy
+        ),
+    );
+    assert_eq!(after.queued, before.queued, "the badge counts edits");
 }
 
 /// A device removed the picture while this one's upload was out: the

@@ -3002,8 +3002,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Status dco_decode_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 19)
-      throw Exception('unexpected arr length: expect 19 but see ${arr.length}');
+    if (arr.length != 20)
+      throw Exception('unexpected arr length: expect 20 but see ${arr.length}');
     return Status(
       activity: dco_decode_activity(arr[0]),
       health: dco_decode_health(arr[1]),
@@ -3019,13 +3019,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       notesWithPicturesTooLarge: dco_decode_list_note_with_pictures_too_large(
         arr[11],
       ),
-      hasUndeliveredWork: dco_decode_bool(arr[12]),
-      lastSyncedAt: dco_decode_opt_box_autoadd_i_64(arr[13]),
-      isStale: dco_decode_bool(arr[14]),
-      isStuck: dco_decode_bool(arr[15]),
-      lastAttemptFailed: dco_decode_bool(arr[16]),
-      isOffline: dco_decode_bool(arr[17]),
-      attachmentsNotOnDevice: dco_decode_u_32(arr[18]),
+      notesWithPicturesOwed: dco_decode_list_String(arr[12]),
+      hasUndeliveredWork: dco_decode_bool(arr[13]),
+      lastSyncedAt: dco_decode_opt_box_autoadd_i_64(arr[14]),
+      isStale: dco_decode_bool(arr[15]),
+      isStuck: dco_decode_bool(arr[16]),
+      lastAttemptFailed: dco_decode_bool(arr[17]),
+      isOffline: dco_decode_bool(arr[18]),
+      attachmentsNotOnDevice: dco_decode_u_32(arr[19]),
     );
   }
 
@@ -5083,6 +5084,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_notesWaitingForRoom = sse_decode_list_String(deserializer);
     var var_notesWithPicturesTooLarge =
         sse_decode_list_note_with_pictures_too_large(deserializer);
+    var var_notesWithPicturesOwed = sse_decode_list_String(deserializer);
     var var_hasUndeliveredWork = sse_decode_bool(deserializer);
     var var_lastSyncedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_isStale = sse_decode_bool(deserializer);
@@ -5103,6 +5105,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       quarantinedCount: var_quarantinedCount,
       notesWaitingForRoom: var_notesWaitingForRoom,
       notesWithPicturesTooLarge: var_notesWithPicturesTooLarge,
+      notesWithPicturesOwed: var_notesWithPicturesOwed,
       hasUndeliveredWork: var_hasUndeliveredWork,
       lastSyncedAt: var_lastSyncedAt,
       isStale: var_isStale,
@@ -7098,6 +7101,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.notesWithPicturesTooLarge,
       serializer,
     );
+    sse_encode_list_String(self.notesWithPicturesOwed, serializer);
     sse_encode_bool(self.hasUndeliveredWork, serializer);
     sse_encode_opt_box_autoadd_i_64(self.lastSyncedAt, serializer);
     sse_encode_bool(self.isStale, serializer);
