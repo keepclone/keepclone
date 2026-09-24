@@ -198,6 +198,7 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
       return _NoticeAlone(onDismissed: _acting ? null : _acknowledge);
     }
     return _Review(
+      cause: widget.notice.cause,
       copy: copy,
       account: _account,
       onKeepBoth: _acting ? null : _acknowledge,
@@ -253,12 +254,14 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
 /// in the trash.
 class _Review extends StatelessWidget {
   const _Review({
+    required this.cause,
     required this.copy,
     required this.account,
     required this.onKeepBoth,
     required this.onDeleteTheCopy,
   });
 
+  final NoticeCause cause;
   final Note copy;
   final Note? account;
   final Future<void> Function()? onKeepBoth;
@@ -288,13 +291,17 @@ class _Review extends StatelessWidget {
       builder: (context, constraints) => ListView(
         padding: _padding,
         children: [
-          Text(copyReviewLead, style: Theme.of(context).textTheme.bodyMedium),
+          Text(
+            copyReviewLead(cause),
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
           if (aloneBecause != null) ...[
             const SizedBox(height: 8),
             Text(aloneBecause),
           ],
           const SizedBox(height: _gap),
           _Versions(
+            cause: cause,
             copy: copy,
             account: compared,
             sideBySide: constraints.maxWidth >= _sideBySideFrom,
@@ -350,11 +357,13 @@ class _NoticeAlone extends StatelessWidget {
 /// and stacked where there is not.
 class _Versions extends StatelessWidget {
   const _Versions({
+    required this.cause,
     required this.copy,
     required this.account,
     required this.sideBySide,
   });
 
+  final NoticeCause cause;
   final Note copy;
   final Note? account;
   final bool sideBySide;
@@ -365,7 +374,7 @@ class _Versions extends StatelessWidget {
     final copyCard = _VersionCard(
       note: copy,
       heading: copyHeading,
-      subheading: copySubheading,
+      subheading: copySubheading(cause),
     );
     if (account == null) return copyCard;
     final accountCard = _VersionCard(

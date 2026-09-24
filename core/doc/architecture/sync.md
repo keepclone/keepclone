@@ -152,8 +152,9 @@ SD  sync_pass
  3 send deletes       DELETE /sync/records/{id} for each tombstoned record
  4 pull to drain      page by page; each page's effects and the cursor in
                       one transaction; a tombstone forgets its record,
-                      after merging a labels or devices record the
-                      settings left into the one they point at; a row
+                      after keeping an edit this device owes of a note
+                      as a copy, and merging a labels or devices record
+                      the settings left into the one they point at; a row
                       carrying one of our change ids retires that outbox
                       row and is not imported; a note checkpoint cut after
                       this device's history forks it; an account record's
@@ -485,7 +486,7 @@ trap:
     - mobile/lib/notes/list/widgets/confirm_delete_forever.dart
 ```
 
-A copy is an independent note. `keep_as_copy` builds it with
+A copy is an independent note. `behind_horizon` builds it with
 `LoroDocument::from_local` from this device's whole document of the
 note, history included, under a new id, and its first row on the
 account is a checkpoint of its own record. The fork's step 2 has
@@ -512,6 +513,61 @@ history view reads a record's own document and its retained
 checkpoints, and does not follow `forked_from`. `tests/notes.rs` and
 `tests/attachments.rs` each hold the test that fails the day this
 stops being true.
+
+## A tombstone forgets an owed edit unless the copy comes first
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/store.rs
+    - core/crates/keepclone-sync/src/apply.rs
+    - core/crates/keepclone-sync/src/fork.rs
+```
+
+`store::forget_record` drops the record row with its outbox and
+quarantine rows, so it takes the stored document, and with it every
+edit this device has not delivered: a sealed row, an edit only
+`due_at` marks, and the text an open editor merged into the document.
+The pull (step 4) runs before the seal (step 8), so an edit typed since
+the last seal is never in the outbox when a tombstone arrives.
+ADR-0013 says that edit comes back as a note of its own, and the one
+place it still exists is the stored document between reading the
+record and forgetting it. `apply.rs`'s tombstone arm calls
+`fork::deleted_elsewhere` there, in the page's transaction, before
+the picture deletes and the forget:
+
+```text
+SD  a tombstone for a note this device owes an edit of
+
+ pull page ── tombstone ─▶ apply_tombstone
+   a note held here, not this device's own delete, owing an edit
+   (due_at or outbox rows), not in this device's trash?
+     copy = the note's state alone (export_checkpoint, then
+            from_checkpoint) + forked_from, copy_cause =
+            deleted_elsewhere, a rank above every note, a new id,
+            due now; every picture sealed again, one with no bytes or
+            no key here left off; a row in sync_notices
+   queue_deletes_of_note        the copy names none of the addresses
+   forget_record
+ seal ─▶ the copy's first row is a checkpoint ─▶ push
+```
+
+**The copy starts with no history**, unlike the horizon copy: the purge
+deleted the note's history on the account, which is what the person
+asked for, and a copy carrying it would put it back under another id.
+**A note in this device's trash gets no copy**: the person here put it
+there or saw it there, and the account agrees it is gone; that also
+drops an edit that is only a trashing (ADR-0013's revisions of
+2026-08-12 and 2026-09-24). Its cost is an edit typed here, then a
+trashing pulled from elsewhere and a delete forever there, all before
+this device's next push: dropped.
+
+`forget_record`'s other caller, `pass.rs`'s delete step, is this
+device's own delete forever answered by the server, and makes no copy:
+the person here asked for it. An account record's tombstone makes none
+either. A delta this device pushes after the tombstone reached the
+server — the purge landing between this device's pull and its push —
+is not caught here: the server stores it under the purged id.
 
 ## A write that removes a name cuts its record's history
 

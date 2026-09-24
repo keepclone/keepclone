@@ -24,6 +24,14 @@ const _notice = Notice(
   cause: NoticeCause.horizon,
 );
 
+/// The same copy, kept because the note was deleted for good on another
+/// device while this one owed an edit of it.
+const _deletedElsewhere = Notice(
+  noteId: 'note-1',
+  copyId: 'copy-1',
+  cause: NoticeCause.deletedElsewhere,
+);
+
 void main() {
   group('the banner over the list', () {
     testWidgets('a notice already unacknowledged at mount raises it', (
@@ -33,7 +41,10 @@ void main() {
 
       await world.pumpList(tester);
 
-      expect(find.text(copyNoticeSentence), findsOneWidget);
+      expect(
+        find.text(copyNoticeSentence(NoticeCause.horizon)),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a NoticeRaised on the stream raises it without a reload', (
@@ -41,13 +52,16 @@ void main() {
     ) async {
       final world = _World();
       await world.pumpList(tester);
-      expect(find.text(copyNoticeSentence), findsNothing);
+      expect(find.text(copyNoticeSentence(NoticeCause.horizon)), findsNothing);
 
       world.notices = const [_notice];
       await world.presence.readNotices();
       await tester.pump();
 
-      expect(find.text(copyNoticeSentence), findsOneWidget);
+      expect(
+        find.text(copyNoticeSentence(NoticeCause.horizon)),
+        findsOneWidget,
+      );
     });
 
     testWidgets('Not now hides it for this run and tells the core '
@@ -58,7 +72,7 @@ void main() {
       await tester.tap(find.text(notNowLabel));
       await tester.pump();
 
-      expect(find.text(copyNoticeSentence), findsNothing);
+      expect(find.text(copyNoticeSentence(NoticeCause.horizon)), findsNothing);
       check(
         world.core.commands.whereType<Command_AcknowledgeNotice>(),
         because: 'acknowledging destroys the only record of the copy',
@@ -79,6 +93,60 @@ void main() {
       expect(find.byType(CopyReviewScreen), findsOneWidget);
       expect(find.text(copyHeading), findsOneWidget);
       expect(find.text(accountHeading), findsOneWidget);
+    });
+  });
+
+  group('what happened, said by cause', () {
+    testWidgets('a copy of a note deleted elsewhere says so over the list, '
+        'and not that the device was away', (tester) async {
+      final world = _World(notices: const [_deletedElsewhere]);
+
+      await world.pumpList(tester);
+
+      expect(
+        find.text(copyNoticeSentence(NoticeCause.deletedElsewhere)),
+        findsOneWidget,
+      );
+      expect(find.text(copyNoticeSentence(NoticeCause.horizon)), findsNothing);
+    });
+
+    testWidgets('its review says the note was deleted and shows the copy '
+        'alone', (tester) async {
+      final world = _World(
+        notices: const [_deletedElsewhere],
+        notes: {'copy-1': aNote(body: 'only mine')},
+      );
+
+      await world.pumpReview(tester, notice: _deletedElsewhere);
+
+      expect(
+        find.text(copyReviewLead(NoticeCause.deletedElsewhere)),
+        findsOneWidget,
+      );
+      expect(
+        find.text(copySubheading(NoticeCause.deletedElsewhere)),
+        findsOneWidget,
+      );
+      expect(find.text(copyReviewLead(NoticeCause.horizon)), findsNothing);
+      expect(find.text(copyAloneExplanation), findsOneWidget);
+      expect(find.text('only mine'), findsOneWidget);
+      expect(find.text(keepBothLabel), findsOneWidget);
+    });
+
+    testWidgets('a horizon copy keeps its own words', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+
+      await world.pumpReview(tester);
+
+      expect(find.text(copyReviewLead(NoticeCause.horizon)), findsOneWidget);
+      expect(find.text(copySubheading(NoticeCause.horizon)), findsOneWidget);
+      expect(
+        find.text(copyReviewLead(NoticeCause.deletedElsewhere)),
+        findsNothing,
+      );
     });
   });
 
@@ -557,11 +625,14 @@ final class _World {
   }
 
   /// The review screen on its own, as the banner pushes it.
-  Future<void> pumpReview(WidgetTester tester) async {
+  Future<void> pumpReview(
+    WidgetTester tester, {
+    Notice notice = _notice,
+  }) async {
     await _start(tester);
     await tester.pumpWidget(
       MaterialApp(
-        home: CopyReviewScreen(presence: presence, notice: _notice),
+        home: CopyReviewScreen(presence: presence, notice: notice),
       ),
     );
     await tester.pumpAndSettle();

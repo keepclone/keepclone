@@ -1399,10 +1399,11 @@ class NoteWithPicturesTooLarge {
           pictureCount == other.pictureCount;
 }
 
-/// A copy a device behind the horizon made of a note. Both ids are on
-/// it, so a review screen reaches either side without guessing.
+/// A copy this device made of a note, and why. Both ids are on it, so a
+/// review screen reaches either side without guessing; the note may be
+/// gone, where it was deleted for good elsewhere.
 class Notice {
-  /// The note, as the account holds it.
+  /// The note, as the account holds it, or held it before a purge.
   final String noteId;
 
   /// The copy, holding what this device had.
@@ -1428,9 +1429,17 @@ class Notice {
           cause == other.cause;
 }
 
-/// Why a copy was made. One cause today, and a variant rather than a
-/// string so a shell switches on it (ADR-0040).
-enum NoticeCause { horizon }
+/// Why a copy was made: a variant rather than a string so a shell
+/// switches on it, and says what happened in words true of the case.
+enum NoticeCause {
+  /// This device came back further behind than a checkpoint keeps, and
+  /// its edit could not be merged (ADR-0040).
+  horizon,
+
+  /// The note was deleted for good on another device while this one
+  /// still owed an edit of it (ADR-0013).
+  deletedElsewhere,
+}
 
 @freezed
 sealed class Operation with _$Operation {

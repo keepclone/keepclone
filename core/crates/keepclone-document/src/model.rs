@@ -619,7 +619,9 @@ pub enum MetaKey {
     /// Text: the id of the note this one is a copy of (ADR-0027).
     ForkedFrom,
     /// Text: why the copy was made; `horizon` for a device that came back
-    /// further behind than a checkpoint keeps (ADR-0040).
+    /// further behind than a checkpoint keeps (ADR-0040), and
+    /// `deleted_elsewhere` for one that owed an edit of a note deleted
+    /// for good on another device (ADR-0013).
     CopyCause,
 }
 

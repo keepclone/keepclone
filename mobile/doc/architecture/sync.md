@@ -66,7 +66,7 @@ answers:
   Schedule:  three absolute instants
   HeldRows:  the rows this device is not sending and the versions it
              could not apply, neither carrying a payload
-  Notices:   a copy a horizon kept, by note id and copy id
+  Notices:   a copy the core kept, by note id, copy id and cause
 does not answer:
   a storage figure:   ADR-0035's bytes-used is in no Reply, so the sync
                       screen draws no bar — only the account state, what
@@ -231,16 +231,23 @@ it is `MaterialApp`'s, above the phase. So the sync screen and the copy
 review are handed the presence as a constructor argument rather than
 reading it from their context.
 
-## The copy a horizon kept
+## The copy the core kept
 
 A device away for longer than the compaction horizon cannot have its
-edit merged, so the core keeps it as an ordinary note ranked above every
-other (`keep_as_copy`, `ADR-0027`). Nothing about that note says it is a
-copy — after the notes list landed, the account simply shows a duplicate
-at the top.
+edit merged, and one that owed an edit of a note deleted for good on
+another device has no note to merge it into; either way the core keeps
+the edit as an ordinary note ranked above every other (`ADR-0027`,
+`ADR-0013`). Nothing about that note says it is a copy — the account
+simply shows a duplicate at the top, or a note the person did not make
+here.
 
-The banner is what explains it, where it appears. *Not now* hides it for
-this run and acknowledges nothing, so the next `Start` raises it again:
+The banner is what explains it, where it appears. **What it says is the
+notice's cause** (`copy_words.dart`): "away too long" is false of a note
+deleted elsewhere, so the banner, the review's lead and the copy's
+subheading each have a sentence per `NoticeCause`. A copy of a deleted
+note always stands alone in the review: its note answers `NoSuchNote`.
+*Not now* hides it for this run and acknowledges nothing, so the next
+`Start` raises it again:
 `AcknowledgeNotice` destroys the only record that the note is a copy,
 and a dismissal must not do that.
 

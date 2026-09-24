@@ -1,15 +1,26 @@
-//! A device back after more than the horizon (ADR-0040): a note's
-//! checkpoint is cut after the history this device holds of it, so
-//! nothing it pulls will ever import. The device keeps what it had as a
-//! copy, resets the note to the account's state, and says so (ADR-0027's
-//! keep-both, for this one case). Only the device behind forks: a delta
-//! another writer pushed without pulling is held by its receiver.
+//! The two cases in which a device keeps an edit it owes as a note of its
+//! own, and says so.
+//!
+//! **Behind the horizon** (ADR-0040): a note's checkpoint is cut after
+//! the history this device holds of it, so nothing it pulls will ever
+//! import. The device keeps what it had as a copy, resets the note to
+//! the account's state, and says so (ADR-0027's keep-both, for this one
+//! case). Only the device behind forks: a delta another writer pushed
+//! without pulling is held by its receiver.
+//!
+//! **Deleted for good elsewhere** (ADR-0013): a tombstone arrives for a
+//! note this device still owes an edit of. The tombstone wins for the
+//! note; what this device had comes back as a new note holding the
+//! note's state and none of its history, which is what the purge asked
+//! to delete.
 //!
 //! **A picture both notes would show is sealed again for the copy**
 //! (ADR-0014 §4). Two notes at one address means removing the picture
 //! from either deletes it for both, which is a picture lost; a fresh
 //! content key gives the copy an address of its own, and the note that
-//! stays keeps the one it had.
+//! stays keeps the one it had. A purged note stays nowhere, but its
+//! deletes are already queued for every address it named, so the copy
+//! takes none of them.
 
 use keepclone_crypto::blob_envelope::{open_blob, seal_blob};
 use keepclone_crypto::keyring::Keyring;
@@ -27,8 +38,12 @@ use crate::header::RecordType;
 use crate::status::error_types;
 use crate::store::{self, NoticeRow, RecordRow};
 
-/// The cause a copy made here carries in `copy_cause`.
+/// The cause a copy made behind the horizon carries in `copy_cause`.
 pub const HORIZON_CAUSE: &str = "horizon";
+
+/// The cause a copy of a note deleted for good elsewhere carries in
+/// `copy_cause`: the old client's name for it (ADR-0013).
+pub const DELETED_ELSEWHERE_CAUSE: &str = "deleted_elsewhere";
 
 /// Forks `note` on its checkpoint `arriving`, all in the caller's
 /// transaction: a copy of what this device owes, the note's rows dropped,
@@ -49,10 +64,14 @@ pub(crate) fn behind_horizon(
         let reason = error_types::MALFORMED_PAYLOAD;
         return unapplied(reason, Some(RecordType::Note));
     }
-    let owed = note.due_at.is_some()
-        || !store::outbox_rows_of(db, &note.record_id)?.is_empty();
-    if owed {
-        keep_as_copy(db, peer, keyring, &note, &reset, now_millis)?;
+    if owes_an_edit(db, &note)? {
+        let kept = Kept {
+            document: LoroDocument::from_local(peer, &note.document)?,
+            note_id: &note.record_id,
+            cause: HORIZON_CAUSE,
+            sealed_again: addresses_of(&reset),
+        };
+        keep_as_copy(db, peer, keyring, kept, now_millis)?;
     }
     store::forget_rows_of(db, &note.record_id)?;
     let version = reset.version();
@@ -71,7 +90,73 @@ pub(crate) fn behind_horizon(
     Ok(None)
 }
 
-/// A new note holding this device's state of `note`, marked as its copy
+/// Keeps what this device owes of `note`, whose tombstone has just
+/// arrived, as a note of its own, in the caller's transaction and before
+/// the note is forgotten (ADR-0013). The copy holds the note's state and
+/// none of its history, and every picture it shows under an address of
+/// its own.
+///
+/// **No copy** of a record that is not a note, of one owing nothing, or
+/// of one in this device's trash: the person here put it there or saw it
+/// there, and the account agrees it is gone. That last also drops an
+/// edit that is only a trashing, as ADR-0013's 2026-08-12 revision says.
+/// This device's own delete owes nothing by construction: the pass
+/// sends its deletes before it pulls and forgets the record on the
+/// answer, so its tombstone comes back to a record already gone;
+/// `delete_record` drops its outbox and `due_at`, and a write to a
+/// tombstoned record is refused.
+pub(crate) fn deleted_elsewhere(
+    db: &Connection,
+    peer: u64,
+    keyring: &Keyring,
+    note: &RecordRow,
+    now_millis: i64,
+) -> Result<(), SyncError> {
+    let is_a_note = note.record_type == RecordType::Note.wire_name()
+        && !note.document.is_empty();
+    if !is_a_note || !owes_an_edit(db, note)? {
+        return Ok(());
+    }
+    let held = LoroDocument::from_local(peer, &note.document)?;
+    if matches!(held.meta(MetaKey::TrashedAt), Some(MetaValue::Integer(_))) {
+        return Ok(());
+    }
+    let state = held.export_checkpoint()?;
+    let document = LoroDocument::from_checkpoint(peer, &state)?;
+    let kept = Kept {
+        sealed_again: addresses_of(&document),
+        document,
+        note_id: &note.record_id,
+        cause: DELETED_ELSEWHERE_CAUSE,
+    };
+    keep_as_copy(db, peer, keyring, kept, now_millis)
+}
+
+/// Whether this device holds a change of the record the account has not
+/// got: a row queued, or an edit not yet sealed.
+fn owes_an_edit(db: &Connection, note: &RecordRow) -> Result<bool, SyncError> {
+    Ok(note.due_at.is_some()
+        || !store::outbox_rows_of(db, &note.record_id)?.is_empty())
+}
+
+fn addresses_of(document: &LoroDocument) -> Vec<String> {
+    document
+        .attachments()
+        .into_iter()
+        .map(|entry| entry.hash)
+        .collect()
+}
+
+/// What a copy is made of: the document it starts from, the note it is a
+/// copy of and why, and the addresses it has to be given its own for.
+struct Kept<'a> {
+    document: LoroDocument,
+    note_id: &'a str,
+    cause: &'static str,
+    sealed_again: Vec<String>,
+}
+
+/// A new note holding `kept`'s document, marked as a copy of its note
 /// and ranked above every note, queued to push now, and its notice.
 ///
 /// Its pictures are decided before the marks, by ADR-0014 §4's table:
@@ -80,16 +165,16 @@ fn keep_as_copy(
     db: &Connection,
     peer: u64,
     keyring: &Keyring,
-    note: &RecordRow,
-    reset: &LoroDocument,
+    kept: Kept<'_>,
     now_millis: i64,
 ) -> Result<(), SyncError> {
-    let mut copy = LoroDocument::from_local(peer, &note.document)?;
+    let mut copy = kept.document;
     copy.stamp_commits_at(now_millis / 1000);
-    reseal_shared_pictures(db, keyring, &mut copy, reset, now_millis)?;
+    let sealed_again = &kept.sealed_again;
+    reseal_shared_pictures(db, keyring, &mut copy, sealed_again, now_millis)?;
     let marks = [
-        (MetaKey::ForkedFrom, note.record_id.clone()),
-        (MetaKey::CopyCause, HORIZON_CAUSE.to_owned()),
+        (MetaKey::ForkedFrom, kept.note_id.to_owned()),
+        (MetaKey::CopyCause, kept.cause.to_owned()),
     ];
     for (key, value) in marks {
         copy.set_meta(key, MetaValue::Text(value))?;
@@ -110,8 +195,8 @@ fn keep_as_copy(
         db,
         &NoticeRow {
             copy_id,
-            note_id: note.record_id.clone(),
-            cause: HORIZON_CAUSE.to_owned(),
+            note_id: kept.note_id.to_owned(),
+            cause: kept.cause.to_owned(),
         },
     )
 }
@@ -135,6 +220,11 @@ fn keep_as_copy(
 /// queues the blob's delete (§5) and takes it off both, which is the one
 /// wrong answer that costs a picture rather than a download.
 ///
+/// **A note deleted for good elsewhere stays nowhere**, and its purge
+/// deletes every address it named, so `sealed_again` is every picture
+/// the copy shows: each is sealed again, and one with no bytes or no key
+/// here is left off and goes with the purged note.
+///
 /// **The list is the draw order** (ADR-0034), and an entry's place in it
 /// is where it was first added, so a re-sealed picture put back lands
 /// wherever its new tag falls and the copy draws an order the note never
@@ -145,23 +235,21 @@ fn reseal_shared_pictures(
     db: &Connection,
     keyring: &Keyring,
     copy: &mut LoroDocument,
-    reset: &LoroDocument,
+    sealed_again: &[String],
     now_millis: i64,
 ) -> Result<(), SyncError> {
-    let staying: Vec<String> = reset
-        .attachments()
-        .into_iter()
-        .map(|entry| entry.hash)
-        .collect();
     let entries = copy.attachments();
-    if !entries.iter().any(|entry| staying.contains(&entry.hash)) {
+    if !entries
+        .iter()
+        .any(|entry| sealed_again.contains(&entry.hash))
+    {
         return Ok(());
     }
     for entry in &entries {
         copy.remove_attachment(&entry.hash)?;
     }
     for entry in entries {
-        let hash = if staying.contains(&entry.hash) {
+        let hash = if sealed_again.contains(&entry.hash) {
             let Some(sealed) = resealed(db, keyring, &entry.hash)? else {
                 continue;
             };

@@ -58,7 +58,7 @@ pub use engine::{
     TailAsLargeAsCheckpoint,
 };
 pub use error::SyncError;
-pub use fork::HORIZON_CAUSE;
+pub use fork::{DELETED_ELSEWHERE_CAUSE, HORIZON_CAUSE};
 pub use header::{GENERATION, RecordType};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use http::native::NativeHttp;

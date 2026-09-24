@@ -1058,9 +1058,14 @@ other two reasons clear when the fact behind them does, so a "try again"
 on them would be a button that does nothing. A retry naming a record
 holding no rejected row is `NoHeldRow` rather than a silent `Done`.
 
-A device that came back further behind than the account keeps writes a
-copy of its note (ADR-0027, ADR-0040) and the copy is raised as
+A device writes a copy of a note in two cases, and the copy is raised as
 `NoticeRaised { note_id, copy_id, cause }`, listed until acknowledged.
+`cause` is which: `Horizon`, a device that came back further behind than
+the account keeps (ADR-0027, ADR-0040), where the note is still there
+to compare; `DeletedElsewhere`, a device that owed an edit of a note
+deleted for good on another one (ADR-0013), where `note_id` names a
+note no read finds. A shell words each cause on its own, because a
+sentence true of one is false of the other.
 The notices are raised off the engine's ledger rather than off the
 pass's own answer, so a copy written before a restart still reaches the
 next shell; a cause this build does not know is in no list, because a

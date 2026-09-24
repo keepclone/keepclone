@@ -7,7 +7,7 @@
 //! `cfg` and imports nothing of the engine, so a browser build compiles
 //! it. The conversion is one hand-written function per row.
 
-use keepclone_sync::{Clock, HORIZON_CAUSE, Http};
+use keepclone_sync::{Clock, DELETED_ELSEWHERE_CAUSE, HORIZON_CAUSE, Http};
 
 use super::messages::{
     CoreEvent, Failure, HeldRow, HoldReason, Notice, NoticeCause,
@@ -144,6 +144,7 @@ fn quarantined_row(detail: &account::QuarantinedRow) -> QuarantinedRow {
 fn notice(entry: &account::ForkNotice) -> Option<Notice> {
     let cause = match entry.cause.as_str() {
         HORIZON_CAUSE => NoticeCause::Horizon,
+        DELETED_ELSEWHERE_CAUSE => NoticeCause::DeletedElsewhere,
         _ => return None,
     };
     Some(Notice {

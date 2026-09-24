@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-08-13, 2026-08-19, 2026-09-14]
+revised: [2026-08-13, 2026-08-19, 2026-09-14, 2026-09-24]
 rationale:
   - id: r1
     kind: logical
@@ -36,6 +36,13 @@ rationale:
       undoing a delete is acceptable, so an edit for a purged note is
       re-created as a note of its own and the user is told.
     owner: user
+  - id: r5
+    kind: preference
+    claim: >-
+      A note this device holds in its trash gets no copy when its
+      tombstone arrives, whatever edit it owes: the person here put it
+      there or saw it there, and the account agrees it is gone.
+    owner: user
 alternatives:
   - name: A separate deletion table
     rejected_because: >-
@@ -51,11 +58,18 @@ alternatives:
       It answers a different question. Any later write to a trashed note
       grants it another window, and a snapshot whose last edit predates
       its trashing comes due before anyone could see it.
+  - name: No copy only where the owed change is the trashing alone
+    rejected_because: >-
+      It needs a document query for what changed apart from `trashed_at`,
+      and brings back as a live copy a note the person trashed here after
+      editing it.
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0013
 binds:
   - frontend/lib/notes/**
   - core/crates/keepclone-core/src/application/**
+  - core/crates/keepclone-sync/src/apply.rs
+  - core/crates/keepclone-sync/src/fork.rs
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
   - doc/architecture/deletion.md
 detail:
@@ -383,3 +397,34 @@ cost of a permanent trail. That trade was rejected.
   forgets its cursor and re-reads the log, and the tombstone is still never
   the evidence for that device
   (`frontend/doc/architecture/rejoining-an-account.md`).
+
+- **2026-09-24** — **A tombstone that arrives is evidence too**, and the
+  owed edit is kept on it (task `B088`). The reasoning above is written
+  about the device that finds a purge by absence; a device still in step
+  learns of the same purge from its tombstone, and forgetting the record
+  there takes whatever it had not delivered — a sealed row, an edit not
+  yet sealed, the text of a note held open. r4 is the same promise either
+  way: the edit comes back as a note of its own, ranked first, under a
+  new id, and the user is told, with a cause of its own so the telling is
+  true of what happened.
+
+  **The copy is the note's state and none of its history.** "Only the
+  server-side version history is gone, which is what the user asked to
+  delete" is taken as written: a copy carrying the purged history would
+  return it to the account under another id. So the copy starts where
+  this device's document stood, as a checkpoint of its own, and every
+  picture it shows is sealed again at an address of its own, because the
+  purge deletes each address the note named.
+
+  **A note in this device's trash gets no copy** (r5, a preference as r4
+  is).
+  The 2026-08-12 entry drops an edit that is itself a trashing; this
+  widens it to every note this device holds in its trash. The trash is
+  read-only, so what such a note owes is the trashing or an edit made
+  before it, and the person here either put it there or saw it there;
+  the account agrees it is gone. The alternative — no copy only where the
+  owed change is the trashing alone — would bring back as a live copy a
+  note the person trashed here after editing it. What this gives up is an
+  edit typed here, then a trashing pulled from elsewhere, then a delete
+  forever there, all before this device's next push: dropped.
+

@@ -3073,6 +3073,7 @@ impl SseDecode for keepclone_core::application::messages::NoticeCause {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
             0 => keepclone_core::application::messages::NoticeCause::Horizon,
+1 => keepclone_core::application::messages::NoticeCause::DeletedElsewhere,
             _ => unreachable!("Invalid variant for NoticeCause: {}", inner),
         };
     }
@@ -5567,11 +5568,10 @@ impl flutter_rust_bridge::IntoDart
 {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self.0 {
-            keepclone_core::application::messages::NoticeCause::Horizon => {
-                0.into_dart()
-            }
-            _ => unreachable!(),
-        }
+                    keepclone_core::application::messages::NoticeCause::Horizon => 0.into_dart(),
+keepclone_core::application::messages::NoticeCause::DeletedElsewhere => 1.into_dart(),
+                    _ => unreachable!(),
+                }
     }
 }
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
@@ -7750,17 +7750,9 @@ impl SseEncode for keepclone_core::application::messages::NoticeCause {
         self,
         serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
     ) {
-        <i32>::sse_encode(
-            match self {
-                keepclone_core::application::messages::NoticeCause::Horizon => {
-                    0
-                }
-                _ => {
-                    unimplemented!("");
-                }
-            },
-            serializer,
-        );
+        <i32>::sse_encode(match self {keepclone_core::application::messages::NoticeCause::Horizon => { 0 }
+keepclone_core::application::messages::NoticeCause::DeletedElsewhere => { 1 }
+ _ => { unimplemented!(""); }}, serializer);
     }
 }
 

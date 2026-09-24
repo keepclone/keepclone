@@ -972,6 +972,53 @@ fn a_horizon_copy_draws_its_pictures_in_the_order_the_note_had() {
     );
 }
 
+/// A note purged elsewhere takes every address it named with it: the
+/// device that purged it queued their deletes (§5). So the copy of an
+/// edit owed for it shows each picture under an address of its own, and
+/// leaves off one this device holds no bytes for (D020's rule).
+#[test]
+fn a_copy_of_a_note_purged_elsewhere_keeps_every_picture_it_can_open() {
+    let picture = b"the laptop's picture".to_vec();
+    let account = Account::new();
+    let mut laptop = account.device();
+    let mut phone = account.device();
+    let note_id = laptop.create_note("a holiday");
+    let held = attach(&mut laptop, &note_id, &picture);
+    laptop.settle();
+    transfer(&mut laptop);
+    phone.pass();
+    let not_held = attach(&mut phone, &note_id, b"the phone's picture");
+    phone.settle();
+    transfer(&mut phone);
+    laptop.pass();
+    assert!(!holds(&mut laptop, &not_held));
+    account.server.answer_pushes_with(Some(503));
+    laptop.type_into(&note_id, " and back");
+    laptop.settle();
+    account.server.answer_pushes_with(None);
+    phone.engine.delete_record(&note_id).unwrap();
+    phone.settle();
+    transfer(&mut phone);
+
+    laptop.pass();
+    transfer(&mut laptop);
+    let mut stranger = account.device();
+    stranger.pass();
+    transfer(&mut stranger);
+
+    assert!(account.server.blob_is_deleted(&held), "the delete went out");
+    assert!(account.server.blob_is_deleted(&not_held));
+    let copy_id = laptop.engine.fork_notices().unwrap()[0].copy_id.clone();
+    let copied = addresses(&mut laptop, &copy_id);
+    assert_eq!(copied.len(), 1, "the picture with no bytes is left off");
+    assert_ne!(copied[0], held, "sealed again under an address of its own");
+    assert_eq!(addresses(&mut stranger, &copy_id), copied);
+    let Some(sealed) = stranger.engine.blob_bytes(&copied[0]).unwrap() else {
+        panic!("the copy's picture never reached the account")
+    };
+    assert_eq!(open_blob(&account.keyring, &sealed).unwrap(), picture);
+}
+
 /// **The measurement, printed rather than asserted.** A forked copy
 /// re-seals inside the pull page's transaction, and the core's storage
 /// is one synchronous connection: whatever this costs is what a

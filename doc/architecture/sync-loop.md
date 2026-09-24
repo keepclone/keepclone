@@ -152,8 +152,9 @@ supersedes.** Every row is a CRDT change or state
 ([ADR-0039](../adr/0039-a-note-is-a-crdt-document-of-our-own.md)); importing
 the same rows in any order leaves every device on one value. Two devices
 setting different keys of a map both keep theirs, and two setting the same
-key converge on one. The engine detects no conflict; the one fork left is
-a note's, on a device behind the horizon.
+key converge on one. The engine detects no conflict; the copies left are
+a note's, on a device behind the horizon and on one owing an edit of a
+note deleted for good elsewhere.
 
 ## Forks: a device back after the horizon keeps its edit as a copy
 
@@ -192,6 +193,25 @@ which says what the picture left off costs).
 device pushed without pulling, built on history before a checkpoint, is
 held in quarantine. The writer is the one behind, and it forks when it pulls;
 were every receiver to fork, each would make its own copy of one edit.
+
+## A note deleted elsewhere keeps the edit this device owed, as a copy
+
+**A tombstone wins for the note, and an edit this device still owed of
+it comes back as a note of its own**
+([ADR-0013](../adr/0013-deletion-via-tombstone-and-purge.md)): the same
+copy as a fork's — a new random id, `forked_from` naming the note,
+ranked first, a notice the shell shows — with `copy_cause:
+deleted_elsewhere`, made in the pull page's transaction before the note
+is forgotten. It holds the note's state and none of its history, which
+is what the purge deleted, and every picture it shows sealed again,
+since the purge deletes each address the note named.
+
+No copy of a note owing nothing, nor of one in this device's trash: the
+person here put it there or saw it there, and an edit that is only a
+trashing is dropped with it. The core's trap
+([`sync.md`](../../core/doc/architecture/sync.md#a-tombstone-forgets-an-owed-edit-unless-the-copy-comes-first))
+has the sequence. A device that finds a purge by absence, after a
+rejoin, is the next section's and is not built.
 
 ## A device that rejoins starts the log over
 

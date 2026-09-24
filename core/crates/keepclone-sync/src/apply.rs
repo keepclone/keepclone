@@ -64,8 +64,9 @@ pub struct Reader<'a> {
 
 impl Reader<'_> {
     /// One row of a pull page. A tombstone forgets its record, after
-    /// merging a labels or devices record the settings do not point at
-    /// into the one they do. A row carrying one of this device's change
+    /// keeping an edit this device owes of a note as a copy, and merging
+    /// a labels or devices record the settings do not point at into the
+    /// one they do. A row carrying one of this device's change
     /// ids retires that outbox row (its ack was lost) and is not
     /// imported, and neither is a row whose `seq` this process pushed. A
     /// note a fork resets is added to `resets`.
@@ -83,18 +84,7 @@ impl Reader<'_> {
         resets: &mut BTreeSet<String>,
     ) -> Result<bool, SyncError> {
         if row.deleted {
-            let held_here = store::record(db, &row.record_id)?
-                .is_some_and(|record| !record.tombstoned);
-            account_records::merge_deleted_into_adopted(
-                db,
-                self.peer,
-                &row.record_id,
-                self.settings_id,
-                self.now_millis,
-            )?;
-            blobs::queue_deletes_of_note(db, self.peer, &row.record_id)?;
-            store::forget_record(db, &row.record_id)?;
-            return Ok(held_here);
+            return self.apply_tombstone(db, &row.record_id);
         }
         if own_sequences.remove(&row.seq) {
             return Ok(false);
@@ -123,6 +113,33 @@ impl Reader<'_> {
             store::hold_row(db, &held)?;
         }
         Ok(true)
+    }
+
+    /// A record deleted for good on the account. An edit this device
+    /// owes of a note is kept as a note of its own first, while the
+    /// stored document still holds it: the picture deletes and the
+    /// forget below take everything of the note (`fork.rs`).
+    fn apply_tombstone(
+        &self,
+        db: &Connection,
+        record_id: &str,
+    ) -> Result<bool, SyncError> {
+        let held = store::record(db, record_id)?;
+        let held_here = held.as_ref().is_some_and(|record| !record.tombstoned);
+        if let Some(record) = &held {
+            let now = self.now_millis;
+            fork::deleted_elsewhere(db, self.peer, self.keyring, record, now)?;
+        }
+        account_records::merge_deleted_into_adopted(
+            db,
+            self.peer,
+            record_id,
+            self.settings_id,
+            self.now_millis,
+        )?;
+        blobs::queue_deletes_of_note(db, self.peer, record_id)?;
+        store::forget_record(db, record_id)?;
+        Ok(held_here)
     }
 
     /// Every held row, oldest first; a record's chain stops at its first

@@ -50,9 +50,11 @@ under new UUIDs — never silently discarding them, never silently undoing a
 delete. It restores rather than asking, and says afterwards how many notes
 it affected: what it would be asking about is a choice this decision has
 already made either way, and a modal in front of someone who has just signed
-back in would leave the edits in limbo until they answered. The Dart
-client's rejoin pass does this; the core's engine does not
-([`sync-loop.md`](sync-loop.md)).
+back in would leave the edits in limbo until they answered. The core's
+engine does this when a note's tombstone arrives while the device owes an
+edit of it, unless the note is in this device's trash; finding a purge by
+absence on a rejoin is the Dart client's rejoin pass and not yet the
+core's ([`sync-loop.md`](sync-loop.md)).
 
 ## A nearby timestamp is not the timestamp
 

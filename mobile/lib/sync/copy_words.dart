@@ -8,16 +8,29 @@
 /// **None of it is Google Keep's wording.** Keep has no equivalent
 /// surface — it resolves concurrent edits without telling anyone — so
 /// there is nothing to match, and all of this is this app's own.
+///
+/// **What happened is said by cause.** A copy kept because this device
+/// was away too long and one kept because the note was deleted for good
+/// elsewhere are different facts, and a sentence true of one is false of
+/// the other.
 library;
+
+import '../core/core_bindings.dart';
 
 /// What the banner over the notes list says.
 ///
 /// The copy is already a real note, ranked above every other, so the
-/// list is silently showing a duplicate. This is what explains it, where
-/// it appears.
-const String copyNoticeSentence =
+/// list is silently showing a duplicate — or, where the note was deleted
+/// elsewhere, a note the person did not make here. This is what explains
+/// it, where it appears.
+String copyNoticeSentence(NoticeCause cause) => switch (cause) {
+  NoticeCause.horizon =>
     'This device was away too long to merge an edit, so it was kept as a '
-    'separate copy.';
+        'separate copy.',
+  NoticeCause.deletedElsewhere =>
+    'A note you had changed here was deleted on another device, so your '
+        'changes were kept as a new note.',
+};
 
 /// Opens the review. The other action hides the banner for this run and
 /// tells the core nothing: acknowledging would destroy the only record
@@ -29,10 +42,16 @@ const String notNowLabel = 'Not now';
 const String copyReviewTitle = 'The kept copy';
 
 /// What the comparison says above the two versions.
-const String copyReviewLead =
+String copyReviewLead(NoticeCause cause) => switch (cause) {
+  NoticeCause.horizon =>
     'This device was away for longer than the account keeps its history, '
-    'so the edit it was carrying could not be merged into the note. It '
-    'was kept as a separate note rather than thrown away.';
+        'so the edit it was carrying could not be merged into the note. It '
+        'was kept as a separate note rather than thrown away.',
+  NoticeCause.deletedElsewhere =>
+    'This note was deleted for good on another device while this device '
+        'still had changes that had not been sent. They were kept as a new '
+        'note rather than thrown away.',
+};
 
 /// The whole of the degraded case: the copy alone, because the note it
 /// was made from is not in this account any more.
@@ -86,9 +105,13 @@ const String couldNotReadTheNote =
     'The app could not read the note this copy was made from just now, '
     'so there is nothing to compare it with. Try again in a moment.';
 
-/// The copy: what this device was carrying when it came back.
+/// The copy: what this device was carrying when it came back, or when
+/// the note it was carrying changes of went.
 const String copyHeading = 'The copy';
-const String copySubheading = 'What this device had when it came back';
+String copySubheading(NoticeCause cause) => switch (cause) {
+  NoticeCause.horizon => 'What this device had when it came back',
+  NoticeCause.deletedElsewhere => 'What this device had',
+};
 
 /// The note the copy was made against: what the account settled on.
 const String accountHeading = 'The note';

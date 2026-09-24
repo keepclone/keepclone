@@ -10,7 +10,7 @@ use keepclone_core::application::{
     Command, CoreEvent, Failure, HoldReason, NoticeCause, RecordKind, Reply,
     RowKind,
 };
-use keepclone_core::{Application, SettingValue};
+use keepclone_core::{Application, NoteOperation, SettingValue};
 use two_devices::{
     CADENCE, TwoDevices, a_note_behind_the_horizon, create_note, pass, send,
     send_as, status, status_events, sync, titled_note, type_body,
@@ -275,4 +275,55 @@ fn acknowledging_a_copy_takes_it_off_the_list_and_twice_is_refused() {
         }
     );
     assert!(notices(&mut shell).is_empty());
+}
+
+// ---- the copy a device owing an edit of a purged note kept ---------------
+
+/// The note is open here, with text typed into it that no pass has
+/// sealed, when another device deletes it for good. Answers its id.
+fn an_open_note_purged_elsewhere(
+    devices: &TwoDevices,
+    here: &mut two_devices::Device,
+) -> String {
+    let mut there = devices.device();
+    let note_id = titled_note(here, "list");
+    devices.clock.advance(CADENCE);
+    pass(here);
+    pass(&mut there);
+    here.open_note(&note_id).unwrap();
+    let text = "bread".to_owned();
+    here.edit_note(&note_id, NoteOperation::InsertText { at: 0, text })
+        .unwrap();
+    there.delete_record(&note_id).unwrap();
+    devices.clock.advance(CADENCE);
+    pass(&mut there);
+    note_id
+}
+
+#[test]
+fn text_typed_in_an_open_note_purged_elsewhere_is_kept_as_a_copy() {
+    let devices = TwoDevices::new();
+    let mut here = devices.device();
+    let note_id = an_open_note_purged_elsewhere(&devices, &mut here);
+    let mut shell = Application::new(here);
+
+    let (_, events) = send_as(&mut shell, 1, Command::SyncPass);
+
+    let raised: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::NoticeRaised { notice } => Some(notice.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(raised.len(), 1, "one notice");
+    assert_eq!(raised[0].note_id, note_id);
+    assert_ne!(raised[0].copy_id, note_id);
+    assert_eq!(raised[0].cause, NoticeCause::DeletedElsewhere);
+    assert_eq!(notices(&mut shell), raised);
+    let mut here = shell.into_account();
+    let copy = here.note(&raised[0].copy_id).unwrap();
+    assert_eq!(copy.title, "list");
+    assert_eq!(copy.plaintext(), "bread");
+    assert!(here.note(&note_id).is_err(), "the purge still wins");
 }

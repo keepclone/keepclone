@@ -7,10 +7,11 @@ import '../sync_presence.dart';
 /// What explains the duplicate at the top of the notes list.
 ///
 /// A device that was away for longer than the account keeps its history
-/// cannot have its edit merged, so the core keeps it as an ordinary note
-/// ranked above every other (ADR-0027). After that the list simply shows
-/// two notes that look alike, with nothing saying why — this is what
-/// says it, where it appears.
+/// cannot have its edit merged, and one whose note was deleted for good
+/// elsewhere has nothing to merge it into; either way the core keeps it
+/// as an ordinary note ranked above every other (ADR-0027, ADR-0013).
+/// After that the list simply shows a note with nothing saying why —
+/// this is what says it, where it appears, in the words of its cause.
 ///
 /// **The user is told, never asked.** *Not now* hides the banner for
 /// this run and acknowledges nothing, so the next `Command.Start`
@@ -37,7 +38,7 @@ class CopyNoticeBanner extends StatelessWidget {
         semanticLabel: 'A copy was kept',
       ),
       content: Text(
-        copyNoticeSentence,
+        copyNoticeSentence(notice.cause),
         style: theme.textTheme.bodyMedium?.copyWith(
           color: theme.colorScheme.onSecondaryContainer,
         ),

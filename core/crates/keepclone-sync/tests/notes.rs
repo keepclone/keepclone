@@ -1,5 +1,6 @@
 //! Notes through the engine: checkpoints cut at the horizon, a device's
-//! own history compacted, and the copy a device behind the horizon makes.
+//! own history compacted, the copy a device behind the horizon makes, and
+//! the copy a device owing an edit of a note purged elsewhere makes.
 #![allow(clippy::unwrap_used)]
 
 mod support;
@@ -8,7 +9,9 @@ use keepclone_crypto::keyring::Keyring;
 use keepclone_document::{
     Document, DocumentError, MapValue, MetaKey, MetaValue, SyncSurface,
 };
-use keepclone_sync::{HORIZON_CAUSE, RecordType, error_types};
+use keepclone_sync::{
+    DELETED_ELSEWHERE_CAUSE, HORIZON_CAUSE, RecordType, error_types,
+};
 use support::*;
 
 struct Account {
@@ -408,4 +411,299 @@ fn a_forked_note_fetches_again_a_delta_its_checkpoint_does_not_hold() {
     let text = laptop.note_text(&id);
     assert!(text.contains(" jam") && text.contains(" butter"), "{text}");
     assert!(!text.contains("bread"), "{text}");
+}
+
+// ---- an edit owed for a note purged elsewhere (ADR-0013) ----------------
+
+/// A note both devices hold, and another note the laptop holds beside
+/// it, all pushed: the second is what "ranked first" is measured
+/// against.
+struct Shared {
+    account: Account,
+    laptop: Device,
+    phone: Device,
+    id: String,
+    other: String,
+}
+
+fn a_note_on_both_devices() -> Shared {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let mut phone = account.device();
+    let other = laptop.create_note("another");
+    let mut ranked = laptop.stored_note(&other);
+    let rank = MetaValue::Text("n".to_owned());
+    ranked.set_meta(MetaKey::Rank, rank).unwrap();
+    ranked.commit();
+    laptop.write_note(&other, &ranked);
+    let id = laptop.create_note("list");
+    laptop.settle();
+    phone.pass();
+    Shared {
+        account,
+        laptop,
+        phone,
+        id,
+        other,
+    }
+}
+
+/// The phone deletes the note for good and the account purges it.
+fn purged_on(phone: &mut Device, id: &str) {
+    phone.engine.delete_record(id).unwrap();
+    phone.settle();
+}
+
+/// Types into the note and fails to push it: an outbox row owed.
+fn sealed_and_unsent(account: &Account, laptop: &mut Device, id: &str) {
+    laptop.type_into(id, " bread");
+    account.server.answer_pushes_with(Some(503));
+    laptop.settle();
+    account.server.answer_pushes_with(None);
+    assert_eq!(laptop.status().queued, 1);
+}
+
+fn trash_here(device: &mut Device, id: &str) {
+    let mut note = device.stored_note(id);
+    note.stamp_commits_at(device.seconds());
+    let at = MetaValue::Integer(device.seconds());
+    note.set_meta(MetaKey::TrashedAt, at).unwrap();
+    note.commit();
+    device.write_note(id, &note);
+}
+
+fn rank_of(device: &mut Device, id: &str) -> String {
+    match device.note(id).meta.get(&MetaKey::Rank) {
+        Some(MetaValue::Text(rank)) => rank.clone(),
+        other => panic!("no rank on {id}: {other:?}"),
+    }
+}
+
+/// The copy the notice names, checked against everything the notice and
+/// the copy's marks promise. Answers its id.
+fn the_copy_of(laptop: &mut Device, id: &str, other: &str) -> String {
+    let notices = laptop.engine.fork_notices().unwrap();
+    assert_eq!(notices.len(), 1, "one notice");
+    let copy_id = notices[0].copy_id.clone();
+    assert_ne!(copy_id, id);
+    assert_eq!(
+        (notices[0].note_id.as_str(), notices[0].cause.as_str()),
+        (id, DELETED_ELSEWHERE_CAUSE)
+    );
+    let copy = laptop.note(&copy_id);
+    assert_eq!(
+        copy.meta.get(&MetaKey::ForkedFrom),
+        Some(&MetaValue::Text(id.to_owned()))
+    );
+    assert_eq!(
+        copy.meta.get(&MetaKey::CopyCause),
+        Some(&MetaValue::Text(DELETED_ELSEWHERE_CAUSE.to_owned()))
+    );
+    assert!(rank_of(laptop, &copy_id) < rank_of(laptop, other));
+    copy_id
+}
+
+#[test]
+fn a_sealed_edit_owed_for_a_note_purged_elsewhere_is_kept_as_a_copy() {
+    let Shared {
+        account,
+        mut laptop,
+        mut phone,
+        id,
+        other,
+    } = a_note_on_both_devices();
+    sealed_and_unsent(&account, &mut laptop, &id);
+    purged_on(&mut phone, &id);
+
+    laptop.pass();
+
+    let copy_id = the_copy_of(&mut laptop, &id, &other);
+    assert_eq!(laptop.note_text(&copy_id), "list bread");
+}
+
+#[test]
+fn an_unsealed_edit_owed_for_a_note_purged_elsewhere_is_kept_as_a_copy() {
+    let Shared {
+        mut laptop,
+        mut phone,
+        id,
+        other,
+        ..
+    } = a_note_on_both_devices();
+    laptop.type_into(&id, " bread");
+    purged_on(&mut phone, &id);
+
+    laptop.pass();
+
+    let copy_id = the_copy_of(&mut laptop, &id, &other);
+    assert_eq!(laptop.note_text(&copy_id), "list bread");
+}
+
+/// The copy is a note of its own: the purged note leaves nothing behind
+/// on this device, and nothing reaches the account under its id.
+#[test]
+fn the_tombstone_still_wins_for_the_note_a_copy_was_kept_of() {
+    let Shared {
+        account,
+        mut laptop,
+        mut phone,
+        id,
+        ..
+    } = a_note_on_both_devices();
+    sealed_and_unsent(&account, &mut laptop, &id);
+    purged_on(&mut phone, &id);
+
+    laptop.pass();
+    laptop.settle();
+    laptop.settle();
+
+    assert!(!laptop.note_ids().contains(&id));
+    assert!(laptop.engine.read_note(&id).unwrap().is_none());
+    assert_eq!(laptop.status().queued, 0);
+    assert!(laptop.status().quarantined.is_empty());
+    let rows = account.server.rows_of(&id);
+    assert!(rows.iter().all(|row| row.deleted), "a row pushed under it");
+}
+
+#[test]
+fn a_note_purged_elsewhere_that_owes_nothing_here_leaves_no_copy() {
+    let Shared {
+        mut laptop,
+        mut phone,
+        id,
+        other,
+        ..
+    } = a_note_on_both_devices();
+    purged_on(&mut phone, &id);
+
+    laptop.pass();
+
+    assert!(laptop.engine.fork_notices().unwrap().is_empty());
+    assert_eq!(laptop.note_ids(), vec![other]);
+}
+
+/// ADR-0013's rule 1: the person here put the note in the trash, and the
+/// account agrees it is gone. An edit from before the trashing goes with
+/// it.
+#[test]
+fn a_note_in_this_devices_trash_purged_elsewhere_leaves_no_copy() {
+    let Shared {
+        account,
+        mut laptop,
+        mut phone,
+        id,
+        other,
+    } = a_note_on_both_devices();
+    laptop.type_into(&id, " bread");
+    trash_here(&mut laptop, &id);
+    account.server.answer_pushes_with(Some(503));
+    laptop.settle();
+    account.server.answer_pushes_with(None);
+    purged_on(&mut phone, &id);
+
+    laptop.pass();
+
+    assert!(laptop.engine.fork_notices().unwrap().is_empty());
+    assert_eq!(laptop.note_ids(), vec![other]);
+}
+
+/// ADR-0013's 2026-08-12 revision: an edit that is itself a trashing is
+/// dropped, not brought back as a copy.
+#[test]
+fn a_trashing_owed_for_a_note_purged_elsewhere_is_dropped() {
+    let Shared {
+        mut laptop,
+        mut phone,
+        id,
+        other,
+        ..
+    } = a_note_on_both_devices();
+    trash_here(&mut laptop, &id);
+    purged_on(&mut phone, &id);
+
+    laptop.pass();
+
+    assert!(laptop.engine.fork_notices().unwrap().is_empty());
+    assert_eq!(laptop.note_ids(), vec![other]);
+}
+
+/// ADR-0013: "only the server-side version history is gone, which is
+/// what the user asked to delete". A delta written against the note's
+/// history does not import into the copy, as it would into a copy that
+/// kept that history.
+#[test]
+fn a_copy_of_a_note_purged_elsewhere_holds_its_state_and_no_history() {
+    let Shared {
+        account,
+        mut laptop,
+        mut phone,
+        id,
+        other,
+    } = a_note_on_both_devices();
+    let mut writer = laptop.stored_note_as(ANOTHER_DEVICE, &id);
+    let since = SyncSurface::version(&writer);
+    writer.stamp_commits_at(laptop.seconds());
+    writer.insert_text(0, "cold ").unwrap();
+    writer.commit();
+    let against_history = SyncSurface::export_delta(&writer, &since).unwrap();
+    sealed_and_unsent(&account, &mut laptop, &id);
+    purged_on(&mut phone, &id);
+
+    laptop.pass();
+
+    let copy_id = the_copy_of(&mut laptop, &id, &other);
+    let mut copy = laptop.stored_note(&copy_id);
+    let imported = SyncSurface::import(&mut copy, &against_history);
+    assert_eq!(imported, Err(DocumentError::BehindCheckpoint));
+}
+
+#[test]
+fn a_copy_of_a_note_purged_elsewhere_reaches_another_device() {
+    let Shared {
+        account,
+        mut laptop,
+        mut phone,
+        id,
+        other,
+    } = a_note_on_both_devices();
+    sealed_and_unsent(&account, &mut laptop, &id);
+    purged_on(&mut phone, &id);
+
+    laptop.pass();
+    let copy_id = the_copy_of(&mut laptop, &id, &other);
+    laptop.settle();
+    let mut stranger = account.device();
+    stranger.pass();
+
+    let rows = account.server.rows_of(&copy_id);
+    assert_eq!(rows[0].kind.as_deref(), Some("checkpoint"));
+    assert_eq!(stranger.note_text(&copy_id), "list bread");
+    let copy = stranger.note(&copy_id);
+    assert_eq!(
+        copy.meta.get(&MetaKey::CopyCause),
+        Some(&MetaValue::Text(DELETED_ELSEWHERE_CAUSE.to_owned()))
+    );
+}
+
+/// `forget_record`'s other caller: the person here asked for the delete,
+/// and its tombstone coming back owes nothing.
+#[test]
+fn a_note_deleted_forever_here_leaves_no_copy_when_its_tombstone_returns() {
+    let Shared {
+        mut laptop,
+        mut phone,
+        id,
+        other,
+        ..
+    } = a_note_on_both_devices();
+    laptop.type_into(&id, " bread");
+    purged_on(&mut laptop, &id);
+    phone.pass();
+
+    laptop.pass();
+
+    assert!(laptop.engine.fork_notices().unwrap().is_empty());
+    assert!(phone.engine.fork_notices().unwrap().is_empty());
+    assert_eq!(laptop.note_ids(), vec![other.clone()]);
+    assert_eq!(phone.note_ids(), vec![other]);
 }
