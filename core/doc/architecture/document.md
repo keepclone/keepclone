@@ -447,7 +447,8 @@ goes. Four rules hold for all of them:
   of a ticked item holding an unticked row (Checkboxes), after an
   import, undo or redo; `strip_labels`, a purge taking a label's ids
   off an open note; and `write_trash_stamp`, a Trash or Restore of an
-  open note.
+  open note. One operation is a commit outside undo too:
+  `remove_attachment`, whose picture's bytes go with it.
 - **An operation that would change nothing writes nothing** — no commit,
   no undo step — because every change is a delta another device has to
   receive.
@@ -1065,7 +1066,9 @@ write_trash_stamp(stamp): sets the trash stamp, or clears it for
                           open note (ADR-0013)
 add_attachment(ref):      an identical reference writes nothing; the
                           same hash with other dimensions is a new add
-remove_attachment(hash):  every add of that hash
+remove_attachment(hash):  every add of that hash, not committed;
+                          through a session one commit outside undo
+                          (ADR-0014 §5)
 ```
 
 ### Anchors: a caret across an import
@@ -1154,6 +1157,7 @@ trap:
     - core/crates/keepclone-document/src/loro/document.rs
     - core/crates/keepclone-core/src/account/labels.rs
     - core/crates/keepclone-core/src/account/notes.rs
+    - core/crates/keepclone-core/src/account/attachments.rs
     - core/crates/keepclone-document/src/account/labels.rs
 ```
 
@@ -1196,6 +1200,23 @@ after a restore. The steps on both stacks stay, so the next undo after
 a restore takes the edit made before the trash, and an older step on
 another register (a pin) undoes without touching the stamp. Every
 other register written through a session stays an undo step.
+
+A picture's removal is the fourth, and the one the person makes:
+`Account::remove_attachment` queues the blob's delete in the same
+write, so `Session::remove_attachment` takes the entry off in one
+commit outside undo (ADR-0014 §5, and Keep offers no undo there
+either). Recorded instead, an undo would put the entry back while its
+delete is still sent: this device keeps its bytes and draws it, every
+other one answers `BlobDeleted`. Unlike the three above it ends the
+typing step and forgets the pending toggle, as any operation does, and
+it commits pending writes first. The steps on both stacks stay. The
+attach step the removal spent stays as well, and is not skipped:
+Loro transforms an undo over an excluded commit with the undo's side
+prior (`left_prior` in loro-internal 1.16's `undo.rs`), so a map key
+both touched is kept, the step's undo writes the removal again, and
+the press answers changed and shows nothing, as a step spent by the
+strip below does. The next press reaches the step below; neither that
+press nor its redo ever puts the entry back.
 
 The strip keeps undo from bringing a purged id back, but not a step
 the person made before the purge that holds one: taking the label off

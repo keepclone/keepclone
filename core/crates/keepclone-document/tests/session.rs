@@ -2,8 +2,9 @@
 //! takes back, the mark toggled under a caret, the typing step, a caret
 //! held across an import (`frontend/doc/architecture/
 //! editor-screen.md`, "A list marker is text on the line" and
-//! "Formatting belongs to the body"; D4, D13, D14), and the ids a purge
-//! strips outside undo.
+//! "Formatting belongs to the body"; D4, D13, D14), and the three writes
+//! kept outside undo: the ids a purge strips, the trash stamp and a
+//! picture's removal.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -12,7 +13,8 @@ mod support;
 use std::collections::BTreeSet;
 
 use keepclone_document::{
-    Document, Mark, MetaKey, MetaValue, TYPING_STEP_MILLISECONDS, editor,
+    AttachmentRef, Document, LoroDocument, Mark, MetaKey, MetaValue,
+    TYPING_STEP_MILLISECONDS, editor,
 };
 use support::*;
 
@@ -459,4 +461,95 @@ fn a_pending_write_before_the_stamp_stays_an_undo_step() {
     assert!(pin_undoable, "the pending pin went out of undo");
     assert_eq!(session.note().meta.get(&MetaKey::Pinned), None);
     assert_eq!(trash_stamp(&session), stamped(60));
+}
+
+// ---- a picture's removal --------------------------------------------------
+
+fn picture() -> AttachmentRef {
+    AttachmentRef {
+        hash: "ab".repeat(32),
+        mime: "image/png".into(),
+        width: Some(4),
+        height: Some(4),
+    }
+}
+
+/// A note holding [`picture`], with nothing to undo yet.
+fn holding_a_picture() -> LoroDocument {
+    let mut document = document_with(&[plain("")]);
+    editor::add_attachment(&mut document, &picture()).unwrap();
+    reopened(&document)
+}
+
+#[test]
+fn a_picture_removal_leaves_nothing_to_undo() {
+    let (mut session, _) = session_over(holding_a_picture());
+
+    let removed = session.remove_attachment(&picture().hash).unwrap();
+
+    assert!(removed.changed);
+    assert!(session.note().attachments.is_empty());
+    assert!(!session.can_undo(), "the removal is an undo step");
+}
+
+#[test]
+fn typing_before_a_picture_removal_is_still_the_next_undo() {
+    let (mut session, _) = session_over(holding_a_picture());
+    type_in(&mut session, 0, "tea");
+
+    session.remove_attachment(&picture().hash).unwrap();
+    session.undo().unwrap();
+    let after_undo = (texts(&session), session.note().attachments.len());
+    let another_step = session.can_undo();
+    session.redo().unwrap();
+
+    assert_eq!(after_undo, (vec!["".to_owned()], 0));
+    assert!(!another_step, "one undo left another step");
+    assert_eq!(texts(&session), ["tea"]);
+    assert!(session.note().attachments.is_empty());
+}
+
+/// The removal is the person's own act, from the viewer: it forgets a
+/// toggle pressed under the caret, as any operation does.
+#[test]
+fn a_toggle_pressed_before_a_picture_removal_is_forgotten() {
+    let (mut session, _) = session_over(holding_a_picture());
+    type_in(&mut session, 0, "ab");
+    session.toggle_mark(2..2, Mark::Bold).unwrap();
+
+    session.remove_attachment(&picture().hash).unwrap();
+    type_in(&mut session, 2, "c");
+
+    assert!(!bold_at(&session, 2));
+}
+
+#[test]
+fn removing_a_picture_the_note_does_not_hold_writes_nothing() {
+    let (mut session, _) = session_over(holding_a_picture());
+    let before = session.document().version();
+
+    let removed = session.remove_attachment(&"cd".repeat(32)).unwrap();
+
+    assert!(!removed.changed);
+    assert!(wrote_nothing(&session, &before));
+    assert_eq!(session.note().attachments, vec![picture()]);
+}
+
+/// A write the session has not committed yet is the person's: the
+/// removal commits it first, or the origin outside undo would take it.
+#[test]
+fn a_pending_write_before_a_picture_removal_stays_an_undo_step() {
+    let mut document = holding_a_picture();
+    document
+        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
+        .unwrap();
+    let (mut session, _) = session_over(document);
+
+    session.remove_attachment(&picture().hash).unwrap();
+    let pin_undoable = session.can_undo();
+    session.undo().unwrap();
+
+    assert!(pin_undoable, "the pending pin went out of undo");
+    assert_eq!(session.note().meta.get(&MetaKey::Pinned), None);
+    assert!(session.note().attachments.is_empty());
 }

@@ -508,13 +508,16 @@ pub fn add_attachment<D: Document>(
     Ok(finish(document, true))
 }
 
+/// Takes off the blob reference at `hash`. Says whether it wrote: a hash
+/// the note does not hold writes nothing. Does not commit, so the caller
+/// decides whose undo step it is, if anyone's.
 pub fn remove_attachment<D: Document>(
     document: &mut D,
     hash: &str,
-) -> Result<Edit, DocumentError> {
+) -> Result<bool, DocumentError> {
     if !document.attachments().iter().any(|a| a.hash == hash) {
-        return Ok(Edit::unchanged());
+        return Ok(false);
     }
     document.remove_attachment(hash)?;
-    Ok(finish(document, true))
+    Ok(true)
 }

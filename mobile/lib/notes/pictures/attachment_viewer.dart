@@ -144,13 +144,17 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
   }
 }
 
-/// "Delete this image?", as Keep asks it. Dismissing the dialog is
-/// Cancel: a delete is never the outcome a stray tap falls into.
+/// "Delete this image?", as Keep asks it, and that the delete is final:
+/// the core frees the picture's bytes with it, so no Undo brings the
+/// picture back (ADR-0014 §5). Dismissing the dialog is Cancel: a delete
+/// is never the outcome a stray tap falls into.
 Future<bool> _confirmDeletion(BuildContext context) async {
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (dialog) => AlertDialog(
+      scrollable: true,
       title: const Text('Delete this image?'),
+      content: const Text('This cannot be undone.'),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dialog).pop(false),

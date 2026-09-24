@@ -480,11 +480,34 @@ impl<D: Document> Session<D> {
         self.run(|document| editor::add_attachment(document, reference))
     }
 
+    /// Takes the picture at `hash` off, in one commit that is no undo
+    /// step of this device: the account frees the picture's bytes with
+    /// it (ADR-0014 §5), so an undo putting the entry back would name a
+    /// picture the account no longer holds. The steps already on both
+    /// stacks stay, so the edit made before the removal still undoes
+    /// and a redo the person had still redoes. The attach step it spent
+    /// stays too: Loro transforms that step's undo over the removal
+    /// keeping the key, so its press writes the removal again, answers
+    /// changed and shows nothing, and neither it nor its redo ever puts
+    /// the entry back.
+    ///
+    /// Unlike [`Session::strip_labels`] this is the person's own act, so
+    /// it ends the typing step and forgets the pending toggle as any
+    /// other operation does. A pending write is committed first as the
+    /// person's step. A hash the note does not hold writes nothing.
     pub fn remove_attachment(
         &mut self,
         hash: &str,
     ) -> Result<Edit, DocumentError> {
-        self.run(|document| editor::remove_attachment(document, hash))
+        self.caret_moved();
+        let document = &mut self.document;
+        document.commit();
+        let removed = editor::remove_attachment(document, hash)?;
+        if !removed {
+            return Ok(Edit::unchanged());
+        }
+        document.commit_outside_undo();
+        Ok(Edit::changed())
     }
 
     // ---- undo, anchors and sync --------------------------------------

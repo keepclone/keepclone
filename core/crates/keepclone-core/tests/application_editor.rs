@@ -1183,6 +1183,146 @@ fn a_picture_the_caps_refuse_is_refused_through_the_vocabulary() {
     assert!(read(&mut shell, &note_id).attachments.is_empty());
 }
 
+// ---- a picture's delete is final -----------------------------------------
+
+/// An open note holding a picture, and the picture's address.
+fn a_note_with_a_picture(shell: &mut Shell, body: &str) -> (String, String) {
+    let note_id = opened(shell);
+    edited(shell, &note_id, attach_picture(png(body)));
+    let hash = read(shell, &note_id).attachments[0].hash.clone();
+    (note_id, hash)
+}
+
+fn remove_picture(shell: &mut Shell, note_id: &str, hash: &str) -> Reply {
+    let hash = hash.to_owned();
+    edited(shell, note_id, Operation::RemoveAttachment { hash })
+}
+
+/// What the note holds after each press: its body, and how many
+/// pictures.
+fn after_each(
+    shell: &mut Shell,
+    note_id: &str,
+    presses: &[fn(&mut Shell, &str) -> Reply],
+) -> Vec<(String, usize)> {
+    presses
+        .iter()
+        .map(|press| {
+            press(shell, note_id);
+            let note = read(shell, note_id);
+            (drawn(&note), note.attachments.len())
+        })
+        .collect()
+}
+
+/// ADR-0014 §5: the delete frees the bytes, so an undo putting the
+/// entry back would name a picture the account no longer holds. The
+/// attach step is spent with it: its undo writes the removal again, so
+/// the press answers changed and shows nothing, and the next one takes
+/// the typing below it.
+#[test]
+fn undo_after_a_picture_delete_never_brings_it_back_and_reaches_the_typing() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, typed("milk"));
+    edited(&mut shell, &note_id, attach_picture(png("gone")));
+    let hash = read(&mut shell, &note_id).attachments[0].hash.clone();
+    remove_picture(&mut shell, &note_id, &hash);
+
+    let undone = after_each(&mut shell, &note_id, &[undo, undo]);
+    let redone = after_each(&mut shell, &note_id, &[redo, redo]);
+
+    let milk = ("milk".to_owned(), 0);
+    assert_eq!(undone, [milk.clone(), (String::new(), 0)]);
+    assert_eq!(redone, [milk.clone(), milk]);
+    assert!(!read(&mut shell, &note_id).can_redo);
+}
+
+#[test]
+fn a_picture_attached_and_deleted_comes_back_with_no_undo_or_redo() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let (note_id, hash) = a_note_with_a_picture(&mut shell, "attached");
+    remove_picture(&mut shell, &note_id, &hash);
+
+    let presses = after_each(&mut shell, &note_id, &[undo, redo, undo, redo]);
+
+    assert_eq!(presses, vec![(String::new(), 0); 4]);
+}
+
+/// The delete is no step of its own, so a redo the person already had
+/// stays where it was.
+#[test]
+fn a_picture_delete_leaves_the_redo_it_found() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let (note_id, hash) = a_note_with_a_picture(&mut shell, "redo");
+    edited(&mut shell, &note_id, Operation::CaretMoved);
+    edited(&mut shell, &note_id, typed("milk"));
+    undo(&mut shell, &note_id);
+
+    let removed = remove_picture(&mut shell, &note_id, &hash);
+    let redone = after_each(&mut shell, &note_id, &[redo]);
+
+    assert!(registers(&removed).1, "the delete dropped the redo");
+    assert_eq!(redone, [("milk".to_owned(), 0)]);
+}
+
+/// An undo is no way around the delete: the account is still told to
+/// delete the bytes, and this device frees its own once no note names
+/// them.
+#[test]
+fn the_bytes_of_a_deleted_picture_are_deleted_after_an_undo() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let (note_id, hash) = a_note_with_a_picture(&mut shell, "uploaded");
+    send(&mut shell, Command::TransferPass);
+    assert!(account.server.blob(&hash).is_some(), "never uploaded");
+
+    remove_picture(&mut shell, &note_id, &hash);
+    undo(&mut shell, &note_id);
+    send(&mut shell, Command::SyncPass);
+    send(&mut shell, Command::TransferPass);
+    let asked =
+        send(&mut shell, Command::AttachmentBytes { hash: hash.clone() });
+
+    assert!(account.server.blob_is_deleted(&hash));
+    assert!(read(&mut shell, &note_id).attachments.is_empty());
+    assert_eq!(
+        asked,
+        Reply::Refused {
+            failure: Failure::BlobDeleted { hash },
+        }
+    );
+}
+
+/// A delete pulled from another device is an import, never a step here,
+/// and it spends the attach made here the same way.
+#[test]
+fn a_picture_deleted_on_another_device_comes_back_with_no_undo_or_redo() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let mut there = account.shell();
+    let (note_id, hash) = a_note_with_a_picture(&mut shell, "elsewhere");
+    send(&mut shell, Command::SyncPass);
+    send(&mut there, Command::SyncPass);
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut there, open), Reply::Done);
+    remove_picture(&mut there, &note_id, &hash);
+    account.clock.advance(CADENCE * 2);
+    send(&mut there, Command::SyncPass);
+    send(&mut shell, Command::SyncPass);
+    let pulled = read(&mut shell, &note_id).attachments.len();
+
+    let presses = after_each(&mut shell, &note_id, &[undo, redo, undo, redo]);
+
+    assert_eq!(pulled, 0, "the delete was not pulled");
+    assert_eq!(presses, vec![(String::new(), 0); 4]);
+}
+
 // ---- a session's lifetime ------------------------------------------------
 
 /// The lead's amendment: `Start` drops every editor session as it drops

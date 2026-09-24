@@ -233,9 +233,14 @@ Full screen on black, a `PageView` over the note's pictures in collage
 order at the tapped index, an `InteractiveViewer` per page: pinch
 zooms, a drag pans only once zoomed in, and the pager holds still while
 a page is zoomed so the drag is the picture's. The app bar's Delete asks
-*"Delete this image?"* with Cancel and Delete — dismissing is Cancel —
-and sends `RemoveAttachment` through the editor's session, an edit of
-the note like any other. A note that takes no edits offers no Delete.
+*"Delete this image?"*, says *"This cannot be undone."*, and offers
+Cancel and Delete — dismissing is Cancel — and sends `RemoveAttachment`
+through the editor's session. The delete is final, as in Keep: the core
+queues the picture's bytes for deletion with it and writes the removal
+as no undo step (ADR-0014 §5, the core's `document.md`), so the
+editor's Undo never brings the picture back. The shell holds no undo
+of its own for it; the buttons follow the core's reply. A note that
+takes no edits offers no Delete.
 The route is rebuilt from the open editor, so the picture deleted goes
 from the viewer and from the grid under it together, a mark that moved
 moves here too, and the viewer closes itself when the note has nothing

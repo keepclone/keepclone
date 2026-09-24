@@ -192,7 +192,9 @@ attachment_bytes(address) -> Vec<u8>:
   Asking also puts the address on what a pass fetches
 remove_attachment(note_id, address) -> Edit:
   takes the entry off and queues the blob's delete in the same
-  transaction, unless a note still names the address by then
+  transaction, unless a note still names the address by then. The
+  removal is no undo step (ADR-0014 §5, as Keep): the bytes go with
+  it, so no undo or redo puts the entry back
 transfer_pass() -> TransferOutcome:
   the pass beside sync_pass. It names the addresses it uploaded, the
   ones a 413 refused, the ones rejected with a status no blob answer

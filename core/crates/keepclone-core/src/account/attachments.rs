@@ -116,7 +116,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
 
     /// Takes the entry off an open note and queues the blob's delete in
     /// the same transaction, unless a note still names the address
-    /// (ADR-0014 §5).
+    /// (ADR-0014 §5). The removal is no undo step
+    /// ([`keepclone_document::Session::remove_attachment`]): the bytes go
+    /// with it, so an undo putting the entry back would name a picture
+    /// the account deletes.
     pub fn remove_attachment(
         &mut self,
         note_id: &str,

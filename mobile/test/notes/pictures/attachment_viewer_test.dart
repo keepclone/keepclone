@@ -139,6 +139,17 @@ void main() {
       check(note.removed).isEmpty();
     });
 
+    testWidgets('the question says the delete cannot be undone', (
+      tester,
+    ) async {
+      await _open(tester, _Note([picture('v1')]));
+
+      await tester.tap(find.bySemanticsLabel('Delete this image'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('This cannot be undone.'), findsOneWidget);
+    });
+
     testWidgets('Delete takes off the picture on screen', (tester) async {
       final note = _Note([picture('v1'), picture('v2')]);
       await _open(tester, note, at: 1);
