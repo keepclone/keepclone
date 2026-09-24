@@ -192,6 +192,24 @@ impl KeptDocuments {
         });
     }
 
+    /// The kept note when it is `record_id` and `stored` is still the row
+    /// it was decoded from, read in place: a reader that is not the next
+    /// keystroke leaves the copy where that keystroke will look for it.
+    pub(crate) fn note_describing(
+        &self,
+        record_id: &str,
+        stored: &[u8],
+    ) -> Option<&LoroDocument> {
+        let kept = self.slot.as_ref()?;
+        if kept.record_id != record_id || kept.stored != stored {
+            return None;
+        }
+        match &kept.document {
+            RecordDocument::Note(note) => Some(note),
+            RecordDocument::Map(_) => None,
+        }
+    }
+
     fn forget(&mut self, record_id: &str) {
         let kept = self.slot.as_ref();
         if kept.is_some_and(|kept| kept.record_id == record_id) {
@@ -683,11 +701,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// How many pictures the notes on this device name and it holds no
-    /// bytes for: what a sync screen says.
+    /// bytes for: what a sync screen says. The note a shell holds open is
+    /// read from the copy its keystrokes keep rather than decoded from its
+    /// row, whose decode grows with every change the note holds.
     pub fn attachments_not_on_device(&mut self) -> Result<usize, SyncError> {
         let peer = self.peer;
+        let kept = &self.kept;
         self.storage
-            .transaction(|db| blobs::not_on_device(db, peer))
+            .transaction(|db| blobs::not_on_device(db, peer, kept))
     }
 
     /// What this device still owes the account, refused pictures

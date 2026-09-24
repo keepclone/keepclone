@@ -419,6 +419,12 @@ one.
 of another record takes the slot. The cost of that is a decode, which is
 what a write of an unopened record pays anyway.
 
+**The count of pictures not on this device reads the copy too**, under
+the same byte compare, and in place: it never takes the copy out, so the
+next keystroke finds it where the last one left it
+([`application-api.md`](application-api.md), "The count of pictures not
+on this device reads the open note from the kept copy").
+
 ## Only the device behind the horizon forks
 
 ```yaml

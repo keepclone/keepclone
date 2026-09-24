@@ -962,6 +962,52 @@ edit" and not "it owes one that is due yet": bringing an open record's
 due date forward is what every pass does before it seals, and it must
 not turn a note somebody is writing into a synced one.
 
+### The count of pictures not on this device reads the open note from the kept copy
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/status.rs
+    - core/crates/keepclone-sync/src/blobs.rs
+    - core/crates/keepclone-sync/src/engine.rs
+```
+
+The status is restated after every writing command, a keystroke
+included, and `attachments_not_on_device` has no source but the notes
+themselves: a pull writes no `blobs` row, so what a note names lives
+only in its document. The count therefore reads every note. **It must
+not decode the open note's row.** That row keeps every change since the
+note was last compacted, and an open note is never compacted, so it
+grows with every keystroke of the session. Loro's decode costs per
+change held, not per byte: 0.24 ms at the start of a session and 3.0 ms
+after 1,600 keystrokes, while the row grew 7%.
+
+So `blobs::not_on_device` reads the note the engine's kept copy
+describes from that copy (`sync.md`, "An open record's document is kept
+decoded between keystrokes") and decodes every other row. It reads the
+copy in place: it never takes it, keeps it or decodes into it, because
+a count must not change what the next keystroke finds. The copy is used
+only while the row is byte for byte what it was decoded from, so a pull
+or a seal that rewrote the row is counted from the row.
+
+```yaml
+one 200-line note, release, median Edit around keystroke N:
+  decoding the open row:   1.1-1.4 ms at N = 0, 4.1-4.7 ms at N = 1,600
+  reading the kept copy:   0.9 ms at N = 0, 1.1 ms at N = 1,600
+  what still grows:        the store's whole-snapshot export,
+                           0.11-0.16 us a keystroke
+```
+
+`keystroke_over_a_session.rs` holds the measurement (`doc/toolbox.md`)
+and the guard, which fails when the count after the 1,600th keystroke
+costs more than twice the count after the first. It times the count and
+not the whole keystroke: in a debug build the store's export alone
+doubles a keystroke over the session. What the account's size adds is a
+different term: every other note is still decoded twice a keystroke,
+once here and once for the notes list's reprojection, about 4.5 ms a
+keystroke with 20 notes. That constant is T040's (the status) and T027's
+(the projection).
+
 ### The activity is reported after the pass, not during it
 
 ```yaml

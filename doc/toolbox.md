@@ -300,6 +300,35 @@ cd core && cargo test --release -p keepclone-sync \
     --test editor_write_cost -- --ignored --nocapture --test-threads=1
 ```
 
+### `cd core && cargo test --release -p keepclone-core --test keystroke_over_a_session -- --ignored --nocapture --test-threads=1`
+
+**Who** both · **Reference**
+[`core/doc/architecture/application-api.md`](../core/doc/architecture/application-api.md#the-count-of-pictures-not-on-this-device-reads-the-open-note-from-the-kept-copy)
+
+What one keystroke costs as its note stays open, driven the way the
+phone drives the core: a notes list open, the note open, and per
+keystroke an `Edit`, a `Note` read and a `HoldCaret`, 1,650 of them,
+each figure the median of 50 keystrokes. Three measurements: eight arms
+through the application (twenty other notes or none, a pass or a
+reopen every 400 keystrokes, a shallow start, insert and delete pairs,
+no caret hold, no list open); the same keystrokes on the account alone;
+and a note's merge split into its steps on Loro. They print a slope in
+µs a keystroke and the ratio of the last window to the first, and
+assert nothing, so they are `#[ignore]`d. The one test in the file that
+is not ignored is the guard, which runs in every `cargo test`.
+
+Release and `--test-threads=1`, for the reasons the row above gives;
+the host is shared, so read a cell with a ±30% band and the slope over
+the whole session rather than one cell. Run it when the status path,
+the kept copy or the document encoding changes, and put the numbers
+where the page above keeps them.
+
+```sh
+cd core && cargo test --release -p keepclone-core \
+    --test keystroke_over_a_session -- --ignored --nocapture \
+    --test-threads=1
+```
+
 ### `cd frontend && CRYPTO_VECTORS_WRITE=1 fvm flutter test test/core/crypto_vectors_test.dart`
 
 **Who** both · **Reference**

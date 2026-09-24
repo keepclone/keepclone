@@ -243,6 +243,52 @@ fn a_second_device_downloads_every_picture_its_notes_name() {
     assert_eq!(phone.engine.attachments_not_on_device().unwrap(), 0);
 }
 
+/// The count reads a note held open from the copy its edits keep only
+/// while the row is still what that copy was decoded from: a pull that
+/// brings another device's picture into the note is counted before the
+/// next edit, and the count after that edit reads the same.
+#[test]
+fn a_pull_into_a_note_held_open_is_counted_before_its_next_edit() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let note_id = laptop.create_note("a holiday");
+    laptop.settle();
+    let mut phone = account.device();
+    phone.pass();
+    phone.engine.open(&note_id);
+    phone.type_into(&note_id, "!");
+    attach(&mut laptop, &note_id, b"the picture");
+    laptop.settle();
+    transfer(&mut laptop);
+
+    phone.pass();
+    let pulled = phone.engine.attachments_not_on_device().unwrap();
+    phone.type_into(&note_id, "?");
+    let typed = phone.engine.attachments_not_on_device().unwrap();
+
+    assert_eq!((pulled, typed), (1, 1));
+}
+
+/// Only the note held open is read from its copy: a closed note naming
+/// a picture this device lacks is decoded from its row and counted.
+#[test]
+fn a_closed_note_is_counted_beside_a_note_held_open() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let closed = laptop.create_note("a holiday");
+    attach(&mut laptop, &closed, b"the picture");
+    laptop.settle();
+    transfer(&mut laptop);
+    let mut phone = account.device_on_demand();
+    phone.pass();
+    let open = phone.create_note("a list");
+    phone.engine.open(&open);
+
+    phone.type_into(&open, "!");
+
+    assert_eq!(phone.engine.attachments_not_on_device().unwrap(), 1);
+}
+
 #[test]
 fn a_device_that_keeps_no_picture_downloads_only_what_was_asked_for() {
     let account = Account::new();

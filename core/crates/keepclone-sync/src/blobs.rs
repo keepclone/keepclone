@@ -25,6 +25,7 @@ use keepclone_document::{Document, LoroDocument};
 use keepclone_storage::rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::SyncError;
+use crate::engine::KeptDocuments;
 use crate::header::RecordType;
 use crate::store;
 
@@ -515,12 +516,43 @@ fn addresses_other_notes_name(
 /// How many pictures the notes on this device name and this device holds
 /// no bytes for. A count rather than a size, because an attachment entry
 /// carries no byte length.
-pub fn not_on_device(db: &Connection, peer: u64) -> Result<usize, SyncError> {
+///
+/// It runs after every writing command, so the note `kept` still
+/// describes, the one a shell holds open, is read from that copy: its row
+/// keeps every change since its last compaction, and decoding it would
+/// cost more with every keystroke. Every other row is decoded.
+pub fn not_on_device(
+    db: &Connection,
+    peer: u64,
+    kept: &KeptDocuments,
+) -> Result<usize, SyncError> {
     let mut missing = 0;
-    for address in addresses_notes_name(db, peer)? {
+    for address in addresses_named_reading_kept(db, peer, kept)? {
         if !holds_bytes(db, &address)? {
             missing += 1;
         }
     }
     Ok(missing)
+}
+
+/// [`addresses_notes_name`], with the note `kept` describes read from it.
+fn addresses_named_reading_kept(
+    db: &Connection,
+    peer: u64,
+    kept: &KeptDocuments,
+) -> Result<BTreeSet<String>, SyncError> {
+    let mut named = BTreeSet::new();
+    for row in store::records_of_type(db, RecordType::Note.wire_name())? {
+        if row.document.is_empty() {
+            continue;
+        }
+        match kept.note_describing(&row.record_id, &row.document) {
+            Some(note) => named.extend(addresses_named_by(note)),
+            None => {
+                let note = LoroDocument::from_local(peer, &row.document)?;
+                named.extend(addresses_named_by(&note));
+            }
+        }
+    }
+    Ok(named)
 }

@@ -812,6 +812,43 @@ fn a_picture_another_device_added_reads_delivered_before_it_is_here() {
     assert_eq!(on_card(&mut shell, &view_id, &note_id), Delivery::Delivered);
 }
 
+/// The note held open is counted from the copy its keystrokes keep, so
+/// the count has to follow it through everything else that writes its
+/// row: a pull bringing another device's picture into it, a keystroke, a
+/// pass sealing it, and the transfer that brings the picture's bytes.
+#[test]
+fn a_note_held_open_is_counted_across_a_keystroke_a_pass_and_a_transfer() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let note_id = titled_note(&mut there, "a holiday");
+    pass(&mut there);
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    send(&mut shell, open);
+    type_into(&mut shell, &note_id, "x");
+    attach(&mut there, &note_id, 10, 10);
+    pass(&mut there);
+    block_on(there.transfer_pass()).unwrap();
+    let mut counted = Vec::new();
+
+    sync(&mut shell);
+    counted.push(status(&mut shell).attachments_not_on_device);
+    type_into(&mut shell, &note_id, "y");
+    counted.push(status(&mut shell).attachments_not_on_device);
+    devices.clock.advance(CADENCE * 2);
+    sync(&mut shell);
+    counted.push(status(&mut shell).attachments_not_on_device);
+    send(&mut shell, Command::TransferPass);
+    counted.push(status(&mut shell).attachments_not_on_device);
+    type_into(&mut shell, &note_id, "z");
+    counted.push(status(&mut shell).attachments_not_on_device);
+
+    assert_eq!(counted, [1, 1, 1, 0, 0]);
+}
+
 /// One event per pass, naming what landed and nothing else, and in the
 /// fixed order: what moved first, the arrivals, the summary last.
 #[test]

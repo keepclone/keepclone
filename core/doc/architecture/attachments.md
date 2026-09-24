@@ -211,7 +211,10 @@ last_transfer_moved() -> TransferMoved:
 retry_refused_attachments():
   the user asked for a sync: the too-large marks go and every wait ends
 attachments_not_on_device() -> usize:
-  what a sync screen says; a count, because an entry carries no size
+  what a sync screen says; a count, because an entry carries no size.
+  The open note is read from the engine's kept copy, every other note
+  from its row (application-api.md, "The count of pictures not on this
+  device reads the open note from the kept copy")
 undelivered_attachments() -> UndeliveredAttachments:
   the addresses this device still owes the account, and those the
   account refused as too large: one read of the pending rows
