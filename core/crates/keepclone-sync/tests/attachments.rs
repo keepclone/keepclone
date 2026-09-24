@@ -356,6 +356,33 @@ fn the_outcome_names_the_address_a_413_refused_and_the_one_it_stored() {
     assert!(outcome.downloaded.is_empty());
 }
 
+/// A status no blob answer reads — the backend's 400 for a hash that
+/// does not match — is named, so a caller can say the picture is not
+/// going up; the row stays pending, because the bytes are the only copy.
+#[test]
+fn an_upload_refused_with_a_status_no_blob_answer_reads_is_named() {
+    let account = Account::new();
+    let mut device = account.device();
+    let note_id = device.create_note("a holiday");
+    let address = attach(&mut device, &note_id, b"the picture");
+    device.settle();
+    account.server.answer_every_request_with(Some(400));
+
+    let outcome = transfer(&mut device);
+
+    assert_eq!(outcome.ended, PassOutcome::Completed);
+    assert_eq!(outcome.rejected, vec![address.clone()]);
+    assert!(outcome.uploaded.is_empty() && outcome.refused.is_empty());
+    assert_eq!(
+        device.engine.last_transfer_moved().rejected,
+        vec![address.clone()]
+    );
+    assert_eq!(
+        device.engine.blob_state(&address).unwrap(),
+        Some(BlobState::Pending),
+    );
+}
+
 /// A 507 whose storage read comes back with a status no call expects
 /// ends the pass in an error after the first upload committed: the
 /// engine still says what the pass moved, as the rows do.

@@ -477,6 +477,10 @@ pub struct TransferOutcome {
     /// Pictures this device sealed that the account refused as too
     /// large. No pass sends them again on its own.
     pub refused: Vec<String>,
+    /// Pictures this device sealed that the account refused with a
+    /// status no blob answer reads. Still owed, and refused again on
+    /// every pass, so the status counts them as a failed attempt.
+    pub rejected: Vec<String>,
     /// Pictures the notes name that this device now holds.
     pub downloaded: Vec<String>,
     /// Copies let go of: bytes kept for a picture no note names any
@@ -798,6 +802,7 @@ impl From<keepclone_sync::TransferOutcome> for TransferOutcome {
         Self {
             uploaded: outcome.uploaded,
             refused: outcome.refused,
+            rejected: outcome.rejected,
             downloaded: outcome.downloaded,
             freed: outcome.freed,
             ended: outcome.ended.into(),

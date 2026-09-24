@@ -62,6 +62,10 @@ pub struct TransferOutcome {
     pub uploaded: Vec<String>,
     /// The account refused these as past its per-blob ceiling (a 413).
     pub refused: Vec<String>,
+    /// The account refused these with a status no blob answer reads —
+    /// the backend's 400 for a hash that does not match, a proxy's 403.
+    /// Still owed, and sent again, and refused again, on every pass.
+    pub rejected: Vec<String>,
     /// The pass landed these on this device, in the order they came.
     pub downloaded: Vec<String>,
     /// Rows the free let go of: bytes this device kept for a picture no
@@ -99,6 +103,8 @@ pub struct TransferMoved {
     pub uploaded: Vec<String>,
     /// The account refused these as past its per-blob ceiling (a 413).
     pub refused: Vec<String>,
+    /// The account refused these with a status no blob answer reads.
+    pub rejected: Vec<String>,
     /// The pass landed these on this device, in the order they came.
     pub downloaded: Vec<String>,
 }
@@ -119,6 +125,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         Ok(TransferOutcome {
             uploaded: moved.uploaded,
             refused: moved.refused,
+            rejected: moved.rejected,
             downloaded: moved.downloaded,
             freed,
             ended,
@@ -284,9 +291,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             }
             // The bytes this build sealed do not hash to the address it
             // computed, or the account answered something an upload has
-            // no meaning for. The row stays pending either way:
-            // dropping it would lose the only copy there is.
-            BlobExchange::Refused | BlobExchange::NotYetStored => {}
+            // no meaning for. The row stays pending: dropping it would
+            // lose the only copy there is. Named, because it is refused
+            // again on every pass and nothing else would say so.
+            BlobExchange::Refused => {
+                self.transfer_moved.rejected.push(address.to_owned());
+            }
+            BlobExchange::NotYetStored => {}
         }
         Ok(None)
     }

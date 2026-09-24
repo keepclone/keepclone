@@ -239,10 +239,12 @@ last_pass_moved() -> PassMoved { received, sent }:
   never reached the server answers zero. `received` counts work this
   device did not write — a row carrying one of our own change ids is an
   echo and is not counted
-last_transfer_moved() -> TransferMoved { uploaded, refused, downloaded }:
-  the transfer pass's own, by address: cleared at its top and written
-  as each row commits, so a transfer that ends in an error still says
-  what it moved (attachments.md)
+last_transfer_moved() -> TransferMoved:
+  { uploaded, refused, rejected, downloaded } — the transfer pass's
+  own, by address: cleared at its top and written as each row commits,
+  so a transfer that ends in an error still says what it moved.
+  `rejected` is an upload refused with a status no blob answer reads,
+  still owed (attachments.md)
 owes_edits():
   a record here owes an edit that is not sealed yet. `due_at IS NOT
   NULL`, with no time bound on purpose: bringing an open record's due

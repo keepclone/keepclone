@@ -36,9 +36,15 @@ pub(super) struct SyncState {
     pub(super) last_pass_at: Option<i64>,
     pub(super) last_transfer_at: Option<i64>,
     /// How the last pass or flush of this process ended; `None` before
-    /// any has run. Offline is read off it, because the pass is the only
-    /// source that cannot lie about reachability.
+    /// any has run. Offline is read off it and the transfer's, because
+    /// the passes are the only source that cannot lie about
+    /// reachability.
     pub(super) last_ending: Option<Ending>,
+    /// How the last transfer pass ended, kept apart from the record
+    /// pass's: a record pass that completes says nothing about a picture
+    /// that could not go up, so it must not clear a transfer's failure
+    /// (ADR-0032).
+    pub(super) last_transfer_ending: Option<Ending>,
     /// The activity standing, and when it was entered.
     pub(super) latched: Option<Latched>,
     /// The answer last given, so `StatusChanged` fires when it moves and
@@ -56,6 +62,7 @@ impl SyncState {
             last_pass_at: None,
             last_transfer_at: None,
             last_ending: None,
+            last_transfer_ending: None,
             latched: None,
             stated: None,
             told_of: BTreeSet::new(),
@@ -74,46 +81,52 @@ impl SyncState {
         self.told_of.clear();
     }
 
-    /// The last pass did not complete. `false` before any has run: a
-    /// device that has not tried has not failed.
+    /// The last pass or the last transfer did not complete. `false`
+    /// before either has run: a device that has not tried has not
+    /// failed.
     pub(super) fn last_attempt_failed(&self) -> bool {
-        match self.last_ending {
-            None => false,
-            Some(Ending::Finished(outcome)) => attempt_failed(outcome),
-            Some(Ending::Refused { .. }) => true,
-        }
+        failed(self.last_ending) || failed(self.last_transfer_ending)
     }
 
+    /// Either pass last found the server unreachable. **Either, not the
+    /// newer**: a transfer with nothing to send asks the server nothing
+    /// and completes, and must not clear an unreachable record pass's
+    /// offline on no evidence.
     pub(super) fn is_offline(&self) -> bool {
-        match self.last_ending {
-            None => false,
-            Some(Ending::Finished(outcome)) => went_offline(outcome),
-            Some(Ending::Refused { is_offline }) => is_offline,
-        }
+        offline(self.last_ending) || offline(self.last_transfer_ending)
     }
 
     /// Records a pass or flush that ended in an error as a failed
-    /// attempt.
-    ///
-    /// **A refusal the server answered says the device is online**, and
-    /// one that arose on this device says nothing about reachability, so
-    /// offline is left as the ending before it left it. The error is
-    /// read here, before `refusal()` consumes it into the reply.
+    /// attempt. The error is read here, before `refusal()` consumes it
+    /// into the reply.
     pub(super) fn record_refusal(&mut self, error: &AccountError) {
-        self.last_ending = Some(match error {
-            AccountError::Unreachable => {
-                Ending::Finished(PassOutcome::Unreachable)
-            }
-            AccountError::Server(_)
-            | AccountError::ServerUnavailable { .. }
-            | AccountError::UpgradeRequired { .. }
-            | AccountError::SignedOut
-            | AccountError::AccountFull => {
+        self.last_ending = Some(refused(error, self.last_ending));
+    }
+
+    /// Records a transfer that ended in an error as a failed attempt, in
+    /// the transfer's own slot.
+    pub(super) fn record_transfer_refusal(&mut self, error: &AccountError) {
+        self.last_transfer_ending =
+            Some(refused(error, self.last_transfer_ending));
+    }
+
+    /// Records how a transfer that answered ended.
+    ///
+    /// **An upload refused with a status no blob answer reads fails a
+    /// completed transfer**: the row stays owed and is sent, and refused,
+    /// again on every pass. A 413, a 507 and a download that is not there
+    /// yet do not: the picture's tile, the account's state and the wait
+    /// each say those (ADR-0032).
+    pub(super) fn record_transfer(
+        &mut self,
+        ended: PassOutcome,
+        any_rejected: bool,
+    ) {
+        self.last_transfer_ending = Some(match ended {
+            PassOutcome::Completed if any_rejected => {
                 Ending::Refused { is_offline: false }
             }
-            _ => Ending::Refused {
-                is_offline: self.is_offline(),
-            },
+            _ => Ending::Finished(ended),
         });
     }
 
@@ -151,7 +164,43 @@ impl SyncState {
     }
 }
 
-/// How a pass or flush ended, as the status reads it.
+/// Whether an ending is a failed attempt. No ending has not failed.
+fn failed(ending: Option<Ending>) -> bool {
+    match ending {
+        None => false,
+        Some(Ending::Finished(outcome)) => attempt_failed(outcome),
+        Some(Ending::Refused { .. }) => true,
+    }
+}
+
+fn offline(ending: Option<Ending>) -> bool {
+    match ending {
+        None => false,
+        Some(Ending::Finished(outcome)) => went_offline(outcome),
+        Some(Ending::Refused { is_offline }) => is_offline,
+    }
+}
+
+/// The ending an error leaves in a slot that held `previous`.
+///
+/// **A refusal the server answered says the device is online**, and one
+/// that arose on this device says nothing about reachability, so offline
+/// is left as that slot's ending before it left it.
+fn refused(error: &AccountError, previous: Option<Ending>) -> Ending {
+    match error {
+        AccountError::Unreachable => Ending::Finished(PassOutcome::Unreachable),
+        AccountError::Server(_)
+        | AccountError::ServerUnavailable { .. }
+        | AccountError::UpgradeRequired { .. }
+        | AccountError::SignedOut
+        | AccountError::AccountFull => Ending::Refused { is_offline: false },
+        _ => Ending::Refused {
+            is_offline: offline(previous),
+        },
+    }
+}
+
+/// How a pass, a flush or a transfer ended, as the status reads it.
 #[derive(Clone, Copy)]
 pub(super) enum Ending {
     /// It returned an outcome, which is what a shell was answered.
@@ -302,12 +351,14 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// A refused transfer answers the refusal and raises what it moved
     /// before it, as a refused pass raises what its pull landed: the
     /// rows are committed either way. It enters no activity, which only
-    /// a finished pass earns.
+    /// a finished pass earns. Either way its ending is recorded in its
+    /// own slot, as an attempt the status reads.
     pub(super) async fn transfer(&mut self) -> (Reply, Vec<CoreEvent>) {
         self.sync.last_transfer_at = Some(self.account.now_millis());
         let moved = match self.account.transfer_pass().await {
             Ok(moved) => moved,
             Err(error) => {
+                self.sync.record_transfer_refusal(&error);
                 let failure = refusal(error);
                 let arrived = self.account.last_transfer_moved().downloaded;
                 return (Reply::Refused { failure }, self.transferred(arrived));
@@ -319,6 +370,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             freed: count(moved.freed),
             outcome: outcome_of(moved.ended),
         };
+        self.sync
+            .record_transfer(transfer.outcome, !moved.rejected.is_empty());
         let now = self.account.now_millis();
         self.sync
             .report(activity_of(transfer.downloaded, transfer.uploaded), now);
@@ -416,6 +469,33 @@ mod tests {
             assert!(!state.is_offline(), "{answer:?}");
             assert!(state.last_attempt_failed(), "{answer:?}");
         }
+    }
+
+    /// The two slots are two attempts: a transfer's fault keeps the
+    /// transfer's own offline, and neither borrows nor rewrites the
+    /// record pass's.
+    #[test]
+    fn a_fault_in_a_transfer_keeps_its_own_offline_and_not_the_passes() {
+        let local = AccountError::Record("unreadable".to_owned());
+        let mut transfer_offline = SyncState::new();
+        transfer_offline.last_ending =
+            Some(Ending::Finished(PassOutcome::Completed));
+        transfer_offline.last_transfer_ending =
+            Some(Ending::Finished(PassOutcome::Unreachable));
+        let mut pass_offline = SyncState::new();
+        pass_offline.last_ending =
+            Some(Ending::Finished(PassOutcome::Unreachable));
+        pass_offline.last_transfer_ending =
+            Some(Ending::Finished(PassOutcome::Completed));
+
+        transfer_offline.record_transfer_refusal(&local);
+        pass_offline.record_transfer_refusal(&local);
+
+        assert!(offline(transfer_offline.last_transfer_ending));
+        assert!(!failed(transfer_offline.last_ending));
+        assert!(!offline(pass_offline.last_transfer_ending));
+        assert!(offline(pass_offline.last_ending));
+        assert!(pass_offline.last_attempt_failed());
     }
 
     #[test]

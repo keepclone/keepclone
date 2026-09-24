@@ -1661,3 +1661,146 @@ fn a_refused_transfer_answers_the_refusal_and_enters_no_activity() {
     assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
     assert_eq!(status(&mut shell).activity, Activity::Idle);
 }
+
+// ---- a transfer that fails is a failed attempt --------------------------
+
+/// A picture attached to an open note, and a record pass that completed
+/// after it: the note is on the account and only its picture is owed.
+fn a_picture_owed_after_a_completed_pass(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> String {
+    let (note_id, _) = an_open_note_with_a_picture(shell);
+    devices.clock.advance(CADENCE);
+    assert_eq!(sync(shell), PassOutcome::Completed);
+    note_id
+}
+
+/// One transfer, every call of it answered `status`.
+fn a_transfer_answered(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+    status: u16,
+) -> (Reply, Vec<CoreEvent>) {
+    devices.server.answer_every_request_with(Some(status));
+    let answered = send_as(shell, 2, Command::TransferPass);
+    devices.server.answer_every_request_with(None);
+    answered
+}
+
+fn transfer_outcome(reply: &Reply) -> PassOutcome {
+    match reply {
+        Reply::TransferFinished { transfer } => transfer.outcome,
+        other => panic!("the transfer was refused: {other:?}"),
+    }
+}
+
+/// ADR-0032: the notes synced and the picture did not, so the status is
+/// not green.
+#[test]
+fn a_transfer_the_server_answers_unavailable_is_a_failed_attempt() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    a_picture_owed_after_a_completed_pass(&devices, &mut shell);
+
+    let (reply, events) = a_transfer_answered(&devices, &mut shell, 503);
+
+    assert_eq!(
+        transfer_outcome(&reply),
+        PassOutcome::ServerUnavailable { status: 503 }
+    );
+    assert_eq!(status_events(&events), 1, "{events:?}");
+    assert_a_failed_attempt(&status(&mut shell));
+}
+
+/// A record pass that completes says nothing about the picture, so only
+/// a transfer that completes clears a transfer's failure.
+#[test]
+fn only_a_transfer_that_completes_clears_a_failed_transfer() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    a_picture_owed_after_a_completed_pass(&devices, &mut shell);
+    a_transfer_answered(&devices, &mut shell, 503);
+    devices.clock.advance(CADENCE);
+
+    assert_eq!(sync(&mut shell), PassOutcome::Completed);
+    let after_the_pass = status(&mut shell);
+    send_as(&mut shell, 3, Command::TransferPass);
+    let after_the_transfer = status(&mut shell);
+
+    assert_eq!(after_the_pass.health, Health::Blocked);
+    assert!(after_the_pass.last_attempt_failed);
+    assert_eq!(after_the_transfer.health, Health::Healthy);
+    assert!(!after_the_transfer.last_attempt_failed);
+}
+
+#[test]
+fn a_transfer_that_cannot_reach_the_server_reads_offline() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    a_picture_owed_after_a_completed_pass(&devices, &mut shell);
+    devices.server.set_unreachable(true);
+
+    let (reply, _) = send_as(&mut shell, 2, Command::TransferPass);
+
+    assert_eq!(transfer_outcome(&reply), PassOutcome::Unreachable);
+    let answer = status(&mut shell);
+    assert!(answer.is_offline);
+    assert!(answer.last_attempt_failed);
+}
+
+/// The 507 whose storage read is answered with a status no call reads:
+/// the one way a transfer ends in an error. The server answered, so the
+/// device is not offline.
+#[test]
+fn a_transfer_refused_with_an_error_is_a_failed_attempt() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    a_picture_owed_after_a_completed_pass(&devices, &mut shell);
+    let no_room = devices.server.total_bytes();
+    devices.server.set_limit_bytes(Some(no_room));
+
+    a_transfer_refused_at_the_full_account(&devices, &mut shell, 2);
+
+    let answer = status(&mut shell);
+    assert!(answer.last_attempt_failed);
+    assert!(!answer.is_offline);
+    assert_eq!(answer.account_state, AccountState::Full);
+    assert_eq!(answer.health, Health::Broken);
+    assert_eq!(answer.remedy, Remedy::FreeSpace);
+}
+
+/// A status no blob answer reads — the backend's 400 for a hash that
+/// does not match — leaves the picture owed and the pass completed, and
+/// it is sent again on every pass: a photo that never uploads.
+#[test]
+fn an_upload_refused_with_an_unread_status_is_a_failed_attempt() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = a_picture_owed_after_a_completed_pass(&devices, &mut shell);
+
+    let (reply, _) = a_transfer_answered(&devices, &mut shell, 400);
+
+    assert_eq!(transfer_outcome(&reply), PassOutcome::Completed);
+    assert_eq!(in_note(&mut shell, &note_id), Delivery::Owed);
+    assert_a_failed_attempt(&status(&mut shell));
+}
+
+/// A transfer with nothing to send asks the server nothing, so it says
+/// nothing about reachability: the record pass's offline stands.
+#[test]
+fn a_transfer_that_asks_nothing_leaves_the_device_offline() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    devices.server.set_unreachable(true);
+    devices.clock.advance(CADENCE);
+    assert_eq!(sync(&mut shell), PassOutcome::Unreachable);
+
+    let (reply, _) = send_as(&mut shell, 2, Command::TransferPass);
+
+    assert_eq!(transfer_outcome(&reply), PassOutcome::Completed);
+    let answer = status(&mut shell);
+    assert!(answer.is_offline);
+    assert!(answer.last_attempt_failed);
+}

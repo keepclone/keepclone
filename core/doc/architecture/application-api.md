@@ -833,10 +833,14 @@ and leaves the schedule alone, because the process is ending and what
 the core would want next is nobody's question — and a shell that says it
 is going away and then stays open is not left with no schedule.
 
-**Connectivity is fed nowhere.** Offline is derived from the pass, which
-is the only source that cannot lie: a device on wifi with no route to a
-private server is connected and unreachable. A shell that knows the
-network came back asks for a pass, which is what "sync now" already is.
+**Connectivity is fed nowhere.** Offline is derived from the passes —
+the record pass and the transfer — which are the only source that
+cannot lie: a device on wifi with no route to a private server is
+connected and unreachable. A shell that knows the network came back
+asks for a pass, which is what "sync now" already is — for the record
+pass only: "sync now" runs no transfer, so an `Unreachable` transfer's
+offline clears when the transfer's own schedule next runs one, within
+five seconds in the foreground.
 
 ## The status: two axes, already classified
 
@@ -858,17 +862,52 @@ facts:      account_state, has_undelivered_work, last_synced_at,
             is_stale, is_stuck, last_attempt_failed, is_offline
 ```
 
-**A pass or flush refused with an error is a failed attempt.**
-`last_attempt_failed` answers the last pass or flush, whatever it
-ended in: an outcome other than `Completed`, or an error — an answer
-from the server this build does not read, or a fault on this device.
-`PassOutcome` has no word for the error and needs none, because the
-shell draws either the same: health at least `Blocked` until a pass
-completes, with `SyncNow` where no other rung stands. `is_offline` is
-read off the same ending: an `Unreachable` outcome sets it; a refusal
-the server answered clears it, since an answer is proof of a route;
-and a fault on this device leaves it as the ending before it left it,
-since it says nothing about the server.
+**A pass, flush or transfer refused with an error is a failed
+attempt.** `last_attempt_failed` answers the last record pass or flush
+and the last transfer, whatever each ended in: an outcome other than
+`Completed`, or an error — an answer from the server this build does
+not read, or a fault on this device. `PassOutcome` has no word for the
+error and needs none, because the shell draws either the same: health
+at least `Blocked`, with `SyncNow` where no other rung stands, until
+the record pass that failed is followed by one that completes and the
+transfer that failed by one that completes with no upload rejected.
+`is_offline` is read off the same endings: an `Unreachable` outcome
+sets it; a refusal the server answered clears it, since an answer is
+proof of a route; and a fault on this device leaves it as the ending
+before it left it, since it says nothing about the server.
+
+**A transfer that fails is a failed attempt too**
+([ADR-0032](../../../doc/adr/0032-what-the-app-says-about-sync.md)'s
+2026-09-24 revision): otherwise a photo that never uploads leaves the
+status green once the notes have synced. The transfer keeps an ending of
+its own beside the record pass's, and `last_attempt_failed` and
+`is_offline` each hold while either says so. Each slot follows the
+rules above, so a fault on this device keeps the transfer's own offline
+and never borrows or rewrites the record pass's.
+
+```yaml
+transfer ends:                               failed   offline
+  an error the server answered               yes      no
+  an error on this device                    yes      as the transfer left it
+  Unreachable                                yes      yes
+  ServerUnavailable / UpgradeRequired /
+    SignedOut                                yes      no
+  Completed, an upload rejected (400, 403)   yes      no
+  Completed, a 413 / a 507 / a download
+    404, 410 or bad hash                     no       no
+  Completed, nothing rejected                no       no
+```
+
+**Either, and not the newer**, for two reasons. A record pass that
+completes says nothing about a picture that could not go up, so it does
+not clear a transfer's failure; only a transfer that completes does.
+And a transfer with nothing to send asks the server nothing and
+completes, so it must not clear an unreachable record pass's offline on
+no evidence. The cost is a beat: a transfer that found the server
+unreachable keeps "offline" standing after the record pass reconnects,
+until the next transfer runs. A 413 does not count because it is
+permanent and said on the picture: a status failing over it would offer
+a sync that moves nothing. A full account is its own broken state.
 
 **A picture refused as too large is named, and moves no axis.** Its note
 synced, so
@@ -1328,8 +1367,9 @@ a transfer's — the views, the open notes naming a stored or refused
 address, the arrivals, the status — so a refused transfer that moved
 nothing redraws nothing, and one after a pass that moved does not
 announce that pass's pictures again. It enters no activity, which only
-a finished pass earns, and is not an attempt `last_attempt_failed`
-reads, which answers the record pass and the flush alone. No wire
+a finished pass earns, and is recorded as a failed attempt in the
+transfer's own slot (under "The status"), so the status it raises
+reads at least `Blocked` until a transfer completes. No wire
 answer is followed by an error once a download has landed, only a
 fault on this device, so the arrivals of a refused transfer hold by
 construction: the outcome and the refusal read the same record.

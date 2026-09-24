@@ -195,10 +195,13 @@ remove_attachment(note_id, address) -> Edit:
   transaction, unless a note still names the address by then
 transfer_pass() -> TransferOutcome:
   the pass beside sync_pass. It names the addresses it uploaded, the
-  ones a 413 refused and the ones it downloaded, and marks every open
-  note naming an uploaded or refused address as changed — on either
-  answer: a pass that ends in an error has committed what it moved
-  before it, and those notes are marked all the same
+  ones a 413 refused, the ones rejected with a status no blob answer
+  reads, and the ones it downloaded, and marks every open note naming
+  an uploaded or refused address as changed — on either answer: a pass
+  that ends in an error has committed what it moved before it, and
+  those notes are marked all the same. A rejected address marks no
+  note, since its delivery did not move; it fails the attempt the
+  status reads (application-api.md, "The status")
 last_transfer_moved() -> TransferMoved:
   what the transfer pass that ran last moved, by address, on either
   answer; the engine writes each entry as its row commits and clears
@@ -282,6 +285,10 @@ What each answer to an upload does:
                   arrives, and the free takes them (§6)
 400 hash_mismatch: this build sealed or hashed wrongly. The row stays
                   pending — dropping it would lose the only copy there is
+                  — and the address is named `rejected`, as is any other
+                  status no blob answer reads (a proxy's 403): refused
+                  again on every pass, so the transfer is a failed attempt
+                  (ADR-0032, 2026-09-24)
 unreachable / 5xx / 429: the row stays pending, the pass ends
 ```
 

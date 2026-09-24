@@ -6,7 +6,7 @@ area: client
 status: accepted
 built: full
 decided: 2026-08-19
-revised: [2026-09-14, 2026-09-16]
+revised: [2026-09-14, 2026-09-16, 2026-09-24]
 rationale:
   - id: r1
     kind: logical
@@ -359,6 +359,27 @@ running attempt is indistinguishable from a finished one.
   three are the same value. What is excluded is what staying would not
   deliver — a blob refused as too large, and one no record names — which is
   the rule a permanently rejected row already followed.
+
+- **2026-09-24** — A picture that cannot go up is a failed attempt
+  (task `B100`).
+
+  The first 2026-09-14 revision kept every failed transfer off health,
+  because whatever stopped it was said elsewhere: offline by the record
+  pass, a picture too large on its tile, a full account by its own state.
+  That holds while the record pass fails the same way, and not when only
+  the transfer does — a fault on this device while pictures go up, a server
+  that answers the record calls and ends the blob calls with a 5xx, or
+  refuses an upload with a status no blob answer reads. The notes then read
+  synced, the icon settles, and a photo never reaches the account.
+
+  So the transfer is an attempt too, beside the record pass rather than in
+  its place: each keeps its own ending, and the last attempt failed, or the
+  device is offline, while either says so. A completed record pass does not
+  clear a transfer's failure; only a transfer that completes does. The two
+  exclusions stand for the reasons first given: a picture refused as too
+  large is its tile's to say, and permanent, so a status failing over it
+  would offer a sync that moves nothing; and a full account is its own
+  broken state.
 
 ## Relations
 
