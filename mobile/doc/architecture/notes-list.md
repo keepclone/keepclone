@@ -550,8 +550,8 @@ label, Archive, Trash — goes to Notes. Going home is the drawer's own
 Notes tile, the same `showAnother`, so Notes opens at the top of its
 list as it does from the drawer; no scroll position is kept across the
 trip, and no history of destinations either: with nothing open, two
-presses leave the app from any destination. Only Notes with nothing
-selected lets the pop through.
+presses leave the app from any destination. Only Notes with the drawer
+shut and nothing selected lets the pop through.
 
 A destination chosen while the first open is still in flight is
 recorded and the open in flight asks again when its answer lands, so
@@ -620,9 +620,37 @@ answers `doNotPop` before the local history entry is reached
 (`widgets/navigator.dart:5553-5561`). So on every destination but
 Notes the drawer would stay open while back went home under it. The
 screen asks its `Scaffold`, through a `GlobalKey<ScaffoldState>`,
-whether the drawer is open and closes it itself, first. On Notes the
-scope can pop and the framework closes the drawer, which is why a test
-of Notes alone never shows this.
+whether the drawer is open and closes it itself, first. The scope
+cannot pop while the drawer is open on Notes either, for the reason the
+next trap gives, so this is the one path back takes to the drawer.
+
+### A drawer on the first route leaves back with Android while the PopScope can pop
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/notes_list_screen.dart
+    - mobile/test/notes/list/notes_list_back_test.dart
+```
+
+Android decides ahead of each back whether Flutter hears it at all:
+`WidgetsApp` sends `SystemNavigator.setFrameworkHandlesBack` for every
+`NavigationNotification` (`widgets/app.dart:1440-1450` in Flutter
+3.41.9), and on `false` Android finishes the activity itself. On the
+first route the navigator cannot pop, so the answer is the route's:
+`canHandlePop` is `popDisposition == doNotPop`
+(`widgets/routes.dart:2137-2146`), sent when a `PopScope`'s `canPop`
+changes. Opening a drawer adds a `LocalHistoryEntry`, and that only
+calls `changedInternalState` (`:2224`), which sends no notification.
+So under a scope that can pop, Android keeps the `false` it has and
+back closes the app with the drawer open — and a widget test does not
+see it: `handlePopRoute` starts after Android has handed back over, and
+a screen pushed over a host route answers `true` through the navigator
+anyway. `canPop` therefore also requires the drawer to be shut, learnt
+from `onDrawerChanged` — which fires for an edge drag as well as the
+button — so the route tells Android it handles back while the drawer is
+open. The tests that guard this read the platform message with the
+screen as `MaterialApp.home`.
 
 ## The trash is the same view under another filter
 

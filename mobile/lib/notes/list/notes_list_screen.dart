@@ -102,6 +102,10 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// The scaffold, asked whether its drawer is open when back comes.
   final _scaffoldKey = GlobalKey<ScaffoldState>();
 
+  /// Whether the drawer is open, as the scaffold last reported it; what
+  /// keeps the back scope from popping while it is.
+  final _drawerOpen = ValueNotifier(false);
+
   /// What the trash sends, held while the trash is showing and disposed
   /// on leaving it; null under every other destination.
   TrashActions? _trash;
@@ -149,6 +153,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     _leaveTheTrash();
     _scroll.dispose();
     _arrivals.dispose();
+    _drawerOpen.dispose();
     super.dispose();
   }
 
@@ -691,11 +696,16 @@ class _NotesListScreenState extends State<NotesListScreen> {
   @override
   Widget build(BuildContext context) {
     final selecting = _selection.isSelecting;
-    return PopScope(
-      canPop: !selecting && _showing == NotesDestination.notes,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _stepBack();
-      },
+    final leaves = !selecting && _showing == NotesDestination.notes;
+    return ValueListenableBuilder(
+      valueListenable: _drawerOpen,
+      builder: (context, drawerOpen, screen) => PopScope(
+        canPop: leaves && !drawerOpen,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _stepBack();
+        },
+        child: screen!,
+      ),
       child: _Pictures(
         core: widget.core,
         arrivals: _arrivals,
@@ -709,7 +719,10 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// who long-pressed by accident presses — then any destination but
   /// Notes goes to Notes. The drawer is closed here because a scope
   /// that cannot pop keeps it open (the trap "A PopScope that cannot
-  /// pop keeps the drawer open" in notes-list.md).
+  /// pop keeps the drawer open" in notes-list.md), and the scope cannot
+  /// pop while it is open because on the first route Android would
+  /// otherwise take the back (the trap "A drawer on the first route
+  /// leaves back with Android while the PopScope can pop").
   void _stepBack() {
     final scaffold = _scaffoldKey.currentState;
     if (scaffold != null && scaffold.isDrawerOpen) {
@@ -737,6 +750,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
       onAccount: _theAccount,
     ),
     onDrawerChanged: (opened) {
+      _drawerOpen.value = opened;
       if (opened) unawaited(_readLabels());
     },
     // The edge swipe would fight the long press that starts a

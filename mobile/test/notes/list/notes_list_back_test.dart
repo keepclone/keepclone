@@ -1,5 +1,6 @@
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart' hide Card;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/notes/editor/note_editor_screen.dart';
@@ -120,6 +121,56 @@ Future<void> _pump(WidgetTester tester, _Keep keep) async {
   await tester.pumpWidget(MaterialApp(home: _Host(screen: list)));
   await tester.tap(find.text('open the list'));
   await tester.pumpAndSettle();
+}
+
+/// What the app told Android over the platform channel: each
+/// `setFrameworkHandlesBack` in order, and whether it asked to be
+/// closed.
+final class _Android {
+  final handlesBack = <bool>[];
+  var popped = false;
+
+  /// The answer Android acts on at the next back: false finishes the
+  /// activity without Flutter hearing the back at all.
+  bool get lastHandlesBack => handlesBack.last;
+
+  Future<Object?> heard(MethodCall call) async {
+    switch (call.method) {
+      case 'SystemNavigator.setFrameworkHandlesBack':
+        handlesBack.add(call.arguments as bool);
+      case 'SystemNavigator.pop':
+        popped = true;
+    }
+    return null;
+  }
+}
+
+/// The list as the app's first route, as `main.dart` puts it, with the
+/// lifecycle resumed: `WidgetsApp` tells the platform nothing before
+/// it knows one. The binding resets the lifecycle after each test.
+Future<_Android> _pumpFirst(WidgetTester tester, _Keep keep) async {
+  tester.view.physicalSize = _screen;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  addTearDown(keep.core.close);
+  final android = _Android();
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, android.heard);
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: NotesListScreen(
+        core: keep.core,
+        onAccount: () async {},
+        onSettings: () async {},
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return android;
 }
 
 class _Host extends StatelessWidget {
@@ -332,6 +383,85 @@ void main() {
       expect(_barTitled('Work'), findsOneWidget);
       await _back(tester);
       await _checkShowsNotes(tester, keep);
+    });
+  });
+
+  group('what Android is told, with the list as the first route', () {
+    testWidgets('on Notes, an open drawer keeps back in the app, and back '
+        'closes it and hands back to Android', (tester) async {
+      final keep = _Keep();
+      final android = await _pumpFirst(tester, keep);
+      check(android.lastHandlesBack).isFalse();
+
+      await _openTheDrawer(tester);
+
+      check(android.lastHandlesBack).isTrue();
+      await _back(tester);
+      expect(find.byType(Drawer), findsNothing);
+      expect(_barTitled('Notes'), findsOneWidget);
+      check(android.popped).isFalse();
+      check(android.lastHandlesBack).isFalse();
+    });
+
+    testWidgets('on Notes, a drawer dragged open from the edge keeps back '
+        'in the app', (tester) async {
+      final keep = _Keep();
+      final android = await _pumpFirst(tester, keep);
+
+      await tester.dragFrom(const Offset(4, 450), const Offset(300, 0));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Drawer), findsOneWidget);
+      check(android.lastHandlesBack).isTrue();
+    });
+
+    for (final title in ['Archive', 'Trash', 'Work']) {
+      testWidgets('on $title, an open drawer keeps back in the app, and '
+          'after back closes it $title stays and so does back', (tester) async {
+        final keep = _Keep();
+        final android = await _pumpFirst(tester, keep);
+        await _choose(tester, title);
+        await _openTheDrawer(tester);
+
+        check(android.lastHandlesBack).isTrue();
+        await _back(tester);
+
+        expect(find.byType(Drawer), findsNothing);
+        expect(_barTitled(title), findsOneWidget);
+        check(android.lastHandlesBack).isTrue();
+      });
+    }
+
+    testWidgets('on Notes with a selection open, back stays in the app', (
+      tester,
+    ) async {
+      final keep = _Keep();
+      final android = await _pumpFirst(tester, keep);
+
+      await _select(tester, 'in notes');
+
+      check(android.lastHandlesBack).isTrue();
+    });
+
+    testWidgets('on Notes with the drawer shut and nothing selected, back '
+        'closes the app', (tester) async {
+      final keep = _Keep();
+      final android = await _pumpFirst(tester, keep);
+
+      await _back(tester);
+
+      check(android.lastHandlesBack).isFalse();
+      check(android.popped).isTrue();
+    });
+
+    testWidgets('the list can go while its drawer is open', (tester) async {
+      final keep = _Keep();
+      await _pumpFirst(tester, keep);
+      await _openTheDrawer(tester);
+
+      await tester.pumpWidget(const SizedBox());
+
+      check(tester.takeException()).isNull();
     });
   });
 }
