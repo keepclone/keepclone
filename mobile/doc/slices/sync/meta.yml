@@ -20,13 +20,16 @@ may_depend_on:
   - slice: editor
     via:
       - mobile/lib/notes/editor/note_editor_screen.dart
+      - mobile/lib/notes/editor/relative_time.dart
     why: >
       A note holding a picture the server refused as too large is put
       right in its editor, where the tile wears the mark and the viewer
       deletes, so the set-aside card's "Open note" pushes that screen
-      as the list does: a route, and nothing under it. The editor
-      reaches sync's presence back, which is the type it is handed, not
-      a surface of sync's; neither side builds the other's state.
+      as the list does: a route, and nothing under it. "Last synced …"
+      says time through the one function the more sheet's "Edited …"
+      does, so the two cannot drift. The edge runs one way: the editor
+      reads the presence it is handed as the core's `StatusPresence`
+      and reaches nothing of sync.
 
 approved_exceptions: []
 

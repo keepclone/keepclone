@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../core/core_bindings.dart';
 import '../core/core_client.dart';
 import '../core/core_sync.dart';
+import '../core/status_presence.dart';
 
 /// What every sync surface reads: the core's own [Status], and the
 /// notices it has raised and nobody has acknowledged.
@@ -21,7 +22,7 @@ import '../core/core_sync.dart';
 /// is in flight — a sign-out closes the account under it — and a
 /// `ChangeNotifier` that notifies after it was disposed throws out of an
 /// unawaited future, where nothing is waiting to catch it.
-class SyncPresence extends ChangeNotifier {
+class SyncPresence extends ChangeNotifier implements StatusPresence {
   SyncPresence({required this.core, required this.passNow});
 
   /// The seam the surfaces under this reach the core through. The copy
@@ -52,6 +53,7 @@ class SyncPresence extends ChangeNotifier {
   /// Null until the first read answers. A surface draws what it knows,
   /// and before the first read it knows nothing — which is not a health
   /// value and must not be drawn as one.
+  @override
   Status? get status => _status;
 
   /// The unacknowledged notices this run has not been told to hide.

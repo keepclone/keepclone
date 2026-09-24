@@ -18,10 +18,10 @@ CD  the slice, and who draws it
    AttachmentBoxPlan                  the packing, card and editor
    BlobImage                          ImageProvider<String>, key = hash
    PictureArrivals                    AttachmentsArrived{hashes}
-   PictureSource                      core, arrivals, sync presence
+   PictureSource                      core, arrivals, StatusPresence
    PictureMarkBuilder, DeliveryBadge, DeliveryCaption
    AttachmentGrid, AttachmentTile, AttachmentViewer
-       │ SyncPresence (the type) ───── sync
+       │ StatusPresence (core's port, which SyncPresence implements)
        ▲                          ▲
      editor                      list
   the collage above the title,   a tile in each box the
@@ -182,7 +182,7 @@ card, in the editor, and in the viewer's corner. The state is the core's
 | `owed`, account full | the same cloud, "Not uploaded yet, waiting for space" | "Waiting for space on your account." |
 | `tooLarge` (wins over full) | a red "!", "Too large to upload" | "Too large for this server. Delete it from the note." |
 
-"Waiting for space" is `Delivery.owed` joined with the sync presence's
+"Waiting for space" is `Delivery.owed` joined with the handed presence's
 `Status.accountState == full` — the core puts no fourth variant on the
 wire and documents the join as the shell's, and `markOf` is the one
 place it is made. **A refusal as too large is permanent**: there is no
@@ -226,6 +226,10 @@ presence it finds, passes it to the `NoteEditorScreen` it pushes (from
 the notes and from the trash alike), and the editor mounts
 `PictureSource` again over the viewer it pushes. A null presence — no
 account open, as in most widget tests — reads as an account with room.
+What crosses is typed as `core`'s `StatusPresence`
+(`lib/core/status_presence.dart`), the `Status` and a signal that it
+may have moved, which `SyncPresence` implements: the editor and the pictures
+read the one object without reaching the `sync` slice.
 
 ## The viewer
 

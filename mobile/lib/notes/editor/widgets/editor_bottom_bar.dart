@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../sync/relative_time.dart';
+import '../relative_time.dart';
 import 'say_why_disabled.dart';
 
 /// A note's last edit and its trash stamp, in Unix seconds, each null

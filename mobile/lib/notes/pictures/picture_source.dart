@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../../core/core_client.dart';
-import '../../sync/sync_presence.dart';
+import '../../core/status_presence.dart';
 import 'picture_arrivals.dart';
 
 /// What a drawn picture reaches: the core its bytes come from, the
@@ -34,7 +34,7 @@ class PictureSource extends InheritedWidget {
   /// `MaterialApp.home`, so looking it up from the editor or the viewer
   /// answers null and a picture waiting for space would read as merely
   /// owed (`mobile/doc/architecture/pictures.md`).
-  final SyncPresence? presence;
+  final StatusPresence? presence;
 
   static PictureSource? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<PictureSource>();

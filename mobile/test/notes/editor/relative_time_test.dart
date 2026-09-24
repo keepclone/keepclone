@@ -1,6 +1,6 @@
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:keepclone/sync/relative_time.dart';
+import 'package:keepclone/notes/editor/relative_time.dart';
 
 final _now = DateTime.utc(2031, 5, 17, 12);
 

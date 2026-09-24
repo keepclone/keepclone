@@ -15,12 +15,13 @@ lib/sync/
   sync_clock.dart            one timer over Schedule's three instants,
                              and the AppLifecycleState mapping
   sync_presence.dart         the Status and the unacknowledged notices,
-                             read on mount and refreshed on the stream
+                             read on mount and refreshed on the stream;
+                             core's StatusPresence is the part of it a
+                             pushed editor reads
   sync_words.dart            the status sentences, the set-aside
                              reasons and the too-large sentence; pure
-                             functions, no widgets
-  relative_time.dart         "3 hours ago": the one way the app says
-                             how long ago, which the editor reaches
+                             functions, no widgets. How long ago is the
+                             editor's relativeTime, one wording for both
   copy_words.dart            the notice's and the review's wording
   sync_screen.dart           the page the indicator opens
   copy_review_screen.dart    the copy beside the note, the copy alone,
@@ -62,7 +63,9 @@ notes itself, because there is no reply that holds both.
 `editor`, through `note_editor_screen.dart`, for the one route out of
 the sync screen into a note: a note holding a picture the server
 refused as too large is put right in its editor, so its card's
-*Open note* pushes that screen, as the list does.
+*Open note* pushes that screen, as the list does. And through
+`relative_time.dart`, so "Last synced …" and the more sheet's
+"Edited …" say time in one wording.
 
 `app` reaches this slice through `sync_running.dart`, which wraps the
 whole open phase; `list` reaches it through the two widgets it hosts,
@@ -70,6 +73,6 @@ whole open phase; `list` reaches it through the two widgets it hosts,
 `widgets/sync_banners.dart` as the first sliver of its scroll view.
 Both are `const` and read the presence from the tree, so the list's own
 constructor carries nothing of sync. `editor` and `pictures` reach
-`sync_presence.dart`, the type a pushed editor is handed; so `sync` and
-`editor` reach each other, each through one file and neither building
-the other's state.
+nothing here: the presence a pushed editor is handed is typed as
+`core`'s `StatusPresence`, which `SyncPresence` implements, so the edge
+between `sync` and `editor` runs one way, from here.

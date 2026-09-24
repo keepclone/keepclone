@@ -325,8 +325,8 @@ only when the rows and the notes are all empty.
 viewer, and here. The server's per-picture limit is its administrator's,
 and nothing on this device moves it, so the refusal is for good and a
 card for it carries no *Retry*. It carries *Open note*, which pushes the
-editor on that note — the `sync → editor` edge — because which picture
-it is shows there: the tile wears the mark and the viewer asks before
+editor on that note — the `sync → editor` edge, which runs one way —
+because which picture it is shows there: the tile wears the mark and the viewer asks before
 it deletes. Deleting or replacing the picture takes the note off the
 next status, and its card off this screen.
 
@@ -334,8 +334,10 @@ The card is titled as a held row is, `Note · <id head>`, and never with
 the note's title: this screen shows records, not content.
 
 The editor is handed this screen's presence, since a route pushed from
-here is not under `SyncRunning` either. The notes list underneath is not
-paused while it is open, as it is under an editor the list pushed.
+here is not under `SyncRunning` either. It takes it as `core`'s
+`StatusPresence`, which `SyncPresence` implements, so the editor names
+nothing of this slice. The notes list underneath is not paused while it
+is open, as it is under an editor the list pushed.
 
 ## Android may never deliver `detached`
 

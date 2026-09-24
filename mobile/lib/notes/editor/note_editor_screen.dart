@@ -12,8 +12,8 @@ import 'package:keepclone/core/core_bindings.dart'
         Label;
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/core_notes.dart';
+import 'package:keepclone/core/status_presence.dart';
 
-import '../../sync/sync_presence.dart';
 import '../colour/note_colour_sheet.dart';
 import '../colour/note_palette.dart';
 import '../labels/open_label_sheet.dart';
@@ -60,10 +60,11 @@ class NoteEditorScreen extends StatefulWidget {
   final CoreClient core;
   final String noteId;
 
-  /// The sync presence the list was under, handed across the push: this
-  /// route is not under `SyncRunning`, and a picture waiting for space
-  /// says so only through it. Null where sync is not running.
-  final SyncPresence? presence;
+  /// The presence the list or the sync screen was under, handed across
+  /// the push: this route is not under `SyncRunning`, and a picture
+  /// waiting for space says so only through it. Null where sync is not
+  /// running.
+  final StatusPresence? presence;
 
   /// Where the add sheet's two picture rows get their pictures.
   final PicturePicker picker;

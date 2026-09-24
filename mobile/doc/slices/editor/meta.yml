@@ -14,7 +14,12 @@ may_depend_on:
       from a `Command.note`, both over `CoreClient`; the operations and
       the note are the generated values re-exported from the seam, so
       the screen speaks the core's vocabulary with no second set of
-      models between them.
+      models between them. The presence the list or the sync screen
+      was under is handed across the push as a `StatusPresence`, the
+      core's `Status` and a signal that it may have moved, and on to the
+      pictures: a pushed route is not under `SyncRunning`, and the
+      port sync's presence implements is what reaches the editor, not
+      sync itself.
 
   - slice: colour
     via:
@@ -57,18 +62,6 @@ may_depend_on:
       that attaches a pick. What it sends is the note's own operations,
       `AttachPicture` and `RemoveAttachment`, through its session;
       `pictures` reaches nothing of the editor back.
-
-  - slice: sync
-    via:
-      - mobile/lib/sync/sync_presence.dart
-      - mobile/lib/sync/relative_time.dart
-    why: >
-      The presence the list was under is handed across the push and on
-      to the pictures, which say "waiting for space" from it. A pushed
-      route is not under `SyncRunning`, so the type is the port and a
-      lookup of sync's scope is not. The more sheet's "Edited …" and
-      "Deleted …" say time in sync's words, through the one function
-      that writes them, so the sheet and the sync screen cannot drift.
 
 approved_exceptions: []
 

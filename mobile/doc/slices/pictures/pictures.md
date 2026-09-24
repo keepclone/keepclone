@@ -19,7 +19,8 @@ lib/notes/pictures/
   picture_arrivals.dart      AttachmentsArrived, and the widget that
                              evicts and loads again on it
   picture_source.dart        what a tile reaches: the core, the
-                             arrivals, the sync presence
+                             arrivals, the sync presence as core's
+                             StatusPresence
   delivery_mark.dart         the mark and the caption, and their words
   attachment_viewer.dart     full screen: swipe, zoom, delete
   attach_pictures.dart       a pick attached one by one, and the one
@@ -54,8 +55,9 @@ sync screen's list of notes holding a picture too large (`F135`).
 
 ## Its edges
 
-`core`, through `mobile/lib/core/**`, and `sync`, through
-`sync_presence.dart` for the type alone: the presence is handed in by
-the screen that mounts `PictureSource`, never looked up from sync's
-scope, which a pushed route is not under. `list` and `editor` reach
-this slice; it reaches neither back.
+`core`, through `mobile/lib/core/**`, which includes the port
+`status_presence.dart`: the sync presence is handed in as a
+`StatusPresence` by the screen that mounts `PictureSource`, never
+looked up from sync's scope, which a pushed route is not under. So
+nothing here reaches `sync`. `list` and `editor` reach this slice; it
+reaches neither back.

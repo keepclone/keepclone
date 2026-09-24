@@ -446,8 +446,9 @@ there is the stamp with something to say. At most one heading, the one
 the branch `trashed` selects; none while that stamp is missing, so a
 note never edited is not said to have been edited just now, and none
 before the first read. Both stamps are Unix seconds, read raw, and the
-words are sync's own `relativeTime` (`lib/sync/relative_time.dart`), so
-the sheet and the sync screen say time the same way.
+words are `relativeTime` (`lib/notes/editor/relative_time.dart`), which
+sync's "Last synced …" reaches too, so the sheet and the sync screen say
+time the same way.
 
 The stamps are read from the core each time the sheet opens, not taken
 off the last note drawn: a keystroke the core took as asked re-reads

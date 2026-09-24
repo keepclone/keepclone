@@ -3,7 +3,7 @@ import 'package:logging/logging.dart';
 
 import '../../core/core_bindings.dart';
 import '../../core/core_client.dart';
-import '../../sync/sync_presence.dart';
+import '../../core/status_presence.dart';
 import '../pictures/attach_pictures.dart';
 import '../pictures/attachment_box_plan.dart';
 import '../pictures/attachment_grid.dart';
@@ -72,7 +72,7 @@ Future<void> openPictureViewer(
   required OpenNoteEditor editor,
   required CoreClient core,
   required PictureArrivals arrivals,
-  required SyncPresence? presence,
+  required StatusPresence? presence,
   required int index,
 }) {
   return Navigator.of(context).push(

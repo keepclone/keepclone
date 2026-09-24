@@ -14,16 +14,11 @@ may_depend_on:
       `AttachmentsArrived`, what the account holds of it is
       `CardAttachment.delivery` and every refusal is a typed `Failure`,
       all over `CoreClient`. The caps, the media type and the address
-      are the core's; nothing here re-derives one.
-
-  - slice: sync
-    via:
-      - mobile/lib/sync/sync_presence.dart
-    why: >
-      "Waiting for space" is `Delivery.owed` joined with the account
-      being full, which is on the `Status` the sync presence already
-      holds. The port is that type, handed in; nothing here reads a
-      status of its own or looks the presence up from sync's scope.
+      are the core's; nothing here re-derives one. "Waiting for space"
+      is `Delivery.owed` joined with the account being full, read off
+      the `Status` of the `StatusPresence` handed in — the port the
+      sync presence implements, so nothing here reads a status of its
+      own or reaches sync.
 
 approved_exceptions: []
 

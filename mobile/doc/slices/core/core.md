@@ -14,6 +14,10 @@ lib/core/core_views.dart            the lifecycle, the projections, the
 lib/core/core_notes.dart            list's commands, the editor session,
 lib/core/core_editor.dart           the pass and the status
 lib/core/core_sync.dart
+lib/core/status_presence.dart     StatusPresence: the last Status and a
+                                  signal that it may have moved, the
+                                  port a pushed editor and the pictures
+                                  read sync's presence through
 lib/core/core_secrets.dart        the only file that crosses a secret
 lib/core/secure_store_adapter.dart  the keystore behind the core's one
                                   port; never throws, always times out

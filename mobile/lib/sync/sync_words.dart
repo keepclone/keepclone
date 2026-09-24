@@ -13,7 +13,7 @@
 library;
 
 import '../core/core_bindings.dart';
-import 'relative_time.dart';
+import '../notes/editor/relative_time.dart';
 
 /// The one sentence the whole status has.
 String sentenceFor(Status status, DateTime now) => switch (status.health) {

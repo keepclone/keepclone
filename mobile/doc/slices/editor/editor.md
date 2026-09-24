@@ -19,6 +19,8 @@ lib/notes/editor/
   note_title_field.dart      the title, its `next` key, its clear
   note_pictures.dart         the collage above the title, the viewer
                              pushed over it, a pick attached
+  relative_time.dart         "3 hours ago": the one way the app says
+                             how long ago, which sync's words reach
   input/                     the mapping, and nothing else
   drag/                      the drag as a value, and the handle
   widgets/                   the bars, the chips, the picker, a row,
@@ -73,12 +75,17 @@ by one emoji is the defect that is hardest to see. Nothing under
 
 `pictures`, through its grid, its viewer, its picker port and the loop
 that attaches a pick: the collage above the title is the card's own
-packing, measured at the editor's width. `sync`, through
-`sync_presence.dart` for the type alone: the presence the list was
-under is handed across the push, because a pushed route is not under
-`SyncRunning`, and on to the pictures. And through `relative_time.dart`,
-the words the more sheet's "Edited …" and "Deleted …" say time in: one
-wording, said in one place.
+packing, measured at the editor's width.
+
+Nothing of `sync`. The presence the list or the sync screen was under
+is handed across the push, because a pushed route is not under
+`SyncRunning`, and on to the pictures; it is typed as `core`'s
+`StatusPresence` (`lib/core/status_presence.dart`), the `Status` and a
+signal that it may have moved, which `SyncPresence` implements. `sync` reaches
+this slice — the set-aside card's *Open note* pushes the screen, and
+its "Last synced …" says time through `relative_time.dart`, the words
+the more sheet's "Edited …" and "Deleted …" say it in — so the edge
+runs one way.
 
 `labels`, through `open_label_sheet.dart` and nothing under it: a
 label chip and the more sheet's `Labels` open the batch bar's label
