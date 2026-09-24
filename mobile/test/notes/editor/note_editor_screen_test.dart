@@ -424,7 +424,9 @@ void main() {
     tester,
   ) async {
     final note = _Note(body: 'milk ')
-      ..labelsOnFile = [const Label(id: 'l1', name: 'Workout', trashed: false)];
+      ..labelsOnFile = [
+        const Label(id: 'l1', name: 'Workout', trashed: false, aliases: []),
+      ];
     await _pump(tester, note);
 
     await tester.tap(find.byType(TextField).last);
@@ -1122,8 +1124,8 @@ final class _Note {
   List<String> labels;
 
   List<Label> labelsOnFile = const [
-    Label(id: 'l-work', name: 'Work', trashed: false),
-    Label(id: 'l-home', name: 'Home', trashed: false),
+    Label(id: 'l-work', name: 'Work', trashed: false, aliases: []),
+    Label(id: 'l-home', name: 'Home', trashed: false, aliases: []),
   ];
   var refusesLabelsCarried = false;
   var refusesAddLabel = false;
@@ -1187,7 +1189,7 @@ final class _Note {
   Reply _made(String name) {
     labelsOnFile = [
       ...labelsOnFile,
-      Label(id: 'made', name: name, trashed: false),
+      Label(id: 'made', name: name, trashed: false, aliases: []),
     ];
     return const Reply.labelCreated(labelId: 'made');
   }

@@ -58,7 +58,9 @@ final class _Keep {
     ),
     // The drawer's answer, which the sheet must not be drawn from.
     Command_Labels() => const Reply.labels(
-      labels: [Label(id: 'l-drawer', name: 'Drawer only', trashed: false)],
+      labels: [
+        Label(id: 'l-drawer', name: 'Drawer only', trashed: false, aliases: []),
+      ],
     ),
     Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
     Command_ViewCount() => Reply.counted(

@@ -843,6 +843,7 @@ let _: i64 = most;
         let _: String = Label.id;
         let _: String = Label.name;
         let _: bool = Label.trashed;
+        let _: Vec<String> = Label.aliases;
     }
     {
         let Line = None::<keepclone_core::application::messages::Line>.unwrap();
@@ -2584,10 +2585,12 @@ impl SseDecode for keepclone_core::application::messages::Label {
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_trashed = <bool>::sse_decode(deserializer);
+        let mut var_aliases = <Vec<String>>::sse_decode(deserializer);
         return keepclone_core::application::messages::Label {
             id: var_id,
             name: var_name,
             trashed: var_trashed,
+            aliases: var_aliases,
         };
     }
 }
@@ -5221,6 +5224,7 @@ impl flutter_rust_bridge::IntoDart
             self.0.id.into_into_dart().into_dart(),
             self.0.name.into_into_dart().into_dart(),
             self.0.trashed.into_into_dart().into_dart(),
+            self.0.aliases.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7305,6 +7309,7 @@ impl SseEncode for keepclone_core::application::messages::Label {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.name, serializer);
         <bool>::sse_encode(self.trashed, serializer);
+        <Vec<String>>::sse_encode(self.aliases, serializer);
     }
 }
 

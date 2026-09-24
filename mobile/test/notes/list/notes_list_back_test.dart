@@ -79,7 +79,7 @@ final class _Keep {
       ),
     ),
     Command_Labels() => const Reply.labels(
-      labels: [Label(id: 'l-work', name: 'Work', trashed: false)],
+      labels: [Label(id: 'l-work', name: 'Work', trashed: false, aliases: [])],
     ),
     Command_TrashWindow() => const Reply.trashWindow(days: 30),
     Command_OpenView(:final filter) => _open(filter),

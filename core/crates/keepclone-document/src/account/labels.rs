@@ -247,6 +247,23 @@ impl Labels {
         Ok(())
     }
 
+    /// Every alias this record holds, under the id its chain ends at: the
+    /// merged ids a label answers to besides its own. An alias whose
+    /// chain ends at a purge, leaves what this device knows or loops is
+    /// under no label, as [`Labels::resolve`] finds none for it.
+    pub fn aliases_by_survivor(&self) -> BTreeMap<String, BTreeSet<String>> {
+        let mut aliases: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (id, entry) in self.entries() {
+            if !matches!(entry, LabelEntry::Merged { .. }) {
+                continue;
+            }
+            if let Some((survivor, _)) = self.resolve(&id) {
+                aliases.entry(survivor).or_default().insert(id);
+            }
+        }
+        aliases
+    }
+
     /// Every id a note may carry for the label `id` resolves to — the
     /// label's own and its aliases', whatever state it is in. Empty when
     /// `id` resolves to nothing.

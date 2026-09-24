@@ -13,8 +13,13 @@ import 'note_fixture.dart';
 
 const _noteId = 'note-1';
 
-const _work = Label(id: 'l-work', name: 'Work', trashed: false);
-const _strasse = Label(id: 'l-strasse', name: 'Straße', trashed: false);
+const _work = Label(id: 'l-work', name: 'Work', trashed: false, aliases: []);
+const _strasse = Label(
+  id: 'l-strasse',
+  name: 'Straße',
+  trashed: false,
+  aliases: [],
+);
 
 void main() {
   testWidgets('a name a label has in another case is still offered to '

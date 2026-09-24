@@ -5,9 +5,9 @@ import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/notes/list/notes_destination.dart';
 import 'package:keepclone/notes/list/widgets/notes_drawer.dart';
 
-const _work = Label(id: 'l-work', name: 'Work', trashed: false);
-const _old = Label(id: 'l-old', name: 'Old', trashed: true);
-const _home = Label(id: 'l-home', name: 'Home', trashed: false);
+const _work = Label(id: 'l-work', name: 'Work', trashed: false, aliases: []);
+const _old = Label(id: 'l-old', name: 'Old', trashed: true, aliases: []);
+const _home = Label(id: 'l-home', name: 'Home', trashed: false, aliases: []);
 
 /// Pumps a scaffold with the drawer open, and answers every destination
 /// it was asked to show.

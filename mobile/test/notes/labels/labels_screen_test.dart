@@ -46,15 +46,30 @@ final class _Labels {
       Command_CreateLabel(:final name) => _create(name),
       Command_RenameLabel(:final labelId, :final name) => _replace(
         labelId,
-        (label) => Label(id: label.id, name: name, trashed: label.trashed),
+        (label) => Label(
+          id: label.id,
+          name: name,
+          trashed: label.trashed,
+          aliases: label.aliases,
+        ),
       ),
       Command_TrashLabel(:final labelId) => _replace(
         labelId,
-        (label) => Label(id: label.id, name: label.name, trashed: true),
+        (label) => Label(
+          id: label.id,
+          name: label.name,
+          trashed: true,
+          aliases: label.aliases,
+        ),
       ),
       Command_RestoreLabel(:final labelId) => _replace(
         labelId,
-        (label) => Label(id: label.id, name: label.name, trashed: false),
+        (label) => Label(
+          id: label.id,
+          name: label.name,
+          trashed: false,
+          aliases: label.aliases,
+        ),
       ),
       Command_PurgeLabel(:final labelId) => _purge(labelId),
       _ => const Reply.done(),
@@ -67,13 +82,21 @@ final class _Labels {
       if (label.name == name && label.trashed) {
         _replace(
           label.id,
-          (label) => Label(id: label.id, name: label.name, trashed: false),
+          (label) => Label(
+            id: label.id,
+            name: label.name,
+            trashed: false,
+            aliases: label.aliases,
+          ),
         );
         return Reply.labelCreated(labelId: label.id);
       }
     }
     final id = 'made-${++_minted}';
-    labels = [...labels, Label(id: id, name: name, trashed: false)];
+    labels = [
+      ...labels,
+      Label(id: id, name: name, trashed: false, aliases: []),
+    ];
     return Reply.labelCreated(labelId: id);
   }
 
@@ -105,9 +128,9 @@ final class _Labels {
       .toList();
 }
 
-const _work = Label(id: 'l-work', name: 'Work', trashed: false);
-const _home = Label(id: 'l-home', name: 'Home', trashed: false);
-const _old = Label(id: 'l-old', name: 'Old', trashed: true);
+const _work = Label(id: 'l-work', name: 'Work', trashed: false, aliases: []);
+const _home = Label(id: 'l-home', name: 'Home', trashed: false, aliases: []);
+const _old = Label(id: 'l-old', name: 'Old', trashed: true, aliases: []);
 
 Future<void> _pump(
   WidgetTester tester,
@@ -573,7 +596,7 @@ void main() {
       await _pump(tester, labels.core);
       labels.labels = [
         _work,
-        const Label(id: 'l-old', name: 'Old', trashed: false),
+        const Label(id: 'l-old', name: 'Old', trashed: false, aliases: []),
       ];
 
       await tester.tap(find.bySemanticsLabel('Delete Old forever'));

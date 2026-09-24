@@ -2305,12 +2305,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Label dco_decode_label(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return Label(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
       trashed: dco_decode_bool(arr[2]),
+      aliases: dco_decode_list_String(arr[3]),
     );
   }
 
@@ -4161,7 +4162,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_id = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
     var var_trashed = sse_decode_bool(deserializer);
-    return Label(id: var_id, name: var_name, trashed: var_trashed);
+    var var_aliases = sse_decode_list_String(deserializer);
+    return Label(
+      id: var_id,
+      name: var_name,
+      trashed: var_trashed,
+      aliases: var_aliases,
+    );
   }
 
   @protected
@@ -6277,6 +6284,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.name, serializer);
     sse_encode_bool(self.trashed, serializer);
+    sse_encode_list_String(self.aliases, serializer);
   }
 
   @protected

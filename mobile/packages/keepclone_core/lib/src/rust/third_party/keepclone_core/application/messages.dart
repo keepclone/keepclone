@@ -1128,10 +1128,22 @@ class Label {
   /// In the label trash: hidden from the picker, and reversible.
   final bool trashed;
 
-  const Label({required this.id, required this.name, required this.trashed});
+  /// The merged ids whose chain of aliases ends at this label, sorted;
+  /// empty for a label no merge touched. An alias is never a label of
+  /// its own, so a shell holding one, a view's filter above all, finds
+  /// its label here (ADR-0018: an id always resolves).
+  final List<String> aliases;
+
+  const Label({
+    required this.id,
+    required this.name,
+    required this.trashed,
+    required this.aliases,
+  });
 
   @override
-  int get hashCode => id.hashCode ^ name.hashCode ^ trashed.hashCode;
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ trashed.hashCode ^ aliases.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1140,7 +1152,8 @@ class Label {
           runtimeType == other.runtimeType &&
           id == other.id &&
           name == other.name &&
-          trashed == other.trashed;
+          trashed == other.trashed &&
+          aliases == other.aliases;
 }
 
 /// How much of a set of notes carries one label, counted in notes: a

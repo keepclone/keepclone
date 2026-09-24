@@ -11,9 +11,9 @@
 //! answers `create_label` and `rename_label` give, and which label holds
 //! a refused name off `label_answering_to`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use keepclone_document::LabelEntry;
+use keepclone_document::{LabelEntry, Labels};
 use keepclone_sync::{Clock, Http};
 
 use super::messages::{
@@ -26,12 +26,14 @@ use crate::account::{Account, AccountError};
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// The labels a screen lists, in the order a reader expects.
     ///
-    /// Merged and purged ids are in no list: an alias is not a label
-    /// anybody chose, and a purged one has no name left to draw.
+    /// Merged and purged ids are no entry of their own: an alias is not
+    /// a label anybody chose, and a purged one has no name left to draw.
+    /// An alias is named in its survivor's `aliases` instead, so a view
+    /// on it can follow the label it now is.
     pub(super) fn labels(&mut self) -> Reply {
-        match self.account.labels() {
-            Ok(entries) => Reply::Labels {
-                labels: listed(entries),
+        match self.account.labels_snapshot() {
+            Ok(labels) => Reply::Labels {
+                labels: listed(&labels),
             },
             Err(error) => Reply::Refused {
                 failure: refusal(error),
@@ -65,7 +67,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             .map(|carried| active_carried(carried, &resolved).into_keys())
             .map(Iterator::collect)
             .collect();
-        let marks = listed(labels.entries())
+        let marks = listed(&labels)
             .into_iter()
             .filter(|label| !label.trashed)
             .map(|label| CarriedLabel {
@@ -281,22 +283,38 @@ fn coverage(carriers: &[BTreeSet<String>], label_id: &str) -> LabelCoverage {
     }
 }
 
-/// The labels a list draws, in the order a reader expects.
-fn listed(entries: BTreeMap<String, LabelEntry>) -> Vec<Label> {
-    let mut labels: Vec<Label> = entries
+/// The labels a list draws, in the order a reader expects, each naming
+/// its aliases: all of it answered from the one snapshot.
+fn listed(record: &Labels) -> Vec<Label> {
+    let mut aliases = record.aliases_by_survivor();
+    let mut labels: Vec<Label> = record
+        .entries()
         .into_iter()
-        .filter_map(|(id, entry)| label(id, &entry))
+        .filter_map(|(id, entry)| {
+            let own = aliases.remove(&id).unwrap_or_default();
+            label(id, &entry, own)
+        })
         .collect();
     labels.sort_by(|left, right| compare_names(&left.name, &right.name));
     labels
 }
 
 /// An entry as a list draws it, or nothing where a list draws none.
-fn label(id: String, entry: &LabelEntry) -> Option<Label> {
+fn label(
+    id: String,
+    entry: &LabelEntry,
+    aliases: BTreeSet<String>,
+) -> Option<Label> {
     let (name, trashed) = match entry {
         LabelEntry::Active { name } => (name.clone(), false),
         LabelEntry::Trashed { name } => (name.clone(), true),
         LabelEntry::Merged { .. } | LabelEntry::Purged => return None,
     };
-    Some(Label { id, name, trashed })
+    let aliases = aliases.into_iter().collect();
+    Some(Label {
+        id,
+        name,
+        trashed,
+        aliases,
+    })
 }

@@ -574,6 +574,20 @@ drawer's mark — through the same `showAnother`, and says nothing. A name is ne
 another device, that read is the one `LabelsChanged` asks for, the
 moment the pass that pulled it lands, drawer shut or open.
 
+A label a pull merged into another of the same name stays on view as
+the survivor (ADR-0018: an id always resolves). The read finds the id
+among the survivor's `aliases` and the view is re-opened under the
+survivor's id through the same `showAnother` — its name in the app
+bar, its tile marked in the drawer — and nothing is said, since the
+two names differ at most in case and Keep, having no merges, has
+nothing to say. The core would fill a view left on the alias too, but
+only while the merge stands: a rename written on the alias by a device
+that had not pulled the merge makes it a label of its own again, and
+that view would then show its notes under the survivor's title. A
+re-open costs one scroll reset per merge, and merges are rare. A
+survivor in the label trash sends the view home, as a trashed label
+does.
+
 **`LabelsChanged` waits while a route this screen pushed covers it.**
 The editor, the labels screen, the account and settings go through one
 wrapper that pauses the view and counts the route; an event heard

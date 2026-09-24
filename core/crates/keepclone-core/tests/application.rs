@@ -17,9 +17,9 @@ use keepclone_core::{
     SettingValue,
 };
 use two_devices::{
-    CADENCE, Device, Shell, TwoDevices, add_label, attach, body, cards, ids,
-    open_view, operate, pass, send, send_as, set_meta, sync, titled_note,
-    type_body, window,
+    CADENCE, Device, Shell, TwoDevices, add_label, attach, body, cards,
+    create_label, ids, labels, open_view, operate, pass, send, send_as,
+    set_meta, sync, titled_note, type_body, window,
 };
 
 /// A view over the live notes, in the manual order.
@@ -2072,6 +2072,40 @@ fn a_merged_label(account: &TwoDevices) -> (Device, String, String) {
         on_laptop
     };
     (laptop, survivor, alias)
+}
+
+/// Each label `Labels` lists, as its id and the aliases it names.
+fn listed_aliases(shell: &mut Shell) -> Vec<(String, Vec<String>)> {
+    labels(shell)
+        .into_iter()
+        .map(|label| (label.id, label.aliases))
+        .collect()
+}
+
+#[test]
+fn a_merged_label_is_listed_once_naming_the_id_it_merged_away() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    let home = laptop.create_label("home").unwrap().unwrap();
+    let mut shell = keepclone_core::Application::new(laptop);
+
+    let listed = listed_aliases(&mut shell);
+
+    assert_eq!(listed, vec![(home, vec![]), (survivor, vec![alias])]);
+}
+
+#[test]
+fn a_purged_label_s_ids_are_no_label_s_aliases() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, _) = a_merged_label(&account);
+    let home = laptop.create_label("home").unwrap().unwrap();
+    let mut shell = keepclone_core::Application::new(laptop);
+    purged(&mut shell, &survivor);
+    let work = create_label(&mut shell, "work");
+
+    let listed = listed_aliases(&mut shell);
+
+    assert_eq!(listed, vec![(home, vec![]), (work, vec![])]);
 }
 
 /// A closed note carrying exactly `label_ids`, written as given.

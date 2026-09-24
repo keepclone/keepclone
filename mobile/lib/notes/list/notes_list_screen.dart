@@ -214,7 +214,8 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// The same answer is how the list learns the label it shows was
   /// deleted, here or on another device. The view goes home without a
   /// word: a deleted label's view would be empty under a title that
-  /// names nothing.
+  /// names nothing. A label merged into another re-opens its view on
+  /// that one, just as silently.
   Future<void> _readLabels() async {
     _labelsOwed = false;
     final List<core.Label> labels;
@@ -226,20 +227,26 @@ class _NotesListScreenState extends State<NotesListScreen> {
     }
     if (!mounted) return;
     final kept = _kept(_showing, labels);
+    final followed = kept != null && kept != _showing;
     setState(() {
       _labels = labels;
       _labelsUnread = false;
-      if (kept != null) _showing = kept;
+      if (kept != null && !followed) _showing = kept;
     });
     if (kept == null) await _show(NotesDestination.notes);
+    if (followed) await _show(kept);
   }
 
   /// [showing] as [labels] leave it, or null when its label is gone.
   ///
   /// A label destination is found by id and takes the name its label
   /// now answers to: the name is only its title, so a rename leaves the
-  /// view as it is. Gone is absent from the answer or in the label
-  /// trash: purged, merged away or trashed.
+  /// view as it is. An id a pull merged away is found among its
+  /// survivor's `aliases`, and the destination becomes the survivor's,
+  /// which the caller re-opens: the core's view is never left on an
+  /// alias, which a later rename of it could split off again. Gone is
+  /// absent from the answer or in the label trash: purged, or trashed,
+  /// its survivor's trash included.
   static NotesDestination? _kept(
     NotesDestination showing,
     List<core.Label> labels,
@@ -247,7 +254,9 @@ class _NotesListScreenState extends State<NotesListScreen> {
     final filter = showing.filter;
     if (filter is! core.ViewFilter_Label) return showing;
     for (final label in labels) {
-      if (label.id != filter.labelId) continue;
+      final answers =
+          label.id == filter.labelId || label.aliases.contains(filter.labelId);
+      if (!answers) continue;
       return label.trashed ? null : NotesDestination.label(label);
     }
     return null;

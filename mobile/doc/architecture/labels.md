@@ -18,7 +18,7 @@ SD  a rename, and a rename the core refuses
   ── RenameLabel(id, typed) ────────▶
   ◀─ Done ───────────────────────────
   ── Labels ────────────────────────▶
-  ◀─ [Label{id, name, trashed}] ─────   drawn as answered; the row closes
+  ◀─ [Label{id, name, trashed, …}] ─   drawn as answered; the row closes
 
   ── RenameLabel(id, typed) ────────▶
   ◀─ Refused(LabelNameInUse) ────────   one sentence; the row stays open
@@ -140,9 +140,9 @@ answer counts, so a label deleted and restored before leaving keeps
 its view. Another device deleting it does the same the moment the
 pass that pulled it raises `LabelsChanged`, or on return when a route
 covers the list (`notes-list.md`, "One screen, several
-destinations"). A label merged into another goes home too, as a known
-limit: `Labels` omits merged ids, so the list cannot tell a merge from
-a purge.
+destinations"). A label merged into another does not go home: `Labels`
+names the merged id among its survivor's `aliases`, and the list
+follows its view to the survivor, under the survivor's name.
 
 ## The label sheet over a set of notes
 

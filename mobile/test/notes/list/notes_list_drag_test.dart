@@ -58,7 +58,9 @@ final class _Keep {
   /// Notes whose move throws, as a core that is gone does.
   final throwingOn = <String>{};
 
-  final labels = const [Label(id: 'l-work', name: 'Work', trashed: false)];
+  final labels = const [
+    Label(id: 'l-work', name: 'Work', trashed: false, aliases: []),
+  ];
 
   var _opened = 0;
   final _filters = <String, ViewFilter>{};

@@ -1107,8 +1107,17 @@ its session outside undo like the purge itself, and the note is
 announced with the rest of what the pull moved (`document.md`, *A purge
 strips only the keys its device has seen*).
 
-Merged and purged ids are in no list: an alias is not a label anybody
-chose, and a purged one has no name left to draw.
+Merged and purged ids are no entry of `Labels`: an alias is not a
+label anybody chose, and a purged one has no name left to draw. Each
+entry names its `aliases` instead — the merged ids whose chain ends at
+it, sorted, empty for a label no merge touched — so a shell holding an
+id that a pull merged away, a view's filter above all, finds the label
+it now is without a second read, and re-opens the view under it rather
+than leave the core's view on an alias a later rename could split
+off. An alias whose chain ends at a purge, or loops, is in no entry's
+`aliases`: it resolves to nothing. The
+entries and their aliases are answered from one read of the labels
+record, through the document crate's `aliases_by_survivor`.
 
 ### Taking a label off a note takes off every id it resolves from
 
@@ -1122,7 +1131,9 @@ trap:
 A note keeps the ids it was given: a merge aliases the losing id and
 rewrites no note (ADR-0018), and every read resolves what a note
 carries. So a note can carry a label under its alias, while the shell
-only ever holds the survivor's id, the one `Labels` lists. Writing
+holds the survivor's id, the one `Labels` lists: a view opened on an id
+a pull then merged away is re-opened under the survivor as soon as
+`Labels` names the id among its `aliases`. Writing
 `RemoveLabel`'s id verbatim would take off an id the note may not
 carry, leave the alias, and the next projection would resolve the
 label straight back onto the card.

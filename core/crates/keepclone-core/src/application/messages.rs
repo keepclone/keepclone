@@ -1572,6 +1572,11 @@ pub struct Label {
     pub name: String,
     /// In the label trash: hidden from the picker, and reversible.
     pub trashed: bool,
+    /// The merged ids whose chain of aliases ends at this label, sorted;
+    /// empty for a label no merge touched. An alias is never a label of
+    /// its own, so a shell holding one, a view's filter above all, finds
+    /// its label here (ADR-0018: an id always resolves).
+    pub aliases: Vec<String>,
 }
 
 /// One active label, and how much of a set of notes carries it.

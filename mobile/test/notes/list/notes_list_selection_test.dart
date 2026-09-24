@@ -62,8 +62,8 @@ final class _Keep {
   var trashWindowDays = 14;
 
   final labels = const [
-    Label(id: 'l-work', name: 'Work', trashed: false),
-    Label(id: 'l-gone', name: 'Gone', trashed: true),
+    Label(id: 'l-work', name: 'Work', trashed: false, aliases: []),
+    Label(id: 'l-gone', name: 'Gone', trashed: true, aliases: []),
   ];
 
   var _opened = 0;

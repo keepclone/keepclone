@@ -658,8 +658,8 @@ FakeCoreClient _core({
 /// A label in use and one in the label trash, so the walk reaches every
 /// row the labels screen draws.
 const _labels = [
-  Label(id: 'l-1', name: 'Groceries', trashed: false),
-  Label(id: 'l-2', name: 'Old', trashed: true),
+  Label(id: 'l-1', name: 'Groceries', trashed: false, aliases: []),
+  Label(id: 'l-2', name: 'Old', trashed: true, aliases: []),
 ];
 
 /// A theme choice over a keystore that holds nothing and keeps nothing:

@@ -129,6 +129,23 @@ extension on _Account {
   /// What another device deleting [labelId] for good leaves behind.
   void purgeElsewhere(String labelId) => _purgeLabel(labelId);
 
+  /// What a pull merging [labelId] into another device's label of the
+  /// same name leaves behind: the survivor [into], naming [labelId]
+  /// among its aliases, in [labelId]'s place.
+  void mergeElsewhere(
+    String labelId, {
+    required String into,
+    required String named,
+    bool trashed = false,
+  }) {
+    labels = [
+      for (final label in labels)
+        label.id == labelId
+            ? Label(id: into, name: named, trashed: trashed, aliases: [labelId])
+            : label,
+    ];
+  }
+
   /// The event a pass that moved the labels raises.
   void announce() => core.raise(const CoreEvent.labelsChanged());
 
@@ -148,7 +165,12 @@ extension on _Account {
     labels = [
       for (final label in labels)
         label.id == labelId
-            ? Label(id: label.id, name: label.name, trashed: trashed)
+            ? Label(
+                id: label.id,
+                name: label.name,
+                trashed: trashed,
+                aliases: label.aliases,
+              )
             : label,
     ];
   }
@@ -164,7 +186,12 @@ extension on _Account {
     labels = [
       for (final label in labels)
         label.id == labelId
-            ? Label(id: label.id, name: name, trashed: label.trashed)
+            ? Label(
+                id: label.id,
+                name: name,
+                trashed: label.trashed,
+                aliases: label.aliases,
+              )
             : label,
     ];
     return const Reply.done();
@@ -533,7 +560,9 @@ void main() {
 
     testWidgets('a label renamed there is the title on return', (tester) async {
       final account = _Account(cards: [_card('a')])
-        ..labels = const [Label(id: 'l-work', name: 'Work', trashed: false)];
+        ..labels = const [
+          Label(id: 'l-work', name: 'Work', trashed: false, aliases: []),
+        ];
       await _pump(tester, account);
       await openTheDrawerAndTap(tester, 'Work');
       expect(
@@ -610,8 +639,8 @@ void main() {
     _Account withWorkShowing() =>
         _Account(cards: [_card('a')])
           ..labels = const [
-            Label(id: 'l-work', name: 'Work', trashed: false),
-            Label(id: 'l-home', name: 'Home', trashed: false),
+            Label(id: 'l-work', name: 'Work', trashed: false, aliases: []),
+            Label(id: 'l-home', name: 'Home', trashed: false, aliases: []),
           ];
 
     testWidgets('trashing the label on view sends the list home on '
@@ -712,6 +741,43 @@ void main() {
 
       account
         ..purgeElsewhere('l-work')
+        ..announce();
+      await tester.pumpAndSettle();
+
+      checkHomeWithTheDrawerShut(account);
+    });
+
+    testWidgets('a label merged elsewhere re-opens its view on the '
+        'survivor, under its name and mark', (tester) async {
+      final account = withWorkShowing();
+      await _pump(tester, account);
+      await openTheDrawerAndTap(tester, 'Work');
+      final opened = account.core.commands.whereType<Command_OpenView>();
+      final openedBefore = opened.length;
+
+      account
+        ..mergeElsewhere('l-work', into: 'l-0', named: 'WORK')
+        ..announce();
+      await tester.pumpAndSettle();
+
+      expect(inTheAppBar('WORK'), findsOneWidget);
+      check(opened.length).equals(openedBefore + 1);
+      check(opened.last.filter).equals(const ViewFilter.label(labelId: 'l-0'));
+      expect(find.byType(SnackBar), findsNothing);
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      check(drawerMarks(tester, 'WORK')).isTrue();
+      check(drawerMarks(tester, 'Notes')).isFalse();
+    });
+
+    testWidgets('a label merged into one in the label trash sends its '
+        'view home', (tester) async {
+      final account = withWorkShowing();
+      await _pump(tester, account);
+      await openTheDrawerAndTap(tester, 'Work');
+
+      account
+        ..mergeElsewhere('l-work', into: 'l-0', named: 'WORK', trashed: true)
         ..announce();
       await tester.pumpAndSettle();
 

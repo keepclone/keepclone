@@ -4,7 +4,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keepclone_document::{
     Devices, LabelEntry, Labels, MapRecord, MapValue, Settings, SyncSurface,
@@ -336,6 +336,36 @@ fn only_ids_whose_chain_ends_at_a_purge_are_purged_among_those_asked() {
 
 fn ids(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+#[test]
+fn every_alias_is_named_under_the_label_its_chain_ends_at() {
+    let mut labels = Labels::over(MapRecord::new(DEVICE));
+    labels.create("l1", "Work", AT).unwrap();
+    labels.create("home", "Home", AT).unwrap();
+    let labels = arrives(labels, 2, "l2", "work");
+    let labels = arrives(labels, 3, "l0", "WORK");
+
+    let aliases = labels.aliases_by_survivor();
+
+    let expected = BTreeMap::from([("l0".to_owned(), ids(&["l1", "l2"]))]);
+    assert_eq!(aliases, expected);
+}
+
+#[test]
+fn an_alias_ending_at_a_purge_or_in_a_loop_names_no_survivor() {
+    let mut labels = Labels::over(MapRecord::new(DEVICE));
+    labels.create("gone", "Gone", AT).unwrap();
+    let mut record = labels.into_record();
+    for (alias, into) in [("to-gone", "gone"), ("a", "b"), ("b", "a")] {
+        let value = MapValue::Text(format!("merged:{into}"));
+        record.set(alias, Some(value), AT).unwrap();
+    }
+    let mut labels = Labels::over(record);
+    labels.trash("gone", AT).unwrap();
+    labels.purge("gone", AT).unwrap();
+
+    assert_eq!(labels.aliases_by_survivor(), BTreeMap::new());
 }
 
 #[test]
