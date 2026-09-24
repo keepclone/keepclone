@@ -668,20 +668,50 @@ trap:
 A return makes a row that has no field yet, a join moves the caret into
 the row above, `AppendItem` makes an item somewhere the shell cannot
 compute. **`Reply.edited` carries `caret`** — where the operation put
-it, in scalars of the body as it now stands, when the operation decides
-that. While the rows are drawn every answer sets `_answeredCaret`, null
-included: the bridge answers in order, so the last answer read is the
-newest operation's, and a caret an older one decided is one the person
-has typed away from since. The write-back after it places that caret in
-the row whose line holds it and gives that row the focus; an anchor
-carried across somebody else's edit moves the caret but takes the focus
-only from another row, so a remote edit never raises the keyboard.
+it, in scalars of the body as it now stands. The core answers one to
+every insert and delete as well, so which answers count is the shell's
+to say: a return, a join, a row value that brought a line break, every
+operation a button sends through `_operation`, and a picture put on or
+taken off through `_picture`. While the rows are drawn every answer sets
+`_answeredCaret`, null included — to the caret when the operation is
+one of those, to null when it is not: the bridge answers in order, so
+the last answer read is the newest operation's, and a caret an older
+one decided is one the person has typed away from since. The write-back
+after it places that caret in the row whose line holds it and gives
+that row the focus; an anchor carried across somebody else's edit
+moves the caret but takes the focus only from another row, so a remote
+edit never raises the keyboard.
 
 The `X` is the one operation that answers no caret. The shell holds an
 anchor where Keep puts it — the end of the row drawn above, or the start
 of the row that is first once this one and the rows drawn under it are
 gone — before sending `DeleteLine`, and the core carries it through the
 delete like any other edit (V7).
+
+### A typed character's answer carries a caret the row already has
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/open_note_editor.dart
+```
+
+The core answers `caret = at + len` to every `InsertText` and the
+span's start to every delete, whether or not the shell needs it. Kept
+in `_answeredCaret`, a typed character's caret sits there until the
+next reconcile, and when nothing else asks for one that reconcile is
+another device's edit. It wins over the anchor (`answered ?? caret`)
+and is drawn as a caret an operation decided, which takes the focus —
+but it counts the body from before the remote edit. A line added above
+the row puts the caret short by that line's length, one removed above
+puts it past the row's end, into the row below, which takes the focus
+and the keyboard. So `_sendEdit` is told whether the operation decides
+the caret (`decidesCaret`), and a row value with no line break does
+not: its field already holds the caret, and the anchor held after it
+is what carries it across the remote edit. The checklist tests' fake
+answers no caret unless a test says so; one that types and then
+reconciles has to answer the insert as the core does
+(`_composedWond`), or it cannot see this.
 
 ### A drag measures the row, not the field
 
@@ -831,6 +861,16 @@ through **the row's own text** as the title's is (`carriedRegion`), so a
 row written while another composes leaves that one's region as it was,
 a line added or removed above leaves it on its word, and an edit inside
 the row moves or clears it as it would in the one field.
+
+The caret goes with it the way the one field's does: `_acceptRow` holds
+an anchor at the caret, in the body, after every value, and the
+reconcile after another device's edit resolves it, so a line added or
+removed above leaves the caret on its character. `_writeRow` leaves a
+row whose text did not change as it is, caret included; `_placeCaret`
+then puts the resolved caret in the row whose line holds it, which is
+the composing row itself. No answered caret stands in the way, because
+a value with no line break decides none ("A typed character's answer
+carries a caret the row already has", above).
 
 A return and a join are the two edits where the focus still changes
 field, because the core's key goes with the upper line's attributes: a

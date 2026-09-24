@@ -222,6 +222,72 @@ void main() {
       ).deepEquals(['milk', 'bread', '', 'eggs']);
       check(rows[2].focusNode!.hasFocus).isTrue();
     });
+
+    testWidgets('a join puts the caret where the core answers, in the row '
+        'above', (tester) async {
+      final core = _Checklist(_three())
+        ..onEdit = ((operation) => operation is Operation_JoinWithPrevious
+            ? checklistOf(
+                [lineSaying('milk'), lineSaying('breadeggs')],
+                unchecked: [rowOf(0), rowOf(1)],
+              )
+            : null)
+        ..caretFor = ((operation) =>
+            operation is Operation_JoinWithPrevious ? 10 : null)
+        // An anchor that would put the caret in the first row, so only
+        // the answer can put it at the seam.
+        ..rebase = ((_) => 0);
+      await _pump(tester, core);
+      await _caretIn(tester, 'eggs', 0);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pumpAndSettle();
+
+      final joined = _field(tester, 'breadeggs');
+      check(joined.focusNode!.hasFocus).isTrue();
+      check(
+        joined.controller!.selection,
+      ).equals(const TextSelection.collapsed(offset: 5));
+    });
+
+    testWidgets('a return a keyboard types as text moves the caret to the '
+        'row the core answers', (tester) async {
+      final core = _Checklist(_three())
+        ..onEdit = ((operation) => operation is Operation_SplitLine
+            ? checklistOf(
+                [
+                  lineSaying('milk'),
+                  lineSaying('bre'),
+                  lineSaying('ad'),
+                  lineSaying('eggs'),
+                ],
+                unchecked: [rowOf(0), rowOf(1), rowOf(2), rowOf(3)],
+              )
+            : null)
+        ..caretFor = ((operation) => switch (operation) {
+          Operation_SplitLine(:final at) => at + 1,
+          _ => null,
+        })
+        // An anchor that would put the caret in the first row, so only
+        // the answer can put it in the tail.
+        ..rebase = ((_) => 0);
+      await _pump(tester, core);
+      await _caretIn(tester, 'bread', 3);
+
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'bre\nad',
+          selection: TextSelection.collapsed(offset: 4),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final tail = _field(tester, 'ad');
+      check(tail.focusNode!.hasFocus).isTrue();
+      check(
+        tail.controller!.selection,
+      ).equals(const TextSelection.collapsed(offset: 0));
+    });
   });
 
   group('the caret moving between rows ends the typing step', () {
@@ -1077,7 +1143,113 @@ void main() {
     });
   });
 
+  group('a composing row\'s caret stays on its character when another '
+      'device moves its line', () {
+    testWidgets('a line added above keeps the caret at the word\'s end', (
+      tester,
+    ) async {
+      final core = _Checklist(_named(_fourRows));
+      final wond = await _composedWond(tester, core);
+
+      core.rebase = (held) => held + 4;
+      core.note = _named(_wondAfter(added: 'asd'), view: 1);
+      _changedElsewhere(core);
+      await _frames(tester);
+
+      check(wond.selection).equals(const TextSelection.collapsed(offset: 4));
+      _keeps(tester, wond, 'Wond');
+    });
+
+    testWidgets('a one-letter line added above keeps the caret at the '
+        'word\'s end', (tester) async {
+      final core = _Checklist(_named(_fourRows));
+      final wond = await _composedWond(tester, core);
+
+      core.rebase = (held) => held + 2;
+      core.note = _named(_wondAfter(added: 'a'), view: 1);
+      _changedElsewhere(core);
+      await _frames(tester);
+
+      check(wond.selection).equals(const TextSelection.collapsed(offset: 4));
+      _keeps(tester, wond, 'Wond');
+    });
+
+    testWidgets('a line removed above keeps the caret and the focus, and '
+        'the row below is not touched', (tester) async {
+      final core = _Checklist(_named(_fourRows));
+      final wond = await _composedWond(tester, core);
+      final below = _field(tester, 'L4xx').controller!;
+      final belowWas = below.selection;
+
+      core.rebase = (held) => held - 3;
+      core.note = _named([('L1', 'a'), ('Wond', 'w'), ('L4xx', 'x')], view: 1);
+      _changedElsewhere(core);
+      await _frames(tester);
+
+      check(wond.selection).equals(const TextSelection.collapsed(offset: 4));
+      _keeps(tester, wond, 'Wond');
+      check(_field(tester, 'L4xx').focusNode!.hasFocus).isFalse();
+      check(below.selection).equals(belowWas);
+    });
+
+    testWidgets('a caret moved away and back before a line is added above '
+        'stays at the word\'s end', (tester) async {
+      final core = _Checklist(_named(_fourRows));
+      final wond = await _composedWond(tester, core);
+      wond.selection = const TextSelection.collapsed(offset: 1);
+      await tester.pump();
+      wond.selection = const TextSelection.collapsed(offset: 4);
+      await tester.pump();
+
+      core.rebase = (held) => held + 4;
+      core.note = _named(_wondAfter(added: 'asd'), view: 1);
+      _changedElsewhere(core);
+      await _frames(tester);
+
+      check(wond.selection).equals(const TextSelection.collapsed(offset: 4));
+      check(_field(tester, 'Wond').focusNode!.hasFocus).isTrue();
+    });
+  });
+
   _theDragFeelsLikeKeep();
+}
+
+/// `L1`, `L2`, `Won`, `L4xx`: the maintainer's note, a row under the
+/// one being typed in.
+const _fourRows = [('L1', 'a'), ('L2', 'b'), ('Won', 'w'), ('L4xx', 'x')];
+
+/// [_fourRows] once `d` is typed after `Won` and another device has
+/// put `added` between the first two rows.
+List<(String, String)> _wondAfter({required String added}) => [
+  ('L1', 'a'),
+  (added, 'n'),
+  ('L2', 'b'),
+  ('Wond', 'w'),
+  ('L4xx', 'x'),
+];
+
+/// `d` typed at the end of `Won` and left composing, the core answering
+/// a caret to the insert as the real one does (`caret = at + len`); the
+/// row's controller.
+Future<TextEditingController> _composedWond(
+  WidgetTester tester,
+  _Checklist core,
+) async {
+  core.caretFor = (operation) => switch (operation) {
+    Operation_InsertText(:final at, :final text) => at + text.length,
+    _ => null,
+  };
+  await _pump(tester, core);
+  await _caretIn(tester, 'Won', 3);
+  tester.testTextInput.updateEditingValue(
+    const TextEditingValue(
+      text: 'Wond',
+      selection: TextSelection.collapsed(offset: 4),
+      composing: TextRange(start: 0, end: 4),
+    ),
+  );
+  await tester.pump();
+  return _field(tester, 'Wond').controller!;
 }
 
 // -------------------------------------------------------------------

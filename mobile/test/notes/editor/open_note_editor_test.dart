@@ -161,6 +161,59 @@ void main() {
       check(editor.pendingReconcile).isNull();
       await _leave(editor);
     });
+
+    test('a line added above the composed word keeps the caret at its '
+        'end, whatever caret the core answered to the keystroke', () async {
+      final core = _Core(body: 'L1\nL2\nWon')..answersInsertCarets = true;
+      final editor = await _opened(core);
+      _types(
+        editor,
+        'L1\nL2\nWond',
+        composing: const TextRange(start: 6, end: 10),
+      );
+      await _settle();
+
+      core
+        ..body = 'L1\nasd\nL2\nWond'
+        ..resolvesTo = 14;
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(
+        editor.body.selection,
+      ).equals(const TextSelection.collapsed(offset: 14));
+      check(
+        editor.body.value.composing,
+      ).equals(const TextRange(start: 10, end: 14));
+      await _leave(editor);
+    });
+
+    test('a line removed above the composed word keeps the caret at its '
+        'end, whatever caret the core answered to the keystroke', () async {
+      final core = _Core(body: 'L1\nL2\nWon\nL4xx')..answersInsertCarets = true;
+      final editor = await _opened(core);
+      _types(
+        editor,
+        'L1\nL2\nWond\nL4xx',
+        caret: 10,
+        composing: const TextRange(start: 6, end: 10),
+      );
+      await _settle();
+
+      core
+        ..body = 'L1\nWond\nL4xx'
+        ..resolvesTo = 7;
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(
+        editor.body.selection,
+      ).equals(const TextSelection.collapsed(offset: 7));
+      check(
+        editor.body.value.composing,
+      ).equals(const TextRange(start: 3, end: 7));
+      await _leave(editor);
+    });
   });
 
   group('the title carries its composition and its caret', () {
@@ -1073,6 +1126,10 @@ final class _Core {
   /// changes this shell has not drawn.
   var view = 0;
   var automaticEdits = false;
+
+  /// Whether an insert is answered with the caret after it, as the real
+  /// core answers every one; off, no edit answers a caret.
+  var answersInsertCarets = false;
   int? resolvesTo;
   var opens = 0;
   var holds = 0;
@@ -1088,6 +1145,12 @@ final class _Core {
   void raiseRemoteChange() => client.raise(
     const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
   );
+
+  int? _caretAfter(Operation operation) => switch (operation) {
+    Operation_InsertText(:final at, :final text) when answersInsertCarets =>
+      at + text.length,
+    _ => null,
+  };
 
   Reply _answer(Command command) {
     switch (command) {
@@ -1106,7 +1169,7 @@ final class _Core {
       case Command_Restore():
         trashedAt = null;
         return const Reply.done();
-      case Command_Edit():
+      case Command_Edit(:final operation):
         final refusal = _refusal;
         if (refusal != null) {
           _refusal = null;
@@ -1115,6 +1178,7 @@ final class _Core {
         return Reply.edited(
           changed: true,
           automatic: automaticEdits,
+          caret: _caretAfter(operation),
           canUndo: true,
           canRedo: false,
         );

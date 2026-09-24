@@ -128,13 +128,16 @@ class OpenNoteEditor extends ChangeNotifier {
   RowField? _caretRow;
 
   /// Where the core put the caret, in the note's scalars, when the
-  /// newest operation decided it — a return, a join, "add item". Spent
-  /// by the next write-back.
+  /// newest operation decided it — a return, a join, "add item", a row
+  /// value that brought a line break. Spent by the next write-back.
   ///
   /// **Every answer sets it, null included.** The bridge answers in the
   /// order it was asked, so the last answer read is the newest
   /// operation's, and a caret an older one decided is a caret the
-  /// person has typed away from since.
+  /// person has typed away from since. An operation that does not
+  /// decide the caret sets it to null whatever it answered: a typed
+  /// character's caret is one the row's field already holds, and kept
+  /// here it would outlive the text it was counted in.
   int? _answeredCaret;
 
   /// Whether the newest operation sent was a `CaretMoved`, so a second
@@ -425,19 +428,20 @@ class OpenNoteEditor extends ChangeNotifier {
     _holdCaret(bodyUnits);
   }
 
-  /// Sends one operation and never waits for it.
+  /// Sends one operation and never waits for it; [decidesCaret] says
+  /// whether the caret its answer carries is one to draw.
   ///
   /// Ordering is what makes the offsets correct: `send` puts the
   /// command on the bridge synchronously, so the core applies them in
   /// the order the keystrokes made them.
-  void _sendEdit(Operation operation) {
+  void _sendEdit(Operation operation, {bool decidesCaret = false}) {
     _inFlight += 1;
     _lastSentCaretMove = operation is Operation_CaretMoved;
     unawaited(
       _core
           .edit(noteId: noteId, operation: operation, view: _view)
           .then(
-            _applied,
+            (edited) => _applied(edited, decidesCaret: decidesCaret),
             onError: (Object went) {
               _inFlight -= 1;
               _afterFailure(went);
@@ -446,9 +450,9 @@ class OpenNoteEditor extends ChangeNotifier {
     );
   }
 
-  void _applied(Reply_Edited edited) {
+  void _applied(Reply_Edited edited, {required bool decidesCaret}) {
     _inFlight -= 1;
-    _answered(edited);
+    _answered(edited, decidesCaret: decidesCaret);
     _notify();
     _reconcileWhenReady();
   }
@@ -457,19 +461,22 @@ class OpenNoteEditor extends ChangeNotifier {
   /// flag that says the text moved beyond the operation, and — on a
   /// checklist — where the caret went.
   ///
-  /// The caret is read only while the rows are drawn. The one field
-  /// already stands where the platform put it, and a return or a
-  /// backspace there is the platform's own; a row cannot follow a
-  /// return into a row that does not exist yet, so there it is the
-  /// core that says which row the caret is in.
-  void _answered(Reply_Edited edited) {
+  /// The caret is read only while the rows are drawn, and only from an
+  /// operation that [decidesCaret]. The one field already stands where
+  /// the platform put it, and a return or a backspace there is the
+  /// platform's own; a row cannot follow a return into a row that does
+  /// not exist yet, so there it is the core that says which row the
+  /// caret is in. The core answers a caret to every insert and delete
+  /// too, but a row's field already holds that one, and the anchor
+  /// held after it is what carries it across another device's edit.
+  void _answered(Reply_Edited edited, {required bool decidesCaret}) {
     _canUndo = edited.canUndo;
     _canRedo = edited.canRedo;
     if (edited.automatic) {
       _wants(ReconcileReason.automatic);
     }
     if (showsCheckboxes) {
-      _answeredCaret = edited.caret;
+      _answeredCaret = decidesCaret ? edited.caret : null;
     }
   }
 
@@ -1054,7 +1061,7 @@ class OpenNoteEditor extends ChangeNotifier {
     _caretRow = row;
     _generation += 1;
     for (final operation in operations) {
-      _sendEdit(operation);
+      _sendEdit(operation, decidesCaret: breaks != 0);
     }
     if (breaks != 0) {
       _wants(ReconcileReason.automatic);
@@ -1151,7 +1158,7 @@ class OpenNoteEditor extends ChangeNotifier {
     row.shown = head;
     row.shownSelection = row.controller.selection;
     _caretRow = row;
-    _sendEdit(Operation.splitLine(at: at));
+    _sendEdit(Operation.splitLine(at: at), decidesCaret: true);
     _wants(ReconcileReason.automatic);
     _reconcileWhenReady();
   }
@@ -1165,7 +1172,7 @@ class OpenNoteEditor extends ChangeNotifier {
   void _joinRow(RowField row) {
     _caretRow = row;
     _holdCaret(lineStartUnits(_shown, row.line));
-    _sendEdit(Operation.joinWithPrevious(line: row.line));
+    _sendEdit(Operation.joinWithPrevious(line: row.line), decidesCaret: true);
     _wants(ReconcileReason.automatic);
     _reconcileWhenReady();
   }
@@ -1283,7 +1290,7 @@ class OpenNoteEditor extends ChangeNotifier {
         operation: operation,
         view: named,
       );
-      _answered(edited);
+      _answered(edited, decidesCaret: true);
     } on CoreRefused catch (refused) {
       _afterRefusal(refused);
     } finally {
@@ -1347,6 +1354,7 @@ class OpenNoteEditor extends ChangeNotifier {
     try {
       _answered(
         await _core.edit(noteId: noteId, operation: operation, view: named),
+        decidesCaret: true,
       );
     } on CoreRefused catch (refused) {
       refusal = refused.failure;
