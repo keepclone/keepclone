@@ -60,8 +60,18 @@ final class CoreAnsweredOtherwise implements Exception {
   final Command command;
   final Reply reply;
 
+  /// The two cases by name and nothing of what they carry: this reaches
+  /// `logcat`, and a payload can be a picture's plaintext bytes, a note
+  /// or a recovery kit. An edit also names its operation's case.
   @override
-  String toString() => 'CoreAnsweredOtherwise($command -> $reply)';
+  String toString() {
+    final sent = switch (command) {
+      Command_Edit(:final operation) =>
+        '${command.runtimeType}(${operation.runtimeType})',
+      _ => '${command.runtimeType}',
+    };
+    return 'CoreAnsweredOtherwise($sent -> ${reply.runtimeType})';
+  }
 }
 
 /// What every typed extension is built on: send, await, and turn a

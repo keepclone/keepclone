@@ -27,6 +27,10 @@ dependencies:
   # fvm runs only where the Flutter pin is (ADR-0010, ADR-0038).
   keepclone_core:
     path: packages/keepclone_core
+  # Named loggers, levels and one root listener that decides where every
+  # line goes (lib/app_logging.dart). Pure Dart, from the Dart team, and
+  # already in the build as a transitive dependency.
+  logging: ^1.3.0
   # Where the account's database file goes. The core is handed a path and
   # decides nothing about it; Android's own directory is not something
   # Dart can name without this.

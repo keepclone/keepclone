@@ -125,8 +125,24 @@ not that reason.
 ## Logging
 
 **Never use `print`.** Use `package:logging` with a named `Logger` per
-class. On Android a `Logger.root.onRecord` listener is what puts a line
-in `logcat`, which is also where the Rust side's own messages land.
+class — a private top-level `final _logger = Logger('BlobImage')` in the
+file that logs, named after the class, or after the function where
+there is no class.
+
+`lib/app_logging.dart` holds the one `Logger.root.onRecord` listener,
+set up first in `main()` by `bootstrapLogging`. It writes each record
+with `debugPrint`, which on Android lands in `logcat` under the tag
+`flutter`, in debug and release alike: every level in debug, `INFO`
+and above in release.
+`dart:developer`'s `log` never reaches `logcat` — it is DevTools only —
+so it is not a way to log here. The core writes nothing to `logcat`;
+`MainActivity.kt` logs under the tag `keepclone`.
+
+No log line carries note text, a title, a label name, key material, a
+recovery phrase or a device token: plaintext does not leave the device
+through a log either. A logged error is written through its
+`toString`, so an exception that holds a command or a reply names
+their cases and none of their payload (`CoreAnsweredOtherwise`).
 
 ## Testing
 

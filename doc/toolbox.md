@@ -805,6 +805,11 @@ the core.
 which is the only form of the question worth asking; reading
 `AndroidManifest.xml` in the source tree answers a different one.
 
+The two `logcat` tags are the two halves of the app: `keepclone` is
+`MainActivity.kt`'s, and `flutter` carries every line the shell's
+loggers write (`mobile/doc/slices/app/app.md`). The core writes to
+neither.
+
 ```sh
 cd mobile && fvm flutter build apk --release \
   --target-platform android-arm64,android-x64
@@ -812,6 +817,7 @@ $ANDROID_HOME/build-tools/35.0.0/aapt dump permissions \
   build/app/outputs/flutter-apk/app-release.apk
 adb install -r build/app/outputs/flutter-apk/app-release.apk
 adb logcat -d -s keepclone:*
+adb logcat -d -s flutter:*
 ```
 
 ---

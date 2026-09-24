@@ -5,8 +5,10 @@ lib/main.dart          opens the core's packed library, reads the theme
                        mode, starts the core over the keystore and a
                        database path, and routes on the phase
 lib/app_theme.dart     the app's light and dark, decided in one place
-test/                  the routing and the theme mode, over the shared
-                       fake and a fake keystore
+lib/app_logging.dart   the root logger's level and the one listener
+                       every Logger writes through
+test/                  the routing, the theme mode and the log line, over
+                       the shared fake and a fake keystore
 ```
 
 ## What it owns and why the boundary is where it is
@@ -29,6 +31,27 @@ second and answers system. `KeepcloneApp` holds the `ThemeChoice`
 above `PhaseRoute`, so no phase change builds a new one, and repaints
 `MaterialApp.themeMode` from it
 ([`architecture/settings.md`](../../architecture/settings.md)).
+
+## `dart:developer`'s `log` never reaches `logcat`
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/app_logging.dart
+    - mobile/lib/main.dart
+```
+
+`log` from `dart:developer` posts to the VM service's Logging stream:
+DevTools and an IDE show it, `logcat` and `flutter logs` do not, and a
+release build has no service to post to, so on a phone the line is
+simply gone. What reaches `logcat` is the engine's print, under the tag
+`flutter`, in debug and release alike; `debugPrint` goes through it. So
+the root listener `setUpAppLogging` puts on `Logger.root` writes with
+`debugPrint`, and every `Logger` in the tree writes through that
+listener. `main()` calls `bootstrapLogging` before anything else, which
+sets that listener up and logs one `INFO` line from `Logger('main')`
+with the app's version, where a run starts when reading
+`adb logcat -s flutter`.
 
 ## Routing is on the phase, and on nothing else
 

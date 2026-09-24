@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'app_logging.dart';
 import 'app_theme.dart';
 import 'auth/account_screen.dart';
 import 'auth/connect_screen.dart';
@@ -33,10 +34,14 @@ const _databaseFile = 'keepclone.sqlite';
 /// The version this shell tells the core it is, on `Command.open`.
 const _appVersion = '0.1.0';
 
+/// Logging is set up first, so every line from here on reaches
+/// `logcat`, and the startup line is where a run begins when reading it.
+///
 /// The theme mode is read before `runApp` so the first frame, whichever
 /// phase it draws, is already in the chosen mode; the read answers
 /// system within a second whatever the keystore does.
 Future<void> main() async {
+  bootstrapLogging(appVersion: _appVersion);
   WidgetsFlutterBinding.ensureInitialized();
   await loadCoreLibrary(_packedLibrary);
   const store = SecureStoreAdapter();

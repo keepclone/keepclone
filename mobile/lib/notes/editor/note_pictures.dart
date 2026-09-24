@@ -1,6 +1,5 @@
-import 'dart:developer' as developer;
-
 import 'package:flutter/material.dart';
+import 'package:logging/logging.dart';
 
 import '../../core/core_bindings.dart';
 import '../../core/core_client.dart';
@@ -14,6 +13,8 @@ import '../pictures/picking/picture_picker.dart';
 import '../pictures/picture_arrivals.dart';
 import '../pictures/picture_source.dart';
 import 'open_note_editor.dart';
+
+final _logger = Logger('NotePictures');
 
 /// The note's pictures above its title, edge to edge, every row of
 /// them: a note of twenty pictures is a tall header, not a cut one.
@@ -104,7 +105,7 @@ Future<void> _remove(
   try {
     refused = await editor.removeAttachment(picture.hash);
   } on Object catch (error, stackTrace) {
-    _log('could not delete a picture', error, stackTrace);
+    _logger.severe('could not delete a picture', error, stackTrace);
     if (context.mounted) _say(context, 'That picture could not be deleted.');
     return;
   }
@@ -142,7 +143,7 @@ Future<void> addPictures(
     );
     return;
   } on Object catch (error, stackTrace) {
-    _log('could not ask for a picture', error, stackTrace);
+    _logger.severe('could not ask for a picture', error, stackTrace);
     if (!context.mounted) return;
     _say(
       context,
@@ -171,11 +172,3 @@ void _say(BuildContext context, String sentence) {
     ..removeCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(sentence)));
 }
-
-void _log(String what, Object error, StackTrace stackTrace) => developer.log(
-  what,
-  name: 'NotePictures',
-  level: 1000,
-  error: error,
-  stackTrace: stackTrace,
-);

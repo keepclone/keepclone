@@ -12,6 +12,7 @@ import 'package:keepclone/notes/pictures/attachment_viewer.dart';
 import 'package:keepclone/notes/pictures/picking/picked_picture.dart';
 import 'package:keepclone/notes/pictures/picking/picture_picker.dart';
 import 'package:keepclone/sync/sync_presence.dart';
+import 'package:logging/logging.dart';
 
 import '../../support/fake_core_client.dart';
 import '../../sync/status_fixture.dart';
@@ -28,15 +29,24 @@ PickedPicture _picked(int width, int height) => PickedPicture(
 
 /// The device's gallery and camera, as a test writes them.
 final class _Picker implements PicturePicker {
-  _Picker({this.gallery = const [], this.photo, this.declines = false});
+  _Picker({
+    this.gallery = const [],
+    this.photo,
+    this.declines = false,
+    this.breaks,
+  });
 
   final List<Picked> gallery;
   final Picked? photo;
   final bool declines;
 
+  /// What the gallery throws, for a device that fails to open it.
+  final Object? breaks;
+
   @override
   Future<List<Picked>> pickFromGallery() async {
     if (declines) throw const PickingDeclined();
+    if (breaks case final thrown?) throw thrown;
     return gallery;
   }
 
@@ -67,6 +77,9 @@ final class _Note {
 
   /// What the next `AttachPicture` is refused with, once.
   Failure? refusesAttach;
+
+  /// What a `RemoveAttachment` throws instead of answering.
+  Object? removeThrows;
 
   int get reads => client.commands.whereType<Command_Note>().length;
 
@@ -111,6 +124,7 @@ final class _Note {
           ),
         ];
       case Operation_RemoveAttachment(:final hash):
+        if (removeThrows case final thrown?) throw thrown;
         pictures = [
           for (final each in pictures)
             if (each.hash != hash) each,
@@ -364,6 +378,53 @@ void main() {
       check(
         field.controller!.value.composing,
       ).equals(const TextRange(start: 0, end: 4));
+    });
+  });
+
+  group('what goes to the log', () {
+    List<LogRecord> recorded() {
+      final records = <LogRecord>[];
+      final listening = Logger.root.onRecord.listen(records.add);
+      addTearDown(listening.cancel);
+      return records;
+    }
+
+    testWidgets('a gallery that fails to open is logged as severe, with '
+        'what it threw', (tester) async {
+      final records = recorded();
+      final thrown = StateError('no gallery');
+      await _pump(tester, _Note(), picker: _Picker(breaks: thrown));
+
+      await _add(tester, 'Add image');
+
+      final record = records.single;
+      check(record.loggerName).equals('NotePictures');
+      check(record.level).equals(Level.SEVERE);
+      check(record.message).equals('could not ask for a picture');
+      check(record.error).identicalTo(thrown);
+      check(record.stackTrace).isNotNull();
+    });
+
+    testWidgets('a delete that throws is logged as severe, with what it '
+        'threw', (tester) async {
+      final records = recorded();
+      final thrown = StateError('closed');
+      final note = _Note(pictures: [pictureOf('p1')])..removeThrows = thrown;
+      await _pump(tester, note);
+
+      await tester.tap(find.byType(AttachmentTile));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Delete this image'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      final record = records.single;
+      check(record.loggerName).equals('NotePictures');
+      check(record.level).equals(Level.SEVERE);
+      check(record.message).equals('could not delete a picture');
+      check(record.error).identicalTo(thrown);
+      check(record.stackTrace).isNotNull();
     });
   });
 }

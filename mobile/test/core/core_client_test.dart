@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:keepclone/core/core_notes.dart';
 import 'package:keepclone/core/core_views.dart';
 import 'package:keepclone/core/secure_store_adapter.dart';
 
+import '../notes/editor/note_fixture.dart';
 import '../support/fake_core_client.dart';
 
 void main() {
@@ -75,6 +77,30 @@ void main() {
     final core = FakeCoreClient(answering: (_) => const Reply.done());
 
     await check(core.phase()).throws<CoreAnsweredOtherwise>();
+  });
+
+  test('a mismatched reply names both cases and prints neither payload, '
+      'since it is written to the log', () {
+    final mismatch = CoreAnsweredOtherwise(
+      Command.edit(
+        noteId: 'note-1',
+        operation: Operation.attachPicture(
+          bytes: Uint8List.fromList([201, 202, 203]),
+          width: 3,
+          height: 1,
+          mime: 'image/png',
+        ),
+        view: 1,
+      ),
+      Reply.noteRead(note: noteSaying('buy oat milk')),
+    );
+
+    final written = '$mismatch';
+
+    check(written).equals(
+      'CoreAnsweredOtherwise('
+      'Command_Edit(Operation_AttachPicture) -> Reply_NoteRead)',
+    );
   });
 
   test('a core that will not start leaves no error on the stream', () async {

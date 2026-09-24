@@ -1,7 +1,9 @@
-import 'dart:developer' as developer;
+import 'package:logging/logging.dart';
 
 import '../../core/core_bindings.dart';
 import 'picking/picked_picture.dart';
+
+final _logger = Logger('attachPictures');
 
 /// Why one picture of a pick did not go on the note.
 enum PictureRefusal {
@@ -50,13 +52,7 @@ Future<PictureRefusal?> _attachOne(
     final failure = await attach(picture);
     return failure == null ? null : refusalFor(failure);
   } on Object catch (error, stackTrace) {
-    developer.log(
-      'could not attach a picture',
-      name: 'attachPictures',
-      level: 1000,
-      error: error,
-      stackTrace: stackTrace,
-    );
+    _logger.severe('could not attach a picture', error, stackTrace);
     return PictureRefusal.couldNotAttach;
   }
 }

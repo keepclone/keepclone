@@ -1,12 +1,14 @@
-import 'dart:developer' as developer;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
+import 'package:logging/logging.dart';
 
 import '../../core/core_bindings.dart';
 import '../../core/core_client.dart';
 import '../../core/core_editor.dart';
+
+final _logger = Logger('BlobImage');
 
 /// A picture's bytes as an [ImageProvider], addressed by its hash.
 ///
@@ -90,5 +92,5 @@ bool drawsBroken(Object error) => switch (error) {
 /// rather than once per load nobody watches.
 void reportBroken(Object error) {
   if (!drawsBroken(error)) return;
-  developer.log('$error', name: 'BlobImage', level: 1000);
+  _logger.severe('$error');
 }

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/notes/pictures/attach_pictures.dart';
 import 'package:keepclone/notes/pictures/picking/picked_picture.dart';
+import 'package:logging/logging.dart';
 
 PickedPicture _picture(int number) => PickedPicture(
   bytes: Uint8List.fromList([number]),
@@ -137,4 +138,23 @@ void main() {
     check(attached).deepEquals([2]);
     check(said).equals('That picture could not be attached.');
   });
+
+  test(
+    'an attach that throws is logged as severe, with what it threw',
+    () async {
+      final records = <LogRecord>[];
+      final listening = Logger.root.onRecord.listen(records.add);
+      addTearDown(listening.cancel);
+      final thrown = StateError('closed');
+
+      await attachPictures([_picture(1)], (_) async => throw thrown);
+
+      final record = records.single;
+      check(record.loggerName).equals('attachPictures');
+      check(record.level).equals(Level.SEVERE);
+      check(record.message).equals('could not attach a picture');
+      check(record.error).identicalTo(thrown);
+      check(record.stackTrace).isNotNull();
+    },
+  );
 }
