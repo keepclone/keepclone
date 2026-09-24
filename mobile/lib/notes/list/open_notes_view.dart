@@ -83,6 +83,12 @@ class OpenNotesView extends ChangeNotifier {
 
   int _pinnedCount = 0;
 
+  /// Where the Archive section starts in the whole view the core
+  /// counted: its count less its archived count. Kept as a position
+  /// rather than a count from the end, because the held list can be
+  /// shorter than the count.
+  int _archiveStart = 0;
+
   /// The range that has arrived and not been drawn, unioned. Null when
   /// there is nothing outstanding.
   ChangedRange? _pending;
@@ -104,6 +110,18 @@ class OpenNotesView extends ChangeNotifier {
   /// derived from a card's own `pinned`, which a windowed shell has no
   /// business reading.
   int get pinnedCount => math.min(_pinnedCount, _cards.length);
+
+  /// How many of the held cards stand in a label view's Archive section,
+  /// as the core counted it: zero in every other view. Never derived
+  /// from a card's own `archived`, for the reason [pinnedCount] is not.
+  ///
+  /// The section starts where the core's count puts it, clamped between
+  /// the pinned section's end and the held list's: a list held short of
+  /// the count (a view that moved between the count and the window)
+  /// draws no Archive rather than live cards under it, until the range
+  /// already on its way redraws it.
+  int get archivedCount =>
+      _cards.length - _archiveStart.clamp(pinnedCount, _cards.length);
 
   /// Whether a view is open, which is what separates "still loading"
   /// from "this account has no notes".
@@ -195,6 +213,7 @@ class OpenNotesView extends ChangeNotifier {
     _viewId = null;
     _cards = const [];
     _pinnedCount = 0;
+    _archiveStart = 0;
     _pending = null;
     _trouble = null;
     _refusal = null;
@@ -342,6 +361,7 @@ class OpenNotesView extends ChangeNotifier {
 
     _cards = _spliced(window.from, fetched, length: counted.count);
     _pinnedCount = counted.pinnedCount;
+    _archiveStart = counted.count - counted.archivedCount;
     _trouble = null;
     _refusal = null;
     notifyListeners();
@@ -425,6 +445,7 @@ class OpenNotesView extends ChangeNotifier {
     _viewId = reopened;
     _cards = const [];
     _pinnedCount = 0;
+    _archiveStart = 0;
     await _redraw(const ChangedRange(0, _beyondAnyLength), mayReopen: false);
   }
 

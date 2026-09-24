@@ -540,17 +540,21 @@ class _NotesListScreenState extends State<NotesListScreen> {
     }
   }
 
-  /// Archives the selection, or takes it out of the archive, and says so
-  /// with an undo — no question first, because both are reversible from
-  /// the other view.
+  /// Sets [archived] on [noteIds] — the selected notes it changes — and
+  /// says so with an undo over exactly those: no question first, because
+  /// both are reversible from the other view.
   ///
-  /// The ids and the messenger are read before the write: the notes
-  /// leave the view and the selection empties itself, so an undo that
-  /// read the selection afterwards would act on nothing.
-  Future<void> _archiveSelection() async {
-    final archived = !_showing.isArchive;
+  /// The ids are read before the write: outside a label's view the notes
+  /// leave it and the selection empties itself, so an undo that read the
+  /// selection afterwards would act on nothing. In a label's view a mixed
+  /// selection's undo that took the whole selection would archive notes
+  /// that were live, or the other way round.
+  Future<void> _archiveSelection(
+    List<String> noteIds, {
+    required bool archived,
+  }) async {
     final outcome = await _run(
-      _selection.ids.toList(growable: false),
+      noteIds,
       (noteId) => widget.core.setArchived(noteId: noteId, archived: archived),
       done: archived ? 'archived' : 'unarchived',
     );
@@ -792,17 +796,38 @@ class _NotesListScreenState extends State<NotesListScreen> {
     onEmpty: _emptyTrash,
   );
 
-  PreferredSizeWidget _selectionBar() => SelectionAppBar(
-    count: _selection.count,
-    allPinned: everySelectedIsPinned(_view.cards, _selection.ids),
-    inArchive: _showing.isArchive,
-    onClose: _selection.clear,
-    onPin: () => unawaited(_pinSelection()),
-    onColour: () => unawaited(_colourSelection()),
-    onLabel: () => unawaited(_labelSelection()),
-    onArchive: () => unawaited(_archiveSelection()),
-    onDelete: () => unawaited(_trashSelection()),
-  );
+  PreferredSizeWidget _selectionBar() {
+    final toArchive = _changedBy(archived: true);
+    final toUnarchive = _changedBy(archived: false);
+    return SelectionAppBar(
+      count: _selection.count,
+      allPinned: everySelectedIsPinned(_view.cards, _selection.ids),
+      onClose: _selection.clear,
+      onPin: () => unawaited(_pinSelection()),
+      onColour: () => unawaited(_colourSelection()),
+      onLabel: () => unawaited(_labelSelection()),
+      onArchive: toArchive.isEmpty
+          ? null
+          : () => unawaited(_archiveSelection(toArchive, archived: true)),
+      onUnarchive: toUnarchive.isEmpty
+          ? null
+          : () => unawaited(_archiveSelection(toUnarchive, archived: false)),
+      onDelete: () => unawaited(_trashSelection()),
+    );
+  }
+
+  /// The selected notes a press setting [archived] acts on, and nothing
+  /// when the bar does not offer it. Notes offers `Archive` and the
+  /// archive `Unarchive`, each over the whole selection; a label's view
+  /// holds both kinds, so each is offered for the selected cards it
+  /// would change.
+  List<String> _changedBy({required bool archived}) {
+    if (_showing.isLabel) {
+      return selectedChangedBy(_view.cards, _selection.ids, archived: archived);
+    }
+    if (archived == _showing.isArchive) return const [];
+    return _selection.ids.toList(growable: false);
+  }
 
   Widget _body() {
     if (_couldNotStart) {
@@ -962,11 +987,13 @@ class _Trouble extends StatelessWidget {
   }
 }
 
-/// The two sections over one scroll view.
+/// The sections over one scroll view: Pinned and Others, and in a
+/// label's view Archive under them. Where each ends is the core's count,
+/// never a card's own flag.
 ///
-/// **Two masonries and not one sliced in half.** One layout over both
-/// sections would draw the second at the first's offsets, and the
-/// failure is quiet. Each section packs its own slice, and each
+/// **A masonry per section and not one sliced in parts.** One layout
+/// over every section would draw the second at the first's offsets, and
+/// the failure is quiet. Each section packs its own slice, and each
 /// `itemBuilder` indexes that slice and never the whole list — an
 /// itemBuilder reaching the list instead compiles, renders, and repeats
 /// the pinned notes under Others.
@@ -988,13 +1015,21 @@ class _NotesScrollView extends StatelessWidget {
   final void Function(core.Card card) onTap;
   final void Function(core.Card card) onPress;
 
-  /// Handed to both sections: a drag in either stays in it.
+  /// Handed to every section: a drag in one stays in it.
   final SectionDrag? drag;
 
   @override
   Widget build(BuildContext context) {
-    final pinned = view.cards.take(view.pinnedCount).toList(growable: false);
-    final others = view.cards.skip(view.pinnedCount).toList(growable: false);
+    final cards = view.cards;
+    final othersEnd = cards.length - view.archivedCount;
+    final pinned = cards.take(view.pinnedCount).toList(growable: false);
+    final others = cards.sublist(view.pinnedCount, othersEnd);
+    final archived = cards.sublist(othersEnd);
+    // Headed over the live unpinned notes when another section is drawn.
+    // An empty Others is still headed under Pinned alone, as in Notes.
+    final headsOthers = others.isNotEmpty
+        ? pinned.isNotEmpty || archived.isNotEmpty
+        : pinned.isNotEmpty && archived.isEmpty;
     return CustomScrollView(
       controller: controller,
       slivers: [
@@ -1010,8 +1045,8 @@ class _NotesScrollView extends StatelessWidget {
             onPress: onPress,
             drag: drag,
           ),
-          const _SectionHeader('Others'),
         ],
+        if (headsOthers) const _SectionHeader('Others'),
         MasonrySection(
           key: const ValueKey('others'),
           cards: others,
@@ -1021,13 +1056,26 @@ class _NotesScrollView extends StatelessWidget {
           onPress: onPress,
           drag: drag,
         ),
+        if (archived.isNotEmpty) ...[
+          const _SectionHeader('Archive'),
+          MasonrySection(
+            key: const ValueKey('archived'),
+            cards: archived,
+            selection: selection,
+            columnCount: columnCount,
+            onTap: onTap,
+            onPress: onPress,
+            drag: drag,
+          ),
+        ],
       ],
     );
   }
 }
 
-/// `Pinned` or `Others`. There is no `Others` header when nothing is
-/// pinned: a header over the only section claims there is another.
+/// `Pinned`, `Others` or `Archive`. There is no `Others` header when it
+/// is the only section drawn: a header over the only section claims
+/// there is another.
 class _SectionHeader extends StatelessWidget {
   const _SectionHeader(this.title);
 

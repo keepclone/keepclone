@@ -567,6 +567,7 @@ core.Card _card({
   title: title,
   preview: preview,
   pinned: false,
+  archived: false,
   colour: colour,
   labels: labels,
   showsCheckboxes: showsCheckboxes,

@@ -27,6 +27,7 @@ final class _Note {
     title: id,
     preview: const CardPreview(lines: [], tickedCount: 0, truncated: false),
     pinned: false,
+    archived: archived,
     labels: const [],
     showsCheckboxes: false,
     attachments: const [],
@@ -88,6 +89,7 @@ final class _Keep {
     Command_ViewCount(:final viewId) => Reply.counted(
       count: _in(_filters[viewId]!).length,
       pinnedCount: 0,
+      archivedCount: 0,
     ),
     Command_ViewWindow(:final viewId, :final offset, :final count) =>
       Reply.window(

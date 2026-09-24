@@ -93,6 +93,12 @@ class Card {
   /// The list draws Pinned and Others as two sections over one order.
   final bool pinned;
 
+  /// Whether the note is in the archive. A label's view holds archived
+  /// notes beside live ones, and its batch bar offers `Unarchive` for
+  /// these and `Archive` for the rest; where its Archive section starts
+  /// is `Counted`'s `archived_count`, never a scan of this.
+  final bool archived;
+
   /// The card's surface as the note carries it, verbatim (ADR-0033);
   /// a value a shell cannot read renders uncoloured.
   final String? colour;
@@ -113,6 +119,7 @@ class Card {
     required this.title,
     required this.preview,
     required this.pinned,
+    required this.archived,
     this.colour,
     required this.labels,
     required this.showsCheckboxes,
@@ -128,6 +135,7 @@ class Card {
       title.hashCode ^
       preview.hashCode ^
       pinned.hashCode ^
+      archived.hashCode ^
       colour.hashCode ^
       labels.hashCode ^
       showsCheckboxes.hashCode ^
@@ -142,6 +150,7 @@ class Card {
           title == other.title &&
           preview == other.preview &&
           pinned == other.pinned &&
+          archived == other.archived &&
           colour == other.colour &&
           labels == other.labels &&
           showsCheckboxes == other.showsCheckboxes &&
@@ -337,8 +346,9 @@ sealed class Command with _$Command {
   }) = Command_OpenView;
   const factory Command.closeView({required String viewId}) = Command_CloseView;
 
-  /// How many cards the view holds, and how many of the leading ones
-  /// are pinned — which is where the Pinned section ends.
+  /// How many cards the view holds, how many of the leading ones are
+  /// pinned — which is where the Pinned section ends — and how many of
+  /// the trailing ones stand in a label view's Archive section.
   const factory Command.viewCount({required String viewId}) = Command_ViewCount;
 
   /// A half-open window of the view's cards. A window reaching past the
@@ -1696,8 +1706,14 @@ sealed class Reply with _$Reply {
   const factory Reply.started() = Reply_Started;
   const factory Reply.viewOpened({required String viewId}) = Reply_ViewOpened;
   const factory Reply.viewClosed() = Reply_ViewClosed;
-  const factory Reply.counted({required int count, required int pinnedCount}) =
-      Reply_Counted;
+  const factory Reply.counted({
+    required int count,
+    required int pinnedCount,
+
+    /// How many of the trailing cards stand in the Archive section:
+    /// the archived notes of a label's view, and 0 in every other.
+    required int archivedCount,
+  }) = Reply_Counted;
   const factory Reply.window({required List<Card> cards}) = Reply_Window;
   const factory Reply.noteCreated({required String noteId}) = Reply_NoteCreated;
   const factory Reply.done() = Reply_Done;
@@ -2117,7 +2133,8 @@ sealed class ViewFilter with _$ViewFilter {
   const factory ViewFilter.notes() = ViewFilter_Notes;
   const factory ViewFilter.archive() = ViewFilter_Archive;
 
-  /// The live notes carrying the label, or any id that merged into it.
+  /// The notes not in the trash carrying the label, or any id that
+  /// merged into it: archived ones too, after every live one.
   const factory ViewFilter.label({required String labelId}) = ViewFilter_Label;
 
   /// The trashed notes still inside the retention window (ADR-0013).

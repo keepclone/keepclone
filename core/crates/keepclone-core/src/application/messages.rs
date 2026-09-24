@@ -37,8 +37,9 @@ pub enum Command {
     CloseView {
         view_id: String,
     },
-    /// How many cards the view holds, and how many of the leading ones
-    /// are pinned — which is where the Pinned section ends.
+    /// How many cards the view holds, how many of the leading ones are
+    /// pinned — which is where the Pinned section ends — and how many of
+    /// the trailing ones stand in a label view's Archive section.
     ViewCount {
         view_id: String,
     },
@@ -500,6 +501,9 @@ pub enum Reply {
     Counted {
         count: u32,
         pinned_count: u32,
+        /// How many of the trailing cards stand in the Archive section:
+        /// the archived notes of a label's view, and 0 in every other.
+        archived_count: u32,
     },
     Window {
         cards: Vec<Card>,
@@ -956,7 +960,8 @@ pub enum ViewFilter {
     /// The live notes: not archived, not trashed.
     Notes,
     Archive,
-    /// The live notes carrying the label, or any id that merged into it.
+    /// The notes not in the trash carrying the label, or any id that
+    /// merged into it: archived ones too, after every live one.
     Label {
         label_id: String,
     },
@@ -992,6 +997,11 @@ pub struct Card {
     pub preview: CardPreview,
     /// The list draws Pinned and Others as two sections over one order.
     pub pinned: bool,
+    /// Whether the note is in the archive. A label's view holds archived
+    /// notes beside live ones, and its batch bar offers `Unarchive` for
+    /// these and `Archive` for the rest; where its Archive section starts
+    /// is `Counted`'s `archived_count`, never a scan of this.
+    pub archived: bool,
     /// The card's surface as the note carries it, verbatim (ADR-0033);
     /// a value a shell cannot read renders uncoloured.
     pub colour: Option<String>,

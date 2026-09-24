@@ -37,7 +37,7 @@
     {
       "what": "a fresh account has nothing in it",
       "command": { "type": "viewCount", "viewId": "$view" },
-      "reply": { "type": "counted", "count": 0, "pinnedCount": 0 },
+      "reply": { "type": "counted", "count": 0, "pinnedCount": 0, "archivedCount": 0 },
       "events": []
     },
     {
@@ -195,6 +195,7 @@
               "truncated": false
             },
             "pinned": false,
+            "archived": false,
             "colour": null,
             "labels": [],
             "showsCheckboxes": false,

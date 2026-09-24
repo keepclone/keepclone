@@ -8,7 +8,8 @@ Future<List<String>> _pump(
   WidgetTester tester, {
   int count = 2,
   bool allPinned = false,
-  bool inArchive = false,
+  bool offersArchive = true,
+  bool offersUnarchive = false,
   bool offersLabels = true,
 }) async {
   final pressed = <String>[];
@@ -18,12 +19,12 @@ Future<List<String>> _pump(
         appBar: SelectionAppBar(
           count: count,
           allPinned: allPinned,
-          inArchive: inArchive,
           onClose: () => pressed.add('close'),
           onPin: () => pressed.add('pin'),
           onColour: () => pressed.add('colour'),
           onLabel: offersLabels ? () => pressed.add('label') : null,
-          onArchive: () => pressed.add('archive'),
+          onArchive: offersArchive ? () => pressed.add('archive') : null,
+          onUnarchive: offersUnarchive ? () => pressed.add('unarchive') : null,
           onDelete: () => pressed.add('delete'),
         ),
       ),
@@ -80,7 +81,7 @@ void main() {
   });
 
   testWidgets('in the archive the overflow offers unarchive', (tester) async {
-    await _pump(tester, inArchive: true);
+    await _pump(tester, offersArchive: false, offersUnarchive: true);
 
     await tester.tap(find.byTooltip('More options'));
     await tester.pumpAndSettle();
@@ -88,6 +89,21 @@ void main() {
     expect(find.text('Unarchive'), findsOneWidget);
     expect(find.text('Archive'), findsNothing);
     expect(find.byTooltip('Pin'), findsOneWidget);
+  });
+
+  testWidgets('offered both, the overflow calls each one', (tester) async {
+    final pressed = await _pump(tester, offersUnarchive: true);
+
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Unarchive'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Archive'));
+    await tester.pumpAndSettle();
+
+    check(pressed).deepEquals(['unarchive', 'archive']);
   });
 
   testWidgets('no label control is drawn when none is offered', (tester) async {

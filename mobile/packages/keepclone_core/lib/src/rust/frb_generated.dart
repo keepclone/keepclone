@@ -1645,17 +1645,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Card dco_decode_card(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return Card(
       id: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
       preview: dco_decode_card_preview(arr[2]),
       pinned: dco_decode_bool(arr[3]),
-      colour: dco_decode_opt_String(arr[4]),
-      labels: dco_decode_list_String(arr[5]),
-      showsCheckboxes: dco_decode_bool(arr[6]),
-      attachments: dco_decode_list_card_attachment(arr[7]),
+      archived: dco_decode_bool(arr[4]),
+      colour: dco_decode_opt_String(arr[5]),
+      labels: dco_decode_list_String(arr[6]),
+      showsCheckboxes: dco_decode_bool(arr[7]),
+      attachments: dco_decode_list_card_attachment(arr[8]),
     );
   }
 
@@ -2800,6 +2801,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return Reply_Counted(
           count: dco_decode_u_32(raw[1]),
           pinnedCount: dco_decode_u_32(raw[2]),
+          archivedCount: dco_decode_u_32(raw[3]),
         );
       case 4:
         return Reply_Window(cards: dco_decode_list_card(raw[1]));
@@ -3434,6 +3436,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_title = sse_decode_String(deserializer);
     var var_preview = sse_decode_card_preview(deserializer);
     var var_pinned = sse_decode_bool(deserializer);
+    var var_archived = sse_decode_bool(deserializer);
     var var_colour = sse_decode_opt_String(deserializer);
     var var_labels = sse_decode_list_String(deserializer);
     var var_showsCheckboxes = sse_decode_bool(deserializer);
@@ -3443,6 +3446,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       title: var_title,
       preview: var_preview,
       pinned: var_pinned,
+      archived: var_archived,
       colour: var_colour,
       labels: var_labels,
       showsCheckboxes: var_showsCheckboxes,
@@ -4843,7 +4847,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 3:
         var var_count = sse_decode_u_32(deserializer);
         var var_pinnedCount = sse_decode_u_32(deserializer);
-        return Reply_Counted(count: var_count, pinnedCount: var_pinnedCount);
+        var var_archivedCount = sse_decode_u_32(deserializer);
+        return Reply_Counted(
+          count: var_count,
+          pinnedCount: var_pinnedCount,
+          archivedCount: var_archivedCount,
+        );
       case 4:
         var var_cards = sse_decode_list_card(deserializer);
         return Reply_Window(cards: var_cards);
@@ -5610,6 +5619,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.title, serializer);
     sse_encode_card_preview(self.preview, serializer);
     sse_encode_bool(self.pinned, serializer);
+    sse_encode_bool(self.archived, serializer);
     sse_encode_opt_String(self.colour, serializer);
     sse_encode_list_String(self.labels, serializer);
     sse_encode_bool(self.showsCheckboxes, serializer);
@@ -6869,10 +6879,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(viewId, serializer);
       case Reply_ViewClosed():
         sse_encode_i_32(2, serializer);
-      case Reply_Counted(count: final count, pinnedCount: final pinnedCount):
+      case Reply_Counted(
+        count: final count,
+        pinnedCount: final pinnedCount,
+        archivedCount: final archivedCount,
+      ):
         sse_encode_i_32(3, serializer);
         sse_encode_u_32(count, serializer);
         sse_encode_u_32(pinnedCount, serializer);
+        sse_encode_u_32(archivedCount, serializer);
       case Reply_Window(cards: final cards):
         sse_encode_i_32(4, serializer);
         sse_encode_list_card(cards, serializer);

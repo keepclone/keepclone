@@ -50,6 +50,7 @@ final class _Note {
       truncated: false,
     ),
     pinned: false,
+    archived: false,
     labels: labels,
     showsCheckboxes: false,
     attachments: const [],
@@ -117,6 +118,7 @@ final class _Trash {
     Command_ViewCount(:final viewId) => Reply.counted(
       count: _in(filters[viewId]!).length,
       pinnedCount: pinnedCount,
+      archivedCount: 0,
     ),
     Command_ViewWindow(:final viewId, :final offset, :final count) =>
       Reply.window(

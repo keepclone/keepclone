@@ -191,7 +191,11 @@ void main() {
             ),
           ),
           Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
-          Command_ViewCount() => const Reply.counted(count: 0, pinnedCount: 0),
+          Command_ViewCount() => const Reply.counted(
+            count: 0,
+            pinnedCount: 0,
+            archivedCount: 0,
+          ),
           _ => const Reply.done(),
         },
       ),
@@ -234,7 +238,11 @@ void main() {
             ),
           ),
           Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
-          Command_ViewCount() => const Reply.counted(count: 0, pinnedCount: 0),
+          Command_ViewCount() => const Reply.counted(
+            count: 0,
+            pinnedCount: 0,
+            archivedCount: 0,
+          ),
           Command_Schedule() => Reply.schedule(
             schedule: Schedule(nextPassAt: due),
           ),
@@ -285,7 +293,11 @@ void main() {
             ),
           ),
           Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
-          Command_ViewCount() => const Reply.counted(count: 0, pinnedCount: 0),
+          Command_ViewCount() => const Reply.counted(
+            count: 0,
+            pinnedCount: 0,
+            archivedCount: 0,
+          ),
           _ => const Reply.done(),
         },
       ),
@@ -393,7 +405,11 @@ FakeCoreClient _openAccount() => FakeCoreClient(
       ),
     ),
     Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
-    Command_ViewCount() => const Reply.counted(count: 0, pinnedCount: 0),
+    Command_ViewCount() => const Reply.counted(
+      count: 0,
+      pinnedCount: 0,
+      archivedCount: 0,
+    ),
     _ => const Reply.done(),
   },
 );

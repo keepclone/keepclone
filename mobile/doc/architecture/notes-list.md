@@ -185,7 +185,7 @@ and not at all on the horizontal one — `_RenderChip` only ever applies
 the vertical half. The prediction matrix is what notices if a Flutter
 release moves any of this.
 
-## Two sections, two index spaces
+## A section per masonry, an index space per section
 
 ```yaml
 trap:
@@ -203,11 +203,27 @@ reaching the whole card list instead of its own slice compiles, renders,
 and repeats the pinned notes under `Others`. Neither empty case catches
 it; an ordering assertion does.
 
-The header exists if and only if `pinnedCount > 0`, and there is no
-`Others` header when nothing is pinned — a header over the only section
-claims there is more below it.
+A label's view has a third, `Archive`, under the two: the core holds
+that view's archived notes last and counts them, so `Others` there is
+`cards[pinnedCount..length - archivedCount]` and `Archive` the rest,
+again a masonry of its own (`core/doc/architecture/application-api.md`,
+"A label view is not the notes filter narrowed by a label").
+`OpenNotesView` keeps where Archive starts in the core's whole count,
+not a count from the end: the held list can be shorter than the count
+(the view moved between the two commands), and a count from the end of
+a short list would draw live cards under `Archive`. Clamped between the
+pinned section's end and the held list's, a short list draws no Archive
+until the range already on its way redraws it.
 
-`pinned_count` is what sections the list. **`Card.pinned` is never
+`Pinned` is headed when it holds a card, `Archive` likewise. `Others`
+is headed over live unpinned cards when either of the other two is
+drawn, and — as in Notes — under a `Pinned` with nothing else, where it
+is empty; a label view holding pinned and archived notes and no others
+draws no `Others` at all. A view with only live unpinned notes draws no
+heading: a header over the only section claims there is more below it.
+
+`pinned_count` and `archived_count` are what section the list.
+**`Card.pinned` is never
 read to section it**: no card in Keep or in the client this replaces
 carries a pin marker, and a windowed shell that scanned for the boundary
 would be re-deriving an answer the core already gave. It is read in
@@ -508,10 +524,18 @@ and `AccountFull` get their own sentence; nothing the core answered is
 rendered.
 
 Pin sets a value and never toggles per note: a mixed selection pins,
-and only an all-pinned one unpins. Archive and trash say what they did
+and only an all-pinned one unpins. Notes offers `Archive` and the
+archive `Unarchive`, each over the whole selection. A label's view
+holds live and archived notes at once, so its bar reads `Card.archived`
+(`selectedChangedBy` in `selection.dart`): `Archive` is offered when a
+live card is selected, `Unarchive` when an archived one is, both for a
+mix, and each acts on the selected cards it changes. The notes stay in
+that view, moved between `Others` and `Archive`, so the selection stays
+too. Archive and trash say what they did
 with an `Undo`, which runs the same batch the other way over the ids
 the first one **applied**, as its `BatchOutcome` answered them — never
-the selection, which has emptied itself by the time anyone presses it.
+the selection, which has emptied itself by the time anyone presses it,
+or in a label's view still holds notes the first run did not change.
 The notice goes by itself: a snackbar carrying an action persists
 unless told otherwise, and an `Undo` still up after the editor was
 opened and closed would take back a decision long since made. Trashing

@@ -29,6 +29,7 @@ final class _Account {
     title: 'Holiday',
     preview: const CardPreview(lines: [], tickedCount: 0, truncated: false),
     pinned: false,
+    archived: false,
     labels: const [],
     showsCheckboxes: false,
     attachments: [_picture],
@@ -50,7 +51,11 @@ final class _Account {
         ),
       ),
       Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
-      Command_ViewCount() => const Reply.counted(count: 1, pinnedCount: 0),
+      Command_ViewCount() => const Reply.counted(
+        count: 1,
+        pinnedCount: 0,
+        archivedCount: 0,
+      ),
       Command_ViewWindow() => Reply.window(cards: [_card]),
       Command_Note() => Reply.noteRead(
         note: noteSaying('', title: 'Holiday', attachments: [_picture]),

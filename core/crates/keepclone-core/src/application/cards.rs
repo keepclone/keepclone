@@ -27,6 +27,7 @@ pub(super) fn card_of(
         title: note.title.clone(),
         preview: preview_of(note, bounds),
         pinned: standing.pinned,
+        archived: standing.archived,
         colour: text(note, MetaKey::Colour).map(str::to_owned),
         labels,
         shows_checkboxes: note.shows_checkboxes(),

@@ -38,6 +38,7 @@ Card _card(String id, {String? title, int lines = 1}) => Card(
     truncated: false,
   ),
   pinned: false,
+  archived: false,
   labels: const [],
   showsCheckboxes: false,
   attachments: const [],
@@ -90,6 +91,7 @@ final class _Account {
       Command_ViewCount() => Reply.counted(
         count: cards.length,
         pinnedCount: pinned,
+        archivedCount: 0,
       ),
       Command_ViewWindow(:final offset, :final count) => Reply.window(
         cards: cards.skip(offset).take(count).toList(growable: false),

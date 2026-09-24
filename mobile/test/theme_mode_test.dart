@@ -117,7 +117,11 @@ FakeCoreClient _core({required Phase phase}) => FakeCoreClient(
       ),
     ),
     Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
-    Command_ViewCount() => const Reply.counted(count: 0, pinnedCount: 0),
+    Command_ViewCount() => const Reply.counted(
+      count: 0,
+      pinnedCount: 0,
+      archivedCount: 0,
+    ),
     _ => const Reply.done(),
   },
 );

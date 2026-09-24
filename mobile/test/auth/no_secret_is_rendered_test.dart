@@ -620,7 +620,11 @@ FakeCoreClient _core({
         ),
       ),
       Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
-      Command_ViewCount() => const Reply.counted(count: 1, pinnedCount: 1),
+      Command_ViewCount() => const Reply.counted(
+        count: 1,
+        pinnedCount: 1,
+        archivedCount: 0,
+      ),
       // A card carries the note's own words, which is what a list is
       // for. Nothing on it came from a `Failure` or a secret.
       Command_ViewWindow() => const Reply.window(
@@ -630,6 +634,7 @@ FakeCoreClient _core({
             title: 'Shopping',
             preview: CardPreview(lines: [], tickedCount: 0, truncated: false),
             pinned: true,
+            archived: false,
             labels: [],
             showsCheckboxes: false,
             attachments: [],

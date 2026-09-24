@@ -69,7 +69,7 @@ the session:
 views:
   OpenView(sort,filter) -> ViewOpened { view_id }
   CloseView(view_id)    -> ViewClosed, or NoSuchView
-  ViewCount(view_id)    -> Counted { count, pinned_count }
+  ViewCount(view_id)    -> Counted { count, pinned_count, archived_count }
   ViewWindow(id,off,n)  -> Window { cards }
 notes:
   CreateNote            -> NoteCreated { note_id }
@@ -292,6 +292,9 @@ preview.lines:   the checklist plan measures row by row at a width the
 preview.ticked_count:  adds the "+N checked items" row
 preview.truncated:     adds the ellipsis row
 pinned:          the list draws Pinned and Others as two sections
+archived:        what a label view's batch bar offers: that view holds
+                 live and archived notes, and a press archives the one
+                 and unarchives the other
 colour:          the card's surface as the note carries it, verbatim
                  (ADR-0033); a value a shell cannot read renders
                  uncoloured
@@ -342,11 +345,13 @@ shows none, mirroring `NoteCardGeometry.previewBounds` and
 filters:
   Notes          not archived, not trashed
   Archive        archived, not trashed
-  Label(id)      Notes, and carrying the label — through the alias
-                 chain on both sides, so a note that picked up an alias
-                 of the chosen label is in the view
+  Label(id)      not trashed, archived or not, and carrying the label —
+                 through the alias chain on both sides, so a note that
+                 picked up an alias of the chosen label is in the view
   Trash          trashed, and still inside the retention window
-every order is prefixed by pinned first, except in the trash:
+in a label view the archived notes stand after every live one, and
+  pinning does not lead them: that tail is the view's Archive section
+every order is then prefixed by pinned first, except in the trash:
   "pinning overrides the ordering, it does not participate in it"
   Manual            rank asc (a note with no rank leads), id asc
   LastEdited        updated_at axis, id asc
@@ -372,7 +377,40 @@ in the wrong place in a sorted list.
 **`pinned_count` exists because a windowed shell cannot find where the
 Pinned section ends by scanning.** Which notes are in it is rule state
 and the core answers it. It is 0 in the trash, which draws no such
-section.
+section, and a pinned archived note in a label view is not in it.
+
+**`archived_count` is the same answer for where a label view's Archive
+section starts**: how many trailing cards stand in it, and 0 in every
+other view. The Archive view holds nothing but archived notes and draws
+no such heading, so it answers 0 there too.
+
+### A label view is not the notes filter narrowed by a label
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/views.rs
+    - core/crates/keepclone-core/src/application/messages.rs
+    - mobile/lib/notes/list/notes_list_screen.dart
+    - mobile/lib/notes/list/selection.dart
+```
+
+It holds the archived notes carrying the label too, last, under their
+own `Archive` heading, as Keep's label view does. `admits` gives
+`Label` its own arm for that reason: folding it back into `Notes`' arm
+reads tidier and leaves every archived note out of its label's view,
+which then reads "Nothing in" a label a note visibly carries.
+
+Two things follow that the other views never needed. The order's first
+term is `in_the_archive_section`, ahead of the pinned term, so a pinned
+archived note stands in Archive and not in Pinned; `leads` and
+`in_the_archive_section` are the one rule the order and both counts
+read, so `pinned_count` and `archived_count` cannot disagree with where
+the cards stand. And a selection there can hold live and archived notes
+at once: the batch bar reads `Card.archived` to offer `Archive`,
+`Unarchive` or both, and each acts on the selected cards it changes.
+`Card.archived` answers what a press does; where the section starts is
+`archived_count`, never a scan of the flag.
 
 ## The trash window
 

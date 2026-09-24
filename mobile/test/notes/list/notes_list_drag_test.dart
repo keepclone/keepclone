@@ -31,6 +31,7 @@ final class _Note {
     title: id,
     preview: const CardPreview(lines: [], tickedCount: 0, truncated: false),
     pinned: pinned,
+    archived: archived,
     colour: null,
     labels: const [],
     showsCheckboxes: false,
@@ -124,6 +125,7 @@ final class _Keep {
     return Reply.counted(
       count: held.length,
       pinnedCount: held.where((note) => note.pinned).length,
+      archivedCount: 0,
     );
   }
 

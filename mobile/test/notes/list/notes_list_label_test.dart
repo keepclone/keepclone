@@ -66,6 +66,7 @@ final class _Keep {
     Command_ViewCount() => Reply.counted(
       count: carrying.length,
       pinnedCount: 0,
+      archivedCount: 0,
     ),
     Command_ViewWindow(:final offset, :final count) => Reply.window(
       cards: [
@@ -140,6 +141,7 @@ final class _Keep {
     title: id,
     preview: const CardPreview(lines: [], tickedCount: 0, truncated: false),
     pinned: false,
+    archived: false,
     labels: const [],
     showsCheckboxes: false,
     attachments: const [],

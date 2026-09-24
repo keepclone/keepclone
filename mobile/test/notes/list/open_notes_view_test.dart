@@ -13,12 +13,14 @@ import '../../support/fake_core_client.dart';
 /// The view id it answers changes on every `OpenView`, which is what
 /// lets a test tell a re-opened view from the one it replaced.
 final class _Account {
-  _Account({required int cards, int pinned = 0})
+  _Account({required int cards, int pinned = 0, int archived = 0})
     : _cards = cards,
-      _pinned = pinned;
+      _pinned = pinned,
+      _archived = archived;
 
   int _cards;
   int _pinned;
+  final int _archived;
   var _opened = 0;
 
   /// Views the core has been asked to close, in order.
@@ -54,7 +56,11 @@ final class _Account {
     Command_ViewCount(:final viewId) =>
       _refusingCount() ??
           _gone(viewId) ??
-          Reply.counted(count: _cards, pinnedCount: _pinned),
+          Reply.counted(
+            count: _cards,
+            pinnedCount: _pinned,
+            archivedCount: _archived,
+          ),
     Command_ViewWindow(:final viewId, :final offset, :final count) =>
       _gone(viewId) ?? Reply.window(cards: _window(offset, count)),
     _ => const Reply.done(),
@@ -76,8 +82,16 @@ final class _Account {
     return Reply.refused(failure: Failure.noSuchView(viewId: viewId));
   }
 
+  /// How far a window reaches, when the view shrank between the count
+  /// and the window: null answers every card the count said.
+  int? windowReachesOnly;
+
   List<Card> _window(int offset, int count) => [
-    for (var index = offset; index < offset + count && index < _cards; index++)
+    for (
+      var index = offset;
+      index < offset + count && index < (windowReachesOnly ?? _cards);
+      index++
+    )
       _card('note-$index', 'note-$index v$_version'),
   ];
 }
@@ -87,6 +101,7 @@ Card _card(String id, [String? title]) => Card(
   title: title ?? id,
   preview: const CardPreview(lines: [], tickedCount: 0, truncated: false),
   pinned: false,
+  archived: false,
   labels: const [],
   showsCheckboxes: false,
   attachments: const [],
@@ -346,6 +361,38 @@ void main() {
     addTearDown(view.dispose);
 
     check(view.pinnedCount).equals(0);
+  });
+
+  test('the archived count is the core\'s and not a card\'s flag', () async {
+    final account = _Account(cards: 4, pinned: 1, archived: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+
+    check(view.archivedCount).equals(2);
+    check(view.cards.every((card) => !card.archived)).isTrue();
+  });
+
+  test('an archived count never reaches into the pinned section', () async {
+    // Counted and windowed apart, as the pinned count is: the view can
+    // shrink between the two, and the sections must not overlap.
+    final account = _Account(cards: 2, pinned: 1, archived: 3);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+
+    check(view.pinnedCount).equals(1);
+    check(view.archivedCount).equals(1);
+  });
+
+  test('a list held short of the count draws no Archive rather than a '
+      'wrong one', () async {
+    // The count says ten with the last three archived; the window
+    // answers seven, so the held list is short and ends in live cards.
+    final account = _Account(cards: 10, archived: 3)..windowReachesOnly = 7;
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+
+    check(view.cards.length).equals(7);
+    check(view.archivedCount).equals(0);
   });
 
   test('an empty account sends no window at all', () async {

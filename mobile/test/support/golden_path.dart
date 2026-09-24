@@ -130,6 +130,7 @@ Reply _reply(Map<String, Object?> it) => switch (_tag(it)) {
   'counted' => Reply.counted(
     count: _int(it, 'count'),
     pinnedCount: _int(it, 'pinnedCount'),
+    archivedCount: _int(it, 'archivedCount'),
   ),
   'window' => Reply.window(
     cards: _objects(it, 'cards').map(_card).toList(growable: false),
@@ -257,6 +258,7 @@ Card _card(Map<String, Object?> it) => Card(
   title: it['title']! as String,
   preview: _preview(it['preview']! as Map<String, Object?>),
   pinned: _bool(it, 'pinned'),
+  archived: _bool(it, 'archived'),
   colour: _maybeString(it, 'colour'),
   labels: _strings(it, 'labels'),
   showsCheckboxes: _bool(it, 'showsCheckboxes'),

@@ -64,7 +64,8 @@ class NotesSelection extends ChangeNotifier {
 /// Whether the pin control unpins: true only when every selected card is
 /// already pinned.
 ///
-/// **The one place a card's own `pinned` is read.** The list's sections
+/// **The one place a card's own `pinned` is read**, as
+/// [selectedChangedBy] is for `archived`. The list's sections
 /// come from `pinned_count` and never from here; what this answers is
 /// which value a press sets. Pin sets a value over the whole selection
 /// rather than toggling each note, so a mixed selection pins everything
@@ -74,6 +75,22 @@ bool everySelectedIsPinned(List<Card> cards, Set<String> selected) {
   final chosen = cards.where((card) => selected.contains(card.id));
   return chosen.isNotEmpty && chosen.every((card) => card.pinned);
 }
+
+/// The selected notes a press setting [archived] would change: those
+/// whose card says the other thing.
+///
+/// Read from a card's own `archived`, and only for what a label view's
+/// bar offers and what each of its two actions acts on — a selection
+/// there can hold live and archived notes at once. Where the Archive
+/// section starts is `archived_count`'s, never this.
+List<String> selectedChangedBy(
+  List<Card> cards,
+  Set<String> selected, {
+  required bool archived,
+}) => [
+  for (final card in cards)
+    if (selected.contains(card.id) && card.archived != archived) card.id,
+];
 
 /// The colour every selected card wears, or null when they disagree or
 /// wear none — which the colour sheet shows as `Default` ticked.

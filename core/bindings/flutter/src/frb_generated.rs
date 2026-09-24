@@ -639,6 +639,7 @@ const _: fn() = || {
         let _: keepclone_core::application::messages::CardPreview =
             Card.preview;
         let _: bool = Card.pinned;
+        let _: bool = Card.archived;
         let _: Option<String> = Card.colour;
         let _: Vec<String> = Card.labels;
         let _: bool = Card.shows_checkboxes;
@@ -981,9 +982,11 @@ let _: String = mime;
         keepclone_core::application::messages::Reply::Counted {
             count,
             pinned_count,
+            archived_count,
         } => {
             let _: u32 = count;
             let _: u32 = pinned_count;
+            let _: u32 = archived_count;
         }
         keepclone_core::application::messages::Reply::Window { cards } => {
             let _: Vec<keepclone_core::application::messages::Card> = cards;
@@ -1586,6 +1589,7 @@ impl SseDecode for keepclone_core::application::messages::Card {
                 deserializer,
             );
         let mut var_pinned = <bool>::sse_decode(deserializer);
+        let mut var_archived = <bool>::sse_decode(deserializer);
         let mut var_colour = <Option<String>>::sse_decode(deserializer);
         let mut var_labels = <Vec<String>>::sse_decode(deserializer);
         let mut var_showsCheckboxes = <bool>::sse_decode(deserializer);
@@ -1597,6 +1601,7 @@ impl SseDecode for keepclone_core::application::messages::Card {
             title: var_title,
             preview: var_preview,
             pinned: var_pinned,
+            archived: var_archived,
             colour: var_colour,
             labels: var_labels,
             shows_checkboxes: var_showsCheckboxes,
@@ -3516,9 +3521,11 @@ impl SseDecode for keepclone_core::application::messages::Reply {
             3 => {
                 let mut var_count = <u32>::sse_decode(deserializer);
                 let mut var_pinnedCount = <u32>::sse_decode(deserializer);
+                let mut var_archivedCount = <u32>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Reply::Counted {
                     count: var_count,
                     pinned_count: var_pinnedCount,
+                    archived_count: var_archivedCount,
                 };
             }
             4 => {
@@ -4321,6 +4328,7 @@ impl flutter_rust_bridge::IntoDart
             self.0.title.into_into_dart().into_dart(),
             self.0.preview.into_into_dart().into_dart(),
             self.0.pinned.into_into_dart().into_dart(),
+            self.0.archived.into_into_dart().into_dart(),
             self.0.colour.into_into_dart().into_dart(),
             self.0.labels.into_into_dart().into_dart(),
             self.0.shows_checkboxes.into_into_dart().into_dart(),
@@ -5950,9 +5958,10 @@ impl flutter_rust_bridge::IntoDart
 keepclone_core::application::messages::Reply::ViewOpened{view_id} => { [1.into_dart(),
 view_id.into_into_dart().into_dart()].into_dart() }
 keepclone_core::application::messages::Reply::ViewClosed => { [2.into_dart()].into_dart() }
-keepclone_core::application::messages::Reply::Counted{count,pinned_count} => { [3.into_dart(),
+keepclone_core::application::messages::Reply::Counted{count,pinned_count,archived_count} => { [3.into_dart(),
 count.into_into_dart().into_dart(),
-pinned_count.into_into_dart().into_dart()].into_dart() }
+pinned_count.into_into_dart().into_dart(),
+archived_count.into_into_dart().into_dart()].into_dart() }
 keepclone_core::application::messages::Reply::Window{cards} => { [4.into_dart(),
 cards.into_into_dart().into_dart()].into_dart() }
 keepclone_core::application::messages::Reply::NoteCreated{note_id} => { [5.into_dart(),
@@ -6650,6 +6659,7 @@ impl SseEncode for keepclone_core::application::messages::Card {
             serializer,
         );
         <bool>::sse_encode(self.pinned, serializer);
+        <bool>::sse_encode(self.archived, serializer);
         <Option<String>>::sse_encode(self.colour, serializer);
         <Vec<String>>::sse_encode(self.labels, serializer);
         <bool>::sse_encode(self.shows_checkboxes, serializer);
@@ -8116,8 +8126,9 @@ impl SseEncode for keepclone_core::application::messages::Reply {
 keepclone_core::application::messages::Reply::ViewOpened{view_id} => { <i32>::sse_encode(1, serializer); <String>::sse_encode(view_id, serializer);
  }
 keepclone_core::application::messages::Reply::ViewClosed => { <i32>::sse_encode(2, serializer);  }
-keepclone_core::application::messages::Reply::Counted{count,pinned_count} => { <i32>::sse_encode(3, serializer); <u32>::sse_encode(count, serializer);
+keepclone_core::application::messages::Reply::Counted{count,pinned_count,archived_count} => { <i32>::sse_encode(3, serializer); <u32>::sse_encode(count, serializer);
 <u32>::sse_encode(pinned_count, serializer);
+<u32>::sse_encode(archived_count, serializer);
  }
 keepclone_core::application::messages::Reply::Window{cards} => { <i32>::sse_encode(4, serializer); <Vec<keepclone_core::application::messages::Card>>::sse_encode(cards, serializer);
  }

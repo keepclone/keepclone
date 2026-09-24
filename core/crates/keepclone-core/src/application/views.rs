@@ -34,13 +34,32 @@ impl View {
     /// How many of the leading cards are pinned, which is where the
     /// Pinned section ends. A windowed shell cannot find that by
     /// scanning, and which notes are in the section is rule state the
-    /// core owns. Zero in the trash, which draws no such section.
+    /// core owns. Zero in the trash, which draws no such section, and a
+    /// pinned archived note in a label's view is not counted: it stands
+    /// in that view's Archive section.
     pub fn pinned_count(&self) -> u32 {
-        if matches!(self.filter, ViewFilter::Trash) {
-            return 0;
-        }
-        let pinned = self.cards.iter().take_while(|card| card.pinned).count();
-        u32::try_from(pinned).unwrap_or(u32::MAX)
+        let pinned = self
+            .cards
+            .iter()
+            .take_while(|card| leads(card.pinned, card.archived, &self.filter))
+            .count();
+        narrow(pinned)
+    }
+
+    /// How many of the trailing cards stand in the Archive section, which
+    /// is where it starts: the archived notes of a label's view, and zero
+    /// in every other view. Counted for the reason [`Self::pinned_count`]
+    /// is.
+    pub fn archived_count(&self) -> u32 {
+        let archived = self
+            .cards
+            .iter()
+            .rev()
+            .take_while(|card| {
+                in_the_archive_section(card.archived, &self.filter)
+            })
+            .count();
+        narrow(archived)
     }
 
     /// The cards at `offset..offset + count`. A window reaching past the
@@ -115,8 +134,10 @@ impl Standing {
 /// takes it off the account is another unit's, and until it runs the
 /// trash simply stops showing it.
 ///
-/// The label view's own test is the caller's: it needs the alias chain
-/// resolved, and a note carries raw ids that may be merge aliases.
+/// A label's view is not the notes narrowed by a label: it admits the
+/// archived notes too, as Keep's does, and [`order_key`] stands them
+/// last. The label view's own test is the caller's: it needs the alias
+/// chain resolved, and a note carries raw ids that may be merge aliases.
 pub(super) fn admits(
     filter: &ViewFilter,
     standing: &Standing,
@@ -124,9 +145,8 @@ pub(super) fn admits(
 ) -> bool {
     let live = standing.trashed_at.is_none();
     match filter {
-        ViewFilter::Notes | ViewFilter::Label { .. } => {
-            live && !standing.archived
-        }
+        ViewFilter::Notes => live && !standing.archived,
+        ViewFilter::Label { .. } => live,
         ViewFilter::Archive => live && standing.archived,
         ViewFilter::Trash => {
             standing.trashed_at.is_some_and(|at| at >= trashed_after)
@@ -153,11 +173,14 @@ pub(super) fn carries(
 ///
 /// Pinning overrides every order rather than taking part in one, so
 /// pinned notes lead — except in the trash, which draws no Pinned
-/// section. The id closes every order, because two notes written in one
-/// batch carry one second-resolution stamp and an order that could not
-/// tell them apart would be free to shuffle them.
+/// section. A label's view stands its archived notes after every live
+/// one, pinned or not, which is its Archive section. The id closes every
+/// order, because two notes written in one batch carry one
+/// second-resolution stamp and an order that could not tell them apart
+/// would be free to shuffle them.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct OrderKey {
+    in_the_archive_section: bool,
     behind_the_pinned: bool,
     /// The bucket the title order puts last: a note with no title.
     untitled: bool,
@@ -208,7 +231,11 @@ pub(super) fn order_key(
         ),
     };
     OrderKey {
-        behind_the_pinned: !leads(standing, filter),
+        in_the_archive_section: in_the_archive_section(
+            standing.archived,
+            filter,
+        ),
+        behind_the_pinned: !leads(standing.pinned, standing.archived, filter),
         untitled,
         axis,
         newest_first: std::cmp::Reverse(newest_first),
@@ -231,9 +258,20 @@ fn folded(title: &str, z_to_a: bool) -> Axis {
     }
 }
 
-/// Whether the note is drawn in the Pinned section of this view.
-fn leads(standing: &Standing, filter: &ViewFilter) -> bool {
-    standing.pinned && !matches!(filter, ViewFilter::Trash)
+/// Whether the note is drawn in the Pinned section of this view. One
+/// rule for the order and the count, so the two cannot disagree about
+/// where the section ends.
+fn leads(pinned: bool, archived: bool, filter: &ViewFilter) -> bool {
+    pinned
+        && !matches!(filter, ViewFilter::Trash)
+        && !in_the_archive_section(archived, filter)
+}
+
+/// Whether the note is drawn in the Archive section of this view, which
+/// only a label's view has: the Archive view is nothing but archived
+/// notes and draws no such heading.
+fn in_the_archive_section(archived: bool, filter: &ViewFilter) -> bool {
+    archived && matches!(filter, ViewFilter::Label { .. })
 }
 
 fn flag(note: &Note, key: MetaKey) -> bool {

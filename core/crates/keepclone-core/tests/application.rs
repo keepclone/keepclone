@@ -169,6 +169,7 @@ fn a_window_past_the_end_answers_what_there_is() {
         Reply::Counted {
             count: 3,
             pinned_count: 0,
+            archived_count: 0,
         }
     );
 }
@@ -294,6 +295,7 @@ fn the_pinned_notes_lead_every_view_but_the_trash() {
         Reply::Counted {
             count: 2,
             pinned_count: 1,
+            archived_count: 0,
         }
     );
     assert_eq!(
@@ -301,8 +303,246 @@ fn the_pinned_notes_lead_every_view_but_the_trash() {
         Reply::Counted {
             count: 1,
             pinned_count: 0,
+            archived_count: 0,
         }
     );
+}
+
+/// Every sort a view can be opened under, each direction.
+fn every_sort() -> Vec<ViewSort> {
+    vec![
+        ViewSort::Manual,
+        ViewSort::LastEdited {
+            oldest_first: false,
+        },
+        ViewSort::LastEdited { oldest_first: true },
+        ViewSort::DateCreated {
+            oldest_first: false,
+        },
+        ViewSort::DateCreated { oldest_first: true },
+        ViewSort::Title { z_to_a: false },
+        ViewSort::Title { z_to_a: true },
+    ]
+}
+
+fn counted(shell: &mut Shell, view_id: &str) -> Reply {
+    send(
+        shell,
+        Command::ViewCount {
+            view_id: view_id.to_owned(),
+        },
+    )
+}
+
+#[test]
+fn a_label_view_holds_its_archived_notes_after_every_live_one() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    // Titled so that the title order would put the archived notes
+    // first, were they not a section of their own.
+    let filed = titled_note(&mut device, "a filed");
+    archived(&mut device, &filed);
+    let live = titled_note(&mut device, "b live");
+    let lead = titled_note(&mut device, "c lead");
+    pinned(&mut device, &lead);
+    let gone = titled_note(&mut device, "a gone");
+    archived(&mut device, &gone);
+    trashed(&mut device, &gone, 1_700_000_000);
+    for note in [&filed, &live, &lead, &gone] {
+        add_label(&mut device, note, &work);
+    }
+    let unlabelled = titled_note(&mut device, "a elsewhere");
+    archived(&mut device, &unlabelled);
+    let mut shell = keepclone_core::Application::new(device);
+
+    for sort in every_sort() {
+        let label = ViewFilter::Label {
+            label_id: work.clone(),
+        };
+        let held = fresh_ids(&mut shell, sort.clone(), label);
+
+        assert_eq!(
+            held,
+            vec![lead.clone(), live.clone(), filed.clone()],
+            "{sort:?}"
+        );
+    }
+    let notes = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let mut archive =
+        fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Archive);
+    archive.sort();
+    let mut expected = vec![filed, unlabelled];
+    expected.sort();
+    assert_eq!(notes, vec![lead, live]);
+    assert_eq!(archive, expected);
+}
+
+#[test]
+fn only_a_label_view_counts_an_archive_section() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let live = titled_note(&mut device, "live");
+    let filed = titled_note(&mut device, "filed");
+    archived(&mut device, &filed);
+    let gone = titled_note(&mut device, "gone");
+    archived(&mut device, &gone);
+    trashed(&mut device, &gone, 1_700_000_000);
+    for note in [&live, &filed, &gone] {
+        add_label(&mut device, note, &work);
+    }
+    let mut shell = keepclone_core::Application::new(device);
+    let label = open_view(
+        &mut shell,
+        ViewSort::Manual,
+        ViewFilter::Label { label_id: work },
+    );
+    let notes = notes_view(&mut shell);
+    let archive = open_view(&mut shell, ViewSort::Manual, ViewFilter::Archive);
+    let trash = open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+
+    let in_the_label = counted(&mut shell, &label);
+    let in_the_notes = counted(&mut shell, &notes);
+    let in_the_archive = counted(&mut shell, &archive);
+    let in_the_trash = counted(&mut shell, &trash);
+
+    let only = |count, archived_count| Reply::Counted {
+        count,
+        pinned_count: 0,
+        archived_count,
+    };
+    assert_eq!(in_the_label, only(2, 1));
+    assert_eq!(in_the_notes, only(1, 0));
+    assert_eq!(in_the_archive, only(1, 0));
+    assert_eq!(in_the_trash, only(1, 0));
+}
+
+#[test]
+fn a_pinned_archived_note_stands_in_a_label_views_archive_section() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let live = titled_note(&mut device, "live");
+    let filed = titled_note(&mut device, "filed");
+    archived(&mut device, &filed);
+    pinned(&mut device, &filed);
+    for note in [&live, &filed] {
+        add_label(&mut device, note, &work);
+    }
+    let mut shell = keepclone_core::Application::new(device);
+    let label = open_view(
+        &mut shell,
+        ViewSort::Manual,
+        ViewFilter::Label { label_id: work },
+    );
+    let archive = open_view(&mut shell, ViewSort::Manual, ViewFilter::Archive);
+
+    let in_the_label = counted(&mut shell, &label);
+    let in_the_archive = counted(&mut shell, &archive);
+
+    assert_eq!(ids(&mut shell, &label), vec![live, filed]);
+    assert_eq!(
+        in_the_label,
+        Reply::Counted {
+            count: 2,
+            pinned_count: 0,
+            archived_count: 1,
+        }
+    );
+    assert_eq!(
+        in_the_archive,
+        Reply::Counted {
+            count: 1,
+            pinned_count: 1,
+            archived_count: 0,
+        }
+    );
+}
+
+#[test]
+fn a_label_view_holding_only_a_pinned_archived_note_counts_it_archived() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let filed = titled_note(&mut device, "filed");
+    archived(&mut device, &filed);
+    pinned(&mut device, &filed);
+    add_label(&mut device, &filed, &work);
+    let mut shell = keepclone_core::Application::new(device);
+    let label = open_view(
+        &mut shell,
+        ViewSort::Manual,
+        ViewFilter::Label { label_id: work },
+    );
+
+    let in_the_label = counted(&mut shell, &label);
+
+    assert_eq!(
+        in_the_label,
+        Reply::Counted {
+            count: 1,
+            pinned_count: 0,
+            archived_count: 1,
+        }
+    );
+}
+
+#[test]
+fn a_pin_does_not_lead_inside_a_label_views_archive_section() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let first = titled_note(&mut device, "a first");
+    archived(&mut device, &first);
+    let second = titled_note(&mut device, "b second");
+    archived(&mut device, &second);
+    pinned(&mut device, &second);
+    for note in [&first, &second] {
+        add_label(&mut device, note, &work);
+    }
+    let mut shell = keepclone_core::Application::new(device);
+
+    let held = fresh_ids(
+        &mut shell,
+        ViewSort::Title { z_to_a: false },
+        ViewFilter::Label { label_id: work },
+    );
+
+    assert_eq!(held, vec![first, second]);
+}
+
+#[test]
+fn a_card_says_whether_its_note_is_archived_in_every_view() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let live = titled_note(&mut device, "live");
+    let filed = titled_note(&mut device, "filed");
+    archived(&mut device, &filed);
+    let gone = titled_note(&mut device, "gone");
+    archived(&mut device, &gone);
+    trashed(&mut device, &gone, 1_700_000_000);
+    for note in [&live, &filed] {
+        add_label(&mut device, note, &work);
+    }
+    let mut shell = keepclone_core::Application::new(device);
+
+    let archived_of = |cards: Vec<Card>| -> Vec<(String, bool)> {
+        cards
+            .into_iter()
+            .map(|card| (card.id, card.archived))
+            .collect()
+    };
+    let notes = fresh_cards(&mut shell, ViewFilter::Notes);
+    let archive = fresh_cards(&mut shell, ViewFilter::Archive);
+    let trash = fresh_cards(&mut shell, ViewFilter::Trash);
+    let label = fresh_cards(&mut shell, ViewFilter::Label { label_id: work });
+
+    assert_eq!(archived_of(notes), vec![(live.clone(), false)]);
+    assert_eq!(archived_of(archive), vec![(filed.clone(), true)]);
+    assert_eq!(archived_of(trash), vec![(gone, true)]);
+    assert_eq!(archived_of(label), vec![(live, false), (filed, true)]);
 }
 
 #[test]
@@ -574,6 +814,7 @@ fn a_card_crosses_as_plain_data_and_carries_no_body() {
     assert_eq!(
         fields,
         vec![
+            "archived",
             "attachments",
             "colour",
             "id",

@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 
-/// What the overflow offers: the two actions that take the notes out of
-/// the view, which is why neither is a button beside the ones that
-/// leave them there.
-enum _SelectionAction { archive, delete }
+/// What the overflow offers: the actions that take the notes out of the
+/// view, which is why none is a button beside the ones that leave them
+/// there. In a label's view archiving does not take a note out of it;
+/// the actions stay where they are in every view all the same.
+enum _SelectionAction { archive, unarchive, delete }
 
 /// The app bar the list wears while notes are selected.
 ///
@@ -21,12 +22,12 @@ class SelectionAppBar extends StatelessWidget implements PreferredSizeWidget {
     super.key,
     required this.count,
     required this.allPinned,
-    required this.inArchive,
     required this.onClose,
     required this.onPin,
     required this.onColour,
     required this.onLabel,
     required this.onArchive,
+    required this.onUnarchive,
     required this.onDelete,
   });
 
@@ -38,11 +39,6 @@ class SelectionAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// selection rather than toggling each note in it.
   final bool allPinned;
 
-  /// Whether the view behind the bar is the archive, which makes the
-  /// overflow's first entry `Unarchive`. Pin stays offered there: the
-  /// note stays archived and moves to the archive's own pinned section.
-  final bool inArchive;
-
   final VoidCallback onClose;
   final VoidCallback onPin;
   final VoidCallback onColour;
@@ -51,8 +47,16 @@ class SelectionAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// label control at all rather than one that does nothing.
   final VoidCallback? onLabel;
 
-  /// Archives the selection, or unarchives it in the archive.
-  final VoidCallback onArchive;
+  /// Archives the selected live notes; null, and not offered, when the
+  /// selection holds none — in the archive, or in a label's view over
+  /// archived notes only.
+  final VoidCallback? onArchive;
+
+  /// Takes the selected archived notes out of the archive; null, and not
+  /// offered, when the selection holds none. Pin stays offered beside it:
+  /// a pinned note stays archived.
+  final VoidCallback? onUnarchive;
+
   final VoidCallback onDelete;
 
   @override
@@ -93,8 +97,8 @@ class SelectionAppBar extends StatelessWidget implements PreferredSizeWidget {
             onPressed: label,
           ),
         _Overflow(
-          inArchive: inArchive,
           onArchive: onArchive,
+          onUnarchive: onUnarchive,
           onDelete: onDelete,
         ),
       ],
@@ -106,36 +110,46 @@ class SelectionAppBar extends StatelessWidget implements PreferredSizeWidget {
 /// everywhere else in Material.
 class _Overflow extends StatelessWidget {
   const _Overflow({
-    required this.inArchive,
     required this.onArchive,
+    required this.onUnarchive,
     required this.onDelete,
   });
 
-  final bool inArchive;
-  final VoidCallback onArchive;
+  final VoidCallback? onArchive;
+  final VoidCallback? onUnarchive;
   final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
+    final archive = onArchive;
+    final unarchive = onUnarchive;
     return PopupMenuButton<_SelectionAction>(
       tooltip: 'More options',
       // The glyph `PopupMenuButton` would have built for itself, stated
       // here so that it can carry a name.
       icon: Icon(Icons.adaptive.more, semanticLabel: 'More options'),
       onSelected: (action) => switch (action) {
-        _SelectionAction.archive => onArchive(),
+        _SelectionAction.archive => archive?.call(),
+        _SelectionAction.unarchive => unarchive?.call(),
         _SelectionAction.delete => onDelete(),
       },
       itemBuilder: (context) => [
-        PopupMenuItem(
-          value: _SelectionAction.archive,
-          child: ListTile(
-            leading: Icon(
-              inArchive ? Icons.unarchive_outlined : Icons.archive_outlined,
+        if (archive != null)
+          const PopupMenuItem(
+            value: _SelectionAction.archive,
+            child: ListTile(
+              leading: Icon(Icons.archive_outlined),
+              title: Text('Archive'),
             ),
-            title: Text(inArchive ? 'Unarchive' : 'Archive'),
           ),
-        ),
+        if (unarchive != null)
+          const PopupMenuItem(
+            value: _SelectionAction.unarchive,
+            child: ListTile(
+              leading: Icon(Icons.unarchive_outlined),
+              title: Text('Unarchive'),
+            ),
+          ),
         const PopupMenuItem(
           value: _SelectionAction.delete,
           child: ListTile(

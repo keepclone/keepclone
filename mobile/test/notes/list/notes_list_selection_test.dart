@@ -31,6 +31,7 @@ final class _Note {
     title: id,
     preview: const CardPreview(lines: [], tickedCount: 0, truncated: false),
     pinned: pinned,
+    archived: archived,
     colour: colour,
     labels: const [],
     showsCheckboxes: false,
@@ -44,7 +45,8 @@ final class _Note {
 ///
 /// Which notes a filter admits and the pinned-first order are this
 /// fake's, standing in for the core's; the screen under test decides
-/// neither.
+/// neither. A label's view holds its archived notes last, pinned or not,
+/// and counts them, as the core does.
 final class _Keep {
   _Keep(this.notes);
 
@@ -80,14 +82,16 @@ final class _Keep {
           switch (filter) {
             ViewFilter_Notes() => !note.archived,
             ViewFilter_Archive() => note.archived,
-            ViewFilter_Label(:final labelId) =>
-              !note.archived && note.labelId == labelId,
+            ViewFilter_Label(:final labelId) => note.labelId == labelId,
             ViewFilter_Trash() => false,
           },
     );
+    final sectioned = filter is ViewFilter_Label;
+    bool last(_Note note) => sectioned && note.archived;
     return [
-      ...held.where((note) => note.pinned),
-      ...held.where((note) => !note.pinned),
+      ...held.where((note) => !last(note) && note.pinned),
+      ...held.where((note) => !last(note) && !note.pinned),
+      ...held.where(last),
     ];
   }
 
@@ -155,10 +159,15 @@ final class _Keep {
   }
 
   Reply _count(String viewId) {
-    final held = _in(_filters[viewId]!);
+    final filter = _filters[viewId]!;
+    final held = _in(filter);
+    final sectioned = filter is ViewFilter_Label;
     return Reply.counted(
       count: held.length,
-      pinnedCount: held.where((note) => note.pinned).length,
+      pinnedCount: held
+          .takeWhile((note) => note.pinned && !(sectioned && note.archived))
+          .length,
+      archivedCount: sectioned ? held.where((note) => note.archived).length : 0,
     );
   }
 
@@ -265,12 +274,31 @@ Future<void> _select(WidgetTester tester, List<String> ids) async {
   }
 }
 
+/// Taps [entry] in the selection bar's overflow. The entry is found as
+/// a menu row, because a label view's `Archive` heading reads the same.
 Future<void> _overflow(WidgetTester tester, String entry) async {
   await tester.tap(find.byTooltip('More options'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text(entry));
+  await tester.tap(find.widgetWithText(ListTile, entry));
   await tester.pumpAndSettle();
 }
+
+/// What the selection bar's overflow offers, closed again afterwards.
+Future<List<String>> _overflowOffers(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('More options'));
+  await tester.pumpAndSettle();
+  final offered = [
+    for (final tile in tester.widgetList<ListTile>(find.byType(ListTile)))
+      if (tile.title case Text(:final data?)) data,
+  ];
+  await tester.tapAt(const Offset(5, 450));
+  await tester.pumpAndSettle();
+  return offered;
+}
+
+/// Where [text] is drawn, top to bottom.
+double _top(WidgetTester tester, String text) =>
+    tester.getTopLeft(find.text(text)).dy;
 
 bool _isSelected(WidgetTester tester, String id) => tester
     .widget<NoteCard>(
@@ -955,6 +983,233 @@ void main() {
         keep.sentSince<Command_SetArchived>(from).every((c) => !c.archived),
       ).isTrue();
       expect(find.text('Nothing in Archive'), findsOneWidget);
+    });
+  });
+
+  group('a label view', () {
+    List<_Note> labelled() => [
+      _Note('p', pinned: true, labelId: 'l-work'),
+      _Note('o', labelId: 'l-work'),
+      _Note('z', archived: true, labelId: 'l-work'),
+      _Note('zp', archived: true, pinned: true, labelId: 'l-work'),
+      _Note('elsewhere'),
+    ];
+
+    testWidgets('draws Pinned, Others and Archive, each card once in its '
+        'own section', (tester) async {
+      final keep = _Keep(labelled());
+      await _pump(tester, keep);
+
+      await _openTheDrawerAndTap(tester, 'Work');
+
+      for (final text in ['Pinned', 'Others', 'Archive', 'p', 'o', 'z', 'zp']) {
+        expect(find.text(text), findsOneWidget, reason: text);
+      }
+      expect(find.text('elsewhere'), findsNothing);
+      check(_top(tester, 'Pinned')).isLessThan(_top(tester, 'p'));
+      check(_top(tester, 'p')).isLessThan(_top(tester, 'Others'));
+      check(_top(tester, 'Others')).isLessThan(_top(tester, 'o'));
+      check(_top(tester, 'o')).isLessThan(_top(tester, 'Archive'));
+      check(_top(tester, 'Archive')).isLessThan(_top(tester, 'z'));
+      check(_top(tester, 'Archive')).isLessThan(_top(tester, 'zp'));
+    });
+
+    testWidgets('with only live unpinned notes draws no heading', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('o', labelId: 'l-work')]);
+      await _pump(tester, keep);
+
+      await _openTheDrawerAndTap(tester, 'Work');
+
+      expect(find.text('o'), findsOneWidget);
+      for (final heading in ['Pinned', 'Others', 'Archive']) {
+        expect(find.text(heading), findsNothing, reason: heading);
+      }
+    });
+
+    testWidgets('with pinned and archived notes and no others draws no '
+        'Others', (tester) async {
+      final keep = _Keep([
+        _Note('p', pinned: true, labelId: 'l-work'),
+        _Note('z', archived: true, labelId: 'l-work'),
+      ]);
+      await _pump(tester, keep);
+
+      await _openTheDrawerAndTap(tester, 'Work');
+
+      expect(find.text('Others'), findsNothing);
+      check(_top(tester, 'Pinned')).isLessThan(_top(tester, 'p'));
+      check(_top(tester, 'p')).isLessThan(_top(tester, 'Archive'));
+      check(_top(tester, 'Archive')).isLessThan(_top(tester, 'z'));
+    });
+
+    testWidgets('with every note archived draws only Archive, not the empty '
+        'sentence', (tester) async {
+      final keep = _Keep([
+        _Note('z', archived: true, labelId: 'l-work'),
+        _Note('zp', archived: true, pinned: true, labelId: 'l-work'),
+      ]);
+      await _pump(tester, keep);
+
+      await _openTheDrawerAndTap(tester, 'Work');
+
+      expect(find.text('Nothing in Work'), findsNothing);
+      expect(find.text('Pinned'), findsNothing);
+      expect(find.text('Others'), findsNothing);
+      check(_top(tester, 'Archive')).isLessThan(_top(tester, 'z'));
+      check(_top(tester, 'Archive')).isLessThan(_top(tester, 'zp'));
+    });
+
+    testWidgets('with live and archived notes heads both, and nothing '
+        'Pinned', (tester) async {
+      final keep = _Keep([
+        _Note('o', labelId: 'l-work'),
+        _Note('z', archived: true, labelId: 'l-work'),
+      ]);
+      await _pump(tester, keep);
+
+      await _openTheDrawerAndTap(tester, 'Work');
+
+      expect(find.text('Pinned'), findsNothing);
+      check(_top(tester, 'Others')).isLessThan(_top(tester, 'o'));
+      check(_top(tester, 'o')).isLessThan(_top(tester, 'Archive'));
+      check(_top(tester, 'Archive')).isLessThan(_top(tester, 'z'));
+    });
+
+    testWidgets('offers Unarchive for archived cards, Archive for live '
+        'ones, and both for a mix', (tester) async {
+      final keep = _Keep(labelled());
+      await _pump(tester, keep);
+      await _openTheDrawerAndTap(tester, 'Work');
+
+      await _select(tester, ['z', 'zp']);
+      final archived = await _overflowOffers(tester);
+      await tester.tap(find.byTooltip('Cancel selection'));
+      await tester.pumpAndSettle();
+      await _select(tester, ['p', 'o']);
+      final live = await _overflowOffers(tester);
+      await tester.tap(find.text('z'));
+      await tester.pumpAndSettle();
+      final mixed = await _overflowOffers(tester);
+
+      check(archived).deepEquals(['Unarchive', 'Delete']);
+      check(live).deepEquals(['Archive', 'Delete']);
+      check(mixed).deepEquals(['Archive', 'Unarchive', 'Delete']);
+    });
+
+    testWidgets('Unarchive leaves the notes in the view under Others, and '
+        'Undo puts them back', (tester) async {
+      final keep = _Keep([
+        _Note('o', labelId: 'l-work'),
+        _Note('z', archived: true, labelId: 'l-work'),
+      ]);
+      await _pump(tester, keep);
+      await _openTheDrawerAndTap(tester, 'Work');
+      await _select(tester, ['z']);
+      final from = keep.core.commands.length;
+
+      await _overflow(tester, 'Unarchive');
+
+      check(
+        keep.sentSince<Command_SetArchived>(from).map((c) => c.archived),
+      ).deepEquals([false]);
+      expect(find.text('1 note unarchived'), findsOneWidget);
+      expect(find.text('z'), findsOneWidget);
+      expect(find.text('Archive'), findsNothing);
+      final undoFrom = keep.core.commands.length;
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      final undone = keep.sentSince<Command_SetArchived>(undoFrom);
+      check(
+        undone.map((c) => (c.noteId, c.archived)),
+      ).deepEquals([('z', true)]);
+      check(_top(tester, 'Archive')).isLessThan(_top(tester, 'z'));
+    });
+
+    testWidgets('a mixed selection archives only its live notes, and Undo '
+        'takes back only those', (tester) async {
+      final keep = _Keep([
+        _Note('o', labelId: 'l-work'),
+        _Note('z', archived: true, labelId: 'l-work'),
+      ]);
+      await _pump(tester, keep);
+      await _openTheDrawerAndTap(tester, 'Work');
+      await _select(tester, ['o', 'z']);
+      final from = keep.core.commands.length;
+
+      await _overflow(tester, 'Archive');
+
+      check(
+        keep
+            .sentSince<Command_SetArchived>(from)
+            .map((c) => (c.noteId, c.archived)),
+      ).deepEquals([('o', true)]);
+      expect(find.text('1 note archived'), findsOneWidget);
+      final undoFrom = keep.core.commands.length;
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      check(
+        keep
+            .sentSince<Command_SetArchived>(undoFrom)
+            .map((c) => (c.noteId, c.archived)),
+      ).deepEquals([('o', false)]);
+      check(keep.notes.map((note) => note.archived)).deepEquals([false, true]);
+    });
+
+    testWidgets('a mixed selection unarchives only its archived notes, and '
+        'Undo takes back only those', (tester) async {
+      final keep = _Keep([
+        _Note('o', labelId: 'l-work'),
+        _Note('z', archived: true, labelId: 'l-work'),
+      ]);
+      await _pump(tester, keep);
+      await _openTheDrawerAndTap(tester, 'Work');
+      await _select(tester, ['o', 'z']);
+      final from = keep.core.commands.length;
+
+      await _overflow(tester, 'Unarchive');
+
+      check(
+        keep
+            .sentSince<Command_SetArchived>(from)
+            .map((c) => (c.noteId, c.archived)),
+      ).deepEquals([('z', false)]);
+      final undoFrom = keep.core.commands.length;
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      check(
+        keep
+            .sentSince<Command_SetArchived>(undoFrom)
+            .map((c) => (c.noteId, c.archived)),
+      ).deepEquals([('z', true)]);
+      check(keep.notes.map((note) => note.archived)).deepEquals([false, true]);
+    });
+
+    testWidgets('Notes and Archive offer the one action each did', (
+      tester,
+    ) async {
+      final keep = _Keep([
+        _Note('a', labelId: 'l-work'),
+        _Note('z', archived: true, labelId: 'l-work'),
+      ]);
+      await _pump(tester, keep);
+      await _select(tester, ['a']);
+      final inNotes = await _overflowOffers(tester);
+      await tester.tap(find.byTooltip('Cancel selection'));
+      await tester.pumpAndSettle();
+      await _openTheDrawerAndTap(tester, 'Archive');
+      await _select(tester, ['z']);
+      final inArchive = await _overflowOffers(tester);
+
+      check(inNotes).deepEquals(['Archive', 'Delete']);
+      check(inArchive).deepEquals(['Unarchive', 'Delete']);
     });
   });
 }

@@ -35,6 +35,11 @@ class NotesDestination {
   /// `Archive`.
   bool get isArchive => filter is ViewFilter_Archive;
 
+  /// Whether the view holds live and archived notes at once, so the
+  /// batch bar offers whichever of `Archive` and `Unarchive` the
+  /// selected cards take.
+  bool get isLabel => filter is ViewFilter_Label;
+
   /// Whether the list draws the trash: its bar, its window line and its
   /// cards' own actions, with no plus and no selection.
   bool get isTrash => filter is ViewFilter_Trash;

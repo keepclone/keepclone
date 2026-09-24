@@ -3,11 +3,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/notes/list/selection.dart';
 
-Card _card(String id, {bool pinned = false, String? colour}) => Card(
+Card _card(
+  String id, {
+  bool pinned = false,
+  bool archived = false,
+  String? colour,
+}) => Card(
   id: id,
   title: id,
   preview: const CardPreview(lines: [], tickedCount: 0, truncated: false),
   pinned: pinned,
+  archived: archived,
   colour: colour,
   labels: const [],
   showsCheckboxes: false,

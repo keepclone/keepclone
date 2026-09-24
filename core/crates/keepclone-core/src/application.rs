@@ -518,6 +518,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         Reply::Counted {
             count: view.count(),
             pinned_count: view.pinned_count(),
+            archived_count: view.archived_count(),
         }
     }
 
