@@ -7,6 +7,7 @@ import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/core_editor.dart';
 import 'package:keepclone/core/core_notes.dart';
+import 'package:logging/logging.dart';
 
 import 'checklist_fields.dart';
 import 'input/body_operations.dart';
@@ -17,6 +18,8 @@ import 'input/scalar_offsets.dart';
 import 'input/text_delta.dart';
 import 'input/title_operations.dart';
 import 'note_body_controller.dart';
+
+final _logger = Logger('OpenNoteEditor');
 
 /// Why the field and the core may have parted, and therefore why the
 /// field has to be written back from the note.
@@ -114,6 +117,11 @@ class OpenNoteEditor extends ChangeNotifier {
   /// operations have not reached yet.
   var _inFlight = 0;
 
+  /// One future per picture operation sent and not yet answered,
+  /// completed by its answer, refused or not. Leaving a new note waits
+  /// for them before it reads what the note holds.
+  final _picturesInFlight = <Future<void>>{};
+
   ReconcileReason? _reconcile;
   var _reconciling = false;
 
@@ -145,7 +153,13 @@ class OpenNoteEditor extends ChangeNotifier {
   var _lastSentCaretMove = false;
 
   var _writingTitle = false;
+
+  /// Whether the screen is finishing: nothing is drawn and no picture
+  /// is sent. Not whether the session is closed — [_sessionClosed].
   var _closed = false;
+
+  /// Whether `CloseNote` has been sent. Only [_closeSession] sets it.
+  var _sessionClosed = false;
   var _left = false;
   var _disposed = false;
 
@@ -232,21 +246,67 @@ class OpenNoteEditor extends ChangeNotifier {
 
   /// Closes the session, and says whether the note was discarded.
   ///
-  /// A note this screen created and left holding neither a title nor a
-  /// body is discarded; anything else is kept. Leaving is the only
-  /// thing that ends a session — a shell that never closes a note keeps
-  /// it, its undo stack and its carets for the process's life.
+  /// A note this screen created and left holding no title, no body and
+  /// no picture is discarded; anything else is kept (`ADR-0034`: a
+  /// picture is content). Leaving is the only thing that ends a
+  /// session — a shell that never closes a note keeps it, its undo
+  /// stack and its carets for the process's life.
+  ///
+  /// `CloseNote` is sent by this exactly once, whatever `dispose` sets
+  /// meanwhile: the screen's `dispose` calls this and cannot wait for
+  /// it. A new note with no words is read before it is closed, since
+  /// the core answers no read of a note no session holds.
   Future<bool> leave() async {
     if (_left) {
       return false;
     }
     _left = true;
-    final discarding = justCreated && _shown.isEmpty && _shownTitle.isEmpty;
-    await _closeSession();
-    if (discarding) {
-      await _asked(() => _core.trash(noteId));
+    if (!justCreated || !_holdsNoWords) {
+      await _closeSession();
+      return false;
     }
-    return discarding;
+    _closed = true;
+    final empty = await _holdsNoPicture();
+    await _closeSession();
+    if (!empty) {
+      return false;
+    }
+    await _asked(() => _core.trash(noteId));
+    return true;
+  }
+
+  /// Whether the fields show neither a title nor a body.
+  bool get _holdsNoWords => _shown.isEmpty && _shownTitle.isEmpty;
+
+  /// Whether the note holds no picture, read from the core once the
+  /// picture operations in flight have answered, and before the
+  /// session is closed.
+  ///
+  /// **Not [attachments]:** a picture is drawn by the refresh after its
+  /// attach answers, and that refresh draws nothing once the screen is
+  /// leaving — back pressed mid-attach would read a note without it.
+  /// Nor a read sent while an attach is out: the bridge does not order
+  /// two dispatches, only an awaited answer does. An entry counts
+  /// whatever its delivery.
+  ///
+  /// A read that brings no note keeps it: nothing says it is empty. A
+  /// refusal — the note purged elsewhere, or its session dropped by a
+  /// restart — says nothing more. Anything else is logged by its case
+  /// rather than thrown out of a leave the screen's pop is waiting on.
+  Future<bool> _holdsNoPicture() async {
+    await Future.wait(_picturesInFlight.toList());
+    try {
+      return (await _core.note(noteId)).attachments.isEmpty;
+    } on CoreRefused {
+      return false;
+    } on Object catch (went, stackTrace) {
+      _logger.severe(
+        'could not read a new note on the way out',
+        went,
+        stackTrace,
+      );
+      return false;
+    }
   }
 
   /// Ends the session, once, whatever it was that ended the screen.
@@ -254,14 +314,16 @@ class OpenNoteEditor extends ChangeNotifier {
   /// **Trashing a note does not close its session** and neither does
   /// deleting it: there is no reaper, and a session nobody closes keeps
   /// the note, its undo stack and its carets for the process's life. So
-  /// every way out goes through here, and it goes through here
-  /// *first* — before the flag that says the screen is done, which is
-  /// what the pop's own `leave` reads on its way past.
+  /// every way out goes through here. Its own flag says whether
+  /// `CloseNote` was sent, so the one that says the screen is done —
+  /// set by `dispose`, and by a leave that reads first — never
+  /// suppresses it.
   Future<void> _closeSession() async {
-    if (_closed) {
+    _closed = true;
+    if (_sessionClosed) {
       return;
     }
-    _closed = true;
+    _sessionClosed = true;
     await _asked(() => _core.closeNote(noteId));
   }
 
@@ -1360,6 +1422,8 @@ class OpenNoteEditor extends ChangeNotifier {
     _inFlight += 1;
     _lastSentCaretMove = false;
     final named = _view;
+    final answered = Completer<void>();
+    _picturesInFlight.add(answered.future);
     Failure? refusal;
     try {
       _answered(
@@ -1373,6 +1437,8 @@ class OpenNoteEditor extends ChangeNotifier {
       }
     } finally {
       _inFlight -= 1;
+      _picturesInFlight.remove(answered.future);
+      answered.complete();
     }
     // As in [_styled]: what was asked while this was in flight runs
     // now, whether the picture went on or not.

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/editor/open_note_editor.dart';
+import 'package:logging/logging.dart';
 
 import '../../support/fake_core_client.dart';
 import 'note_fixture.dart';
@@ -1035,6 +1036,132 @@ void main() {
     check(core.client.commands.whereType<Command_Trash>()).isEmpty();
     editor.dispose();
   });
+
+  group('a picture keeps a new note on the way out', () {
+    for (final delivery in [Delivery.owed, Delivery.tooLarge]) {
+      test('a picture not delivered (${delivery.name}) keeps it', () async {
+        final core = _Core()..attachedDelivery = delivery;
+        final editor = await _made(core);
+        await _attaches(editor);
+
+        check(await editor.leave()).isFalse();
+        check(core.client.commands.whereType<Command_Trash>()).isEmpty();
+        editor.dispose();
+      });
+    }
+
+    test('back while the attach is unanswered keeps it once the answer '
+        'lands', () async {
+      final core = _Core();
+      final editor = await _made(core);
+      core.withholds((command) => command is Command_Edit);
+      final attaching = _attaches(editor);
+      await _settle();
+
+      final leaving = editor.leave();
+      await _settle();
+      core.releaseWhatIsHeld();
+      await attaching;
+
+      check(await leaving).isFalse();
+      check(core.client.commands.whereType<Command_Trash>()).isEmpty();
+      editor.dispose();
+    });
+
+    test('while an attach is unanswered nothing is read and nothing '
+        'closed; then the note is read, and closed after', () async {
+      final core = _Core();
+      final editor = await _made(core);
+      core.withholds((command) => command is Command_Edit);
+      final attaching = _attaches(editor);
+      await _settle();
+      final before = core.client.commands.length;
+
+      final leaving = editor.leave();
+      await _settle();
+      check(_leavingSent(core, before)).isEmpty();
+
+      core.releaseWhatIsHeld();
+      await attaching;
+      await leaving;
+      final sent = _leavingSent(core, before).map(_kind).toList();
+      check(sent).last.equals('CloseNote');
+      check(sent).contains('Note');
+      check(_closes(core)).equals(1);
+      editor.dispose();
+    });
+
+    test('leaving a new note with words sends only CloseNote', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _made(core);
+      final before = core.client.commands.length;
+
+      await editor.leave();
+
+      check(_leavingSent(core, before).map(_kind)).deepEquals(['CloseNote']);
+      editor.dispose();
+    });
+
+    test('leaving an empty note this screen did not make sends only '
+        'CloseNote', () async {
+      final core = _Core();
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      await editor.leave();
+
+      check(_leavingSent(core, before).map(_kind)).deepEquals(['CloseNote']);
+      editor.dispose();
+    });
+
+    test('a read the core refuses on the way out trashes nothing', () async {
+      final core = _Core();
+      final editor = await _made(core);
+      core.refusesReads = const Failure.noSuchNote(noteId: _noteId);
+
+      check(await editor.leave()).isFalse();
+      check(core.client.commands.whereType<Command_Trash>()).isEmpty();
+      editor.dispose();
+    });
+
+    test('a read answered otherwise on the way out trashes nothing, and '
+        'is logged by its case rather than thrown', () async {
+      final records = <LogRecord>[];
+      final listening = Logger.root.onRecord.listen(records.add);
+      addTearDown(listening.cancel);
+      final core = _Core();
+      final editor = await _made(core);
+      core.answersReadsOtherwise = true;
+
+      check(await editor.leave()).isFalse();
+
+      check(core.client.commands.whereType<Command_Trash>()).isEmpty();
+      check(_closes(core)).equals(1);
+      final record = records.single;
+      check(record.loggerName).equals('OpenNoteEditor');
+      check(record.level).equals(Level.SEVERE);
+      check(record.error).isA<CoreAnsweredOtherwise>();
+      editor.dispose();
+    });
+
+    test('CloseNote is sent by leave exactly once, whatever dispose sets '
+        'while it reads', () async {
+      final core = _Core();
+      final editor = await _made(core);
+      core.withholds((command) => command is Command_Edit);
+      final attaching = _attaches(editor);
+      await _settle();
+
+      unawaited(editor.leave());
+      editor.dispose();
+      await _settle();
+      core.releaseWhatIsHeld();
+      await attaching;
+      await _settle();
+
+      check(_closes(core)).equals(1);
+    });
+  });
 }
 
 // -------------------------------------------------------------------
@@ -1061,6 +1188,37 @@ Future<OpenNoteEditor> _opened(_Core core) async {
   await _settle();
   return editor;
 }
+
+/// An editor over a note its screen has just made.
+Future<OpenNoteEditor> _made(_Core core) async {
+  final editor = OpenNoteEditor(
+    core: core.client,
+    noteId: _noteId,
+    justCreated: true,
+  );
+  await editor.open();
+  await _settle();
+  return editor;
+}
+
+Future<Failure?> _attaches(OpenNoteEditor editor) => editor.attachPicture(
+  bytes: Uint8List(1),
+  width: 4,
+  height: 3,
+  mime: 'image/jpeg',
+);
+
+/// The commands sent since the first [before] of them.
+List<Command> _leavingSent(_Core core, int before) =>
+    core.client.commands.skip(before).toList();
+
+/// A command by its case, as a test compares a sequence of them.
+String _kind(Command command) => switch (command) {
+  Command_Note() => 'Note',
+  Command_CloseNote() => 'CloseNote',
+  Command_Trash() => 'Trash',
+  _ => command.runtimeType.toString(),
+};
 
 Future<void> _leave(OpenNoteEditor editor) async {
   await editor.leave();
@@ -1135,6 +1293,23 @@ final class _Core {
   var holds = 0;
   Failure? _refusal;
 
+  /// The pictures the next read answers. An attach puts one on, marked
+  /// [attachedDelivery]; a remove takes it off.
+  var attachments = <CardAttachment>[];
+  var attachedDelivery = Delivery.delivered;
+
+  /// What every `Note` read is refused with, from when it is set: the
+  /// note is gone.
+  Failure? refusesReads;
+
+  /// Whether every `Note` read is answered with a reply no read can
+  /// have, from when it is set.
+  var answersReadsOtherwise = false;
+
+  /// Whether a session holds the note. The core answers no read of a
+  /// note no session holds, and neither does this.
+  var _held = false;
+
   void refusesTheNextEdit(Failure failure) => _refusal = failure;
 
   void withholds(bool Function(Command command) which) =>
@@ -1152,18 +1327,55 @@ final class _Core {
     _ => null,
   };
 
+  void _pictures(Operation operation) {
+    switch (operation) {
+      case Operation_AttachPicture(:final width, :final height):
+        attachments = [
+          ...attachments,
+          pictureOf(
+            'picked-${attachments.length}',
+            width: width,
+            height: height,
+            delivery: attachedDelivery,
+          ),
+        ];
+      case Operation_RemoveAttachment(:final hash):
+        attachments = [
+          for (final each in attachments)
+            if (each.hash != hash) each,
+        ];
+      default:
+        break;
+    }
+  }
+
   Reply _answer(Command command) {
     switch (command) {
       case Command_OpenNote():
         opens += 1;
+        _held = true;
         return const Reply.done();
+      case Command_CloseNote():
+        _held = false;
+        return const Reply.done();
+      case Command_Note() when !_held:
+        return const Reply.refused(
+          failure: Failure.noteNotOpen(noteId: _noteId),
+        );
       case Command_Note():
+        if (refusesReads case final refusal?) {
+          return Reply.refused(failure: refusal);
+        }
+        if (answersReadsOtherwise) {
+          return const Reply.done();
+        }
         return Reply.noteRead(
           note: noteSaying(
             body,
             title: title,
             view: view,
             trashedAt: trashedAt,
+            attachments: attachments,
           ),
         );
       case Command_Restore():
@@ -1175,6 +1387,7 @@ final class _Core {
           _refusal = null;
           return Reply.refused(failure: refusal);
         }
+        _pictures(operation);
         return Reply.edited(
           changed: true,
           automatic: automaticEdits,

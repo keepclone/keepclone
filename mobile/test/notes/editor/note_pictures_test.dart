@@ -88,7 +88,16 @@ final class _Note {
       edit.operation,
   ];
 
+  /// Whether a session holds the note. The core answers no read of a
+  /// note no session holds, and neither does this.
+  var _held = false;
+
   Reply _answer(Command command) => switch (command) {
+    Command_OpenNote() => _holding(true),
+    Command_CloseNote() => _holding(false),
+    Command_Note() when !_held => const Reply.refused(
+      failure: Failure.noteNotOpen(noteId: _noteId),
+    ),
     Command_Note() => Reply.noteRead(
       note: noteSaying(body, attachments: pictures, trashedAt: trashedAt),
     ),
@@ -105,6 +114,11 @@ final class _Note {
     ),
     _ => const Reply.done(),
   };
+
+  Reply _holding(bool held) {
+    _held = held;
+    return const Reply.done();
+  }
 
   Reply _edit(Operation operation) {
     switch (operation) {
@@ -161,6 +175,48 @@ Future<void> _pump(
   addTearDown(note.client.close);
   addTearDown(imageCache.clear);
 }
+
+/// The editor as the notes list opens it for a note it has just made:
+/// pushed over a host, so backing out pops to something.
+Future<void> _pumpMade(
+  WidgetTester tester,
+  _Note note, {
+  PicturePicker? picker,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => FilledButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => NoteEditorScreen(
+                  core: note.client,
+                  noteId: _noteId,
+                  picker: picker ?? _Picker(),
+                  justCreated: true,
+                ),
+              ),
+            ),
+            child: const Text('make a note'),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('make a note'));
+  await tester.pumpAndSettle();
+  addTearDown(note.client.close);
+  addTearDown(imageCache.clear);
+}
+
+Future<void> _backOut(WidgetTester tester) async {
+  await tester.pageBack();
+  await tester.pumpAndSettle();
+}
+
+int _trashes(_Note note) =>
+    note.client.commands.whereType<Command_Trash>().length;
 
 Future<void> _add(WidgetTester tester, String row) async {
   await tester.tap(find.bySemanticsLabel('Add'));
@@ -378,6 +434,59 @@ void main() {
       check(
         field.controller!.value.composing,
       ).equals(const TextRange(start: 0, end: 4));
+    });
+  });
+
+  group('backing out of a note this screen made', () {
+    testWidgets('one given a picture and no words is kept, and says '
+        'nothing', (tester) async {
+      final note = _Note(body: '');
+      await _pumpMade(
+        tester,
+        note,
+        picker: _Picker(gallery: [_picked(40, 30)]),
+      );
+      await _add(tester, 'Add image');
+
+      await _backOut(tester);
+
+      check(_trashes(note)).equals(0);
+      expect(find.text('Empty note discarded'), findsNothing);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+    });
+
+    testWidgets('one given nothing is discarded, and says so', (tester) async {
+      final note = _Note(body: '');
+      await _pumpMade(tester, note);
+
+      await _backOut(tester);
+
+      check(_trashes(note)).equals(1);
+      expect(find.text('Empty note discarded'), findsOneWidget);
+    });
+
+    testWidgets('one whose only picture was deleted is discarded, and says '
+        'so', (tester) async {
+      final note = _Note(body: '');
+      await _pumpMade(
+        tester,
+        note,
+        picker: _Picker(gallery: [_picked(40, 30)]),
+      );
+      await _add(tester, 'Add image');
+      await tester.tap(find.byType(AttachmentTile));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Delete this image'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AttachmentViewer), findsNothing);
+
+      await _backOut(tester);
+
+      check(note.pictures).isEmpty();
+      check(_trashes(note)).equals(1);
+      expect(find.text('Empty note discarded'), findsOneWidget);
     });
   });
 

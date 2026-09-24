@@ -364,11 +364,70 @@ note, its undo stack and its carets for the life of the process
 That matters because trashing is a way *out* of the screen — the note
 is trashed, the route pops, the state is disposed — and a screen that
 took the trash as its goodbye would send `CloseNote` never. So every
-exit goes through one place, and it goes through it **before** the flag
-that says the screen is finished, which is what the pop's own
-`leave` reads on its way past. `CloseNote` is sent exactly once,
-whether the way out was the back gesture, the trash, a delete forever
-or a restore.
+exit goes through one place, and **`CloseNote` is sent by it exactly
+once, whatever `dispose` sets**: whether the session was closed is a
+flag of its own, never the one that says the screen is finished, which
+`dispose` sets while a `leave` may still be reading (the next section).
+Whether the way out was the back gesture, the trash, a delete forever
+or a restore, the session is closed once.
+
+## A new note's pictures are read before it is closed, after the one in flight answers
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/open_note_editor.dart
+```
+
+A note this screen made is discarded on the way out — trashed, with
+"Empty note discarded" — only when it holds no title, no body and no
+picture. A picture is content (`ADR-0034`, `doc/architecture/records.md`),
+whatever its delivery: an owed or a refused-for-space entry keeps the
+note as a delivered one does. Keep does the same: a note made from the
+image entry and holding nothing else is a note.
+
+The words are read off the fields; **the pictures are read off the
+core, after the picture operation in flight has answered, and before
+`CloseNote`.** Neither nearer source holds, and neither does a later
+one:
+
+```yaml
+the last draw (attachments):
+  a picture is drawn by the refresh that follows its attach's answer,
+  and that refresh draws nothing once the screen is leaving. Back
+  pressed mid-attach decides from a note without the picture, and the
+  picture goes to the trash as "empty".
+a read sent while an attach is out:
+  every dispatch is its own frb call on the worker pool
+  (bridge_core_client.dart; notes-list.md, F149's trap), so the read
+  can be answered before the attach lands. Only an awaited answer
+  orders two commands. A fake that answers in the order it was asked
+  would pass it.
+a read sent after CloseNote:
+  the core answers no read of a note no session holds — Command::Note
+  is refused NoteNotOpen (editor.rs read_note, through absorb_unseen).
+  Read then, every empty new note would be kept and "Empty note
+  discarded" would never show. A fake that answers any read hides it,
+  so the editor's fakes refuse a read once CloseNote was sent.
+```
+
+So `leave()`, for a new note with no words only, marks the screen as
+finishing (no new picture is sent, nothing is drawn), waits for the
+future `_picture` leaves while it is in flight, reads the note with the
+session still open, and only then sends `CloseNote` — through the
+once-only flag of the section above, so a `dispose` landing during the
+wait does not suppress it. Every other leave sends `CloseNote` at once
+and nothing else, as it always did.
+
+A read that brings no note keeps it: nothing says the note is empty. A
+refusal — the note purged elsewhere, or the session dropped by a
+restart (`Command.start`, below) — says nothing more. Any other failure
+is logged by its case and the note kept, rather than thrown out of the
+`leave()` the pop is waiting on, which would also skip `CloseNote`.
+
+The pop waits with it: back during an attach holds the route until the
+attach, one read and `CloseNote` have answered — the same kind of wait
+as the `CloseNote` it already awaits.
 
 ## `Command.start` closes every editor session
 

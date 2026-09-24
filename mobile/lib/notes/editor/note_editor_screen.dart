@@ -136,8 +136,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
 
   @override
   void dispose() {
-    // `leave` puts CloseNote on the bridge before its first await, so
-    // the session ends even though nothing here can wait for it.
+    // `leave` ends the session with exactly one CloseNote whatever
+    // `_editor.dispose` sets — for a new note with no words, after it
+    // has read the note — so nothing here has to wait for it.
     unawaited(_editor.leave());
     _titleFocus.dispose();
     _bodyFocus.dispose();
