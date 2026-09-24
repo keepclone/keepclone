@@ -1,6 +1,7 @@
 //! What is not moving, as rows a screen lists: the outbox gate's three
 //! reasons (ADR-0028), the quarantine (ADR-0024), the retry each offers,
-//! and the copies a device behind the horizon kept (ADR-0027).
+//! and the copies a device behind the horizon kept (ADR-0027), with the
+//! two ways the review of one ends.
 //!
 //! The rows are restated here rather than handed over as the facade's,
 //! for the same reason `PassOutcome` is: [`super::messages`] carries no
@@ -13,6 +14,8 @@ use super::messages::{
     CoreEvent, Failure, HeldRow, HoldReason, Notice, NoticeCause,
     QuarantinedRow, RecordKind, Reply, RowKind,
 };
+use super::notes::refused;
+use super::views::Standing;
 use super::{Application, refusal};
 use crate::account;
 
@@ -88,6 +91,66 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 failure: refusal(error),
             },
         }
+    }
+
+    /// Writes the copy's content onto the note its notice names, trashes
+    /// the copy and ends the notice ([`Command::KeepCopyContent`]).
+    ///
+    /// **The ledger names the pair**, never the copy's `forked_from`: the
+    /// notice is what the review was drawn from, and a copy whose notice
+    /// is gone has been answered. The checks run in the order the
+    /// variant documents, and none of them writes; the write after them
+    /// needs no shared transaction, on
+    /// [`Self::delete_forever`]'s argument.
+    pub(super) fn keep_copy_content(&mut self, copy_id: &str) -> Reply {
+        let note_id = match self.noticed_note(copy_id) {
+            Ok(Some(note_id)) => note_id,
+            Ok(None) => {
+                let copy_id = copy_id.to_owned();
+                let failure = Failure::NoSuchNotice { copy_id };
+                return Reply::Refused { failure };
+            }
+            Err(error) => return refused(error, copy_id),
+        };
+        for named in [note_id.as_str(), copy_id] {
+            if let Some(refusal) = self.refused_as_unwritable(named) {
+                return refusal;
+            }
+        }
+        match self.account.keep_copy_content(&note_id, copy_id) {
+            Ok(()) => Reply::Done,
+            // Both notes were just read; a NoSuchNote here cannot say
+            // which one, and one command runs at a time, so none comes.
+            Err(error) => refused(error, &note_id),
+        }
+    }
+
+    /// The note the notice for `copy_id` names; `None` when no notice
+    /// does.
+    pub(super) fn noticed_note(
+        &mut self,
+        copy_id: &str,
+    ) -> Result<Option<String>, account::AccountError> {
+        let held = self.account.fork_notices()?;
+        Ok(held
+            .into_iter()
+            .find(|notice| notice.copy_id == copy_id)
+            .map(|notice| notice.note_id))
+    }
+
+    /// [`Failure::NoSuchNote`] for a note this device does not hold,
+    /// [`Failure::NoteInTrash`] for one in the trash; `None` for a note
+    /// a write may land on.
+    fn refused_as_unwritable(&mut self, note_id: &str) -> Option<Reply> {
+        let note = match self.account.note(note_id) {
+            Ok(note) => note,
+            Err(error) => return Some(refused(error, note_id)),
+        };
+        Standing::of(&note).trashed_at?;
+        let note_id = note_id.to_owned();
+        Some(Reply::Refused {
+            failure: Failure::NoteInTrash { note_id },
+        })
     }
 
     /// One [`CoreEvent::NoticeRaised`] per copy this device has not told

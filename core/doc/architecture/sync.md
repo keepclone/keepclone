@@ -477,6 +477,22 @@ is in the account's history, so the reset loses nothing of the user's.
 the record. Every other device would otherwise make its own copy of the
 same edit; the writer is the one behind, and it forks when it pulls.
 
+**A copy is resolved onto its note by writing, never by importing.**
+The review's keep-the-copy (`Command::KeepCopyContent`,
+`account/copies.rs`) cannot import the copy's changes into the note:
+they build on the history step 1 dropped, and an import merges two
+states rather than putting one in the other's place. This device
+writes the note until it reads as the copy, as new changes of the
+note's own stamped now (a line diff, `document.md`), and
+`SyncEngine::write_copy_onto_note` stores them in one transaction with
+the copy trashed and stripped of its pictures, the deletes of the
+pictures only the note had, and the notice's removal. The note keeps
+its record and its history, so the next pass pushes the write as
+changes to it, and an edit another device made to the note before
+pulling merges with them like any concurrent edit (ADR-0040). An edit
+to the copy made elsewhere afterwards lands on the copy in the trash
+(ADR-0013) and never reaches the note.
+
 ## A note deleted for good takes nothing from its copy
 
 ```yaml

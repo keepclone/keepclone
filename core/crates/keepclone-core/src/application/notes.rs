@@ -208,7 +208,7 @@ fn is_missing(error: &AccountError) -> bool {
 
 /// The facade's error as a refusal, with the one that names a note
 /// carrying its id.
-fn refused(error: AccountError, note_id: &str) -> Reply {
+pub(super) fn refused(error: AccountError, note_id: &str) -> Reply {
     let failure = match error {
         AccountError::NoSuchNote | AccountError::RecordDeleted => {
             Failure::NoSuchNote {

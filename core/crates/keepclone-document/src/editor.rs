@@ -33,6 +33,7 @@
 //! alone: the lines under the head name it, and follow it.
 
 mod checklist;
+mod content;
 mod lines;
 mod ranks;
 mod text;
@@ -42,6 +43,7 @@ pub use checklist::{
     indent, outdent, set_checked, show_checkboxes, uncheck_all,
     untick_items_holding_unticked_rows,
 };
+pub use content::write_content;
 pub use lines::{delete_forward, join_with_previous, set_heading, split_line};
 pub use text::{
     add_attachment, add_label, clear_marks, clear_meta, delete_spans,

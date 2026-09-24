@@ -510,6 +510,26 @@ impl<D: Document> Session<D> {
         Ok(Edit::changed())
     }
 
+    /// Makes the note read as `source` ([`editor::write_content`]), in
+    /// commits that are no undo step of this device: the write is made
+    /// on the copy review, not in this note's editor, and it moves
+    /// pictures whose bytes the account frees, which no undo may put
+    /// back ([`Session::remove_attachment`]). The steps already on both
+    /// stacks stay, taken over it.
+    ///
+    /// The pending toggle, the armed edit and the typing step belonged
+    /// to a caret in the text this replaces, so they go, and a pending
+    /// write is committed first as the person's step. Says whether it
+    /// wrote: a source the note already reads as writes nothing.
+    pub fn write_content(
+        &mut self,
+        source: &Note,
+    ) -> Result<bool, DocumentError> {
+        self.caret_moved();
+        self.document.commit();
+        editor::write_content(&mut self.document, source)
+    }
+
     // ---- undo, anchors and sync --------------------------------------
 
     /// Reverts this device's newest step, then keeps ticked items whole

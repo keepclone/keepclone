@@ -1270,6 +1270,21 @@ the press answers changed and shows nothing, as a step spent by the
 strip below does. The next press reaches the step below; neither that
 press nor its redo ever puts the entry back.
 
+The copy review's keep is the fifth. `Session::write_content` makes an
+open note read as the copy it was forked into (`editor::write_content`,
+a line diff over the primitives: shared lines keep their `\n` and take
+the copy's marks and attributes, the rest are rewritten), and every
+commit it makes is outside undo. The write is made on the review, not
+in the note's editor, and its pictures cannot be an undo step
+(`B101`): the note's own are deleted with it and the copy's come off
+the copy, so a step that undid the text and not the pictures would
+leave the note reading as neither version. It ends the typing step and
+forgets the pending toggle, as the removal does, because the text they
+stood in is gone, and commits pending writes first. The steps on both
+stacks stay, taken over it: an undo of a step whose text the write
+replaced finds nothing left to take back, and never brings the older
+content back.
+
 The strip keeps undo from bringing a purged id back, but not a step
 the person made before the purge that holds one: taking the label off
 the note, or adding it and undoing that. Loro restores such a step as

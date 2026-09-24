@@ -7,7 +7,9 @@ mod support;
 
 use keepclone_crypto::blob_envelope::{OVERHEAD_BYTES, open_blob, seal_blob};
 use keepclone_crypto::keyring::Keyring;
-use keepclone_document::{AttachmentRef, Document};
+use keepclone_document::{
+    AttachmentRef, Document, LoroDocument, MetaKey, MetaValue, editor,
+};
 use keepclone_sync::{
     BlobState, CheckpointPolicy, Downloaded, PassOutcome, SyncError,
 };
@@ -1058,4 +1060,113 @@ fn a_forked_copy_reseals_a_capped_picture_inside_the_pulls_transaction() {
     let copy_id = laptop.engine.fork_notices().unwrap()[0].copy_id.clone();
     let copied = addresses(&mut laptop, &copy_id);
     assert!(copied.iter().any(|address| *address != only_local));
+}
+
+// ---- keeping the copy's content -------------------------------------------
+
+/// The laptop's fork, and the two documents a copy review that keeps the
+/// copy's content writes: the note read as the copy, and the copy with
+/// no picture and in the trash.
+struct Kept {
+    stale: Stale,
+    copy_id: String,
+    note: LoroDocument,
+    copy: LoroDocument,
+}
+
+fn the_copy_kept_onto_its_note() -> Kept {
+    let mut stale = a_laptop_behind_the_horizon(64);
+    stale.laptop.pass();
+    stale.laptop.pass();
+    let laptop = &mut stale.laptop;
+    let copy_id = laptop.engine.fork_notices().unwrap()[0].copy_id.clone();
+    let now = laptop.seconds();
+    let mut copy = laptop.stored_note(&copy_id);
+    let mut note = laptop.stored_note(&stale.note_id);
+    note.stamp_commits_at(now);
+    editor::write_content(&mut note, &copy.note()).unwrap();
+    copy.stamp_commits_at(now);
+    for entry in copy.attachments() {
+        copy.remove_attachment(&entry.hash).unwrap();
+    }
+    copy.set_meta(MetaKey::TrashedAt, MetaValue::Integer(now))
+        .unwrap();
+    copy.commit_outside_undo();
+    Kept {
+        stale,
+        copy_id,
+        note,
+        copy,
+    }
+}
+
+#[test]
+fn keeping_the_copy_moves_its_pictures_and_deletes_only_the_notes_own() {
+    let Kept {
+        stale,
+        copy_id,
+        note,
+        copy,
+    } = the_copy_kept_onto_its_note();
+    let Stale {
+        account,
+        mut laptop,
+        shared,
+        note_id,
+        ..
+    } = stale;
+    let copied = addresses(&mut laptop, &copy_id);
+
+    laptop
+        .engine
+        .write_copy_onto_note(
+            (&note_id, &note),
+            (&copy_id, &copy),
+            std::slice::from_ref(&shared),
+        )
+        .unwrap();
+    laptop.settle();
+    transfer(&mut laptop);
+
+    assert_eq!(addresses(&mut laptop, &note_id), copied);
+    assert!(addresses(&mut laptop, &copy_id).is_empty());
+    assert!(laptop.engine.fork_notices().unwrap().is_empty());
+    assert!(
+        account.server.blob_is_deleted(&shared),
+        "the note's own stays"
+    );
+    for address in &copied {
+        assert!(!account.server.blob_is_deleted(address), "{address}");
+        assert!(account.server.blob(address).is_some(), "{address}");
+    }
+}
+
+/// The second record the transaction writes is one no note edit may
+/// land on, so the note written before it has to come back out.
+#[test]
+fn keeping_the_copy_writes_nothing_when_one_record_will_not_take_it() {
+    let Kept {
+        stale, note, copy, ..
+    } = the_copy_kept_onto_its_note();
+    let Stale {
+        mut laptop,
+        shared,
+        note_id,
+        ..
+    } = stale;
+    laptop.set("theme", "dark");
+    let not_a_note = laptop.settings_id();
+
+    let written = laptop.engine.write_copy_onto_note(
+        (&note_id, &note),
+        (&not_a_note, &copy),
+        std::slice::from_ref(&shared),
+    );
+
+    assert!(
+        matches!(written, Err(SyncError::TypeMismatch)),
+        "{written:?}"
+    );
+    assert_eq!(addresses(&mut laptop, &note_id), [shared]);
+    assert_eq!(laptop.engine.fork_notices().unwrap().len(), 1);
 }

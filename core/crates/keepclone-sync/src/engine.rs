@@ -679,6 +679,49 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         })
     }
 
+    /// Stores a copy review's keep-the-copy (ADR-0027, ADR-0014 §4 and
+    /// §5) in one transaction: the note written from its copy, the copy
+    /// written without its pictures and in the trash, the delete of each
+    /// address in `dropped` that no note names once both are stored,
+    /// and the copy's notice gone. All of it lands or none of it does,
+    /// so no picture is ever named by two notes, none is deleted while
+    /// a note still shows it, and a notice never outlives the review
+    /// that answered it.
+    ///
+    /// `dropped` holds the addresses only the note had; an entry that is
+    /// not a content address owes the account nothing, as in
+    /// [`SyncEngine::write_note_removing_blob`].
+    pub fn write_copy_onto_note(
+        &mut self,
+        note: (&str, &LoroDocument),
+        copy: (&str, &LoroDocument),
+        dropped: &[String],
+    ) -> Result<(), SyncError> {
+        let now = self.clock.now_millis();
+        let default_cadence = self.config.cadence_millis;
+        let settings_id = self.settings_id.clone();
+        let peer = self.peer;
+        let open = &self.open_records;
+        let kept = &mut self.kept;
+        self.storage.transaction(|db| {
+            let cadence =
+                cadence_millis(db, peer, &settings_id, default_cadence)?;
+            for (record_id, edited) in [note, copy] {
+                let held = open.contains(record_id);
+                let kept = Kept::editing(&mut *kept, held);
+                let edited = Edited::Note(edited);
+                merge_edit(db, peer, record_id, &edited, now + cadence, kept)?;
+            }
+            let named = blobs::addresses_notes_name(db, peer)?;
+            for address in dropped {
+                if is_address(address) && !named.contains(address) {
+                    blobs::queue_delete(db, address)?;
+                }
+            }
+            store::remove_notice(db, copy.0)
+        })
+    }
+
     /// The bytes this device holds at `address`, still sealed. Opening
     /// them is the caller's, which is what keeps the key out of here.
     pub fn blob_bytes(

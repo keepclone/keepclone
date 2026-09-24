@@ -427,6 +427,14 @@ in the order it stood in and each in a commit of its own, so what the
 order rests on is the order they were written in rather than which of
 them was re-sealed.
 
+**The review that keeps the copy's content moves its pictures, and
+seals nothing** (ADR-0014 §4, "a version kept from conflict review").
+`KeepCopyContent` puts the copy's pictures on the note and takes them
+off the copy in one transaction, so no address is ever named by both,
+and queues the delete of every picture only the note had (§5), the one
+left off the copy above included
+([`application-api.md`](application-api.md#keeping-a-copys-content-is-one-command-and-moves-the-pictures)).
+
 ### The re-seal holds the pull page's transaction
 
 ```yaml

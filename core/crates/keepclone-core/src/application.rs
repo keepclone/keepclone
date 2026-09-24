@@ -222,7 +222,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         command_id: u32,
         command: Command,
     ) -> (Reply, Vec<CoreEvent>) {
-        let written = editor::note_id_of(&command).map(str::to_owned);
+        let written = self.notes_written(&command);
         let labelling = labels::moves_the_labels(&command);
         let reply = self.write(command);
         if matches!(reply, Reply::Refused { .. }) {
@@ -234,10 +234,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         // editor's news too**, not only the list's: without this a
         // second screen open on one note draws a stale colour, which is
         // the hole `origin` exists to close.
-        if let Some(note_id) = written
-            && self.account.holds_note_open(&note_id)
-        {
-            events.push(CoreEvent::NoteChanged { note_id, origin });
+        for note_id in written {
+            if self.account.holds_note_open(&note_id) {
+                events.push(CoreEvent::NoteChanged { note_id, origin });
+            }
         }
         // Only a label command pays for the read: every keystroke comes
         // through here too.
@@ -246,6 +246,21 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
         events.extend(self.restate());
         (reply, events)
+    }
+
+    /// The notes a command writes, for the [`CoreEvent::NoteChanged`]
+    /// each raises where an editor holds it open: the one it names, or
+    /// for a kept copy the note its notice names and then the copy. The
+    /// notice is read before the write, which ends it.
+    fn notes_written(&mut self, command: &Command) -> Vec<String> {
+        if let Command::KeepCopyContent { copy_id } = command {
+            let note_id = self.noticed_note(copy_id).ok().flatten();
+            return note_id.into_iter().chain([copy_id.clone()]).collect();
+        }
+        editor::note_id_of(command)
+            .map(str::to_owned)
+            .into_iter()
+            .collect()
     }
 
     /// One pass, and the views that followed what it brought in.
@@ -399,6 +414,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Command::RetryHeld { record_id } => self.retry_held(&record_id),
             Command::AcknowledgeNotice { copy_id } => {
                 self.acknowledge_notice(&copy_id)
+            }
+            Command::KeepCopyContent { copy_id } => {
+                self.keep_copy_content(&copy_id)
             }
             Command::SetTrashWindowDays { days } => {
                 self.set_trash_window_days(days)
@@ -699,6 +717,7 @@ fn moves_the_account(command: &Command) -> bool {
             | Command::Redo { .. }
             | Command::RetryHeld { .. }
             | Command::AcknowledgeNotice { .. }
+            | Command::KeepCopyContent { .. }
             | Command::SetTrashWindowDays { .. }
             | Command::SetSnapshotCadenceSeconds { .. }
             | Command::MarkRecoveryKitSaved

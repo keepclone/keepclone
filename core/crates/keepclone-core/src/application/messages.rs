@@ -265,6 +265,31 @@ pub enum Command {
     AcknowledgeNotice {
         copy_id: String,
     },
+    /// The copy review's "keep the copy's content" (ADR-0027's keep-one,
+    /// the old client's *Keep mine*): the note the notice names is
+    /// written until it reads as the copy, the copy goes to the trash,
+    /// and the notice ends, all in one write.
+    ///
+    /// What moves onto the note: the title, the body, pinned, archived,
+    /// the colour, whether checkboxes show, the labels (less any this
+    /// device knows are purged) and the pictures, in the copy's order.
+    /// What stays the note's own: its rank, its creation and its copy
+    /// marks. The copy ends in the trash with no picture and is not
+    /// deleted for good, so a [`Command::Restore`] of it brings it back
+    /// without pictures and without a notice. A picture only the note
+    /// had is deleted (ADR-0014 §5). The write is no undo step of an
+    /// editor open on either note.
+    ///
+    /// Refused, with nothing written and nothing raised, in this order:
+    /// [`Failure::NoSuchNotice`] when no notice names the copy (already
+    /// answered); then for the note and after it for the copy,
+    /// [`Failure::NoSuchNote`] when it is not on this device and
+    /// [`Failure::NoteInTrash`] when it is in the trash, the id naming
+    /// which. [`Failure::Internal`] for a record that would not read or
+    /// write.
+    KeepCopyContent {
+        copy_id: String,
+    },
     /// Every setting, with the type saying which half is the account's
     /// and which this device's.
     Settings,

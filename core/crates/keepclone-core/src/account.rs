@@ -15,6 +15,7 @@
 //! method must be awaited inside a tokio runtime, which `reqwest` needs.
 
 mod attachments;
+mod copies;
 mod devices;
 mod keys;
 mod labels;

@@ -511,6 +511,12 @@ register in `NoteWrite::on_session`, not on the command, so no command
 writes the stamp as an undo step. The steps already on the stack stay:
 the next Undo after a restore takes the edit made before the trash.
 
+**`KeepCopyContent` writes outside undo too**, through a session method
+of its own (`Session::write_content`) rather than through
+`NoteWrite`: the copy review, not the note's editor, made it, and the
+pictures it moves cannot come back with an undo. Every list command
+keeps its undo behaviour.
+
 ## Why `CreateNote` leaves the note closed
 
 Keep opens the editor on a new note, and `Account::create_note` opens a
@@ -1071,6 +1077,83 @@ pass's own answer, so a copy written before a restart still reaches the
 next shell; a cause this build does not know is in no list, because a
 review screen that could not word it is worse than none.
 
+### Keeping a copy's content is one command, and moves the pictures
+
+A review ends one of two ways besides closing: `AcknowledgeNotice`
+keeps both notes, and `KeepCopyContent { copy_id }` writes the copy's
+content onto the note the notice names and puts the copy in the trash
+(ADR-0027's keep-one, the old client's *Keep mine*). Deleting the copy
+is `Trash` then `AcknowledgeNotice` from the shell.
+
+```text
+SD  KeepCopyContent { copy_id }
+
+  1 the ledger: a notice naming copy_id?      no ─▶ NoSuchNotice
+  2 the notice's note, then the copy:
+      not on this device  ─▶ NoSuchNote { that id }
+      in the trash        ─▶ NoteInTrash { that id }
+  3 the note written from the copy     (its session if open, else stored)
+  4 the copy: every picture off, trashed now          (likewise)
+  5 one transaction: both records, the deletes, the notice removed
+  ─▶ Done; ViewChanged per view that moved; NoteChanged { Local } for
+     the note, then the copy, each where an editor holds it open;
+     StatusChanged where the status moved. No LabelsChanged, no
+     NoticeRaised
+```
+
+**One command, not a write followed by `Trash` and
+`AcknowledgeNotice`.** ADR-0014 §4 decides a version kept from the
+review as one write: split, the copy's pictures would be named by two
+notes until the trash arrived, and removing either would delete both.
+A sequence is also written once per shell, and a killed app or a
+refused second step would leave a live copy beside a rewritten note.
+The notice is a device-local row in the same store as the records, so
+one transaction reaches it. A refusal writes and raises nothing. A copy
+deleted for good takes its notice with it, so its answer is
+`NoSuchNotice`. `NoSuchNote` and `NoteInTrash` naming the note are the
+review's copy-alone case, and `NoSuchNote` is the answer to every
+`DeletedElsewhere` notice, whose note's record is forgotten;
+`NoteInTrash` naming the copy is the notice-alone case. The ledger
+names the pair, never the copy's `forked_from`.
+
+**What moves is the old client's `_chosen`:** the title, the body,
+pinned, archived, the colour, whether checkboxes show, the labels (less
+any this device knows are purged, `set_note_label`'s rule) and the
+pictures, in the copy's order. The note keeps its rank, its creation
+and its copy marks.
+
+**The note keeps its record and its history.** The copy's changes
+cannot be imported (`sync.md`, "Only the device behind the horizon
+forks"), so this device writes the note until it reads as the copy, as
+new changes of its own stamped now: a line diff
+(`editor::write_content`, `document.md`). Lines both versions share
+keep their `\n`, so another device's carets and rows on them stay.
+Its unpulled edits merge as measured in both peer orders: inside a
+kept line it stays there; anywhere in a replaced run it lands at the
+start of the run's first new line; at the start of a kept line that
+follows a replaced run it lands in that line or at the start of the
+run's first new line, by peer order; a tick on a kept row stays, and
+one on a rewritten row lands on the new row or is lost, by peer order
+(`editor/content.rs`). The copy's own steps stay
+in the copy's history and go with it when it is deleted for good.
+
+**No undo step on either note** (`document.md`, "A write the session
+makes on its own has to be kept out of undo"): the write is made on the
+review, not in either editor, and it frees pictures no undo may put
+back. An editor open on the note counts it as a change it did not
+make, so an `Edit` drawn before it is rebased or answered
+`ViewOutOfDate`; one open on the copy then meets `NoteInTrash`.
+`Restore` of the copy brings it back without pictures and without a
+notice.
+
+**The pictures follow the content.** The copy's pictures move to the
+note and come off the copy in the same write, so no address is named by
+two notes and no delete is queued for one that moved; each picture only
+the note had drops off it and its delete is queued (§5), the one this
+device could not read at the fork included (D020). Nothing is sealed
+and nothing downloaded. The moved pictures are added one commit each,
+so the note draws them in the copy's order (ADR-0034).
+
 ## Settings, typed all the way down
 
 ```yaml
@@ -1326,8 +1409,9 @@ ViewChanged { view_id, from, to, origin }:
   at most one per open view per command, pass or flush
 NoteChanged { note_id, origin }:
   one per open note a pass or a lifecycle flush moved, refused ones
-  included, after the ViewChanged events, in id order; and one for a
-  command naming a note an editor holds open
+  included, after the ViewChanged events, in id order; and one for
+  each note a command writes that an editor holds open (the note and
+  then the copy, for KeepCopyContent)
 NoticeRaised { notice }:
   one per copy this shell has not been told about, after a completed
   pass and on a Start
