@@ -473,11 +473,33 @@ impl<D: Document> Session<D> {
         Ok(wrote)
     }
 
+    /// Puts `reference` on the note, in one commit that is no undo step
+    /// of this device: until they are uploaded the picture's bytes are
+    /// the only copy, and an undo taking the entry off would leave them
+    /// named by no note with no delete owed (ADR-0014 §5), so the next
+    /// transfer pass forgets them and a redo names an address with no
+    /// bytes anywhere. A wrong picture is taken off by
+    /// [`Session::remove_attachment`], which owes the delete. The steps
+    /// already on both stacks stay, so the edit made before the attach
+    /// still undoes and a redo the person had still redoes.
+    ///
+    /// As [`Session::remove_attachment`] this is the person's own act:
+    /// it ends the typing step and forgets the pending toggle, and a
+    /// pending write is committed first as the person's step. A
+    /// reference the note already holds writes nothing.
     pub fn add_attachment(
         &mut self,
         reference: &AttachmentRef,
     ) -> Result<Edit, DocumentError> {
-        self.run(|document| editor::add_attachment(document, reference))
+        self.caret_moved();
+        let document = &mut self.document;
+        document.commit();
+        let added = editor::add_attachment(document, reference)?;
+        if !added {
+            return Ok(Edit::unchanged());
+        }
+        document.commit_outside_undo();
+        Ok(Edit::changed())
     }
 
     /// Takes the picture at `hash` off, in one commit that is no undo
@@ -485,11 +507,7 @@ impl<D: Document> Session<D> {
     /// it (ADR-0014 §5), so an undo putting the entry back would name a
     /// picture the account no longer holds. The steps already on both
     /// stacks stay, so the edit made before the removal still undoes
-    /// and a redo the person had still redoes. The attach step it spent
-    /// stays too: Loro transforms that step's undo over the removal
-    /// keeping the key, so its press writes the removal again, answers
-    /// changed and shows nothing, and neither it nor its redo ever puts
-    /// the entry back.
+    /// and a redo the person had still redoes.
     ///
     /// Unlike [`Session::strip_labels`] this is the person's own act, so
     /// it ends the typing step and forgets the pending toggle as any

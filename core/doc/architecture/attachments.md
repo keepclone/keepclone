@@ -186,7 +186,11 @@ sentence would be a lie about a file that is not too many bytes.
 attach_picture(note_id, bytes, width, height, mime) -> AttachmentRef:
   checks, refuses, seals, stores pending, and adds the entry to the
   open note in one act. A closed note is NoteNotOpen, as every edit's is.
-  Synchronous: with no port to await, there is nothing to wait for
+  Synchronous: with no port to await, there is nothing to wait for.
+  The attach is no undo step: until uploaded the bytes are the only
+  copy, and an undo taking the entry off would owe no delete, so the
+  transfer pass would forget them. A wrong picture is taken off with
+  remove_attachment, from the viewer
 attachment_bytes(address) -> Vec<u8>:
   this device's bytes opened, or one download for what it does not hold.
   Asking also puts the address on what a pass fetches

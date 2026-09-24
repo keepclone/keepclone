@@ -67,6 +67,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// the entry added to the note — the blob and the edit that names it
     /// in one transaction.
     ///
+    /// The attach is no undo step
+    /// ([`keepclone_document::Session::add_attachment`]): until they are
+    /// uploaded the sealed bytes are the only copy, and an undo taking
+    /// the entry off owes no delete (ADR-0014 §5), so the transfer pass
+    /// would forget them. A wrong picture goes through
+    /// [`Account::remove_attachment`].
+    ///
     /// `width` and `height` are what the shell's platform decoder
     /// measured, and `mime` what it called the file. The entry carries
     /// the sniffed type rather than the declared one; a disagreement is

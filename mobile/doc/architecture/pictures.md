@@ -53,6 +53,12 @@ either cap, "in a format this app cannot show" for the decoder or the
 core reading no picture — and otherwise *"n pictures could not be
 attached."* One refusal never costs the others.
 
+An attach is no undo step: the core writes it outside undo, because
+until the picture is uploaded its bytes are the only copy and an undo
+would leave them named by no note (ADR-0014 §5, the core's
+`document.md`). The editor's Undo takes back the typing around it and
+leaves the picture; a wrong one goes from the viewer's Delete.
+
 **A refusal that wrote nothing is answered, not reconciled.**
 `OpenNoteEditor.attachPicture` hands the three picture refusals back to
 the caller; a reconcile on them would be a round trip that changes

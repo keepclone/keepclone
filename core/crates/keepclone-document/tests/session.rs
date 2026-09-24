@@ -2,9 +2,9 @@
 //! takes back, the mark toggled under a caret, the typing step, a caret
 //! held across an import (`frontend/doc/architecture/
 //! editor-screen.md`, "A list marker is text on the line" and
-//! "Formatting belongs to the body"; D4, D13, D14), and the three writes
-//! kept outside undo: the ids a purge strips, the trash stamp and a
-//! picture's removal.
+//! "Formatting belongs to the body"; D4, D13, D14), and the four writes
+//! kept outside undo: the ids a purge strips, the trash stamp, and a
+//! picture's attach and removal.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -715,4 +715,106 @@ fn a_pending_write_before_a_picture_removal_stays_an_undo_step() {
     assert!(pin_undoable, "the pending pin went out of undo");
     assert_eq!(session.note().meta.get(&MetaKey::Pinned), None);
     assert!(session.note().attachments.is_empty());
+}
+
+// ---- a picture's attach ----------------------------------------------------
+
+#[test]
+fn a_picture_attach_leaves_nothing_to_undo() {
+    let (mut session, _) = session_over(document_with(&[plain("")]));
+
+    let attached = session.add_attachment(&picture()).unwrap();
+
+    assert!(attached.changed);
+    assert_eq!(session.note().attachments, vec![picture()]);
+    assert!(!session.can_undo(), "the attach is an undo step");
+}
+
+/// The typing on either side of the attach undoes as two steps, and the
+/// attach between them is neither.
+#[test]
+fn typing_before_a_picture_attach_is_still_the_next_undo() {
+    let (mut session, _) = session_over(document_with(&[plain("")]));
+    type_in(&mut session, 0, "tea");
+
+    session.add_attachment(&picture()).unwrap();
+    type_in(&mut session, 3, "s");
+    let undone: Vec<_> = (0..2)
+        .map(|_| {
+            session.undo().unwrap();
+            (texts(&session), session.note().attachments.len())
+        })
+        .collect();
+    let another_step = session.can_undo();
+    session.redo().unwrap();
+    session.redo().unwrap();
+
+    let tea = (vec!["tea".to_owned()], 1);
+    assert_eq!(undone, [tea, (vec!["".to_owned()], 1)]);
+    assert!(!another_step, "the attach left a step of its own");
+    assert_eq!(texts(&session), ["teas"]);
+    assert_eq!(session.note().attachments, vec![picture()]);
+}
+
+/// The attach is the person's own act, as the removal is: it
+/// forgets a toggle pressed under the caret, as any operation does.
+#[test]
+fn a_toggle_pressed_before_a_picture_attach_is_forgotten() {
+    let (mut session, _) = session_over(document_with(&[plain("")]));
+    type_in(&mut session, 0, "ab");
+    session.toggle_mark(2..2, Mark::Bold).unwrap();
+
+    session.add_attachment(&picture()).unwrap();
+    type_in(&mut session, 2, "c");
+
+    assert!(!bold_at(&session, 2));
+}
+
+/// A write the session has not committed yet is the person's: the
+/// attach commits it first, or the origin outside undo would take it.
+#[test]
+fn a_pending_write_before_a_picture_attach_stays_an_undo_step() {
+    let mut document = document_with(&[plain("")]);
+    document
+        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
+        .unwrap();
+    let (mut session, _) = session_over(document);
+
+    session.add_attachment(&picture()).unwrap();
+    let pin_undoable = session.can_undo();
+    session.undo().unwrap();
+
+    assert!(pin_undoable, "the pending pin went out of undo");
+    assert_eq!(session.note().meta.get(&MetaKey::Pinned), None);
+    assert_eq!(session.note().attachments, vec![picture()]);
+}
+
+#[test]
+fn attaching_the_picture_the_note_holds_writes_nothing() {
+    let (mut session, _) = session_over(holding_a_picture());
+    let before = session.document().version();
+
+    let attached = session.add_attachment(&picture()).unwrap();
+
+    assert!(!attached.changed);
+    assert!(wrote_nothing(&session, &before));
+    assert_eq!(session.note().attachments, vec![picture()]);
+}
+
+/// The attach is no step of its own, so a redo the person already had
+/// stays where it was.
+#[test]
+fn a_picture_attach_leaves_the_redo_it_found() {
+    let (mut session, _) = session_over(document_with(&[plain("")]));
+    type_in(&mut session, 0, "tea");
+    session.caret_moved();
+    session.undo().unwrap();
+
+    session.add_attachment(&picture()).unwrap();
+    let redo_kept = session.can_redo();
+    session.redo().unwrap();
+
+    assert!(redo_kept, "the attach dropped the redo");
+    assert_eq!(texts(&session), ["tea"]);
+    assert_eq!(session.note().attachments, vec![picture()]);
 }

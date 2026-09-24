@@ -1251,11 +1251,9 @@ fn after_each(
 
 /// ADR-0014 §5: the delete frees the bytes, so an undo putting the
 /// entry back would name a picture the account no longer holds. The
-/// attach step is spent with it: its undo writes the removal again, so
-/// the press answers changed and shows nothing, and the next one takes
-/// the typing below it.
+/// attach took no step either, so the first press takes the typing.
 #[test]
-fn undo_after_a_picture_delete_never_brings_it_back_and_reaches_the_typing() {
+fn the_first_undo_after_a_picture_delete_takes_the_typing() {
     let account = TwoDevices::new();
     let mut shell = account.shell();
     let note_id = opened(&mut shell);
@@ -1268,7 +1266,7 @@ fn undo_after_a_picture_delete_never_brings_it_back_and_reaches_the_typing() {
     let redone = after_each(&mut shell, &note_id, &[redo, redo]);
 
     let milk = ("milk".to_owned(), 0);
-    assert_eq!(undone, [milk.clone(), (String::new(), 0)]);
+    assert_eq!(undone, [(String::new(), 0), (String::new(), 0)]);
     assert_eq!(redone, [milk.clone(), milk]);
     assert!(!read(&mut shell, &note_id).can_redo);
 }
@@ -1332,7 +1330,7 @@ fn the_bytes_of_a_deleted_picture_are_deleted_after_an_undo() {
 }
 
 /// A delete pulled from another device is an import, never a step here,
-/// and it spends the attach made here the same way.
+/// and the attach made here took none.
 #[test]
 fn a_picture_deleted_on_another_device_comes_back_with_no_undo_or_redo() {
     let account = TwoDevices::new();
@@ -1355,6 +1353,88 @@ fn a_picture_deleted_on_another_device_comes_back_with_no_undo_or_redo() {
 
     assert_eq!(pulled, 0, "the delete was not pulled");
     assert_eq!(presses, vec![(String::new(), 0); 4]);
+}
+
+// ---- a picture's attach is no undo step ----------------------------------
+
+/// Until it is uploaded the picture's bytes are the only copy, and an
+/// undo taking the entry off would leave them named by no note with no
+/// delete owed (ADR-0014 §5). A wrong picture goes from the viewer.
+#[test]
+fn undo_after_an_attach_takes_the_typing_and_leaves_the_picture() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, typed("milk"));
+    edited(&mut shell, &note_id, attach_picture(png("kept")));
+
+    let presses = after_each(&mut shell, &note_id, &[undo, redo]);
+
+    assert_eq!(presses, [(String::new(), 1), ("milk".to_owned(), 1)]);
+    assert!(!read(&mut shell, &note_id).can_redo);
+}
+
+#[test]
+fn a_picture_attached_and_undone_is_still_uploaded() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let bytes = png("the only copy");
+    edited(&mut shell, &note_id, attach_picture(bytes.clone()));
+    let hash = read(&mut shell, &note_id).attachments[0].hash.clone();
+
+    undo(&mut shell, &note_id);
+    send(&mut shell, Command::TransferPass);
+    let asked =
+        send(&mut shell, Command::AttachmentBytes { hash: hash.clone() });
+
+    assert!(account.server.blob(&hash).is_some(), "never uploaded");
+    assert_eq!(asked, Reply::Bytes { bytes });
+}
+
+/// A redo after the pass that would have freed the bytes: whatever the
+/// note names, the account holds.
+#[test]
+fn every_picture_a_note_names_after_undo_and_redo_is_on_the_account() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, attach_picture(png("never dangles")));
+
+    undo(&mut shell, &note_id);
+    send(&mut shell, Command::TransferPass);
+    redo(&mut shell, &note_id);
+    send(&mut shell, Command::SyncPass);
+    send(&mut shell, Command::TransferPass);
+    let named = read(&mut shell, &note_id).attachments;
+
+    assert_eq!(named.len(), 1);
+    for entry in named {
+        let held = account.server.blob(&entry.hash);
+        assert!(held.is_some(), "{} names no bytes", entry.hash);
+    }
+}
+
+/// Uploaded first, the picture would otherwise stay on the account with
+/// no note naming it and no delete owed: an orphan.
+#[test]
+fn an_uploaded_picture_outlives_an_undo() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, attach_picture(png("uploaded first")));
+    let hash = read(&mut shell, &note_id).attachments[0].hash.clone();
+    send(&mut shell, Command::TransferPass);
+
+    undo(&mut shell, &note_id);
+    send(&mut shell, Command::SyncPass);
+    send(&mut shell, Command::TransferPass);
+    let named = read(&mut shell, &note_id).attachments;
+
+    assert_eq!(named.len(), 1, "the undo took the picture off");
+    assert_eq!(named[0].hash, hash);
+    assert!(!account.server.blob_is_deleted(&hash));
+    assert!(account.server.blob(&hash).is_some());
 }
 
 // ---- a session's lifetime ------------------------------------------------

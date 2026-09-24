@@ -615,11 +615,13 @@ CaretMoved is an Operation and not a command:
   way every other non-typing operation does. Without it a checklist
   undoes two items at once (U009)
 attach is an Operation and remove is too:
-  both are edits of the note and put an entry on the record. The attach
-  takes an undo step; the remove takes none, because the blob's delete
-  is queued with it (ADR-0014 §5) and an undo would put back an entry
-  whose bytes are going (`document.md`). Neither is a NoteOperation: an
-  operation a shell could run with an arbitrary string would put an
+  both are edits of the note and put an entry on the record. Neither
+  takes an undo step (`document.md`): the remove queues the blob's
+  delete with it (ADR-0014 §5), so an undo would put back an entry
+  whose bytes are going, and until uploaded the attach's bytes are the
+  only copy, so an undo would take off an entry with no delete owed
+  and the transfer pass would forget them. Neither is a NoteOperation:
+  an operation a shell could run with an arbitrary string would put an
   address on a note with no bytes behind it
 AttachmentBytes is a command and not an Operation:
   it reads, may download, and changes nothing

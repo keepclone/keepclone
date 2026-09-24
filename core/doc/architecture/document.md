@@ -447,8 +447,11 @@ goes. Four rules hold for all of them:
   of a ticked item holding an unticked row (Checkboxes), after an
   import, undo or redo; `strip_labels`, a purge taking a label's ids
   off an open note; and `write_trash_stamp`, a Trash or Restore of an
-  open note. One operation is a commit outside undo too:
-  `remove_attachment`, whose picture's bytes go with it.
+  open note. Two operations are a commit outside undo too, because an
+  undo of either would leave a picture's bytes and the note that names
+  them apart: `add_attachment`, whose bytes an undo would leave named
+  by no note with no delete owed, and `remove_attachment`, whose bytes
+  go with it.
 - **An operation that would change nothing writes nothing** — no commit,
   no undo step — because every change is a delta another device has to
   receive.
@@ -1065,7 +1068,9 @@ write_trash_stamp(stamp): sets the trash stamp, or clears it for
                           outside undo, for a Trash or Restore of an
                           open note (ADR-0013)
 add_attachment(ref):      an identical reference writes nothing; the
-                          same hash with other dimensions is a new add
+                          same hash with other dimensions is a new add;
+                          not committed; through a session one commit
+                          outside undo (ADR-0014 §5)
 remove_attachment(hash):  every add of that hash, not committed;
                           through a session one commit outside undo
                           (ADR-0014 §5)
@@ -1253,22 +1258,32 @@ a restore takes the edit made before the trash, and an older step on
 another register (a pin) undoes without touching the stamp. Every
 other register written through a session stays an undo step.
 
-A picture's removal is the fourth, and the one the person makes:
+A picture's attach and its removal are the fourth, and the ones the
+person makes: a picture's entry and its bytes are kept together by
+the write that changes the entry, and an undo is no such write.
 `Account::remove_attachment` queues the blob's delete in the same
 write, so `Session::remove_attachment` takes the entry off in one
 commit outside undo (ADR-0014 §5, and Keep offers no undo there
 either). Recorded instead, an undo would put the entry back while its
 delete is still sent: this device keeps its bytes and draws it, every
-other one answers `BlobDeleted`. Unlike the three above it ends the
-typing step and forgets the pending toggle, as any operation does, and
-it commits pending writes first. The steps on both stacks stay. The
-attach step the removal spent stays as well, and is not skipped:
-Loro transforms an undo over an excluded commit with the undo's side
-prior (`left_prior` in loro-internal 1.16's `undo.rs`), so a map key
-both touched is kept, the step's undo writes the removal again, and
-the press answers changed and shows nothing, as a step spent by the
-strip below does. The next press reaches the step below; neither that
-press nor its redo ever puts the entry back.
+other one answers `BlobDeleted`. `Account::attach_picture` stores the
+sealed bytes with the entry, and until the transfer pass uploads them
+they are the only copy; so `Session::add_attachment` puts the entry
+on in one commit outside undo too. Recorded instead, an undo would
+take the entry off with no delete owed: the next transfer pass frees
+what no note names (`free_unnamed`), so a pending picture's bytes are
+gone and a redo names an address with no bytes anywhere, and an
+uploaded one stays on the account with nothing to delete it. A wrong
+picture is taken off from the viewer, which owes the delete. Unlike
+the three above both end the typing step and forget the pending
+toggle, as any operation does, and commit pending writes first. The
+steps on both stacks stay, so neither costs the person an earlier
+undo or a redo they had. Loro transforms an undo over an excluded
+commit with the undo's side prior (`left_prior` in loro-internal
+1.16's `undo.rs`), so an older step on a map key the excluded commit
+also wrote keeps that commit's value: its undo writes the value again,
+answers changed and shows nothing, as a step spent by the strip below
+does.
 
 The copy review's keep is the fifth. `Session::write_content` makes an
 open note read as the copy it was forked into (`editor::write_content`,

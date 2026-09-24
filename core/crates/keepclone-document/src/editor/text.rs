@@ -496,16 +496,18 @@ pub fn write_trash_stamp<D: Document>(
     Ok(true)
 }
 
-/// Adds a blob reference; the same reference again writes nothing.
+/// Adds a blob reference. Says whether it wrote: the same reference
+/// again writes nothing. Does not commit, so the caller decides whose
+/// undo step it is, if anyone's.
 pub fn add_attachment<D: Document>(
     document: &mut D,
     reference: &AttachmentRef,
-) -> Result<Edit, DocumentError> {
+) -> Result<bool, DocumentError> {
     if document.attachments().contains(reference) {
-        return Ok(Edit::unchanged());
+        return Ok(false);
     }
     document.add_attachment(reference)?;
-    Ok(finish(document, true))
+    Ok(true)
 }
 
 /// Takes off the blob reference at `hash`. Says whether it wrote: a hash
