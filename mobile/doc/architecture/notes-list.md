@@ -118,6 +118,24 @@ asserted equal to the prediction **exactly**. A tolerance there would
 hide the next drift as well as this one, and the symptom of a drift is
 cards drawn on top of each other.
 
+### The prediction has to add the rows in the card's own order
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/layout/note_card_metrics.dart
+    - mobile/lib/notes/list/widgets/note_card.dart
+```
+
+The heights are doubles, and double addition is not associative: the
+same rows summed in another order can land one ulp away from the drawn
+card's height, and the exact matrix fails on it. So `_heightOf` and
+`_textHeight` add up the way the laid-out card does, box inside box —
+the text column's children in order, the padding round them, the
+collage above that, the margin last. Regrouping those sums, or nesting
+the card's widgets differently without regrouping them, is a change to
+the prediction even when every number stays the same.
+
 ## The metrics memo is keyed by instance, not by content
 
 ```yaml
@@ -253,6 +271,16 @@ dimensions on the core's own `CardAttachment` and never from a byte
 after. The packing and the tile that fills each box are `pictures`'
 (`architecture/pictures.md`), shared with the editor's collage; the
 card adds the packing's height and draws its boxes.
+
+The collage is full-bleed on the card, as it is in the editor and in
+Keep: packed at the card's own width (`NoteCardMetrics.cardWidth`, the
+column less the margin), drawn flush with the card's top and sides, and
+clipped by the card's rounded corners (`Clip.antiAlias` on its `Card`).
+The border is on the foreground, so an uncoloured card's hairline and the
+selection's border lie over the picture. The title, the preview and the
+label strip keep the card's whole 12 dp padding, so the title sits 12 dp
+below the collage — `NoteCollage.gap`, where the editor's sits below its
+own.
 
 The drawer's remaining tile is a slot and nothing more: Help &
 feedback. The drawer is drawn whole so that each unit changes one tile

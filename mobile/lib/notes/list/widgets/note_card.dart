@@ -39,10 +39,6 @@ abstract final class NoteCardGeometry {
   /// strip — which is labels, or something on the note to play.
   static const labelStripGap = 8.0;
 
-  /// Between the collage and the title row. There only when the card
-  /// draws a collage, because the grid is.
-  static const attachmentGridGap = 8.0;
-
   /// How many rows of a note's collage this card draws, and therefore
   /// how many pictures fit on one: three to a row, so six.
   ///
@@ -170,6 +166,12 @@ abstract final class NoteCardGeometry {
 /// set of `TextPainter`s per card; the metric that said how tall this
 /// card would be already has the answer.
 ///
+/// **The collage is drawn to the card's edges, as Keep's and the
+/// editor's are.** It sits flush with the card's top and sides, the
+/// rounded corners clip it, and the border lies over it; the text rows
+/// below keep the card's whole padding, so the title sits that padding
+/// below the pictures.
+///
 /// **Its height is a function of what it shows, never of the box it is
 /// given.** The column is a fixed set of rows — the collage, the title,
 /// the preview, the label strip — none of them stretched to fill what is
@@ -205,8 +207,9 @@ class NoteCard extends StatelessWidget {
   /// card's own width, scale and theme.
   final CardPreviewPlan preview;
 
-  /// The collage's space, already packed at this card's own width and
-  /// bounded at [NoteCardGeometry.attachmentGridRows].
+  /// The collage's space, already packed at this card's own width — the
+  /// whole surface, not the padded width the text takes — and bounded
+  /// at [NoteCardGeometry.attachmentGridRows].
   final AttachmentBoxPlan attachments;
 
   final VoidCallback onTap;
@@ -312,6 +315,11 @@ class NoteCard extends StatelessWidget {
             side: _side(theme.colorScheme, fill),
           ),
           color: fill,
+          // The collage lies flush with the card's top and sides, and the
+          // rounded corners are what trim it. The border stays on the
+          // foreground, so the hairline and the selection lie over the
+          // picture as Keep's hairline does.
+          clipBehavior: Clip.antiAlias,
           elevation: _elevation,
           shadowColor: _shadowColour(theme.colorScheme),
           // Cleared so the card paints the swatch rather than something near
@@ -321,36 +329,61 @@ class NoteCard extends StatelessWidget {
           surfaceTintColor: Colors.transparent,
           child: InkWell(
             onTap: onTap,
-            child: Padding(
-              padding: NoteCardGeometry.padding,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (attachments.rows.isNotEmpty) ...[
-                    ReservedAttachmentBoxes(plan: attachments),
-                    const SizedBox(height: NoteCardGeometry.attachmentGridGap),
-                  ],
-                  Text(
-                    card.title.isEmpty ? NoteCardGeometry.untitled : card.title,
-                    style: theme.textTheme.titleMedium,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (attachments.rows.isNotEmpty)
+                  ReservedAttachmentBoxes(plan: attachments),
+                Padding(
+                  padding: NoteCardGeometry.padding,
+                  child: _TextRows(
+                    card: card,
+                    preview: preview,
+                    plays: attachments.holdsSomethingToPlay,
                   ),
-                  const SizedBox(height: NoteCardGeometry.titleGap),
-                  CardPreviewView(plan: preview),
-                  if (card.labels.isNotEmpty ||
-                      attachments.holdsSomethingToPlay) ...[
-                    const SizedBox(height: NoteCardGeometry.labelStripGap),
-                    _LabelStrip(
-                      labels: card.labels,
-                      plays: attachments.holdsSomethingToPlay,
-                    ),
-                  ],
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Everything on a card below its collage — the title, the preview and
+/// the label strip — which is what the card's padding goes round.
+class _TextRows extends StatelessWidget {
+  const _TextRows({
+    required this.card,
+    required this.preview,
+    required this.plays,
+  });
+
+  final core.Card card;
+  final CardPreviewPlan preview;
+
+  /// Whether the note holds something the collage does not draw.
+  final bool plays;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          card.title.isEmpty ? NoteCardGeometry.untitled : card.title,
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: NoteCardGeometry.titleGap),
+        CardPreviewView(plan: preview),
+        if (card.labels.isNotEmpty || plays) ...[
+          const SizedBox(height: NoteCardGeometry.labelStripGap),
+          _LabelStrip(labels: card.labels, plays: plays),
+        ],
+      ],
     );
   }
 }

@@ -100,10 +100,12 @@ only inputs, so a box is exactly the picture it will hold before the
 bytes are here (ADR-0034). Keep's rule: at most three to a row, newest
 first, nothing cropped. The card takes two rows
 (`NoteCardGeometry.attachmentGridRows`) and says nothing about the
-rest; the editor draws every row, edge to edge above the title, and its
-text keeps its 16 dp margin below. The viewer swipes in the same order
-(`picturesInCollageOrder`), read back from the plan rather than packed
-a second way.
+rest; the editor draws every row. Both draw the collage edge to edge
+above the title — the card flush with its top and sides, clipped by
+its rounded corners — and the text keeps its margin below: 16 dp in
+the editor, the card's 12 dp padding on a card. The viewer swipes in
+the same order (`picturesInCollageOrder`), read back from the plan
+rather than packed a second way.
 
 ## A tile, and what it shows
 

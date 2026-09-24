@@ -27,8 +27,9 @@ class NoteCollage extends StatelessWidget {
     super.key,
   });
 
-  /// Between the collage and the title: the editor's own number, as
-  /// the card's is `NoteCardGeometry.attachmentGridGap`.
+  /// Between the collage and the title: the card's padding,
+  /// `NoteCardGeometry.padding`, which is where a card's title sits
+  /// below its own collage, so the two surfaces agree.
   static const gap = 12.0;
 
   final List<CardAttachment> attachments;

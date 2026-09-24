@@ -12,11 +12,12 @@ import '../widgets/note_card.dart';
 /// The list packs its cards from heights rather than discovering them as
 /// it scrolls (`mobile/doc/architecture/notes-list.md`), and this is
 /// where those heights come from. It walks the card's rows in the order
-/// the widget draws them — the collage, the title, the gap, the preview,
-/// the label strip — measuring each run of text with a [TextPainter]
-/// configured the way the [Text] above it is, and taking every fixed
-/// number from [NoteCardGeometry] so that neither description can move
-/// without the other.
+/// the widget draws them — the collage flush with the card's edges, then
+/// the title, the gap, the preview and the label strip inside the card's
+/// padding — measuring each run of text with a [TextPainter] configured
+/// the way the [Text] above it is, and taking every fixed number from
+/// [NoteCardGeometry] so that neither description can move without the
+/// other.
 ///
 /// **Neither the preview nor the collage is predicted twice: each is
 /// planned once here and drawn from that plan.** [planFor] and
@@ -151,14 +152,16 @@ class NoteCardMetrics {
       previewStyle == other.previewStyle &&
       labelStyle == other.labelStyle;
 
-  /// What is left of a column once the card's margin and padding are off
-  /// it: the width every run of text on the card is laid out across.
-  double get contentWidth {
-    final taken =
-        NoteCardGeometry.margin.horizontal +
-        NoteCardGeometry.padding.horizontal;
-    return math.max(0, columnWidth - taken);
-  }
+  /// What is left of a column once the card's margin is off it: the
+  /// card's own surface, which the collage is packed and drawn across
+  /// from edge to edge.
+  double get cardWidth =>
+      math.max(0, columnWidth - NoteCardGeometry.margin.horizontal);
+
+  /// What is left of the card once its padding is off it too: the width
+  /// every run of text on the card is laid out across.
+  double get contentWidth =>
+      math.max(0, cardWidth - NoteCardGeometry.padding.horizontal);
 
   /// How tall the card for [card] will be.
   double heightOf(core.Card card) {
@@ -169,21 +172,31 @@ class NoteCardMetrics {
     return height;
   }
 
+  /// Adds the rows up in the order the laid-out card does, box inside
+  /// box: the text rows, the padding round them, the collage above
+  /// that, and the margin last.
+  ///
+  /// **The order is part of the prediction.** The heights are doubles,
+  /// and a sum taken in another order can land one ulp away from the
+  /// laid-out card's — a disagreement the exact test catches and a
+  /// person never would.
   double _heightOf(core.Card card) {
-    final fixed =
-        NoteCardGeometry.margin.vertical +
-        NoteCardGeometry.padding.vertical +
-        NoteCardGeometry.titleGap;
     final collage = attachmentsFor(card);
-    final grid = collage.rows.isEmpty
-        ? 0.0
-        : collage.height + NoteCardGeometry.attachmentGridGap;
-    final plays = collage.holdsSomethingToPlay;
+    final grid = collage.rows.isEmpty ? 0.0 : collage.height;
+    final padded = NoteCardGeometry.padding.vertical + _textHeight(card);
+    return NoteCardGeometry.margin.vertical + (grid + padded);
+  }
+
+  /// The rows the card's padding goes round, summed as the [Column]
+  /// holding them sums its children.
+  double _textHeight(core.Card card) {
+    final plays = attachmentsFor(card).holdsSomethingToPlay;
     final entries = NoteCardGeometry.labelStripEntries(card.labels);
-    final strip = entries.isEmpty && !plays
-        ? 0.0
-        : NoteCardGeometry.labelStripGap + _stripHeight(entries, plays: plays);
-    return fixed + grid + _titleHeight(card) + planFor(card).height + strip;
+    var height =
+        _titleHeight(card) + NoteCardGeometry.titleGap + planFor(card).height;
+    if (entries.isEmpty && !plays) return height;
+    height += NoteCardGeometry.labelStripGap;
+    return height + _stripHeight(entries, plays: plays);
   }
 
   /// The title row, which is the title alone: this unit draws no marker
@@ -217,6 +230,8 @@ class NoteCardMetrics {
   /// What space this card reserves for [card]'s pictures, and how tall
   /// that comes to.
   ///
+  /// Packed at [cardWidth], because the collage is drawn flush with the
+  /// card's top and sides and only the text below it keeps the padding.
   /// Bounded at [NoteCardGeometry.attachmentGridRows], which is what
   /// makes a card of six pictures and a card of sixty the same height.
   AttachmentBoxPlan attachmentsFor(core.Card card) {
@@ -224,7 +239,7 @@ class NoteCardMetrics {
     if (remembered != null) return remembered;
     final plan = AttachmentBoxPlan.measure(
       card.attachments,
-      width: contentWidth,
+      width: cardWidth,
       maxRows: NoteCardGeometry.attachmentGridRows,
     );
     _collages[card] = plan;
