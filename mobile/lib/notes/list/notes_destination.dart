@@ -38,7 +38,14 @@ class NotesDestination {
   /// Whether the view holds live and archived notes at once, so the
   /// batch bar offers whichever of `Archive` and `Unarchive` the
   /// selected cards take.
-  bool get isLabel => filter is ViewFilter_Label;
+  bool get isLabel => labelId != null;
+
+  /// The label this view holds the notes of, by id, or null outside a
+  /// label's view: what a note made here is given from the start.
+  String? get labelId => switch (filter) {
+    ViewFilter_Label(:final labelId) => labelId,
+    _ => null,
+  };
 
   /// Whether the list draws the trash: its bar, its window line and its
   /// cards' own actions, with no plus and no selection.

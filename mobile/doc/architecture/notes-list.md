@@ -668,6 +668,46 @@ says so; a tap while a write is out is ignored, and a layout stored
 after the screen went touches nothing. No view is re-opened: the
 layout is drawing, and no projection hears of it.
 
+**`+` in a label's view makes a note carrying that label**, as Keep
+does: its chip is on the empty note in the editor. Notes and Archive
+make a bare note, and Trash has no `+`. The label is the destination's
+`labelId` at the tap, the filter's id and never its name, sent as
+`AddLabel` once `CreateNote` has answered: `CreateNote` takes no label,
+and one write fewer is not worth a message change when a bare note is
+all a failure between the two leaves. A label is not content, so the
+note left empty is still discarded with `Empty note discarded`. A
+label the core will not put on is said in the label sheet's sentences
+for one note — `1 note could not be labelled. Try again.`, or the
+signed-out or full one, or the core-gone one for a throw — before the
+editor is pushed, so it shows over the editor, which opens on the bare
+note all the same.
+
+### A new note's label goes on before its editor opens
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/notes_list_screen.dart
+```
+
+`AddLabel` is a list command and needs no open note, but on an open
+one it goes through the session and is a step of its undo (the core's
+`pinning_an_open_note_is_an_undo_step`). `CreateNote` closes the note
+it makes, so an `AddLabel` sent before the editor's `OpenNote` writes
+the stored record, and `OpenNote` then starts a session with an empty
+stack: Undo in the editor never takes the label off. Sent after, from
+the editor, the label would be the first thing Undo removes. Sent
+unawaited beside the push, it is not ordered at all: each `dispatch`
+is an ordinary frb call run on the worker pool, and each posts to the
+actor's mailbox from its own pool thread
+(`core/bindings/flutter/src/actor.rs`, `dispatch`), so `AddLabel` and
+the editor's `OpenNote` can reach the actor in either order — and
+whether the first read draws the chip goes with it. So
+`_writeANewNote` awaits the label's answer and only then pushes the
+editor. The test "opens no editor while the label is still being put
+on" holds `AddLabel`'s answer back and sees no `OpenNote` and no
+editor until it lands.
+
 ### A PopScope that cannot pop keeps the drawer open
 
 ```yaml

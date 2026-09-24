@@ -1,0 +1,391 @@
+import 'dart:async';
+
+import 'package:checks/checks.dart';
+import 'package:flutter/material.dart' hide Card;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/core/core_client.dart';
+import 'package:keepclone/notes/editor/note_editor_screen.dart';
+import 'package:keepclone/notes/editor/widgets/note_label_chips.dart';
+import 'package:keepclone/notes/list/notes_list_screen.dart';
+
+import '../../support/fake_core_client.dart';
+import '../editor/note_fixture.dart';
+
+/// A phone-sized window, tall enough that the drawer is drawn whole.
+const _screen = Size(400, 900);
+
+const _made = 'made-1';
+const _work = 'l-work';
+
+/// A core with one label, Work, and no notes until the list's `+`
+/// makes one. Which notes a filter admits is this fake's, standing in
+/// for the core's: the new note is in Notes, and in Work's view once
+/// `AddLabel` put it there, and in neither once trashed.
+final class _Keep {
+  _Keep({this.labelRefusal, this.goneAtLabel = false});
+
+  /// What `AddLabel` is refused with, or null to take it.
+  final Failure? labelRefusal;
+
+  /// Whether `AddLabel` finds the core gone, so the send throws.
+  final bool goneAtLabel;
+
+  var _opened = 0;
+  final _filters = <String, ViewFilter>{};
+
+  var _created = false;
+  var _labelled = false;
+  var _written = false;
+  var _trashed = false;
+
+  late final core = FakeCoreClient(answering: _answer);
+
+  List<Command> get commands => core.commands;
+
+  List<Card> _in(ViewFilter filter) => [
+    if (_created &&
+        !_trashed &&
+        switch (filter) {
+          ViewFilter_Notes() => true,
+          ViewFilter_Label(:final labelId) => _labelled && labelId == _work,
+          ViewFilter_Archive() || ViewFilter_Trash() => false,
+        })
+      Card(
+        id: _made,
+        title: _written ? 'Shopping' : '',
+        preview: const CardPreview(lines: [], tickedCount: 0, truncated: false),
+        pinned: false,
+        archived: false,
+        labels: [if (_labelled) 'Work'],
+        showsCheckboxes: false,
+        attachments: const [],
+      ),
+  ];
+
+  Reply _answer(Command command) => switch (command) {
+    Command_Settings() => const Reply.settings(
+      settings: Settings(
+        account: AccountSettings(
+          trashWindowDays: 30,
+          snapshotCadenceSeconds: 60,
+          recoveryKitSaved: true,
+        ),
+        device: DeviceSettings(
+          noteSort: ViewSort.manual(),
+          noteLayout: NoteLayout.grid,
+        ),
+      ),
+    ),
+    Command_Labels() => const Reply.labels(
+      labels: [Label(id: _work, name: 'Work', trashed: false, aliases: [])],
+    ),
+    Command_TrashWindow() => const Reply.trashWindow(days: 30),
+    Command_OpenView(:final filter) => _open(filter),
+    Command_CloseView() => const Reply.viewClosed(),
+    Command_ViewCount(:final viewId) => Reply.counted(
+      count: _in(_filters[viewId]!).length,
+      pinnedCount: 0,
+      archivedCount: 0,
+    ),
+    Command_ViewWindow(:final viewId, :final offset, :final count) =>
+      Reply.window(
+        cards: _in(_filters[viewId]!).skip(offset).take(count).toList(),
+      ),
+    Command_CreateNote() => _create(),
+    Command_AddLabel(:final noteId, :final labelId) => _label(noteId, labelId),
+    Command_Note() => Reply.noteRead(
+      note: noteSaying(
+        '',
+        title: _written ? 'Shopping' : '',
+        labels: [if (_labelled) 'Work'],
+      ),
+    ),
+    Command_Edit() => _write(),
+    Command_Trash() => _trash(),
+    _ => const Reply.done(),
+  };
+
+  Reply _open(ViewFilter filter) {
+    final viewId = 'view-${++_opened}';
+    _filters[viewId] = filter;
+    return Reply.viewOpened(viewId: viewId);
+  }
+
+  Reply _create() {
+    _created = true;
+    _changed();
+    return const Reply.noteCreated(noteId: _made);
+  }
+
+  Reply _label(String noteId, String labelId) {
+    if (goneAtLabel) throw StateError('the core is gone');
+    final refusal = labelRefusal;
+    if (refusal != null) return Reply.refused(failure: refusal);
+    if (noteId == _made && labelId == _work) _labelled = true;
+    _changed();
+    return const Reply.done();
+  }
+
+  Reply _write() {
+    _written = true;
+    _changed();
+    return const Reply.edited(
+      changed: true,
+      automatic: false,
+      canUndo: true,
+      canRedo: false,
+    );
+  }
+
+  Reply _trash() {
+    _trashed = true;
+    _changed();
+    return const Reply.done();
+  }
+
+  /// Closes the event stream. The editor a test leaves open still
+  /// trashes its empty note as the tree is torn down, after this.
+  Future<void> close() {
+    _closed = true;
+    return core.close();
+  }
+
+  var _closed = false;
+
+  /// The core reprojecting the view last opened, as it does for every
+  /// write that moves a note in or out of it.
+  void _changed() {
+    if (_opened == 0 || _closed) return;
+    core.raisesNext.add(
+      CoreEvent.viewChanged(
+        viewId: 'view-$_opened',
+        from: 0,
+        to: 1,
+        origin: const Origin.local(commandId: 1),
+      ),
+    );
+  }
+}
+
+/// [_Keep]'s core, with the answer to `AddLabel` held until [label]
+/// completes.
+final class _Holding implements CoreClient {
+  _Holding(this._keep);
+
+  final _Keep _keep;
+  final label = Completer<void>();
+
+  @override
+  Stream<CoreEvent> get events => _keep.core.events;
+
+  @override
+  Sent send(Command command) {
+    final sent = _keep.core.send(command);
+    if (command is! Command_AddLabel) return sent;
+    return Sent(sent.commandId, label.future.then((_) => sent.reply));
+  }
+}
+
+Future<void> _pump(WidgetTester tester, _Keep keep, {CoreClient? over}) async {
+  tester.view.physicalSize = _screen;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  addTearDown(keep.close);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: NotesListScreen(
+        core: over ?? keep.core,
+        onAccount: () async {},
+        onSettings: () async {},
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+/// Opens the drawer and chooses the destination titled [title].
+Future<void> _choose(WidgetTester tester, String title) async {
+  await tester.tap(find.byTooltip('Open navigation menu'));
+  await tester.pumpAndSettle();
+  await tester.tap(
+    find.descendant(of: find.byType(Drawer), matching: find.text(title)),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _plus(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('New note'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _back(WidgetTester tester) async {
+  await tester.binding.handlePopRoute();
+  await tester.pumpAndSettle();
+}
+
+Finder get _workChip => find.descendant(
+  of: find.byType(NoteLabelChips),
+  matching: find.text('Work'),
+);
+
+Finder get _card => find.descendant(
+  of: find.byType(NotesListScreen),
+  matching: find.text('Shopping'),
+);
+
+int _indexOf(List<Command> commands, Command command) =>
+    commands.indexOf(command);
+
+void main() {
+  group("+ in a label's view", () {
+    testWidgets('labels the new note after making it and before the editor '
+        'opens it', (tester) async {
+      final keep = _Keep();
+      await _pump(tester, keep);
+      await _choose(tester, 'Work');
+
+      await _plus(tester);
+
+      final created = _indexOf(keep.commands, const Command.createNote());
+      final labelled = _indexOf(
+        keep.commands,
+        const Command.addLabel(noteId: _made, labelId: _work),
+      );
+      final opened = _indexOf(
+        keep.commands,
+        const Command.openNote(noteId: _made),
+      );
+      check(created).isGreaterOrEqual(0);
+      check(labelled).isGreaterThan(created);
+      check(opened).isGreaterThan(labelled);
+    });
+
+    testWidgets('opens no editor while the label is still being put on', (
+      tester,
+    ) async {
+      final keep = _Keep();
+      final holding = _Holding(keep);
+      await _pump(tester, keep, over: holding);
+      await _choose(tester, 'Work');
+
+      await tester.tap(find.byTooltip('New note'));
+      await tester.pumpAndSettle();
+
+      check(
+        keep.commands,
+      ).not((it) => it.contains(const Command.openNote(noteId: _made)));
+      expect(find.byType(NoteEditorScreen), findsNothing);
+
+      holding.label.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+      expect(_workChip, findsOneWidget);
+    });
+
+    testWidgets("draws the label's chip on the empty note before a key is "
+        'pressed', (tester) async {
+      final keep = _Keep();
+      await _pump(tester, keep);
+      await _choose(tester, 'Work');
+
+      await _plus(tester);
+
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+      check(keep.commands.whereType<Command_Edit>()).isEmpty();
+      expect(_workChip, findsOneWidget);
+    });
+
+    testWidgets('left empty, the note is discarded and it says so', (
+      tester,
+    ) async {
+      final keep = _Keep();
+      await _pump(tester, keep);
+      await _choose(tester, 'Work');
+      await _plus(tester);
+
+      await _back(tester);
+
+      check(
+        keep.commands.whereType<Command_Trash>().map((trash) => trash.noteId),
+      ).deepEquals([_made]);
+      expect(find.text('Empty note discarded'), findsOneWidget);
+    });
+
+    testWidgets("written in, the note stays and is in the label's view on "
+        'return', (tester) async {
+      final keep = _Keep();
+      await _pump(tester, keep);
+      await _choose(tester, 'Work');
+      await _plus(tester);
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Title'),
+        'Shopping',
+      );
+      await tester.pumpAndSettle();
+      await _back(tester);
+
+      check(keep.commands.whereType<Command_Trash>()).isEmpty();
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(_card, findsOneWidget);
+    });
+  });
+
+  group('+ outside a label view', () {
+    for (final title in ['Notes', 'Archive']) {
+      testWidgets('in $title, after a visit to a label, sends no label', (
+        tester,
+      ) async {
+        final keep = _Keep();
+        await _pump(tester, keep);
+        await _choose(tester, 'Work');
+        await _choose(tester, title);
+
+        await _plus(tester);
+
+        expect(find.byType(NoteEditorScreen), findsOneWidget);
+        check(keep.commands.whereType<Command_AddLabel>()).isEmpty();
+      });
+    }
+  });
+
+  group('a label the core will not put on', () {
+    final refusals = {
+      'refused': (
+        () => _Keep(labelRefusal: const Failure.noSuchNote(noteId: _made)),
+        '1 note could not be labelled. Try again.',
+      ),
+      'refused as signed out': (
+        () => _Keep(labelRefusal: const Failure.signedOut()),
+        'This device is no longer signed in to the account.',
+      ),
+      'refused as full': (
+        () => _Keep(labelRefusal: const Failure.accountFull()),
+        'This account is full. Empty the trash, or remove some pictures.',
+      ),
+      'lost to a gone core': (
+        () => _Keep(goneAtLabel: true),
+        'The app could not reach its own core. Try again.',
+      ),
+    };
+    for (final MapEntry(key: how, value: (keepOf, sentence))
+        in refusals.entries) {
+      testWidgets('$how, still opens the bare note and says so', (
+        tester,
+      ) async {
+        final keep = keepOf();
+        await _pump(tester, keep);
+        await _choose(tester, 'Work');
+
+        await _plus(tester);
+
+        check(keep.commands).contains(const Command.openNote(noteId: _made));
+        expect(find.byType(NoteEditorScreen), findsOneWidget);
+        expect(_workChip, findsNothing);
+        expect(find.text(sentence), findsOneWidget);
+      });
+    }
+  });
+}

@@ -304,7 +304,18 @@ class _NotesListScreenState extends State<NotesListScreen> {
     await _pushAndDrainOnReturn(screen);
   }
 
+  /// The plus: a new note, and the editor on it. In a label's view the
+  /// note is given that label first, as Keep does, so its chip is on
+  /// the empty note; a label is not content, and the note left empty
+  /// is still discarded.
+  ///
+  /// **The label goes on before the editor opens.** `CreateNote` leaves
+  /// the note closed, so `AddLabel` writes it outside any session; sent
+  /// once the editor had sent `OpenNote`, it would be a step of that
+  /// session's undo, and Undo would take the label off. A label the core
+  /// will not put on is said, and the editor opens on the bare note.
   Future<void> _writeANewNote() async {
+    final labelId = _showing.labelId;
     final String noteId;
     try {
       noteId = await widget.core.createNote();
@@ -315,6 +326,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
       _say(_coreIsGone);
       return;
     }
+    if (labelId != null) await _labelTheNewNote(noteId, labelId);
     if (!mounted) return;
     await _pushAndDrainOnReturn(
       NoteEditorScreen(
@@ -325,6 +337,26 @@ class _NotesListScreenState extends State<NotesListScreen> {
       ),
     );
   }
+
+  /// Puts [labelId] on the note just made, and says it when that fails.
+  /// Said before the editor is pushed, so it shows over the editor,
+  /// where the person is looking.
+  Future<void> _labelTheNewNote(String noteId, String labelId) async {
+    try {
+      await widget.core.addLabel(noteId: noteId, labelId: labelId);
+    } on CoreRefused catch (refused) {
+      _say(_sentenceForRefusedLabel(refused.failure));
+    } on Object {
+      _say(_coreIsGone);
+    }
+  }
+
+  /// The label sheet's sentences for one note it could not label.
+  String _sentenceForRefusedLabel(core.Failure failure) => switch (failure) {
+    core.Failure_SignedOut() => _signedOut,
+    core.Failure_AccountFull() => _accountFull,
+    _ => '1 note could not be labelled. Try again.',
+  };
 
   /// A card's tap: the editor, or while selecting, in or out of the
   /// selection. The editor answers a note that is no longer there
