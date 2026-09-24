@@ -10,7 +10,7 @@ built_note: >-
   copy a device behind the horizon makes (F098); the web shell's copy
   notice is not built (F099)
 decided: 2026-08-09
-revised: [2026-09-16, 2026-09-17, 2026-09-23, 2026-09-24]
+revised: [2026-09-16, 2026-09-17, 2026-09-23, 2026-09-24, 2026-09-25]
 rationale:
   - id: r1
     kind: empirical
@@ -247,6 +247,30 @@ trash as the undo that makes cleanup reversible, and on
 
 ## Revisions
 
+- **2026-09-25** — A push for a record the account holds a tombstone for is
+  refused, against the 2026-08-21 entry's reason for leaving tombstones
+  out (task `B116`).
+
+  That entry kept tombstones out of the check because refusing an edit
+  from a device that had not pulled the deletion would drop the edit
+  when the tombstone arrived, the silent loss r5 forbids; its reason
+  rested on no copy being made there. With ADR-0013's 2026-09-24
+  revision a tombstone that reaches a device still owing an edit of the
+  note keeps the edit as a note of its own, and a refused row is an
+  edit still owed, so refusing is what brings the edit back. Storing it
+  is what loses it: the ack retires the rows,
+  the tombstone then finds a note that owes nothing, and the rows stay
+  on the account under the purged id, where every other device imports
+  them into a note it cannot read.
+
+  So the server refuses such a record's rows as `record_deleted`, on
+  the tombstone row alone — a fact the log already holds in plaintext
+  ([ADR-0001](0001-server-never-reads-note-content.md)) — and the
+  device answers by pulling, which brings the tombstone and the copy.
+  It is still no check of a race: nothing names the version a push
+  supersedes, as the 2026-09-17 entry says. A tombstone already
+  collected refuses nothing; a push after that is ADR-0013's
+  resurrection case.
 - **2026-09-24** — The review's marking is the notice this device keeps,
   and every outcome ends it; a keep-one's undo brings the copy back,
   not the marking (`F127`).

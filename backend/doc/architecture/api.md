@@ -127,6 +127,16 @@ acknowledged whatever landed since. There is no claim about the version a
 push supersedes: rows are CRDT changes that merge wherever they land
 ([ADR-0040](../../../doc/adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
 
+**A record the account holds a tombstone for is refused `record_deleted`**,
+on every row of its group and with no field, after the shape and before the
+position and the room; the rest of the batch is stored. It reads the
+tombstone's `record_id` and `deleted` and nothing of the push. Not permanent
+for the edit: its writer pulls, and the tombstone keeps a note's owed edit
+as a note of its own
+([ADR-0013](../../../doc/adr/0013-deletion-via-tombstone-and-purge.md)). A
+replay of a row the purge deleted is refused with the rest, and a tombstone
+already collected refuses nothing.
+
 **Neither `pulled_through_seq` nor `cuts_history` is ever stored.** The
 push reads both to compact and drops them with the request. Kept on the
 row, the position would be a history of how far behind each writer was and
@@ -202,7 +212,9 @@ PUT  /attachment/blobs/…  507 {"error": "account_full"}, nothing stored
 
 A push refuses **per record**, for the reason any refusal there is per
 record ([ADR-0028](../../../doc/adr/0028-outbox-gate.md)): room is checked
-after shape, group by group in request order,
+after shape, the tombstone and the position — a record refused
+`record_deleted` is never charged against it — group by group in request
+order,
 each against the figure plus what the push has already accepted — so a
 smaller group behind a refused one may still be stored. An upload has only
 a status, and 507 rather than 413 because 413 already means "these bytes

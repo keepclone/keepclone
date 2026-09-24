@@ -19,6 +19,7 @@ import com.keepclone.backend.sync.dto.PurgeResponse
 import com.keepclone.backend.sync.dto.PurgeSnapshotsRequest
 import com.keepclone.backend.sync.dto.PushRequest
 import com.keepclone.backend.sync.dto.PushResponse
+import com.keepclone.backend.sync.dto.RECORD_DELETED
 import com.keepclone.backend.sync.dto.RECORD_GROUP_REFUSED
 import com.keepclone.backend.sync.dto.RECORD_ID_MALFORMED
 import com.keepclone.backend.sync.dto.RECORD_ID_PATTERN
@@ -85,6 +86,15 @@ class SyncService(
      * a new checkpoint is charged what it adds net of what its compaction
      * frees ([chargeFor]), so a checkpoint that shrinks a full account is a
      * way out and is never refused.
+     *
+     * A record the account holds a tombstone for is refused whole as
+     * [RECORD_DELETED], under the same lock, so a push racing a purge is
+     * either stored before the tombstone and deleted by it or refused after
+     * it. Storing it would put rows under an id the account deleted, which
+     * every sibling would import, while the ack left the writer owing
+     * nothing when the tombstone reached it -- the edit lost without a word
+     * (`doc/adr/0013-deletion-via-tombstone-and-purge.md`). A tombstone
+     * already collected refuses nothing.
      */
     @Transactional
     fun push(caller: AuthenticatedDevice, request: PushRequest): PushResponse {
@@ -159,10 +169,14 @@ class SyncService(
      * whose predecessor never arrives. Every snapshot of a refused record is
      * named so the client can hold exactly those rows.
      *
-     * **Shape first, then the checkpoint's position, room last.** A
-     * malformed or oversized snapshot is one the server will never accept,
-     * and a client has to hear that rather than "the account is full",
-     * which it would wait out forever.
+     * **Shape first, then the tombstone, then the checkpoint's position,
+     * room last.** A malformed or oversized snapshot is one the server will
+     * never accept, and a client has to hear that rather than "the account
+     * is full", which it would wait out forever. A record the account holds
+     * a tombstone for is refused [RECORD_DELETED] before its position and
+     * its room are asked about: its writer pulls, and the tombstone ends
+     * the record there, so it is never charged against the room nor told
+     * to wait for any.
      *
      * Room is checked group by group in request order, each against what
      * the account holds plus what this push has already accepted. A group
@@ -178,8 +192,10 @@ class SyncService(
         val lastSeq = snapshots.maxSeq(accountId)
         var acceptedBytes = 0L
         val groups = request.snapshots.groupBy(SnapshotDto::recordId)
+        val tombstoned = snapshots.tombstonedRecordIds(accountId, groups.keys)
         for ((recordId, group) in groups) {
             val refusal = group.shapeRefusal(lastSeq)
+                ?: group.deletedRefusal(recordId in tombstoned)
                 ?: positionRefusal(accountId, recordId, group)
             if (refusal != null) {
                 refused[recordId] = refusal
@@ -547,6 +563,17 @@ private fun List<SnapshotDto>.shapeRefusal(
         fault ?: row.refusal(RECORD_GROUP_REFUSED, field = null)
     }
 }
+
+/**
+ * Every snapshot of a group refused as [RECORD_DELETED] when its record
+ * holds a tombstone; null otherwise. A replay is refused with the rest: the
+ * purge deleted the row it would find, so it is an edit of a deleted record
+ * like any other.
+ */
+private fun List<SnapshotDto>.deletedRefusal(
+    tombstoned: Boolean,
+): List<RejectedSnapshotDto>? =
+    if (tombstoned) refusedAll(RECORD_DELETED) else null
 
 /**
  * Every snapshot of a group refused for [reason], which is about where the

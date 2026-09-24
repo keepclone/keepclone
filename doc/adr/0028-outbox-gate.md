@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-09
-revised: [2026-09-16, 2026-09-17]
+revised: [2026-09-16, 2026-09-17, 2026-09-25]
 rationale:
   - id: r1
     kind: logical
@@ -60,6 +60,7 @@ alternatives:
       WebDAV-flavoured for a plain JSON API. A 200 with a `rejected` list
       says the same thing, and part of the request did succeed.
 refines: [ADR-0021, ADR-0024, ADR-0012]
+depends_on: [ADR-0013]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0028
 binds:
@@ -154,6 +155,11 @@ sending the refused writes again.
 record's newest checkpoint: the device pulls, seals the record again and
 pushes once more, holding nothing.
 
+**A record refused as deleted is neither, either.** `record_deleted`
+says the account deleted the record for good: the device pulls, and the
+tombstone the pull brings ends the record and every row it queued. A
+record that pull does not end is held as rejected for good.
+
 **4. A rejected record does not take the batch with it.** Push becomes
 **atomic per record** rather than per request: the server groups a batch by
 `recordId`, and a group with any invalid snapshot in it is rejected whole
@@ -247,6 +253,17 @@ and [ADR-0012](0012-blind-append-only-log.md), whose push contract decision
 4 changes from per-request to per-record atomicity.
 
 ## Revisions
+
+- **2026-09-25** — A third refusal is neither permanent nor temporary
+  (task `B116`). `record_deleted` says the account deleted the record
+  for good: the device pulls, and the tombstone the pull brings ends
+  the record and every row it queued, after keeping a note's owed edit
+  as a note of its own
+  ([ADR-0013](0013-deletion-via-tombstone-and-purge.md)). Nothing is
+  held for it. A record that pull does not end — its tombstone is
+  already behind this device's cursor — is held as rejected for good,
+  because the server refuses the same rows for as long as the
+  tombstone lives.
 
 - **2026-09-17** — The core's gate holds for three reasons,
   `rejected-permanently`, `frozen-by-quarantine` and `needs-a-newer-writer`

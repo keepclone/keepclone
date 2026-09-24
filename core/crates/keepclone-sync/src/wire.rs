@@ -70,6 +70,12 @@ pub const BLOB_HASH_MISMATCH: &str = "hash_mismatch";
 pub const PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT: &str =
     "pulled_through_seq_behind_checkpoint";
 
+/// A row of a record the account deleted for good: it holds the
+/// record's tombstone, on every row of the record. Answered by a pull,
+/// whose tombstone ends the record here and keeps an edit a note still
+/// owed as a note of its own (ADR-0013).
+pub const RECORD_DELETED: &str = "record_deleted";
+
 /// A delta claiming to cut its record's history, which only a checkpoint
 /// can do. Refused rather than ignored: a client that believed it had cut
 /// would leave the history it meant to drop on the server for good.

@@ -685,6 +685,200 @@ fn a_copy_of_a_note_purged_elsewhere_reaches_another_device() {
     );
 }
 
+const RECORD_DELETED: &str = "record_deleted";
+
+/// Types into the note after the phone purged it, and leaves the app: the
+/// exit flush pushes without pulling, so the purge is not known here yet.
+fn flushed_after_a_purge_elsewhere(shared: &mut Shared) {
+    shared.laptop.type_into(&shared.id, " bread");
+    purged_on(&mut shared.phone, &shared.id);
+    shared.laptop.exit();
+    let refused = shared.account.server.refusals();
+    assert!(refused.contains(&RECORD_DELETED.to_owned()), "{refused:?}");
+}
+
+/// The server holds the purged note's tombstone and nothing else.
+fn only_the_tombstone_of(account: &Account, id: &str) -> bool {
+    let rows = account.server.rows_of(id);
+    rows.len() == 1 && rows[0].deleted
+}
+
+#[test]
+fn an_edit_flushed_on_exit_for_a_note_purged_elsewhere_stays_queued() {
+    let mut shared = a_note_on_both_devices();
+
+    flushed_after_a_purge_elsewhere(&mut shared);
+
+    let status = shared.laptop.status();
+    assert!(status.held.is_empty(), "{:?}", status.held);
+    assert_eq!(status.queued_records, vec![shared.id.clone()]);
+    assert!(only_the_tombstone_of(&shared.account, &shared.id));
+}
+
+#[test]
+fn the_pass_after_an_exit_flush_refused_so_keeps_the_edit_as_a_copy() {
+    let mut shared = a_note_on_both_devices();
+    flushed_after_a_purge_elsewhere(&mut shared);
+    let Shared {
+        account,
+        mut laptop,
+        mut phone,
+        id,
+        other,
+    } = shared;
+
+    laptop.pass();
+    phone.pass();
+
+    let copy_id = the_copy_of(&mut laptop, &id, &other);
+    assert_eq!(laptop.note_text(&copy_id), "list bread");
+    assert!(!laptop.note_ids().contains(&id));
+    let status = laptop.status();
+    assert!(!status.queued_records.contains(&id));
+    assert!(status.held.is_empty(), "{:?}", status.held);
+    assert!(only_the_tombstone_of(&account, &id));
+    assert!(!phone.note_ids().contains(&id));
+    assert!(phone.status().quarantined.is_empty());
+}
+
+#[test]
+fn a_purge_landing_between_pull_and_push_is_answered_in_the_same_pass() {
+    let Shared {
+        account,
+        mut laptop,
+        id,
+        other,
+        ..
+    } = a_note_on_both_devices();
+    laptop.type_into(&id, " bread");
+    account.server.purge_before_next_push(&id);
+    account.server.clear_requests();
+
+    laptop.settle();
+
+    // One for the pass's own pull, caught up and empty; two for the pull
+    // the refusal asks for, the tombstone's page and the empty one after.
+    assert_eq!(account.server.pulls(), 3);
+    let copy_id = the_copy_of(&mut laptop, &id, &other);
+    assert_eq!(laptop.note_text(&copy_id), "list bread");
+    assert!(!laptop.status().queued_records.contains(&id));
+    laptop.settle();
+    let mut stranger = account.device();
+    stranger.pass();
+    assert_eq!(stranger.note_text(&copy_id), "list bread");
+    assert!(only_the_tombstone_of(&account, &id));
+}
+
+/// ADR-0013's rule 1 holds for a refused edit as for an owed one: the
+/// person here put the note in the trash, and it goes with it.
+#[test]
+fn a_note_in_this_devices_trash_refused_as_deleted_leaves_no_copy() {
+    let Shared {
+        account,
+        mut laptop,
+        mut phone,
+        id,
+        other,
+    } = a_note_on_both_devices();
+    laptop.type_into(&id, " bread");
+    trash_here(&mut laptop, &id);
+    purged_on(&mut phone, &id);
+    laptop.exit();
+    assert!(
+        account
+            .server
+            .refusals()
+            .contains(&RECORD_DELETED.to_owned())
+    );
+
+    laptop.pass();
+
+    assert!(laptop.engine.fork_notices().unwrap().is_empty());
+    assert_eq!(laptop.note_ids(), vec![other]);
+    let status = laptop.status();
+    assert_eq!((status.queued, status.held.len()), (0, 0));
+}
+
+/// On a full account a deleted note still hears it is deleted, not that
+/// there is no room: told `account_full`, the device would wait for room
+/// that storing the edit would never make right.
+#[test]
+fn a_deleted_note_on_a_full_account_is_refused_as_deleted() {
+    let Shared {
+        account,
+        mut laptop,
+        id,
+        other,
+        ..
+    } = a_note_on_both_devices();
+    laptop.type_into(&id, " bread");
+    laptop.type_into(&other, " too");
+    account.server.purge_before_next_push(&id);
+    account.server.set_limit_bytes(Some(0));
+    account.server.clear_requests();
+
+    laptop.settle();
+
+    // In outbox order, which follows the two random note ids.
+    let mut refused = account.server.refusals();
+    refused.sort();
+    assert_eq!(refused, ["account_full", RECORD_DELETED]);
+    assert_eq!(account.server.pulls(), 3);
+    let notices = laptop.engine.fork_notices().unwrap();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].cause, DELETED_ELSEWHERE_CAUSE);
+    let status = laptop.status();
+    assert!(status.held.is_empty(), "{:?}", status.held);
+    assert_eq!(status.queued_records, vec![other]);
+}
+
+/// A checkpoint of the settings sealed before another device's newer one:
+/// the laptop's push is refused as behind, and sent again after a pull.
+fn a_settings_checkpoint_behind(account: &Account, laptop: &mut Device) {
+    let mut phone = account.device();
+    laptop.set("language", "de");
+    account.server.answer_pushes_with(Some(503));
+    laptop.settle();
+    account.server.answer_pushes_with(None);
+    phone.set("theme", "dark");
+    phone.settle();
+    phone.set("font", "serif");
+    phone.settle();
+}
+
+#[test]
+fn a_record_behind_and_one_deleted_in_one_answer_share_one_pull() {
+    let Shared {
+        account,
+        mut laptop,
+        id,
+        other,
+        ..
+    } = a_note_on_both_devices();
+    a_settings_checkpoint_behind(&account, &mut laptop);
+    laptop.type_into(&id, " bread");
+    account.server.purge_before_next_push(&id);
+    account.server.clear_requests();
+
+    laptop.settle();
+
+    let refused = account.server.refusals();
+    let behind = "pulled_through_seq_behind_checkpoint".to_owned();
+    assert!(refused.contains(&behind), "{refused:?}");
+    assert!(refused.contains(&RECORD_DELETED.to_owned()), "{refused:?}");
+    // Two for the pass's own pull, the phone's rows and the empty page;
+    // two for the one pull both refusals ask for.
+    assert_eq!(account.server.pulls(), 4);
+    let copy_id = the_copy_of(&mut laptop, &id, &other);
+    assert_eq!(laptop.note_text(&copy_id), "list bread");
+    let status = laptop.status();
+    assert!(status.held.is_empty(), "{:?}", status.held);
+    let mut fresh = account.device();
+    fresh.pass();
+    assert_eq!(fresh.get("language").as_deref(), Some("de"));
+    assert_eq!(fresh.get("theme").as_deref(), Some("dark"));
+}
+
 /// `forget_record`'s other caller: the person here asked for the delete,
 /// and its tombstone coming back owes nothing.
 #[test]

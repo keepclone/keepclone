@@ -84,7 +84,7 @@ order becomes `seq` order exactly, interleaved records included. The client
 deletes only the rows the ack named: on this contract "the push succeeded"
 is not a single fact.
 
-## A push is checked for shape and position, never for a race
+## A push is checked for shape, a tombstone and position, never for a race
 
 **A row carries its `kind`, and a checkpoint its `pulled_through_seq`.** A row
 is refused, through the same per-record channel, under a stable code naming
@@ -99,6 +99,22 @@ is below its record's newest stored checkpoint. The last is not permanent:
 the core's engine answers it by pulling, sealing the record again from what
 it now holds and pushing once more, in the same pass, holding nothing. A
 replay is never checked against it, so a lost ack is still acknowledged.
+
+**A record the account holds a tombstone for is refused `record_deleted`**,
+on every row of its group and with no `field`, since no row is at fault —
+the shape of `account_full`. It is checked after the shape and before the
+position and the room, so a malformed row still hears it is malformed and
+a deleted record is never charged against the room. The server reads the
+tombstone's `record_id` and `deleted` and nothing of the push
+([ADR-0001](../adr/0001-server-never-reads-note-content.md)), and a replay
+is refused with the rest: the purge deleted the row it would have found.
+It is not permanent for the edit. The engine keeps the rows queued and
+pulls; the tombstone ends the record and keeps an edit a note still owed
+as a note of its own
+([ADR-0013](../adr/0013-deletion-via-tombstone-and-purge.md)). Stored, the
+edit would be acknowledged, owed by nobody when the tombstone arrived, and
+imported by every other device under an id the account deleted. A
+tombstone already collected refuses nothing.
 
 There is no claim about the version a push supersedes and no refusal for
 racing another writer. A record's rows are CRDT changes that merge wherever

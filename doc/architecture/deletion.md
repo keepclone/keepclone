@@ -54,7 +54,12 @@ back in would leave the edits in limbo until they answered. The core's
 engine does this when a note's tombstone arrives while the device owes an
 edit of it, unless the note is in this device's trash; finding a purge by
 absence on a rejoin is the Dart client's rejoin pass and not yet the
-core's ([`sync-loop.md`](sync-loop.md)).
+core's ([`sync-loop.md`](sync-loop.md)). An edit pushed after the purge,
+before the device pulled it, is refused `record_deleted` while the
+tombstone lives, so it stays owed and comes back the same way
+([`wire-contract.md`](wire-contract.md)); only once the tombstone is
+collected does a push reach the server unrefused, which is the case this
+paragraph began with.
 
 ## A nearby timestamp is not the timestamp
 

@@ -49,6 +49,17 @@ this one pulled — is not a hold. The push pulls again, drops what the
 record had queued, seals one row from what the server last stored, and
 sends it once more in the same pass.
 
+**A record refused as deleted** — `record_deleted`, another device
+deleted it for good since this one last pulled — is not a hold either.
+Its rows stay queued, and a push that may pull pulls once in the same
+pass, one pull for this and a behind checkpoint alike; the tombstone it
+brings ends the record, keeping an edit a note owed as a copy (below).
+The exit flush that pushes without a pull leaves that to the next pass,
+which pulls before it pushes. A record the pull does not end — its
+tombstone was already behind this device's cursor — is held
+`rejected-permanently` under that code, since the server refuses the
+same rows for as long as the tombstone lives.
+
 ## When an edit is sealed
 
 **An edit is scheduled, not sent.** A local edit is merged into the
@@ -205,6 +216,13 @@ deleted_elsewhere`, made in the pull page's transaction before the note
 is forgotten. It holds the note's state and none of its history, which
 is what the purge deleted, and every picture it shows sealed again,
 since the purge deletes each address the note named.
+
+**An edit pushed after the purge comes back the same way.** The server
+refuses a push for a record it holds a tombstone for
+([`wire-contract.md`](wire-contract.md)), so an edit sent between the
+purge and this device's pull of it — the exit flush's push without a
+pull, or a purge landing between a pass's pull and its push — is still
+owed when the tombstone arrives, and the tombstone keeps it.
 
 No copy of a note owing nothing, nor of one in this device's trash: the
 person here put it there or saw it there, and an edit that is only a

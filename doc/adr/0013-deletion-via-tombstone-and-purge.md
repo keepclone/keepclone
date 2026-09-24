@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-08-13, 2026-08-19, 2026-09-14, 2026-09-24]
+revised: [2026-08-13, 2026-08-19, 2026-09-14, 2026-09-24, 2026-09-25]
 rationale:
   - id: r1
     kind: logical
@@ -70,6 +70,7 @@ binds:
   - core/crates/keepclone-core/src/application/**
   - core/crates/keepclone-sync/src/apply.rs
   - core/crates/keepclone-sync/src/fork.rs
+  - core/crates/keepclone-sync/src/push.rs
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
   - doc/architecture/deletion.md
 detail:
@@ -427,4 +428,14 @@ cost of a permanent trail. That trade was rejected.
   note the person trashed here after editing it. What this gives up is an
   edit typed here, then a trashing pulled from elsewhere, then a delete
   forever there, all before this device's next push: dropped.
+- **2026-09-25** — **An edit pushed after the purge is refused, and comes
+  back the same way** (task `B116`). The 2026-09-24 entry reaches an
+  edit the device still owes when the tombstone arrives; an edit it
+  pushed after the purge and before pulling it was stored under the
+  purged id, acknowledged, owed by nobody, and lost when the tombstone
+  came. The server refuses a push for a record holding a tombstone,
+  reading the tombstone and nothing of the push, so the edit stays owed
+  and the tombstone keeps it as a note of its own. A
+  tombstone already collected refuses nothing: resurrection, above, is
+  unchanged.
 

@@ -165,6 +165,18 @@ const val PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT =
     "pulled_through_seq_behind_checkpoint"
 
 /**
+ * A row of a record the account holds a tombstone for: another device
+ * deleted it for good. Every row of the record carries it and none is at
+ * fault. Permanent for the record, not for the edit: its writer pulls, the
+ * tombstone ends the record there, and an edit it still owed of a note
+ * comes back as a note of its own
+ * (`doc/adr/0013-deletion-via-tombstone-and-purge.md`). Stored instead, the
+ * edit would be acknowledged, owed by nobody when the tombstone arrived, and
+ * lost -- while every sibling imported it under an id the account deleted.
+ */
+const val RECORD_DELETED = "record_deleted"
+
+/**
  * A delta claiming to cut its record's history. Only a checkpoint carries a
  * record's whole state, so only a checkpoint can stand in for the history
  * behind it; acting on the claim would delete checkpoints holding changes the

@@ -1,8 +1,9 @@
 //! Every record as a CRDT document, converging through the facade against
 //! a real server: the rows of the convergence table
 //! (`doc/design-notes/2026-09-16-one-core-thin-shells.md`), labels and
-//! device names, a fresh device's bootstrap, and a device back from
-//! behind the horizon.
+//! device names, a fresh device's bootstrap, a device back from behind
+//! the horizon, and an edit sent after another device deleted its note
+//! for good.
 //!
 //! Every test is `#[ignore]`d, because each needs a backend: bring up a
 //! stack of your own as `backend/README.md` says, never the shared one,
@@ -649,6 +650,59 @@ async fn a_device_behind_within_the_horizon_merges_with_no_copy() {
     for part in ["bread", "milk", "eggs"] {
         assert!(text.contains(part), "{text}");
     }
+}
+
+// ---- deletion ----------------------------------------------------------
+
+/// The phone deletes the note for good while the laptop is typing into
+/// it, and the laptop leaves the app: the exit flush pushes without
+/// pulling, and the server refuses a push for a record it holds a
+/// tombstone for. The laptop's next pass pulls the tombstone and keeps
+/// the edit as a note of its own; nothing reaches the account under the
+/// deleted id.
+#[tokio::test]
+#[ignore = "needs a backend: KEEPCLONE_SERVER_URL"]
+async fn an_edit_flushed_after_a_purge_elsewhere_comes_back_as_a_copy() {
+    let live = LiveAccount::create().await;
+    let laptop_clock = TestClock::at(DAY_ZERO);
+    let phone_clock = TestClock::at(DAY_ZERO);
+    let mut laptop = live.enrol("laptop").await.open_on(&laptop_clock);
+    let mut phone = live.enrol("phone").await.open_on(&phone_clock);
+    let id = written_note(&mut laptop, &["list"]);
+    pass(&mut laptop).await;
+    pass(&mut phone).await;
+    phone.delete_record(&id).unwrap();
+    pass(&mut phone).await;
+
+    in_note(&mut laptop, &id, |laptop| {
+        type_text(laptop, &id, 4, " bread")
+    });
+    let flushed = laptop.flush_on_exit().await.unwrap();
+    assert_eq!(flushed, PassOutcome::Completed);
+    assert_eq!(laptop.status().unwrap().queued, 1);
+    laptop_clock.advance(CADENCE);
+    pass(&mut laptop).await;
+
+    let notices = laptop.fork_notices().unwrap();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(
+        (notices[0].note_id.as_str(), notices[0].cause.as_str()),
+        (id.as_str(), "deleted_elsewhere")
+    );
+    let copy_id = notices[0].copy_id.clone();
+    assert_eq!(text_of(&mut laptop, &copy_id), "list bread");
+    let status = laptop.status().unwrap();
+    assert!(status.held.is_empty(), "{:?}", status.held);
+    let log = live.enrol("observer").await.log().await;
+    let under_id: Vec<&Value> =
+        log.iter().filter(|row| row["record_id"] == id).collect();
+    assert_eq!(under_id.len(), 1, "{under_id:?}");
+    assert_eq!(under_id[0]["deleted"], true);
+    laptop_clock.advance(CADENCE);
+    pass(&mut laptop).await;
+    phone_clock.advance(CADENCE);
+    pass(&mut phone).await;
+    assert_eq!(text_of(&mut phone, &copy_id), "list bread");
 }
 
 /// A note the editor holds open reaches the other device, over the wire

@@ -12,6 +12,12 @@
 //! checkpoint is refused `pulled_through_seq_behind_checkpoint`: stored,
 //! it would become the newest and hide what that one held.
 //!
+//! A push for a record the log holds a tombstone for is refused
+//! `record_deleted` on every row, after the shape and before the position
+//! and the room, as the backend orders it. A purge can be made to land
+//! just before the next push is answered: another device deleting the
+//! note between this device's pull and its push.
+//!
 //! The blob store is the same three calls the backend answers: a `PUT`
 //! to the address the client names, refused when the bytes hash to
 //! something else, 201 the first time and 200 for a repeat; a `GET` of
@@ -40,6 +46,15 @@ use keepclone_sync::{Http, Method, Request, Response, Unreachable};
 use serde_json::{Value, json};
 
 const CHECKPOINTS_KEPT: usize = 3;
+
+/// A push for a record the account holds a tombstone for.
+const RECORD_DELETED: &str = "record_deleted";
+
+/// A refusal about the record rather than one row of it, so every row
+/// carries it: no row is at fault.
+fn names_every_row(reason: &str) -> bool {
+    reason == "account_full" || reason == RECORD_DELETED
+}
 
 /// One blob's address hangs off this, as `wire::BLOBS_PATH` builds it.
 const BLOBS: &str = "/attachment/blobs/";
@@ -88,6 +103,9 @@ struct State {
     push_status: Option<u16>,
     storage_read_status: Option<u16>,
     lose_next_push_answer: bool,
+    /// A record another device deletes for good just before the next
+    /// push is answered.
+    purge_before_next_push: Option<String>,
     refused_records: HashMap<String, String>,
     requests: Vec<(Method, String)>,
     refusals: Vec<String>,
@@ -308,6 +326,13 @@ impl FakeServer {
     /// The next push is stored and its answer never arrives.
     pub fn lose_next_push_answer(&self) {
         self.0.borrow_mut().lose_next_push_answer = true;
+    }
+
+    /// Another device deletes `record_id` for good between this device's
+    /// pull and its push: the purge lands just before the next push is
+    /// answered.
+    pub fn purge_before_next_push(&self, record_id: &str) {
+        self.0.borrow_mut().purge_before_next_push = Some(record_id.to_owned());
     }
 
     /// Every push of `record_id` is refused with `reason`.
@@ -821,6 +846,9 @@ impl Pushed {
 
 impl State {
     fn push(&mut self, body: &Value) -> Response {
+        if let Some(record_id) = self.purge_before_next_push.take() {
+            self.purge(&record_id);
+        }
         let pushed: Vec<Pushed> = body["snapshots"]
             .as_array()
             .map(|rows| rows.iter().map(pushed_from).collect())
@@ -843,7 +871,7 @@ impl State {
         let (mut first, mut last) = (None, None);
         for row in &pushed {
             if let Some((at_fault, reason)) = refused.get(&row.record_id) {
-                let reason = if reason == "account_full"
+                let reason = if names_every_row(reason)
                     || *at_fault == row.client_change_id
                 {
                     reason.as_str()
@@ -877,6 +905,8 @@ impl State {
         )
     }
 
+    /// Shape, then the tombstone, then the checkpoint's position, room
+    /// last: the backend's order.
     fn refusal(
         &self,
         record_id: &str,
@@ -887,21 +917,48 @@ impl State {
         if let Some(reason) = self.refused_records.get(record_id) {
             return Some((first, reason.clone()));
         }
-        for row in rows {
-            if self.seq_of(&row.client_change_id).is_some() {
-                continue;
-            }
-            let newest = self.newest_checkpoint(record_id).unwrap_or(0);
-            let fault = position_fault(row, last_seq_before, newest)
-                .or_else(|| cut_fault(row));
-            let Some(reason) = fault else { continue };
-            return Some((row.client_change_id.clone(), reason.to_owned()));
+        let shape = |row: &Pushed| {
+            shape_fault(row, last_seq_before).or_else(|| cut_fault(row))
+        };
+        if let Some(fault) = self.first_fault(rows, shape) {
+            return Some(fault);
+        }
+        if self.holds_tombstone(record_id) {
+            return Some((first, RECORD_DELETED.to_owned()));
+        }
+        let newest = self.newest_checkpoint(record_id).unwrap_or(0);
+        let behind = |row: &Pushed| behind_fault(row, newest);
+        if let Some(fault) = self.first_fault(rows, behind) {
+            return Some(fault);
         }
         let limit = self.limit_bytes?;
         let growth = self.growth(record_id, rows);
         let total: i64 = self.stored_total();
         (growth > 0 && total + growth > limit)
             .then(|| (first, "account_full".to_owned()))
+    }
+
+    /// The first row not stored yet that `fault` finds wrong, under its
+    /// reason: a replay is answered as it stands.
+    fn first_fault(
+        &self,
+        rows: &[&Pushed],
+        fault: impl Fn(&Pushed) -> Option<&'static str>,
+    ) -> Option<(String, String)> {
+        rows.iter()
+            .filter(|row| self.seq_of(&row.client_change_id).is_none())
+            .find_map(|row| {
+                let reason = fault(row)?;
+                Some((row.client_change_id.clone(), reason.to_owned()))
+            })
+    }
+
+    /// Whether the account deleted the record: the backend's check,
+    /// which reads the tombstone and nothing of the push.
+    fn holds_tombstone(&self, record_id: &str) -> bool {
+        self.log
+            .iter()
+            .any(|row| row.record_id == record_id && row.deleted)
     }
 
     /// What storing `rows` and the compaction they trigger adds to the
@@ -1104,27 +1161,29 @@ fn pushed_from(row: &Value) -> Pushed {
 
 /// What `kind` and `pulled_through_seq` say together, or nothing when the
 /// two are a shape the server stores.
-fn position_fault(
-    row: &Pushed,
-    last_seq_before: i64,
-    newest_checkpoint: i64,
-) -> Option<&'static str> {
+fn shape_fault(row: &Pushed, last_seq_before: i64) -> Option<&'static str> {
     match (row.kind.as_deref(), row.pulled_through_seq) {
         (Some("checkpoint"), None) => Some("pulled_through_seq_missing"),
         (Some("delta"), Some(_)) => Some("pulled_through_seq_unexpected"),
         (Some("checkpoint"), Some(p)) if p < 0 || p > last_seq_before => {
             Some("pulled_through_seq_out_of_range")
         }
-        (Some("checkpoint"), Some(p)) if p < newest_checkpoint => {
-            Some("pulled_through_seq_behind_checkpoint")
-        }
         (Some("checkpoint" | "delta"), _) => None,
         _ => Some("kind_invalid"),
     }
 }
 
-/// Read after the shape and the position, so a delta carrying both a
-/// position and the flag comes back for the position.
+fn behind_fault(row: &Pushed, newest_checkpoint: i64) -> Option<&'static str> {
+    match (row.kind.as_deref(), row.pulled_through_seq) {
+        (Some("checkpoint"), Some(p)) if p < newest_checkpoint => {
+            Some("pulled_through_seq_behind_checkpoint")
+        }
+        _ => None,
+    }
+}
+
+/// Read after the rest of the shape, so a delta carrying both a position
+/// and the flag comes back for the position.
 fn cut_fault(row: &Pushed) -> Option<&'static str> {
     (row.cuts_history && row.kind.as_deref() == Some("delta"))
         .then_some("cuts_history_unexpected")

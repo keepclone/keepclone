@@ -12,7 +12,8 @@ other -> confirm the push ack reports a contiguous sequence range, which is
 what lets a client skip its own writes -> confirm a cursor only returns what
 is new and never runs past what it handed over -> confirm a replayed push is
 idempotent and consumes no sequence -> purge a record and confirm the
-tombstone reaches the sibling -> fetch a record by id -> purge an old
+tombstone reaches the sibling and an edit pushed for it after is refused as
+deleted -> fetch a record by id -> purge an old
 version and confirm the newest is refused -> confirm a push naming a version
 another device has replaced is refused by name and lands once it names the
 one that won -> store an attachment under the address its ciphertext hashes to,
@@ -561,6 +562,18 @@ def run(api: Api, web: Api, storage_default_bytes: int | None) -> Checks:
         "purging twice announces nothing further",
         again_purged["purged_count"] == 0,
         json.dumps(again_purged),
+    )
+    # The sibling had not pulled the tombstone when it typed: stored, the
+    # edit would sit under the deleted id and be owed by nobody.
+    _, late_edit = api.post(
+        "/sync/push", push_payload(record_id, str(uuid.uuid4()), "{}"), token_b
+    )
+    check(
+        "an edit pushed for the deleted note is refused as deleted",
+        [r.get("reason") for r in late_edit.get("rejected", [])]
+        == ["record_deleted"]
+        and not late_edit.get("seq_by_client_change_id"),
+        json.dumps(late_edit),
     )
 
     print("7. fetch by id")

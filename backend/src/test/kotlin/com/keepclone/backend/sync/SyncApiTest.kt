@@ -639,6 +639,77 @@ class SyncApiTest @Autowired constructor(
         assertThat(pulledSnapshots(deviceB)).hasSize(1)
     }
 
+    /** A record pushed once and then purged: its tombstone alone is left. */
+    private fun purgedRecord(clientChangeId: UUID = UUID.randomUUID()): String {
+        val recordId = UUID.randomUUID().toString()
+        api.push(deviceA, pushBody(recordId, clientChangeId))
+        api.purgeRecord(deviceA, recordId)
+        return recordId
+    }
+
+    @Test
+    fun `a push for a record the account deleted is refused and the rest is stored`() {
+        val purged = purgedRecord()
+        val other = UUID.randomUUID().toString()
+        val stored = UUID.randomUUID()
+        val firstEdit = UUID.randomUUID()
+        val secondEdit = UUID.randomUUID()
+        val body = batchBody(
+            snapshotJson(purged, firstEdit),
+            snapshotJson(other, stored),
+            snapshotJson(purged, secondEdit),
+        )
+
+        val result = api.push(deviceB, body)
+
+        // A 200: the refusal is per record, and the edit is still owed on
+        // the device, which pulls and finds the tombstone.
+        assertThat(result.response.status).isEqualTo(HttpStatus.OK.value())
+        val ack = api.readJson(result)
+        val refused = ack["rejected"].values().map {
+            it["client_change_id"].asString() to it["reason"].asString()
+        }
+        assertThat(refused).containsExactlyInAnyOrder(
+            firstEdit.toString() to "record_deleted",
+            secondEdit.toString() to "record_deleted",
+        )
+        assertThat(ack["rejected"].values().none { it.has("field") }).isTrue()
+        val seqs = ack["seq_by_client_change_id"]
+        assertThat(seqs.propertyNames()).containsExactly(stored.toString())
+        assertThat(ack["first_seq"].asLong()).isEqualTo(seqs[stored.toString()].asLong())
+        assertThat(ack["last_seq"].asLong()).isEqualTo(seqs[stored.toString()].asLong())
+    }
+
+    @Test
+    fun `a record the account deleted holds its tombstone alone after a refused push`() {
+        val purged = purgedRecord()
+
+        api.push(deviceB, pushBody(purged))
+
+        // What a sibling would otherwise import into a note it cannot read.
+        val rows = pulledSnapshots(deviceA, "0").values()
+            .filter { it["record_id"].asString() == purged }
+        assertThat(rows).hasSize(1)
+        assertThat(rows[0]["deleted"].asBoolean()).isTrue()
+    }
+
+    @Test
+    fun `a change stored before the purge and replayed after it is refused`() {
+        // The purge deleted the row, so the replay is no longer one: it is
+        // an edit for a deleted record like any other.
+        val clientChangeId = UUID.randomUUID()
+        val purged = purgedRecord(clientChangeId)
+
+        val ack = api.readJson(api.push(deviceA, pushBody(purged, clientChangeId)))
+
+        assertThat(ack["rejected"]).hasSize(1)
+        assertThat(ack["rejected"][0]["reason"].asString()).isEqualTo("record_deleted")
+        assertThat(ack["seq_by_client_change_id"]).isEmpty()
+        val rows = pulledSnapshots(deviceB, "0").values()
+            .filter { it["record_id"].asString() == purged }
+        assertThat(rows.map { it["deleted"].asBoolean() }).containsExactly(true)
+    }
+
     @Test
     fun `a purge still reaches a record id the push rule would refuse`() {
         // Reads and purges stay permissive on purpose. A record already in a

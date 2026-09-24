@@ -314,6 +314,32 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
             .orElse(null)
 
     /**
+     * Which of [recordIds] the account holds a tombstone for.
+     *
+     * Reads `record_id` and `deleted` and nothing else: that a record was
+     * deleted is a fact the log already holds in plaintext, and the push
+     * that asks is never looked into
+     * (`doc/adr/0001-server-never-reads-note-content.md`).
+     */
+    fun tombstonedRecordIds(
+        accountId: UUID,
+        recordIds: Collection<String>,
+    ): Set<String> {
+        if (recordIds.isEmpty()) return emptySet()
+        return jdbc.sql(
+            """
+            select record_id from sync_snapshots
+            where account_id = :accountId and record_id in (:recordIds)
+              and deleted = true
+            """.trimIndent(),
+        )
+            .param("accountId", accountId)
+            .param("recordIds", recordIds.toList())
+            .query { rs, _ -> rs.getString("record_id") }
+            .set()
+    }
+
+    /**
      * Deletes [recordId]'s deltas at or below [pulledThroughSeq] and all but
      * its [checkpointsKept] newest checkpoints; the caller holds the account
      * lock and has just stored a checkpoint whose writer had pulled through

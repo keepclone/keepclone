@@ -216,6 +216,29 @@ class TombstoneCollectionTest @Autowired constructor(
     }
 
     @Test
+    fun `a push for a record whose tombstone was collected is stored`() {
+        // Past collection the server no longer knows the record was
+        // deleted, so nothing refuses the push: ADR-0013's resurrection.
+        val recordId = purgedNote()
+        api.pull(deviceA)
+        api.pull(deviceB)
+        maintenance.run()
+        val edit = UUID.randomUUID()
+
+        val ack = api.readJson(
+            api.push(
+                deviceB,
+                """{"snapshots":[{"client_change_id":"$edit",
+                   "record_id":"$recordId","content_json":"{}",
+                   "kind":"delta"}]}""",
+            ),
+        )
+
+        assertThat(ack["rejected"]).isEmpty()
+        assertThat(ack["seq_by_client_change_id"].has(edit.toString())).isTrue()
+    }
+
+    @Test
     fun `a device the seeding step cannot reach still holds a tombstone`() {
         purgedNote()
 

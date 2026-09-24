@@ -14,7 +14,8 @@ use crate::status::{AccountState, HoldReason, PassOutcome, error_types};
 use crate::store::{self, OutboxRow};
 use crate::wire::{
     ACCOUNT_FULL, PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT, PUSH_PATH, PushRequest,
-    PushResponse, PushedRow, RowKind, STORAGE_PATH, StorageFigure,
+    PushResponse, PushedRow, RECORD_DELETED, RowKind, STORAGE_PATH,
+    StorageFigure,
 };
 
 /// How often a full account's storage is read while nothing frees room
@@ -52,25 +53,63 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         if queued.is_empty() {
             return Ok(ControlFlow::Continue(()));
         }
-        let behind = match self.deliver(&queued).await? {
+        let asked = match self.deliver(&queued).await? {
             Delivered::Ended(ended) => return Ok(ControlFlow::Break(ended)),
-            Delivered::Done { behind } => behind,
+            Delivered::Done(asked) => asked,
         };
-        if behind.is_empty() || checkpoints == Checkpoints::Forbidden {
+        // The exit flush that does not pull leaves both to the next
+        // pass, which pulls before it pushes.
+        if asked.asks_nothing() || checkpoints == Checkpoints::Forbidden {
             return Ok(ControlFlow::Continue(()));
         }
-        self.retry_behind_checkpoint(&behind).await
+        self.answer_by_pulling(&asked).await
     }
 
-    /// A checkpoint refused as behind the record's newest one: pull what
-    /// it missed, seal the record again, and send once more.
-    async fn retry_behind_checkpoint(
+    /// What the refusals a pull answers ask for, after one pull that
+    /// serves them all: a record the account deleted is ended by the
+    /// tombstone the pull brings, or held when it is not; a checkpoint
+    /// behind the record's newest is sealed again and sent once more.
+    async fn answer_by_pulling(
         &mut self,
-        record_ids: &[String],
+        asked: &PullAsked,
     ) -> Result<Step, SyncError> {
         if let ControlFlow::Break(ended) = self.pull_to_drain().await? {
             return Ok(ControlFlow::Break(ended));
         }
+        self.hold_what_the_pull_did_not_end(&asked.deleted)?;
+        if asked.behind_checkpoint.is_empty() {
+            return Ok(ControlFlow::Continue(()));
+        }
+        self.retry_behind_checkpoint(&asked.behind_checkpoint).await
+    }
+
+    /// A record refused as deleted whose rows the pull left queued: its
+    /// tombstone was already behind this device's cursor, so no pull
+    /// ends it, and the server refuses the same rows for as long as the
+    /// tombstone lives.
+    fn hold_what_the_pull_did_not_end(
+        &mut self,
+        record_ids: &[String],
+    ) -> Result<(), SyncError> {
+        let hold = Some(HoldReason::RejectedPermanently);
+        self.storage.transaction(|db| {
+            for record_id in record_ids {
+                for row in store::outbox_rows_of(db, record_id)? {
+                    let id = &row.client_change_id;
+                    store::set_hold(db, id, hold, Some(RECORD_DELETED))?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// A checkpoint refused as behind the record's newest one, after the
+    /// pull that fetched what it missed: seal the record again, and send
+    /// once more.
+    async fn retry_behind_checkpoint(
+        &mut self,
+        record_ids: &[String],
+    ) -> Result<Step, SyncError> {
         self.reseal_after_pull(record_ids)?;
         self.gate()?;
         let queued: Vec<OutboxRow> = self
@@ -99,7 +138,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             Exchange::Ended(ended) => return Ok(Delivered::Ended(ended)),
             Exchange::Refused(_) => {
                 self.hold_whole_request(queued)?;
-                return Ok(Delivered::Done { behind: Vec::new() });
+                return Ok(Delivered::Done(PullAsked::default()));
             }
         };
         let ack: PushResponse = from_json(&answer)?;
@@ -114,15 +153,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         if refusals.full {
             self.read_storage().await?;
         }
-        Ok(Delivered::Done {
-            behind: refusals.behind_checkpoint,
-        })
+        Ok(Delivered::Done(refusals.pull_asked))
     }
 
     /// Retires what the server stored, holds what it refused for good,
-    /// skips the echo. A record refused for want of room, or for a
-    /// checkpoint behind the newest, keeps its rows queued: the same
-    /// record is stored once there is room, or after a pull.
+    /// skips the echo. A record refused for want of room, for a
+    /// checkpoint behind the newest, or as deleted keeps its rows queued:
+    /// the same record is stored once there is room or after a pull, and
+    /// a deleted one is ended by the tombstone a pull brings.
     fn record_ack(
         &mut self,
         queued: &[OutboxRow],
@@ -230,10 +268,22 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 
 enum Delivered {
     Ended(PassOutcome),
-    /// The records whose checkpoint was refused as behind the newest.
-    Done {
-        behind: Vec<String>,
-    },
+    Done(PullAsked),
+}
+
+/// The records a push's answer asks this device to pull for.
+#[derive(Default)]
+struct PullAsked {
+    /// Whose checkpoint was refused as behind the record's newest.
+    behind_checkpoint: Vec<String>,
+    /// Which the account holds a tombstone for.
+    deleted: Vec<String>,
+}
+
+impl PullAsked {
+    fn asks_nothing(&self) -> bool {
+        self.behind_checkpoint.is_empty() && self.deleted.is_empty()
+    }
 }
 
 /// A push's refusals, sorted by what they ask of the device.
@@ -241,7 +291,7 @@ struct Refusals {
     /// Rows held `rejected-permanently`, with the server's reason.
     for_good: Vec<(String, String)>,
     full: bool,
-    behind_checkpoint: Vec<String>,
+    pull_asked: PullAsked,
 }
 
 impl Refusals {
@@ -259,8 +309,9 @@ impl Refusals {
         let mut refusals = Self {
             for_good: Vec::new(),
             full: false,
-            behind_checkpoint: Vec::new(),
+            pull_asked: PullAsked::default(),
         };
+        let asked = &mut refusals.pull_asked;
         for refused in &ack.rejected {
             let Some(record_id) = record_of(&refused.client_change_id) else {
                 continue;
@@ -268,8 +319,9 @@ impl Refusals {
             match refused.reason.as_str() {
                 ACCOUNT_FULL => refusals.full = true,
                 PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT => {
-                    refusals.behind_checkpoint.push(record_id.clone());
+                    asked.behind_checkpoint.push(record_id.clone());
                 }
+                RECORD_DELETED => asked.deleted.push(record_id.clone()),
                 _ => continue,
             }
             waiting.push(record_id);
@@ -282,8 +334,13 @@ impl Refusals {
             let id = refused.client_change_id.clone();
             refusals.for_good.push((id, refused.reason.clone()));
         }
-        refusals.behind_checkpoint.sort();
-        refusals.behind_checkpoint.dedup();
+        for records in [
+            &mut refusals.pull_asked.behind_checkpoint,
+            &mut refusals.pull_asked.deleted,
+        ] {
+            records.sort();
+            records.dedup();
+        }
         refusals
     }
 }

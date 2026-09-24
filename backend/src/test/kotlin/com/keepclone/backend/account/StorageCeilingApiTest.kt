@@ -166,6 +166,22 @@ class StorageCeilingApiTest @Autowired constructor(
     }
 
     @Test
+    fun `a record the account deleted is refused as deleted however full the account is`() {
+        val recordId = newRecordId()
+        pushed(snapshot(recordId, UUID.randomUUID(), payload(10)))
+        api.purgeRecord(deviceA, recordId)
+        limitTo(0)
+        val edit = UUID.randomUUID()
+
+        val ack = pushed(snapshot(recordId, edit, payload(10)))
+
+        // Told `account_full`, the device would wait for room that storing
+        // the edit would never make right; told the record is deleted, it
+        // pulls the tombstone and keeps the edit as a note of its own.
+        assertThat(refusals(ack)).containsExactly(edit to "record_deleted")
+    }
+
+    @Test
     fun `an upload that brings the account exactly to its limit is stored`() {
         limitTo(16)
         val bytes = blob(16)

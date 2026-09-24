@@ -10,7 +10,7 @@ use keepclone_document::{
     Devices, LabelEntry, Labels, MapRecord, Settings, SyncSurface,
 };
 use keepclone_sync::{
-    CheckpointPolicy, Edited, Method, RecordType, new_random_id,
+    CheckpointPolicy, Edited, HoldReason, Method, RecordType, new_random_id,
 };
 use support::*;
 
@@ -757,6 +757,74 @@ fn a_tombstone_carries_a_record_the_settings_left_into_the_adopted_one() {
     for name in ["Taxes", "Trips", "Work"] {
         assert!(names.iter().any(|shown| shown.contains(name)), "{names:?}");
     }
+}
+
+/// The same write, sent on the way to the background after the purge and
+/// before the tablet pulled it: refused, it is still in the record the
+/// tablet stores, and the tombstone's merge keeps it.
+#[test]
+fn a_labels_write_refused_as_deleted_reaches_the_adopted_record() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let mut phone = account.device();
+    let (from_laptop, from_phone) =
+        both_records_reach_the_server(&mut laptop, &mut phone, create_label);
+    let mut tablet = account.device();
+    tablet.pass();
+    let (adopted, losing) =
+        adopted_and_losing(&mut tablet, &from_laptop, &from_phone);
+    add_label(&mut tablet, &losing, "Trips");
+    let creator = if losing == from_laptop {
+        &mut laptop
+    } else {
+        &mut phone
+    };
+    creator.settle();
+    creator.settle();
+
+    tablet.exit();
+    let refused = account.server.refusals();
+    assert!(
+        refused.contains(&"record_deleted".to_owned()),
+        "{refused:?}"
+    );
+    tablet.settle();
+
+    assert!(tablet.record(&losing).is_none());
+    assert!(only_a_tombstone_is_left(&account, &losing));
+    let names: Vec<String> = entries_of(&mut tablet, &adopted)
+        .iter()
+        .map(|entry| format!("{entry:?}"))
+        .collect();
+    assert!(
+        names.iter().any(|shown| shown.contains("Trips")),
+        "{names:?}"
+    );
+}
+
+/// A record re-created here under an id whose tombstone this device has
+/// already pulled: the pull the refusal asks for cannot end it, and the
+/// server refuses the same rows for as long as the tombstone lives.
+#[test]
+fn a_record_refused_as_deleted_that_the_pull_does_not_end_is_held() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    laptop.set("theme", "dark");
+    laptop.settle();
+    let id = laptop.settings_id();
+    laptop.engine.delete_record(&id).unwrap();
+    laptop.pass();
+    laptop.set("theme", "light");
+
+    laptop.settle();
+
+    let held = laptop.status().held;
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].reason, HoldReason::RejectedPermanently);
+    assert_eq!(held[0].error_type.as_deref(), Some("record_deleted"));
+    account.server.clear_requests();
+    laptop.settle();
+    assert_eq!(account.server.pushes(), 0);
 }
 
 /// A device reading a pointer written before another device's had arrived

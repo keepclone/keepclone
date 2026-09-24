@@ -177,8 +177,10 @@ SD  sync_pass
                       rejected-permanently stays until retry_rejected or a
                       later edit supersedes it
 10 push               one batch in outbox order; stored rows retired,
-                      refused records held; account_full and
-                      pulled_through_seq_behind_checkpoint keep rows queued
+                      refused records held; account_full,
+                      pulled_through_seq_behind_checkpoint and
+                      record_deleted keep rows queued, the last two
+                      answered by one pull in the same pass
 11 echo               an ack contiguous with the cursor moves the cursor
                       past this device's own rows
 12 compact            every note owing it that is not open and has nothing
@@ -582,8 +584,36 @@ this device's next push: dropped.
 device's own delete forever answered by the server, and makes no copy:
 the person here asked for it. An account record's tombstone makes none
 either. A delta this device pushes after the tombstone reached the
-server — the purge landing between this device's pull and its push —
-is not caught here: the server stores it under the purged id.
+server — the purge landing between this device's pull and its push, or
+an exit flush that pushes without pulling — is refused `record_deleted`
+and stays owed, so the tombstone the next pull brings finds it here
+(the next section).
+
+## `record_deleted` is answered by a pull, and held only when the pull cannot end it
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/push.rs
+```
+
+The server refuses a push for a record it holds a tombstone for. Any
+code `Refusals::of` does not know is held `rejected-permanently`, and a
+held row of a note would still be copied when the tombstone came —
+`owes_an_edit` counts held rows — but would show meanwhile as a record
+that could not be sent, with a retry the server refuses. So
+`record_deleted` keeps the rows queued, like `account_full` and
+`pulled_through_seq_behind_checkpoint`. A push that may pull pulls once
+for both of the latter two, not once each; the tombstone that pull
+brings runs `apply_tombstone`, whose copy reads the rows still owed,
+and forgets the record with them. A record still in the outbox after
+that pull is one whose tombstone was already behind this device's
+cursor — a record re-created here under the id, which only
+`delete_record` on the settings record's derived id reaches — and
+nothing ends it while the tombstone lives, so its rows are held
+`rejected-permanently` with `record_deleted` as the reason. The exit
+flush without a pull does none of this: the rows wait, queued, and the
+next pass pulls before it pushes.
 
 ## A write that removes a name cuts its record's history
 
@@ -771,7 +801,8 @@ trait.
 
 `core/crates/keepclone-core/tests/live_sync.rs` (the settings record: the
 wire's own cases), `live_convergence.rs` (every record as a document:
-the convergence table, labels, device names, bootstrap and the horizon)
+the convergence table, labels, device names, bootstrap, the horizon, and
+an exit flush refused `record_deleted` coming back as a copy)
 and `live_attachments.rs` (the blob store's three calls), over the
 shared `tests/live_support/`. Every test is `#[ignore]`, reads
 `KEEPCLONE_SERVER_URL` and fails when it is unset or the server does not

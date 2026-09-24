@@ -39,11 +39,23 @@ occupied so a client can tell its own writes from a sibling's.
 
 **`pull`'s cursor keeps advancing** even when a page comes back empty.
 
+**A record the account holds a tombstone for is refused**, as
+`record_deleted` on every row and with no field, and the rest of the
+batch is stored
+([ADR-0013](../../../../doc/adr/0013-deletion-via-tombstone-and-purge.md)).
+The check is the second in `refusedRecords`, after shape and before the
+checkpoint's position and the room, so a deleted record is never charged
+against the room nor told `account_full`. `tombstonedRecordIds` asks once
+per push, under the lock, and reads `record_id` and `deleted` alone. A
+replay of a row the purge deleted is refused with the rest; once the
+tombstone is collected, nothing is refused.
+
 **A record that would carry the account past its storage limit is
 refused**, as `account_full` with no field, and every group that fits is
 stored beside it
 ([ADR-0035](../../../../doc/adr/0035-an-accounts-storage-is-bounded.md)).
-The check is the second in `refusedRecords`, after shape, under the
+The check is the last in `refusedRecords`, after shape, the tombstone and
+the checkpoint's position, under the
 advisory lock push already holds. A group carrying a checkpoint that does
 not fit is measured net of its compaction inside a savepoint and charged
 only its growth, so a checkpoint that frees at least what it adds is stored
