@@ -436,6 +436,132 @@ fn a_stamp_older_than_the_history_reads_as_its_newest() {
     assert_eq!(session.note().updated_at, Some(START + 3 * DAY));
 }
 
+// ---- what a blank document takes, and one holding history -------------
+//
+// A blank document is answered before the bytes are read
+// (`core/doc/architecture/document.md`, "Loro's blob metadata is a decode
+// of the blob"), so these pin that every import still answers as the
+// bytes deserve, whichever document they go into.
+
+/// Rows no reader can open: garbage, a good row with one byte flipped,
+/// and a good row cut short.
+fn unreadable_rows(good: &[u8]) -> [Vec<u8>; 3] {
+    let mut flipped = good.to_vec();
+    let middle = flipped.len() / 2;
+    flipped[middle] ^= 0xff;
+    let truncated = good[..good.len() - 1].to_vec();
+    [b"garbage".to_vec(), flipped, truncated]
+}
+
+#[test]
+fn an_unreadable_row_leaves_a_blank_document_blank_to_open_a_good_one() {
+    let aged = aged_note();
+    let good = aged.phone.document().export_local().unwrap();
+    let empty = LoroDocument::blank(OBSERVER).version();
+
+    for unreadable in unreadable_rows(&good) {
+        let mut document = LoroDocument::blank(OBSERVER);
+
+        let refused = document.import(&unreadable);
+
+        assert_eq!(refused, Err(DocumentError::MalformedBytes));
+        assert_eq!(document.version(), empty);
+        assert_eq!(document.updated_at(), None);
+        assert!(document.import(&good).unwrap().applied);
+        assert_eq!(document.note(), aged.phone.note());
+    }
+}
+
+#[test]
+fn an_unreadable_row_opens_nothing_from_local() {
+    let aged = aged_note();
+    let good = aged.phone.document().export_local().unwrap();
+
+    for unreadable in unreadable_rows(&good) {
+        let refused = LoroDocument::from_local(OBSERVER, &unreadable);
+
+        assert!(matches!(refused, Err(DocumentError::MalformedBytes)));
+    }
+}
+
+#[test]
+fn a_compacted_row_opens_as_the_note_it_was_compacted_from() {
+    let aged = aged_note();
+    let before = aged.phone.note();
+    let mut phone = aged.phone.into_document();
+    phone.compact_to(HORIZON).unwrap();
+    let row = phone.export_local().unwrap();
+
+    let opened = LoroDocument::from_local(OBSERVER, &row).unwrap();
+
+    assert_eq!(opened.note(), before);
+    assert!(same_version(&opened.version(), &phone.version()).unwrap());
+}
+
+#[test]
+fn a_delta_from_the_start_opens_into_a_blank_document() {
+    let aged = aged_note();
+    let mut blank = LoroDocument::blank(OBSERVER);
+    let everything = aged.phone.document().export_delta(&blank.version());
+    let everything = everything.unwrap();
+
+    let outcome = blank.import(&everything).unwrap();
+
+    assert!(outcome.applied && !outcome.pending);
+    assert_eq!(blank.note(), aged.phone.note());
+}
+
+/// The version counts only what is applied, so the cut check reads this
+/// document as blank; Loro does not, since the parked delta has already
+/// registered its containers (`OpLog::is_empty`, loro 1.16.0), and so it
+/// parks the checkpoint beside the delta rather than open it.
+///
+/// A defect, pinned as it answers today: `B143` fixes it, and flips the
+/// assertion on the outcome.
+#[test]
+fn a_blank_document_holding_a_waiting_delta_parks_a_checkpoint_too() {
+    let aged = aged_note();
+    let waiting = aged
+        .phone
+        .document()
+        .export_delta(&aged.laptop_saw)
+        .unwrap();
+    let mut blank = LoroDocument::blank(OBSERVER);
+    assert!(blank.import(&waiting).unwrap().pending);
+    let empty = blank.version();
+
+    let outcome = blank.import(&horizon_checkpoint(&aged)).unwrap();
+
+    assert!(!outcome.applied && outcome.pending);
+    assert!(same_version(&blank.version(), &empty).unwrap());
+    assert!(blank.note().lines.is_empty());
+}
+
+#[test]
+fn a_document_compacted_at_the_horizon_takes_that_checkpoint_as_nothing() {
+    let aged = aged_note();
+    let checkpoint = horizon_checkpoint(&aged);
+    let mut phone = aged.phone.into_document();
+    phone.compact_to(HORIZON).unwrap();
+    let version = phone.version();
+
+    let outcome = phone.import(&checkpoint).unwrap();
+
+    assert!(!outcome.applied && !outcome.pending);
+    assert_eq!(phone.version(), version);
+}
+
+#[test]
+fn a_document_holding_history_takes_another_devices_full_row() {
+    let mut aged = aged_note();
+    let row = aged.phone.document().export_local().unwrap();
+
+    let outcome = aged.tablet.import(&row).unwrap();
+
+    assert!(outcome.applied && !outcome.pending);
+    assert_eq!(texts(&aged.tablet), texts(&aged.phone));
+}
+
 #[test]
 fn a_local_export_keeps_the_history_a_delta_is_exported_from() {
     let aged = aged_note();

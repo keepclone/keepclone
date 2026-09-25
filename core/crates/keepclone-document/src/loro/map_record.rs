@@ -256,18 +256,21 @@ impl SyncSurface for MapRecord {
 }
 
 /// Whether a checkpoint's cut is where this record's own history starts,
-/// `None` for bytes that are no row at all.
+/// `None` for bytes that are no row at all, which only a record holding
+/// history reads.
 ///
 /// A record holding history from anywhere else has to be rebuilt on the
 /// cut rather than merge it: Loro merges what it can reach, which would
 /// leave this device holding the changes the cut exists to drop. A record
-/// holding nothing opens from any checkpoint, and a delta or a
+/// holding nothing opens from any checkpoint, and is answered before the
+/// blob is read, for the reason `horizon::reaches_cut` gives; a delta or a
 /// whole-history checkpoint carries no cut to compare.
 fn cuts_where_this_record_starts(doc: &LoroDoc, bytes: &[u8]) -> Option<bool> {
+    if doc.oplog_vv().is_empty() {
+        return Some(true);
+    }
     let meta = LoroDoc::decode_import_blob_meta(bytes, true).ok()?;
-    if meta.mode != EncodedBlobMode::ShallowSnapshot
-        || doc.oplog_vv().is_empty()
-    {
+    if meta.mode != EncodedBlobMode::ShallowSnapshot {
         return Some(true);
     }
     Some(doc.shallow_since_frontiers() == meta.start_frontiers)
@@ -292,4 +295,33 @@ fn loro_value(value: MapValue) -> LoroValue {
 
 fn refused(error: impl std::fmt::Display) -> DocumentError {
     DocumentError::Refused(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use loro::LoroDoc;
+
+    use super::{ENTRIES, cuts_where_this_record_starts};
+
+    /// As `horizon.rs`'s twin says: bytes the metadata read refuses.
+    const UNREADABLE: &[u8] = b"no row at all";
+
+    #[test]
+    fn a_blank_record_is_answered_without_reading_the_bytes() {
+        let blank = LoroDoc::new();
+
+        let answer = cuts_where_this_record_starts(&blank, UNREADABLE);
+
+        assert!(LoroDoc::decode_import_blob_meta(UNREADABLE, true).is_err());
+        assert_eq!(answer, Some(true));
+    }
+
+    #[test]
+    fn a_record_holding_history_reads_the_bytes_it_is_given() {
+        let held = LoroDoc::new();
+        assert!(held.get_map(ENTRIES).insert("theme", "dark").is_ok());
+        held.commit();
+
+        assert_eq!(cuts_where_this_record_starts(&held, UNREADABLE), None);
+    }
 }

@@ -165,6 +165,46 @@ fn bytes_that_are_no_row_of_a_record_are_refused() {
     );
 }
 
+#[test]
+fn an_unreadable_row_leaves_a_blank_record_blank_to_open_a_good_one() {
+    let (laptop, _) = two_devices();
+    let good = laptop.export_checkpoint().unwrap();
+    let mut flipped = good.clone();
+    let middle = flipped.len() / 2;
+    flipped[middle] ^= 0xff;
+    let truncated = good[..good.len() - 1].to_vec();
+    let empty = MapRecord::new(THIRD).version();
+
+    for unreadable in [b"garbage".to_vec(), flipped, truncated] {
+        let mut record = MapRecord::new(THIRD);
+
+        let refused = record.import(&unreadable);
+
+        assert_eq!(refused, Err(DocumentError::MalformedBytes));
+        assert_eq!(record.version(), empty);
+        assert!(record.entries().is_empty());
+        assert!(record.import(&good).unwrap().applied);
+        assert_eq!(record.entries(), laptop.entries());
+        assert!(matches!(
+            MapRecord::from_checkpoint(THIRD, &unreadable),
+            Err(DocumentError::MalformedBytes)
+        ));
+    }
+}
+
+#[test]
+fn a_blank_record_opens_from_a_cut() {
+    let (mut laptop, _) = two_devices();
+    laptop.set("theme", text("dark"), 300).unwrap();
+    let cut = laptop.cut().unwrap();
+    let mut blank = MapRecord::new(THIRD);
+
+    let outcome = blank.import(&cut).unwrap();
+
+    assert!(outcome.applied && !outcome.pending);
+    assert_eq!(blank.entries(), laptop.entries());
+}
+
 // ---- the cut ------------------------------------------------------------
 
 #[test]

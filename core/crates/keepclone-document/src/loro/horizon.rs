@@ -66,14 +66,53 @@ fn first_open_change(doc: &LoroDoc, cut: &VersionVector) -> Option<(u64, i32)> {
 /// document that does not would take the checkpoint's changes as waiting
 /// for dependencies that never come: Loro reports them pending, not
 /// refused. A blank document is opened from the checkpoint and needs
-/// none; a delta or a full snapshot has no cut.
+/// none; a delta or a full snapshot has no cut. `None` for bytes that
+/// are no row, which only a document holding history reads.
+///
+/// The blank check comes first because Loro's metadata is a decode of
+/// the whole blob, and every row decode imports into a blank document;
+/// its import makes every check the metadata would
+/// (`core/doc/architecture/document.md`, "Loro's blob metadata is a
+/// decode of the blob").
 pub(super) fn reaches_cut(doc: &LoroDoc, bytes: &[u8]) -> Option<bool> {
+    if doc.oplog_vv().is_empty() {
+        return Some(true);
+    }
     let meta = LoroDoc::decode_import_blob_meta(bytes, true).ok()?;
-    if meta.mode != EncodedBlobMode::ShallowSnapshot
-        || doc.oplog_vv().is_empty()
-    {
+    if meta.mode != EncodedBlobMode::ShallowSnapshot {
         return Some(true);
     }
     let held = doc.oplog_vv();
     Some(meta.start_frontiers.iter().all(|id| held.includes_id(id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use loro::LoroDoc;
+
+    use super::reaches_cut;
+
+    /// Bytes Loro's metadata read refuses: an answer for them can only
+    /// come from not reading them. No Loro hook counts a decode, so this
+    /// is the one witness that a blank document costs no metadata read.
+    const UNREADABLE: &[u8] = b"no row at all";
+
+    #[test]
+    fn a_blank_document_is_answered_without_reading_the_bytes() {
+        let blank = LoroDoc::new();
+
+        let answer = reaches_cut(&blank, UNREADABLE);
+
+        assert!(LoroDoc::decode_import_blob_meta(UNREADABLE, true).is_err());
+        assert_eq!(answer, Some(true));
+    }
+
+    #[test]
+    fn a_document_holding_history_reads_the_bytes_it_is_given() {
+        let held = LoroDoc::new();
+        assert!(held.get_text("body").insert(0, "tea").is_ok());
+        held.commit();
+
+        assert_eq!(reaches_cut(&held, UNREADABLE), None);
+    }
 }

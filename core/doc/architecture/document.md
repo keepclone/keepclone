@@ -1780,12 +1780,79 @@ Importing a shallow snapshot whose cut lies after history this document
 does not hold does not fail in Loro: it answers `Ok` with the import
 pending, the snapshot's changes parked inside the document waiting for
 dependencies no row will ever bring. `LoroDocument::import` therefore
-reads the blob's metadata first (`LoroDoc::decode_import_blob_meta`): a
-shallow snapshot whose start frontiers this document's version does not
-include is refused as `BehindCut` with nothing applied. A blank document,
-a delta and a full snapshot pass through. A device holding the history
+asks `horizon::reaches_cut` first. A blank document passes before
+anything of the blob is read (the trap below); a document holding
+history reads the blob's metadata (`LoroDoc::decode_import_blob_meta`),
+and a shallow snapshot whose start frontiers this document's version
+does not include is refused as `BehindCut` with nothing applied. A
+delta and a full snapshot pass through. A device holding the history
 imports the same checkpoint
 (`full_history_imports_a_checkpoint_cut_at_the_horizon`).
+
+### Loro's blob metadata is a decode of the blob
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/horizon.rs
+    - core/crates/keepclone-document/src/loro/map_record.rs
+```
+
+`LoroDoc::decode_import_blob_meta` reads no header alone. For a
+snapshot it builds a throwaway document and decodes the blob's whole
+change store into it, checking every block's checksum and reading every
+block's header; for updates it parses every change. It is also the only
+public way to the blob's mode and start frontiers. Asked before an
+import, it makes the import read the blob twice.
+
+So the two checks that need it, `horizon::reaches_cut` and
+`map_record::cuts_where_this_record_starts`, ask first whether the
+document is blank, and a blank one is answered without reading the
+blob. That is every row decode (`from_local`, `from_checkpoint`) and
+the first import of `for_editing`. Nothing is lost: on a blank document
+`LoroDoc::import` makes every check the metadata makes (the envelope
+checksum, the same change-store or updates decode, the same refusal of
+outdated formats), and a failed snapshot import resets the document to
+empty. Unreadable bytes are still `MalformedBytes`, and the document
+stays blank
+(`an_unreadable_row_leaves_a_blank_document_blank_to_open_a_good_one`).
+That test's three rows (garbage, a flipped byte, a truncation) are
+refused at Loro's envelope, on its magic bytes or its xxh32 checksum,
+before any decode; the reset after a decode that fails inside a valid
+envelope (`fast_snapshot.rs:250-254`, loro-internal 1.16.0) is read
+from the source, and no test reaches it, since forging the checksum is
+not worth a dependency. The unit tests beside each check pin the order: a blank document is
+answered `Some(true)` for bytes the metadata refuses.
+
+A document holding history still reads the metadata, because its answer
+needs the mode and the start frontiers. That includes the second import
+of a compacted row's `for_editing` and the store's keystroke deltas,
+each an updates blob parsed twice.
+
+"Blank" is an empty version, which counts only applied changes. A
+document holding nothing but a parked delta reads as blank, and Loro,
+for which the delta's containers already make it not empty, parks a
+checkpoint beside the delta rather than open it; the order of the check
+does not change that. That is a defect, pinned as it answers today
+(`a_blank_document_holding_a_waiting_delta_parks_a_checkpoint_too`);
+`B143` fixes it.
+
+What it is worth, timed in release on the 200-line note of
+`keystroke_over_a_session.rs`, the metadata read and the decode
+interleaved on the same row:
+
+```text
+keystrokes held            0     400     800    1200    1600
+from_local (no read), µs  110     872    1694    2587    3618
+metadata of the row       45      50      64      82      98
+its updates, imported     52     135     208     279     358
+metadata of the updates   29      47      62      77      92
+```
+
+The read cost a fresh row 40% more than its decode and a typed-in one
+3-6%, inside the ±30% band the measurement row is read with; it added
+a quarter to a half to the import of a full row's updates that
+`for_editing` makes.
 
 ### A map record's cut is refused by the crate, never by Loro
 
