@@ -274,6 +274,43 @@ counter must not become a way to change the pass. Who classifies them is
 [`application-api.md`](application-api.md), where the two axes and the
 ladder live.
 
+## One record pass is in flight per device, and the engine does not refuse a second
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/pass.rs
+    - core/crates/keepclone-sync/src/push.rs
+```
+
+A record pass (`sync_pass` or `flush_on_exit`) is written as the only
+one in flight, and both its echo rule and its bookkeeping depend on
+that. `record_ack` concludes "nothing interleaved" from
+`first_seq == cursor + 1`, but the stored cursor cannot see a pull
+already sent from it. Suppose a second pass has read the cursor and is
+waiting for its page. The ack steps the cursor over this device's rows
+and retires their outbox rows. The page then brings those rows back
+with neither an own sequence nor an outbox row to recognise them by,
+so they are imported as foreign work and counted as received.
+`record_ack` also retires every row of the batch it sent from its own
+list. A row another pass's pull already retired is therefore retired
+again, and a delta's size counts twice toward the checkpoint rule. And
+a pass's state lives on the engine, where any second pass shares it:
+`pass_moved` is cleared at the top of each pass, and there is only one
+`own_sequences`, one `received_records` and one `pulled_to_end` (which
+the transfer pass reads) for both passes. A checkpoint's
+`pulled_through_seq` is not at risk, because it is read in the
+transaction that exports it
+([ADR-0040](../../../doc/adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
+r12).
+
+Nothing in the engine keeps a second one out: `&mut self` on both entry
+points is the whole guard, and it holds only while a pass holds the
+engine across its waits. A caller that lets a pass wait at the network
+while commands are served (ADR-0038, "One writer, and what it
+serialises") keeps its own one-pass guard, and a second request while
+one is out is coalesced rather than started.
+
 ## A checkpoint is sealed only in a sync that pulled
 
 ```yaml

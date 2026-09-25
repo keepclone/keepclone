@@ -17,10 +17,12 @@ built_note: >-
   a command vocabulary over a session with three explicit phases in
   front of it, so one `dispatch` carries the whole path from a server
   address to an open account (F107, F108, F109, T026). Not built:
-  search, the DOM shell, the re-plumbed Flutter shell, and the deletion
+  search, a pass that waits at the network without holding the core,
+  a command's read before it writes inside the transaction that
+  writes, the DOM shell, the re-plumbed Flutter shell, and the deletion
   of the Dart underside.
 decided: 2026-09-16
-revised: [2026-09-16, 2026-09-17, 2026-09-20, 2026-09-21, 2026-09-22]
+revised: [2026-09-16, 2026-09-17, 2026-09-20, 2026-09-21, 2026-09-22, 2026-09-26]
 rationale:
   - id: r1
     kind: preference
@@ -89,6 +91,26 @@ rationale:
       early. Whichever shell runs first shapes the facade and the other
       may move it; moving a facade is core work with tests behind it,
       redoing a user interface is not.
+  - id: r8
+    kind: logical
+    claim: >-
+      The core has one database writer on every platform and one owner
+      of it, the phone's actor or the browser's worker, and what the
+      owner serialises is storage transactions, not network waits. So
+      every guarantee a command or a pass relies on stands on one
+      transaction; none may be argued from "one command at a time, a
+      pull only inside a pass", which holds only while a pass holds
+      the core across its waits.
+  - id: r9
+    kind: empirical
+    claim: >-
+      Every write a pass makes is one short transaction — a pull page
+      and its cursor, an ack and its cursor, the seal, the gate,
+      compaction — and its awaits sit between transactions, never inside
+      one (`core/crates/keepclone-sync/src/pass.rs`, `push.rs`). The
+      store is consistent at every network wait; what spans the waits is
+      the borrow, not a unit of work.
+    evidence: ../design-notes/2026-09-26-sync-off-the-command-path.md
 alternatives:
   - name: Keep Flutter web and make its shell web-shaped
     rejected_because: >-
@@ -126,6 +148,45 @@ alternatives:
       Smaller and a good fit for a worker-driven state model, but the
       editor bindings and the agents' fluency favour React; the shell is
       thin enough that this is the smaller decision.
+  - name: Two connections, a command task and a sync task (the outbox as usually built)
+    rejected_because: >-
+      The browser's storage holds its file through one exclusive
+      handle, so a second connection is refused there; the open note's
+      kept copy would sit with the commands and the seal with sync, so
+      a pass decodes the row again; the engine would have to be Send;
+      and there would be two writers to reason about.
+  - name: A sync thread with its own connection, on the phone
+    rejected_because: >-
+      The two connections' costs plus a thread, and keeping the seal on
+      the kept copy sends it back to the owner's thread, which is a
+      parked pass with its futures kept elsewhere.
+  - name: Two database files, sync's tables in one of their own
+    rejected_because: >-
+      A note's document, its due date and its outbox row are one row
+      set, and ADR-0016 writes an edit and its dirty mark in one
+      transaction; across two files that is two commits with a window
+      between them, which is the durability the split would lose.
+  - name: A persistent command queue
+    rejected_because: >-
+      It makes a command waiting behind a network wait survive a kill,
+      but the command still waits; the edit is durable in its own
+      transaction already, and a second durable copy of intent is a
+      second store to keep in step with the first.
+  - name: Batching edits in the shell
+    rejected_because: >-
+      It hides the wait from the field and not from what is drawn from
+      an answer — a checklist line's row, undo, a pin — and an unsent
+      batch is shell memory that a killed process takes with it.
+  - name: Handing sync to the operating system's background scheduler
+    rejected_because: >-
+      ADR-0021 stands: sync runs in the foreground. The wait leaves the
+      command path, not the app.
+  - name: Bounding the hold alone, with request timeouts and a transfer budget
+    rejected_because: >-
+      It bounds the wait and cannot remove it: a picture upload still
+      holds every command for its own length. The bounds are kept
+      beside the parked pass, which without them holds its one-pass
+      guard for as long as a silent server likes.
 refines:
   - ADR-0009
   - ADR-0010
@@ -257,6 +318,67 @@ first time; the keychain is a port the shell fills, and the picker is
 the shell's own — it hands the core the bytes it picked with the size
 its platform decoder measured, so nothing calls back into a shell.
 
+## One writer, and what it serialises
+
+The core has one database writer on every platform, and one owner of
+it: the phone's actor thread, the browser's worker. What the owner
+serialises is storage transactions, not network waits. A network wait
+is not a step and holds nothing: while a pass waits for the server the
+owner serves the next command, and the pass takes its next step when
+the answer arrives.
+
+```text
+SD  a keystroke while a pass waits at the network
+
+ shell            owner (actor or worker)                 server
+   | Edit ------->| merge the edit (one transaction)        |
+   |<----- Edited |                                         |
+   | SyncPass --->| Accepted; the pass sends its request -->|
+   | Edit ------->| merge the edit (one transaction)        |
+   |<----- Edited |                                         |
+   |              |<------------------------------ a page --|
+   |              | apply the page and its cursor (one tx)  |
+   |              |   ... each step one transaction ...     |
+   |<- PassFinished (an event; the status read is the truth)|
+```
+
+Commands are answered in the order they were sent. A command whose
+work is the network — a sync pass, a transfer pass, the device list, a
+revocation, a picture's bytes — is parked at the network and answered
+outside the ordered lane, so nothing in that lane waits behind it. A
+pass answers that it was accepted and reports its end as an event. The
+contract is the same for both bindings.
+
+**Every guarantee stands on one transaction.** None may be argued from
+"one command at a time, a pull only inside a pass": that holds only
+while a pass holds the core across its waits, which is what this record
+refuses. A command that reads before it writes — `DeleteForever`'s
+trash stamp, `PurgeLabel`'s label, `MoveNote`'s neighbours after a
+refusal — reads in the transaction that writes. A pass's steps are one
+transaction each, so the store is consistent at every wait, and a
+keystroke landing between a pull and the open note's refresh is the
+document's to merge
+([ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md)). One record
+pass in flight per device is a guard the pass keeps, not a side effect
+of the owner: the ack's echo and what a pass keeps between its steps
+rest on it.
+
+**Why one writer.** The browser's storage holds its file through an
+exclusive handle, and a second connection is refused; the drivers that
+admit one cost a keystroke's commit speed, one browser's support, or a
+second path into storage. And
+[ADR-0016](0016-snapshot-cadence-and-retention.md) writes an edit and
+its dirty mark in one transaction, which is why a killed process loses
+nothing it committed; sync's tables are the same rows, so they cannot
+move to a writer of their own without two commits and a window between
+them. A sync beside the commands shares their writer and takes turns
+with them, one transaction at a time.
+
+**Not settled here:** how a pass keeps its borrow of the state off each
+await — released before every wait, where a missed release is a panic
+at run time, or the pass as a state machine with re-entry points, which
+the compiler checks at the price of a rewrite of the pass.
+
 ## Toolchains
 
 Rust stable with `cargo-ndk` and the bridge's code generator, the
@@ -276,12 +398,19 @@ change only as the sync decisions they carry do
 design at the repository root, and what the Dart client knows about Keep,
 which the core's own pages and tests carry.
 
+A pass is written as steps between waits rather than as one call that
+holds the core, and every guarantee a command or a pass relies on is
+shown on one transaction rather than on the order commands arrive in.
+
 ## To change
 
 Adding a shell, a Tauri desktop or a second DOM framework, is a matter of
 consuming the core and is cheap. Putting a rule into a shell is refused by
 P001, not by this record. Replacing the core's language is the decision
 over again.
+A second writer — a connection, a thread or a file of its own — is this
+record's one-writer rule over again, and in the browser a different
+storage driver first.
 
 ## Relations
 
@@ -294,6 +423,8 @@ implemented once in Rust, and its no-isolate finding stops mattering because
 the unlock runs in a worker. Refines
 [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md): the lifecycle
 events it relies on are a port each shell fills.
+Its foreground rule stands where sync leaves the command path: the wait
+leaves the commands, not the app.
 
 Supersedes [ADR-0022](0022-features-are-modules.md), whose modules were the
 Flutter tree's wiring; the core has crates and the shells have components.
@@ -302,6 +433,20 @@ keeping what a browser cannot hold and dropping how the Flutter build
 worked around it.
 
 ## Revisions
+
+- **2026-09-26** — The owner of the core serialises storage
+  transactions, not network waits (r8, r9, "One writer, and what it
+  serialises"). r2, r4 and r5 stand as written; what changes is what
+  "reached by messages" was taken to guarantee. The revision withdraws
+  the reading that a pass may hold the core across its waits, and every
+  guarantee argued from it — `DeleteForever`'s stamp read, `MoveNote`'s
+  neighbour read, an activity reported only after the pass. The hold is
+  the shape a pass takes when written as one `async fn` over `&mut self`,
+  and no decision chose it; each guarantee stands on one transaction
+  instead, and none may be argued from "one command at a time, a pull
+  only inside a pass". The
+  structures weighed and the one chosen are in
+  [`2026-09-26-sync-off-the-command-path.md`](../design-notes/2026-09-26-sync-off-the-command-path.md).
 
 - **2026-09-22** — This record no longer supersedes
   [ADR-0031](0031-a-card-from-the-core-a-layout-per-shell.md). "Layout
