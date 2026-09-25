@@ -466,6 +466,9 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         id: &str,
         now: Timestamp,
     ) -> Result<(), AccountError> {
+        if self.nothing_reached(id)? {
+            return Ok(());
+        }
         let Some(stored) = self.engine.read_note(id)? else {
             self.open_notes.remove(id);
             self.changed_open_notes.insert(id.to_owned());
@@ -488,6 +491,35 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             self.changed_open_notes.insert(id.to_owned());
         }
         Ok(())
+    }
+
+    /// Whether the refresh may pass the open note over: no reset waits
+    /// for it, and the engine's kept copy still describes its row and
+    /// stands at the session's version
+    /// ([`keepclone_sync::SyncEngine::kept_note_is_current`]). The copy
+    /// is exactly the decode of the row it describes, so the row holds
+    /// what the copy holds, and at the session's version that is nothing
+    /// the session lacks — whoever wrote the row, and however.
+    ///
+    /// A waiting reset is refused first as a guard: the reset rewrote the
+    /// row with changes the session lacks, which the bytes and the
+    /// version already refuse, so no test can tell it from its absence.
+    ///
+    /// **Nothing is read, imported or written then**, and the copy stays
+    /// in its slot: a write with nothing to import applies nothing, a
+    /// write that applies nothing drops the copy, and every step of the
+    /// tick after it would then decode the open note
+    /// (`core/doc/architecture/application-api.md`, "A tick reads the
+    /// open note from the kept copy").
+    fn nothing_reached(&mut self, id: &str) -> Result<bool, AccountError> {
+        if self.unapplied_resets.contains(id) {
+            return Ok(false);
+        }
+        let Some(session) = self.open_notes.get(id) else {
+            return Ok(false);
+        };
+        let version = session.document().version();
+        Ok(self.engine.kept_note_is_current(id, &version)?)
     }
 
     /// The open notes a pass has changed since this was last asked, in

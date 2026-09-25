@@ -2104,3 +2104,63 @@ fn a_transfer_that_asks_nothing_leaves_the_device_offline() {
     assert!(answer.is_offline);
     assert!(answer.last_attempt_failed);
 }
+
+// ---- the tick: what a pass and a transfer decode --------------------------
+
+/// A sync pass, a transfer pass and the keystroke after them, as the
+/// phone's schedule sends them while a note is open; answers how many
+/// stored note rows the three decoded.
+fn rows_a_tick_decodes(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+    note_id: &str,
+) -> u64 {
+    let before = shell.note_rows_decoded();
+    devices.clock.advance(INTERVAL);
+    assert!(matches!(
+        send(shell, Command::SyncPass),
+        Reply::PassFinished { .. }
+    ));
+    assert!(matches!(
+        send(shell, Command::TransferPass),
+        Reply::TransferFinished { .. }
+    ));
+    type_into(shell, note_id, "y");
+    shell.note_rows_decoded() - before
+}
+
+/// **The tick reads the open note from the kept copy.** Its row keeps
+/// every change the session made, so a decode of it costs more with
+/// every keystroke; a tick that pulls nothing and moves no picture, and
+/// the keystroke after it, decode it not at all. The device holds the
+/// open note and nothing else, so every decode counted is of that row.
+#[test]
+fn a_tick_that_moves_nothing_decodes_the_open_note_not_at_all() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = an_open_note_on_the_account(&mut shell);
+    type_into(&mut shell, &note_id, "x");
+
+    let decoded = rows_a_tick_decodes(&devices, &mut shell, &note_id);
+
+    assert_eq!(decoded, 0);
+}
+
+/// **A transfer that leaves every picture's delivery as it was rebuilds
+/// no view**: a card's only input a transfer can move is what this
+/// device still owes. What it decodes is its one walk of the notes and
+/// the count of pictures not on this device, each note once.
+#[test]
+fn a_transfer_that_moves_no_picture_decodes_each_note_for_its_walk_and_count() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    create_note(&mut shell);
+    create_note(&mut shell);
+    sync(&mut shell);
+    let before = shell.note_rows_decoded();
+
+    send(&mut shell, Command::TransferPass);
+
+    assert_eq!(shell.note_rows_decoded() - before, 2 * 2);
+}

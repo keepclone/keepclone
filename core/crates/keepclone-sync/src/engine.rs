@@ -2,11 +2,14 @@
 //! edit tells it, and what it reports. The pass is `pass.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use keepclone_crypto::blob_envelope::is_address;
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_ids::settings_id;
-use keepclone_document::{LoroDocument, MapRecord, Settings, SyncSurface};
+use keepclone_document::{
+    DocumentError, LoroDocument, MapRecord, Settings, SyncSurface, same_version,
+};
 use keepclone_storage::Storage;
 use keepclone_storage::rusqlite::Connection;
 
@@ -137,12 +140,14 @@ impl Edited<'_> {
 /// (`core/doc/architecture/storage.md`).
 ///
 /// It is a cache of the **stored** bytes and never a second live
-/// document. A seal builds its own from the row
-/// (`application-api.md`, "A seal never touches the live session"), and
-/// so do a pull, a fork, a compaction, a rebuild and a fetch; none of
-/// them is handed this copy, and none of them has to remember to drop
-/// it, because a copy is only used where the row is still byte for byte
-/// what it was decoded from.
+/// document. A keystroke's merge takes it and puts back what it wrote;
+/// a seal that does not cut, the transfer's walk of the notes and the
+/// count of pictures not on this device read it in place, because each
+/// runs on every tick and the row's decode grows with the note
+/// (`core/doc/architecture/sync.md`). A cutting seal, a pull, a fork, a
+/// compaction, a rebuild and a fetch build their own from the row. None
+/// of them has to remember to drop it, because a copy is only used where
+/// the row is still byte for byte what it was decoded from.
 pub(crate) struct KeptDocument {
     record_id: String,
     /// The row's `document` column, exactly as this copy came from it.
@@ -151,6 +156,47 @@ pub(crate) struct KeptDocument {
     /// decode rather than an edit, because the copy is simply not used.
     stored: Vec<u8>,
     document: RecordDocument,
+}
+
+/// Every decode of a stored note row the engine makes, whoever asks: a
+/// read, a merge, a seal, a pull, a fork, a compaction or a walk of the
+/// notes' pictures. It is the figure a sync tick is judged by
+/// ([`SyncEngine::note_rows_decoded`]), so every note-row decode in this
+/// crate goes through [`NoteRowDecodes::note`], and nothing else here
+/// calls `LoroDocument::from_local` on a row.
+///
+/// An atomic rather than a cell only so a `&` reaches it from inside a
+/// transaction that holds other fields of the engine; nothing races.
+#[derive(Default)]
+pub(crate) struct NoteRowDecodes(AtomicU64);
+
+impl NoteRowDecodes {
+    /// A stored note row as a document, on this device's peer, counted.
+    pub(crate) fn note(
+        &self,
+        peer: u64,
+        stored: &[u8],
+    ) -> Result<LoroDocument, DocumentError> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        LoroDocument::from_local(peer, stored)
+    }
+
+    /// A stored row of any record as its document; a note's is counted.
+    pub(crate) fn record(
+        &self,
+        peer: u64,
+        record_type: RecordType,
+        stored: &[u8],
+    ) -> Result<RecordDocument, DocumentError> {
+        Ok(match record_type {
+            RecordType::Note => RecordDocument::Note(self.note(peer, stored)?),
+            _ => RecordDocument::Map(MapRecord::from_local(peer, stored)?),
+        })
+    }
+
+    fn count(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 /// One slot, because a shell holds one note open at a time. A write of
@@ -192,19 +238,28 @@ impl KeptDocuments {
         });
     }
 
-    /// The kept note when it is `record_id` and `stored` is still the row
-    /// it was decoded from, read in place: a reader that is not the next
-    /// keystroke leaves the copy where that keystroke will look for it.
+    /// The kept document when it is `record_id`'s and `stored` is still
+    /// the row it was decoded from, read in place: a reader that is not
+    /// the next keystroke leaves the copy where that keystroke will look
+    /// for it, and never writes into it.
+    pub(crate) fn describing(
+        &self,
+        record_id: &str,
+        stored: &[u8],
+    ) -> Option<&RecordDocument> {
+        let kept = self.slot.as_ref()?;
+        let describes_the_row =
+            kept.record_id == record_id && kept.stored == stored;
+        describes_the_row.then_some(&kept.document)
+    }
+
+    /// [`KeptDocuments::describing`], for a reader that wants a note.
     pub(crate) fn note_describing(
         &self,
         record_id: &str,
         stored: &[u8],
     ) -> Option<&LoroDocument> {
-        let kept = self.slot.as_ref()?;
-        if kept.record_id != record_id || kept.stored != stored {
-            return None;
-        }
-        match &kept.document {
+        match self.describing(record_id, stored)? {
             RecordDocument::Note(note) => Some(note),
             RecordDocument::Map(_) => None,
         }
@@ -304,6 +359,7 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     pub(crate) open_records: BTreeSet<String>,
     /// The decoded document of an open record, for the next keystroke.
     pub(crate) kept: KeptDocuments,
+    pub(crate) note_rows: NoteRowDecodes,
     pub(crate) reset_records: BTreeSet<String>,
     /// The records a pull applied a row of since the last
     /// [`SyncEngine::take_received_records`].
@@ -357,6 +413,7 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             last_completed_pass: None,
             open_records: BTreeSet::new(),
             kept: KeptDocuments::default(),
+            note_rows: NoteRowDecodes::default(),
             reset_records: BTreeSet::new(),
             received_records: BTreeSet::new(),
             pulled_to_end: false,
@@ -390,6 +447,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             last_completed_pass: self.last_completed_pass,
             open_records: self.open_records,
             kept: self.kept,
+            note_rows: self.note_rows,
             reset_records: self.reset_records,
             received_records: self.received_records,
             pulled_to_end: self.pulled_to_end,
@@ -533,6 +591,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let peer = self.peer;
         let open = &self.open_records;
         let kept = &mut self.kept;
+        let rows = &self.note_rows;
         self.storage.transaction(|db| {
             let cadence =
                 cadence_millis(db, peer, &settings_id, default_cadence)?;
@@ -541,7 +600,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 let kept = Kept::editing(&mut *kept, held);
                 let due = now + cadence;
                 let changed =
-                    merge_edit(db, peer, record_id, edited, due, kept)?;
+                    merge_edit(db, peer, rows, record_id, edited, due, kept)?;
                 if changed && removing_a_name.contains(record_id) {
                     store::mark_cut_due(db, record_id)?;
                 }
@@ -566,6 +625,20 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// the same on a long note as on a short one.
     pub fn documents_decoded(&self) -> u64 {
         self.kept.decoded
+    }
+
+    /// How many times this engine has decoded a stored note row since it
+    /// was built, whoever asked: a read, a merge, a seal, a pull, a fork,
+    /// a compaction or a walk of the notes' pictures.
+    ///
+    /// Wider than [`SyncEngine::documents_decoded`], which counts only a
+    /// write's rebuild. It is how a caller checks what a pass or a
+    /// transfer costs in the one term that grows with a note: a tick
+    /// that moves nothing decodes the note a shell holds open not at all
+    /// (`core/doc/architecture/application-api.md`, "A tick reads the
+    /// open note from the kept copy").
+    pub fn note_rows_decoded(&self) -> u64 {
+        self.note_rows.count()
     }
 
     /// The record is closed: an edit it owes is due now rather than after
@@ -607,11 +680,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// device owes the delete of every blob it names (ADR-0014 §5).
     pub fn delete_record(&mut self, record_id: &str) -> Result<(), SyncError> {
         let peer = self.peer;
+        let rows = &self.note_rows;
         self.storage.transaction(|db| {
             let Some(mut record) = store::record(db, record_id)? else {
                 return Ok(());
             };
-            blobs::queue_deletes_of_note(db, peer, record_id)?;
+            blobs::queue_deletes_of_note(db, peer, rows, record_id)?;
             store::forget_record(db, record_id)?;
             record.tombstoned = true;
             record.due_at = None;
@@ -635,12 +709,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let peer = self.peer;
         let held = self.open_records.contains(note_id);
         let kept = Kept::editing(&mut self.kept, held);
+        let rows = &self.note_rows;
         self.storage.transaction(|db| {
             blobs::store_sealed(db, address, bytes, now)?;
             let cadence =
                 cadence_millis(db, peer, &settings_id, default_cadence)?;
             let edited = Edited::Note(edited);
-            merge_edit(db, peer, note_id, &edited, now + cadence, kept)?;
+            let due = now + cadence;
+            merge_edit(db, peer, rows, note_id, &edited, due, kept)?;
             Ok(())
         })
     }
@@ -665,13 +741,16 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let peer = self.peer;
         let held = self.open_records.contains(note_id);
         let kept = Kept::editing(&mut self.kept, held);
+        let rows = &self.note_rows;
         self.storage.transaction(|db| {
             let cadence =
                 cadence_millis(db, peer, &settings_id, default_cadence)?;
             let edited = Edited::Note(edited);
-            merge_edit(db, peer, note_id, &edited, now + cadence, kept)?;
+            let due = now + cadence;
+            merge_edit(db, peer, rows, note_id, &edited, due, kept)?;
             if is_address(address)
-                && !blobs::addresses_notes_name(db, peer)?.contains(address)
+                && !blobs::addresses_notes_name(db, peer, rows)?
+                    .contains(address)
             {
                 blobs::queue_delete(db, address)?;
             }
@@ -703,6 +782,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let peer = self.peer;
         let open = &self.open_records;
         let kept = &mut self.kept;
+        let rows = &self.note_rows;
         self.storage.transaction(|db| {
             let cadence =
                 cadence_millis(db, peer, &settings_id, default_cadence)?;
@@ -710,9 +790,10 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 let held = open.contains(record_id);
                 let kept = Kept::editing(&mut *kept, held);
                 let edited = Edited::Note(edited);
-                merge_edit(db, peer, record_id, &edited, now + cadence, kept)?;
+                let due = now + cadence;
+                merge_edit(db, peer, rows, record_id, &edited, due, kept)?;
             }
-            let named = blobs::addresses_notes_name(db, peer)?;
+            let named = blobs::addresses_notes_name(db, peer, rows)?;
             for address in dropped {
                 if is_address(address) && !named.contains(address) {
                     blobs::queue_delete(db, address)?;
@@ -750,8 +831,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     pub fn attachments_not_on_device(&mut self) -> Result<usize, SyncError> {
         let peer = self.peer;
         let kept = &self.kept;
+        let rows = &self.note_rows;
         self.storage
-            .transaction(|db| blobs::not_on_device(db, peer, kept))
+            .transaction(|db| blobs::not_on_device(db, peer, rows, kept))
     }
 
     /// What this device still owes the account, refused pictures
@@ -772,6 +854,41 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// one holds a state the note no longer has, and is opened again.
     pub fn take_reset_records(&mut self) -> BTreeSet<String> {
         std::mem::take(&mut self.reset_records)
+    }
+
+    /// Whether nothing can have reached `note_id` that a session at
+    /// `version` lacks: its row is stored and not deleted, it is still
+    /// byte for byte the row the kept copy was decoded from, and that
+    /// copy is at `version`. Decodes no note.
+    ///
+    /// **All three, and the row decides**, never what a pull says it
+    /// applied: a quarantine released, a keyring retry, a fetch and a cut
+    /// each write a row no received set names. The copy is exactly the
+    /// decode of the bytes it is keyed to, so a row it describes holds
+    /// what it holds; the version says the session holds that too. Bytes
+    /// alone are not enough: a keystroke merged into a row a pull wrote,
+    /// with no refresh between, leaves a copy that describes the row and
+    /// holds the pull's edit while the session does not.
+    ///
+    /// **The versions are compared as versions** ([`same_version`]): a
+    /// session and the copy that imported the same peers in another
+    /// order hold the same changes and encode them differently, and a
+    /// byte compare would decode the open note on every tick for a note
+    /// several devices write.
+    pub fn kept_note_is_current(
+        &mut self,
+        note_id: &str,
+        version: &[u8],
+    ) -> Result<bool, SyncError> {
+        let row = self.storage.transaction(|db| store::record(db, note_id))?;
+        let Some(row) = row.filter(|row| !row.tombstoned) else {
+            return Ok(false);
+        };
+        let Some(kept) = self.kept.note_describing(note_id, &row.document)
+        else {
+            return Ok(false);
+        };
+        Ok(same_version(&SyncSurface::version(kept), version)?)
     }
 
     /// The records a pull applied a row of since the last call, whether
@@ -890,6 +1007,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             now_millis: self.clock.now_millis(),
             settings_id: &self.settings_id,
             peer: self.peer,
+            note_rows: &self.note_rows,
         };
         let resets = &mut self.reset_records;
         self.storage
@@ -955,7 +1073,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         };
         let record_type = RecordType::from_wire(&record.record_type)
             .ok_or(SyncError::TypeMismatch)?;
-        Ok(Some(RecordDocument::from_local(
+        Ok(Some(self.note_rows.record(
             self.peer,
             record_type,
             &record.document,
@@ -1009,6 +1127,7 @@ fn bring_due_forward(
 pub(crate) fn merge_edit(
     db: &Connection,
     peer: u64,
+    note_rows: &NoteRowDecodes,
     record_id: &str,
     edited: &Edited<'_>,
     due_at: i64,
@@ -1032,7 +1151,7 @@ pub(crate) fn merge_edit(
         Some(document) => document,
         None => {
             kept.count_a_decode();
-            decoded(peer, record_type, &record.document)?
+            decoded(peer, note_rows, record_type, &record.document)?
         }
     };
     let edit = edited.export_delta(&document.version())?;
@@ -1055,13 +1174,14 @@ pub(crate) fn merge_edit(
 /// device holds no document of yet.
 fn decoded(
     peer: u64,
+    note_rows: &NoteRowDecodes,
     record_type: RecordType,
     stored: &[u8],
 ) -> Result<RecordDocument, SyncError> {
     if stored.is_empty() {
         return Ok(RecordDocument::blank(peer, record_type));
     }
-    Ok(RecordDocument::from_local(peer, record_type, stored)?)
+    Ok(note_rows.record(peer, record_type, stored)?)
 }
 
 /// How long an edit waits: the account's chosen cadence when the settings

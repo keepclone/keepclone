@@ -13,4 +13,4 @@ mod version;
 
 pub use document::LoroDocument;
 pub use map_record::{MapRecord, MapValue, Rebuild, ReplayedEntries};
-pub use version::peers_in_version;
+pub use version::{peers_in_version, same_version};

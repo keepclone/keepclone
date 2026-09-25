@@ -42,6 +42,26 @@ impl StoredRows {
             .unwrap();
     }
 
+    /// The note does not read once something writes other document
+    /// bytes into its row: a pull landing in it does, and a seal or an
+    /// acknowledgement does not, so the pass that pulls lands whole and
+    /// the refresh after it is what fails.
+    pub fn break_note_once_rewritten(&self, note_id: &str) {
+        let quoted = note_id.replace('\'', "''");
+        self.0
+            .execute_batch(&format!(
+                "CREATE TRIGGER {TRIGGER} AFTER UPDATE OF document \
+                 ON sync_records \
+                 WHEN new.record_id = '{quoted}' \
+                     AND old.document IS NOT new.document \
+                 BEGIN \
+                     UPDATE sync_records SET type = 'unreadable' \
+                     WHERE record_id = new.record_id; \
+                 END"
+            ))
+            .unwrap();
+    }
+
     /// The note reads again, and nothing breaks it any more.
     pub fn heal_note(&self, note_id: &str) {
         self.0

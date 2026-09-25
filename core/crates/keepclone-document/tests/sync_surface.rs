@@ -8,6 +8,7 @@ mod support;
 
 use keepclone_document::{
     Document, DocumentError, Heading, LoroDocument, Mark, Timestamp,
+    same_version,
 };
 use support::*;
 
@@ -16,6 +17,70 @@ fn typed(session: &mut Tested, text: &str) {
     session.caret_moved();
     let end = session.note().lines[0].text.len();
     session.insert_text(end, text).unwrap();
+}
+
+/// Eight devices' peer ids, fixed, so the order a version's map holds
+/// them in is the same on every run.
+const EIGHT_PEERS: [u64; 8] = [
+    0x1e37_79b9_7f4a_7c15,
+    0x1234_5678_9abc_def0,
+    0x0fed_cba9_8765_4321,
+    0x2ead_beef_cafe_babe,
+    0x0000_0000_0000_0003,
+    0x7777_1111_2222_3333,
+    0x4242_4242_4242_4242,
+    0x2aaa_bbbb_cccc_dddd,
+];
+
+/// Two documents that took the same eight devices' edits, one in the
+/// order they were typed and one in reverse.
+fn one_version_reached_two_ways() -> (Vec<u8>, Vec<u8>) {
+    let stored = LoroDocument::new(EIGHT_PEERS[0], 1_700_000_000)
+        .export_local()
+        .unwrap();
+    let devices: Vec<Tested> = EIGHT_PEERS
+        .iter()
+        .map(|peer| {
+            let mut device =
+                session_over(LoroDocument::from_local(*peer, &stored).unwrap())
+                    .0;
+            typed(&mut device, "x");
+            device
+        })
+        .collect();
+    let reached = |order: Vec<&Tested>| {
+        let opened = LoroDocument::from_local(EIGHT_PEERS[0], &stored);
+        let mut reader = session_over(opened.unwrap()).0;
+        for device in order {
+            reader.import(&delta_since(device, &reader)).unwrap();
+        }
+        reader.document().version()
+    };
+    (
+        reached(devices.iter().collect()),
+        reached(devices.iter().rev().collect()),
+    )
+}
+
+/// **A version is compared as a version, never by its bytes**: the
+/// encoding follows the order the peers arrived in, so the same changes
+/// imported in another order can export other bytes.
+#[test]
+fn a_version_stands_equal_whatever_order_its_peers_arrived_in() {
+    let (forward, backward) = one_version_reached_two_ways();
+
+    assert!(same_version(&forward, &backward).unwrap());
+}
+
+#[test]
+fn a_version_one_edit_behind_is_not_the_same_version() {
+    let mut devices = devices_with(&[plain("")]);
+    let before = devices.laptop.document().version();
+
+    typed(&mut devices.laptop, "a");
+
+    let after = devices.laptop.document().version();
+    assert!(!same_version(&before, &after).unwrap());
 }
 
 #[test]

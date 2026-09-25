@@ -402,31 +402,56 @@ record in `open_records`, and a keystroke merges into the copy.
 **The copy is keyed by the row it was decoded from, not by a promise to
 invalidate it.** Seven other places write a record row — a pull
 (`apply.rs`), a fork reset, a seal, a compaction, a rebuild, a fetch and
-an account record's own repair — and none of them is handed the copy or
-has to remember to drop it: a copy is used only where
-`sync_records.document` is still byte for byte what it was decoded from,
-and every one of those writes different bytes there. A missed
-invalidation is therefore impossible by construction; what a changed row
-costs is one decode. `SyncEngine::documents_decoded` counts them, which
-is what the tests assert on rather than a time.
+an account record's own repair — and none of them has to remember to
+drop the copy: a copy is used only where `sync_records.document` is
+still byte for byte what it was decoded from. Each of them that changes
+the document writes different bytes there; a seal that does not cut
+writes the document back as it was, which the copy still describes, and
+rightly. A missed invalidation is therefore impossible by construction;
+what a changed row costs is one decode. `SyncEngine::documents_decoded`
+counts a write's, and `SyncEngine::note_rows_decoded` every decode of a
+note row the engine makes; the tests assert on those rather than on a
+time.
 
 **It is a cache of the stored bytes and never a second live document.**
-`Sealer::seal_as` still builds its own document from the row, so *A seal
-never touches the live session*
-([`application-api.md`](application-api.md)) is unchanged, and so is
-what makes an undo stack survive a pass. Compaction still skips every
-open record, and `close` drops the copy, so a compaction never meets
-one.
+Only a keystroke's merge takes it out and puts back what it wrote.
+Everything else that reads it reads it in place and never writes into
+it, so *A seal never reads the live session*
+([`application-api.md`](application-api.md)) holds, and so does what
+makes an undo stack survive a pass. Compaction still skips every open
+record, and `close` drops the copy, so a compaction never meets one.
 
 **One slot, not a map.** A shell holds one note open at a time; a write
 of another record takes the slot. The cost of that is a decode, which is
 what a write of an unopened record pays anyway.
 
-**The count of pictures not on this device reads the copy too**, under
-the same byte compare, and in place: it never takes the copy out, so the
-next keystroke finds it where the last one left it
-([`application-api.md`](application-api.md), "The count of pictures not
-on this device reads the open note from the kept copy").
+**Every step a sync tick runs reads the copy, under the same byte
+compare.** The tick is a sync pass and a transfer pass every five
+seconds while the note is open. Eight of its steps meet the open note,
+and a decode of that row costs 0.3 ms early in a session and 3 ms after
+1,500 keystrokes, so a tick that decoded it would stall typing longer
+the longer the note stays open
+([`application-api.md`](application-api.md), "A tick reads the open
+note from the kept copy"). The readers:
+
+```yaml
+seal (a seal that does not cut):  exports the owed delta or the
+                                  checkpoint from the copy; a cutting
+                                  seal changes the document it exports,
+                                  so it decodes its own
+refresh of the open note:         asks SyncEngine::kept_note_is_current
+                                  and reads nothing when the answer is
+                                  yes (application-api.md)
+the transfer's one walk:          the free, the uploads and the download
+                                  order (attachments.md)
+the count of pictures not here:   after every writing command
+                                  (application-api.md)
+the next keystroke's merge:       takes it and puts back what it wrote
+```
+
+The fold on a full account and the re-seal after a pull decode the row:
+they run on a rare pass, and a copy handed to them would be one more
+reader to reason about for nothing a person feels.
 
 ## Only the device behind the horizon forks
 

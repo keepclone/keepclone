@@ -522,6 +522,26 @@ fn renaming_a_device_cuts_its_record_as_renaming_a_label_cuts_its_own() {
     assert_eq!(names["device-1"], "New Laptop");
 }
 
+/// A seal reads the engine's copy of an open record in place, and a
+/// seal that cuts never does: it rewrites the row from a document it
+/// changes, so it decodes its own. A labels record held open, whose
+/// rename owes a cut, still leaves the account without the old name.
+#[test]
+fn a_record_held_open_that_owes_a_cut_is_sealed_as_a_cut() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let (labels_id, work) = create_label(&mut laptop, "Work");
+    laptop.settle();
+    laptop.engine.open(&labels_id);
+
+    rename_label(&mut laptop, &labels_id, &work, "Job");
+    laptop.settle();
+
+    assert_eq!(kinds_of(&account, &labels_id), ["checkpoint"]);
+    assert!(!server_holds(&account, &labels_id, "Work"));
+    assert!(server_holds(&account, &labels_id, "Job"));
+}
+
 /// A label the phone creates against the history a cut of the laptop's
 /// then drops, pushed as a delta without pulling, the way an exit flush
 /// after a recent pull sends one.

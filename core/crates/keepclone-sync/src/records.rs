@@ -39,20 +39,6 @@ impl RecordDocument {
         }
     }
 
-    /// The document from the bytes this device stored, on its peer.
-    pub fn from_local(
-        peer: u64,
-        record_type: RecordType,
-        bytes: &[u8],
-    ) -> Result<Self, DocumentError> {
-        Ok(match record_type {
-            RecordType::Note => {
-                Self::Note(LoroDocument::from_local(peer, bytes)?)
-            }
-            _ => Self::Map(MapRecord::from_local(peer, bytes)?),
-        })
-    }
-
     /// The bytes this device stores: the state and every change the
     /// document holds, so a delta since any version an outbox row or a
     /// re-export starts from still exports.

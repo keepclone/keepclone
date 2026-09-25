@@ -3,12 +3,15 @@
 //! keystroke an `Edit`, the `Note` read its `NoteChanged` asks for, and a
 //! `HoldCaret`.
 //!
-//! The three measurements print rather than assert, so they are ignored;
-//! `doc/toolbox.md` says how to run them. One test is not: on a device
-//! holding the one note, the count of pictures not on this device that
-//! follows every keystroke costs as much late in a session as at its
-//! start (`core/doc/architecture/application-api.md`, "The count of
-//! pictures not on this device reads the open note from the kept copy").
+//! The four measurements — the keystroke, the account's edit alone, the
+//! store's merge on Loro, and the sync tick while typing — print rather
+//! than assert, so they are ignored; `doc/toolbox.md` says how to run
+//! them. Two tests are not, both on a device holding the one note: the
+//! count of pictures not on this device that follows every keystroke,
+//! and the tick every five seconds, each cost as much late in a session
+//! as at its start (`core/doc/architecture/application-api.md`, "The
+//! count of pictures not on this device reads the open note from the
+//! kept copy" and "A tick reads the open note from the kept copy").
 #![allow(clippy::unwrap_used)]
 
 #[path = "support/two_devices.rs"]
@@ -25,8 +28,8 @@ use keepclone_core::application::{
 use keepclone_document::{Clock, Document, LoroDocument, Session};
 use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
-    CADENCE, DAY, Device, Shell, TwoDevices, body, open_view, pass, send,
-    titled_note,
+    CADENCE, DAY, Device, Shell, TwoDevices, block_on, body, open_view, pass,
+    send, titled_note,
 };
 
 const WINDOW: usize = 50;
@@ -423,6 +426,51 @@ fn the_count_a_keystroke_runs_costs_the_same_late_in_a_session() {
     );
 }
 
+/// A0's note, in memory, typed at the account with a tick every 33
+/// keystrokes: the tick late in the session costs at most twice what it
+/// cost early (`core/doc/architecture/application-api.md`, "A tick reads
+/// the open note from the kept copy").
+///
+/// The one note alone, so the open note's term is not hidden under the
+/// closed notes' decodes, and at the account, because the facade's
+/// session is too slow in a debug build to type 1,650 keystrokes into.
+#[test]
+fn a_tick_costs_the_same_late_in_a_session() {
+    let (phone, mut device) =
+        arrange_at(Start::Fresh, 0, ":memory:".to_owned());
+    device.open_note(&phone.note_id).unwrap();
+
+    let ticks = keystrokes_with_ticks(&phone, &mut device);
+
+    let early = ticks_median(&ticks, true);
+    let late = ticks_median(&ticks, false);
+    println!("  the tick {early:.2} ms -> {late:.2} ms");
+    assert!(
+        late <= 2.0 * early,
+        "the tick late in the session costs {:.2} times the first",
+        late / early
+    );
+}
+
+/// Per tick, what the sync pass and the transfer pass took together.
+fn keystrokes_with_ticks(phone: &Phone, device: &mut Device) -> Vec<Duration> {
+    let mut ticks = Vec::new();
+    for index in 0..STROKES {
+        if index > 0 && index % STROKES_PER_TICK == 0 {
+            let started = Instant::now();
+            block_on(device.sync_pass()).unwrap();
+            block_on(device.transfer_pass()).unwrap();
+            ticks.push(started.elapsed());
+        }
+        phone.devices.clock.advance(STROKE_MILLIS);
+        let text = character(index);
+        let at = phone.caret as usize + index;
+        let operation = NoteOperation::InsertText { at, text };
+        device.edit_note(&phone.note_id, operation).unwrap();
+    }
+    ticks
+}
+
 /// Per keystroke, what the account's edit took and what the count after
 /// it took.
 fn keystrokes_with_the_count(
@@ -493,6 +541,196 @@ fn what_a_keystroke_costs_over_a_session() {
     for arm in arms {
         let samples = run_arm(arm);
         report(arm.name, &samples);
+    }
+}
+
+// ---- the tick: a sync pass and a transfer pass while typing ---------------
+
+/// A tick every five seconds of clock, as the phone's schedule sends
+/// them: 33 keystrokes of 150 ms.
+const STROKES_PER_TICK: usize = 33;
+const TICKS: usize = STROKES / STROKES_PER_TICK - 2;
+
+/// Per tick: the two passes, the first keystroke after them and the
+/// note rows the three decoded; and every other keystroke.
+#[derive(Default)]
+struct Ticks {
+    pass: Vec<Duration>,
+    transfer: Vec<Duration>,
+    first_edit: Vec<Duration>,
+    decoded: Vec<u64>,
+    steady_edit: Vec<Duration>,
+}
+
+fn edit_once(
+    shell: &mut Shell,
+    note_id: &str,
+    caret: u32,
+    view: u32,
+    index: usize,
+) -> Duration {
+    let command = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation: Operation::InsertText {
+            at: caret,
+            text: character(index),
+        },
+        view,
+    };
+    let started = Instant::now();
+    let reply = send(shell, command);
+    let took = started.elapsed();
+    assert!(matches!(reply, Reply::Edited { changed: true, .. }));
+    took
+}
+
+fn timed(shell: &mut Shell, command: Command) -> Duration {
+    let started = Instant::now();
+    let reply = send(shell, command);
+    let took = started.elapsed();
+    assert!(
+        matches!(
+            reply,
+            Reply::PassFinished { .. } | Reply::TransferFinished { .. }
+        ),
+        "{reply:?}"
+    );
+    took
+}
+
+/// B109's setup through the application: `others` closed notes and the
+/// 200-line note open in the notes list, a keystroke (`Edit`, `Note`)
+/// every 150 ms of clock and a tick (`SyncPass`, `TransferPass`,
+/// `Note`) every 5 000 ms. Nothing arrives: every pass pulls nothing and
+/// pushes the open note's owed edit.
+///
+/// On a file, as the phone has it; in memory there is no WAL, so the
+/// pass's checkpoint and the log restart the first write after it pays
+/// cost nothing, and the difference between the two arms is that term.
+fn tick_arm(others: usize, location: String) -> Ticks {
+    let (phone, device) = arrange_at(Start::Fresh, others, location);
+    let clock = phone.devices.clock.clone();
+    let note_id = phone.note_id.clone();
+    let mut shell = Shell::new(device);
+    open_view(
+        &mut shell,
+        ViewSort::LastEdited {
+            oldest_first: false,
+        },
+        ViewFilter::Notes,
+    );
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, open), Reply::Done);
+    let (mut view, _) = view_of(&mut shell, &note_id);
+    let mut ticks = Ticks::default();
+    for (index, caret) in (0..STROKES).zip(phone.caret..) {
+        let ticking = index > 0 && index % STROKES_PER_TICK == 0;
+        let decoded_before = shell.note_rows_decoded();
+        if ticking {
+            ticks.pass.push(timed(&mut shell, Command::SyncPass));
+            ticks
+                .transfer
+                .push(timed(&mut shell, Command::TransferPass));
+            view = view_of(&mut shell, &note_id).0;
+        }
+        clock.advance(STROKE_MILLIS);
+        let took = edit_once(&mut shell, &note_id, caret, view, index);
+        if ticking {
+            ticks.first_edit.push(took);
+            ticks
+                .decoded
+                .push(shell.note_rows_decoded() - decoded_before);
+        } else {
+            ticks.steady_edit.push(took);
+        }
+        view = view_of(&mut shell, &note_id).0;
+    }
+    ticks
+}
+
+/// The median in ms of ticks 1-5 (`early`) or 44-48 (`late`).
+fn ticks_median(samples: &[Duration], early: bool) -> f64 {
+    let window = if early {
+        &samples[..5]
+    } else {
+        &samples[TICKS - 5..TICKS]
+    };
+    quantile(window, 0.5) / 1000.0
+}
+
+/// The steady keystrokes over the same stretch of the session as the
+/// ticks the other cells are read at.
+fn steady_median(samples: &[Duration], early: bool) -> f64 {
+    let per_tick = STROKES_PER_TICK - 1;
+    let from = if early { 0 } else { (TICKS - 5) * per_tick };
+    quantile(&samples[from..from + 5 * per_tick], 0.5) / 1000.0
+}
+
+fn tick_row(label: &str, early: f64, late: f64) {
+    println!(
+        "  {label:<38} {early:>7.1} {late:>7.1}  late/early {:>5.2}",
+        late / early
+    );
+}
+
+fn tick_report(name: &str, ticks: &Ticks) {
+    println!("\nthe tick, {name} (ms, median)");
+    println!("  {:<38} {:>7} {:>7}", "", "1-5", "44-48");
+    let cell = |samples: &[Duration]| {
+        (ticks_median(samples, true), ticks_median(samples, false))
+    };
+    let (pass, transfer, first) = (
+        cell(&ticks.pass),
+        cell(&ticks.transfer),
+        cell(&ticks.first_edit),
+    );
+    let steady = (
+        steady_median(&ticks.steady_edit, true),
+        steady_median(&ticks.steady_edit, false),
+    );
+    tick_row("SyncPass", pass.0, pass.1);
+    tick_row("TransferPass", transfer.0, transfer.1);
+    tick_row("first Edit after the tick", first.0, first.1);
+    tick_row("steady Edit", steady.0, steady.1);
+    let stall = |late: bool| {
+        let [pass, transfer, first, steady] = [pass, transfer, first, steady]
+            .map(|(early, at_end)| if late { at_end } else { early });
+        pass + transfer + (first - steady)
+    };
+    tick_row(
+        "the stall: passes + first-Edit excess",
+        stall(false),
+        stall(true),
+    );
+    tick_row(
+        "first Edit / steady Edit",
+        first.0 / steady.0,
+        first.1 / steady.1,
+    );
+    println!(
+        "  note rows decoded, passes + first Edit: {:?} .. {:?}",
+        &ticks.decoded[..5],
+        &ticks.decoded[TICKS - 5..TICKS]
+    );
+}
+
+#[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
+fn what_a_tick_costs_while_typing() {
+    let arms = [
+        (1, temporary_location(), "N = 1, on a file"),
+        (OTHER_NOTES, temporary_location(), "N = 20, on a file"),
+        (
+            OTHER_NOTES,
+            ":memory:".to_owned(),
+            "N = 20, in memory: no WAL",
+        ),
+    ];
+    for (others, location, name) in arms {
+        let ticks = tick_arm(others, location);
+        tick_report(name, &ticks);
     }
 }
 

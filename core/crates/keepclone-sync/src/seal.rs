@@ -15,7 +15,10 @@ use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
 use crate::change_id::new_random_id;
-use crate::engine::{CheckpointPolicy, CheckpointQuestion, SyncEngine};
+use crate::engine::{
+    CheckpointPolicy, CheckpointQuestion, KeptDocuments, NoteRowDecodes,
+    SyncEngine,
+};
 use crate::header::{self, GENERATION, RecordType};
 use crate::pass::HORIZON_MILLIS;
 use crate::ports::{Clock, Http};
@@ -41,12 +44,16 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let keyring = &self.keyring;
         let policy = &self.policy;
         let peer = self.peer;
+        let note_rows = &self.note_rows;
+        let kept = &self.kept;
         let horizon = horizon_seconds(self.clock.now_millis());
         self.storage.transaction(|db| {
             let sealer = Sealer {
                 keyring,
                 policy,
                 peer,
+                note_rows,
+                kept: Some(kept),
                 cursor: store::cursor(db)?.cursor,
                 checkpoints,
                 horizon,
@@ -91,12 +98,15 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let keyring = &self.keyring;
         let policy = &self.policy;
         let peer = self.peer;
+        let note_rows = &self.note_rows;
         let horizon = horizon_seconds(self.clock.now_millis());
         self.storage.transaction(|db| {
             let sealer = Sealer {
                 keyring,
                 policy,
                 peer,
+                note_rows,
+                kept: None,
                 cursor: store::cursor(db)?.cursor,
                 checkpoints: Checkpoints::Allowed,
                 horizon,
@@ -132,12 +142,15 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let keyring = &self.keyring;
         let policy = &self.policy;
         let peer = self.peer;
+        let note_rows = &self.note_rows;
         let horizon = horizon_seconds(self.clock.now_millis());
         self.storage.transaction(|db| {
             let sealer = Sealer {
                 keyring,
                 policy,
                 peer,
+                note_rows,
+                kept: None,
                 cursor: store::cursor(db)?.cursor,
                 checkpoints: Checkpoints::Allowed,
                 horizon,
@@ -171,10 +184,23 @@ struct Sealer<'a, P> {
     policy: &'a P,
     /// This device's peer id: every document a seal opens is built on it.
     peer: u64,
+    note_rows: &'a NoteRowDecodes,
+    /// The engine's copy of an open record, for the seals of a pass: a
+    /// fold or a re-seal after a pull decodes the row, as every other
+    /// writer of it does.
+    kept: Option<&'a KeptDocuments>,
     cursor: i64,
     checkpoints: Checkpoints,
     /// Unix seconds: a note's checkpoint keeps its history back to here.
     horizon: i64,
+}
+
+/// What one seal exports, the version it stands at, and — for a cut —
+/// the bytes the record keeps from then on.
+struct Sealed {
+    exported: Vec<u8>,
+    version: Vec<u8>,
+    cut_to: Option<Vec<u8>>,
 }
 
 /// Where a note's checkpoint is cut, for a pass at `now_millis`.
@@ -223,25 +249,15 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         since: Vec<u8>,
     ) -> Result<(), SyncError> {
         let record_type = record_type_of(&record)?;
-        let mut document = RecordDocument::from_local(
-            self.peer,
-            record_type,
-            &record.document,
-        )?;
         let cutting = kind == RowKind::Checkpoint && record.cut_due;
-        let exported = if cutting {
-            cut(db, &record.record_id, &mut document)?
+        let sealed = if cutting {
+            self.cut_of(db, &record, record_type)?
         } else {
-            match kind {
-                RowKind::Checkpoint => {
-                    document.export_checkpoint_at(self.horizon)?
-                }
-                RowKind::Delta => document.export_delta(&since)?,
-            }
+            self.export_of(&record, record_type, kind, &since)?
         };
-        let body = header::frame(record_type, &exported)?;
+        let body = header::frame(record_type, &sealed.exported)?;
         let envelope = seal_record(self.keyring, &record.record_id, &body)?;
-        let version = document.version();
+        let version = sealed.version;
         let client_change_id =
             new_random_id().map_err(RecordSealError::Random)?;
         let pulled_through_seq =
@@ -260,13 +276,78 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
                 error_type: None,
             },
         )?;
-        if cutting {
-            record.document = document.to_local()?;
+        if let Some(cut_to) = sealed.cut_to {
+            record.document = cut_to;
             record.cut_due = false;
         }
         record.exported_version = Some(version);
         record.due_at = None;
         store::save_record(db, &record)
+    }
+
+    /// What a seal that does not cut sends: the record's checkpoint or
+    /// its delta since `since`.
+    ///
+    /// **The engine's kept copy is read in place when it describes the
+    /// row**, which it does for the note a shell holds open: that row
+    /// keeps every change the note has made, so its decode grows with the
+    /// session, and every pass seals the open note (`sync.md`, "Every pass
+    /// seals the note an editor holds open"). The copy is the row's own
+    /// document, so what is exported is what a decode would export.
+    fn export_of(
+        &self,
+        record: &RecordRow,
+        record_type: RecordType,
+        kind: RowKind,
+        since: &[u8],
+    ) -> Result<Sealed, SyncError> {
+        let decoded;
+        let document = match self.kept_copy_of(record) {
+            Some(kept) => kept,
+            None => {
+                decoded = self.note_rows.record(
+                    self.peer,
+                    record_type,
+                    &record.document,
+                )?;
+                &decoded
+            }
+        };
+        let exported = match kind {
+            RowKind::Checkpoint => {
+                document.export_checkpoint_at(self.horizon)?
+            }
+            RowKind::Delta => document.export_delta(since)?,
+        };
+        Ok(Sealed {
+            exported,
+            version: document.version(),
+            cut_to: None,
+        })
+    }
+
+    fn kept_copy_of(&self, record: &RecordRow) -> Option<&RecordDocument> {
+        self.kept?.describing(&record.record_id, &record.document)
+    }
+
+    /// What a cutting seal sends, and the bytes the record keeps. It
+    /// rewrites the row from a document it changes, so it decodes its
+    /// own and never touches the kept copy.
+    fn cut_of(
+        &self,
+        db: &Connection,
+        record: &RecordRow,
+        record_type: RecordType,
+    ) -> Result<Sealed, SyncError> {
+        let mut document =
+            self.note_rows
+                .record(self.peer, record_type, &record.document)?;
+        let exported = cut(db, &record.record_id, &mut document)?;
+        Ok(Sealed {
+            exported,
+            version: document.version(),
+            cut_to: Some(document.to_local()?),
+        })
     }
 
     /// A checkpoint when this sync has pulled and the record owes a cut,

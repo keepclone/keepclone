@@ -212,6 +212,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             now_millis: self.clock.now_millis(),
             settings_id: &self.settings_id,
             peer: self.peer,
+            note_rows: &self.note_rows,
         };
         let resets = &mut self.reset_records;
         self.storage
@@ -303,6 +304,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             now_millis: self.clock.now_millis(),
             settings_id: &self.settings_id,
             peer: self.peer,
+            note_rows: &self.note_rows,
         };
         let own_sequences = &mut self.own_sequences;
         let resets = &mut self.reset_records;

@@ -25,7 +25,7 @@ use keepclone_document::{Document, LoroDocument};
 use keepclone_storage::rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::SyncError;
-use crate::engine::KeptDocuments;
+use crate::engine::{KeptDocuments, NoteRowDecodes};
 use crate::header::RecordType;
 use crate::store;
 
@@ -360,15 +360,25 @@ pub fn forget(db: &Connection, address: &str) -> Result<(), SyncError> {
     Ok(())
 }
 
+/// What the free let go of, and the walk of the notes it read to decide:
+/// the rest of a transfer pass answers from that same walk.
+pub(crate) struct Freed {
+    pub(crate) count: usize,
+    pub(crate) notes: NotesNaming,
+}
+
 /// The full copy (ADR-0014 §8): every row no note names any more loses
-/// its row and its bytes. Answers how many went.
+/// its row and its bytes. Answers how many went, and what the notes
+/// named.
 ///
 /// **It reads what the notes name here, inside the caller's
 /// transaction**, and never from a set read earlier in the pass. A read
 /// that is one write old costs a download when it frees too little, and
 /// a picture when it frees too much — a note naming a confirmed address
 /// after that read would find its bytes gone. Asking again can only keep
-/// more.
+/// more. The walk is handed back rather than taken in, so the uploads and
+/// the download order read it after the free and nothing hands the free
+/// a set from outside.
 ///
 /// A pending row is kept while a delete is owed for it: those bytes are
 /// the only copy there is, and the debt is what says the removal has not
@@ -377,10 +387,16 @@ pub fn forget(db: &Connection, address: &str) -> Result<(), SyncError> {
 /// nothing can ask for the bytes again and they go with the row. The
 /// free sends nothing and queues nothing, so a wrong answer here is
 /// never a delete on the account.
-pub fn free_unnamed(db: &Connection, peer: u64) -> Result<usize, SyncError> {
-    let named = addresses_notes_name(db, peer)?;
+pub(crate) fn free_unnamed(
+    db: &Connection,
+    peer: u64,
+    rows: &NoteRowDecodes,
+    kept: &KeptDocuments,
+) -> Result<Freed, SyncError> {
+    let notes = notes_naming(db, peer, rows, kept)?;
+    let named = notes.named();
     let owed: BTreeSet<String> = owed_deletes(db)?.into_iter().collect();
-    let mut freed = 0;
+    let mut count = 0;
     for row in all_rows(db)? {
         let still_owed =
             row.state == BlobState::Pending && owed.contains(&row.address);
@@ -388,23 +404,94 @@ pub fn free_unnamed(db: &Connection, peer: u64) -> Result<usize, SyncError> {
             continue;
         }
         forget(db, &row.address)?;
-        freed += 1;
+        count += 1;
     }
-    Ok(freed)
+    Ok(Freed { count, notes })
+}
+
+/// What every note this device holds names, trashed ones included
+/// (ADR-0014 §8), and when each was last updated: one walk, which a
+/// transfer pass reads for the free, the uploads and the download order.
+pub(crate) struct NotesNaming {
+    /// Per note, in the order the walk met them: when it was last
+    /// updated, `None` for a note never written, and what it names.
+    notes: Vec<(Option<i64>, Vec<String>)>,
+}
+
+impl NotesNaming {
+    /// Every address a note names.
+    pub(crate) fn named(&self) -> BTreeSet<String> {
+        self.notes
+            .iter()
+            .flat_map(|(_, addresses)| addresses.iter().cloned())
+            .collect()
+    }
+
+    /// Every address the notes name, the most recently updated note's
+    /// first: the order the full copy downloads in (ADR-0014 §8), so what
+    /// a person is likeliest to open next arrives first.
+    ///
+    /// A note never written sorts last rather than first, since its
+    /// timestamp says nothing rather than "long ago".
+    pub(crate) fn by_note_recency(&self) -> Vec<String> {
+        let mut by_note: Vec<&(Option<i64>, Vec<String>)> =
+            self.notes.iter().collect();
+        by_note.sort_by_key(|(updated_at, _)| {
+            std::cmp::Reverse(updated_at.unwrap_or(i64::MIN))
+        });
+        let mut ordered: Vec<String> = Vec::new();
+        for (_, addresses) in by_note {
+            for address in addresses {
+                if !ordered.contains(address) {
+                    ordered.push(address.clone());
+                }
+            }
+        }
+        ordered
+    }
+}
+
+/// The one walk of the notes: each decoded from its row, except the note
+/// `kept` still describes — the one a shell holds open, whose row keeps
+/// every change since its last compaction and costs more to decode with
+/// every keystroke. That one is read from the copy, in place.
+fn notes_naming(
+    db: &Connection,
+    peer: u64,
+    rows: &NoteRowDecodes,
+    kept: &KeptDocuments,
+) -> Result<NotesNaming, SyncError> {
+    let mut notes = Vec::new();
+    for row in store::records_of_type(db, RecordType::Note.wire_name())? {
+        if row.document.is_empty() {
+            continue;
+        }
+        let naming = match kept.note_describing(&row.record_id, &row.document) {
+            Some(note) => naming_of(note),
+            None => naming_of(&rows.note(peer, &row.document)?),
+        };
+        notes.push(naming);
+    }
+    Ok(NotesNaming { notes })
+}
+
+fn naming_of(note: &LoroDocument) -> (Option<i64>, Vec<String>) {
+    (note.updated_at(), addresses_named_by(note))
 }
 
 /// Every address the notes this device holds name, trashed ones included
 /// (ADR-0014 §8). A note the device has deleted names nothing.
-pub fn addresses_notes_name(
+pub(crate) fn addresses_notes_name(
     db: &Connection,
     peer: u64,
+    rows: &NoteRowDecodes,
 ) -> Result<BTreeSet<String>, SyncError> {
     let mut named = BTreeSet::new();
     for row in store::records_of_type(db, RecordType::Note.wire_name())? {
         if row.document.is_empty() {
             continue;
         }
-        let note = LoroDocument::from_local(peer, &row.document)?;
+        let note = rows.note(peer, &row.document)?;
         named.extend(addresses_named_by(&note));
     }
     Ok(named)
@@ -424,44 +511,11 @@ fn addresses_named_by(note: &LoroDocument) -> Vec<String> {
         .collect()
 }
 
-/// Every address the notes name, the most recently updated note's
-/// first: the order the full copy downloads in (ADR-0014 §8), so what a
-/// person is likeliest to open next arrives first.
-///
-/// A note never written sorts last rather than first, since its
-/// timestamp says nothing rather than "long ago".
-pub fn addresses_by_note_recency(
-    db: &Connection,
-    peer: u64,
-) -> Result<Vec<String>, SyncError> {
-    let mut by_note: Vec<(i64, Vec<String>)> = Vec::new();
-    for row in store::records_of_type(db, RecordType::Note.wire_name())? {
-        if row.document.is_empty() {
-            continue;
-        }
-        let note = LoroDocument::from_local(peer, &row.document)?;
-        let addresses = addresses_named_by(&note);
-        if addresses.is_empty() {
-            continue;
-        }
-        by_note.push((note.updated_at().unwrap_or(i64::MIN), addresses));
-    }
-    by_note.sort_by_key(|(updated_at, _)| std::cmp::Reverse(*updated_at));
-    let mut ordered = Vec::new();
-    for (_, addresses) in by_note {
-        for address in addresses {
-            if !ordered.contains(&address) {
-                ordered.push(address);
-            }
-        }
-    }
-    Ok(ordered)
-}
-
 /// The addresses of a single note, for the delete its removal owes.
-pub fn addresses_of_note(
+fn addresses_of_note(
     db: &Connection,
     peer: u64,
+    rows: &NoteRowDecodes,
     note_id: &str,
 ) -> Result<Vec<String>, SyncError> {
     let Some(row) = store::record(db, note_id)? else {
@@ -472,22 +526,23 @@ pub fn addresses_of_note(
     {
         return Ok(Vec::new());
     }
-    let note = LoroDocument::from_local(peer, &row.document)?;
+    let note = rows.note(peer, &row.document)?;
     Ok(addresses_named_by(&note))
 }
 
 /// A note is leaving this device: every blob it names is owed a delete
 /// (ADR-0014 §5), unless a note that stays names the same address.
-pub fn queue_deletes_of_note(
+pub(crate) fn queue_deletes_of_note(
     db: &Connection,
     peer: u64,
+    rows: &NoteRowDecodes,
     note_id: &str,
 ) -> Result<(), SyncError> {
-    let leaving = addresses_of_note(db, peer, note_id)?;
+    let leaving = addresses_of_note(db, peer, rows, note_id)?;
     if leaving.is_empty() {
         return Ok(());
     }
-    let kept = addresses_other_notes_name(db, peer, note_id)?;
+    let kept = addresses_other_notes_name(db, peer, rows, note_id)?;
     for address in leaving {
         if !kept.contains(&address) {
             queue_delete(db, &address)?;
@@ -500,6 +555,7 @@ pub fn queue_deletes_of_note(
 fn addresses_other_notes_name(
     db: &Connection,
     peer: u64,
+    rows: &NoteRowDecodes,
     note_id: &str,
 ) -> Result<BTreeSet<String>, SyncError> {
     let mut named = BTreeSet::new();
@@ -507,7 +563,7 @@ fn addresses_other_notes_name(
         if row.record_id == note_id || row.document.is_empty() {
             continue;
         }
-        let note = LoroDocument::from_local(peer, &row.document)?;
+        let note = rows.note(peer, &row.document)?;
         named.extend(addresses_named_by(&note));
     }
     Ok(named)
@@ -521,38 +577,17 @@ fn addresses_other_notes_name(
 /// describes, the one a shell holds open, is read from that copy: its row
 /// keeps every change since its last compaction, and decoding it would
 /// cost more with every keystroke. Every other row is decoded.
-pub fn not_on_device(
+pub(crate) fn not_on_device(
     db: &Connection,
     peer: u64,
+    rows: &NoteRowDecodes,
     kept: &KeptDocuments,
 ) -> Result<usize, SyncError> {
     let mut missing = 0;
-    for address in addresses_named_reading_kept(db, peer, kept)? {
+    for address in notes_naming(db, peer, rows, kept)?.named() {
         if !holds_bytes(db, &address)? {
             missing += 1;
         }
     }
     Ok(missing)
-}
-
-/// [`addresses_notes_name`], with the note `kept` describes read from it.
-fn addresses_named_reading_kept(
-    db: &Connection,
-    peer: u64,
-    kept: &KeptDocuments,
-) -> Result<BTreeSet<String>, SyncError> {
-    let mut named = BTreeSet::new();
-    for row in store::records_of_type(db, RecordType::Note.wire_name())? {
-        if row.document.is_empty() {
-            continue;
-        }
-        match kept.note_describing(&row.record_id, &row.document) {
-            Some(note) => named.extend(addresses_named_by(note)),
-            None => {
-                let note = LoroDocument::from_local(peer, &row.document)?;
-                named.extend(addresses_named_by(&note));
-            }
-        }
-    }
-    Ok(named)
 }

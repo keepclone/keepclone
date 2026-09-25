@@ -347,6 +347,14 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(account_status(reported, undelivered))
     }
 
+    /// How many times the engine has decoded a stored note row since the
+    /// account opened, whoever asked: what a test reads to hold a sync
+    /// tick to decoding the open note not at all
+    /// ([`SyncEngine::note_rows_decoded`]).
+    pub fn note_rows_decoded(&self) -> u64 {
+        self.engine.note_rows_decoded()
+    }
+
     /// Hands the database back, for a shell to close. An open note's
     /// edits are already stored.
     pub fn close(self) -> Storage {

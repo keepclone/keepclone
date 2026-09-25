@@ -24,7 +24,7 @@ use std::ops::ControlFlow;
 use keepclone_crypto::blob_envelope::{address as address_of, is_address};
 
 use crate::SyncError;
-use crate::blobs::{self, BlobState};
+use crate::blobs::{self, BlobState, NotesNaming};
 use crate::engine::{CheckpointPolicy, SyncEngine};
 use crate::http::BlobExchange;
 use crate::pass::Step;
@@ -141,6 +141,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 
     /// The free, the uploads and the downloads: how many rows the free
     /// let go of, and what stopped the pass.
+    ///
+    /// **The notes are read once**, by the free inside its own
+    /// transaction; the uploads and the download order answer from that
+    /// walk. Nothing between them writes a note, and a walk decodes every
+    /// note but the open one, which it reads from the kept copy.
     async fn transfer_steps(
         &mut self,
     ) -> Result<(usize, PassOutcome), SyncError> {
@@ -148,17 +153,16 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             return Ok((0, stopped));
         }
         let peer = self.peer;
+        let rows = &self.note_rows;
+        let kept = &self.kept;
         let freed = self
             .storage
-            .transaction(|db| blobs::free_unnamed(db, peer))?;
-        let named = self
-            .storage
-            .transaction(|db| blobs::addresses_notes_name(db, peer))?;
-        if let Some(ended) = self.upload_owed(&named).await? {
-            return Ok((freed, ended));
+            .transaction(|db| blobs::free_unnamed(db, peer, rows, kept))?;
+        if let Some(ended) = self.upload_owed(&freed.notes.named()).await? {
+            return Ok((freed.count, ended));
         }
-        let ended = self.download_missing().await?;
-        Ok((freed, ended.unwrap_or(PassOutcome::Completed)))
+        let ended = self.download_missing(&freed.notes).await?;
+        Ok((freed.count, ended.unwrap_or(PassOutcome::Completed)))
     }
 
     /// The deletes this device owes, first in `sync_pass` (ADR-0014 §5).
@@ -310,15 +314,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// downloaded on the way past.
     async fn download_missing(
         &mut self,
+        notes: &NotesNaming,
     ) -> Result<Option<PassOutcome>, SyncError> {
         if !self.pulled_to_end {
             return Ok(None);
         }
-        let peer = self.peer;
-        let ordered = self
-            .storage
-            .transaction(|db| blobs::addresses_by_note_recency(db, peer))?;
-        for address in self.download_queue(ordered) {
+        for address in self.download_queue(notes.by_note_recency()) {
             if !self.owes_download(&address)? {
                 continue;
             }

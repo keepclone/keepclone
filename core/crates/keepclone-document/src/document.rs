@@ -316,6 +316,8 @@ pub trait Document {
     // ---- the sync surface (ADR-0040 reads these; nothing else) -------
 
     /// An opaque version, to hand back to [`Document::export_delta`].
+    /// Two are compared with [`crate::same_version`], never by their
+    /// bytes.
     fn version(&self) -> Vec<u8>;
 
     /// Every change this document holds that `since` does not.

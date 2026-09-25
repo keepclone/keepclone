@@ -379,19 +379,28 @@ trap:
     - core/crates/keepclone-sync/src/transfer.rs
 ```
 
-`blobs::free_unnamed` takes a connection and a peer id and nothing else.
-It looks like a function that should take the set of addresses the pass
-has already read, and passing one would be a picture lost: a note that
-starts naming a confirmed address after that read would find its bytes
-gone. A read that is one write old costs a download when it frees too
-little, and cannot be recovered from when it frees too much, so freeing
-by a set read outside the transaction is not made inconvenient here —
-it is made inexpressible.
+`blobs::free_unnamed` takes a connection, the peer id, the engine's
+decode counter and its kept copy, and no set of addresses. It looks like
+a function that should take the set the pass has already read, and
+passing one would be a picture lost: a note that starts naming a
+confirmed address after that read would find its bytes gone. A read that
+is one write old costs a download when it frees too little, and cannot
+be recovered from when it frees too much, so freeing by a set read
+outside the transaction is not made inconvenient here — it is made
+inexpressible.
 
-The pass does read what the notes name once, for the uploads and the
-downloads, where a stale read costs at worst one call. The free tells the
-account nothing and queues nothing, so a wrong answer there is never a
-delete on the account.
+**The pass reads what the notes name once, and it is the free that
+reads it.** The walk runs inside the free's transaction and comes back
+with the count (`blobs::Freed`); the uploads take its addresses and the
+downloads its order, most recently updated note first, where a read one
+free old costs at worst one call and nothing between them writes a note.
+Handing the walk out, never in, is what keeps the property above. It
+reads the note a shell holds open from the engine's kept copy and
+decodes every other row once (`application-api.md`, "A tick reads the
+open note from the kept copy"): a transfer runs every five seconds, and
+a walk per step would decode every note three times a pass. The free
+tells the account nothing and queues nothing, so a wrong answer there
+is never a delete on the account.
 
 A **pending** row is the one whose bytes are the only copy there is, and
 it takes a second question before it may go: `blob_deletes` must not hold

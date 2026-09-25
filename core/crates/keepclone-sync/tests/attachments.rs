@@ -668,6 +668,67 @@ fn a_transfer_pass_on_a_signed_out_device_asks_the_server_nothing() {
     assert_eq!(account.server.requests(), Vec::new());
 }
 
+/// **A transfer pass reads the notes once**, inside the free's
+/// transaction: the free, the uploads and the download order all answer
+/// from that one walk. The pull has reached the end of the log, so the
+/// download order is asked for too.
+#[test]
+fn a_transfer_pass_decodes_each_note_once() {
+    let account = Account::new();
+    let mut device = account.device();
+    for title in ["a holiday", "a birthday", "a list"] {
+        let note_id = device.create_note(title);
+        attach(&mut device, &note_id, title.as_bytes());
+    }
+    device.settle();
+    let before = device.engine.note_rows_decoded();
+
+    let outcome = transfer(&mut device);
+
+    assert_eq!(outcome.uploaded.len(), 3);
+    assert_eq!(device.engine.note_rows_decoded() - before, 3);
+}
+
+/// The walk reads the note a shell holds open from the copy its
+/// keystrokes keep: that row's decode grows with every change the note
+/// holds, and a transfer runs every few seconds while it is typed in.
+#[test]
+fn a_transfer_pass_reads_the_note_held_open_from_its_kept_copy() {
+    let account = Account::new();
+    let mut device = account.device();
+    device.create_note("a holiday");
+    let open = device.create_note("a list");
+    device.settle();
+    device.engine.open(&open);
+    device.type_into(&open, "!");
+    let before = device.engine.note_rows_decoded();
+
+    transfer(&mut device);
+
+    assert_eq!(device.engine.note_rows_decoded() - before, 1);
+}
+
+/// The full copy downloads the most recently updated note's pictures
+/// first (ADR-0014 §8): what a person is likeliest to open next.
+#[test]
+fn a_second_device_downloads_the_newest_notes_picture_first() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let older = laptop.create_note("a holiday");
+    let first = attach(&mut laptop, &older, b"the older picture");
+    account.clock.advance(DAY);
+    let newer = laptop.create_note("a birthday");
+    let second = attach(&mut laptop, &newer, b"the newer picture");
+    laptop.settle();
+    transfer(&mut laptop);
+    let mut phone = account.device();
+    phone.pass();
+
+    let outcome = transfer(&mut phone);
+
+    assert_eq!(outcome.downloaded, [second, first]);
+}
+
 fn uploads_of(server: &FakeServer) -> usize {
     server
         .blob_requests()

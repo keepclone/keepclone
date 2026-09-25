@@ -34,6 +34,7 @@ use crate::SyncError;
 use crate::apply::{Arriving, Unapplied, unapplied};
 use crate::blobs;
 use crate::change_id::new_random_id;
+use crate::engine::NoteRowDecodes;
 use crate::header::RecordType;
 use crate::status::error_types;
 use crate::store::{self, NoticeRow, RecordRow};
@@ -53,25 +54,24 @@ pub const DELETED_ELSEWHERE_CAUSE: &str = "deleted_elsewhere";
 /// even into a blank note is held instead.
 pub(crate) fn behind_horizon(
     db: &Connection,
-    peer: u64,
-    keyring: &Keyring,
+    device: Device<'_>,
     note: RecordRow,
     arriving: &Arriving<'_>,
     now_millis: i64,
 ) -> Result<Option<Unapplied>, SyncError> {
-    let mut reset = LoroDocument::blank(peer);
+    let mut reset = LoroDocument::blank(device.peer);
     if reset.import(arriving.document).is_err() {
         let reason = error_types::MALFORMED_PAYLOAD;
         return unapplied(reason, Some(RecordType::Note));
     }
     if owes_an_edit(db, &note)? {
         let kept = Kept {
-            document: LoroDocument::from_local(peer, &note.document)?,
+            document: device.note_rows.note(device.peer, &note.document)?,
             note_id: &note.record_id,
             cause: HORIZON_CAUSE,
             sealed_again: addresses_of(&reset),
         };
-        keep_as_copy(db, peer, keyring, kept, now_millis)?;
+        keep_as_copy(db, device, kept, now_millis)?;
     }
     store::forget_rows_of(db, &note.record_id)?;
     let version = reset.version();
@@ -107,8 +107,7 @@ pub(crate) fn behind_horizon(
 /// tombstoned record is refused.
 pub(crate) fn deleted_elsewhere(
     db: &Connection,
-    peer: u64,
-    keyring: &Keyring,
+    device: Device<'_>,
     note: &RecordRow,
     now_millis: i64,
 ) -> Result<(), SyncError> {
@@ -117,19 +116,28 @@ pub(crate) fn deleted_elsewhere(
     if !is_a_note || !owes_an_edit(db, note)? {
         return Ok(());
     }
-    let held = LoroDocument::from_local(peer, &note.document)?;
+    let held = device.note_rows.note(device.peer, &note.document)?;
     if matches!(held.meta(MetaKey::TrashedAt), Some(MetaValue::Integer(_))) {
         return Ok(());
     }
     let state = held.export_checkpoint()?;
-    let document = LoroDocument::from_checkpoint(peer, &state)?;
+    let document = LoroDocument::from_checkpoint(device.peer, &state)?;
     let kept = Kept {
         sealed_again: addresses_of(&document),
         document,
         note_id: &note.record_id,
         cause: DELETED_ELSEWHERE_CAUSE,
     };
-    keep_as_copy(db, peer, keyring, kept, now_millis)
+    keep_as_copy(db, device, kept, now_millis)
+}
+
+/// Who a fork writes as: this device's peer id and keys, and where it
+/// counts a note row it decodes.
+#[derive(Clone, Copy)]
+pub(crate) struct Device<'a> {
+    pub(crate) peer: u64,
+    pub(crate) keyring: &'a Keyring,
+    pub(crate) note_rows: &'a NoteRowDecodes,
 }
 
 /// Whether this device holds a change of the record the account has not
@@ -163,14 +171,14 @@ struct Kept<'a> {
 /// see [`reseal_shared_pictures`].
 fn keep_as_copy(
     db: &Connection,
-    peer: u64,
-    keyring: &Keyring,
+    device: Device<'_>,
     kept: Kept<'_>,
     now_millis: i64,
 ) -> Result<(), SyncError> {
     let mut copy = kept.document;
     copy.stamp_commits_at(now_millis / 1000);
     let sealed_again = &kept.sealed_again;
+    let keyring = device.keyring;
     reseal_shared_pictures(db, keyring, &mut copy, sealed_again, now_millis)?;
     let marks = [
         (MetaKey::ForkedFrom, kept.note_id.to_owned()),
@@ -179,7 +187,7 @@ fn keep_as_copy(
     for (key, value) in marks {
         copy.set_meta(key, MetaValue::Text(value))?;
     }
-    if let Some(rank) = rank_above_every_note(db, peer)? {
+    if let Some(rank) = rank_above_every_note(db, device)? {
         copy.set_meta(MetaKey::Rank, MetaValue::Text(rank))?;
     }
     copy.commit();
@@ -291,11 +299,11 @@ fn resealed(
 /// note's own rank and stands beside it.
 fn rank_above_every_note(
     db: &Connection,
-    peer: u64,
+    device: Device<'_>,
 ) -> Result<Option<String>, SyncError> {
     let mut lowest: Option<String> = None;
     for row in store::records_of_type(db, RecordType::Note.wire_name())? {
-        let note = LoroDocument::from_local(peer, &row.document)?;
+        let note = device.note_rows.note(device.peer, &row.document)?;
         if let Some(MetaValue::Text(rank)) = note.meta(MetaKey::Rank)
             && lowest.as_ref().is_none_or(|current| rank < *current)
         {

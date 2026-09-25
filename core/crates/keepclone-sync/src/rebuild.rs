@@ -17,7 +17,7 @@ use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
 use crate::apply::Arriving;
-use crate::records::RecordDocument;
+use crate::engine::NoteRowDecodes;
 use crate::store::{self, RecordRow};
 
 /// Rebuilds `record` on the cut `arriving` carries, in the caller's
@@ -29,12 +29,13 @@ use crate::store::{self, RecordRow};
 pub(crate) fn on_cut(
     db: &Connection,
     peer: u64,
+    note_rows: &NoteRowDecodes,
     record: RecordRow,
     arriving: &Arriving<'_>,
     now_millis: i64,
 ) -> Result<(), SyncError> {
     let record_type = arriving.record_type;
-    let held = RecordDocument::from_local(peer, record_type, &record.document)?;
+    let held = note_rows.record(peer, record_type, &record.document)?;
     let rebuilt =
         held.rebuild_on_cut(record_type, arriving.document, now_millis / 1000)?;
     store::forget_rows_of(db, &record.record_id)?;

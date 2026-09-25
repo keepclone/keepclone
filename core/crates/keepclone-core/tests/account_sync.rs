@@ -515,3 +515,153 @@ fn a_note_a_pull_reset_while_it_was_closed_opens_as_it_is_stored() {
     assert!(scene.laptop.take_reset_open_notes().is_empty());
     assert_eq!(text_of(&mut scene.laptop, &closed), "list milk eggs");
 }
+
+// ---- the refresh passes over a note nothing reached ----------------------
+
+/// Another device's typing, pushed from a session it opens and closes.
+fn typed_elsewhere(other: &mut Shell, id: &str, at: usize, text: &str) {
+    other.open_note(id).unwrap();
+    type_text(other, id, at, text);
+    other.close_note(id).unwrap();
+    pass(other);
+}
+
+/// A keystroke before the pull leaves the engine's copy of the note in
+/// its slot, and the pull writes a row that copy does not describe: the
+/// refresh reads the row and the session shows what arrived.
+#[test]
+fn a_pull_reaches_an_open_note_whose_copy_a_keystroke_had_refilled() {
+    let fixture = Fixture::new();
+    let mut laptop = fixture.shell();
+    let mut phone = fixture.shell();
+    let id = pushed_note(&mut laptop, "milk");
+    pass(&mut phone);
+    phone.open_note(&id).unwrap();
+    type_text(&mut phone, &id, 4, "!");
+    typed_elsewhere(&mut laptop, &id, 0, "oat ");
+
+    pass(&mut phone);
+
+    assert_eq!(text_of(&mut phone, &id), "oat milk!");
+}
+
+/// **The copy describing the row is not enough on its own.** A pull
+/// lands in the open note and the refresh after it fails; the next
+/// keystroke merges the session into that row and keeps the result as
+/// the copy, which then describes the row while the session still lacks
+/// what the pull brought. The next pass brings it.
+#[test]
+fn a_pull_a_failed_refresh_missed_reaches_the_session_after_a_keystroke() {
+    let fixture = Fixture::new();
+    let location = support::temporary_location();
+    let mut laptop = fixture.shell_over(&location);
+    let rows = StoredRows::open(&location);
+    let mut phone = fixture.shell();
+    let id = pushed_note(&mut laptop, "milk");
+    pass(&mut phone);
+    laptop.open_note(&id).unwrap();
+    typed_elsewhere(&mut phone, &id, 0, "oat ");
+    rows.break_note_once_rewritten(&id);
+    let refused = support::block_on(laptop.sync_pass());
+    assert!(
+        matches!(refused, Err(AccountError::Record(_))),
+        "{refused:?}"
+    );
+    rows.heal_note(&id);
+    type_text(&mut laptop, &id, 4, "!");
+
+    pass(&mut laptop);
+
+    assert_eq!(text_of(&mut laptop, &id), "oat milk!");
+}
+
+/// A seal of an open note reads the engine's copy rather than the row,
+/// and what it sends is what a seal from the row would: typed into
+/// across three passes, the note reads the same on the other device.
+#[test]
+fn an_open_note_typed_into_across_passes_reads_the_same_elsewhere() {
+    let fixture = Fixture::new();
+    let mut laptop = fixture.shell();
+    let mut phone = fixture.shell();
+    let id = pushed_note(&mut laptop, "milk");
+    laptop.open_note(&id).unwrap();
+
+    for (at, text) in [(4, " and"), (8, " eggs"), (0, "oat ")] {
+        type_text(&mut laptop, &id, at, text);
+        pass(&mut laptop);
+    }
+    pass(&mut phone);
+
+    assert_eq!(text_of(&mut laptop, &id), "oat milk and eggs");
+    assert_eq!(text_of(&mut phone, &id), "oat milk and eggs");
+}
+
+/// The note rows a sync pass, a transfer pass and the keystroke after
+/// them decode on `laptop`, which holds `id` open.
+fn rows_a_tick_decodes(laptop: &mut Shell, id: &str) -> u64 {
+    let before = laptop.note_rows_decoded();
+    pass(laptop);
+    support::block_on(laptop.transfer_pass()).unwrap();
+    type_text(laptop, id, 0, "y");
+    laptop.note_rows_decoded() - before
+}
+
+/// A note the laptop holds open that `others` other devices each wrote
+/// into, pulled, and typed into once more; answers the laptop and the
+/// note, which is the only one it holds.
+fn a_note_many_devices_wrote(
+    fixture: &Fixture,
+    others: usize,
+) -> (Shell, String) {
+    let mut laptop = fixture.shell();
+    let id = pushed_note(&mut laptop, "m");
+    laptop.open_note(&id).unwrap();
+    type_text(&mut laptop, &id, 0, "a");
+    for _ in 0..others {
+        let mut other = fixture.shell();
+        pass(&mut other);
+        typed_elsewhere(&mut other, &id, 0, "o");
+    }
+    pass(&mut laptop);
+    type_text(&mut laptop, &id, 0, "b");
+    (laptop, id)
+}
+
+/// **The session and the kept copy are compared as versions.** A note
+/// several devices wrote holds their peers in whatever order each
+/// document met them, and the same version encodes to other bytes in
+/// another order; the tick still decodes the open note not at all. The
+/// peers are drawn afresh on every device, so several rounds are run.
+#[test]
+fn a_tick_decodes_an_open_note_many_devices_wrote_not_at_all() {
+    for others in [2, 4, 8, 8, 8, 8] {
+        let fixture = Fixture::new();
+        let (mut laptop, id) = a_note_many_devices_wrote(&fixture, others);
+        rows_a_tick_decodes(&mut laptop, &id);
+
+        let decoded = [
+            rows_a_tick_decodes(&mut laptop, &id),
+            rows_a_tick_decodes(&mut laptop, &id),
+        ];
+
+        assert_eq!(decoded, [0, 0], "{others} other devices");
+    }
+}
+
+/// A note this device deleted while it was open is closed by the next
+/// refresh even when the delete could not be sent: its row is still
+/// stored, tombstoned, with the bytes the copy was decoded from.
+#[test]
+fn an_open_note_deleted_here_is_closed_though_the_delete_is_not_sent() {
+    let fixture = Fixture::new();
+    let mut laptop = fixture.shell();
+    let id = pushed_note(&mut laptop, "milk");
+    laptop.open_note(&id).unwrap();
+    type_text(&mut laptop, &id, 4, "!");
+    laptop.delete_record(&id).unwrap();
+    fixture.server.set_unreachable(true);
+
+    assert_eq!(pass(&mut laptop), PassOutcome::Unreachable);
+
+    assert!(!laptop.holds_note_open(&id));
+}

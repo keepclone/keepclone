@@ -445,6 +445,14 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         self.account
     }
 
+    /// [`Account::note_rows_decoded`], for a caller holding the
+    /// application: what a sync tick is held to without taking the
+    /// account out from under it. No shell reads it; it is not a
+    /// message.
+    pub fn note_rows_decoded(&self) -> u64 {
+        self.account.note_rows_decoded()
+    }
+
     /// The shell is starting, so every view and every editor session it
     /// held is dropped: it knows none of their ids any more, and a
     /// projection or a session nobody can name is a leak.

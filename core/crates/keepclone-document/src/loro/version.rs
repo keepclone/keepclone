@@ -21,3 +21,21 @@ pub fn peers_in_version(version: &[u8]) -> Result<Vec<u64>, DocumentError> {
     peers.sort_unstable();
     Ok(peers)
 }
+
+/// Whether two versions a document exported name the same changes.
+///
+/// **Never compare the bytes.** A version is a map from peer to counter,
+/// encoded in the order the map holds its entries, and that order
+/// follows the order the peers arrived in: two documents holding exactly
+/// the same changes, imported in a different order, export different
+/// bytes. Equal bytes mean equal versions; unequal bytes mean nothing.
+///
+/// Fails with [`DocumentError::MalformedVersion`] for bytes no document
+/// exported as a version.
+pub fn same_version(one: &[u8], other: &[u8]) -> Result<bool, DocumentError> {
+    let decode = |version: &[u8]| {
+        VersionVector::decode(version)
+            .map_err(|_| DocumentError::MalformedVersion)
+    };
+    Ok(decode(one)? == decode(other)?)
+}

@@ -26,6 +26,7 @@ use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
 use crate::blobs;
+use crate::engine::NoteRowDecodes;
 use crate::header::{self, GENERATION, RecordType};
 use crate::records::RecordDocument;
 use crate::status::error_types;
@@ -60,9 +61,18 @@ pub struct Reader<'a> {
     pub now_millis: i64,
     pub settings_id: &'a str,
     pub peer: u64,
+    pub(crate) note_rows: &'a NoteRowDecodes,
 }
 
 impl Reader<'_> {
+    fn device(&self) -> fork::Device<'_> {
+        fork::Device {
+            peer: self.peer,
+            keyring: self.keyring,
+            note_rows: self.note_rows,
+        }
+    }
+
     /// One row of a pull page. A tombstone forgets its record, after
     /// keeping an edit this device owes of a note as a copy, and merging
     /// a labels or devices record the settings do not point at into the
@@ -128,16 +138,17 @@ impl Reader<'_> {
         let held_here = held.as_ref().is_some_and(|record| !record.tombstoned);
         if let Some(record) = &held {
             let now = self.now_millis;
-            fork::deleted_elsewhere(db, self.peer, self.keyring, record, now)?;
+            fork::deleted_elsewhere(db, self.device(), record, now)?;
         }
         account_records::merge_deleted_into_adopted(
             db,
             self.peer,
+            self.note_rows,
             record_id,
             self.settings_id,
             self.now_millis,
         )?;
-        blobs::queue_deletes_of_note(db, self.peer, record_id)?;
+        blobs::queue_deletes_of_note(db, self.peer, self.note_rows, record_id)?;
         store::forget_record(db, record_id)?;
         Ok(held_here)
     }
@@ -201,15 +212,14 @@ impl Reader<'_> {
             envelope_bytes: envelope_bytes(&row.envelope),
             document,
         };
-        match import(db, self.peer, &arriving)? {
+        match import(db, self.peer, self.note_rows, &arriving)? {
             Imported::Applied => Ok(None),
             Imported::Held(reason) => Ok(Some(reason)),
             Imported::NoteBehindHorizon(note) => {
                 let now = self.now_millis;
                 let outcome = fork::behind_horizon(
                     db,
-                    self.peer,
-                    self.keyring,
+                    self.device(),
                     note,
                     &arriving,
                     now,
@@ -223,6 +233,7 @@ impl Reader<'_> {
                 rebuild::on_cut(
                     db,
                     self.peer,
+                    self.note_rows,
                     record,
                     &arriving,
                     self.now_millis,
@@ -277,6 +288,7 @@ fn held(
 fn import(
     db: &Connection,
     peer: u64,
+    note_rows: &NoteRowDecodes,
     arriving: &Arriving<'_>,
 ) -> Result<Imported, SyncError> {
     let record_type = arriving.record_type;
@@ -288,7 +300,7 @@ fn import(
     }
     let mut document = match &existing {
         Some(record) => {
-            RecordDocument::from_local(peer, record_type, &record.document)?
+            note_rows.record(peer, record_type, &record.document)?
         }
         None => RecordDocument::blank(peer, record_type),
     };

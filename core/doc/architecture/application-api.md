@@ -842,12 +842,14 @@ through the shell migration, and a CRDT document makes sending a
 half-written sentence harmless. An idle flush stays possible later if
 the uploads prove too chatty.
 
-**A seal never touches the live session.** `Sealer::seal_as` builds a
-separate document from the stored record, exports a checkpoint or a
-delta from it, and writes the record back only when it owes a cut; the
-shell's `Session` — its undo stack, its typing step, its carets — is
-structurally out of the way. That is what makes this safe against *An
-undo stack may not outlive the history it stands on*
+**A seal never reads the live session.** `Sealer::seal_as` exports a
+checkpoint or a delta from the stored record — from the engine's kept
+copy when that copy still describes the row, which is the row's own
+document and not the session's, read in place — and writes the record
+back only when it owes a cut, which decodes a document of its own to
+change. The shell's `Session` — its undo stack, its typing step, its
+carets — is structurally out of the way. That is what makes this safe
+against *An undo stack may not outlive the history it stands on*
 ([`document.md`](document.md)), and it is why compaction, which does
 reopen a document, still skips every record held open.
 
@@ -1084,6 +1086,108 @@ different term: every other note is still decoded twice a keystroke,
 once here and once for the notes list's reprojection, about 4.5 ms a
 keystroke with 20 notes. That constant is T040's (the status) and T027's
 (the projection).
+
+### A tick reads the open note from the kept copy
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/account/notes.rs
+    - core/crates/keepclone-core/src/application/sync.rs
+    - core/crates/keepclone-sync/src/seal.rs
+    - core/crates/keepclone-sync/src/transfer.rs
+    - core/crates/keepclone-sync/src/blobs.rs
+    - core/crates/keepclone-sync/src/engine.rs
+    - core/crates/keepclone-document/src/loro/version.rs
+```
+
+While a note is open the schedule sends a `SyncPass` and a
+`TransferPass` every five seconds, typing or not. **A step of either
+that decodes the open note's row stalls the person typing, and longer
+the longer the note has been open**: the row keeps every change of the
+session, and its decode goes from 0.3 ms to 3 ms over 1,500 keystrokes.
+Eight steps of a tick meet the open note — the seal, the refresh, the
+count after the pass, the transfer's walk of the notes (three walks if
+the free, the uploads and the download order each read their own), the
+count after the transfer, and the next keystroke's merge. So each reads
+the engine's kept copy instead (`sync.md`, "An open record's document
+is kept decoded between keystrokes"):
+
+```yaml
+seal:          Sealer::export_of reads the copy in place; a cutting
+               seal decodes the row, because it changes what it exports
+refresh:       Account::nothing_reached asks the engine whether the
+               row is present, not deleted, byte for byte the copy's,
+               and the copy at the session's version, and whether no
+               reset waits; yes reads, imports and writes nothing
+transfer walk: one per pass, inside the free's transaction; the
+               uploads and the download order read what it returned
+the counts:    blobs::not_on_device, over the same walk
+next keystroke: finds the copy where the last one left it, because
+               nothing above took it or wrote a document that applies
+               nothing (which drops it, engine.rs merge_edit)
+```
+
+**The refresh's skip is decided by the row and the versions, never by
+what a pull says it applied.** A quarantine released, a keyring retry,
+a fetch and a cut each write a row no received set names; each leaves
+bytes the copy does not describe, so the refresh reads the row. The
+version is what catches the one case the bytes cannot: a pull lands in
+the open note and the refresh after it fails, and the next keystroke
+merges the session into that row and keeps the result as the copy — a
+copy that describes the row while the session lacks what the pull
+brought. A refresh that went by the bytes alone would never bring it.
+`account_sync.rs` pins that case, the pull after a keystroke, and a
+note deleted here whose delete could not be sent (its row is still
+stored, tombstoned, with the copy's bytes).
+
+**What the skip rests on is two facts, and no promise from a
+writer.** The kept document is exactly the decode of the bytes it is
+keyed to, so a row the copy describes holds what the copy holds; and
+the copy stands at the session's version, so it holds nothing the
+session lacks. Whatever writes the row — through `merge_edit` or around
+it — either changes the bytes or leaves a copy at another version, and
+the refresh reads the row. **The versions are compared as versions**
+(`keepclone_document::same_version`), never as bytes: a version's
+encoding follows the order its peers arrived in, and a note several
+devices wrote holds the same version under other bytes in the session
+and in the copy. A byte compare would decode such a note three times on
+every tick, for as long as it stayed open.
+
+**A transfer that left every picture's delivery as it was rebuilds no
+view.** A card's one input a transfer can move is what this device
+still owes (`cards.rs`, `delivery_of`), so `Application::transfer`
+reads `undelivered_attachments` before and after and reprojects only
+when they differ, or when either read failed. The pass's reprojection,
+its restate, its labels and its notices stay unconditional: a pass
+repairs account records, compacts, and moves the clock the trash view
+ages by, and "the pass changed nothing" has no single source.
+
+`Account::note_rows_decoded` counts every decode of a note row the
+engine makes; `application_sync.rs` holds a tick that moves nothing,
+and the keystroke after it, to zero decodes of the open note.
+`keystroke_over_a_session.rs` holds the guard (a tick after 1,500
+keystrokes costs at most twice one at the start, at the account, in
+memory, the one note alone) and the release measurement
+(`doc/toolbox.md`):
+
+```yaml
+N = 20 closed notes and the 200-line note open, release, ms,
+median of ticks 1-5 -> ticks 44-48 (a shared, loaded host: +-30%):
+  on a file:  SyncPass 13.3 -> 14.4, TransferPass 4.0 -> 4.6,
+              first Edit 1.6x a steady one, the stall 20.9 -> 22.7
+  in memory:  the stall 10.2 -> 11.4, first Edit 1.0x a steady one
+note rows a tick and the keystroke after it decode: 6N
+  (the pass's reprojection and count, the transfer's walk and count,
+  the keystroke's reprojection and count)
+```
+
+What is left is two terms that are not this page's. The difference
+between the two arms is the pass's `wal_checkpoint(TRUNCATE)` and the
+log restart the first write after it pays (`storage.md`; T055). The 6N
+closed-note decodes are the same two walks a keystroke pays, and only
+an answer to "what does this note hold" that does not decode an
+unchanged row removes them (T027).
 
 ### The activity is reported after the pass, not during it
 

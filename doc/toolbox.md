@@ -308,20 +308,25 @@ cd core && cargo test --release -p keepclone-sync \
 What one keystroke costs as its note stays open, driven the way the
 phone drives the core: a notes list open, the note open, and per
 keystroke an `Edit`, a `Note` read and a `HoldCaret`, 1,650 of them,
-each figure the median of 50 keystrokes. Three measurements: eight arms
+each figure the median of 50 keystrokes. Four measurements: eight arms
 through the application (twenty other notes or none, a pass or a
 reopen every 400 keystrokes, a shallow start, insert and delete pairs,
 no caret hold, no list open); the same keystrokes on the account alone;
-and a note's merge split into its steps on Loro. They print a slope in
-µs a keystroke and the ratio of the last window to the first, and
-assert nothing, so they are `#[ignore]`d. The one test in the file that
-is not ignored is the guard, which runs in every `cargo test`.
+a note's merge split into its steps on Loro; and the sync tick while
+typing — a `SyncPass` and a `TransferPass` every 33 keystrokes, with
+one other note or twenty, on a file and in memory, the difference
+between those two being the WAL checkpoint — which prints the passes,
+the first keystroke after them and the note rows they decode, ticks
+1-5 against 44-48. They print rather than assert, so they are
+`#[ignore]`d. The two tests in the file that are not ignored are the
+guards, the count after a keystroke and the tick, which run in every
+`cargo test`.
 
 Release and `--test-threads=1`, for the reasons the row above gives;
 the host is shared, so read a cell with a ±30% band and the slope over
 the whole session rather than one cell. Run it when the status path,
-the kept copy or the document encoding changes, and put the numbers
-where the page above keeps them.
+the kept copy, the sync pass, the transfer or the document encoding
+changes, and put the numbers where the page above keeps them.
 
 ```sh
 cd core && cargo test --release -p keepclone-core \

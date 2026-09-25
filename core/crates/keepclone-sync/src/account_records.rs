@@ -46,7 +46,9 @@ use keepclone_document::{Devices, Labels, MapRecord, SyncSurface};
 use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
-use crate::engine::{CheckpointPolicy, Edited, Kept, SyncEngine, merge_edit};
+use crate::engine::{
+    CheckpointPolicy, Edited, Kept, NoteRowDecodes, SyncEngine, merge_edit,
+};
 use crate::fetch::stored_settings;
 use crate::header::RecordType;
 use crate::ports::{Clock, Http};
@@ -59,17 +61,20 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let now = self.clock.now_millis();
         let settings_id = self.settings_id.clone();
         let peer = self.peer;
+        let rows = &self.note_rows;
         self.storage.transaction(|db| {
             let Some(settings) = stored_settings(db, peer, &settings_id)?
             else {
                 return Ok(());
             };
             let labels = settings.labels_record_id();
-            republish(db, peer, RecordType::Labels, labels.as_deref(), now)?;
+            let adopted = labels.as_deref();
+            republish(db, peer, rows, RecordType::Labels, adopted, now)?;
             let devices = settings.devices_record_id();
-            republish(db, peer, RecordType::Devices, devices.as_deref(), now)?;
+            let adopted = devices.as_deref();
+            republish(db, peer, rows, RecordType::Devices, adopted, now)?;
             if let Some(labels) = labels {
-                keep_labels(db, peer, &labels, now)?;
+                keep_labels(db, peer, rows, &labels, now)?;
             }
             Ok(())
         })
@@ -84,6 +89,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 fn republish(
     db: &Connection,
     peer: u64,
+    rows: &NoteRowDecodes,
     record_type: RecordType,
     adopted: Option<&str>,
     now: i64,
@@ -95,7 +101,10 @@ fn republish(
         if losing.record_id == adopted {
             continue;
         }
-        if !merge_into(db, peer, adopted, record_type, &losing.document, now)? {
+        let document = &losing.document;
+        let merged =
+            merge_into(db, peer, rows, adopted, record_type, document, now)?;
+        if !merged {
             continue;
         }
         if !losing.created_here {
@@ -115,6 +124,7 @@ fn republish(
 fn merge_into(
     db: &Connection,
     peer: u64,
+    rows: &NoteRowDecodes,
     adopted: &str,
     record_type: RecordType,
     document: &[u8],
@@ -147,6 +157,7 @@ fn merge_into(
             merge_edit(
                 db,
                 peer,
+                rows,
                 adopted,
                 &Edited::Labels(labels.record()),
                 now,
@@ -159,6 +170,7 @@ fn merge_into(
             merge_edit(
                 db,
                 peer,
+                rows,
                 adopted,
                 &Edited::Devices(devices.record()),
                 now,
@@ -203,6 +215,7 @@ fn delete_from_account(
 pub(crate) fn merge_deleted_into_adopted(
     db: &Connection,
     peer: u64,
+    rows: &NoteRowDecodes,
     record_id: &str,
     settings_id: &str,
     now: i64,
@@ -225,7 +238,8 @@ pub(crate) fn merge_deleted_into_adopted(
     let Some(adopted) = adopted.filter(|id| id != record_id) else {
         return Ok(());
     };
-    merge_into(db, peer, &adopted, record_type, &losing.document, now)?;
+    let document = &losing.document;
+    merge_into(db, peer, rows, &adopted, record_type, document, now)?;
     Ok(())
 }
 
@@ -235,6 +249,7 @@ pub(crate) fn merge_deleted_into_adopted(
 fn keep_labels(
     db: &Connection,
     peer: u64,
+    rows: &NoteRowDecodes,
     labels_id: &str,
     now: i64,
 ) -> Result<(), SyncError> {
@@ -250,7 +265,7 @@ fn keep_labels(
     let collapsed = labels.collapse_duplicate_names(now / 1000)?;
     if repaired || collapsed {
         let edited = Edited::Labels(labels.record());
-        merge_edit(db, peer, labels_id, &edited, now, Kept::none())?;
+        merge_edit(db, peer, rows, labels_id, &edited, now, Kept::none())?;
     }
     if repaired {
         store::mark_cut_due(db, labels_id)?;

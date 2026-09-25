@@ -17,7 +17,9 @@ use super::messages::{
 };
 use super::status::{activity_of, attempt_failed, went_offline};
 use super::{Application, outcome_of, refusal};
-use crate::account::{AccountError, AccountState, AccountStatus};
+use crate::account::{
+    AccountError, AccountState, AccountStatus, UndeliveredAttachments,
+};
 
 /// The loop the schedule runs on: a pass is due this long after the last
 /// one of its kind.
@@ -355,13 +357,17 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// own slot, as an attempt the status reads.
     pub(super) async fn transfer(&mut self) -> (Reply, Vec<CoreEvent>) {
         self.sync.last_transfer_at = Some(self.account.now_millis());
-        let moved = match self.account.transfer_pass().await {
+        let undelivered = self.account.undelivered_attachments().ok();
+        let answered = self.account.transfer_pass().await;
+        let delivery_moved = self.delivery_moved(undelivered);
+        let moved = match answered {
             Ok(moved) => moved,
             Err(error) => {
                 self.sync.record_transfer_refusal(&error);
                 let failure = refusal(error);
                 let arrived = self.account.last_transfer_moved().downloaded;
-                return (Reply::Refused { failure }, self.transferred(arrived));
+                let events = self.transferred(arrived, delivery_moved);
+                return (Reply::Refused { failure }, events);
             }
         };
         let transfer = Transfer {
@@ -375,8 +381,20 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let now = self.account.now_millis();
         self.sync
             .report(activity_of(transfer.downloaded, transfer.uploaded), now);
-        let events = self.transferred(moved.downloaded);
+        let events = self.transferred(moved.downloaded, delivery_moved);
         (Reply::TransferFinished { transfer }, events)
+    }
+
+    /// Whether what this device owes the account is no longer what it
+    /// was before the transfer: `before` against a read taken now. A read
+    /// that failed either time answers yes, so the views are rebuilt
+    /// rather than left drawing a delivery that may have moved.
+    fn delivery_moved(
+        &mut self,
+        before: Option<UndeliveredAttachments>,
+    ) -> bool {
+        let after = self.account.undelivered_attachments().ok();
+        before.is_none() || after.is_none() || before != after
     }
 
     /// What a transfer pass raises, in the fixed order: the views whose
@@ -386,8 +404,21 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// An upload or a refusal moves a card and an open note, because
     /// each draws the picture's delivery. A download moves neither, so
     /// it is said once, by hash, and only when something came.
-    fn transferred(&mut self, arrived: Vec<String>) -> Vec<CoreEvent> {
-        let mut events = self.reproject(super::Origin::Remote);
+    ///
+    /// **The views are rebuilt only when `delivery_moved`.** A card's one
+    /// input a transfer can change is what this device still owes
+    /// (`cards.rs`): a transfer writes no note and no label. A rebuild
+    /// decodes every note the views list, so one per transfer that moved
+    /// nothing was a walk of the account every five seconds for no event.
+    fn transferred(
+        &mut self,
+        arrived: Vec<String>,
+        delivery_moved: bool,
+    ) -> Vec<CoreEvent> {
+        let mut events = Vec::new();
+        if delivery_moved {
+            events.extend(self.reproject(super::Origin::Remote));
+        }
         events.extend(self.changed_notes(super::Origin::Remote));
         if !arrived.is_empty() {
             events.push(CoreEvent::AttachmentsArrived { hashes: arrived });
