@@ -516,10 +516,12 @@ fn a_delta_from_the_start_opens_into_a_blank_document() {
 /// registered its containers (`OpLog::is_empty`, loro 1.16.0), and so it
 /// parks the checkpoint beside the delta rather than open it.
 ///
-/// A defect, pinned as it answers today: `B143` fixes it, and flips the
-/// assertion on the outcome.
+/// Loro's behaviour, which the sync layer never meets: it stores no
+/// document of a record that took nothing, so a checkpoint arriving
+/// after a waiting delta opens into a blank one that holds nothing
+/// (`core/doc/architecture/document.md`).
 #[test]
-fn a_blank_document_holding_a_waiting_delta_parks_a_checkpoint_too() {
+fn a_checkpoint_after_a_waiting_delta_in_the_same_blank_document_parks() {
     let aged = aged_note();
     let waiting = aged
         .phone
@@ -535,6 +537,35 @@ fn a_blank_document_holding_a_waiting_delta_parks_a_checkpoint_too() {
     assert!(!outcome.applied && outcome.pending);
     assert!(same_version(&blank.version(), &empty).unwrap());
     assert!(blank.note().lines.is_empty());
+}
+
+/// A local export is Loro's snapshot of what applied, so an import still
+/// waiting on its predecessor is not in it: the document reopened from
+/// the row and handed the predecessor lacks the waiting change, where
+/// the same document kept in memory applies both. Whoever stores the row
+/// keeps a waiting import's bytes beside it.
+#[test]
+fn a_local_export_leaves_out_an_import_still_waiting() {
+    let aged = aged_note();
+    let phone = aged.phone.document();
+    let waiting = phone.export_delta(&aged.laptop_saw).unwrap();
+    let laptop = aged.laptop.document();
+    let predecessor = laptop.export_delta(&aged.tablet_saw).unwrap();
+    let row = aged.tablet.document().export_local().unwrap();
+    let mut kept = LoroDocument::from_local(OBSERVER, &row).unwrap();
+    assert!(kept.import(&waiting).unwrap().pending);
+    let row = kept.export_local().unwrap();
+    let mut reopened = LoroDocument::from_local(OBSERVER, &row).unwrap();
+
+    let through_the_row = reopened.import(&predecessor).unwrap();
+    let in_memory = kept.import(&predecessor).unwrap();
+
+    assert!(through_the_row.applied && !through_the_row.pending);
+    let text = reopened.note().lines[0].text.to_plain();
+    assert_eq!(text, "tea with milk and cake");
+    assert!(in_memory.applied && !in_memory.pending);
+    let text = kept.note().lines[0].text.to_plain();
+    assert_eq!(text, "tea with milk and cake at four");
 }
 
 #[test]
