@@ -66,3 +66,8 @@ produced and what stayed open.
   runtime gone with nothing in their place, the crossing measured cheaper
   than the bridge's, the whole-document write per keystroke measured
   thirty times worse in wasm, and the open note no pass pushes.
+- [`2026-09-26-sync-off-the-command-path.md`](2026-09-26-sync-off-the-command-path.md)
+  — why a sync pass holds the whole account across its network waits,
+  what the person pays for it, the four ways out and why the pass is
+  parked on one actor rather than moved to a second writer, and the
+  five defaults that settle it.
