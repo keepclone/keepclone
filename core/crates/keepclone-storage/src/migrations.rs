@@ -107,6 +107,20 @@ const MIGRATIONS: &[&str] = &[
     CREATE TABLE blob_deletes (\
         address TEXT PRIMARY KEY\
     )",
+    // 0006: a pulled row whose import waits on history not yet read
+    // (keepclone-sync), kept sealed beside its record's document, since
+    // the stored document cannot hold an import that waits. The column
+    // that flagged such a record goes: this table is the fact it stood
+    // for.
+    "CREATE TABLE sync_waiting (\
+        seq INTEGER PRIMARY KEY, \
+        record_id TEXT NOT NULL, \
+        client_change_id TEXT NOT NULL, \
+        kind TEXT, \
+        envelope TEXT NOT NULL\
+    ); \
+    CREATE INDEX sync_waiting_record ON sync_waiting (record_id); \
+    ALTER TABLE sync_records DROP COLUMN pending_import",
 ];
 
 /// The version a freshly migrated file carries.

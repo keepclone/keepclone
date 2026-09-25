@@ -1,6 +1,7 @@
 //! Notes through the engine: checkpoints cut at the horizon, a device's
-//! own history compacted, the copy a device behind the horizon makes, and
-//! the copy a device owing an edit of a note purged elsewhere makes.
+//! own history compacted, the copy a device behind the horizon makes, a
+//! delta read before the checkpoint it survived, and the copy a device
+//! owing an edit of a note purged elsewhere makes.
 #![allow(clippy::unwrap_used)]
 
 mod support;
@@ -10,7 +11,8 @@ use keepclone_document::{
     Document, DocumentError, MapValue, MetaKey, MetaValue, SyncSurface,
 };
 use keepclone_sync::{
-    DELETED_ELSEWHERE_CAUSE, HORIZON_CAUSE, RecordType, error_types,
+    CheckpointPolicy, DELETED_ELSEWHERE_CAUSE, HORIZON_CAUSE, RecordType,
+    error_types,
 };
 use support::*;
 
@@ -411,6 +413,305 @@ fn a_forked_note_fetches_again_a_delta_its_checkpoint_does_not_hold() {
     let text = laptop.note_text(&id);
     assert!(text.contains(" jam") && text.contains(" butter"), "{text}");
     assert!(!text.contains("bread"), "{text}");
+}
+
+// ---- a delta surviving below its record's checkpoint (ADR-0040) ---------
+
+/// The phone writes `list`, and ` milk` a day later: a checkpoint and a
+/// delta, as is every row it writes after until the race. Then 99 days
+/// pass, so a checkpoint sealed now keeps no history before ` milk`.
+/// Answers the phone and the note.
+fn a_note_on_the_phone(account: &Account) -> (Device<FirstRowOnly>, String) {
+    let mut phone = account.device().with_policy(FirstRowOnly);
+    let id = phone.create_note("list");
+    phone.settle();
+    account.clock.advance(DAY);
+    phone.type_into(&id, " milk");
+    phone.settle();
+    account.clock.advance(99 * DAY);
+    (phone, id)
+}
+
+/// Every writer catches up; the phone types ` eggs` and seals a
+/// checkpoint whose push fails; each writer then types its word and
+/// pushes it; the phone's exit flush lands the checkpoint after them. The
+/// checkpoint lets go of what the phone had pulled, so the writers'
+/// deltas sit below it in the log, their predecessors pruned.
+fn race_a_checkpoint(
+    account: &Account,
+    phone: Device<FirstRowOnly>,
+    writers: &mut [(&mut Device, &str)],
+    id: &str,
+) -> Device<AlwaysCheckpoint> {
+    for (writer, _) in writers.iter_mut() {
+        writer.pass();
+    }
+    let mut phone = phone.with_policy(AlwaysCheckpoint);
+    phone.type_into(id, " eggs");
+    account.server.answer_pushes_with(Some(503));
+    phone.settle();
+    account.server.answer_pushes_with(None);
+    for (writer, word) in writers.iter_mut() {
+        writer.type_into(id, word);
+        writer.settle();
+    }
+    phone.exit();
+    let kinds: Vec<_> = account
+        .server
+        .rows_of(id)
+        .into_iter()
+        .map(|row| row.kind.unwrap())
+        .collect();
+    let deltas = kinds.iter().filter(|kind| *kind == "delta").count();
+    assert_eq!(deltas, writers.len(), "the writers' deltas alone survive");
+    assert_eq!(kinds.last().map(String::as_str), Some("checkpoint"));
+    phone
+}
+
+/// The note as the phone and every writer hold it once they have pulled,
+/// checked equal on all of them and holding each word.
+fn the_whole_note(
+    phone: &mut Device<AlwaysCheckpoint>,
+    writers: &mut [&mut Device],
+    id: &str,
+    words: &[&str],
+) -> String {
+    phone.pass();
+    let whole = phone.note_text(id);
+    for writer in writers.iter_mut() {
+        writer.pass();
+        assert_eq!(writer.note_text(id), whole);
+    }
+    for word in words {
+        assert!(whole.contains(word), "{whole}");
+    }
+    whole
+}
+
+/// The device holds `whole`, with nothing set aside and no copy made.
+fn holds_whole<P: CheckpointPolicy>(
+    device: &mut Device<P>,
+    id: &str,
+    whole: &str,
+) {
+    assert_eq!(device.note_text(id), whole);
+    assert!(device.status().quarantined.is_empty());
+    assert!(device.engine.fork_notices().unwrap().is_empty());
+    assert_eq!(device.note_ids(), [id.to_owned()]);
+}
+
+/// Nothing of the note waits on this device: an edit to it is sealed as
+/// the checkpoint the policy asks for.
+fn seals_a_checkpoint_of(
+    account: &Account,
+    device: &mut Device<AlwaysCheckpoint>,
+    id: &str,
+) {
+    device.type_into(id, " toast");
+    device.settle();
+    let rows = account.server.rows_of(id);
+    assert_eq!(rows.last().unwrap().kind.as_deref(), Some("checkpoint"));
+}
+
+#[test]
+fn a_fresh_device_reads_a_note_whose_surviving_delta_sits_before_its_checkpoint()
+ {
+    let account = Account::new();
+    let (phone, id) = a_note_on_the_phone(&account);
+    let mut tablet = account.device();
+    let mut phone =
+        race_a_checkpoint(&account, phone, &mut [(&mut tablet, " jam")], &id);
+    let mut fresh = account.device().with_policy(AlwaysCheckpoint);
+
+    fresh.pass();
+
+    let words = ["list", " milk", " eggs", " jam"];
+    let whole = the_whole_note(&mut phone, &mut [&mut tablet], &id, &words);
+    holds_whole(&mut fresh, &id, &whole);
+    seals_a_checkpoint_of(&account, &mut fresh, &id);
+}
+
+/// The device read the note before ` more`, which the checkpoint carries
+/// as history inside the horizon: the checkpoint imports as updates and
+/// nothing forks, so no refetch brings the delta back either.
+#[test]
+fn a_device_holding_the_note_keeps_a_surviving_delta_it_read_before_the_checkpoint()
+ {
+    let account = Account::new();
+    let (mut phone, id) = a_note_on_the_phone(&account);
+    let mut stale = account.device().with_policy(AlwaysCheckpoint);
+    stale.pass();
+    phone.type_into(&id, " more");
+    phone.settle();
+    let mut tablet = account.device();
+    let mut phone =
+        race_a_checkpoint(&account, phone, &mut [(&mut tablet, " jam")], &id);
+
+    stale.pass();
+
+    let words = ["list", " milk", " more", " eggs", " jam"];
+    let whole = the_whole_note(&mut phone, &mut [&mut tablet], &id, &words);
+    holds_whole(&mut stale, &id, &whole);
+    seals_a_checkpoint_of(&account, &mut stale, &id);
+}
+
+#[test]
+fn a_surviving_delta_and_its_checkpoint_on_two_pages_make_one_note() {
+    let account = Account::new();
+    let (phone, id) = a_note_on_the_phone(&account);
+    let mut tablet = account.device();
+    let mut phone =
+        race_a_checkpoint(&account, phone, &mut [(&mut tablet, " jam")], &id);
+    let mut fresh = account.device().with_policy(AlwaysCheckpoint);
+    account.server.set_page_size(1);
+
+    fresh.pass();
+
+    let words = ["list", " milk", " eggs", " jam"];
+    let whole = the_whole_note(&mut phone, &mut [&mut tablet], &id, &words);
+    holds_whole(&mut fresh, &id, &whole);
+    seals_a_checkpoint_of(&account, &mut fresh, &id);
+}
+
+#[test]
+fn two_surviving_deltas_from_two_devices_both_reach_a_fresh_device() {
+    let account = Account::new();
+    let (phone, id) = a_note_on_the_phone(&account);
+    let mut tablet = account.device();
+    let mut laptop = account.device();
+    let writers = &mut [(&mut tablet, " jam"), (&mut laptop, " tea")];
+    let mut phone = race_a_checkpoint(&account, phone, writers, &id);
+    let mut fresh = account.device().with_policy(AlwaysCheckpoint);
+
+    fresh.pass();
+
+    let words = ["list", " milk", " eggs", " jam", " tea"];
+    let writers = &mut [&mut tablet, &mut laptop];
+    let whole = the_whole_note(&mut phone, writers, &id, &words);
+    holds_whole(&mut fresh, &id, &whole);
+    seals_a_checkpoint_of(&account, &mut fresh, &id);
+}
+
+/// The page holding the delta commits and the process ends before the
+/// checkpoint's page: the waiting row is on the disk, and a device that
+/// has read only it lists no note yet.
+#[test]
+fn a_surviving_delta_read_before_the_process_ended_waits_for_the_next() {
+    let account = Account::new();
+    let (phone, id) = a_note_on_the_phone(&account);
+    let mut tablet = account.device();
+    let mut phone =
+        race_a_checkpoint(&account, phone, &mut [(&mut tablet, " jam")], &id);
+    let location = temporary_location();
+    let (server, clock, keyring) =
+        (&account.server, &account.clock, &account.keyring);
+    let mut ended = Device::at(&location, server, clock, keyring, APP_VERSION);
+    account.server.set_page_size(1);
+    account.server.answer_only_the_next_pulls(1);
+    ended.pass();
+    assert!(ended.note_ids().is_empty(), "a blank note is listed");
+    drop(ended);
+    account.server.set_unreachable(false);
+    let mut next = Device::at(&location, server, clock, keyring, APP_VERSION)
+        .with_policy(AlwaysCheckpoint);
+
+    next.pass();
+
+    let words = ["list", " milk", " eggs", " jam"];
+    let whole = the_whole_note(&mut phone, &mut [&mut tablet], &id, &words);
+    holds_whole(&mut next, &id, &whole);
+    seals_a_checkpoint_of(&account, &mut next, &id);
+    drop(next);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{location}{suffix}"));
+    }
+}
+
+/// A delta whose predecessor was never pushed waits for good. While it
+/// does, the device's state lacks it and its cursor is past it, so the
+/// note is neither checkpointed nor compacted here; but the note is not
+/// frozen: its own edit still goes out, as a delta.
+#[test]
+fn a_row_waiting_on_its_history_neither_checkpoints_nor_compacts_its_note() {
+    let account = Account::new();
+    let mut laptop = account.device().with_policy(AlwaysCheckpoint);
+    let id = laptop.create_note("milk");
+    laptop.settle();
+    let mut early = laptop.stored_note_as(ANOTHER_DEVICE, &id);
+    let early_version = SyncSurface::version(&early);
+    early.insert_text(0, "oat ").unwrap();
+    early.commit();
+    let before_horizon =
+        SyncSurface::export_delta(&early, &early_version).unwrap();
+    let mut writer = laptop.stored_note_as(A_THIRD_DEVICE, &id);
+    writer.insert_text(0, "cold ").unwrap();
+    writer.commit();
+    let never_pushed = SyncSurface::version(&writer);
+    writer.insert_text(0, "very ").unwrap();
+    writer.commit();
+    let waits = SyncSurface::export_delta(&writer, &never_pushed).unwrap();
+    account.clock.advance(100 * DAY);
+    laptop.engine.open(&id);
+    laptop.type_into(&id, " fresh");
+    laptop.settle();
+    let sealed = account.server.rows_of(&id).len();
+    let envelope = sealed_row(&account.keyring, &id, RecordType::Note, &waits);
+    account.server.inject(&id, "delta", &envelope);
+
+    laptop.pass();
+    laptop.engine.close(&id).unwrap();
+    laptop.type_into(&id, " and eggs");
+    laptop.settle();
+
+    let rows = account.server.rows_of(&id);
+    assert_eq!(rows.len(), sealed + 2, "the edit reached the server");
+    assert_eq!(rows.last().unwrap().kind.as_deref(), Some("delta"));
+    let status = laptop.status();
+    assert_eq!((status.queued, status.held.len()), (0, 0));
+    assert!(status.quarantined.is_empty());
+    let imported =
+        SyncSurface::import(&mut laptop.stored_note(&id), &before_horizon);
+    assert!(imported.unwrap().applied, "the note was compacted");
+    assert_eq!(laptop.note_text(&id), "milk fresh and eggs");
+}
+
+/// A writer that never pulled pushes a delta while the phone's checkpoint
+/// is on its way, so it survives below it; but it was written against
+/// history the checkpoint's horizon dropped. A fresh device keeps it
+/// waiting, and once the checkpoint applies it is held as it would have
+/// been had it come after.
+#[test]
+fn a_waiting_row_the_checkpoint_cannot_take_is_held_as_behind_it() {
+    let account = Account::new();
+    let mut phone = account.device().with_policy(AlwaysCheckpoint);
+    let id = phone.create_note("list");
+    phone.settle();
+    let mut writer = phone.stored_note_as(ANOTHER_DEVICE, &id);
+    let since = SyncSurface::version(&writer);
+    account.clock.advance(DAY);
+    phone.type_into(&id, " milk");
+    phone.settle();
+    account.clock.advance(99 * DAY);
+    phone.type_into(&id, " eggs");
+    account.server.answer_pushes_with(Some(503));
+    phone.settle();
+    account.server.answer_pushes_with(None);
+    writer.stamp_commits_at(phone.seconds());
+    writer.insert_text(0, "cold ").unwrap();
+    writer.commit();
+    let delta = SyncSurface::export_delta(&writer, &since).unwrap();
+    let envelope = sealed_row(&account.keyring, &id, RecordType::Note, &delta);
+    account.server.inject(&id, "delta", &envelope);
+    phone.exit();
+    let mut fresh = account.device();
+
+    fresh.pass();
+
+    let held = fresh.status().quarantined;
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].error_type, error_types::BEHIND_CHECKPOINT);
+    assert!(fresh.engine.fork_notices().unwrap().is_empty());
+    assert_eq!(fresh.note_text(&id), "list milk eggs");
 }
 
 // ---- an edit owed for a note purged elsewhere (ADR-0013) ----------------

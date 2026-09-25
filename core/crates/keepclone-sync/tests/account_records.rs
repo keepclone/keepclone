@@ -138,6 +138,75 @@ fn a_device_already_bound_goes_straight_to_its_pass() {
     assert_eq!(account.server.requests()[0].1, "/sync/pull");
 }
 
+/// The phone sets two keys, the second a delta; the tablet catches up.
+/// The phone seals a checkpoint whose push fails, the tablet sets a key
+/// and pushes it, and the phone's exit flush lands the checkpoint after
+/// it: the tablet's delta survives below the checkpoint, the delta it
+/// was written after pruned.
+fn a_settings_checkpoint_raced_by_a_delta(account: &Account) {
+    let mut phone = account.device();
+    let mut tablet = account.device();
+    phone.set("language", "de");
+    phone.settle();
+    phone.set("theme", "dark");
+    phone.settle();
+    tablet.pass();
+    let mut phone = phone.with_policy(AlwaysCheckpoint);
+    phone.set("font", "serif");
+    account.server.answer_pushes_with(Some(503));
+    phone.settle();
+    account.server.answer_pushes_with(None);
+    tablet.set("size", "large");
+    tablet.settle();
+    phone.exit();
+    let settings_id = phone.settings_id();
+    assert_eq!(
+        kinds_of(account, &settings_id),
+        ["checkpoint", "delta", "checkpoint"]
+    );
+}
+
+fn holds_every_key<P: CheckpointPolicy>(device: &mut Device<P>) {
+    for (key, value) in [
+        ("language", "de"),
+        ("theme", "dark"),
+        ("font", "serif"),
+        ("size", "large"),
+    ] {
+        assert_eq!(device.get(key).as_deref(), Some(value), "{key}");
+    }
+    assert!(device.status().quarantined.is_empty());
+}
+
+#[test]
+fn a_key_whose_delta_survives_the_settings_checkpoint_reaches_a_fresh_device() {
+    let account = Account::new();
+    a_settings_checkpoint_raced_by_a_delta(&account);
+    let mut fresh = account.device();
+
+    fresh.pass();
+
+    holds_every_key(&mut fresh);
+}
+
+/// `records:fetch` serves a record's rows in log order, as the pull
+/// does; the pull after it is refused, so what the device holds is the
+/// fetch's alone.
+#[test]
+fn a_key_whose_delta_survives_the_settings_checkpoint_is_fetched_whole() {
+    let account = Account::new();
+    a_settings_checkpoint_raced_by_a_delta(&account);
+    let mut fresh = account.device();
+    account.server.clear_requests();
+    account.server.answer_only_the_next_pulls(0);
+
+    block_on(fresh.engine.bootstrap()).unwrap();
+
+    account.server.set_unreachable(false);
+    assert_eq!(account.server.pulls(), 1, "the pull was refused");
+    holds_every_key(&mut fresh);
+}
+
 #[test]
 fn labels_records_created_on_two_devices_converge_on_the_adopted_one() {
     let account = Account::new();

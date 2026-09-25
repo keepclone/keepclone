@@ -99,6 +99,9 @@ struct State {
     page_size: usize,
     limit_bytes: Option<i64>,
     unreachable: bool,
+    /// How many more pulls are answered before the server goes
+    /// unreachable; `None` for no limit.
+    pulls_left: Option<usize>,
     status: Option<u16>,
     push_status: Option<u16>,
     storage_read_status: Option<u16>,
@@ -303,7 +306,16 @@ impl FakeServer {
 
     /// No request gets an answer until this is turned off.
     pub fn set_unreachable(&self, unreachable: bool) {
-        self.0.borrow_mut().unreachable = unreachable;
+        let mut state = self.0.borrow_mut();
+        state.unreachable = unreachable;
+        state.pulls_left = None;
+    }
+
+    /// The next `pulls` pulls are answered, and the one after finds the
+    /// server unreachable, as does every request until
+    /// `set_unreachable(false)`: a process that ends between two pages.
+    pub fn answer_only_the_next_pulls(&self, pulls: usize) {
+        self.0.borrow_mut().pulls_left = Some(pulls);
     }
 
     /// Every request is answered with `status` until `None`.
@@ -422,6 +434,12 @@ impl Http for FakeServer {
             .unwrap_or_default();
         let mut state = self.0.borrow_mut();
         state.requests.push((request.method, path.clone()));
+        if path == "/sync/pull"
+            && let Some(left) = state.pulls_left
+        {
+            state.unreachable = left == 0;
+            state.pulls_left = left.checked_sub(1);
+        }
         if state.unreachable {
             return Err(Unreachable);
         }

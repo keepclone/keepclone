@@ -170,7 +170,9 @@ impl Device {
             keyring: keyring.clone(),
         }
     }
+}
 
+impl<P: CheckpointPolicy> Device<P> {
     /// The same device asking `policy` when to write a checkpoint.
     pub fn with_policy<Q: CheckpointPolicy>(self, policy: Q) -> Device<Q> {
         Device {
@@ -180,9 +182,7 @@ impl Device {
             keyring: self.keyring,
         }
     }
-}
 
-impl<P: CheckpointPolicy> Device<P> {
     pub fn settings_id(&self) -> String {
         settings_id(&self.keyring.id_key).unwrap_or_else(|e| panic!("{e}"))
     }

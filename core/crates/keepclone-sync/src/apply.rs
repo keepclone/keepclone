@@ -1,11 +1,23 @@
-//! What arrives from the server, applied or held: one row of a pull
-//! page, and the quarantine retried.
+//! What arrives from the server, applied, waiting or held: one row of a
+//! pull page, and the quarantine retried.
 //!
 //! **Nothing is skipped.** The cursor only moves forward, so a row passed
 //! over is a row lost; a row this build cannot apply is kept sealed in
 //! the quarantine and tried again on every pass (ADR-0024). A record with
 //! a held row is frozen inbound — a later row of it is held behind it, so
 //! rows apply in the order they were written — and outbound, by the gate.
+//!
+//! **A row waiting on its history is kept beside the document, never in
+//! it** (ADR-0040 r7). A delta that survived its record's checkpoint sits
+//! below it in the log, so a device that has not read it yet reads it
+//! first, and its import waits on history the checkpoint carries. The
+//! stored document is Loro's snapshot of what applied and drops a
+//! waiting import, so the sealed row goes to `sync_waiting` in the page's
+//! transaction and is imported again, in the same transaction, whenever
+//! a row of its record applies. It is not a hold: it freezes neither the
+//! record's later rows nor its outbox, and is not reported; it only keeps
+//! the record from being checkpointed or compacted here, since this
+//! device's state lacks it while the cursor is past it.
 //!
 //! **One row is let go rather than held**: an account record's row
 //! written against history a cut of that record has dropped. That is a
@@ -30,7 +42,7 @@ use crate::engine::NoteRowDecodes;
 use crate::header::{self, GENERATION, RecordType};
 use crate::records::RecordDocument;
 use crate::status::error_types;
-use crate::store::{self, OutboxRow, QuarantineRow, RecordRow};
+use crate::store::{self, OutboxRow, QuarantineRow, RecordRow, SealedRow};
 use crate::wire::{PulledRow, RowKind};
 use crate::{account_records, fork, rebuild};
 
@@ -103,26 +115,93 @@ impl Reader<'_> {
             retire(db, &mine)?;
             return Ok(false);
         }
-        let mut held = QuarantineRow {
+        let sealed = SealedRow {
             seq: row.seq,
             record_id: row.record_id.clone(),
             client_change_id: row.client_change_id.clone(),
             kind: row.kind.clone(),
-            record_type: None,
             envelope: row.content_json.clone().unwrap_or_default(),
-            error_type: error_types::BEHIND_A_HELD_VERSION.to_owned(),
-            app_version: self.app_version.to_owned(),
         };
         if store::is_quarantined(db, &row.record_id)? {
-            store::hold_row(db, &held)?;
+            let behind = Unapplied {
+                error_type: error_types::BEHIND_A_HELD_VERSION,
+                record_type: None,
+            };
+            store::hold_row(db, &self.held(&sealed, behind, None))?;
             return Ok(true);
         }
-        if let Some(reason) = self.open_and_import(db, &held, resets)? {
-            held.error_type = reason.error_type.to_owned();
-            held.record_type = reason.record_type.map(wire_type);
-            store::hold_row(db, &held)?;
+        match self.open_and_import(db, &sealed, resets)? {
+            Read::Applied => {
+                self.import_waiting(db, &sealed.record_id, resets)?;
+            }
+            Read::Waiting { applied } => {
+                store::keep_waiting(db, &sealed)?;
+                if applied {
+                    self.import_waiting(db, &sealed.record_id, resets)?;
+                }
+            }
+            Read::Unapplied(reason) => {
+                store::hold_row(db, &self.held(&sealed, reason, None))?;
+            }
+            Read::LetGo | Read::Reset => {}
         }
         Ok(true)
+    }
+
+    /// `row` as the quarantine keeps it, stamped with this build: held
+    /// for `reason`, with the record type a hold already knew when this
+    /// one does not say.
+    fn held(
+        &self,
+        row: &SealedRow,
+        reason: Unapplied,
+        known_type: Option<String>,
+    ) -> QuarantineRow {
+        QuarantineRow {
+            seq: row.seq,
+            record_id: row.record_id.clone(),
+            client_change_id: row.client_change_id.clone(),
+            kind: row.kind.clone(),
+            record_type: reason.record_type.map(wire_type).or(known_type),
+            envelope: row.envelope.clone(),
+            error_type: reason.error_type.to_owned(),
+            app_version: self.app_version.to_owned(),
+        }
+    }
+
+    /// Imports the record's waiting rows again, oldest first, after a row
+    /// of it applied: each that no longer waits leaves the table. Sweeps
+    /// until one settles nothing, since a row can wait on one after it.
+    /// A row refused now is held as it would have been on arrival, and
+    /// the rows behind it wait on; a reset of the record took them all.
+    /// Answers whether a row was held.
+    fn import_waiting(
+        &self,
+        db: &Connection,
+        record_id: &str,
+        resets: &mut BTreeSet<String>,
+    ) -> Result<bool, SyncError> {
+        loop {
+            let mut settled = false;
+            for row in store::waiting_rows_of(db, record_id)? {
+                match self.open_and_import(db, &row, resets)? {
+                    Read::Waiting { .. } => {}
+                    Read::Applied | Read::LetGo => {
+                        store::stop_waiting(db, row.seq)?;
+                        settled = true;
+                    }
+                    Read::Reset => return Ok(false),
+                    Read::Unapplied(reason) => {
+                        store::stop_waiting(db, row.seq)?;
+                        store::hold_row(db, &self.held(&row, reason, None))?;
+                        return Ok(true);
+                    }
+                }
+            }
+            if !settled {
+                return Ok(false);
+            }
+        }
     }
 
     /// A record deleted for good on the account. An edit this device
@@ -154,54 +233,70 @@ impl Reader<'_> {
     }
 
     /// Every held row, oldest first; a record's chain stops at its first
-    /// row that still does not apply.
+    /// row that still does not apply. A released row that waits on
+    /// history leaves the quarantine for the waiting rows.
     pub fn retry_quarantine(
         &self,
         db: &Connection,
         resets: &mut BTreeSet<String>,
     ) -> Result<(), SyncError> {
         let mut blocked = BTreeSet::new();
-        for mut held in store::quarantine(db)? {
+        for held in store::quarantine(db)? {
             if blocked.contains(&held.record_id) {
                 continue;
             }
-            match self.open_and_import(db, &held, resets)? {
-                None => store::release(db, held.seq)?,
-                Some(reason) => {
-                    blocked.insert(held.record_id.clone());
-                    held.error_type = reason.error_type.to_owned();
-                    held.record_type =
-                        reason.record_type.map(wire_type).or(held.record_type);
-                    held.app_version = self.app_version.to_owned();
-                    store::hold_row(db, &held)?;
+            let sealed = sealed_of(&held);
+            let still_held = match self.open_and_import(db, &sealed, resets)? {
+                Read::Applied => {
+                    store::release(db, held.seq)?;
+                    self.import_waiting(db, &held.record_id, resets)?
                 }
+                Read::Waiting { applied } => {
+                    store::release(db, held.seq)?;
+                    store::keep_waiting(db, &sealed)?;
+                    applied
+                        && self.import_waiting(db, &held.record_id, resets)?
+                }
+                Read::LetGo | Read::Reset => {
+                    store::release(db, held.seq)?;
+                    false
+                }
+                Read::Unapplied(reason) => {
+                    let known = held.record_type.clone();
+                    store::hold_row(db, &self.held(&sealed, reason, known))?;
+                    true
+                }
+            };
+            if still_held {
+                blocked.insert(held.record_id.clone());
             }
         }
         Ok(())
     }
 
-    /// Opens a row and imports it into its record, or says why not.
+    /// Opens a row and imports it into its record, and says what came of
+    /// it.
     fn open_and_import(
         &self,
         db: &Connection,
-        row: &QuarantineRow,
+        row: &SealedRow,
         resets: &mut BTreeSet<String>,
-    ) -> Result<Option<Unapplied>, SyncError> {
+    ) -> Result<Read, SyncError> {
         let opened = open_record(self.keyring, &row.record_id, &row.envelope);
         let body = match opened {
             Ok(body) => body,
-            Err(error) => return unapplied(open_error_type(&error), None),
+            Err(error) => return refused(open_error_type(&error), None),
         };
         let Ok((header, document)) = header::split(&body) else {
-            return unapplied(error_types::MALFORMED_ENVELOPE, None);
+            return refused(error_types::MALFORMED_ENVELOPE, None);
         };
         let Some(record_type) = RecordType::from_wire(&header.record_type)
         else {
-            return unapplied(error_types::UNKNOWN_TYPE, None);
+            return refused(error_types::UNKNOWN_TYPE, None);
         };
         if header.min_read > GENERATION {
             let reason = error_types::NEWER_PAYLOAD_GENERATION;
-            return unapplied(reason, Some(record_type));
+            return refused(reason, Some(record_type));
         }
         let kind = row.kind.as_deref().and_then(RowKind::from_wire);
         let arriving = Arriving {
@@ -213,8 +308,9 @@ impl Reader<'_> {
             document,
         };
         match import(db, self.peer, self.note_rows, &arriving)? {
-            Imported::Applied => Ok(None),
-            Imported::Held(reason) => Ok(Some(reason)),
+            Imported::Applied => Ok(Read::Applied),
+            Imported::Waiting { applied } => Ok(Read::Waiting { applied }),
+            Imported::Held(reason) => Ok(Read::Unapplied(reason)),
             Imported::NoteBehindHorizon(note) => {
                 let now = self.now_millis;
                 let outcome = fork::behind_horizon(
@@ -224,10 +320,11 @@ impl Reader<'_> {
                     &arriving,
                     now,
                 )?;
-                if outcome.is_none() {
+                let Some(reason) = outcome else {
                     resets.insert(row.record_id.clone());
-                }
-                Ok(outcome)
+                    return Ok(Read::Reset);
+                };
+                Ok(Read::Unapplied(reason))
             }
             Imported::RecordBehindCut(record) => {
                 rebuild::on_cut(
@@ -238,13 +335,50 @@ impl Reader<'_> {
                     &arriving,
                     self.now_millis,
                 )?;
-                Ok(None)
+                Ok(Read::Reset)
             }
             Imported::WrittenBeforeCut(record_id) => {
                 store::mark_cut_due(db, &record_id)?;
-                Ok(None)
+                Ok(Read::LetGo)
             }
         }
+    }
+}
+
+/// What reading a row came to.
+enum Read {
+    /// Imported, with nothing of it left waiting.
+    Applied,
+    /// Its import waits on history this device has not read: kept sealed
+    /// beside the document, which holds whatever of it `applied`.
+    Waiting { applied: bool },
+    /// Held in the quarantine, and why.
+    Unapplied(Unapplied),
+    /// Taken as nothing to import: a row an account record's cut dropped.
+    LetGo,
+    /// Its record was reset on it — a fork or a rebuild — and every other
+    /// row of the record, waiting ones included, went with the reset.
+    Reset,
+}
+
+fn refused(
+    error_type: &'static str,
+    record_type: Option<RecordType>,
+) -> Result<Read, SyncError> {
+    Ok(Read::Unapplied(Unapplied {
+        error_type,
+        record_type,
+    }))
+}
+
+/// A held row as it was pulled, for reading it again.
+fn sealed_of(held: &QuarantineRow) -> SealedRow {
+    SealedRow {
+        seq: held.seq,
+        record_id: held.record_id.clone(),
+        client_change_id: held.client_change_id.clone(),
+        kind: held.kind.clone(),
+        envelope: held.envelope.clone(),
     }
 }
 
@@ -262,6 +396,11 @@ pub(crate) struct Arriving<'a> {
 /// What importing a row came to.
 enum Imported {
     Applied,
+    /// Some or all of the row waits on history not read yet; the stored
+    /// row took what `applied`, if anything.
+    Waiting {
+        applied: bool,
+    },
     Held(Unapplied),
     /// A note's checkpoint cut after the history this device holds of it:
     /// the device is behind the horizon, and the note forks.
@@ -329,24 +468,30 @@ fn import(
         }
         Err(_) => return held(error_types::MALFORMED_PAYLOAD, record_type),
     };
+    // What waits is dropped by the stored row, which is Loro's snapshot of
+    // what applied; the caller keeps the sealed row instead. A document
+    // that took nothing is not stored at all: a blank one that took a
+    // waiting import keeps residue that stops a checkpoint opening in it.
+    if outcome.pending && !outcome.applied {
+        return Ok(Imported::Waiting { applied: false });
+    }
     let mut record = existing.unwrap_or_else(|| {
         RecordRow::new(arriving.record_id, record_type.wire_name())
     });
     record.document = document.to_local()?;
     advance_versions(db, &mut record, document.version())?;
-    if arriving.kind == Some(RowKind::Checkpoint) {
+    if arriving.kind == Some(RowKind::Checkpoint) && !outcome.pending {
         record.has_checkpoint = true;
         record.checkpoint_bytes = Some(arriving.envelope_bytes);
         record.deltas_bytes = 0;
     }
-    if outcome.pending {
-        record.pending_import = true;
-    } else if outcome.applied {
-        record.pending_import = false;
-    }
     record.newest_min_write = Some(arriving.min_write);
     store::save_record(db, &record)?;
-    Ok(Imported::Applied)
+    Ok(if outcome.pending {
+        Imported::Waiting { applied: true }
+    } else {
+        Imported::Applied
+    })
 }
 
 /// An import is nothing this device has to send, so the versions move

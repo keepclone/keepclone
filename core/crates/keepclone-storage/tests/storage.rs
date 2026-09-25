@@ -314,7 +314,8 @@ fn a_file_migrated_to_step_one_reaches_the_sync_tables_and_keeps_its_rows() {
             "sync_notices",
             "sync_outbox",
             "sync_quarantine",
-            "sync_records"
+            "sync_records",
+            "sync_waiting"
         ]
     );
     assert_eq!(

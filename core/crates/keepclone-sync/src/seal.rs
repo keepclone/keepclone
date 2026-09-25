@@ -91,7 +91,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// go free at least what it adds (ADR-0035: the ceiling never refuses
     /// a way out). Rows the account had no room for are queued, not held,
     /// so they stop nothing; a record with a row quarantined or waiting
-    /// inside its document is left as it is.
+    /// on its history is left as it is.
     pub(crate) fn fold_queued_into_checkpoints(
         &mut self,
     ) -> Result<(), SyncError> {
@@ -389,7 +389,7 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         db: &Connection,
         record: &RecordRow,
     ) -> Result<bool, SyncError> {
-        Ok(record.pending_import
+        Ok(store::is_waiting(db, &record.record_id)?
             || store::is_quarantined(db, &record.record_id)?)
     }
 }

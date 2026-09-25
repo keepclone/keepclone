@@ -1,5 +1,5 @@
 //! The sync tables, read and written inside a transaction the caller
-//! holds. The schema is migrations 0002 and 0003 in `keepclone-storage`;
+//! holds. The schema is migrations 0002 to 0006 in `keepclone-storage`;
 //! what every column means is here.
 //!
 //! ```yaml
@@ -8,17 +8,20 @@
 //!                  exported through the newest queued row and the one
 //!                  the server has stored, whether the log holds a
 //!                  checkpoint of it, when an edit is due, a delete not
-//!                  yet sent, an import waiting on a dependency, the
-//!                  newest applied row's min_write; the padded size of
-//!                  the newest checkpoint this device knows of and of the
-//!                  deltas it pushed since; whether this device created
-//!                  the record; a note owing a compaction or a fetch of
-//!                  its rows; and an account record owing a cut
+//!                  yet sent, the newest applied row's min_write; the
+//!                  padded size of the newest checkpoint this device
+//!                  knows of and of the deltas it pushed since; whether
+//!                  this device created the record; a note owing a
+//!                  compaction or a fetch of its rows; and an account
+//!                  record owing a cut
 //! sync_outbox:     rows sealed and not yet stored, in position order;
 //!                  queued, or held with a reason; a checkpoint that
 //!                  cuts its record's history says so
 //! sync_quarantine: rows from the server this device could not apply,
 //!                  kept sealed, by seq
+//! sync_waiting:    rows from the server whose import waits on history
+//!                  this device has not read yet, kept sealed, by seq;
+//!                  imported again whenever a row of their record applies
 //! sync_cursor:     one row: the cursor, when a pull last drained the
 //!                  log, and the account's state
 //! sync_notices:    a copy a fork made, until the shell acknowledges it
@@ -39,7 +42,6 @@ pub struct RecordRow {
     pub has_checkpoint: bool,
     pub due_at: Option<i64>,
     pub tombstoned: bool,
-    pub pending_import: bool,
     pub newest_min_write: Option<u32>,
     /// The envelope length of the newest checkpoint this device pushed or
     /// pulled: what the checkpoint rule compares the deltas against.
@@ -73,7 +75,6 @@ impl RecordRow {
             has_checkpoint: false,
             due_at: None,
             tombstoned: false,
-            pending_import: false,
             newest_min_write: None,
             checkpoint_bytes: None,
             deltas_bytes: 0,
@@ -86,7 +87,7 @@ impl RecordRow {
 }
 
 const RECORD_COLUMNS: &str = "record_id, type, document, exported_version, \
-     delivered_version, has_checkpoint, due_at, tombstoned, pending_import, \
+     delivered_version, has_checkpoint, due_at, tombstoned, \
      newest_min_write, checkpoint_bytes, deltas_bytes, created_here, \
      compact_due, refetch_due, cut_due";
 
@@ -102,14 +103,13 @@ fn record_from(
         has_checkpoint: row.get(5)?,
         due_at: row.get(6)?,
         tombstoned: row.get(7)?,
-        pending_import: row.get(8)?,
-        newest_min_write: row.get(9)?,
-        checkpoint_bytes: row.get(10)?,
-        deltas_bytes: row.get(11)?,
-        created_here: row.get(12)?,
-        compact_due: row.get(13)?,
-        refetch_due: row.get(14)?,
-        cut_due: row.get(15)?,
+        newest_min_write: row.get(8)?,
+        checkpoint_bytes: row.get(9)?,
+        deltas_bytes: row.get(10)?,
+        created_here: row.get(11)?,
+        compact_due: row.get(12)?,
+        refetch_due: row.get(13)?,
+        cut_due: row.get(14)?,
     })
 }
 
@@ -162,7 +162,9 @@ pub fn records_to_compact(
 ) -> Result<Vec<RecordRow>, SyncError> {
     let sql = format!(
         "SELECT {RECORD_COLUMNS} FROM sync_records WHERE compact_due = 1 \
-         AND tombstoned = 0 AND due_at IS NULL AND pending_import = 0 \
+         AND tombstoned = 0 AND due_at IS NULL \
+         AND NOT EXISTS (SELECT 1 FROM sync_waiting \
+             WHERE sync_waiting.record_id = sync_records.record_id) \
          ORDER BY record_id"
     );
     let mut statement = db.prepare(&sql)?;
@@ -225,18 +227,17 @@ pub fn save_record(
     db.execute(
         "INSERT INTO sync_records (record_id, type, document, \
              exported_version, delivered_version, has_checkpoint, due_at, \
-             tombstoned, pending_import, newest_min_write, checkpoint_bytes, \
+             tombstoned, newest_min_write, checkpoint_bytes, \
              deltas_bytes, created_here, compact_due, refetch_due, \
              cut_due) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, \
-             ?14, ?15, ?16) \
+             ?14, ?15) \
          ON CONFLICT (record_id) DO UPDATE SET type = excluded.type, \
              document = excluded.document, \
              exported_version = excluded.exported_version, \
              delivered_version = excluded.delivered_version, \
              has_checkpoint = excluded.has_checkpoint, \
              due_at = excluded.due_at, tombstoned = excluded.tombstoned, \
-             pending_import = excluded.pending_import, \
              newest_min_write = excluded.newest_min_write, \
              checkpoint_bytes = excluded.checkpoint_bytes, \
              deltas_bytes = excluded.deltas_bytes, \
@@ -253,7 +254,6 @@ pub fn save_record(
             record.has_checkpoint,
             record.due_at,
             record.tombstoned,
-            record.pending_import,
             record.newest_min_write,
             record.checkpoint_bytes,
             record.deltas_bytes,
@@ -267,12 +267,18 @@ pub fn save_record(
 }
 
 /// A record gone from the account: its document, its outbox rows, what
-/// was held of it, and a notice naming it as a copy.
+/// was held of it or waits, and a notice naming it as a copy.
 pub fn forget_record(
     db: &Connection,
     record_id: &str,
 ) -> Result<(), SyncError> {
-    for table in ["sync_records", "sync_outbox", "sync_quarantine"] {
+    let tables = [
+        "sync_records",
+        "sync_outbox",
+        "sync_quarantine",
+        "sync_waiting",
+    ];
+    for table in tables {
         db.execute(
             &format!("DELETE FROM {table} WHERE record_id = ?1"),
             params![record_id],
@@ -285,12 +291,13 @@ pub fn forget_record(
     Ok(())
 }
 
-/// Every outbox row and held row of a record, and nothing else of it.
+/// Every outbox row, held row and waiting row of a record, and nothing
+/// else of it.
 pub fn forget_rows_of(
     db: &Connection,
     record_id: &str,
 ) -> Result<(), SyncError> {
-    for table in ["sync_outbox", "sync_quarantine"] {
+    for table in ["sync_outbox", "sync_quarantine", "sync_waiting"] {
         db.execute(
             &format!("DELETE FROM {table} WHERE record_id = ?1"),
             params![record_id],
@@ -494,6 +501,69 @@ pub fn is_quarantined(
 
 pub fn release(db: &Connection, seq: i64) -> Result<(), SyncError> {
     db.execute("DELETE FROM sync_quarantine WHERE seq = ?1", params![seq])?;
+    Ok(())
+}
+
+/// A pulled row as the server sent it, sealed: what the waiting table
+/// keeps, and what reading a row again starts from.
+#[derive(Clone)]
+pub struct SealedRow {
+    pub seq: i64,
+    pub record_id: String,
+    pub client_change_id: String,
+    pub kind: Option<String>,
+    pub envelope: String,
+}
+
+/// Keeps a row whose import waits; a row already waiting stays as it is,
+/// since a fetch and the pull after it can bring the same row twice.
+pub fn keep_waiting(db: &Connection, row: &SealedRow) -> Result<(), SyncError> {
+    db.execute(
+        "INSERT INTO sync_waiting (seq, record_id, client_change_id, kind, \
+             envelope) \
+         VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (seq) DO NOTHING",
+        params![
+            row.seq,
+            row.record_id,
+            row.client_change_id,
+            row.kind,
+            row.envelope,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Every waiting row of a record, oldest first.
+pub fn waiting_rows_of(
+    db: &Connection,
+    record_id: &str,
+) -> Result<Vec<SealedRow>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT seq, record_id, client_change_id, kind, envelope \
+         FROM sync_waiting WHERE record_id = ?1 ORDER BY seq",
+    )?;
+    let rows = statement.query_map(params![record_id], |row| {
+        Ok(SealedRow {
+            seq: row.get(0)?,
+            record_id: row.get(1)?,
+            client_change_id: row.get(2)?,
+            kind: row.get(3)?,
+            envelope: row.get(4)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn is_waiting(db: &Connection, record_id: &str) -> Result<bool, SyncError> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sync_waiting WHERE record_id = ?1)",
+        params![record_id],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn stop_waiting(db: &Connection, seq: i64) -> Result<(), SyncError> {
+    db.execute("DELETE FROM sync_waiting WHERE seq = ?1", params![seq])?;
     Ok(())
 }
 

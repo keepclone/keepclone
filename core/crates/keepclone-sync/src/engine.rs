@@ -83,7 +83,7 @@ pub struct CheckpointQuestion<'a> {
 
 /// Whether a record's next row should be a checkpoint although the log
 /// holds one already. A record the log holds no checkpoint of pushes one
-/// whatever this says, and one with a held or pending row pushes none.
+/// whatever this says, and one with a held or waiting row pushes none.
 pub trait CheckpointPolicy {
     fn wants_checkpoint(&self, question: &CheckpointQuestion<'_>) -> bool;
 }
