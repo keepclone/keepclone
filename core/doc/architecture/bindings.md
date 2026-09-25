@@ -450,6 +450,70 @@ Without them the builder enables nothing, and the first `SyncPass` that
 reaches `reqwest` panics on a thread the shell cannot see, which
 presents as a command that never answers.
 
+## Two `dispatch` calls are not ordered by frb
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/actor.rs
+    - mobile/lib/core/bridge_core_client.dart
+```
+
+The actor serves one envelope at a time, but it serves them in the
+order they reached its mailbox, and frb does not keep the order they
+were sent in. Three layers, read in frb 2.13.0 and `threadpool` 1.8.1:
+
+```yaml
+1 Dart to the pool, ordered:
+  every step from the generated call to the job entering the pool's
+  queue runs synchronously on the calling isolate
+  (flutter_rust_bridge src/handler/implementation/executor.rs:52-83,
+  execute_normal -> thread_pool.execute; threadpool src/lib.rs:427-435).
+2 the pool to the mailbox, not ordered:
+  frb_generated_default_handler!() is a SimpleThreadPool of
+  num_cpus workers (flutter_rust_bridge src/thread_pool/io.rs:7-8,
+  threadpool src/lib.rs:687-691), and a worker drops the queue's lock
+  before it runs the job (threadpool src/lib.rs:751-769), so jobs k and
+  k+1 run at once and either can reach actor.rs's post first.
+3 the mailbox to the reply, faithful to layer 2:
+  std mpsc delivers in the order the sends happened, and each reply
+  goes back on its own call's port from whichever worker ran it
+  (executor.rs:66-78), so replies race the same way.
+```
+
+Without an order kept above the bindings, a burst of unawaited edits
+on the host shows layer 3 — a reply completing ahead of one sent
+before it — in about one run in three, and no pair applied out of
+order in six thousand edits. The reading is the proof; a race that
+is not seen is not one that is closed.
+
+**The Flutter shell orders them, in `BridgeCoreClient`**: it hands the
+bindings a command only once the previous one's reply has completed,
+so one command at a time crosses all three layers. A screen can send
+without awaiting and count on the order, which the editor does on
+every keystroke. It has one rule: nothing the core does may wait on a
+command the shell sends later, or both wait for ever; the core calls
+out only to the secure store, which sends none. The web binding needs
+no such queue — its worker serves its mailbox in `onmessage` order
+(`doc/design-notes/2026-09-20-the-same-slice-through-a-worker.md`).
+
+**A command waiting behind another lives as long as the isolate, not
+the process.** One handed to frb is a job in the pool and is served
+while the process lives; one still queued in `BridgeCoreClient` is Dart
+memory and goes with the isolate. On Android 11 and below, back at the
+root finishes the activity and its engine while the process and the
+actor thread run on: with a `SyncPass` in flight, a pin made from the
+list and then back, the pin and the `Background` and `GoingAway` that
+`sync_running.dart`'s lifecycle sends are queued behind the pass and
+never reach the core. The editor's own edits are not among them — its
+leave awaits `CloseNote`'s answer. A one-worker frb handler inside
+the binding would keep the order and the process lifetime both.
+
+**It does not order `start()`.** `start` is a pool job of its own
+(`frb_generated.rs`, `wrap_normal`), outside the queue, so on a
+re-subscribe the first `Command.start` can reach the actor before it
+and raise into the sink being dropped.
+
 ## `start()` is idempotent, and a hot restart is what makes it so
 
 ```yaml

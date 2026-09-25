@@ -139,11 +139,11 @@ class OpenNoteEditor extends ChangeNotifier {
   /// newest operation decided it — a return, a join, "add item", a row
   /// value that brought a line break. Spent by the next write-back.
   ///
-  /// **Every answer sets it, null included.** The bridge answers in the
-  /// order it was asked, so the last answer read is the newest
-  /// operation's, and a caret an older one decided is a caret the
-  /// person has typed away from since. An operation that does not
-  /// decide the caret sets it to null whatever it answered: a typed
+  /// **Every answer sets it, null included.** The client answers in the
+  /// order it was asked (`CoreClient.send`), so the last answer read is
+  /// the newest operation's, and a caret an older one decided is a
+  /// caret the person has typed away from since. An operation that does
+  /// not decide the caret sets it to null whatever it answered: a typed
   /// character's caret is one the row's field already holds, and kept
   /// here it would outlive the text it was counted in.
   int? _answeredCaret;
@@ -310,8 +310,10 @@ class OpenNoteEditor extends ChangeNotifier {
   /// **Not [attachments]:** a picture is drawn by the refresh after its
   /// attach answers, and that refresh draws nothing once the screen is
   /// leaving — back pressed mid-attach would read a note without it.
-  /// Nor a read sent while an attach is out: the bridge does not order
-  /// two dispatches, only an awaited answer does. An entry counts
+  /// The client would answer a read sent while an attach is out after
+  /// the attach (`CoreClient.send`); the wait keeps the decision on the
+  /// attach's own answer rather than on the transport's order, which a
+  /// fake holding one command back does not keep. An entry counts
   /// whatever its delivery.
   ///
   /// A read that brings no note keeps it: nothing says it is empty. A
@@ -523,9 +525,9 @@ class OpenNoteEditor extends ChangeNotifier {
   /// Sends one operation and never waits for it; [decidesCaret] says
   /// whether the caret its answer carries is one to draw.
   ///
-  /// Ordering is what makes the offsets correct: `send` puts the
-  /// command on the bridge synchronously, so the core applies them in
-  /// the order the keystrokes made them.
+  /// Ordering is what makes the offsets correct: the client serves
+  /// commands in the order they were sent (`CoreClient.send`), so the
+  /// core applies them in the order the keystrokes made them.
   void _sendEdit(Operation operation, {bool decidesCaret = false}) {
     _inFlight += 1;
     _lastSentCaretMove = operation is Operation_CaretMoved;

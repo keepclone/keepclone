@@ -5,6 +5,7 @@ import 'package:keepclone/core/core_account.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/core_editor.dart';
+import 'package:keepclone/notes/editor/input/note_text.dart';
 
 /// What the measurement root needs of the machine around it: the built
 /// library, the server, and the second device's binary.
@@ -100,6 +101,91 @@ Future<Keystrokes> timeKeystrokes(
 /// own work on an edit.
 Future<Keystrokes> timeBridgeFloor(CoreClient core, int count) =>
     _timing(count, (_) => core.phase());
+
+/// What a burst of unawaited edits did: the text they spell, what the
+/// core holds after them, and how they answered.
+final class Burst {
+  const Burst({
+    required this.spelled,
+    required this.readBack,
+    required this.refused,
+    required this.answeredOutOfOrder,
+    required this.microseconds,
+  });
+
+  final String spelled;
+  final String readBack;
+
+  /// Edits the core refused — a swapped pair can name an offset past
+  /// the end of the text it lands in. Any other error fails the burst.
+  final int refused;
+
+  /// Replies that completed before one sent ahead of them.
+  final int answeredOutOfOrder;
+
+  /// From the first send to the last answer.
+  final int microseconds;
+
+  int get samples => spelled.length;
+
+  String asReported(String build) =>
+      'a burst of $samples unawaited edits, $build library: '
+      '${microseconds}us first send to last answer, '
+      '${microseconds ~/ samples}us per edit; '
+      '$refused refused, $answeredOutOfOrder answered out of order, '
+      'text ${readBack == spelled ? 'as spelled' : 'NOT as spelled'}';
+}
+
+/// Types `count` characters into an open, empty note the way the editor
+/// does: every edit sent at once and none awaited, each one's offset
+/// counted as if the one before had landed, all against one view.
+///
+/// That is only correct if the core applies them in the order they were
+/// sent (`core/doc/architecture/bindings.md`, "Two `dispatch` calls
+/// are not ordered by frb").
+Future<Burst> burstEdits(CoreClient core, String noteId, int count) async {
+  final view = (await core.note(noteId)).view;
+  final spelled = String.fromCharCodes([
+    for (var at = 0; at < count; at++) 'a'.codeUnitAt(0) + at % 26,
+  ]);
+  final answers = <int>[];
+  var refused = 0;
+  final clock = Stopwatch()..start();
+  await Future.wait([
+    for (var at = 0; at < count; at++)
+      core
+          .edit(
+            noteId: noteId,
+            operation: Operation.insertText(at: at, text: spelled[at]),
+            view: view,
+          )
+          .then<void>((_) => answers.add(at))
+          .catchError(
+            (Object _) => refused += 1,
+            test: (went) => went is CoreRefused,
+          ),
+  ]);
+  clock.stop();
+  return Burst(
+    spelled: spelled,
+    readBack: bodyTextOf(await core.note(noteId)),
+    refused: refused,
+    answeredOutOfOrder: _outOfOrder(answers),
+    microseconds: clock.elapsedMicroseconds,
+  );
+}
+
+int _outOfOrder(List<int> answers) {
+  var outOfOrder = 0;
+  var highest = -1;
+  for (final at in answers) {
+    if (at < highest) {
+      outOfOrder += 1;
+    }
+    highest = at > highest ? at : highest;
+  }
+  return outOfOrder;
+}
 
 Future<Keystrokes> _timing(int count, Future<void> Function(int) call) async {
   final taken = <int>[];

@@ -24,8 +24,9 @@ import 'support/measure.dart';
 /// running backend; `fvm flutter test` collects neither. What it proves
 /// is the half no host unit test can: that the typed surface, the actor
 /// thread, the event stream and the secret store work together against
-/// a server, and what a keystroke costs when the library is a release
-/// build.
+/// a server, that unawaited edits land in the order they were sent,
+/// and what a keystroke and a burst of them cost when the library is a
+/// release build.
 ///
 /// ```sh
 /// cd core && cargo build --release -p keepclone-flutter --examples
@@ -96,6 +97,19 @@ void main() {
       stdout.writeln(floor.asReported(libraryBuild(), 'Command.phase'));
       final keystroke = await timeKeystrokes(core, noteId, 200);
       stdout.writeln(keystroke.asReported(libraryBuild(), 'one keystroke'));
+
+      // Typing as the editor types: a thousand edits none of which is
+      // awaited, each counted as if the one before had landed. Only an
+      // order kept from `send` to the actor spells the text back.
+      final typed = await core.createNote();
+      await core.openNote(typed);
+      final burst = await burstEdits(core, typed, 1000);
+      stdout.writeln(burst.asReported(libraryBuild()));
+      check(burst.refused).equals(0);
+      check(burst.answeredOutOfOrder).equals(0);
+      check(burst.readBack).equals(burst.spelled);
+      await core.closeNote(typed);
+
       check(await core.syncPass()).equals(const PassOutcome.completed());
 
       // Device B, on the same account, typing into the same note.

@@ -21,6 +21,12 @@ abstract interface class CoreClient {
   Stream<CoreEvent> get events;
 
   /// Sends a command and answers its id before its reply.
+  ///
+  /// **Commands are served, and answered, in the order they were
+  /// sent**, awaited or not: a screen may send the next before the last
+  /// has answered and count on the core having applied the last first.
+  /// Over the bridge that order is `BridgeCoreClient`'s to keep, since
+  /// frb does not (`core/doc/architecture/bindings.md`).
   Sent send(Command command);
 }
 

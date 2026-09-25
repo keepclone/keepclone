@@ -696,17 +696,17 @@ one it goes through the session and is a step of its undo (the core's
 it makes, so an `AddLabel` sent before the editor's `OpenNote` writes
 the stored record, and `OpenNote` then starts a session with an empty
 stack: Undo in the editor never takes the label off. Sent after, from
-the editor, the label would be the first thing Undo removes. Sent
-unawaited beside the push, it is not ordered at all: each `dispatch`
-is an ordinary frb call run on the worker pool, and each posts to the
-actor's mailbox from its own pool thread
-(`core/bindings/flutter/src/actor.rs`, `dispatch`), so `AddLabel` and
-the editor's `OpenNote` can reach the actor in either order — and
-whether the first read draws the chip goes with it. So
-`_writeANewNote` awaits the label's answer and only then pushes the
-editor. The test "opens no editor while the label is still being put
-on" holds `AddLabel`'s answer back and sees no `OpenNote` and no
-editor until it lands.
+the editor, the label would be the first thing Undo removes. The order
+is the client's: frb alone would let `AddLabel` and the editor's
+`OpenNote` reach the actor either way round
+(`core/doc/architecture/bindings.md`, "Two `dispatch` calls are not
+ordered by frb"), and `BridgeCoreClient` hands the core one command
+only once the one before has answered, so a label sent first lands
+first. `_writeANewNote` awaits the label's answer before it
+pushes the editor, so the order does not rest on the transport alone
+and a refusal is said before the editor opens. The test "opens no
+editor while the label is still being put on" holds `AddLabel`'s
+answer back and sees no `OpenNote` and no editor until it lands.
 
 ### A PopScope that cannot pop keeps the drawer open
 

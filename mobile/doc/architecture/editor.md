@@ -57,10 +57,16 @@ SD  one keystroke
 
  key ─▶ field ─▶ frame drawn
           │
-          └─▶ edit ─┐ (not awaited, but ordered)
-              hold ─┘
+          └─▶ edit ─┐ (not awaited; BridgeCoreClient hands the
+              hold ─┘  next to the core once the last has answered)
           reply ─▶ read, never written back unless the core says it moved
 ```
+
+The offsets of each operation are counted as if the one before had
+landed, so they are right only in the order they were sent. frb does
+not keep that order (`core/doc/architecture/bindings.md`, "Two
+`dispatch` calls are not ordered by frb"); `BridgeCoreClient` does,
+one command at a time, and the field never waits for it.
 
 `_shown` is the text the shell last accepted from the platform, and it
 is the diff baseline. The field and the core can part in exactly four
@@ -389,8 +395,8 @@ image entry and holding nothing else is a note.
 
 The words are read off the fields; **the pictures are read off the
 core, after the picture operation in flight has answered, and before
-`CloseNote`.** Neither nearer source holds, and neither does a later
-one:
+`CloseNote`.** The nearer sources, and a later one, each fail or lean
+on something else:
 
 ```yaml
 the last draw (attachments):
@@ -399,11 +405,13 @@ the last draw (attachments):
   pressed mid-attach decides from a note without the picture, and the
   picture goes to the trash as "empty".
 a read sent while an attach is out:
-  every dispatch is its own frb call on the worker pool
-  (bridge_core_client.dart; notes-list.md, F149's trap), so the read
-  can be answered before the attach lands. Only an awaited answer
-  orders two commands. A fake that answers in the order it was asked
-  would pass it.
+  BridgeCoreClient hands the read to the core only once the attach
+  has answered (core/doc/architecture/bindings.md, "Two `dispatch`
+  calls are not ordered by frb"), so over the bridge it would see the
+  picture. The wait keeps the decision on the attach's own answer
+  rather than on the transport's order: the editor is written
+  against CoreClient, and its tests hold the attach back while
+  answering the read, which is what shows the wait is there.
 a read sent after CloseNote:
   the core answers no read of a note no session holds — Command::Note
   is refused NoteNotOpen (editor.rs read_note, through absorb_unseen).
@@ -890,7 +898,8 @@ to say: a return, a join, a row value that brought a line break, every
 operation a button sends through `_operation`, and a picture put on or
 taken off through `_picture`. While the rows are drawn every answer sets
 `_answeredCaret`, null included — to the caret when the operation is
-one of those, to null when it is not: the bridge answers in order, so
+one of those, to null when it is not: the client answers in the order
+it was asked (`BridgeCoreClient`, one command at a time), so
 the last answer read is the newest operation's, and a caret an older
 one decided is one the person has typed away from since. The write-back
 after it places that caret in the row whose line holds it and gives

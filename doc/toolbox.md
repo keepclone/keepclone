@@ -672,14 +672,16 @@ it costs nineteen generated files fewer.
 `core_version_test.dart` needs the library and nothing else.
 `core_bridge_test.dart` needs **a running backend and the second device's
 binary** as well, and is the only check that drives the whole slice:
-enrol, a windowed list, a note opened, two hundred keystrokes, a pass,
-and another device's edit landing in the open note. `KEEPCLONE_SERVER_URL`
+enrol, a windowed list, a note opened, two hundred keystrokes, a burst
+of a thousand unawaited edits that must spell back in the order they
+were sent (`core/doc/architecture/bindings.md`), a pass, and another
+device's edit landing in the open note. `KEEPCLONE_SERVER_URL`
 names the backend (`http://localhost:8080` by default, the machine-wide
 stack) and `KEEPCLONE_SECOND_DEVICE` the binary of the row below.
 
 **Quote no number from a debug library.** It prints what a keystroke
-cost and names the build it measured, so a number taken from the debug
-line is visibly a debug number.
+and the burst cost and names the build it measured, so a number taken
+from the debug line is visibly a debug number.
 
 ```sh
 cd core && cargo build -p keepclone-flutter

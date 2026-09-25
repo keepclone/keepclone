@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'core_bindings.dart';
 import 'core_client.dart';
 import 'secure_store_adapter.dart';
@@ -8,6 +10,16 @@ import 'secure_store_adapter.dart';
 /// own echo: an event carrying `Origin.local(commandId:)` is this
 /// shell's own command coming back, and it reaches the stream before
 /// the reply does.
+///
+/// **It hands the bindings one command at a time**, the next once the
+/// previous one's reply has completed, with a value or an error. frb
+/// runs each `dispatch` on its own pool worker and two of them race to
+/// the actor's mailbox, and their replies race back
+/// (`core/doc/architecture/bindings.md`, "Two `dispatch` calls are not
+/// ordered by frb"); the editor sends every keystroke unawaited and
+/// counts the next one's offsets as if the last had landed. Waiting for
+/// the reply is what orders them: this isolate learns of nothing
+/// earlier that says the command was posted.
 final class BridgeCoreClient implements CoreClient {
   BridgeCoreClient(this._bindings, Stream<CoreEvent> raised)
     : _events = raised.handleError(_theVerdictOnStart).asBroadcastStream();
@@ -59,15 +71,30 @@ final class BridgeCoreClient implements CoreClient {
 
   int _lastCommandId = 0;
 
+  /// Completes when the last command sent has answered, however it
+  /// answered. The next command is handed over after it.
+  Future<void> _lastAnswered = Future.value();
+
   @override
   Stream<CoreEvent> get events => _events;
 
+  /// Mints the id and answers it at once; the command itself reaches
+  /// the bindings once every command sent before it has answered.
+  ///
+  /// **Nothing the core does may wait on a command sent later**, or
+  /// both wait for ever. None does: the core calls out only to the
+  /// secure store, which sends no command.
   @override
   Sent send(Command command) {
     final commandId = _lastCommandId = (_lastCommandId + 1) % _idLimit;
-    return Sent(
-      commandId,
-      _bindings.dispatch(commandId: commandId, command: command),
-    );
+    // A completer of its own rather than a handler on `reply`: a
+    // handler there would mark a failed reply handled, and a send nobody
+    // awaits would lose its error silently.
+    final answered = Completer<void>();
+    final reply = _lastAnswered
+        .then((_) => _bindings.dispatch(commandId: commandId, command: command))
+        .whenComplete(answered.complete);
+    _lastAnswered = answered.future;
+    return Sent(commandId, reply);
   }
 }
