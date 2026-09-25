@@ -1906,6 +1906,116 @@ fn an_edit_to_a_closed_note_in_the_trash_answers_the_trash() {
     assert_eq!(answer, in_the_trash(&note_id));
 }
 
+/// What a shell sees of one state of the stamp: whether an edit was
+/// refused for the trash, and whether the note read says it is trashed.
+fn refused_and_trashed(answer: &Reply, note: &Note) -> (bool, bool) {
+    let refused = matches!(
+        answer,
+        Reply::Refused {
+            failure: Failure::NoteInTrash { .. }
+        }
+    );
+    (refused, note.trashed_at.is_some())
+}
+
+/// An edit to the open note, and the note as it reads after it.
+fn edited_while_open(shell: &mut Shell, note_id: &str) -> (bool, bool) {
+    let answer = run(shell, note_id, typed("oat "));
+    refused_and_trashed(&answer, &read(shell, note_id))
+}
+
+/// An edit sent while no session holds the note, and the note as it
+/// reads once opened: the edit is answered from the stored row.
+fn edited_while_closed(
+    shell: &mut Shell,
+    note_id: &str,
+) -> (Reply, (bool, bool)) {
+    let answer = run(shell, note_id, typed("oat "));
+    let open = Command::OpenNote {
+        note_id: note_id.to_owned(),
+    };
+    assert_eq!(send(shell, open), Reply::Done);
+    let seen = refused_and_trashed(&answer, &read(shell, note_id));
+    (answer, seen)
+}
+
+fn closed(shell: &mut Shell, note_id: &str) {
+    let close = Command::CloseNote {
+        note_id: note_id.to_owned(),
+    };
+    assert_eq!(send(shell, close), Reply::Done);
+}
+
+/// Moves what either device wrote to the other: `from` pushes, `to`
+/// pulls.
+fn carried(account: &TwoDevices, from: &mut Shell, to: &mut Shell) {
+    account.clock.advance(CADENCE * 2);
+    send(from, Command::SyncPass);
+    send(to, Command::SyncPass);
+}
+
+/// The check before a write reads the stamp alone, and answers what the
+/// note reads as: in every state the stamp can be in, and whichever path
+/// wrote it, an edit is refused for the trash exactly when the note says
+/// it is trashed.
+#[test]
+fn a_write_is_refused_exactly_when_the_note_reads_as_trashed() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let mut there = account.shell();
+    let note_id = opened(&mut shell);
+    let mut seen = Vec::new();
+
+    seen.push(("never trashed", edited_while_open(&mut shell, &note_id)));
+    trash(&mut shell, &note_id);
+    seen.push((
+        "trashed here, open",
+        edited_while_open(&mut shell, &note_id),
+    ));
+    restored(&mut shell, &note_id);
+    seen.push(("restored, open", edited_while_open(&mut shell, &note_id)));
+    closed(&mut shell, &note_id);
+    trash(&mut shell, &note_id);
+    let (_, trashed_closed) = edited_while_closed(&mut shell, &note_id);
+    seen.push(("trashed here, closed", trashed_closed));
+    closed(&mut shell, &note_id);
+    restored(&mut shell, &note_id);
+    let (not_open, restored_closed) = edited_while_closed(&mut shell, &note_id);
+    seen.push(("restored, closed", restored_closed));
+    account.clock.advance(60_000);
+    trash(&mut shell, &note_id);
+    seen.push(("trashed again", edited_while_open(&mut shell, &note_id)));
+    restored(&mut shell, &note_id);
+    carried(&account, &mut shell, &mut there);
+    trash(&mut there, &note_id);
+    carried(&account, &mut there, &mut shell);
+    seen.push(("trash pulled", edited_while_open(&mut shell, &note_id)));
+    restored(&mut there, &note_id);
+    carried(&account, &mut there, &mut shell);
+    seen.push(("restore pulled", edited_while_open(&mut shell, &note_id)));
+
+    let stands = |state, trashed| (state, (trashed, trashed));
+    assert_eq!(
+        seen,
+        vec![
+            stands("never trashed", false),
+            stands("trashed here, open", true),
+            stands("restored, open", false),
+            stands("trashed here, closed", true),
+            stands("restored, closed", false),
+            stands("trashed again", true),
+            stands("trash pulled", true),
+            stands("restore pulled", false),
+        ]
+    );
+    assert_eq!(
+        not_open,
+        Reply::Refused {
+            failure: Failure::NoteNotOpen { note_id },
+        }
+    );
+}
+
 /// The read of the stamp decides nothing it cannot: a live note no
 /// session holds is still not open, and a note this device does not
 /// hold still answers as it did.

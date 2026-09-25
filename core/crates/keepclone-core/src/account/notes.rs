@@ -286,6 +286,31 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(self.stored_note(note_id)?.note())
     }
 
+    /// One of the note's registers as it reads now, from where
+    /// [`Self::note`] reads: the open session's document, or the stored
+    /// row. `None` when the register holds nothing.
+    ///
+    /// **One register, without building the note**: a read that needs a
+    /// single key — the trash stamp before every keystroke — would
+    /// otherwise pay for the title, every line and every label. A closed
+    /// note is read from its row and not opened, which would hold an
+    /// undo stack no screen asked for.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::NoSuchNote`] for a note this device does not hold,
+    /// or the store's error when its row cannot be read.
+    pub fn note_meta(
+        &mut self,
+        note_id: &str,
+        key: MetaKey,
+    ) -> Result<Option<MetaValue>, AccountError> {
+        if let Some(session) = self.open_notes.get(note_id) {
+            return Ok(session.document().meta(key));
+        }
+        Ok(self.stored_note(note_id)?.meta(key))
+    }
+
     /// Opens a session over the note; opening an open note does nothing.
     pub fn open_note(&mut self, note_id: &str) -> Result<(), AccountError> {
         if self.open_notes.contains_key(note_id) {

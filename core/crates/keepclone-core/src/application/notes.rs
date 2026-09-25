@@ -70,7 +70,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// answers its own refusal, so a note this device does not hold is
     /// `NoSuchNote`. The read and the write after it need no shared
     /// transaction, on [`Self::delete_forever`]'s argument, and the read
-    /// is the open session's note, so a trash a pass has pulled into it
+    /// is the open session's document, so a trash a pass has pulled into it
     /// is already there.
     pub(super) fn refused_in_the_trash(
         &mut self,
@@ -85,10 +85,14 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         Some(Reply::Refused { failure })
     }
 
+    /// Whether the note's trash stamp is set, read as [`Standing::of`]
+    /// reads it: an integer is a stamp. One register, not the whole
+    /// note, because this runs before every keystroke.
     fn stands_in_the_trash(&mut self, note_id: &str) -> bool {
-        self.account
-            .note(note_id)
-            .is_ok_and(|note| Standing::of(&note).trashed_at.is_some())
+        matches!(
+            self.account.note_meta(note_id, MetaKey::TrashedAt),
+            Ok(Some(MetaValue::Integer(_)))
+        )
     }
 
     pub(super) fn set_label(
