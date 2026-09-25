@@ -73,7 +73,7 @@ pub use status::{
     QuarantineDetail, SyncStatus, error_types,
 };
 pub use transfer::{
-    Downloaded, FIRST_WAIT_MILLIS, LONGEST_WAIT_MILLIS, TransferMoved,
-    TransferOutcome,
+    Downloaded, FIRST_WAIT_MILLIS, LONGEST_WAIT_MILLIS, TRANSFER_BUDGET_MILLIS,
+    TransferMoved, TransferOutcome,
 };
 pub use wire::RowKind;

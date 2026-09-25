@@ -120,6 +120,10 @@ struct State {
     /// are JSON and this one is not, so it is carried beside them
     /// rather than parsed with them.
     uploaded: Option<Vec<u8>>,
+    /// Run on every blob call: a test's clock moved on, as a picture on
+    /// a slow link spends the pass's time. A hook rather than a clock,
+    /// because the facade's tests share this file and not the clock.
+    on_blob_call: Option<Box<dyn Fn()>>,
     /// Addresses whose download answers its headers and never its body.
     stalled_blobs: BTreeSet<String>,
 }
@@ -302,6 +306,11 @@ impl FakeServer {
             .collect()
     }
 
+    /// Every blob call from now on runs `hook` before it is answered.
+    pub fn on_each_blob_call(&self, hook: impl Fn() + 'static) {
+        self.0.borrow_mut().on_blob_call = Some(Box::new(hook));
+    }
+
     /// A download of `address` gets its status and headers, and its body
     /// stalls until [`FakeServer::unstall_blobs`].
     pub fn stall_body_of(&self, address: &str) {
@@ -476,6 +485,9 @@ impl Http for FakeServer {
         }
         if path.starts_with(BLOBS) {
             state.uploaded = Some(request.body.clone());
+            if let Some(hook) = &state.on_blob_call {
+                hook();
+            }
         }
         let body: Value =
             serde_json::from_slice(&request.body).unwrap_or(Value::Null);

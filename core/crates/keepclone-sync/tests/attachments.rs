@@ -12,7 +12,7 @@ use keepclone_document::{
 };
 use keepclone_sync::{
     BlobState, CheckpointPolicy, Downloaded, FIRST_WAIT_MILLIS, Method,
-    PassOutcome, SyncError,
+    PassOutcome, SyncError, TRANSFER_BUDGET_MILLIS,
 };
 use support::*;
 
@@ -728,6 +728,55 @@ fn a_second_device_downloads_the_newest_notes_picture_first() {
     let outcome = transfer(&mut phone);
 
     assert_eq!(outcome.downloaded, [second, first]);
+}
+
+/// Each picture takes a whole budget to go up, so a pass that honours
+/// the budget moves one of them and leaves the rest owed.
+#[test]
+fn a_transfer_owing_more_than_its_budget_moves_one_and_leaves_the_rest() {
+    let account = Account::new();
+    let mut device = account.device();
+    let note_id = device.create_note("a holiday");
+    for picture in [&b"one"[..], b"two", b"three"] {
+        attach(&mut device, &note_id, picture);
+    }
+    device.settle();
+    let clock = account.clock.clone();
+    account
+        .server
+        .on_each_blob_call(move || clock.advance(TRANSFER_BUDGET_MILLIS));
+
+    for still_owed in [2, 1, 0] {
+        let outcome = transfer(&mut device);
+
+        assert_eq!(outcome.uploaded.len(), 1);
+        assert_eq!(outcome.ended, PassOutcome::Completed);
+        let owed = device.engine.undelivered_blobs().unwrap().owed;
+        assert_eq!(owed.len(), still_owed);
+        // The note is owed while any picture it names is: what the
+        // status's `notes_with_pictures_owed` is read from.
+        assert_eq!(device.engine.owes_uploads().unwrap(), still_owed > 0);
+    }
+}
+
+#[test]
+fn a_download_backlog_past_the_budget_comes_down_over_several_passes() {
+    let account = Account::new();
+    let (mut phone, first, second) = a_phone_owing_two_downloads(&account);
+    let clock = account.clock.clone();
+    account
+        .server
+        .on_each_blob_call(move || clock.advance(TRANSFER_BUDGET_MILLIS));
+
+    let one = transfer(&mut phone);
+    let still_missing = phone.engine.attachments_not_on_device().unwrap();
+    let other = transfer(&mut phone);
+
+    assert_eq!(one.downloaded, [first]);
+    assert_eq!(one.ended, PassOutcome::Completed);
+    assert_eq!(still_missing, 1);
+    assert_eq!(other.downloaded, [second]);
+    assert_eq!(phone.engine.attachments_not_on_device().unwrap(), 0);
 }
 
 /// Two pictures to download: the one asked for first (the newer note's)

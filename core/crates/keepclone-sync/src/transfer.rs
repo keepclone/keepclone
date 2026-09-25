@@ -41,6 +41,16 @@ pub const FIRST_WAIT_MILLIS: i64 = 2_000;
 /// another device's uplink, and nothing here can hurry it.
 pub const LONGEST_WAIT_MILLIS: i64 = 4 * 60_000;
 
+/// How long one transfer pass spends on blob calls before it ends and
+/// leaves the rest owed to the next one.
+///
+/// Short, because the pass holds the core and every command waits
+/// behind it: a command waits at most this and one request. Time on the
+/// engine's clock from the pass's start, checked after each call, so
+/// every pass makes at least one whatever it costs. Chosen, not
+/// measured.
+pub const TRANSFER_BUDGET_MILLIS: i64 = 2_000;
+
 /// An address a drawing is waiting on: when to ask again, and the wait
 /// that earned.
 ///
@@ -152,17 +162,26 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         if let Some(stopped) = self.stopped()? {
             return Ok((0, stopped));
         }
+        let started = self.clock.now_millis();
         let peer = self.peer;
         let rows = &self.note_rows;
         let kept = &self.kept;
         let freed = self
             .storage
             .transaction(|db| blobs::free_unnamed(db, peer, rows, kept))?;
-        if let Some(ended) = self.upload_owed(&freed.notes.named()).await? {
+        let named = freed.notes.named();
+        if let Some(ended) = self.upload_owed(&named, started).await? {
             return Ok((freed.count, ended));
         }
-        let ended = self.download_missing(&freed.notes).await?;
+        let ended = self.download_missing(&freed.notes, started).await?;
         Ok((freed.count, ended.unwrap_or(PassOutcome::Completed)))
+    }
+
+    /// Whether the pass that started at `started` has spent
+    /// [`TRANSFER_BUDGET_MILLIS`]. A pass ended by it is `Completed`:
+    /// nothing failed, and what is still owed is read from the rows.
+    fn spent_budget(&self, started: i64) -> bool {
+        self.clock.now_millis() - started >= TRANSFER_BUDGET_MILLIS
     }
 
     /// The deletes this device owes, first in `sync_pass` (ADR-0014 §5).
@@ -241,9 +260,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// A pending blob no record names is not sent: an address on no note
     /// is bytes the account would hold for nobody. It stays pending all
     /// the same — the bytes are the only copy there is.
+    ///
+    /// Ends `Completed` once the pass's budget is spent, with the rest
+    /// still pending and the downloads left for a later pass.
     async fn upload_owed(
         &mut self,
         named: &BTreeSet<String>,
+        started: i64,
     ) -> Result<Option<PassOutcome>, SyncError> {
         if self.account_state()? == AccountState::Full {
             return Ok(None);
@@ -259,6 +282,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             let Some(bytes) = held else { continue };
             if let Some(ended) = self.upload(&address, bytes).await? {
                 return Ok(Some(ended));
+            }
+            if self.spent_budget(started) {
+                return Ok(Some(PassOutcome::Completed));
             }
             if self.account_state()? == AccountState::Full {
                 break;
@@ -326,9 +352,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// (ADR-0014 §8): a note that is about to be deleted, or whose
     /// picture another device has already removed, would otherwise be
     /// downloaded on the way past.
+    ///
+    /// Ends `Completed` once the pass's budget is spent, the rest left
+    /// for a later pass in the same order.
     async fn download_missing(
         &mut self,
         notes: &NotesNaming,
+        started: i64,
     ) -> Result<Option<PassOutcome>, SyncError> {
         if !self.pulled_to_end {
             return Ok(None);
@@ -343,6 +373,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 }
                 Downloaded::Ended(ended) => return Ok(Some(ended)),
                 _ => {}
+            }
+            if self.spent_budget(started) {
+                return Ok(Some(PassOutcome::Completed));
             }
         }
         Ok(None)
