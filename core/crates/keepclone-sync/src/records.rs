@@ -39,6 +39,16 @@ impl RecordDocument {
         }
     }
 
+    /// A note taken in for editing ([`LoroDocument::for_editing`]): what
+    /// the copy a shell's keystrokes merge into is held as. An account
+    /// record's map is small and comes back as it is.
+    pub fn for_editing(self) -> Result<Self, DocumentError> {
+        Ok(match self {
+            Self::Note(note) => Self::Note(note.for_editing()?),
+            map => map,
+        })
+    }
+
     /// The bytes this device stores: the state and every change the
     /// document holds, so a delta since any version an outbox row or a
     /// re-export starts from still exports.

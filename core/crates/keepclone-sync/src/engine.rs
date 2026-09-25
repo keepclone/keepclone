@@ -206,6 +206,9 @@ impl NoteRowDecodes {
 pub(crate) struct KeptDocuments {
     slot: Option<KeptDocument>,
     decoded: u64,
+    /// How many of those decodes were then taken in for editing
+    /// ([`Kept::held_as`]): what a merge pays beyond the decode.
+    opened_for_editing: u64,
 }
 
 impl KeptDocuments {
@@ -314,6 +317,31 @@ impl<'a> Kept<'a> {
             return None;
         }
         self.documents.as_mut()?.take(record_id, stored)
+    }
+
+    /// `document` in the form this merge holds it in: taken in for
+    /// editing when a shell holds the record open, because it becomes the
+    /// copy every keystroke merges into. Decoded as a reader decodes, it
+    /// would carry a piece of body text for every write the row ever
+    /// took, and write them all back into the row, session after session;
+    /// taken in for editing, it starts from few, and the row carries the
+    /// pieces of the current session's keystrokes only
+    /// (`core/doc/architecture/document.md`, "A note reopened for editing
+    /// takes its history in as updates"). A merge nobody reuses keeps the
+    /// reader's decode.
+    ///
+    /// Asked only of a merge that applied something: one that applied
+    /// nothing keeps no copy, and the form would be built for nothing.
+    fn held_as(
+        &mut self,
+        document: RecordDocument,
+    ) -> Result<RecordDocument, DocumentError> {
+        let Some(documents) = self.documents.as_mut().filter(|_| self.open)
+        else {
+            return Ok(document);
+        };
+        documents.opened_for_editing += 1;
+        document.for_editing()
     }
 
     fn count_a_decode(&mut self) {
@@ -1147,7 +1175,9 @@ pub(crate) fn merge_edit(
     if record.record_type != record_type.wire_name() {
         return Err(SyncError::TypeMismatch);
     }
-    let mut document = match kept.take(record_id, &record.document) {
+    let taken = kept.take(record_id, &record.document);
+    let decoded_here = taken.is_none();
+    let mut document = match taken {
         Some(document) => document,
         None => {
             kept.count_a_decode();
@@ -1162,6 +1192,9 @@ pub(crate) fn merge_edit(
         // describe. A local edit always applies; this is the write of a
         // document that changed nothing.
         return Ok(false);
+    }
+    if decoded_here {
+        document = kept.held_as(document)?;
     }
     record.document = document.to_local()?;
     record.due_at = Some(due_at);
@@ -1287,5 +1320,121 @@ mod tests {
 
         assert!(kept.take("a-note", &[1, 2, 3]).is_some());
         assert!(kept.take("a-note", &[1, 2, 3]).is_none());
+    }
+
+    // ---- the copy's form (core/doc/architecture/document.md, "A note
+    // ---- reopened for editing takes its history in as updates") ------
+
+    use crate::ports::{Request, Response, Unreachable};
+    use keepclone_document::Document;
+
+    struct Offline;
+
+    impl Http for Offline {
+        fn send(
+            &self,
+            _request: Request,
+        ) -> impl Future<Output = Result<Response, Unreachable>> {
+            std::future::ready(Err(Unreachable))
+        }
+    }
+
+    struct Fixed;
+
+    impl Clock for Fixed {
+        fn now_millis(&self) -> i64 {
+            1_700_000_000_000
+        }
+    }
+
+    const KEYSTROKES: usize = 300;
+    const NOTE: &str = "a-note";
+
+    fn an_engine() -> SyncEngine<Offline, Fixed> {
+        let config = SyncConfig {
+            base_url: "https://sync.test".to_owned(),
+            token: "device-token".to_owned(),
+            app_version: "1.0.0".to_owned(),
+            cadence_millis: SyncConfig::DEFAULT_CADENCE_MILLIS,
+            keeps_every_attachment: true,
+        };
+        let storage = Storage::open(":memory:").unwrap();
+        let keyring = Keyring::generate().unwrap();
+        SyncEngine::new(storage, keyring, config, Offline, Fixed).unwrap()
+    }
+
+    /// A note written once while closed, then opened: what a shell's
+    /// keystrokes find in the store.
+    fn an_open_note(engine: &mut SyncEngine<Offline, Fixed>) -> LoroDocument {
+        let note = LoroDocument::new(engine.peer(), 1_700_000_000);
+        engine.write_note(NOTE, &note).unwrap();
+        engine.open(NOTE);
+        note
+    }
+
+    /// Writes `KEYSTROKES` characters into `note`, one write each.
+    fn typed(engine: &mut SyncEngine<Offline, Fixed>, note: &mut LoroDocument) {
+        let from = note.lines()[0].text.len();
+        for index in 0..KEYSTROKES {
+            note.insert_text(from + index, "x").unwrap();
+            note.commit();
+            engine.write_note(NOTE, note).unwrap();
+        }
+    }
+
+    fn kept_pieces(engine: &SyncEngine<Offline, Fixed>) -> usize {
+        match engine.kept.slot.as_ref().map(|kept| &kept.document) {
+            Some(RecordDocument::Note(note)) => note.body_pieces(),
+            _ => panic!("no note is kept"),
+        }
+    }
+
+    /// **The copy a session's keystrokes merge into starts from few
+    /// pieces.** A row written a write at a time holds a piece of body
+    /// text per write; decoded as a reader decodes, the copy would carry
+    /// them all and the row it writes back would keep them, session
+    /// after session.
+    #[test]
+    fn the_copy_of_a_note_opened_over_a_fragmented_row_holds_few_pieces() {
+        let mut engine = an_engine();
+        let mut note = LoroDocument::new(engine.peer(), 1_700_000_000);
+        engine.write_note(NOTE, &note).unwrap();
+        typed(&mut engine, &mut note);
+        engine.open(NOTE);
+
+        note.insert_text(0, "y").unwrap();
+        note.commit();
+        engine.write_note(NOTE, &note).unwrap();
+
+        let pieces = kept_pieces(&engine);
+        assert!(pieces <= 20, "the kept copy holds {pieces} pieces");
+    }
+
+    /// What the copy cannot avoid: Loro keeps each imported delta as a
+    /// piece of its own, whatever form the document it lands in holds,
+    /// so the copy grows a piece a keystroke within a session. The
+    /// session itself does not, since it typed them.
+    #[test]
+    fn the_copy_grows_a_piece_a_keystroke_within_a_session() {
+        let mut engine = an_engine();
+        let mut note = an_open_note(&mut engine);
+
+        typed(&mut engine, &mut note);
+
+        assert!(kept_pieces(&engine) > KEYSTROKES);
+        assert!(note.body_pieces() <= 20);
+    }
+
+    /// A write that applies nothing — a refresh of a note opened and only
+    /// read — keeps no copy, so it builds no editing form to throw away.
+    #[test]
+    fn a_write_that_applies_nothing_builds_no_editing_form() {
+        let mut engine = an_engine();
+        let note = an_open_note(&mut engine);
+
+        engine.write_note(NOTE, &note).unwrap();
+
+        assert_eq!(engine.kept.opened_for_editing, 0);
+        assert!(engine.kept.slot.is_none());
     }
 }

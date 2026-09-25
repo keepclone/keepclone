@@ -3,10 +3,12 @@
 //! keystroke an `Edit`, the `Note` read its `NoteChanged` asks for, and a
 //! `HoldCaret`.
 //!
-//! The four measurements — the keystroke, the account's edit alone, the
-//! store's merge on Loro, and the sync tick while typing — print rather
-//! than assert, so they are ignored; `doc/toolbox.md` says how to run
-//! them. Two tests are not, both on a device holding the one note: the
+//! The five measurements — the keystroke, the account's edit alone, the
+//! store's merge on Loro, a reopened session on Loro, and the sync tick
+//! while typing — print rather than assert, so they are ignored;
+//! `doc/toolbox.md` says how to run them. So is the guard on a note
+//! closed and opened again, which is too slow for a debug build. Two
+//! tests are not, both on a device holding the one note: the
 //! count of pictures not on this device that follows every keystroke,
 //! and the tick every five seconds, each cost as much late in a session
 //! as at its start (`core/doc/architecture/application-api.md`, "The
@@ -452,6 +454,60 @@ fn a_tick_costs_the_same_late_in_a_session() {
     );
 }
 
+/// A0's note, in memory, typed at the account and closed and opened
+/// again every 400 keystrokes: late in the run a keystroke and the read
+/// after it cost at most 1.3 times what they cost on the same note never
+/// closed (`core/doc/architecture/document.md`, "A note reopened for
+/// editing takes its history in as updates").
+///
+/// Both notes are typed in this one test, so a loaded host slows both.
+/// It takes 30-40 s in a debug build, so it runs with the measurements;
+/// `reopened_for_editing.rs` in keepclone-document pins the form that
+/// decides it in the ordinary suite.
+#[test]
+#[ignore = "30-40 s in debug: doc/toolbox.md runs it with the measurement"]
+fn a_reopened_note_types_as_fast_as_one_never_closed() {
+    let never_closed = edits_and_reads(None);
+    let reopened = edits_and_reads(Some(400));
+
+    let late = |costs: &[Duration]| windowed(costs, 1600, 0.5);
+    let ratio = late(&reopened) / late(&never_closed);
+    println!(
+        "  never closed {:.0} us, reopened {:.0} us, ratio {ratio:.2}",
+        late(&never_closed),
+        late(&reopened)
+    );
+    assert!(
+        ratio <= 1.3,
+        "a keystroke in the reopened note costs {ratio:.2} times"
+    );
+}
+
+/// Per keystroke, the account's edit and the note read after it, taken
+/// together; the note closed and opened again every `reopen_every`.
+fn edits_and_reads(reopen_every: Option<usize>) -> Vec<Duration> {
+    let (phone, mut device) =
+        arrange_at(Start::Fresh, 0, ":memory:".to_owned());
+    let note_id = phone.note_id.clone();
+    device.open_note(&note_id).unwrap();
+    let mut costs = Vec::new();
+    for index in 0..STROKES {
+        if reopen_every.is_some_and(|every| index > 0 && index % every == 0) {
+            device.close_note(&note_id).unwrap();
+            device.open_note(&note_id).unwrap();
+        }
+        phone.devices.clock.advance(STROKE_MILLIS);
+        let text = character(index);
+        let at = phone.caret as usize + index;
+        let started = Instant::now();
+        let operation = NoteOperation::InsertText { at, text };
+        device.edit_note(&note_id, operation).unwrap();
+        let _ = device.note(&note_id).unwrap();
+        costs.push(started.elapsed());
+    }
+    costs
+}
+
 /// Per tick, what the sync pass and the transfer pass took together.
 fn keystrokes_with_ticks(phone: &Phone, device: &mut Device) -> Vec<Duration> {
     let mut ticks = Vec::new();
@@ -515,6 +571,12 @@ fn what_a_keystroke_costs_over_a_session() {
         Arm {
             name: "D shallow start",
             start: Start::Shallow,
+            ..BASE
+        },
+        Arm {
+            name: "H shallow start, close+reopen every 400",
+            start: Start::Shallow,
+            reopen_every: Some(400),
             ..BASE
         },
         Arm {
@@ -739,7 +801,7 @@ fn what_a_tick_costs_while_typing() {
 /// The same note and keystrokes on the `Account`, with no application
 /// over it: no view log, no reprojection, no restate. What the facade's
 /// `Edit` costs beyond this is the follow.
-fn account_arm(start: Start) {
+fn account_arm(start: Start, reopen_every: Option<usize>) {
     let (phone, mut device) = arrange(start, OTHER_NOTES);
     let (shallow, _) = stored_is_shallow(&phone);
     let clock = phone.devices.clock.clone();
@@ -749,7 +811,17 @@ fn account_arm(start: Start) {
     let mut read = Vec::new();
     let mut status = Vec::new();
     let mut attachments = Vec::new();
+    let mut reopens = Vec::new();
+    let mut first_edits = Vec::new();
     for index in 0..STROKES {
+        let reopening =
+            reopen_every.is_some_and(|every| index > 0 && index % every == 0);
+        if reopening {
+            let started = Instant::now();
+            device.close_note(&note_id).unwrap();
+            device.open_note(&note_id).unwrap();
+            reopens.push(started.elapsed());
+        }
         clock.advance(STROKE_MILLIS);
         let text = character(index);
         let at = phone.caret as usize + index;
@@ -758,6 +830,9 @@ fn account_arm(start: Start) {
             .edit_note(&note_id, NoteOperation::InsertText { at, text })
             .unwrap();
         edit.push(started.elapsed());
+        if reopening {
+            first_edits.push(started.elapsed());
+        }
         let started = Instant::now();
         let _ = device.note(&note_id).unwrap();
         read.push(started.elapsed());
@@ -768,7 +843,9 @@ fn account_arm(start: Start) {
         let _ = device.attachments_not_on_device().unwrap();
         attachments.push(started.elapsed());
     }
-    let name = format!("account only, shallow={shallow}");
+    let name = format!(
+        "account only, shallow={shallow}, reopened every {reopen_every:?}"
+    );
     println!("\n{name}");
     header();
     row("Account::edit_note", &edit);
@@ -776,13 +853,24 @@ fn account_arm(start: Start) {
     row("Account::note", &read);
     row("Account::status", &status);
     row("attachments_not_on_device", &attachments);
+    if !reopens.is_empty() {
+        let micros = |list: &[Duration]| -> Vec<String> {
+            list.iter()
+                .map(|value| format!("{:.0}", value.as_secs_f64() * 1e6))
+                .collect()
+        };
+        println!("  close+open us:            {:?}", micros(&reopens));
+        println!("  first edit after us:      {:?}", micros(&first_edits));
+    }
 }
 
 #[test]
 #[ignore = "the measurement: doc/toolbox.md says how to run it"]
 fn what_the_account_alone_costs_over_a_session() {
-    account_arm(Start::Fresh);
-    account_arm(Start::Shallow);
+    account_arm(Start::Fresh, None);
+    account_arm(Start::Fresh, Some(400));
+    account_arm(Start::Shallow, None);
+    account_arm(Start::Shallow, Some(400));
 }
 
 // ---- below the account: merge_edit's halves, on Loro ----------------------
@@ -905,4 +993,209 @@ fn loro_arm(start: Start) {
 fn where_the_store_spends_a_keystroke_over_a_session() {
     loro_arm(Start::Fresh);
     loro_arm(Start::Shallow);
+}
+
+// ---- a reopened session, step by step, on Loro ----------------------------
+
+/// How a session and the kept copy are rebuilt from the row every 400
+/// keystrokes, or not at all.
+#[derive(Clone, Copy, PartialEq)]
+enum Reopen {
+    /// Never: the history since the start is typed in this session.
+    Never,
+    /// `from_local`, as a reader decodes a row.
+    Decoded,
+    /// `from_local` then `for_editing`, the kept copy decoded.
+    ForEditing,
+    /// Both the session and the kept copy opened for editing.
+    BothForEditing,
+}
+
+#[derive(Default)]
+struct Split {
+    operation: Vec<Duration>,
+    delta: Vec<Duration>,
+    import: Vec<Duration>,
+    export: Vec<Duration>,
+    lines: Vec<Duration>,
+    keys: Vec<Duration>,
+    updated_at: Vec<Duration>,
+    rest: Vec<Duration>,
+    anchor: Vec<Duration>,
+    reopens: Vec<Duration>,
+    first_edits: Vec<Duration>,
+    /// The body's pieces in the session and the kept copy, at each mark.
+    pieces: Vec<(usize, usize)>,
+}
+
+fn opened(stored: &[u8], editing: bool) -> LoroDocument {
+    let decoded = LoroDocument::from_local(11, stored).unwrap();
+    if editing {
+        decoded.for_editing().unwrap()
+    } else {
+        decoded
+    }
+}
+
+fn timed_step<T>(samples: &mut Vec<Duration>, step: impl FnOnce() -> T) -> T {
+    let started = Instant::now();
+    let answer = step();
+    samples.push(started.elapsed());
+    answer
+}
+
+/// The reads a `Note` makes, timed apart: the lines, the newline keys,
+/// `updated_at`, and the title with the registers and the sets.
+fn timed_reads(document: &LoroDocument, split: &mut Split) {
+    timed_step(&mut split.lines, || document.lines());
+    timed_step(&mut split.keys, || document.newline_keys());
+    timed_step(&mut split.updated_at, || document.updated_at());
+    timed_step(&mut split.rest, || {
+        let _ = document.title();
+        for key in keepclone_document::MetaKey::ALL.iter() {
+            let _ = document.meta(*key);
+        }
+        let _ = document.labels();
+        document.attachments()
+    });
+}
+
+/// One keystroke through merge_edit's steps and the reads after it;
+/// answers what the edit's steps took together.
+fn split_keystroke(
+    session: &mut Session<LoroDocument>,
+    kept: &mut LoroDocument,
+    caret: usize,
+    index: usize,
+    split: &mut Split,
+) -> Duration {
+    let started = Instant::now();
+    session.stamp_commits_at(START_SECONDS + 200 + (index as i64) / 7);
+    timed_step(&mut split.operation, || {
+        session.insert_text(caret, &character(index)).unwrap()
+    });
+    let since = kept.version();
+    let bytes = timed_step(&mut split.delta, || {
+        session.document().export_delta(&since).unwrap()
+    });
+    timed_step(&mut split.import, || kept.import(&bytes).unwrap());
+    timed_step(&mut split.export, || kept.export_local().unwrap());
+    let took = started.elapsed();
+    if MARKS.contains(&index) {
+        split
+            .pieces
+            .push((session.document().body_pieces(), kept.body_pieces()));
+    }
+    timed_reads(session.document(), split);
+    timed_step(&mut split.anchor, || {
+        session.document().anchor(caret + 1).unwrap()
+    });
+    took
+}
+
+/// The 200-line note typed into for 1,650 keystrokes, its session and
+/// kept copy rebuilt every 400 as `reopen` says: what a keystroke's
+/// steps and a read's cost as the history held in each form grows.
+fn split_arm(start: Start, reopen: Reopen) -> Split {
+    let (mut session, mut kept, mut caret) = loro_note(start);
+    let mut split = Split::default();
+    let mut kept_rebuild = None;
+    for index in 0..STROKES {
+        if reopen != Reopen::Never && index > 0 && index % 400 == 0 {
+            let stored = kept.export_local().unwrap();
+            let editing = reopen != Reopen::Decoded;
+            let document =
+                timed_step(&mut split.reopens, || opened(&stored, editing));
+            session = Session::new(document, Box::new(Ticking(Cell::new(0))));
+            // The first keystroke after an open decodes the kept copy.
+            let started = Instant::now();
+            kept = opened(&stored, reopen == Reopen::BothForEditing);
+            kept_rebuild = Some(started.elapsed());
+        }
+        let took =
+            split_keystroke(&mut session, &mut kept, caret, index, &mut split);
+        if let Some(rebuild) = kept_rebuild.take() {
+            split.first_edits.push(rebuild + took);
+        }
+        caret += 1;
+    }
+    split
+}
+
+fn split_report(name: &str, split: &Split) {
+    println!("\n{name}");
+    header();
+    row("session insert_text", &split.operation);
+    row("export_delta", &split.delta);
+    row("kept.import", &split.import);
+    row("kept.export_local", &split.export);
+    row("read lines", &split.lines);
+    row("read newline_keys", &split.keys);
+    row("read updated_at", &split.updated_at);
+    row("read title, meta, sets", &split.rest);
+    row("anchor", &split.anchor);
+    let cells = |side: fn(&(usize, usize)) -> usize| -> String {
+        split
+            .pieces
+            .iter()
+            .map(|pieces| format!("{:>9}", side(pieces)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    println!("  {:<24} {}", "body pieces, session", cells(|p| p.0));
+    println!("  {:<24} {}", "body pieces, kept copy", cells(|p| p.1));
+    let micros = |list: &[Duration]| -> Vec<String> {
+        list.iter()
+            .map(|value| format!("{:.0}", value.as_secs_f64() * 1e6))
+            .collect()
+    };
+    if !split.reopens.is_empty() {
+        println!("  reopen us:                {:?}", micros(&split.reopens));
+        println!(
+            "  first keystroke after us: {:?}",
+            micros(&split.first_edits)
+        );
+    }
+}
+
+#[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
+fn where_a_reopened_session_spends_a_keystroke() {
+    let arms = [
+        (Start::Fresh, Reopen::Never, "typed, never reopened"),
+        (
+            Start::Fresh,
+            Reopen::Decoded,
+            "reopened by from_local every 400",
+        ),
+        (
+            Start::Fresh,
+            Reopen::ForEditing,
+            "reopened for editing every 400",
+        ),
+        (
+            Start::Fresh,
+            Reopen::BothForEditing,
+            "reopened for editing, the kept copy too",
+        ),
+        (
+            Start::Shallow,
+            Reopen::Decoded,
+            "compacted, reopened by from_local every 400",
+        ),
+        (
+            Start::Shallow,
+            Reopen::ForEditing,
+            "compacted, reopened for editing every 400",
+        ),
+        (
+            Start::Shallow,
+            Reopen::BothForEditing,
+            "compacted, reopened for editing, the kept copy too",
+        ),
+    ];
+    for (start, reopen, name) in arms {
+        let split = split_arm(start, reopen);
+        split_report(name, &split);
+    }
 }

@@ -571,7 +571,11 @@ its own and the shell sends it next.
 SD  a note being written, and what the shell holds
 
   OpenNote(id) ───▶ Done          a session: undo stack, typing step,
-                                  the carets the core is holding
+                                  the carets the core is holding, over
+                                  the note opened for editing
+                                  (document.md, "A note reopened for
+                                  editing takes its history in as
+                                  updates")
   Edit(id, op) ───▶ Edited { changed, automatic, caret,
                              can_undo, can_redo }
        │                          stored at once; sealed by the next pass

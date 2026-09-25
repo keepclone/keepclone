@@ -596,6 +596,42 @@ fn an_open_note_typed_into_across_passes_reads_the_same_elsewhere() {
     assert_eq!(text_of(&mut phone, &id), "oat milk and eggs");
 }
 
+/// **A note reopened here still merges what another device wrote against
+/// a version from before the reopen.** The phone typed offline into the
+/// note as it had it; the laptop closed the note, opened it again and
+/// typed. The phone's edit reaches the laptop's open session by a pass,
+/// as a merge: no reset, no copy, and both read the same note.
+#[test]
+fn a_reopened_note_merges_an_edit_written_before_the_reopen() {
+    let fixture = Fixture::new();
+    let mut laptop = fixture.shell();
+    let mut phone = fixture.shell();
+    let id = pushed_note(&mut laptop, "milk");
+    pass(&mut phone);
+    phone.open_note(&id).unwrap();
+    type_text(&mut phone, &id, 0, "oat ");
+    laptop.open_note(&id).unwrap();
+    type_text(&mut laptop, &id, 4, " and");
+    laptop.close_note(&id).unwrap();
+    pass(&mut laptop);
+    laptop.open_note(&id).unwrap();
+    type_text(&mut laptop, &id, 8, " eggs");
+
+    phone.close_note(&id).unwrap();
+    pass(&mut phone);
+    pass(&mut laptop);
+
+    assert_eq!(text_of(&mut laptop, &id), "oat milk and eggs");
+    assert!(laptop.take_reset_open_notes().is_empty());
+    assert_eq!(laptop.take_changed_open_notes(), vec![id.clone()]);
+    assert_eq!(laptop.notes().unwrap().len(), 1);
+    laptop.close_note(&id).unwrap();
+    pass(&mut laptop);
+    pass(&mut phone);
+    assert_eq!(text_of(&mut phone, &id), "oat milk and eggs");
+    assert_eq!(phone.notes().unwrap().len(), 1);
+}
+
 /// The note rows a sync pass, a transfer pass and the keystroke after
 /// them decode on `laptop`, which holds `id` open.
 fn rows_a_tick_decodes(laptop: &mut Shell, id: &str) -> u64 {

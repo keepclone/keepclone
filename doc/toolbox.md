@@ -308,25 +308,32 @@ cd core && cargo test --release -p keepclone-sync \
 What one keystroke costs as its note stays open, driven the way the
 phone drives the core: a notes list open, the note open, and per
 keystroke an `Edit`, a `Note` read and a `HoldCaret`, 1,650 of them,
-each figure the median of 50 keystrokes. Four measurements: eight arms
+each figure the median of 50 keystrokes. Five measurements: nine arms
 through the application (twenty other notes or none, a pass or a
-reopen every 400 keystrokes, a shallow start, insert and delete pairs,
-no caret hold, no list open); the same keystrokes on the account alone;
-a note's merge split into its steps on Loro; and the sync tick while
-typing — a `SyncPass` and a `TransferPass` every 33 keystrokes, with
-one other note or twenty, on a file and in memory, the difference
-between those two being the WAL checkpoint — which prints the passes,
-the first keystroke after them and the note rows they decode, ticks
-1-5 against 44-48. They print rather than assert, so they are
-`#[ignore]`d. The two tests in the file that are not ignored are the
-guards, the count after a keystroke and the tick, which run in every
-`cargo test`.
+reopen every 400 keystrokes, a shallow start with and without the
+reopen, insert and delete pairs, no caret hold, no list open); the same
+keystrokes on the account alone, with and without a reopen; a note's
+merge split into its steps on Loro; a reopened session split into its
+steps and reads on Loro, with the pieces the body text is held in, as
+the row is decoded or opened for editing
+([`document.md`](../core/doc/architecture/document.md#a-note-reopened-for-editing-takes-its-history-in-as-updates));
+and the sync tick while typing — a `SyncPass` and a `TransferPass`
+every 33 keystrokes, with one other note or twenty, on a file and in
+memory, the difference between those two being the WAL checkpoint —
+which prints the passes, the first keystroke after them and the note
+rows they decode, ticks 1-5 against 44-48. They print rather than
+assert, so they are `#[ignore]`d. So is one guard, a note reopened
+every 400 keystrokes costing at most 1.3 times one never closed, which
+takes 30-40 s in a debug build and asserts when this row runs it. The
+two tests in the file that are not ignored are the guards, the count
+after a keystroke and the tick, which run in every `cargo test`.
 
 Release and `--test-threads=1`, for the reasons the row above gives;
 the host is shared, so read a cell with a ±30% band and the slope over
 the whole session rather than one cell. Run it when the status path,
-the kept copy, the sync pass, the transfer or the document encoding
-changes, and put the numbers where the page above keeps them.
+the kept copy, the sync pass, the transfer, the document encoding or
+how a note is opened changes, and put the numbers where the page above
+keeps them.
 
 ```sh
 cd core && cargo test --release -p keepclone-core \

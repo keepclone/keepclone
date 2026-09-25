@@ -1409,8 +1409,11 @@ has to build.
 So the stack is put over the document only once its history is there:
 `opened_over` imports first and installs the manager after, and every
 path that truncates history — `from_checkpoint`, `from_local` and the
-reopen `compact_to` does — goes through it. A device therefore holds an
-undo stack no deeper than the document it is looking at.
+reopen `compact_to` does — goes through it. `for_editing`, which takes a
+row in by two imports when it is compacted, installs its manager after
+the second (`tests/reopened_for_editing.rs`, a checklist undone after a
+reopen). A device therefore holds an undo stack no deeper than the
+document it is looking at.
 
 Nothing a user can see is dropped by this. Undo belongs to an editing
 session, as it does in Keep, where reopening a note offers nothing to
@@ -1617,7 +1620,15 @@ compact_to(horizon):         a note replaces itself by its checkpoint at
                              kept, undo emptied. Nothing on a MapRecord
 export_local() / from_local: what a device stores: Loro's full snapshot,
                              every change the document holds (a compacted
-                             note's own shallow root included)
+                             note's own shallow root included). from_local
+                             is a reader's decode, cheap to open and not
+                             to type into
+for_editing() (LoroDocument, inherent):
+                             the same note, version and shallow root, its
+                             changes taken in as updates the way typing
+                             leaves them; what a session and the copy the
+                             store merges keystrokes into are opened as
+                             (the trap below)
 from_checkpoint(bytes):      a blank document on the peer the caller
                              passes, the bytes imported, nothing to undo;
                              MalformedBytes for anything else
@@ -1653,6 +1664,87 @@ frontiers to a common ancestor, so the cut can sit further back than the
 horizon, never nearer. On the state-size example's note (40 lines, 63 KB
 of history) the walk and export take under a millisecond in a release
 build.
+
+### A note reopened for editing takes its history in as updates
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-core/src/account/notes.rs
+    - core/crates/keepclone-sync/src/engine.rs
+    - core/crates/keepclone-sync/src/records.rs
+```
+
+**How a document got its history decides what typing into it costs,
+not how much history it holds.** Every delta a Loro document imports
+becomes a piece of body text of its own that Loro does not merge with
+its neighbours, whatever the document holds already; a snapshot
+encodes the pieces, and a document decoded from it (`from_local`,
+`from_checkpoint`) holds them all again. A document that typed its
+text, or took its whole history in as one import of updates, holds a
+run of characters as one piece. Read against loro 1.16.0 with
+`LoroText::iter`, one call per piece (`body_pieces`).
+
+The store merges each keystroke into a copy of the row, one import a
+keystroke (`sync.md`, "An open record's document is kept decoded
+between keystrokes"), so the copy grows a piece per keystroke in any
+form, and the row it writes encodes them all. A session decoded from
+that row inherits them: after 1,600 keystrokes typed in four sessions,
+1,611 pieces where the same history typed in one session holds 12.
+Every edit reads the whole body (`writable_body`) and every read walks
+it (`to_delta`, the newline keys), so each piece costs:
+
+```text
+release, the 200-line note of keystroke_over_a_session.rs on Loro,
+reopened every 400 keystrokes; growth in µs per keystroke held
+                        decoded (from_local)   for editing
+session's edit          0.30                   0.00
+lines (to_delta)        0.09                   0.00
+newline keys            0.03                   0.00
+the change blocks (export_delta) and the DAG (updated_at): flat in both
+```
+
+So the two documents typing goes into are opened with
+`LoroDocument::for_editing`: the session (`Account::open_session`, which
+`open_note` and a fork's reset both take) and the store's copy of a
+record a shell holds open (`merge_edit`, through `Kept::held_as`, once
+the merge applied something). It decodes the row as a reader does,
+exports every change as updates and imports them into a blank document
+on the same peer, and installs the undo stack after that. The session
+then stays at a few pieces, since it types; the copy still grows one a
+keystroke, but from few at each open, so the row carries the pieces of
+the current session and not those of every session before it. The
+row, its format and its history to the
+horizon are unchanged, and every other reader (a pass, a seal, a fork,
+a compaction, a fetch, the picture walks) keeps `from_local`: it reads
+once and throws the document away. A watch on the decoded document is
+taken off before anything moves it and put on the one answered, so the
+open reports no change.
+
+**A compacted row takes two imports.** Its updates depend on its
+shallow root, so they are imported over the row's state at that root
+(`ExportMode::state_only(root)`); imported alone, Loro parks them as
+pending and `for_editing` refuses rather than open an empty note. The
+root, the value, the version and `updated_at` are the row's, and a
+delta from inside the horizon still merges while one from behind the
+root is still `BehindCheckpoint` (`tests/reopened_for_editing.rs`).
+The decoded document is checked out to its root before that export:
+the export checks out to the root and back by itself, each way walking
+every change since the root, 5.5 ms at 1,200 keystrokes held against
+1.7 ms for the checkout first.
+
+**Not a session cut at the frontier.** A shallow session opens fastest
+and refuses every delta written against a version older than the
+reopen (the trap below): a second device editing the same note
+concurrently would reset the editor
+(`a_reopened_note_merges_an_edit_written_before_the_reopen`).
+
+What opening costs is one decode, one export and one import of what
+the row holds, linear in the changes kept; with the rows the editing
+copy writes, the reopen at 1,200 keystrokes held takes 1.5 ms where the
+fragmented row took 2.3 ms (`keystroke_over_a_session.rs`,
+`where_a_reopened_session_spends_a_keystroke`).
 
 ### A document opened from a checkpoint refuses a delta from before it
 

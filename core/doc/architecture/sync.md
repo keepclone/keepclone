@@ -425,6 +425,17 @@ record, and `close` drops the copy, so a compaction never meets one.
 of another record takes the slot. The cost of that is a decode, which is
 what a write of an unopened record pays anyway.
 
+**The copy is opened for editing.** A merge that decodes an open
+record's row and applies something takes it in with `for_editing`
+before it keeps it. Loro keeps each keystroke's delta as a piece of
+body text of its own, so the copy grows a piece a keystroke in any
+form; decoded the way a reader decodes, it would also carry every
+piece the row took in earlier sessions, and write them all back
+([`document.md`](document.md), "A note reopened for editing takes its
+history in as updates"). A merge that applied nothing keeps no copy
+and builds no editing form; a merge of a record nobody holds open
+keeps the reader's decode, since its document is thrown away.
+
 **Every step a sync tick runs reads the copy, under the same byte
 compare.** The tick is a sync pass and a transfer pass every five
 seconds while the note is open. Eight of its steps meet the open note,

@@ -126,7 +126,94 @@ impl LoroDocument {
     /// takes this document's stamp over: what compaction opens in the
     /// document's place.
     fn reopened_as_self(&self, bytes: &[u8]) -> Result<Self, DocumentError> {
-        let mut reopened = Self::opened_over(self.doc.peer_id(), bytes)?;
+        let reopened = Self::opened_over(self.doc.peer_id(), bytes)?;
+        Ok(self.handed_to(reopened))
+    }
+
+    /// The same note, history and all, held the way typing on this
+    /// device leaves it: what an editor opens a stored note as.
+    ///
+    /// Loro keeps every delta a document imports as a piece of body text
+    /// of its own, so a row the store wrote a keystroke at a time holds a
+    /// piece per keystroke, and [`Document::from_local`] decodes the row
+    /// into those same pieces. A session over it pays for every piece on
+    /// each keystroke and each read (`core/doc/architecture/document.md`,
+    /// "A note reopened for editing takes its history in as updates").
+    /// Here the changes are taken into a blank document on the same peer
+    /// as updates, in one import, which merges a run of characters into
+    /// one piece as typing does. A compacted note first takes
+    /// its state at its own shallow root, then the changes since, so its
+    /// root, its value and its version are the row's. The undo stack
+    /// goes on after the last import.
+    ///
+    /// A watch on this document moves to the one answered, and reports
+    /// nothing of the open: the note's text is what it was. It is taken
+    /// off first, because the checkout to a compacted note's root moves
+    /// this document's text and would report that as a change.
+    ///
+    /// Errors: [`DocumentError::Refused`] if Loro will not export what
+    /// it holds, or its changes would wait for history the note opened
+    /// for editing lacks; what [`Document::import`] answers otherwise.
+    pub fn for_editing(mut self) -> Result<Self, DocumentError> {
+        let watched = self.watch.take().is_some();
+        let mut editing = Self::blank(self.doc.peer_id());
+        let since = if self.doc.is_shallow() {
+            editing.import(&self.state_at_shallow_root()?)?;
+            self.doc.shallow_since_vv().to_vv()
+        } else {
+            VersionVector::new()
+        };
+        if self.doc.oplog_vv() != since {
+            let updates = self
+                .doc
+                .export(ExportMode::updates(&since))
+                .map_err(refused)?;
+            if editing.import(&updates)?.pending {
+                return Err(refused(
+                    "the changes do not reach the note's root",
+                ));
+            }
+        }
+        editing.undo = undo_manager(&editing.doc);
+        let mut editing = self.handed_to(editing);
+        if watched {
+            editing.watch_text_changes();
+        }
+        Ok(editing)
+    }
+
+    /// The note's state at its shallow root, carrying the root's change
+    /// and none after it. This document is left checked out at its root,
+    /// which only [`LoroDocument::for_editing`], throwing it away, may do.
+    ///
+    /// The checkout comes first because Loro's state-only export checks
+    /// out to the root and back again itself, and each way walks every
+    /// change since the root: at 1,200 keystrokes held, in release, the
+    /// export alone took 5.5 ms and the checkout then the export 1.7 ms.
+    fn state_at_shallow_root(&self) -> Result<Vec<u8>, DocumentError> {
+        let root = self.doc.shallow_since_frontiers();
+        self.doc.detach();
+        self.doc.checkout(&root).map_err(refused)?;
+        self.doc
+            .export(ExportMode::state_only(Some(&root)))
+            .map_err(refused)
+    }
+
+    /// How many pieces Loro holds the body's characters in: what a read
+    /// or a write that walks the body pays per, whatever the text's
+    /// length. Typing merges a run of characters into one piece.
+    pub fn body_pieces(&self) -> usize {
+        let mut pieces = 0;
+        self.body().iter(|_| {
+            pieces += 1;
+            true
+        });
+        pieces
+    }
+
+    /// `reopened` carrying this document's stamp, token counter and
+    /// watch: the document that takes this one's place.
+    fn handed_to(&self, mut reopened: Self) -> Self {
         reopened.token_counter = self.token_counter;
         reopened.stamp = self.stamp;
         reopened.carry_stamp();
@@ -139,7 +226,7 @@ impl LoroDocument {
         if self.watch.is_some() {
             reopened.watch_text_changes();
         }
-        Ok(reopened)
+        reopened
     }
 
     /// A document on `peer` holding what `bytes` carry, with its undo

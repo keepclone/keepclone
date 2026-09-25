@@ -263,7 +263,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         }
         note.commit();
         self.engine.write_note(&id, &note)?;
-        self.open_session(&id, note);
+        self.hold_session(&id, note);
         Ok(id)
     }
 
@@ -292,8 +292,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             return Ok(());
         }
         let note = self.stored_note(note_id)?;
-        self.open_session(note_id, note);
-        Ok(())
+        self.open_session(note_id, note)
     }
 
     /// Closes the session: what it owes is sealed on the next pass, and
@@ -474,8 +473,9 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             self.changed_open_notes.insert(id.to_owned());
             return Ok(());
         };
-        if self.unapplied_resets.remove(id) {
-            self.open_session(id, stored);
+        if self.unapplied_resets.contains(id) {
+            self.open_session(id, stored)?;
+            self.unapplied_resets.remove(id);
             self.reset_open_notes.insert(id.to_owned());
             self.changed_open_notes.insert(id.to_owned());
             return Ok(());
@@ -568,7 +568,23 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         self.open_notes.contains_key(note_id)
     }
 
-    fn open_session(&mut self, note_id: &str, note: LoroDocument) {
+    /// Opens a session over the stored note, taken in for editing
+    /// ([`LoroDocument::for_editing`]): a session over the note as a
+    /// reader decodes it would pay for every change the row holds on each
+    /// keystroke and each read (`core/doc/architecture/document.md`, "A
+    /// note reopened for editing takes its history in as updates").
+    fn open_session(
+        &mut self,
+        note_id: &str,
+        stored: LoroDocument,
+    ) -> Result<(), AccountError> {
+        self.hold_session(note_id, stored.for_editing()?);
+        Ok(())
+    }
+
+    /// Holds a session over `note`, a document already in the form typing
+    /// leaves: one opened for editing, or one this device just created.
+    fn hold_session(&mut self, note_id: &str, note: LoroDocument) {
         let clock = Box::new(TypingClock(self.clock.clone()));
         let mut session = Session::new(note, clock);
         // From the moment the note opens, because what the shell has not
@@ -908,4 +924,79 @@ fn spread(
 /// write, which is a record it cannot use.
 fn unwritable_rank(error: RankError) -> AccountError {
     AccountError::Record(error.to_string())
+}
+
+/// The session's form (`core/doc/architecture/document.md`, "A note
+/// reopened for editing takes its history in as updates"), read where
+/// only this module can: the session's own document.
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use keepclone_crypto::keyring::Keyring;
+    use keepclone_sync::{Request, Response, Unreachable};
+
+    use super::*;
+    use crate::{ServerConfig, Storage};
+
+    struct Offline;
+
+    impl Http for Offline {
+        fn send(
+            &self,
+            _request: Request,
+        ) -> impl Future<Output = Result<Response, Unreachable>> {
+            std::future::ready(Err(Unreachable))
+        }
+    }
+
+    #[derive(Clone)]
+    struct Fixed;
+
+    impl Clock for Fixed {
+        fn now_millis(&self) -> i64 {
+            1_700_000_000_000
+        }
+    }
+
+    fn an_account() -> Account<Offline, Fixed> {
+        let keyring = Keyring::generate().unwrap().encode().unwrap();
+        let server = ServerConfig {
+            base_url: "https://sync.test".to_owned(),
+            token: "device-token".into(),
+            app_version: "1.0.0".to_owned(),
+        };
+        Account::open_with(
+            Storage::open(":memory:").unwrap(),
+            &String::from_utf8(keyring).unwrap(),
+            server,
+            Offline,
+            Fixed,
+        )
+        .unwrap()
+    }
+
+    /// A row the store wrote a keystroke at a time while no shell held
+    /// the note — as a pass's imports write it — holds a piece of body
+    /// text per keystroke. The session opened over it holds few.
+    #[test]
+    fn a_note_opened_over_a_row_written_keystroke_by_keystroke_holds_few_pieces()
+     {
+        let mut account = an_account();
+        let id = account.create_note().unwrap();
+        account.close_note(&id).unwrap();
+        let mut note = account.stored_note(&id).unwrap();
+        for index in 0..300 {
+            note.insert_text(index, "x").unwrap();
+            note.commit();
+            account.engine.write_note(&id, &note).unwrap();
+        }
+
+        account.open_note(&id).unwrap();
+
+        let session = &account.open_notes[&id];
+        let pieces = session.document().body_pieces();
+        assert!(pieces <= 20, "the session holds {pieces} pieces");
+        assert_eq!(session.note(), account.stored_note(&id).unwrap().note());
+    }
 }
