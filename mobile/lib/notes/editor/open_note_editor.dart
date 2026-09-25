@@ -177,9 +177,15 @@ class OpenNoteEditor extends ChangeNotifier {
   /// that is gone still has its session's view log and anchors to drop.
   var _gone = false;
 
+  /// The refusal of this editor's own read that no second read cures,
+  /// or null while the note reads. Set by [_readRefused], cleared by
+  /// [_show] and by nothing else.
+  Failure? _readRefusal;
+
   /// Whether the core refused an operation that carried something the
   /// person did, since the note was last drawn — anything but a caret
-  /// move. Only the sentence a gone note leaves behind reads it.
+  /// move. Only the sentences of a gone note and of an unreadable one
+  /// read it.
   var _refusedAnAct = false;
   var _canUndo = false;
   var _canRedo = false;
@@ -208,11 +214,25 @@ class OpenNoteEditor extends ChangeNotifier {
   /// refused. On a [gone] note that is what was lost with it.
   bool get refusedAnAct => _refusedAnAct;
 
+  /// Why the core would not answer this editor's read of its note, when
+  /// asking again could not change the answer — a storage fault, the
+  /// account closed under the open note. Null while the note reads.
+  ///
+  /// While it is set the editor is locked in place: nothing is written,
+  /// no reconcile runs, and the note is read only when asked outright —
+  /// [readAgain] for the more sheet's heading, [open] again before the
+  /// first draw, which is the retry. A read that answers clears it;
+  /// after the first draw nothing asks for one, so back is the way out.
+  Failure? get readRefusal => _readRefusal;
+
+  /// Whether [readRefusal] holds the editor locked.
+  bool get unreadable => _readRefusal != null;
+
   /// Whether a keystroke is taken: the note has been read, is not in
-  /// the trash and is not gone. False before the first read too,
-  /// because a note opened from the trash must not take a character in
-  /// the frames before the read says where it is.
-  bool get acceptsEdits => isOpen && !_trashed && !_gone;
+  /// the trash, is not gone and still reads. False before the first
+  /// read too, because a note opened from the trash must not take a
+  /// character in the frames before the read says where it is.
+  bool get acceptsEdits => isOpen && !_trashed && !_gone && !unreadable;
   List<String> get labels => _note?.labels ?? const [];
 
   /// The note's pictures and files, in the record's order, each with
@@ -261,7 +281,7 @@ class OpenNoteEditor extends ChangeNotifier {
       }
       _show(note, caretAtEnd: true);
     } on CoreRefused catch (refused) {
-      _afterRefusal(refused);
+      _readRefused(refused, reopened: true);
     } on Object catch (went) {
       _trouble = went;
       _notify();
@@ -602,8 +622,40 @@ class OpenNoteEditor extends ChangeNotifier {
         if (request == _anchorRequest) {
           _anchorId = anchorId;
         }
-      }, onError: _afterFailure),
+      }, onError: _holdFailed),
     );
+  }
+
+  void _holdFailed(Object went) {
+    if (went is CoreRefused) {
+      _holdRefused(went);
+      return;
+    }
+    _afterFailure(went);
+  }
+
+  /// A hold asks for a read only where a read cures its refusal.
+  ///
+  /// **Every draw holds the caret again**, so a hold refused for a
+  /// reason the read does not change — a fault, an offset this shell
+  /// counted wrong — would be refused again after the read it asked
+  /// for, without end. Without an anchor the field keeps the caret it
+  /// draws, as a refused `ResolveCaret` already leaves it.
+  void _holdRefused(CoreRefused refused) {
+    if (_endsWhenGone(refused)) {
+      return;
+    }
+    final reason = switch (refused.failure) {
+      Failure_NoteNotOpen() => ReconcileReason.notOpen,
+      Failure_ViewOutOfDate() => ReconcileReason.refused,
+      _ => null,
+    };
+    if (reason == null) {
+      return;
+    }
+    _wants(reason);
+    _notify();
+    _reconcileWhenReady();
   }
 
   // ---------------------------------------------------------------
@@ -626,10 +678,13 @@ class OpenNoteEditor extends ChangeNotifier {
   /// reconcile is already running. A composition the keyboard holds
   /// open is not a reason to wait, because a soft keyboard can hold one
   /// until the caret moves: the write carries the region where its
-  /// characters still stand (`NoteBodyController.writeValue`).
+  /// characters still stand (`NoteBodyController.writeValue`). A note
+  /// that no longer reads is never safe: the read would be refused
+  /// again.
   void _reconcileWhenReady() {
     if (_closed ||
         _gone ||
+        unreadable ||
         _reconciling ||
         _reconcile == null ||
         _inFlight > 0) {
@@ -640,8 +695,8 @@ class OpenNoteEditor extends ChangeNotifier {
 
   Future<void> _reconcileNow() async {
     _reconciling = true;
+    final reason = _reconcile;
     try {
-      final reason = _reconcile;
       if (reason == null) {
         return;
       }
@@ -672,7 +727,7 @@ class OpenNoteEditor extends ChangeNotifier {
       _answeredCaret = null;
       _show(note, caret: answered ?? caret, caretAnswered: answered != null);
     } on CoreRefused catch (refused) {
-      _afterRefusal(refused);
+      _readRefused(refused, reopened: reason == ReconcileReason.notOpen);
     } on Object catch (went) {
       _trouble = went;
       _notify();
@@ -719,6 +774,7 @@ class OpenNoteEditor extends ChangeNotifier {
   }) {
     _note = note;
     _trashed = note.trashedAt != null;
+    _readRefusal = null;
     _refusedAnAct = false;
     _canUndo = note.canUndo;
     _canRedo = note.canRedo;
@@ -906,15 +962,13 @@ class OpenNoteEditor extends ChangeNotifier {
     _notify();
   }
 
+  /// What a refused act — anything the person did — leads to: whatever
+  /// the failure, one read, because the field is showing something the
+  /// note does not have and the read decides what it is. Only a gone
+  /// note and a closed session answer otherwise. The reads and the
+  /// holds have their own paths, [_readRefused] and [_holdRefused].
   void _afterRefusal(CoreRefused refused) {
-    // The one refusal no read can answer: the note is not in the
-    // account, so every ask after this one would be refused the same
-    // way. Its own id only — a label or another note gone says nothing
-    // about this one.
-    if (refused.failure case Failure_NoSuchNote(
-      noteId: final named,
-    ) when named == noteId) {
-      _goneForGood();
+    if (_endsWhenGone(refused)) {
       return;
     }
     _wants(switch (refused.failure) {
@@ -928,6 +982,62 @@ class OpenNoteEditor extends ChangeNotifier {
     });
     _notify();
     _reconcileWhenReady();
+  }
+
+  /// Ends the editor on a note gone from the account, and says whether
+  /// it did: every ask after this one would be refused the same way,
+  /// and a gone note leaves nothing to show. Its own id only — a label
+  /// or another note gone says nothing about this one.
+  bool _endsWhenGone(CoreRefused refused) {
+    if (refused.failure case Failure_NoSuchNote(
+      noteId: final named,
+    ) when named == noteId) {
+      _goneForGood();
+      return true;
+    }
+    return false;
+  }
+
+  /// A refusal of this editor's own read of its note — the first read,
+  /// the reconcile's, a repaint's.
+  ///
+  /// **A read is not asked again for a refusal a read cannot cure.**
+  /// Nothing changes between one read and the next, so asking again
+  /// is a loop at full speed for as long as the screen is open. Only a
+  /// closed session is cured by asking — once: [reopened] says this
+  /// read followed a reopen that was sent, and a session a reopen did
+  /// not open will not open on the next. Anything else locks the
+  /// editor where it stands, a failure the core adds later included.
+  void _readRefused(CoreRefused refused, {required bool reopened}) {
+    if (_endsWhenGone(refused)) {
+      return;
+    }
+    if (refused.failure is Failure_NoteNotOpen && !reopened) {
+      _wants(ReconcileReason.notOpen);
+      _notify();
+      _reconcileWhenReady();
+      return;
+    }
+    _cannotRead(refused.failure);
+  }
+
+  /// Locks the editor on a note it can no longer read, and says so
+  /// once in the log, by the failure's case and never its message.
+  /// The fields keep what they show, with no region for the keyboard
+  /// to finish; the screen says why.
+  void _cannotRead(Failure failure) {
+    if (_gone) {
+      return;
+    }
+    if (!unreadable) {
+      _logger.warning('the note could not be read: ${failure.runtimeType}');
+    }
+    _readRefusal = failure;
+    _reconcile = null;
+    if (isOpen && !_closed) {
+      _putBack();
+    }
+    _notify();
   }
 
   /// Stops asking about the note, and says so once. The fields keep
@@ -1411,7 +1521,7 @@ class OpenNoteEditor extends ChangeNotifier {
       }
       _notify();
     } on CoreRefused catch (refused) {
-      _afterRefusal(refused);
+      _readRefused(refused, reopened: false);
     }
   }
 
@@ -1549,8 +1659,10 @@ class OpenNoteEditor extends ChangeNotifier {
   }
 
   /// A write, then the note read again; a refusal is reconciled and
-  /// answered.
+  /// answered. A note that no longer reads is not written — a sheet
+  /// left open over the lock still sends — and answers why.
   Future<Failure?> _changed(Future<void> Function() asked) async {
+    if (_readRefusal case final refusal?) return refusal;
     try {
       await asked();
       await refresh();

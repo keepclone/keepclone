@@ -48,7 +48,10 @@ the note is in the trash is not one of them: it is the note's own
 `Note.trashedAt`, read on every draw, so a note trashed on another
 device while it is open locks in place; one deleted for good there is
 the core's `NoSuchNote`, and the screen closes on it
-([editor.md](../../architecture/editor.md#a-note-gone-from-the-account-closes-the-editor)).
+([editor.md](../../architecture/editor.md#a-note-gone-from-the-account-closes-the-editor));
+one the core will no longer read — a fault, the account closed under
+it — locks in place and says why
+([editor.md](../../architecture/editor.md#a-read-no-second-read-cures-locks-the-editor)).
 
 ## Why `input/` is a directory and not three functions in the screen
 

@@ -214,6 +214,155 @@ void main() {
     });
   });
 
+  group('a note the core no longer reads locks in place and says why', () {
+    testWidgets('a read refused as a fault locks the fields and says so once, '
+        'and again on a greyed control', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+
+      await _lockElsewhere(tester, note);
+
+      check(_bodyField(tester).readOnly).isTrue();
+      check(_titleField(tester).readOnly).isTrue();
+      expect(find.text(_cannotBeRead), findsOneWidget);
+
+      await _outlastTheSnackBar(tester);
+      expect(find.text(_cannotBeRead), findsNothing);
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+      expect(find.text(_cannotBeRead), findsOneWidget);
+      check(note.readRefusalsLeft).equals(19);
+    });
+
+    testWidgets('a tap on the locked note says it again', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await _lockElsewhere(tester, note);
+      await _outlastTheSnackBar(tester);
+
+      await tester.tap(find.byType(TextField).last);
+      await tester.pumpAndSettle();
+
+      expect(find.text(_cannotBeRead), findsOneWidget);
+    });
+
+    testWidgets('the lock takes the focus and closes the formatting strip', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await tester.tap(find.byType(TextField).last);
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('Formatting'));
+      await tester.pumpAndSettle();
+
+      await _lockElsewhere(tester, note);
+
+      check(_bodyField(tester).focusNode!.hasFocus).isFalse();
+      expect(find.bySemanticsLabel('Bold'), findsNothing);
+      expect(find.bySemanticsLabel('Add'), findsOneWidget);
+    });
+
+    testWidgets("the more sheet's Delete says the lock and trashes "
+        'nothing', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _lockElsewhere(tester, note);
+      await _outlastTheSnackBar(tester);
+
+      await _deleteFromTheMoreSheet(tester);
+
+      expect(find.text('Delete note?'), findsNothing);
+      expect(find.text(_cannotBeRead), findsOneWidget);
+      check(note.client.commands.whereType<Command_Trash>()).isEmpty();
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+    });
+
+    testWidgets("the more sheet's Labels says the lock and writes "
+        'nothing', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await _lockElsewhere(tester, note);
+      await _outlastTheSnackBar(tester);
+
+      await _openLabelsFromTheMoreSheet(tester);
+
+      expect(find.text('Label note'), findsNothing);
+      expect(find.text(_cannotBeRead), findsOneWidget);
+      check(note.client.commands.whereType<Command_LabelsCarried>()).isEmpty();
+    });
+
+    testWidgets('a colour picked in a sheet left open under the lock writes '
+        'nothing', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await tester.tap(find.bySemanticsLabel('Colour'));
+      await tester.pumpAndSettle();
+
+      await _lockElsewhere(tester, note);
+      await tester.tap(find.byTooltip('Sand'));
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_SetColour>()).isEmpty();
+      check(note.readRefusalsLeft).equals(19);
+    });
+
+    testWidgets('a keystroke refused because the account closed says the '
+        'account, and that the keystroke was lost', (tester) async {
+      final note = _Note(body: 'mil');
+      await _pump(tester, note);
+
+      note
+        ..refusesTheNextEdit = const Failure.noAccount()
+        ..refusesEveryRead(const Failure.noAccount());
+      await tester.enterText(find.byType(TextField).last, 'milk');
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'This device is no longer signed in, so this note cannot be '
+          'edited. What you typed last could not be kept.',
+        ),
+        findsOneWidget,
+      );
+      check(_bodyField(tester).readOnly).isTrue();
+    });
+
+    testWidgets('a first read refused as a fault says it could not be '
+        'opened, and Try again draws it', (tester) async {
+      final note = _Note(body: 'milk')..refusesEveryRead(_fault);
+      await _pump(tester, note);
+
+      expect(find.text(_couldNotOpen), findsOneWidget);
+      expect(find.text(_cannotBeRead), findsNothing);
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+      expect(find.text(_cannotBeRead), findsNothing);
+
+      note.readRefusalsLeft = 0;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+
+      check(_bodyField(tester).controller!.text).equals('milk');
+      check(_bodyField(tester).readOnly).isFalse();
+    });
+
+    testWidgets('back from the locked note leaves, closing the session '
+        'once', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _lockElsewhere(tester, note);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      check(
+        note.client.commands.whereType<Command_CloseNote>().length,
+      ).equals(1);
+    });
+  });
+
   group('a note trashed on another device locks in place', () {
     testWidgets('the fields refuse input and let go of the focus', (
       tester,
@@ -939,6 +1088,24 @@ void main() {
 const _movedToTrash = 'This note was moved to Trash.';
 const _cannotBeEdited = 'Notes in Trash cannot be edited.';
 const _couldNotOpen = 'This note could not be opened.';
+const _cannotBeRead = 'This note could not be read, so it cannot be edited.';
+
+/// A refusal no read cures: a record that would not read.
+const _fault = Failure.internal(message: 'a record would not read');
+
+/// Another device's edit landing on a note whose read the core now
+/// refuses as a fault, for ever as far as the screen can tell.
+Future<void> _lockElsewhere(WidgetTester tester, _Note note) async {
+  note.refusesEveryRead(_fault);
+  note.client.raise(_remoteChange);
+  await tester.pumpAndSettle();
+}
+
+/// Waits out a snackbar's time on screen and its exit.
+Future<void> _outlastTheSnackBar(WidgetTester tester) async {
+  await tester.pump(const Duration(seconds: 10));
+  await tester.pumpAndSettle();
+}
 
 const _remoteChange = CoreEvent.noteChanged(
   noteId: _noteId,
@@ -1157,6 +1324,20 @@ final class _Note {
   /// which is trouble and not a refusal.
   var failsReads = 0;
 
+  /// What the next reads are refused with, and how many of them: a
+  /// bound, so a screen that kept asking fails on a count and the test
+  /// ends. Past it the note reads.
+  Failure? refusesReads;
+  var readRefusalsLeft = 0;
+
+  /// What the next edit is refused with, once.
+  Failure? refusesTheNextEdit;
+
+  void refusesEveryRead(Failure failure) {
+    refusesReads = failure;
+    readRefusalsLeft = 20;
+  }
+
   final String title;
   final bool canUndo;
 
@@ -1183,12 +1364,7 @@ final class _Note {
           : Reply.trashWindow(days: trashWindowDays),
     Command_Note() => _read(),
     Command_Restore() => _restored(),
-    Command_Edit() => Reply.edited(
-      changed: true,
-      automatic: false,
-      canUndo: true,
-      canRedo: false,
-    ),
+    Command_Edit() => _edited(),
     Command_HoldCaret() => const Reply.caretHeld(anchorId: 1),
     Command_ResolveCaret() => _resolved(),
     Command_Labels() => Reply.labels(labels: labelsOnFile),
@@ -1205,10 +1381,27 @@ final class _Note {
     _ => const Reply.done(),
   };
 
+  Reply _edited() {
+    if (refusesTheNextEdit case final refusal?) {
+      refusesTheNextEdit = null;
+      return Reply.refused(failure: refusal);
+    }
+    return Reply.edited(
+      changed: true,
+      automatic: false,
+      canUndo: true,
+      canRedo: false,
+    );
+  }
+
   Reply _read() {
     if (failsReads > 0) {
       failsReads -= 1;
       return const Reply.done();
+    }
+    if (refusesReads case final refusal? when readRefusalsLeft > 0) {
+      readRefusalsLeft -= 1;
+      return Reply.refused(failure: refusal);
     }
     return Reply.noteRead(
       note: noteSaying(

@@ -112,6 +112,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// Whether the screen is already closing on a note that is gone.
   var _closingGone = false;
 
+  /// Whether the lock on a note the core no longer reads has been said
+  /// since it landed.
+  var _saidUnreadable = false;
+
   @override
   void initState() {
     super.initState();
@@ -122,7 +126,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     );
     _editor
       ..addListener(_followTheTrash)
-      ..addListener(_closeOnceGone);
+      ..addListener(_closeOnceGone)
+      ..addListener(_followTheLock);
     _titleFocus.addListener(_titleFocusChanged);
     _bodyFocus.addListener(_redraw);
     _rowsFocus.addListener(_redraw);
@@ -259,6 +264,40 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     sayItWasDeletedForever(messenger, actLost: _editor.refusedAnAct);
   }
 
+  /// The core will no longer read the note — a fault, or the account
+  /// closed under it — so the editor locked where it stands. The
+  /// keyboard goes, the strip closes and the reason is said once; back
+  /// is the way out. Before the first draw [_CouldNotOpen] says it
+  /// instead, with its Try again.
+  void _followTheLock() {
+    if (!_editor.isOpen || !mounted) {
+      return;
+    }
+    final said = _saidUnreadable;
+    _saidUnreadable = _editor.unreadable;
+    if (said || !_editor.unreadable) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    _formatting = false;
+    _sayItCannotBeRead();
+  }
+
+  void _sayItCannotBeRead() {
+    final refusal = _editor.readRefusal;
+    if (refusal != null) {
+      sayItCannotBeRead(
+        context,
+        refusal: refusal,
+        actLost: _editor.refusedAnAct,
+      );
+    }
+  }
+
+  /// What a tap on the locked note answers: why it takes no edit.
+  void _sayWhyLocked() =>
+      _editor.trashed ? _sayItCannotBeEdited() : _sayItCannotBeRead();
+
   // -----------------------------------------------------------------
   // The `#` picker
   // -----------------------------------------------------------------
@@ -390,6 +429,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// the sheet is still open. A read that fails opens nothing and says
   /// so here.
   Future<void> _openLabels() async {
+    if (_editor.unreadable) {
+      _sayItCannotBeRead();
+      return;
+    }
     if (_labelling) return;
     _labelling = true;
     try {
@@ -444,15 +487,19 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     );
   }
 
-  /// Whether the first read failed. The fields refuse input until a
-  /// read answers, so without a word here they would sit empty and
-  /// locked with nothing said.
-  bool get _couldNotOpen => !_editor.isOpen && _editor.trouble != null;
+  /// Whether the first read failed, or was refused. The fields refuse
+  /// input until a read answers, so without a word here they would sit
+  /// empty and locked with nothing said.
+  bool get _couldNotOpen =>
+      !_editor.isOpen && (_editor.trouble != null || _editor.unreadable);
 
   /// What a greyed control answers a tap with: the trash's sentence on
-  /// a trashed note, nothing on one not read yet.
+  /// a trashed note, the lock's on one the core no longer reads,
+  /// nothing on one not read yet.
   VoidCallback? get _onDisabledTap =>
-      _editor.trashed ? _sayItCannotBeEdited : null;
+      _editor.trashed || (_editor.isOpen && _editor.unreadable)
+      ? _sayWhyLocked
+      : null;
 
   /// The whole screen wears the note's colour, the way Keep does,
   /// resolved once per draw so the body, both bars and the row in the
@@ -579,13 +626,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         ],
       ),
     );
-    if (_editor.trashed) {
+    if (_editor.trashed || _editor.unreadable) {
       // A `Listener` and not a gesture: it never enters the arena, so
-      // selecting and scrolling a trashed note still work. A picture is
+      // selecting and scrolling a locked note still work. A picture is
       // still opened, to be looked at.
       return Listener(
         onPointerUp: (event) {
-          if (!_onTheCollage(event.position)) _sayItCannotBeEdited();
+          if (!_onTheCollage(event.position)) _sayWhyLocked();
         },
         child: note,
       );
@@ -720,6 +767,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// is not sent again and keeps the editor: the lock has said so,
   /// with Restore.
   Future<void> _trash() async {
+    if (_editor.unreadable) {
+      _sayItCannotBeRead();
+      return;
+    }
     final int windowDays;
     try {
       windowDays = await widget.core.trashWindow();

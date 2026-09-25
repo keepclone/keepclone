@@ -1334,7 +1334,193 @@ void main() {
       await _leave(editor);
     });
   });
+
+  group('a read no second read cures ends the asking', () {
+    test('a remote change whose read is refused as a fault is read once, '
+        'and the editor takes no edit', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.refusesEveryRead(_fault);
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(core.readsSince(before)).equals(1);
+      check(editor.unreadable).isTrue();
+      check(editor.acceptsEdits).isFalse();
+      check(editor.pendingReconcile).isNull();
+      final edits = core.client.commands.whereType<Command_Edit>().length;
+      _types(editor, 'milk!', caret: 5);
+      await _settle();
+      check(
+        core.client.commands.whereType<Command_Edit>(),
+      ).length.equals(edits);
+      check(editor.body.text).equals('milk');
+      check(core.readsSince(before)).equals(1);
+      await _leave(editor);
+    });
+
+    test('a keystroke refused because the account closed is read once, '
+        'and what it carried is said to be lost', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core
+        ..refusesTheNextEdit(const Failure.noAccount())
+        ..refusesEveryRead(const Failure.noAccount());
+      _types(editor, 'milk!', caret: 5);
+      await _settle();
+
+      check(core.readsSince(before)).equals(1);
+      check(editor.readRefusal).isA<Failure_NoAccount>();
+      check(editor.refusedAnAct).isTrue();
+      check(editor.acceptsEdits).isFalse();
+      await _leave(editor);
+    });
+
+    test('a first read refused as a fault is sent once, and the note '
+        'stays unopened', () async {
+      final core = _Core(body: 'milk')..refusesEveryRead(_fault);
+      final editor = OpenNoteEditor(core: core.client, noteId: _noteId);
+
+      await editor.open();
+      await _settle();
+
+      check(core.client.commands.map(_kind)).deepEquals(['OpenNote', 'Note']);
+      check(editor.isOpen).isFalse();
+      check(editor.readRefusal).isA<Failure_Internal>();
+      await _leave(editor);
+    });
+
+    test('a word the keyboard holds open ends at the lock', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      _types(editor, 'milk oat', composing: const TextRange(start: 5, end: 8));
+      await _settle();
+
+      core.refusesEveryRead(_fault);
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(editor.unreadable).isTrue();
+      check(editor.body.value.text).equals('milk oat');
+      check(editor.body.value.composing).equals(TextRange.empty);
+      await _leave(editor);
+    });
+
+    test('a repaint whose read is refused as a fault asks no other', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.refusesEveryRead(_fault);
+      await editor.refresh();
+      await _settle();
+
+      check(core.readsSince(before)).equals(1);
+      check(editor.unreadable).isTrue();
+      await _leave(editor);
+    });
+
+    test('a session a reopen did not open is reopened once', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core
+        ..refusesTheNextEdit(const Failure.noteNotOpen(noteId: _noteId))
+        ..refusesEveryRead(const Failure.noteNotOpen(noteId: _noteId));
+      _types(editor, 'milk!', caret: 5);
+      await _settle();
+
+      check(core.opensSince(before)).equals(1);
+      check(core.readsSince(before)).equals(1);
+      check(editor.unreadable).isTrue();
+      await _leave(editor);
+    });
+
+    test('a caret hold refused as a fault asks no read, and the editor '
+        'edits on', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.refusesEveryHold(_fault);
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(core.readsSince(before)).equals(1);
+      check(editor.acceptsEdits).isTrue();
+      _types(editor, 'milk!', caret: 5);
+      await _settle();
+      check(
+        _edits(core),
+      ).deepEquals([const Operation.insertText(at: 4, text: '!')]);
+      await _leave(editor);
+    });
+
+    test('a caret hold refused on a view the core moved asks the read that '
+        'hands the view over', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.refusesEveryHold(
+        const Failure.viewOutOfDate(noteId: _noteId, view: 0, held: 1),
+        times: 1,
+      );
+      _types(editor, 'milk', caret: 2);
+      await _settle();
+
+      check(core.readsSince(before)).equals(1);
+      await _leave(editor);
+    });
+
+    test('an edit refused after the lock landed asks no read', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core
+        ..refusesTheNextEdit(_fault)
+        ..withholds((command) => command is Command_Edit);
+      _types(editor, 'milk!', caret: 5);
+      core.refusesEveryRead(_fault);
+      await editor.refresh();
+      final before = core.client.commands.length;
+
+      core.releaseWhatIsHeld();
+      await _settle();
+
+      check(core.readsSince(before)).equals(0);
+      check(editor.unreadable).isTrue();
+      await _leave(editor);
+    });
+
+    test('a read that answers after the lock takes it away', () async {
+      final core = _Core(body: 'milk')..refusesEveryRead(_fault);
+      final editor = OpenNoteEditor(core: core.client, noteId: _noteId);
+      await editor.open();
+      await _settle();
+      check(editor.unreadable).isTrue();
+
+      core.readRefusalsLeft = 0;
+      await editor.open();
+      await _settle();
+      _types(editor, 'milk!', caret: 5);
+      await _settle();
+
+      check(editor.unreadable).isFalse();
+      check(
+        _edits(core),
+      ).deepEquals([const Operation.insertText(at: 4, text: '!')]);
+      await _leave(editor);
+    });
+  });
 }
+
+/// A refusal no read cures: a record that would not read.
+const _fault = Failure.internal(message: 'a record would not read');
 
 // -------------------------------------------------------------------
 // What a test drives the editor with
@@ -1507,6 +1693,58 @@ final class _Core {
 
   void refusesTheNextEdit(Failure failure) => _refusal = failure;
 
+  Failure? _readRefusal;
+  Failure? _holdRefusal;
+
+  /// How many more `Note` reads, and `HoldCaret`s, the refusal set by
+  /// [refusesEveryRead] and [refusesEveryHold] gets. A bound, not a
+  /// behaviour, as [goneAnswersLeft] is: an editor that asks again
+  /// fails on the count, and past it the core answers, which ends any
+  /// loop.
+  var readRefusalsLeft = 0;
+  var holdRefusalsLeft = 0;
+
+  /// Every `Note` read of a note a session holds is refused with
+  /// [failure] from now on — for ever, as far as the editor can tell.
+  void refusesEveryRead(Failure failure) {
+    _readRefusal = failure;
+    readRefusalsLeft = _forever;
+  }
+
+  /// Every `HoldCaret` is refused with [failure] from now on.
+  void refusesEveryHold(Failure failure, {int times = _forever}) {
+    _holdRefusal = failure;
+    holdRefusalsLeft = times;
+  }
+
+  static const _forever = 20;
+
+  /// The `Note` reads and the `OpenNote`s sent since the first [before]
+  /// commands.
+  int readsSince(int before) =>
+      client.commands.skip(before).whereType<Command_Note>().length;
+
+  int opensSince(int before) =>
+      client.commands.skip(before).whereType<Command_OpenNote>().length;
+
+  Reply? _refusedRead() {
+    final refusal = _readRefusal;
+    if (refusal == null || readRefusalsLeft == 0) {
+      return null;
+    }
+    readRefusalsLeft -= 1;
+    return Reply.refused(failure: refusal);
+  }
+
+  Reply? _refusedHold() {
+    final refusal = _holdRefusal;
+    if (refusal == null || holdRefusalsLeft == 0) {
+      return null;
+    }
+    holdRefusalsLeft -= 1;
+    return Reply.refused(failure: refusal);
+  }
+
   void withholds(bool Function(Command command) which) =>
       client.withholding = which;
 
@@ -1571,6 +1809,9 @@ final class _Core {
           failure: Failure.noteNotOpen(noteId: _noteId),
         );
       case Command_Note():
+        if (_refusedRead() case final refused?) {
+          return refused;
+        }
         if (refusesReads case final refusal?) {
           return Reply.refused(failure: refusal);
         }
@@ -1604,6 +1845,9 @@ final class _Core {
           canRedo: false,
         );
       case Command_HoldCaret():
+        if (_refusedHold() case final refused?) {
+          return refused;
+        }
         holds += 1;
         return Reply.caretHeld(anchorId: holds);
       case Command_ResolveCaret():

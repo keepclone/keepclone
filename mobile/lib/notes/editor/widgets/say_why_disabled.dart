@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:keepclone/core/core_bindings.dart'
+    show Failure, Failure_AccountNotOpen, Failure_NoAccount, Failure_SignedOut;
 
 /// Answers a tap on a control that is greyed out.
 ///
@@ -88,8 +90,35 @@ void sayItWasDeletedForever(
 }
 
 String _deletedForeverSentence({required bool actLost}) => actLost
-    ? 'This note was deleted forever. What you typed last could not be kept.'
+    ? 'This note was deleted forever. $_actLost'
     : 'This note was deleted forever.';
+
+const _actLost = 'What you typed last could not be kept.';
+
+/// What an open note says when the core will no longer read it, once
+/// when the editor locks and again on a tap on the locked note or a
+/// greyed control. [refusal] is the core's reason, which picks the
+/// sentence: signing in again is something the person can do, a fault
+/// in the app is not. [actLost] adds that the last thing they did was
+/// not kept.
+void sayItCannotBeRead(
+  BuildContext context, {
+  required Failure refusal,
+  required bool actLost,
+}) {
+  final sentence = _cannotBeReadSentence(refusal);
+  ScaffoldMessenger.of(context)
+    ..removeCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(content: Text(actLost ? '$sentence $_actLost' : sentence)),
+    );
+}
+
+String _cannotBeReadSentence(Failure refusal) => switch (refusal) {
+  Failure_NoAccount() || Failure_AccountNotOpen() || Failure_SignedOut() =>
+    'This device is no longer signed in, so this note cannot be edited.',
+  _ => 'This note could not be read, so it cannot be edited.',
+};
 
 /// What a control that belongs to a later unit answers.
 Future<void> sayItIsNotBuiltYet(BuildContext context, String what) {

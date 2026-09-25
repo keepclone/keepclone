@@ -451,13 +451,17 @@ note (`Failure.noteNotOpen` documents it, and so does `Failure.noSuchView`
 for a view). The screen is still mounted, still holding a note id, and
 every command it sends from then on answers `NoteNotOpen`.
 
-The screen must **reopen rather than wedge**: any `NoteNotOpen` sets the
+The screen must **reopen rather than wedge**: a `NoteNotOpen` sets the
 `notOpen` reconcile, which sends `OpenNote` again, re-reads the note and
-carries on. Nothing else in the failure set is treated as a defect
-either — `OffsetOutOfRange`, `NoSuchLine` and `NoSuchAnchor` are all
-states the shell recovers from by re-reading, with nothing written. The
-one refusal no re-read answers is `NoSuchNote` naming the editor's own
-note, which ends the screen instead (below).
+carries on. Once: a read refused `NoteNotOpen` by the reconcile that
+just reopened is not cured by another reopen, and locks the editor as
+any refusal of its read does (below). A refused edit is recovered from
+the same way whatever the failure — `OffsetOutOfRange`, `NoSuchLine`,
+`ViewOutOfDate` and the rest are re-read, with nothing written, and a
+refused `ResolveCaret` leaves the field's caret. What a re-read cannot
+answer ends the asking instead: `NoSuchNote` naming the editor's own
+note closes the screen, and any other refusal of the read itself locks
+the editor where it stands.
 
 ## A note in the trash is locked by the read that says so
 
@@ -533,7 +537,7 @@ it is refused. A read, a keystroke or a caret queued behind the pass
 answers `NoteNotOpen`, whose reconcile sends `OpenNote` — and that
 answers `NoSuchNote`. `application_rows.rs` pins the sequence.
 
-**`NoSuchNote` is the one refusal a re-read cannot answer.** Taken as
+**`NoSuchNote` is a refusal a re-read cannot answer.** Taken as
 any other refusal it wants a reconcile, the reconcile reads, the read is
 refused, and the loop has no end: the core's actor and the Dart isolate
 spin for as long as the screen is open, and a fake answering at once
@@ -577,6 +581,80 @@ keystroke the core took before the pass; a keystroke sent while the
 pass ran waits behind it and is refused. Where anything but a caret move
 was refused since the note was last drawn, the sentence adds "What you
 typed last could not be kept."
+
+## A read no second read cures locks the editor
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/open_note_editor.dart
+    - mobile/lib/notes/editor/note_editor_screen.dart
+```
+
+The editor's own read of its note — the first read, the reconcile's
+`OpenNote` and `Note`, a repaint's `Note` — can be refused for reasons
+nothing it does will change: `Internal` from a record that would not
+read or a session holding no database, `NoAccount` once the account
+closed under the open note (the person's sign-out, the server's drop:
+the session's phase gate answers it to every command, and never
+`SignedOut`, since the editor's commands touch no server),
+`AccountNotOpen`. Asked again, each is refused again at once, and a
+refusal that asks for a read loops without a bound: the core's actor and
+the Dart isolate spin for as long as the screen is open. **So what a
+refusal leads to depends on which ask was refused, not only on the
+failure:**
+
+```yaml
+a refused act (an edit, undo, a mark, a picture, a meta write):
+  one read, whatever the failure — the field shows something the note
+  does not have, and the read decides. NoSuchNote(this) closes (above);
+  NoteNotOpen reopens. Bounded by what the person does
+a refused read (open, the reconcile, refresh):
+  NoSuchNote(this) closes; NoteNotOpen reopens, unless the refused read
+  was the reopening reconcile's (or open()'s) own; anything else locks.
+  A failure the core adds later locks too, without a new arm
+a refused caret hold:
+  NoSuchNote(this) closes; NoteNotOpen reopens; ViewOutOfDate asks the
+  read that hands the view over; anything else asks nothing. Every
+  draw holds the caret again, so a hold refused for a reason the read
+  does not change (Internal, an offset counted wrong) would loop
+  through a read that answers. Without the anchor the field keeps the
+  caret it draws
+```
+
+**The lock is a state beside `trashed` and `gone`:** `readRefusal`,
+the failure kept so the screen can choose its sentence. While it is set
+`acceptsEdits` is false, no reconcile runs — an act refused after it
+lands asks nothing — and the fields are put back with no region, as the
+trash's lock leaves them. Only `_show`, a read that answered, clears it,
+and after the first draw nothing asks for one: back is the way out, and
+opening the note again is the retry. It is logged once at warning, by
+the failure's case and never its message. No timer, no count: the bound
+is that a refused read is never followed by the same read.
+
+Any new path that reads the note must send its refusal through
+`_readRefused`, not `_afterRefusal`; the acts' path wants a read, and a
+read that wants a read is where the loop comes from.
+
+The screen follows the lock as it follows the trash: the focus goes,
+the formatting strip closes, and the sentence is said once — "This
+device is no longer signed in, so this note cannot be edited." for
+`NoAccount`, `AccountNotOpen` and `SignedOut`, "This note could not be
+read, so it cannot be edited." for anything else, with "What you typed
+last could not be kept." when an act was refused since the last draw. A
+tap on the note or a greyed control says it again, and so do the more
+sheet's Delete and Labels, which the lock does not swap out as the
+trash's does. A write the editor's session would send from a sheet left
+open when the lock landed — a colour from the palette — is not sent:
+every meta write through the session reads the lock. The label sheet
+writes over the screen's client (above) and does not. **Before the
+first draw the lock is not said**: the screen shows "This note could not
+be opened." with Try again in place of the note, as for a first read
+that failed, a greyed control says nothing, and Try again is the
+person's retry. The account being gone
+does not close the editor here; in-app sign-out already pops every
+route, and an editor left over the connect screen by the server's drop
+is `B069`'s.
 
 ## The more sheet says when the note last moved
 
