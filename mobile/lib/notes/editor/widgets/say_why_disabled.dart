@@ -68,6 +68,29 @@ void sayItWasMovedToTrash(
     );
 }
 
+/// What the screen under a closed editor says once, when the note it
+/// had open turned out to be gone from the account.
+///
+/// Taken as the messenger rather than a context: the editor's route is
+/// gone by the time it shows, and the sentence lands over whatever is
+/// underneath. Where the core kept a copy of the note, the list's own
+/// banner says so and leads to it; this names only what the person saw
+/// vanish. [actLost] adds that the last thing they did was not kept.
+void sayItWasDeletedForever(
+  ScaffoldMessengerState messenger, {
+  required bool actLost,
+}) {
+  messenger
+    ..removeCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(content: Text(_deletedForeverSentence(actLost: actLost))),
+    );
+}
+
+String _deletedForeverSentence({required bool actLost}) => actLost
+    ? 'This note was deleted forever. What you typed last could not be kept.'
+    : 'This note was deleted forever.';
+
 /// What a control that belongs to a later unit answers.
 Future<void> sayItIsNotBuiltYet(BuildContext context, String what) {
   return showDialog<void>(

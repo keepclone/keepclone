@@ -368,8 +368,9 @@ exit goes through one place, and **`CloseNote` is sent by it exactly
 once, whatever `dispose` sets**: whether the session was closed is a
 flag of its own, never the one that says the screen is finished, which
 `dispose` sets while a `leave` may still be reading (the next section).
-Whether the way out was the back gesture, the trash, a delete forever
-or a restore, the session is closed once.
+Whether the way out was the back gesture, the trash, a delete forever,
+a restore or a note found gone from the account, the session is closed
+once.
 
 ## A new note's pictures are read before it is closed, after the one in flight answers
 
@@ -446,7 +447,9 @@ The screen must **reopen rather than wedge**: any `NoteNotOpen` sets the
 `notOpen` reconcile, which sends `OpenNote` again, re-reads the note and
 carries on. Nothing else in the failure set is treated as a defect
 either — `OffsetOutOfRange`, `NoSuchLine` and `NoSuchAnchor` are all
-states the shell recovers from by re-reading, with nothing written.
+states the shell recovers from by re-reading, with nothing written. The
+one refusal no re-read answers is `NoSuchNote` naming the editor's own
+note, which ends the screen instead (below).
 
 ## A note in the trash is locked by the read that says so
 
@@ -504,6 +507,68 @@ note opened in the trash says nothing, and coming back out — a restore
 here or anywhere — unlocks silently with the keyboard down until a tap.
 A snackbar's Restore restores in place and keeps the editor open; the
 more sheet's Restore restores and leaves.
+
+## A note gone from the account closes the editor
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/open_note_editor.dart
+    - mobile/lib/notes/editor/note_editor_screen.dart
+```
+
+Another device deleting an open note for good reaches this one as a
+pass, and the core reports it as a pair rather than as an event of its
+own (`take_changed_open_notes` in the core's `account/notes.rs`): the
+pass drops the note's session and raises `NoteChanged`; every ask after
+it is refused. A read, a keystroke or a caret queued behind the pass
+answers `NoteNotOpen`, whose reconcile sends `OpenNote` — and that
+answers `NoSuchNote`. `application_rows.rs` pins the sequence.
+
+**`NoSuchNote` is the one refusal a re-read cannot answer.** Taken as
+any other refusal it wants a reconcile, the reconcile reads, the read is
+refused, and the loop has no end: the core's actor and the Dart isolate
+spin for as long as the screen is open, and a fake answering at once
+hangs a test in one `pumpAndSettle`. So a `NoSuchNote` naming this
+editor's note — from the first read, a reconcile, a repaint or a button
+— marks the editor `gone`, and gone stops every ask: no reconcile runs,
+no send gate passes, `refresh` and `readAgain` read nothing. A
+`NoSuchNote` naming another note (a label's, a sheet's) says nothing
+about this one. Gone is a flag of its own and not the one that says the
+screen is finishing, because `leave()` still sends its one `CloseNote`:
+the core drops the session's view log and anchors there, note or no
+note. Leaving a gone note sends only that — a note this screen made is
+not read and not discarded, since there is nothing left to discard.
+
+**The screen closes rather than locking in place.** A trashed note can
+be restored from its screen; a purged one leaves nothing to do there.
+On gone, the screen takes the messenger and the navigator first — once
+its route is off the stack its context reaches neither — ends the
+session through `leave()`, pops every route above its own (a sheet, the
+delete question, the viewer, whose callbacks name the gone note) and
+then its own, and says "This note was deleted forever." over what is
+underneath.
+
+**Every other way out stops short of its own pop once that close has
+started.** Back, Restore, the trash and delete forever each await the
+core and then pop, and the route stays mounted through its exit
+animation. A `NoSuchNote` for the reopen queued ahead of their
+`CloseNote` lands during that await, the gone close pops the route, and
+a second pop from them would take the list with it — a black screen
+with nowhere for the sentence to land. So `_leave`, `_trash` and
+`_confirmDeleteForever` read the screen's closing flag, not only
+`mounted`, before they pop.
+
+The editor learns nothing of a copy: where the pass kept
+one, its `NoticeRaised` is `SyncRunning`'s, which runs while the editor
+is pushed, and the list's banner leads to the review.
+
+**What was typed behind the pass is in neither note.** The copy is
+taken inside the pull, from the stored document, so it holds every
+keystroke the core took before the pass; a keystroke sent while the
+pass ran waits behind it and is refused. Where anything but a caret move
+was refused since the note was last drawn, the sentence adds "What you
+typed last could not be kept."
 
 ## The more sheet says when the note last moved
 

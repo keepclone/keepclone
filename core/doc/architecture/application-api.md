@@ -1593,8 +1593,11 @@ construction: the outcome and the refusal read the same record.
 
 **A pass that changed no open note raises no `NoteChanged`**, so a shell
 is never told to redraw an editor that did not move. A note the pass
-deleted is reported as changed once and then answers `NoSuchNote` to a
-read: one event, one refusal, and no second event type.
+deleted is reported as changed once, and the pass drops its session: a
+read or an edit after it answers `NoteNotOpen`, and the `OpenNote` a
+shell sends to recover answers `NoSuchNote`. One event, then refusals,
+and no second event type; the last refusal is the one that says the
+note is gone (`tests/application_rows.rs` pins the sequence).
 
 **A note trashed on another device while it is open here is a
 `NoteChanged { Remote }` like any pulled edit.** The trash stamp is a

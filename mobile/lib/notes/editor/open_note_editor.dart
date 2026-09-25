@@ -169,6 +169,18 @@ class OpenNoteEditor extends ChangeNotifier {
   /// by nothing else, so the lock lands where the reconcile lands:
   /// after every keystroke already sent has been answered.
   var _trashed = false;
+
+  /// Whether the core said this note is not in the account at all.
+  /// Nothing is asked about it after that but the one `CloseNote`.
+  ///
+  /// **Not [_closed]:** that one stops [_closeSession] too, and a note
+  /// that is gone still has its session's view log and anchors to drop.
+  var _gone = false;
+
+  /// Whether the core refused an operation that carried something the
+  /// person did, since the note was last drawn — anything but a caret
+  /// move. Only the sentence a gone note leaves behind reads it.
+  var _refusedAnAct = false;
   var _canUndo = false;
   var _canRedo = false;
   Object? _trouble;
@@ -184,11 +196,23 @@ class OpenNoteEditor extends ChangeNotifier {
   /// put there. A trashed note is read and never written.
   bool get trashed => _trashed;
 
-  /// Whether a keystroke is taken: the note has been read and is not
-  /// in the trash. False before the first read too, because a note
-  /// opened from the trash must not take a character in the frames
-  /// before the read says where it is.
-  bool get acceptsEdits => isOpen && !_trashed;
+  /// Whether the note is gone from the account — deleted for good on
+  /// another device, or never there. Set by the core's `NoSuchNote`
+  /// naming this note, from any open, read or write, and never
+  /// cleared: nothing brings a purged note back. The screen closes on
+  /// it; nothing more is asked of the core but the one `CloseNote`.
+  bool get gone => _gone;
+
+  /// Whether something the person did since the note was last drawn —
+  /// a character, a mark, a checklist move; not a caret move — was
+  /// refused. On a [gone] note that is what was lost with it.
+  bool get refusedAnAct => _refusedAnAct;
+
+  /// Whether a keystroke is taken: the note has been read, is not in
+  /// the trash and is not gone. False before the first read too,
+  /// because a note opened from the trash must not take a character in
+  /// the frames before the read says where it is.
+  bool get acceptsEdits => isOpen && !_trashed && !_gone;
   List<String> get labels => _note?.labels ?? const [];
 
   /// The note's pictures and files, in the record's order, each with
@@ -255,13 +279,14 @@ class OpenNoteEditor extends ChangeNotifier {
   /// `CloseNote` is sent by this exactly once, whatever `dispose` sets
   /// meanwhile: the screen's `dispose` calls this and cannot wait for
   /// it. A new note with no words is read before it is closed, since
-  /// the core answers no read of a note no session holds.
+  /// the core answers no read of a note no session holds. A [gone] note
+  /// is closed and nothing more: there is nothing left to discard.
   Future<bool> leave() async {
     if (_left) {
       return false;
     }
     _left = true;
-    if (!justCreated || !_holdsNoWords) {
+    if (_gone || !justCreated || !_holdsNoWords) {
       await _closeSession();
       return false;
     }
@@ -511,10 +536,21 @@ class OpenNoteEditor extends ChangeNotifier {
             (edited) => _applied(edited, decidesCaret: decidesCaret),
             onError: (Object went) {
               _inFlight -= 1;
+              if (went is CoreRefused) {
+                _actRefused(operation);
+              }
               _afterFailure(went);
             },
           ),
     );
+  }
+
+  /// Notes that an operation carrying something the person did was
+  /// refused. A caret move carries nothing they wrote.
+  void _actRefused(Operation operation) {
+    if (operation is! Operation_CaretMoved) {
+      _refusedAnAct = true;
+    }
   }
 
   void _applied(Reply_Edited edited, {required bool decidesCaret}) {
@@ -590,7 +626,11 @@ class OpenNoteEditor extends ChangeNotifier {
   /// until the caret moves: the write carries the region where its
   /// characters still stand (`NoteBodyController.writeValue`).
   void _reconcileWhenReady() {
-    if (_closed || _reconciling || _reconcile == null || _inFlight > 0) {
+    if (_closed ||
+        _gone ||
+        _reconciling ||
+        _reconcile == null ||
+        _inFlight > 0) {
       return;
     }
     unawaited(_reconcileNow());
@@ -677,6 +717,7 @@ class OpenNoteEditor extends ChangeNotifier {
   }) {
     _note = note;
     _trashed = note.trashedAt != null;
+    _refusedAnAct = false;
     _canUndo = note.canUndo;
     _canRedo = note.canRedo;
     if (note.showsCheckboxes) {
@@ -864,6 +905,16 @@ class OpenNoteEditor extends ChangeNotifier {
   }
 
   void _afterRefusal(CoreRefused refused) {
+    // The one refusal no read can answer: the note is not in the
+    // account, so every ask after this one would be refused the same
+    // way. Its own id only — a label or another note gone says nothing
+    // about this one.
+    if (refused.failure case Failure_NoSuchNote(
+      noteId: final named,
+    ) when named == noteId) {
+      _goneForGood();
+      return;
+    }
     _wants(switch (refused.failure) {
       Failure_NoteNotOpen() => ReconcileReason.notOpen,
       // The core will not read an offset against a view it no longer
@@ -875,6 +926,17 @@ class OpenNoteEditor extends ChangeNotifier {
     });
     _notify();
     _reconcileWhenReady();
+  }
+
+  /// Stops asking about the note, and says so once. The fields keep
+  /// what they show; the screen closes over them.
+  void _goneForGood() {
+    if (_gone) {
+      return;
+    }
+    _gone = true;
+    _reconcile = null;
+    _notify();
   }
 
   // ---------------------------------------------------------------
@@ -1313,6 +1375,9 @@ class OpenNoteEditor extends ChangeNotifier {
   /// Null when the core refuses the read; the caller falls back on
   /// [note].
   Future<Note?> readAgain() async {
+    if (_gone) {
+      return null;
+    }
     try {
       return await _core.note(noteId);
     } on CoreRefused {
@@ -1325,6 +1390,9 @@ class OpenNoteEditor extends ChangeNotifier {
   /// What a mark, a heading or a label needs: the chrome and the runs
   /// move, the text does not, and the input method is not touched.
   Future<void> refresh() async {
+    if (_gone) {
+      return;
+    }
     try {
       final note = await _core.note(noteId);
       if (_disposed || _closed) {
@@ -1364,6 +1432,7 @@ class OpenNoteEditor extends ChangeNotifier {
       );
       _answered(edited, decidesCaret: true);
     } on CoreRefused catch (refused) {
+      _actRefused(operation);
       _afterRefusal(refused);
     } finally {
       _inFlight -= 1;
@@ -1433,6 +1502,7 @@ class OpenNoteEditor extends ChangeNotifier {
     } on CoreRefused catch (refused) {
       refusal = refused.failure;
       if (!_wroteNothing(refusal)) {
+        _actRefused(operation);
         _afterRefusal(refused);
       }
     } finally {

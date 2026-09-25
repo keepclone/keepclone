@@ -109,6 +109,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// from being said to have moved there.
   bool? _drawnTrashed;
 
+  /// Whether the screen is already closing on a note that is gone.
+  var _closingGone = false;
+
   @override
   void initState() {
     super.initState();
@@ -117,7 +120,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       noteId: widget.noteId,
       justCreated: widget.justCreated,
     );
-    _editor.addListener(_followTheTrash);
+    _editor
+      ..addListener(_followTheTrash)
+      ..addListener(_closeOnceGone);
     _titleFocus.addListener(_titleFocusChanged);
     _bodyFocus.addListener(_redraw);
     _rowsFocus.addListener(_redraw);
@@ -191,7 +196,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       await _editor.restore();
     }
     final discarded = await _editor.leave();
-    if (!mounted) {
+    // The route stays mounted through its exit animation, so a gone
+    // close that popped it while this awaited would be popped past.
+    if (!mounted || _closingGone) {
       return;
     }
     if (discarded) {
@@ -225,6 +232,31 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     FocusScope.of(context).unfocus();
     _formatting = false;
     sayItWasMovedToTrash(context, restore: _restoreHere);
+  }
+
+  /// The note is gone from the account — deleted for good on another
+  /// device, most often — so there is nothing left to show or do here.
+  /// The screen closes, with every sheet or question open over it, and
+  /// the sentence is said over what is underneath. A copy the core kept
+  /// is the list's banner's to announce.
+  ///
+  /// The messenger and the navigator are taken before anything moves:
+  /// once the route is gone this context reaches neither. The session
+  /// ends through [OpenNoteEditor.leave] like every other way out.
+  void _closeOnceGone() {
+    if (!_editor.gone || _closingGone || !mounted) {
+      return;
+    }
+    _closingGone = true;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
+    unawaited(_editor.leave());
+    if (route != null && route.isActive) {
+      navigator.popUntil((above) => above == route);
+      navigator.pop();
+    }
+    sayItWasDeletedForever(messenger, actLost: _editor.refusedAnAct);
   }
 
   // -----------------------------------------------------------------
@@ -695,7 +727,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       _say('The trash could not be read. Try again.');
       return;
     }
-    if (!mounted) return;
+    if (!mounted || _editor.gone) return;
     final going = await confirmTrashNotes(
       context,
       count: 1,
@@ -703,7 +735,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     );
     if (!going || !_editor.acceptsEdits) return;
     await _editor.trashIt();
-    if (mounted) {
+    // As in [_leave]: a gone close may have popped this route already.
+    if (mounted && !_closingGone) {
       Navigator.of(context).pop();
     }
   }
@@ -727,7 +760,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     );
     if (going ?? false) {
       await _editor.deleteForever();
-      if (mounted) {
+      if (mounted && !_closingGone) {
         Navigator.of(context).pop();
       }
     }

@@ -7,8 +7,8 @@
 mod two_devices;
 
 use keepclone_core::application::{
-    Command, CoreEvent, Failure, HoldReason, NoticeCause, RecordKind, Reply,
-    RowKind,
+    Command, CoreEvent, Failure, HoldReason, NoticeCause, Operation, Origin,
+    RecordKind, Reply, RowKind,
 };
 use keepclone_core::{Application, NoteOperation, SettingValue};
 use two_devices::{
@@ -326,4 +326,58 @@ fn text_typed_in_an_open_note_purged_elsewhere_is_kept_as_a_copy() {
     assert_eq!(copy.title, "list");
     assert_eq!(copy.plaintext(), "bread");
     assert!(here.note(&note_id).is_err(), "the purge still wins");
+}
+
+/// What an editor open on the purged note reads, and all it reads: the
+/// pass reports the note moved and drops its session, so a read or a
+/// keystroke queued behind the pass is refused as not open, and opening
+/// it again is refused for good. The shell stops asking on that last
+/// one and closes (`mobile/doc/architecture/editor.md`).
+#[test]
+fn an_editor_open_on_a_note_purged_elsewhere_is_told_it_moved_then_refused() {
+    let devices = TwoDevices::new();
+    let mut here = devices.device();
+    let note_id = an_open_note_purged_elsewhere(&devices, &mut here);
+    let mut shell = Application::new(here);
+    let opened = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, opened.clone()), Reply::Done);
+
+    let (_, events) = send_as(&mut shell, 1, Command::SyncPass);
+
+    assert!(events.contains(&CoreEvent::NoteChanged {
+        note_id: note_id.clone(),
+        origin: Origin::Remote,
+    }));
+    let not_open = Reply::Refused {
+        failure: Failure::NoteNotOpen {
+            note_id: note_id.clone(),
+        },
+    };
+    let read = Command::Note {
+        note_id: note_id.clone(),
+    };
+    let typed = Command::Edit {
+        note_id: note_id.clone(),
+        operation: Operation::InsertText {
+            at: 0,
+            text: "c".to_owned(),
+        },
+        view: 0,
+    };
+    assert_eq!(send(&mut shell, read), not_open);
+    assert_eq!(send(&mut shell, typed), not_open);
+    assert_eq!(
+        send(&mut shell, opened),
+        Reply::Refused {
+            failure: Failure::NoSuchNote {
+                note_id: note_id.clone(),
+            },
+        }
+    );
+    assert_eq!(
+        send(&mut shell, Command::CloseNote { note_id }),
+        Reply::Done
+    );
 }

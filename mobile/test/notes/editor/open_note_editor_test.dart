@@ -1162,6 +1162,178 @@ void main() {
       check(_closes(core)).equals(1);
     });
   });
+
+  group('a note gone from the account ends the asking', () {
+    test('a pass that purged it is asked about once, and then only '
+        'closed', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.purge();
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(core.goneAnswersLeft).equals(19);
+      check(
+        _leavingSent(core, before).map(_kind),
+      ).deepEquals(['Note', 'OpenNote']);
+      check(editor.gone).isTrue();
+      check(editor.acceptsEdits).isFalse();
+      check(await editor.leave()).isFalse();
+      await _settle();
+      check(
+        _leavingSent(core, before).map(_kind),
+      ).deepEquals(['Note', 'OpenNote', 'CloseNote']);
+      editor.dispose();
+    });
+
+    test('a keystroke queued behind the pass is refused, and the asking '
+        'still ends', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      // The fake answers as it stands when a command is sent, and the
+      // keystroke reaches the core after the pass: so the purge first,
+      // and the answer held until the pass has raised what it raises.
+      core.withholds((command) => command is Command_Edit);
+      core.purge();
+      _types(editor, 'milk!', caret: 5);
+
+      core.raiseRemoteChange();
+      core.releaseWhatIsHeld();
+      await _settle();
+
+      check(core.goneAnswersLeft).equals(19);
+      final sent = core.client.commands.map(_kind).toList();
+      check(sent.last).equals('OpenNote');
+      check(editor.gone).isTrue();
+      check(editor.refusedAnAct).isTrue();
+      await _leave(editor);
+      check(_closes(core)).equals(1);
+    });
+
+    test(
+      'a caret move refused behind the pass is not something lost',
+      () async {
+        final core = _Core(body: 'milk');
+        final editor = await _opened(core);
+        core.withholds((command) => command is Command_Edit);
+        core.purge();
+        _types(editor, 'milk', caret: 2);
+
+        core.raiseRemoteChange();
+        core.releaseWhatIsHeld();
+        await _settle();
+
+        check(editor.gone).isTrue();
+        check(editor.refusedAnAct).isFalse();
+        await _leave(editor);
+      },
+    );
+
+    test('a first read refused for good ends at once', () async {
+      final core = _Core(body: 'milk')..purge();
+      final editor = OpenNoteEditor(core: core.client, noteId: _noteId);
+
+      await editor.open();
+      await _settle();
+
+      check(core.goneAnswersLeft).equals(19);
+      check(core.client.commands.map(_kind)).deepEquals(['OpenNote']);
+      check(editor.gone).isTrue();
+      check(editor.isOpen).isFalse();
+      await _leave(editor);
+      check(
+        core.client.commands.map(_kind),
+      ).deepEquals(['OpenNote', 'CloseNote']);
+    });
+
+    test('a repaint that finds it gone ends the same way', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.purge();
+      await editor.refresh();
+      await _settle();
+
+      check(core.goneAnswersLeft).equals(19);
+      check(
+        _leavingSent(core, before).map(_kind),
+      ).deepEquals(['Note', 'OpenNote']);
+      check(editor.gone).isTrue();
+      await _leave(editor);
+    });
+
+    test('a note this screen made that is gone is closed, not '
+        'discarded', () async {
+      final core = _Core();
+      final editor = await _made(core);
+      final before = core.client.commands.length;
+      core.purge();
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(await editor.leave()).isFalse();
+      await _settle();
+
+      check(
+        _leavingSent(core, before).map(_kind),
+      ).deepEquals(['Note', 'OpenNote', 'CloseNote']);
+      editor.dispose();
+    });
+
+    test('an edit refused and then drawn over is not something lost', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.refusesTheNextEdit(
+        const Failure.viewOutOfDate(noteId: _noteId, view: 0, held: 1),
+      );
+      _types(editor, 'milk!', caret: 5);
+      await _settle();
+      check(editor.body.text).equals('milk');
+
+      core.purge();
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(editor.gone).isTrue();
+      check(editor.refusedAnAct).isFalse();
+      await _leave(editor);
+    });
+
+    test('a repaint or a read for the more sheet asks nothing once '
+        'gone', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.purge();
+      core.raiseRemoteChange();
+      await _settle();
+      check(editor.gone).isTrue();
+      final before = core.client.commands.length;
+
+      await editor.refresh();
+      check(await editor.readAgain()).isNull();
+      await _settle();
+
+      check(core.client.commands.length).equals(before);
+      await _leave(editor);
+    });
+
+    test('NoSuchNote naming another note leaves this one open', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.refusesTheNextEdit(const Failure.noSuchNote(noteId: 'note-2'));
+
+      _types(editor, 'milk!', caret: 5);
+      await _settle();
+
+      check(editor.gone).isFalse();
+      check(editor.acceptsEdits).isTrue();
+      check(editor.body.text).equals('milk');
+      await _leave(editor);
+    });
+  });
 }
 
 // -------------------------------------------------------------------
@@ -1215,7 +1387,10 @@ List<Command> _leavingSent(_Core core, int before) =>
 /// A command by its case, as a test compares a sequence of them.
 String _kind(Command command) => switch (command) {
   Command_Note() => 'Note',
+  Command_OpenNote() => 'OpenNote',
   Command_CloseNote() => 'CloseNote',
+  Command_Edit() => 'Edit',
+  Command_HoldCaret() => 'HoldCaret',
   Command_Trash() => 'Trash',
   _ => command.runtimeType.toString(),
 };
@@ -1310,6 +1485,26 @@ final class _Core {
   /// note no session holds, and neither does this.
   var _held = false;
 
+  /// Whether the note has been deleted for good, from [purge] on. As
+  /// the core does, the pass that pulled the purge drops the session,
+  /// so a read, a keystroke or a caret is refused as not open, and
+  /// opening the note again is refused `NoSuchNote`.
+  var _purged = false;
+
+  /// How many more `NoSuchNote` refusals opening a purged note gets.
+  /// A bound, not a behaviour: an editor that kept asking fails on the
+  /// count instead of spinning the test for ever. Past it the note
+  /// opens and its read answers a reply no read can have, which ends
+  /// any loop as trouble.
+  var goneAnswersLeft = 20;
+
+  /// What a pass pulling another device's delete-forever does to the
+  /// note: gone, and its session with it.
+  void purge() {
+    _purged = true;
+    _held = false;
+  }
+
   void refusesTheNextEdit(Failure failure) => _refusal = failure;
 
   void withholds(bool Function(Command command) which) =>
@@ -1349,12 +1544,25 @@ final class _Core {
     }
   }
 
+  static const _notOpen = Reply.refused(
+    failure: Failure.noteNotOpen(noteId: _noteId),
+  );
+
   Reply _answer(Command command) {
     switch (command) {
+      case Command_OpenNote() when _purged && goneAnswersLeft > 0:
+        goneAnswersLeft -= 1;
+        return const Reply.refused(
+          failure: Failure.noSuchNote(noteId: _noteId),
+        );
       case Command_OpenNote():
         opens += 1;
         _held = true;
         return const Reply.done();
+      case Command_Note() when _purged && _held:
+        return const Reply.done();
+      case Command_Edit() || Command_HoldCaret() when _purged && !_held:
+        return _notOpen;
       case Command_CloseNote():
         _held = false;
         return const Reply.done();
