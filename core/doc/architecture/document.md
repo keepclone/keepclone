@@ -1636,8 +1636,11 @@ import(bytes) -> ImportOutcome {applied, pending}:
   bytes already held:        applied false, pending false
   a delta ahead of its predecessor:
                              pending true, applied false, version()
-                             unchanged; the predecessor's import applies
-                             both
+                             unchanged; the predecessor's import into
+                             the same document applies both. A local
+                             export leaves it out, so a caller that
+                             stores the document keeps the bytes (the
+                             trap below)
   a delta older than the checkpoint this document was opened from:
                              Err(BehindCheckpoint), nothing applied
   a checkpoint cut after history this document does not hold:
@@ -1664,6 +1667,34 @@ frontiers to a common ancestor, so the cut can sit further back than the
 horizon, never nearer. On the state-size example's note (40 lines, 63 KB
 of history) the walk and export take under a millisecond in a release
 build.
+
+### A local export leaves out an import still waiting
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-sync/src/apply.rs
+```
+
+A pending import waits inside the document that took it, and only
+there. `export_local` is Loro's snapshot (`ExportMode::Snapshot`), which
+encodes applied changes; the parked ones are not in it, and Loro offers
+no export of them. A document reopened from the row and handed the
+predecessor applies the predecessor and lacks the waiting change, where
+the same document kept in memory applies both
+(`a_local_export_leaves_out_an_import_still_waiting`).
+
+A blank document that took one is worse off: its version is empty but
+its arena is not, so a checkpoint imported after it is parked beside it
+(`a_checkpoint_after_a_waiting_delta_in_the_same_blank_document_parks`),
+and the residue survives a round trip through the row.
+
+So whoever stores a document keeps a waiting import's bytes beside it
+and imports them again once the predecessor has applied, and never
+stores a document that took nothing: the sync layer's waiting rows
+(`sync.md`, "A row waiting on its history is kept beside the document,
+never in it").
 
 ### A note reopened for editing takes its history in as updates
 
@@ -1833,9 +1864,12 @@ each an updates blob parsed twice.
 document holding nothing but a parked delta reads as blank, and Loro,
 for which the delta's containers already make it not empty, parks a
 checkpoint beside the delta rather than open it; the order of the check
-does not change that. That is a defect, pinned as it answers today
-(`a_blank_document_holding_a_waiting_delta_parks_a_checkpoint_too`);
-`B143` fixes it.
+does not change that
+(`a_checkpoint_after_a_waiting_delta_in_the_same_blank_document_parks`).
+The sync layer never meets it: it stores no document of a record that
+took nothing, so a checkpoint after a waiting delta opens into a blank
+document that holds nothing (the trap "A local export leaves out an
+import still waiting", above).
 
 What it is worth, timed in release on the 200-line note of
 `keystroke_over_a_session.rs`, the metadata read and the decode

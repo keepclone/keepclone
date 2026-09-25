@@ -67,8 +67,9 @@ pub enum DocumentError {
 ///
 /// `pending` is what a sync layer reads to tell "waiting for a
 /// dependency" from "applied" (ADR-0040 r7): a delta whose predecessor
-/// has not arrived is held inside the document and applied on its own
-/// once the predecessor does.
+/// has not arrived is held inside this document and applied on its own
+/// once the predecessor is imported into it. A local export leaves it
+/// out, so a caller that stores the document keeps the bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImportOutcome {
     pub applied: bool,

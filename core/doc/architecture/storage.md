@@ -208,7 +208,11 @@ tables that follow land beside it. Migration 0002 is the sync engine's
 four tables (`sync_records`, `sync_outbox`, `sync_quarantine`,
 `sync_cursor`), 0003 what records as documents need, 0004 the two
 columns a cut needs (`sync_records.cut_due`, `sync_outbox.cuts_history`),
-and 0005 a note's pictures (`blobs`, `blob_contents`, `blob_deletes`);
+0005 a note's pictures (`blobs`, `blob_contents`, `blob_deletes`), and
+0006 the pulled rows waiting on history not read yet (`sync_waiting`)
+and the drop of the `sync_records` flag that table stands for; 0006 is
+the first step to use `DROP COLUMN`, which needs SQLite 3.35 at run time
+(the host's bundled build and `sqlite-wasm-rs`'s 3.53.0 both carry it);
 their SQL is here so one `user_version` orders every
 step, and what their columns mean is `keepclone-sync`'s
 ([`sync.md`](sync.md),

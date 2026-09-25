@@ -85,7 +85,7 @@ open, whose header is malformed, whose `type` it does not know, or whose
 
 ## The tables
 
-Steps 0002 to 0005 of `keepclone-storage`'s migration list;
+Steps 0002 to 0006 of `keepclone-storage`'s migration list;
 `src/store.rs` says what every column means, and `src/blobs.rs` the
 blob tables'.
 
@@ -94,15 +94,17 @@ sync_records:    one row per record: its type, its document as local
                  bytes, exported_version (through the newest sealed row),
                  delivered_version (through the newest row the server
                  stored), has_checkpoint, due_at, tombstoned,
-                 pending_import, newest_min_write; checkpoint_bytes and
-                 deltas_bytes (what the checkpoint rule compares),
-                 created_here, compact_due, refetch_due, cut_due
+                 newest_min_write; checkpoint_bytes and deltas_bytes
+                 (what the checkpoint rule compares), created_here,
+                 compact_due, refetch_due, cut_due
 sync_outbox:     sealed rows in the order they were sealed: kind,
                  envelope, the version they export through, the
                  pulled_through_seq a checkpoint carries, cuts_history,
                  queued | held and why
 sync_quarantine: rows from the server that did not apply, by seq, with an
                  error type and the app version they failed in
+sync_waiting:    rows from the server whose import waits on history not
+                 read yet, sealed, by seq (step 0006)
 sync_cursor:     one row: the cursor, the account's state, the app version
                  a 426 was seen in, when a pull last drained, and the
                  storage baseline read after an account_full refusal
@@ -144,7 +146,8 @@ hash.
 SD  sync_pass
 
  1 retry quarantine   oldest first; a record's chain stops at its first
-                      row that still does not apply
+                      row that still does not apply; a released row that
+                      waits on history becomes a waiting row
  2 send blob deletes  DELETE /attachment/blobs/{address} for each address
                       this device owes; first, so on a full account the
                       room a delete frees is free before the edit's
@@ -160,7 +163,11 @@ SD  sync_pass
                       this device's history forks it; an account record's
                       checkpoint cut where this device's history does not
                       start rebuilds it, and a row of one written before
-                      that cut is let go and leaves the record owing one
+                      that cut is let go and leaves the record owing one;
+                      a row whose import waits on history not read yet is
+                      kept waiting beside its record's document, and a
+                      record's waiting rows are imported again whenever a
+                      row of it applies
  5 refetch            records:fetch every note a fork reset
  6 account records    adopt and republish; a purged id repaired; one
                       active label per name
@@ -171,7 +178,7 @@ SD  sync_pass
                       checkpoint (pulled_through_seq = cursor) when the log
                       holds none and none is queued, or the policy asks —
                       never while the record has a quarantined row or a
-                      pending import; a record owing a cut seals one
+                      waiting row; a record owing a cut seals one
                       instead, marked cuts_history, and its queued rows go
  9 gate               frozen-by-quarantine | needs-a-newer-writer;
                       rejected-permanently stays until retry_rejected or a
@@ -324,8 +331,8 @@ trap:
 A checkpoint's `pulled_through_seq` tells the server it may delete the
 record's deltas up to that position. That is only true if everything of
 the record up to there is in the checkpoint, which only a pull in the
-same sync makes so; and a row still quarantined, or an import still
-pending inside the document, is past the cursor without being in it. So
+same sync makes so; and a row still quarantined, or one still waiting
+on its history, is past the cursor without being in it. So
 `Checkpoints::Forbidden` in an exit flush that did not pull, and
 `kind_for` answers a delta for a frozen record. A test that expects a
 checkpoint has to drive a sync that pulls: the exit flush after a recent
@@ -349,6 +356,69 @@ drain, drops the record's queued rows, seals one row from
 `delivered_version` — a checkpoint if one is still owed — and pushes once
 more in the same pass. In an exit flush without a pull the rows wait,
 queued, for the next pass.
+
+## A row waiting on its history is kept beside the document, never in it
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/apply.rs
+    - core/crates/keepclone-sync/src/store.rs
+    - core/crates/keepclone-sync/src/seal.rs
+```
+
+A checkpoint lets go only of what its writer had pulled, so a delta
+another device pushed between the writer's pull and the checkpoint's
+push survives *below* the checkpoint in the log. A device that has not
+read it yet reads it first, and its import waits: the history it was
+written after went with the checkpoint's compaction, and the checkpoint,
+one row later, is what carries it.
+
+```text
+SD  a device that has not read the note since d2
+
+  writer W        other device O          server log for N
+  pull (to s0)                            ... d1 d2 (<= s0)
+                  push delta dO  ------>  dO at s1 > s0
+  seal checkpoint cW (pulled_through s0)
+  push cW  --------------------------->   cW at s2 > s1
+                                          prune: d1 d2 go (<= s0)
+  device F: pull  ->  dO (s1), then cW (s2), in one page or two
+    dO: import waits    -> sync_waiting += dO; no row if nothing
+                           of N applied; cursor past s1       (one txn)
+    cW: import applies  -> N's row; then its waiting rows, oldest
+                           first: dO applies -> sync_waiting -= dO
+                                                              (one txn)
+```
+
+The waiting import cannot stay in the document: the stored row is
+Loro's snapshot of what applied, which leaves a waiting import out
+(`document.md`, "A local export leaves out an import still waiting").
+Left to the row, it is lost, at a cost that depends on the device: one
+holding nothing of the record stores a blank document with residue in
+it, which parks the checkpoint too, and the note stays blank for good;
+one holding the record takes the checkpoint as updates and looks
+settled, the delta's edit silently missing; an account record loses the
+key the same way. No pull brings the delta again.
+
+So the sealed row goes to `sync_waiting` in the page's transaction, with
+the cursor that passed it, and a record of which nothing applied gets no
+row at all (no blank note in the list between the two rows). Whenever a
+row of the record applies — pulled, fetched, or released from the
+quarantine — its waiting rows are imported again in the same
+transaction, oldest first and until a sweep settles none; one that
+applies leaves the table. One refused now (`BehindCheckpoint`: written
+behind the checkpoint's horizon) is held in the quarantine with that
+error type, as it would have been had it come after. A fork or a
+rebuild drops the record's waiting rows with its other rows, and the
+refetch brings them again.
+
+**It is not a hold.** Nothing is wrong with it, and in the ordinary case
+its checkpoint arrives in the same drain: it holds none of its record's
+later rows behind it, freezes no outbox, and is not reported. What it
+forbids is a checkpoint of the record and a compaction, since this
+device's state lacks it while the cursor is past it ("A checkpoint is
+sealed only in a sync that pulled").
 
 ## A note keeps history back to the horizon, and no further
 
