@@ -1,0 +1,217 @@
+//! The native adapter's bounds against real sockets on this host: a
+//! server that accepts and never answers, one that reads an upload
+//! slowly, one that sends its headers and stalls the body, one whose
+//! accept queue is full; and a whole pass over the adapter pointed at
+//! the silent one.
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use std::time::{Duration, Instant};
+
+use keepclone_crypto::keyring::Keyring;
+use keepclone_storage::Storage;
+use keepclone_sync::{
+    Carries, Http, Method, NativeHttp, PassOutcome, Request, RequestBounds,
+    SyncConfig, SyncEngine, Unreachable,
+};
+use support::ManualClock;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
+
+/// Longer than any bound a test sets, and short of a hang: a test that
+/// reaches it has failed.
+const GIVE_UP: Duration = Duration::from_secs(15);
+
+/// Every bound short, the picture's longer than the rest, so a test
+/// sees which phase took which.
+const SHORT: RequestBounds = RequestBounds {
+    connect: Duration::from_millis(300),
+    headers: Duration::from_millis(300),
+    body: Duration::from_millis(300),
+    picture: Duration::from_secs(5),
+};
+
+/// Sends within [`GIVE_UP`], and says how long it took.
+async fn timed_send(
+    request: Request,
+) -> (Result<keepclone_sync::Response, Unreachable>, Duration) {
+    let http = NativeHttp::with_bounds(SHORT);
+    let started = Instant::now();
+    let answer = tokio::time::timeout(GIVE_UP, http.send(request))
+        .await
+        .unwrap_or_else(|_| panic!("still waiting after {GIVE_UP:?}"));
+    (answer, started.elapsed())
+}
+
+fn request(
+    url: &str,
+    method: Method,
+    body: Vec<u8>,
+    carries: Carries,
+) -> Request {
+    Request {
+        method,
+        url: url.to_owned(),
+        headers: Vec::new(),
+        body,
+        carries,
+    }
+}
+
+/// Accepts every connection and hands each to `serve` on its own task.
+async fn server<F, R>(serve: F) -> String
+where
+    F: Fn(TcpStream) -> R + Send + 'static,
+    R: Future<Output = ()> + Send + 'static,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (socket, _) = listener.accept().await.unwrap();
+            tokio::spawn(serve(socket));
+        }
+    });
+    format!("http://{address}")
+}
+
+/// Holds the connection open and never writes a byte.
+async fn never_answer(socket: TcpStream) {
+    tokio::time::sleep(GIVE_UP * 2).await;
+    drop(socket);
+}
+
+/// Reads one request, head and body, as its `Content-Length` says.
+async fn read_request(socket: &mut TcpStream) {
+    let mut read = Vec::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let head_end = loop {
+        let count = socket.read(&mut buffer).await.unwrap();
+        read.extend_from_slice(&buffer[..count]);
+        if let Some(at) = read.windows(4).position(|w| w == b"\r\n\r\n") {
+            break at + 4;
+        }
+    };
+    let head = String::from_utf8_lossy(&read[..head_end]).to_lowercase();
+    let length: usize = head
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length:"))
+        .map_or(0, |value| value.trim().parse().unwrap());
+    let mut body_read = read.len() - head_end;
+    while body_read < length {
+        body_read += socket.read(&mut buffer).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_never_answers_is_unreachable_within_the_bound() {
+    let url = server(never_answer).await;
+
+    let (answer, took) =
+        timed_send(request(&url, Method::Get, Vec::new(), Carries::Nothing))
+            .await;
+
+    assert_eq!(answer, Err(Unreachable::BeforeHeaders));
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+}
+
+/// The server takes longer than the headers bound before it reads the
+/// upload, so the client is still sending when that bound would expire.
+#[tokio::test]
+async fn an_upload_still_sending_is_not_cut_by_the_headers_bound() {
+    let url = server(|mut socket| async move {
+        tokio::time::sleep(SHORT.headers * 3).await;
+        read_request(&mut socket).await;
+        let answer = b"HTTP/1.1 201 Created\r\ncontent-length: 0\r\n\r\n";
+        socket.write_all(answer).await.unwrap();
+        tokio::time::sleep(GIVE_UP).await;
+    })
+    .await;
+    let picture = vec![7u8; 8 * 1024 * 1024];
+
+    let (upload, _) = timed_send(request(
+        &url,
+        Method::Put,
+        picture.clone(),
+        Carries::Upload,
+    ))
+    .await;
+    let (short, _) =
+        timed_send(request(&url, Method::Put, picture, Carries::Nothing)).await;
+
+    assert_eq!(upload.unwrap().status, 201);
+    assert_eq!(short, Err(Unreachable::BeforeHeaders));
+}
+
+#[tokio::test]
+async fn a_body_that_stalls_after_its_headers_is_unreachable_after_them() {
+    let url = server(|mut socket| async move {
+        read_request(&mut socket).await;
+        let head = b"HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\nsome";
+        socket.write_all(head).await.unwrap();
+        tokio::time::sleep(GIVE_UP * 2).await;
+    })
+    .await;
+
+    let (answer, took) =
+        timed_send(request(&url, Method::Get, Vec::new(), Carries::Nothing))
+            .await;
+
+    assert_eq!(answer, Err(Unreachable::AfterHeaders));
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+}
+
+/// A listener whose accept queue is full drops every further SYN, as a
+/// route that has gone away swallows it: the connection never forms.
+#[tokio::test]
+async fn an_upload_to_a_route_that_never_connects_ends_within_the_connect_bound()
+ {
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = socket.listen(1).unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut queued = Vec::new();
+    while let Ok(Ok(stream)) =
+        tokio::time::timeout(SHORT.connect, TcpStream::connect(address)).await
+    {
+        queued.push(stream);
+    }
+    let url = format!("http://{address}");
+
+    let (answer, took) =
+        timed_send(request(&url, Method::Put, vec![7u8; 16], Carries::Upload))
+            .await;
+
+    assert_eq!(answer, Err(Unreachable::BeforeHeaders));
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    drop((listener, queued));
+}
+
+#[tokio::test]
+async fn a_pass_against_a_server_that_never_answers_ends_unreachable() {
+    let url = server(never_answer).await;
+    let storage = Storage::open(":memory:").unwrap();
+    let config = SyncConfig {
+        base_url: url,
+        token: "device-token".to_owned(),
+        app_version: "1.0.0".to_owned(),
+        cadence_millis: SyncConfig::DEFAULT_CADENCE_MILLIS,
+        keeps_every_attachment: true,
+    };
+    let keyring = Keyring::generate().unwrap();
+    let http = NativeHttp::with_bounds(SHORT);
+    let mut engine =
+        SyncEngine::new(storage, keyring, config, http, ManualClock::new())
+            .unwrap();
+
+    let started = Instant::now();
+    let ended = tokio::time::timeout(GIVE_UP, engine.sync_pass())
+        .await
+        .unwrap_or_else(|_| panic!("a pass still held after {GIVE_UP:?}"));
+    let took = started.elapsed();
+
+    assert_eq!(ended.unwrap(), PassOutcome::Unreachable);
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    println!("a pass against a silent server took {took:?}");
+}

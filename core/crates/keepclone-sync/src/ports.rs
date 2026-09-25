@@ -4,6 +4,8 @@
 //! the adapter for its platform (Phase C's `reqwest`, F099's browser
 //! `fetch`).
 
+use std::time::Duration;
+
 /// An HTTP method the wire uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
@@ -13,7 +15,8 @@ pub enum Method {
     Delete,
 }
 
-/// One request, fully formed: the adapter adds nothing and reads nothing.
+/// One request, fully formed: the adapter adds nothing and reads nothing
+/// but which of its phases may take a picture's time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub method: Method,
@@ -22,6 +25,82 @@ pub struct Request {
     pub headers: Vec<(String, String)>,
     /// Empty for a request without a body.
     pub body: Vec<u8>,
+    pub carries: Carries,
+}
+
+/// Which phase of a request, if any, moves a picture's bytes, and so
+/// takes [`RequestBounds::picture`] instead of the short bound.
+///
+/// Said by whoever builds the request, because a blob `GET` and a
+/// record `GET` look alike to an adapter that does not read the path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carries {
+    /// Every record call and every account call: both phases short.
+    Nothing,
+    /// A blob `PUT`: its bytes go out before the status can come back,
+    /// so the long bound is on the headers phase.
+    Upload,
+    /// A blob `GET`: the server has answered by the time the bytes
+    /// come, so the long bound is on the body phase.
+    Download,
+}
+
+/// How long each phase of one request may take before it is given up
+/// as [`Unreachable`]: the connection, the wait for the status and
+/// headers, and the read of the body.
+///
+/// The figures are here and every target's adapter enforces them with
+/// its own timer, because only an adapter sees where the headers end:
+/// tokio's natively, an `AbortController` beside `fetch` in a browser.
+/// A bound that expires keeps nothing: the request is dropped, and a
+/// picture goes again whole on a later pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RequestBounds {
+    /// Reaching the server. Shorter than an upload's headers phase, so
+    /// a route that swallows the connection fails as fast on an upload
+    /// as on anything else.
+    pub connect: Duration,
+    /// From sending to the status and headers: connect, TLS, the
+    /// request, the server thinking. Nothing in it grows with the size
+    /// of the answer.
+    pub headers: Duration,
+    /// Reading the body once the headers are in: a large pull page on a
+    /// slow link is slow, not broken.
+    pub body: Duration,
+    /// The phase [`Carries`] names: 10 MiB at about 85 kB/s.
+    pub picture: Duration,
+}
+
+impl Default for RequestBounds {
+    /// The old client's figures (`api_timeouts.dart`), taken without a
+    /// measurement of their own, and a connect bound equal to the
+    /// headers one.
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(10),
+            headers: Duration::from_secs(10),
+            body: Duration::from_secs(20),
+            picture: Duration::from_secs(120),
+        }
+    }
+}
+
+impl RequestBounds {
+    /// How long the status and headers may take for this request.
+    pub fn headers_for(&self, carries: Carries) -> Duration {
+        match carries {
+            Carries::Upload => self.picture,
+            Carries::Nothing | Carries::Download => self.headers,
+        }
+    }
+
+    /// How long the body may take once the headers are in.
+    pub fn body_for(&self, carries: Carries) -> Duration {
+        match carries {
+            Carries::Download => self.picture,
+            Carries::Nothing | Carries::Upload => self.body,
+        }
+    }
 }
 
 /// What came back, whatever the status: classifying it is the engine's.
@@ -31,16 +110,28 @@ pub struct Response {
     pub body: Vec<u8>,
 }
 
-/// The server could not be reached, or no answer came back: the expected
-/// state of a device offline, never an error to surface.
+/// The server could not be reached, or no whole answer came back: the
+/// expected state of a device offline, never an error to surface.
+///
+/// Which side of the headers it failed on is the one thing a caller can
+/// act on: a body that stalled reached a server that answered, so the
+/// failure is about what was asked for; no headers is about the route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Unreachable;
+pub enum Unreachable {
+    /// No status came back: no route, a refused connection, a bound
+    /// that expired before the headers.
+    BeforeHeaders,
+    /// The status and headers came back and the body did not: cut off,
+    /// or stalled past its bound.
+    AfterHeaders,
+}
 
-/// Sends a request and waits for the whole answer.
+/// Sends a request and waits for the whole answer, within the bounds
+/// the adapter was built with.
 ///
 /// Every status the server answers is a [`Response`]; only a request that
-/// got no answer at all — no route, a refused connection, a timeout, a
-/// body cut off — is [`Unreachable`].
+/// got no whole answer — no route, a refused connection, a bound that
+/// expired, a body cut off — is [`Unreachable`].
 pub trait Http {
     fn send(
         &self,

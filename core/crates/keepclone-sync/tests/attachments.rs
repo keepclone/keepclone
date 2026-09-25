@@ -11,7 +11,8 @@ use keepclone_document::{
     AttachmentRef, Document, LoroDocument, MetaKey, MetaValue, editor,
 };
 use keepclone_sync::{
-    BlobState, CheckpointPolicy, Downloaded, PassOutcome, SyncError,
+    BlobState, CheckpointPolicy, Downloaded, FIRST_WAIT_MILLIS, Method,
+    PassOutcome, SyncError,
 };
 use support::*;
 
@@ -727,6 +728,71 @@ fn a_second_device_downloads_the_newest_notes_picture_first() {
     let outcome = transfer(&mut phone);
 
     assert_eq!(outcome.downloaded, [second, first]);
+}
+
+/// Two pictures to download: the one asked for first (the newer note's)
+/// and the other.
+fn a_phone_owing_two_downloads(account: &Account) -> (Device, String, String) {
+    let mut laptop = account.device();
+    let older = laptop.create_note("a holiday");
+    let first = attach(&mut laptop, &older, b"the older picture");
+    account.clock.advance(DAY);
+    let newer = laptop.create_note("a birthday");
+    let second = attach(&mut laptop, &newer, b"the newer picture");
+    laptop.settle();
+    transfer(&mut laptop);
+    let mut phone = account.device();
+    phone.pass();
+    (phone, second, first)
+}
+
+fn downloads_asked(server: &FakeServer) -> Vec<String> {
+    server
+        .blob_requests()
+        .into_iter()
+        .filter(|(method, _)| *method == Method::Get)
+        .map(|(_, path)| path)
+        .collect()
+}
+
+/// The server answered, so the failure is about that picture: without
+/// the put-off, a picture too slow for its bound is asked for first on
+/// every pass and nothing behind it comes down.
+#[test]
+fn a_download_whose_body_stalls_is_put_off_and_the_next_pass_starts_on_another()
+{
+    let account = Account::new();
+    let (mut phone, first, second) = a_phone_owing_two_downloads(&account);
+    account.server.stall_body_of(&first);
+
+    let stalled = transfer(&mut phone);
+    account.server.clear_requests();
+    let next = transfer(&mut phone);
+
+    assert_eq!(stalled.ended, PassOutcome::Unreachable);
+    assert!(stalled.downloaded.is_empty());
+    assert!(downloads_asked(&account.server)[0].ends_with(&second));
+    assert_eq!(next.downloaded, [second]);
+    account.clock.advance(FIRST_WAIT_MILLIS);
+    account.server.unstall_blobs();
+    assert_eq!(transfer(&mut phone).downloaded, [first]);
+}
+
+/// No headers is about the route, not the picture, so nothing is put
+/// off and the next pass asks for the same one first.
+#[test]
+fn a_download_that_got_no_answer_puts_nothing_off() {
+    let account = Account::new();
+    let (mut phone, first, _) = a_phone_owing_two_downloads(&account);
+    account.server.set_unreachable(true);
+
+    let unanswered = transfer(&mut phone);
+    account.server.set_unreachable(false);
+    account.server.clear_requests();
+    transfer(&mut phone);
+
+    assert_eq!(unanswered.ended, PassOutcome::Unreachable);
+    assert!(downloads_asked(&account.server)[0].ends_with(&first));
 }
 
 fn uploads_of(server: &FakeServer) -> usize {

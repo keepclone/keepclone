@@ -1,31 +1,28 @@
 //! The [`Http`] port over `reqwest`, for every target but the browser.
 //!
-//! It must be awaited inside a tokio runtime: `reqwest` drives its
-//! connections on tokio's reactor and panics without one.
+//! It must be awaited inside a tokio runtime with its timer enabled:
+//! `reqwest` drives its connections on tokio's reactor, and the phase
+//! bounds are tokio's timeouts. Without either it panics.
 
-use crate::ports::{Http, Method, Request, Response, Unreachable};
+use std::time::Duration;
 
-/// Sends a request as given and reads the whole answer. Any status the
-/// server answers is a [`Response`]; only no answer is [`Unreachable`].
+use crate::ports::{
+    Http, Method, Request, RequestBounds, Response, Unreachable,
+};
+
+/// Sends a request as given and reads the whole answer, each phase
+/// within its bound. Any status the server answers is a [`Response`];
+/// no whole answer in time is [`Unreachable`].
 #[derive(Clone, Debug)]
 pub struct NativeHttp {
     client: reqwest::Client,
+    bounds: RequestBounds,
 }
 
 impl Default for NativeHttp {
-    /// Installs `ring` as the process's rustls provider before building
-    /// the client, because `reqwest` is on `rustls-no-provider` and
-    /// there is no default to fall back on (ADR-0042).
-    ///
-    /// It belongs here rather than in each shell's start-up: installing
-    /// twice is not an error — the second call returns `Err` and is
-    /// ignored — and a shell that forgot would find out at the first
-    /// request, on a phone, in a panic.
+    /// The adapter a shell uses: [`RequestBounds::default`].
     fn default() -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        Self {
-            client: reqwest::Client::default(),
-        }
+        Self::with_bounds(RequestBounds::default())
     }
 }
 
@@ -33,10 +30,47 @@ impl NativeHttp {
     pub fn new() -> Self {
         Self::default()
     }
-}
 
-impl Http for NativeHttp {
-    async fn send(&self, request: Request) -> Result<Response, Unreachable> {
+    /// An adapter held to `bounds`; a test shortens them to see one
+    /// expire.
+    ///
+    /// Installs `ring` as the process's rustls provider before building
+    /// the client, because `reqwest` is on `rustls-no-provider` and
+    /// there is no default to fall back on (ADR-0042). It belongs here
+    /// rather than in each shell's start-up: installing twice is not an
+    /// error — the second call returns `Err` and is ignored — and a
+    /// shell that forgot would find out at the first request, on a
+    /// phone, in a panic.
+    pub fn with_bounds(bounds: RequestBounds) -> Self {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        Self {
+            client: client_with(bounds.connect),
+            bounds,
+        }
+    }
+
+    /// Sends and reads, each phase in its bound: the headers phase
+    /// covers the connection and, on an upload, every byte sent.
+    async fn exchange(
+        &self,
+        request: Request,
+    ) -> Result<Response, Unreachable> {
+        let headers = self.bounds.headers_for(request.carries);
+        let body = self.bounds.body_for(request.carries);
+        let answer = bounded(headers, self.builder(request).send())
+            .await
+            .ok_or(Unreachable::BeforeHeaders)?;
+        let status = answer.status().as_u16();
+        let bytes = bounded(body, answer.bytes())
+            .await
+            .ok_or(Unreachable::AfterHeaders)?;
+        Ok(Response {
+            status,
+            body: bytes.to_vec(),
+        })
+    }
+
+    fn builder(&self, request: Request) -> reqwest::RequestBuilder {
         let method = match request.method {
             Method::Get => reqwest::Method::GET,
             Method::Post => reqwest::Method::POST,
@@ -50,12 +84,35 @@ impl Http for NativeHttp {
         if !request.body.is_empty() {
             builder = builder.body(request.body);
         }
-        let answer = builder.send().await.map_err(|_| Unreachable)?;
-        let status = answer.status().as_u16();
-        let body = answer.bytes().await.map_err(|_| Unreachable)?;
-        Ok(Response {
-            status,
-            body: body.to_vec(),
-        })
+        builder
+    }
+}
+
+/// A client that gives up connecting after `connect`.
+///
+/// The builder fails only where `reqwest::Client::new()` panics — a TLS
+/// backend or a resolver that cannot start — and a connect bound adds
+/// no way to fail it. So the fallback is that same constructor: it
+/// keeps reqwest's own panic and message rather than inventing one, and
+/// the phase bounds still cover the connection.
+fn client_with(connect: Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(connect)
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// `phase` if it answers within `bound`, and `None` if it fails or runs
+/// out of time; dropping it closes the connection.
+async fn bounded<T>(
+    bound: Duration,
+    phase: impl Future<Output = Result<T, reqwest::Error>>,
+) -> Option<T> {
+    tokio::time::timeout(bound, phase).await.ok()?.ok()
+}
+
+impl Http for NativeHttp {
+    async fn send(&self, request: Request) -> Result<Response, Unreachable> {
+        self.exchange(request).await
     }
 }

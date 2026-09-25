@@ -179,8 +179,16 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             let answer = self
                 .blob_exchange(Method::Delete, &path, Vec::new())
                 .await?;
-            if let BlobExchange::Ended(ended) = answer {
-                return Ok(ControlFlow::Break(ended));
+            match answer {
+                BlobExchange::Ended(ended) => {
+                    return Ok(ControlFlow::Break(ended));
+                }
+                // The 204 came and its empty body did not: whether the
+                // account took the delete is unknown, so it stays owed.
+                BlobExchange::BodyLost => {
+                    return Ok(ControlFlow::Break(PassOutcome::Unreachable));
+                }
+                _ => {}
             }
             self.storage
                 .transaction(|db| blobs::settle_delete(db, &address))?;
@@ -275,6 +283,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 self.transfer_moved.uploaded.push(address.to_owned());
             }
             BlobExchange::Ended(ended) => return Ok(Some(ended)),
+            // The status came and the rest did not: whether the account
+            // stored the bytes is unknown, so the row stays pending and
+            // the next pass sends them again, answered 200 if it did.
+            BlobExchange::BodyLost => {
+                return Ok(Some(PassOutcome::Unreachable));
+            }
             // The row stays pending and the account becomes full: the
             // same bytes are taken the moment there is room.
             BlobExchange::AccountFull => self.record_account_full().await?,
@@ -405,6 +419,15 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                     Downloaded::Deleted
                 }
                 BlobExchange::Ended(ended) => Downloaded::Ended(ended),
+                // The server answered and the bytes stalled: the failure
+                // is about this address, so the next pass starts on
+                // another, and the wait runs from now, not from before a
+                // call that may have taken the whole body bound.
+                BlobExchange::BodyLost => {
+                    let now = self.clock.now_millis();
+                    self.wait_longer(address, now);
+                    Downloaded::Ended(PassOutcome::Unreachable)
+                }
                 // 404, and every other refusal a download has no meaning
                 // for: the bytes may still be on their way.
                 _ => {

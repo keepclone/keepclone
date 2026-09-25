@@ -8,7 +8,7 @@
 //! vocabulary, and take what they share from here.
 
 use keepclone_sync::wire::{API_VERSION, API_VERSION_HEADER};
-use keepclone_sync::{Http, Method, Request};
+use keepclone_sync::{Carries, Http, Method, Request};
 use serde::Deserialize;
 
 use crate::secret::SecretString;
@@ -123,6 +123,7 @@ fn build(
         url: format!("{base_url}{path}"),
         headers,
         body,
+        carries: Carries::Nothing,
     }
 }
 

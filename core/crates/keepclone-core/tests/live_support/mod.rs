@@ -26,7 +26,7 @@ use keepclone_core::{
 };
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_envelope::open_record;
-use keepclone_sync::{Http, Method, NativeHttp, Request};
+use keepclone_sync::{Carries, Http, Method, NativeHttp, Request};
 use serde_json::{Value, json};
 
 pub use support::FakeSecureStore;
@@ -289,6 +289,7 @@ async fn call(
         url: format!("{url}{path}"),
         headers,
         body: serde_json::to_vec(&body).unwrap(),
+        carries: Carries::Nothing,
     };
     let response = NativeHttp::new().send(request).await.ok()?;
     assert!(

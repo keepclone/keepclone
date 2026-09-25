@@ -63,7 +63,9 @@ pub use header::{GENERATION, RecordType};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use http::native::NativeHttp;
 pub use pass::{EXIT_WITHOUT_PULL_MARGIN_MILLIS, HORIZON_MILLIS};
-pub use ports::{Clock, Http, Method, Request, Response, Unreachable};
+pub use ports::{
+    Carries, Clock, Http, Method, Request, RequestBounds, Response, Unreachable,
+};
 pub use push::READ_WHILE_FULL_EVERY_MILLIS;
 pub use rejoin::rejoin;
 pub use status::{

@@ -29,9 +29,16 @@ reqwest = { workspace = true }
 # installs the provider itself: `rustls-no-provider` leaves the process
 # without one, and building a client without one panics (ADR-0042).
 rustls = { workspace = true }
+# The bounds on each phase of a request are tokio's timeouts: the crate
+# and its timer are in the graph already, through `reqwest`.
+tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 keepclone-crypto = { workspace = true }
 keepclone-document = { workspace = true }
 keepclone-storage = { workspace = true }
 serde_json = { workspace = true }
+
+# The held tests: real sockets, and a runtime to await the adapter on.
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dev-dependencies]
+tokio = { workspace = true, features = ["net", "time"] }

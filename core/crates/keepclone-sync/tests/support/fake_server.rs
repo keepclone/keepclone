@@ -38,7 +38,7 @@
 //! read answers it.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use keepclone_crypto::blob_envelope::address as digest_of;
@@ -120,6 +120,8 @@ struct State {
     /// are JSON and this one is not, so it is carried beside them
     /// rather than parsed with them.
     uploaded: Option<Vec<u8>>,
+    /// Addresses whose download answers its headers and never its body.
+    stalled_blobs: BTreeSet<String>,
 }
 
 /// The account behind the log: who may reach it, and the one key
@@ -300,6 +302,16 @@ impl FakeServer {
             .collect()
     }
 
+    /// A download of `address` gets its status and headers, and its body
+    /// stalls until [`FakeServer::unstall_blobs`].
+    pub fn stall_body_of(&self, address: &str) {
+        self.0.borrow_mut().stalled_blobs.insert(address.to_owned());
+    }
+
+    pub fn unstall_blobs(&self) {
+        self.0.borrow_mut().stalled_blobs.clear();
+    }
+
     pub fn set_page_size(&self, size: usize) {
         self.0.borrow_mut().page_size = size;
     }
@@ -441,7 +453,13 @@ impl Http for FakeServer {
             state.pulls_left = left.checked_sub(1);
         }
         if state.unreachable {
-            return Err(Unreachable);
+            return Err(Unreachable::BeforeHeaders);
+        }
+        let stalls = path
+            .strip_prefix(BLOBS)
+            .is_some_and(|address| state.stalled_blobs.contains(address));
+        if request.method == Method::Get && stalls {
+            return Err(Unreachable::AfterHeaders);
         }
         if let Some(status) = state.status {
             return Ok(answer(status, json!({"error": "injected"})));

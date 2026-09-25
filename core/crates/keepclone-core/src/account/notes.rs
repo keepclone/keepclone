@@ -971,7 +971,7 @@ mod tests {
             &self,
             _request: Request,
         ) -> impl Future<Output = Result<Response, Unreachable>> {
-            std::future::ready(Err(Unreachable))
+            std::future::ready(Err(Unreachable::BeforeHeaders))
         }
     }
 

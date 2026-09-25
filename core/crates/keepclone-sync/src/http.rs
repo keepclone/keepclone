@@ -14,7 +14,9 @@ use std::ops::ControlFlow;
 
 use crate::SyncError;
 use crate::engine::{CheckpointPolicy, SyncEngine};
-use crate::ports::{Clock, Http, Method, Request, Response};
+use crate::ports::{
+    Carries, Clock, Http, Method, Request, Response, Unreachable,
+};
 use crate::status::{AccountState, PassOutcome};
 use crate::store;
 use crate::wire::{API_VERSION, API_VERSION_HEADER};
@@ -56,6 +58,21 @@ pub enum BlobExchange {
     /// bytes do not have among them. It carries no status, because
     /// nothing a blob call does differs by which refusal it was.
     Refused,
+    /// The server answered and the body never came whole: cut off, or
+    /// stalled past its bound. The pass ends as unreachable; for a
+    /// download it also says the failure is about that address, not
+    /// the route.
+    BodyLost,
+}
+
+/// Why a call has no response to classify.
+enum Stop {
+    /// Unreachable before the headers, or a 426 or a 401: how the pass
+    /// ends.
+    Ended(PassOutcome),
+    /// Unreachable after the headers: the server answered and the body
+    /// did not come.
+    BodyLost,
 }
 
 /// The statuses that say *this request* will never be accepted. Listed,
@@ -86,9 +103,20 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         path: &str,
         body: Vec<u8>,
     ) -> Result<Exchange, SyncError> {
-        let request = self.request(method, path, body, ContentType::Json);
+        let request = self.request(
+            method,
+            path,
+            body,
+            ContentType::Json,
+            Carries::Nothing,
+        );
         let response = match self.send(request).await? {
-            ControlFlow::Break(ended) => return Ok(Exchange::Ended(ended)),
+            ControlFlow::Break(Stop::Ended(ended)) => {
+                return Ok(Exchange::Ended(ended));
+            }
+            ControlFlow::Break(Stop::BodyLost) => {
+                return Ok(Exchange::Ended(PassOutcome::Unreachable));
+            }
             ControlFlow::Continue(response) => response,
         };
         let status = response.status;
@@ -110,10 +138,20 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         path: &str,
         body: Vec<u8>,
     ) -> Result<BlobExchange, SyncError> {
+        let carries = match method {
+            Method::Put => Carries::Upload,
+            Method::Get => Carries::Download,
+            Method::Post | Method::Delete => Carries::Nothing,
+        };
         let request =
-            self.request(method, path, body, ContentType::OctetStream);
+            self.request(method, path, body, ContentType::OctetStream, carries);
         let response = match self.send(request).await? {
-            ControlFlow::Break(ended) => return Ok(BlobExchange::Ended(ended)),
+            ControlFlow::Break(Stop::Ended(ended)) => {
+                return Ok(BlobExchange::Ended(ended));
+            }
+            ControlFlow::Break(Stop::BodyLost) => {
+                return Ok(BlobExchange::BodyLost);
+            }
             ControlFlow::Continue(response) => response,
         };
         let status = response.status;
@@ -143,18 +181,25 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     async fn send(
         &mut self,
         request: Request,
-    ) -> Result<ControlFlow<PassOutcome, Response>, SyncError> {
-        let Ok(response) = self.http.send(request).await else {
-            return Ok(ControlFlow::Break(PassOutcome::Unreachable));
+    ) -> Result<ControlFlow<Stop, Response>, SyncError> {
+        let response = match self.http.send(request).await {
+            Ok(response) => response,
+            Err(Unreachable::BeforeHeaders) => {
+                let ended = Stop::Ended(PassOutcome::Unreachable);
+                return Ok(ControlFlow::Break(ended));
+            }
+            Err(Unreachable::AfterHeaders) => {
+                return Ok(ControlFlow::Break(Stop::BodyLost));
+            }
         };
         Ok(match response.status {
             426 => {
                 self.record_state(AccountState::UpgradeRequired)?;
-                ControlFlow::Break(PassOutcome::UpgradeRequired)
+                ControlFlow::Break(Stop::Ended(PassOutcome::UpgradeRequired))
             }
             401 => {
                 self.record_state(AccountState::SignedOut)?;
-                ControlFlow::Break(PassOutcome::SignedOut)
+                ControlFlow::Break(Stop::Ended(PassOutcome::SignedOut))
             }
             _ => ControlFlow::Continue(response),
         })
@@ -166,6 +211,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         path: &str,
         body: Vec<u8>,
         content_type: ContentType,
+        carries: Carries,
     ) -> Request {
         let mut headers = vec![
             (
@@ -185,6 +231,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             url: format!("{}{path}", self.config.base_url),
             headers,
             body,
+            carries,
         }
     }
 
