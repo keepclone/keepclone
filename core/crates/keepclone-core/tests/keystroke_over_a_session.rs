@@ -31,7 +31,7 @@ use keepclone_document::{Clock, Document, LoroDocument, Session};
 use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
     CADENCE, DAY, Device, Shell, TwoDevices, block_on, body, open_view, pass,
-    send, titled_note,
+    send, titled_note, type_body,
 };
 
 const WINDOW: usize = 50;
@@ -622,6 +622,8 @@ struct Ticks {
     first_edit: Vec<Duration>,
     decoded: Vec<u64>,
     steady_edit: Vec<Duration>,
+    /// Per steady keystroke, the note rows its `Edit` and `Note` decoded.
+    steady_decoded: Vec<u64>,
 }
 
 fn edit_once(
@@ -708,6 +710,11 @@ fn tick_arm(others: usize, location: String) -> Ticks {
             ticks.steady_edit.push(took);
         }
         view = view_of(&mut shell, &note_id).0;
+        if !ticking {
+            ticks
+                .steady_decoded
+                .push(shell.note_rows_decoded() - decoded_before);
+        }
     }
     ticks
 }
@@ -776,6 +783,12 @@ fn tick_report(name: &str, ticks: &Ticks) {
         &ticks.decoded[..5],
         &ticks.decoded[TICKS - 5..TICKS]
     );
+    let steady = &ticks.steady_decoded;
+    println!(
+        "  note rows decoded, a steady keystroke: {:?} .. {:?}",
+        &steady[..3],
+        &steady[steady.len() - 3..]
+    );
 }
 
 #[test]
@@ -793,6 +806,201 @@ fn what_a_tick_costs_while_typing() {
     for (others, location, name) in arms {
         let ticks = tick_arm(others, location);
         tick_report(name, &ticks);
+    }
+}
+
+/// The keystroke and the tick as the closed notes grow: `tick_arm` at
+/// N = 1, 20 and 100, on a file (T027).
+#[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
+fn what_a_keystroke_and_a_tick_cost_as_notes_grow() {
+    for others in [1, OTHER_NOTES, 100] {
+        let ticks = tick_arm(others, temporary_location());
+        tick_report(&format!("N = {others}, on a file"), &ticks);
+    }
+}
+
+// ---- at scale: a thousand notes and ten thousand -------------------------
+
+/// Notes built through the account before the rest are copied from them.
+const SEEDS: usize = 20;
+/// Samples per cell where a cell is one command.
+const SAMPLES: usize = 5;
+
+/// `notes` notes on a file, and whether one picture is owed: twenty
+/// built through the account and sealed by a pass, the rest copies of
+/// one of their rows under ids of their own. Below the facade, because
+/// `CreateNote` reads every note for its rank, which at the base makes
+/// ten thousand of them quadratic. Answers the device and a closed note
+/// with no picture, which the arm types into and pins.
+fn arrange_scale(notes: usize, owed: bool) -> (TwoDevices, Device, String) {
+    let location = temporary_location();
+    let devices = TwoDevices::new();
+    let mut device = devices.device_at(&location);
+    let mut seeds = Vec::new();
+    for index in 0..SEEDS {
+        let id = titled_note(&mut device, &format!("seed {index}"));
+        body(&mut device, &id, &["oat milk and bread", "call Anna"]);
+        seeds.push(id);
+    }
+    devices.clock.advance(CADENCE * 2);
+    pass(&mut device);
+    if owed {
+        two_devices::attach(&mut device, &seeds[0], 4, 3);
+    }
+    copy_rows(&location, &seeds[1], notes - SEEDS);
+    (devices, device, seeds[2].clone())
+}
+
+/// `copies` copies of the row `from`, under ids of their own.
+fn copy_rows(location: &str, from: &str, copies: usize) {
+    let mut connection = Connection::open(location).unwrap();
+    let transaction = connection.transaction().unwrap();
+    for index in 0..copies {
+        let id = format!("{index:08x}-0000-4000-8000-{index:012x}");
+        transaction
+            .execute(
+                "INSERT INTO sync_records (record_id, type, document, \
+                     exported_version, delivered_version, has_checkpoint, \
+                     due_at, tombstoned, newest_min_write, checkpoint_bytes, \
+                     deltas_bytes, created_here, compact_due, refetch_due, \
+                     cut_due) \
+                 SELECT ?1, type, document, exported_version, \
+                     delivered_version, has_checkpoint, due_at, tombstoned, \
+                     newest_min_write, checkpoint_bytes, deltas_bytes, \
+                     created_here, compact_due, refetch_due, cut_due \
+                 FROM sync_records WHERE record_id = ?2",
+                params![id, from],
+            )
+            .unwrap();
+    }
+    transaction.commit().unwrap();
+}
+
+/// One command's time and the note rows it decoded.
+fn measured(shell: &mut Shell, command: Command) -> (Duration, u64) {
+    let before = shell.note_rows_decoded();
+    let started = Instant::now();
+    let reply = send(shell, command);
+    let took = started.elapsed();
+    assert!(!matches!(reply, Reply::Refused { .. }), "{reply:?}");
+    (took, shell.note_rows_decoded() - before)
+}
+
+/// The median of the times in ms, and the decodes of the last sample.
+fn cell(samples: &[(Duration, u64)]) -> String {
+    let times: Vec<Duration> = samples.iter().map(|(took, _)| *took).collect();
+    let decoded = samples.last().map_or(0, |(_, decoded)| *decoded);
+    format!("{:>9.2} ms {decoded:>6} decodes", quantile(&times, 0.5) / 1e3)
+}
+
+fn scale_arm(notes: usize, owed: bool) {
+    let (_devices, device, note_id) = arrange_scale(notes, owed);
+    let mut shell = Shell::new(device);
+    let sort = ViewSort::LastEdited {
+        oldest_first: false,
+    };
+    let open = || Command::OpenView {
+        sort: sort.clone(),
+        filter: ViewFilter::Notes,
+    };
+    let cold = measured(&mut shell, open());
+    let warm = measured(&mut shell, open());
+    let mut status = Vec::new();
+    for _ in 0..SAMPLES {
+        status.push(measured(&mut shell, Command::Status));
+    }
+    let mut pinned = Vec::new();
+    for index in 0..SAMPLES {
+        let command = Command::SetPinned {
+            note_id: note_id.clone(),
+            pinned: index % 2 == 0,
+        };
+        pinned.push(measured(&mut shell, command));
+    }
+    let open_note = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, open_note), Reply::Done);
+    let mut edits = Vec::new();
+    for index in 0..SAMPLES + 3 {
+        let view = view_of(&mut shell, &note_id).0;
+        let command = Command::Edit {
+            note_id: note_id.clone(),
+            operation: Operation::InsertText {
+                at: 0,
+                text: character(index),
+            },
+            view,
+        };
+        let sample = measured(&mut shell, command);
+        if index >= 3 {
+            edits.push(sample);
+        }
+    }
+    let owing = if owed { "one picture owed" } else { "nothing owed" };
+    println!("\nN = {notes}, {owing}, two views open (median of {SAMPLES})");
+    println!("  first OpenView (cold)     {}", cell(&[cold]));
+    println!("  second OpenView           {}", cell(&[warm]));
+    println!("  Status                    {}", cell(&status));
+    println!("  SetPinned, a closed note  {}", cell(&pinned));
+    println!("  steady Edit, open note    {}", cell(&edits));
+}
+
+/// A reprojection and a restate at a thousand notes and ten thousand,
+/// with nothing owed and with one picture owed, so the owed walk's
+/// share is its own number; and the first view over a device that has
+/// read no note yet (T027).
+#[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
+fn what_a_view_costs_at_scale() {
+    for notes in [1_000, 10_000] {
+        for owed in [false, true] {
+            scale_arm(notes, owed);
+        }
+    }
+}
+
+/// One closed note merged from `deltas` rows another device pushed, and
+/// what the first view and the second cost over it, beside a note typed
+/// here with the same text (B118's follow-up).
+#[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
+fn what_a_note_merged_from_many_deltas_costs_a_view() {
+    let deltas = 300;
+    for merged in [false, true] {
+        let devices = TwoDevices::new();
+        let mut here = devices.device_at(&temporary_location());
+        let mut there = devices.device();
+        let writer = if merged { &mut there } else { &mut here };
+        let id = titled_note(writer, "merged");
+        for index in 0..deltas {
+            type_body(writer, &id, index, &character(index));
+            devices.clock.advance(CADENCE * 2);
+            if merged {
+                pass(writer);
+            }
+        }
+        pass(&mut there);
+        pass(&mut here);
+        let mut shell = Shell::new(here);
+        let sort = ViewSort::LastEdited {
+            oldest_first: false,
+        };
+        let open = || Command::OpenView {
+            sort: sort.clone(),
+            filter: ViewFilter::Notes,
+        };
+        let cold = measured(&mut shell, open());
+        let warm = measured(&mut shell, open());
+        let name = if merged {
+            format!("merged from {deltas} rows pulled one by one")
+        } else {
+            format!("typed here, {deltas} keystrokes")
+        };
+        println!("\nthe one note, {name}");
+        println!("  first OpenView (cold)     {}", cell(&[cold]));
+        println!("  second OpenView           {}", cell(&[warm]));
     }
 }
 
