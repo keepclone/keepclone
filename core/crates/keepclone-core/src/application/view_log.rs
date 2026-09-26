@@ -110,6 +110,23 @@ impl ViewLog {
         }
     }
 
+    /// Retires every view issued so far, for a document that replaced
+    /// the one they were counted against.
+    ///
+    /// **The count runs on rather than starting again.** No transform
+    /// relates an offset in the document that is gone to one in its
+    /// replacement, so nothing is kept, and the view moves one past the
+    /// highest ever issued: every earlier view then fails
+    /// [`ViewLog::holds`], whatever its number, while a read after the
+    /// restart names one that holds. Started again at 0, the log would
+    /// take a shell that had only typed since opening the note — view 0
+    /// — for current, and write its keystrokes unrebased into text it
+    /// never drew.
+    pub(super) fn restart(&mut self) {
+        self.entries.clear();
+        self.view += 1;
+    }
+
     /// Transforms every kept entry of `field` against `delta`, an
     /// operation counted in the coordinates of the view it named and now
     /// applied, with `tie` the anchoring its insertion point was mapped

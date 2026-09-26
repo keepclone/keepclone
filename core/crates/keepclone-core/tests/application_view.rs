@@ -832,7 +832,7 @@ fn a_view_the_shell_has_already_drawn_past_is_not_answered_again() {
 
 /// A fork that resets an open note opens a session over a document this
 /// device never drew, so every number counted against the one it lost
-/// names nothing and goes with it.
+/// names nothing, and the count runs on past all of them.
 ///
 /// Without that, an operation in flight across the reset would be
 /// applied to text the shell has never seen, at an offset rebased
@@ -877,6 +877,62 @@ fn a_note_a_refused_pass_reset_forgets_what_was_counted_against_it() {
     assert_the_old_view_is_spent(&mut window, drawn);
 }
 
+/// The ordinary case: a shell that has only typed since it last read the
+/// note names the view that read answered, and a note it opened with
+/// nothing unseen since answers 0. A reset under it must not make 0 the
+/// view the core holds again, or the keystroke lands unrebased in a
+/// document the shell never drew.
+#[test]
+fn a_keystroke_drawn_at_view_zero_before_a_reset_is_refused() {
+    let account = TwoDevices::new();
+    let mut window = a_window_drawn_at_zero_a_fork_will_reset(&account);
+
+    sync(&mut window.shell);
+    let refused = window.edit(0, typing(3, "Z"));
+
+    assert!(
+        matches!(refusal(&refused), Failure::ViewOutOfDate { .. }),
+        "the reset left view 0 answerable: {refused:?}"
+    );
+    assert_eq!(window.body(), pulled(), "the note is the pulled version");
+}
+
+/// The same for a backspace, which would otherwise take a character of
+/// the other device's text that nobody here saw.
+#[test]
+fn a_backspace_drawn_at_view_zero_before_a_reset_is_refused() {
+    let account = TwoDevices::new();
+    let mut window = a_window_drawn_at_zero_a_fork_will_reset(&account);
+
+    sync(&mut window.shell);
+    let refused = window.edit(0, Operation::Backspace { caret: 2 });
+
+    assert!(
+        matches!(refusal(&refused), Failure::ViewOutOfDate { .. }),
+        "the reset left view 0 answerable: {refused:?}"
+    );
+    assert_eq!(window.body(), pulled(), "the note is the pulled version");
+}
+
+/// Once the shell reads the note again it is drawing the pulled
+/// version, under a number no view before the reset carried, and what it
+/// types against that number lands where it was typed.
+#[test]
+fn a_read_after_a_reset_answers_a_view_the_next_keystroke_lands_under() {
+    let account = TwoDevices::new();
+    let mut window = a_window_drawn_at_zero_a_fork_will_reset(&account);
+    sync(&mut window.shell);
+
+    let read = window.view();
+    let typed = window.edit(read, typing(3, "Z"));
+
+    assert!(read > 0, "the read reuses a view drawn before the reset");
+    assert!(matches!(typed, Reply::Edited { .. }), "{typed:?}");
+    let mut expected = pulled();
+    expected.insert(3, 'Z');
+    assert_eq!(window.body(), expected);
+}
+
 /// An open note with a view the shell has drawn, whose history the
 /// other device has since run past this device's horizon; the next
 /// pull resets it. Answers the window and the view it drew.
@@ -885,12 +941,41 @@ fn a_window_a_fork_will_reset(account: &TwoDevices) -> (Window, u32) {
     window.lands([insert(0, "oat ")]);
     let drawn = window.view();
     assert_eq!(drawn, 1, "the shell has drawn the import");
+    runs_past_the_horizon(&mut window, account);
+    (window, drawn)
+}
+
+/// The same, with the note closed and opened again after the import,
+/// so the view the shell draws is 0.
+fn a_window_drawn_at_zero_a_fork_will_reset(account: &TwoDevices) -> Window {
+    let mut window = Window::over(account, "Oat milk");
+    window.lands([insert(0, "oat ")]);
+    let note_id = window.note_id.clone();
+    let closed = send(
+        &mut window.shell,
+        Command::CloseNote {
+            note_id: note_id.clone(),
+        },
+    );
+    let opened = send(&mut window.shell, Command::OpenNote { note_id });
+    assert_eq!((closed, opened), (Reply::Done, Reply::Done));
+    assert_eq!(window.view(), 0, "the shell draws view 0");
+    runs_past_the_horizon(&mut window, account);
+    window
+}
+
+/// The other device writes on past this device's horizon.
+fn runs_past_the_horizon(window: &mut Window, account: &TwoDevices) {
     for _ in 0..12 {
         window.lands_far_away(account, "x");
     }
     account.clock.advance(99 * DAY);
     window.lands_far_away(account, "y");
-    (window, drawn)
+}
+
+/// The body the other device wrote, which the reset makes the note.
+fn pulled() -> String {
+    format!("{}{}oat Oat milk", "y".repeat(400), "x".repeat(12 * 400))
 }
 
 fn assert_the_old_view_is_spent(window: &mut Window, drawn: u32) {
@@ -900,10 +985,9 @@ fn assert_the_old_view_is_spent(window: &mut Window, drawn: u32) {
         matches!(refusal(&refused), Failure::ViewOutOfDate { .. }),
         "the reset left the old view answerable: {refused:?}"
     );
-    assert_eq!(
-        window.view(),
-        0,
-        "the count starts again with the document it counts against"
+    assert!(
+        window.view() > drawn,
+        "the count runs on past every view drawn before the reset"
     );
     assert!(!window.body().contains('Z'), "nothing was written");
 }

@@ -372,16 +372,23 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         Ok(())
     }
 
-    /// Drops what was counted against a document a fork replaced.
+    /// Retires every view counted against a document a fork replaced.
     ///
     /// The session holds a document opened afresh, so the numbers the
-    /// shell drew against the one that is gone name nothing. The next
-    /// operation carrying one is `ViewOutOfDate`, and the shell reads
-    /// the note again — which is what the `NoteChanged` raised beside
-    /// this already tells it to do.
+    /// shell drew against the one that is gone name nothing. The note's
+    /// log restarts in place ([`ViewLog::restart`]) with its count
+    /// running on, so every operation carrying one of those numbers —
+    /// 0 included — is `ViewOutOfDate`, and the shell reads the note
+    /// again, which the `NoteChanged` raised beside this already tells
+    /// it to do.
+    ///
+    /// **It has to run before any operation is served against the
+    /// reopened session**, today in the command that reopened it: one
+    /// served in between is taken against the old count and written
+    /// into the new document unrebased.
     pub(super) fn forget_reset_views(&mut self) {
         for note_id in self.account.take_reset_open_notes() {
-            self.editors.logs.insert(note_id, ViewLog::default());
+            self.log_of(&note_id).restart();
         }
     }
 
