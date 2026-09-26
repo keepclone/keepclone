@@ -1157,6 +1157,13 @@ fn bring_due_forward(
 /// leaves the document it wrote there for the next keystroke. Every
 /// writer of a record row anywhere else leaves a copy that no longer
 /// matches the row, which the next merge throws away.
+///
+/// A local edit's import never waits while the edited document descends
+/// from the row; one that would is refused with
+/// [`DocumentError::Refused`] rather than stored without its waiting
+/// part, and the caller's transaction rolls back
+/// (`core/doc/architecture/sync.md`, "A local edit's import never
+/// waits, and is refused if it does").
 pub(crate) fn merge_edit(
     db: &Connection,
     peer: u64,
@@ -1190,12 +1197,16 @@ pub(crate) fn merge_edit(
         }
     };
     let edit = edited.export_delta(&document.version())?;
-    if !document.import(&edit)?.applied {
-        // A delta that did not apply may have been kept as pending
-        // inside the document, which the row does not hold, so the copy
-        // is dropped rather than kept against a row it would no longer
-        // describe. A local edit always applies; this is the write of a
-        // document that changed nothing.
+    let imported = document.import(&edit)?;
+    if imported.pending {
+        return Err(DocumentError::Refused(
+            "the edit waits on history the stored row lacks".to_owned(),
+        )
+        .into());
+    }
+    if !imported.applied {
+        // Nothing applied and nothing waits: the write of a document
+        // that changed nothing. The taken copy is not put back.
         return Ok(false);
     }
     if decoded_here {
@@ -1441,5 +1452,134 @@ mod tests {
 
         assert_eq!(engine.kept.opened_for_editing, 0);
         assert!(engine.kept.slot.is_none());
+    }
+
+    // ---- a local edit's import never waits (core/doc/architecture/
+    // ---- sync.md, "A local edit's import never waits, and is refused
+    // ---- if it does") ------------------------------------------------
+
+    use keepclone_document::Timestamp;
+
+    const ANOTHER_PEER: u64 = 11;
+    const A_THIRD_PEER: u64 = 13;
+    const WRITTEN_AT: Timestamp = 1_700_000_000;
+    const TYPED_AT: Timestamp = WRITTEN_AT + 100_000;
+    const TYPED_LATER: Timestamp = TYPED_AT + 100_000;
+
+    /// A note stored here and sealed since, so that it owes nothing: the
+    /// document its row was written from.
+    fn a_settled_note(engine: &mut SyncEngine<Offline, Fixed>) -> LoroDocument {
+        let note = LoroDocument::new(engine.peer(), WRITTEN_AT);
+        engine.write_note(NOTE, &note).unwrap();
+        engine
+            .storage
+            .transaction(|db| {
+                let mut record = store::record(db, NOTE)?.unwrap();
+                record.due_at = None;
+                store::save_record(db, &record)
+            })
+            .unwrap();
+        note
+    }
+
+    /// `row`'s note as another device took it up, writing at `at`.
+    fn taken_up(row: &LoroDocument, peer: u64, at: Timestamp) -> LoroDocument {
+        let bytes = Document::export_local(row).unwrap();
+        let mut note: LoroDocument =
+            Document::from_local(peer, &bytes).unwrap();
+        note.stamp_commits_at(at);
+        note
+    }
+
+    fn typed_at_the_end(note: &mut LoroDocument, text: &str) {
+        let end = note.lines()[0].text.len();
+        note.insert_text(end, text).unwrap();
+        note.commit();
+    }
+
+    /// Two characters typed, a third a day later, and the note compacted
+    /// between them: its root is the second character, and the first is
+    /// history `row` lacks. `concurrent`, when given, is taken in first.
+    fn shallow_past(
+        row: &LoroDocument,
+        concurrent: Option<&LoroDocument>,
+    ) -> LoroDocument {
+        let mut note = taken_up(row, ANOTHER_PEER, TYPED_AT);
+        typed_at_the_end(&mut note, "a");
+        typed_at_the_end(&mut note, "b");
+        note.stamp_commits_at(TYPED_LATER);
+        typed_at_the_end(&mut note, "c");
+        if let Some(concurrent) = concurrent {
+            let since = Document::version(&note);
+            let delta = Document::export_delta(concurrent, &since).unwrap();
+            assert!(Document::import(&mut note, &delta).unwrap().applied);
+        }
+        Document::compact_to(&mut note, TYPED_AT + 1).unwrap();
+        note
+    }
+
+    fn stored(engine: &mut SyncEngine<Offline, Fixed>) -> RecordRow {
+        engine
+            .storage
+            .transaction(|db| store::record(db, NOTE))
+            .unwrap()
+            .unwrap()
+    }
+
+    fn text_of(row: &RecordRow) -> String {
+        let note: LoroDocument =
+            Document::from_local(A_PEER, &row.document).unwrap();
+        note.lines()
+            .into_iter()
+            .map(|line| line.text.to_plain())
+            .collect()
+    }
+
+    fn assert_refused_and_untouched(
+        answer: Result<(), SyncError>,
+        before: &RecordRow,
+        after: &RecordRow,
+    ) {
+        assert_eq!(text_of(after), text_of(before), "the row's text moved");
+        assert!(after.document == before.document, "the row was rewritten");
+        assert_eq!(after.due_at, before.due_at);
+        assert!(
+            matches!(
+                answer,
+                Err(SyncError::LocalDocument(DocumentError::Refused(_)))
+            ),
+            "answered {answer:?}"
+        );
+    }
+
+    /// The row lacks what the edit's root stands on, so the whole edit
+    /// would wait inside a document the row never holds.
+    #[test]
+    fn a_local_edit_that_would_wait_on_history_the_row_lacks_is_refused() {
+        let mut engine = an_engine();
+        let row = a_settled_note(&mut engine);
+        let before = stored(&mut engine);
+        let edited = shallow_past(&row, None);
+
+        let answer = engine.write_note(NOTE, &edited);
+
+        assert_refused_and_untouched(answer, &before, &stored(&mut engine));
+    }
+
+    /// A third device's character stands on the row's own history and
+    /// would apply; the rest would wait. Stored, the row would hold the
+    /// part that applied and look settled without the rest.
+    #[test]
+    fn a_local_edit_that_would_apply_in_part_stores_none_of_it() {
+        let mut engine = an_engine();
+        let row = a_settled_note(&mut engine);
+        let before = stored(&mut engine);
+        let mut third = taken_up(&row, A_THIRD_PEER, TYPED_LATER);
+        typed_at_the_end(&mut third, "r");
+        let edited = shallow_past(&row, Some(&third));
+
+        let answer = engine.write_note(NOTE, &edited);
+
+        assert_refused_and_untouched(answer, &before, &stored(&mut engine));
     }
 }
