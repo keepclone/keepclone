@@ -18,6 +18,8 @@ src/apply.rs     a pulled row applied or quarantined; the retry
 src/header.rs    the sealed body: header JSON, then document bytes
 src/records.rs   RecordDocument: a record's type mapped to its document
 src/store.rs     the sync tables
+src/note_index.rs  what each held note says, beside its row: filled by
+                 the walks that read the notes, emptied by the database
 src/http.rs      one request; what each status ends a pass in
 src/http/native.rs  NativeHttp: the Http port over reqwest, every target
                  but the browser

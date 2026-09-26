@@ -462,8 +462,9 @@ trap:
     - core/crates/keepclone-sync/src/transfer.rs
 ```
 
-`blobs::free_unnamed` takes a connection, the peer id, the engine's
-decode counter and its kept copy, and no set of addresses. It looks like
+`blobs::free_unnamed` takes a connection and who walks the notes (the
+peer id, the engine's decode counter, the open notes and the kept
+copy), and no set of addresses. It looks like
 a function that should take the set the pass has already read, and
 passing one would be a picture lost: a note that starts naming a
 confirmed address after that read would find its bytes gone. A read that
@@ -478,10 +479,14 @@ with the count (`blobs::Freed`); the uploads take its addresses and the
 downloads its order, most recently updated note first, where a read one
 free old costs at worst one call and nothing between them writes a note.
 Handing the walk out, never in, is what keeps the property above. It
-reads the note a shell holds open from the engine's kept copy and
-decodes every other row once (`application-api.md`, "A tick reads the
-open note from the kept copy"): a transfer runs every five seconds, and
-a walk per step would decode every note three times a pass. The free
+reads the note a shell holds open from the engine's kept copy
+(`application-api.md`, "A tick reads the open note from the kept
+copy") and every other note from the device's index, inside the same
+transaction, decoding only a row the index does not hold yet
+([`storage.md`](storage.md#a-derived-table-is-invalidated-by-the-database-never-by-its-writers)):
+the index is emptied by the transaction that writes a row, so a read
+there is as current as a decode, and a transfer every five seconds
+decodes nothing that did not change. The free
 tells the account nothing and queues nothing, so a wrong answer there
 is never a delete on the account.
 

@@ -208,9 +208,13 @@ tables that follow land beside it. Migration 0002 is the sync engine's
 four tables (`sync_records`, `sync_outbox`, `sync_quarantine`,
 `sync_cursor`), 0003 what records as documents need, 0004 the two
 columns a cut needs (`sync_records.cut_due`, `sync_outbox.cuts_history`),
-0005 a note's pictures (`blobs`, `blob_contents`, `blob_deletes`), and
+0005 a note's pictures (`blobs`, `blob_contents`, `blob_deletes`),
 0006 the pulled rows waiting on history not read yet (`sync_waiting`)
-and the drop of the `sync_records` flag that table stands for; 0006 is
+and the drop of the `sync_records` flag that table stands for, and 0007
+the index of what each note says (`note_index`,
+`note_index_addresses`) with the three triggers that empty it
+([below](#a-derived-table-is-invalidated-by-the-database-never-by-its-writers));
+0006 is
 the first step to use `DROP COLUMN`, which needs SQLite 3.35 at run time
 (the host's bundled build and `sqlite-wasm-rs`'s 3.53.0 both carry it);
 their SQL is here so one `user_version` orders every
@@ -223,6 +227,66 @@ code path serves both targets. Another crate writes its tables through
 `Storage::transaction`, which hands it a `rusqlite` connection inside one
 transaction. A step once committed is never edited, only followed by
 another.
+
+## A derived table is invalidated by the database, never by its writers
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-storage/src/migrations.rs
+    - core/crates/keepclone-sync/src/note_index.rs
+    - core/crates/keepclone-sync/src/store.rs
+```
+
+`note_index` holds, per closed note, the whole `Note` its row reads as
+(serde JSON) and its `updated_at` apart; `note_index_addresses` the
+addresses that note names, in its order. It exists so that a view, the
+picture count, the owed list and the transfer's walk read a row where
+they decoded every note: a keystroke with 100 closed notes decoded 200
+rows, a tick 600.
+
+**Who empties it is the database.** Three triggers on `sync_records`,
+created in step 0007, delete a note's entry inside the transaction
+that inserts its row, rewrites its `document` (`WHEN old.document IS
+NOT new.document`, so a write of flags alone keeps it) or deletes its
+row. Every writer of a note row — a keystroke's merge, a pull, a
+fetch, a fork's reset and copy, a compaction, a label strip, a delete,
+and whichever is added next — goes through `save_record` or
+`forget_record`, and none of them knows the index exists; a writer
+cannot forget what it never had to remember. The insert trigger is
+there because an upsert that inserts fires no update trigger; `INSERT
+OR REPLACE` would fire no delete trigger either.
+
+**Who fills it is a reader, on a miss, from the row's own bytes**, in
+the transaction that read them (`note_index.rs`): the row is decoded
+once, counted, and the entry and its addresses written together. An
+entry whose JSON does not parse is a miss. So a write costs one later
+decode, and an empty index — a sign-in, a cleared account, the step
+arriving on an existing file — one walk that decodes every note once.
+
+**The note a shell holds open is never read from it or written into
+it.** Its session answers the account and the engine's kept copy the
+walks; its row is rewritten by every keystroke, so an entry would cost
+a decode each time and be read never. A walk inside a pull, which has
+no kept copy, decodes the open note without filling.
+
+**What goes wrong without knowing this**: a writer that "keeps the
+index fresh" by writing an entry from the document it holds can write
+a state its row does not (a session may hold a reset the row lacks), and
+a `Note` whose shape changes is read from an old entry as the new shape
+— serde reads a missing `Option` field as `None` and says nothing.
+There is no format stamp: a change to `Note`'s shape adds a migration
+step that empties both tables, and one walk refills them.
+
+**It lives in the same file as `sync_records`**, a step of this list and
+never a side file, so the cover SQLCipher gives the file when it is
+built covers the index too ([`doc/security.md`](../../../doc/security.md),
+"On the device"). An entry holds a note's current state and no history,
+and the delete trigger takes it with its row under the same
+`secure_delete` and log window
+([above](#a-freed-page-is-given-back-zeroed-and-the-log-is-emptied-after-it)),
+so ADR-0040 r6's horizon — deleted text does not outlive a checkpoint
+here — is not undercut.
 
 ## The OPFS VFS exists only in a dedicated worker
 

@@ -85,9 +85,9 @@ open, whose header is malformed, whose `type` it does not know, or whose
 
 ## The tables
 
-Steps 0002 to 0006 of `keepclone-storage`'s migration list;
-`src/store.rs` says what every column means, and `src/blobs.rs` the
-blob tables'.
+Steps 0002 to 0007 of `keepclone-storage`'s migration list;
+`src/store.rs` says what every column means, `src/blobs.rs` the
+blob tables' and `src/note_index.rs` the index's.
 
 ```yaml
 sync_records:    one row per record: its type, its document as local
@@ -115,6 +115,12 @@ blob_contents,   holds at each address, the sealed bytes themselves, and
 blob_deletes:    the addresses this device owes a delete of. Step 0005,
                  and column by column in `src/blobs.rs`
                  ([`attachments.md`](attachments.md))
+note_index,      what each closed note says, derived from its row: the
+note_index_      Note as JSON and its updated_at, and the addresses it
+  addresses:     names in its order. Filled by the walks that read the
+                 notes, emptied by three triggers on sync_records; no
+                 writer touches it. Step 0007
+                 ([`storage.md`](storage.md#a-derived-table-is-invalidated-by-the-database-never-by-its-writers))
 meta:            the key/value table migration 0001 creates. One row is
                  the engine's: peer_id, this device's CRDT peer id for
                  this account
@@ -636,6 +642,16 @@ the next keystroke's merge:       takes it and puts back what it wrote
 The fold on a full account and the re-seal after a pull decode the row:
 they run on a rare pass, and a copy handed to them would be one more
 reader to reason about for nothing a person feels.
+
+**Every other note those walks meet is read from the device's index**
+(`note_index.rs`), not decoded: the copy answers for the open note and
+the index for the closed ones, and neither reads the other's. The two
+are the same stance — a cache of a row's bytes that the row itself
+invalidates — with the kept copy compared byte for byte in memory and
+the index emptied by the database
+([`storage.md`](storage.md#a-derived-table-is-invalidated-by-the-database-never-by-its-writers)).
+The open note is never written into the index: every keystroke would
+take the entry away again.
 
 ## Only the device behind the horizon forks
 

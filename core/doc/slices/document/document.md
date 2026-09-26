@@ -4,7 +4,9 @@
 src/model.rs         the note as plain values: Line, Heading, Key,
                      LineAttribute, Mark, RichText, Note, Order (keys,
                      placements, the one-level view), Checklist (the
-                     view), Anchor, AttachmentRef, MetaKey
+                     view), Anchor, AttachmentRef, MetaKey; Note and
+                     every type it holds derive serde, for the sync
+                     crate's index of what each note says
 src/rank.rs          ADR-0015's rank_between, ported from the Dart client
 src/document.rs      trait Document: reads, primitive writes on the body,
                      a key minted from a newline, commit, undo groups,
