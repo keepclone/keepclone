@@ -126,6 +126,8 @@ struct State {
     on_blob_call: Option<Box<dyn Fn()>>,
     /// Addresses whose download answers its headers and never its body.
     stalled_blobs: BTreeSet<String>,
+    /// Run on every stalled download: the time the stall cost.
+    on_stall: Option<Box<dyn Fn()>>,
 }
 
 /// The account behind the log: who may reach it, and the one key
@@ -317,6 +319,12 @@ impl FakeServer {
         self.0.borrow_mut().stalled_blobs.insert(address.to_owned());
     }
 
+    /// Every stalled download from now on runs `hook` before it gives
+    /// up: a test's clock moved on by the bound the stall used up.
+    pub fn on_each_stall(&self, hook: impl Fn() + 'static) {
+        self.0.borrow_mut().on_stall = Some(Box::new(hook));
+    }
+
     pub fn unstall_blobs(&self) {
         self.0.borrow_mut().stalled_blobs.clear();
     }
@@ -468,6 +476,9 @@ impl Http for FakeServer {
             .strip_prefix(BLOBS)
             .is_some_and(|address| state.stalled_blobs.contains(address));
         if request.method == Method::Get && stalls {
+            if let Some(hook) = &state.on_stall {
+                hook();
+            }
             return Err(Unreachable::AfterHeaders);
         }
         if let Some(status) = state.status {

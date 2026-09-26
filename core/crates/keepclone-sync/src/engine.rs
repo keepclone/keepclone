@@ -396,6 +396,9 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     /// full copy waits for (ADR-0014 §8).
     pub(crate) pulled_to_end: bool,
     pub(crate) wanted_blobs: BTreeMap<String, Wait>,
+    /// Addresses whose download body stalled, and when to ask again.
+    /// Apart from `wanted_blobs`, so a stall never promotes an address.
+    pub(crate) stalled_blobs: BTreeMap<String, Wait>,
     /// Addresses whose bytes came back and did not hash to them. Kept
     /// for this process only, since the next one may reach a server that
     /// has been repaired.
@@ -446,6 +449,7 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             received_records: BTreeSet::new(),
             pulled_to_end: false,
             wanted_blobs: BTreeMap::new(),
+            stalled_blobs: BTreeMap::new(),
             refused_blobs: BTreeSet::new(),
             pass_moved: PassMoved::default(),
             transfer_moved: TransferMoved::default(),
@@ -480,6 +484,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             received_records: self.received_records,
             pulled_to_end: self.pulled_to_end,
             wanted_blobs: self.wanted_blobs,
+            stalled_blobs: self.stalled_blobs,
             refused_blobs: self.refused_blobs,
             pass_moved: self.pass_moved,
             transfer_moved: self.transfer_moved,

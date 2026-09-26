@@ -90,11 +90,14 @@ impl NativeHttp {
 
 /// A client that gives up connecting after `connect`.
 ///
+/// **The fallback never returns a client without the connect bound.**
 /// The builder fails only where `reqwest::Client::new()` panics — a TLS
 /// backend or a resolver that cannot start — and a connect bound adds
-/// no way to fail it. So the fallback is that same constructor: it
-/// keeps reqwest's own panic and message rather than inventing one, and
-/// the phase bounds still cover the connection.
+/// no way to fail it. So the fallback is that same constructor, and on
+/// that path it panics with reqwest's own message, as building the
+/// client always has; `workspace.lints` denies `expect`, and the core
+/// has no logger to say it more quietly. Were it ever to return, the
+/// phase bounds would still cover the connection.
 fn client_with(connect: Duration) -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(connect)

@@ -41,6 +41,21 @@ pub const FIRST_WAIT_MILLIS: i64 = 2_000;
 /// another device's uplink, and nothing here can hurry it.
 pub const LONGEST_WAIT_MILLIS: i64 = 4 * 60_000;
 
+/// How long a device waits before asking again for an address whose
+/// body stalled after the server answered.
+///
+/// A stall costs the pass the picture's whole bound (2 minutes,
+/// `RequestBounds::picture`) before it gives up, and the next transfer
+/// is due 5 s after the last one started, so it is due at once. A wait
+/// shorter than the stall has the core held by that picture most of the
+/// time. Twice the picture bound caps the share at a third on the first
+/// repeat, and doubling the wait with each stall shrinks it after.
+pub const FIRST_STALL_WAIT_MILLIS: i64 = LONGEST_WAIT_MILLIS;
+
+/// The longest the wait after a stall grows to: an hour, when a
+/// stalling picture holds the core about 3% of the time.
+pub const LONGEST_STALL_WAIT_MILLIS: i64 = 60 * 60_000;
+
 /// How long one transfer pass spends on blob calls before it ends and
 /// leaves the rest owed to the next one.
 ///
@@ -232,6 +247,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 address: address.to_owned(),
             });
         }
+        // A drawing asks again whenever it is drawn; a stalled address
+        // asked for on each would hold the core a picture bound each
+        // time. The answer is the one the stall gave.
+        if self.stall_put_off(address) {
+            return Ok(Downloaded::Ended(PassOutcome::Unreachable));
+        }
         let now = self.clock.now_millis();
         self.wanted_blobs.entry(address.to_owned()).or_insert(Wait {
             ask_again_at: now,
@@ -250,6 +271,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         for wait in self.wanted_blobs.values_mut() {
             wait.ask_again_at = i64::MIN;
             wait.waited_millis = 0;
+        }
+        // Over, but remembered: a picture that stalls again is put off
+        // for longer than last time.
+        for wait in self.stalled_blobs.values_mut() {
+            wait.ask_again_at = i64::MIN;
         }
         self.storage.transaction(blobs::clear_too_large_marks)
     }
@@ -398,7 +424,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 
     /// Whether this address is worth one call right now.
     fn owes_download(&mut self, address: &str) -> Result<bool, SyncError> {
-        if self.refused_blobs.contains(address) {
+        if self.refused_blobs.contains(address) || self.stall_put_off(address) {
             return Ok(false);
         }
         let now = self.clock.now_millis();
@@ -442,6 +468,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                         blobs::store_downloaded(db, address, &bytes, now)
                     })?;
                     self.wanted_blobs.remove(address);
+                    self.stalled_blobs.remove(address);
                     Downloaded::Bytes(bytes)
                 }
                 BlobExchange::Deleted => {
@@ -449,16 +476,15 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                         blobs::remember_deleted(db, address, now)
                     })?;
                     self.wanted_blobs.remove(address);
+                    self.stalled_blobs.remove(address);
                     Downloaded::Deleted
                 }
                 BlobExchange::Ended(ended) => Downloaded::Ended(ended),
                 // The server answered and the bytes stalled: the failure
-                // is about this address, so the next pass starts on
-                // another, and the wait runs from now, not from before a
-                // call that may have taken the whole body bound.
+                // is about this address, so it is put off and the next
+                // pass starts on another.
                 BlobExchange::BodyLost => {
-                    let now = self.clock.now_millis();
-                    self.wait_longer(address, now);
+                    self.put_off_stalled(address);
                     Downloaded::Ended(PassOutcome::Unreachable)
                 }
                 // 404, and every other refusal a download has no meaning
@@ -487,6 +513,39 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 waited_millis: waited,
             },
         );
+    }
+
+    /// Puts off an address whose body stalled: [`FIRST_STALL_WAIT_MILLIS`],
+    /// then twice the last, up to [`LONGEST_STALL_WAIT_MILLIS`].
+    ///
+    /// **Counted from the clock after the call**, because the stall has
+    /// already spent the whole body bound: a wait counted from when the
+    /// call was sent could be over before it is written down. And kept
+    /// apart from what a drawing is waiting on, so a stall never moves
+    /// the address to the head of the download queue.
+    fn put_off_stalled(&mut self, address: &str) {
+        let waited = match self.stalled_blobs.get(address) {
+            Some(wait) => {
+                (wait.waited_millis * 2).min(LONGEST_STALL_WAIT_MILLIS)
+            }
+            None => FIRST_STALL_WAIT_MILLIS,
+        };
+        let now = self.clock.now_millis();
+        self.stalled_blobs.insert(
+            address.to_owned(),
+            Wait {
+                ask_again_at: now + waited,
+                waited_millis: waited,
+            },
+        );
+    }
+
+    /// Whether a stall put this address off and the wait is not over.
+    fn stall_put_off(&self, address: &str) -> bool {
+        let now = self.clock.now_millis();
+        self.stalled_blobs
+            .get(address)
+            .is_some_and(|wait| wait.ask_again_at > now)
     }
 
     /// A 507 on an upload: the account's state, not this blob's, so the

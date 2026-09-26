@@ -11,7 +11,7 @@ use keepclone_document::{
     AttachmentRef, Document, LoroDocument, MetaKey, MetaValue, editor,
 };
 use keepclone_sync::{
-    BlobState, CheckpointPolicy, Downloaded, FIRST_WAIT_MILLIS, Method,
+    BlobState, CheckpointPolicy, Downloaded, FIRST_STALL_WAIT_MILLIS, Method,
     PassOutcome, SyncError, TRANSFER_BUDGET_MILLIS,
 };
 use support::*;
@@ -822,9 +822,98 @@ fn a_download_whose_body_stalls_is_put_off_and_the_next_pass_starts_on_another()
     assert!(stalled.downloaded.is_empty());
     assert!(downloads_asked(&account.server)[0].ends_with(&second));
     assert_eq!(next.downloaded, [second]);
-    account.clock.advance(FIRST_WAIT_MILLIS);
+    account.clock.advance(FIRST_STALL_WAIT_MILLIS);
     account.server.unstall_blobs();
     assert_eq!(transfer(&mut phone).downloaded, [first]);
+}
+
+/// Whether a download of `address` was asked for since the requests
+/// were last cleared.
+fn asked_for(server: &FakeServer, address: &str) -> bool {
+    downloads_asked(server)
+        .iter()
+        .any(|path| path.ends_with(address))
+}
+
+/// Each stall costs the pass the picture's whole bound, and the next
+/// transfer is due 5 s after the last one started: already due. A
+/// put-off shorter than the stall, or one that promotes the address to
+/// the head of the queue, has the core held by it most of the time.
+#[test]
+fn a_stalled_download_is_not_asked_for_again_on_the_passes_that_follow() {
+    let account = Account::new();
+    let (mut phone, first, second) = a_phone_owing_two_downloads(&account);
+    account.server.stall_body_of(&first);
+    let clock = account.clock.clone();
+    account
+        .server
+        .on_each_stall(move || clock.advance(2 * 60_000));
+    transfer(&mut phone);
+
+    let mut asked = Vec::new();
+    for _ in 0..3 {
+        account.clock.advance(5_000);
+        account.server.clear_requests();
+        transfer(&mut phone);
+        asked.push(asked_for(&account.server, &first));
+    }
+
+    assert_eq!(asked, [false, false, false]);
+    assert!(holds(&mut phone, &second));
+}
+
+#[test]
+fn a_download_that_stalls_again_is_put_off_for_longer() {
+    let account = Account::new();
+    let (mut phone, first, _) = a_phone_owing_two_downloads(&account);
+    account.server.stall_body_of(&first);
+    transfer(&mut phone);
+    account.clock.advance(FIRST_STALL_WAIT_MILLIS);
+    account.server.clear_requests();
+    transfer(&mut phone);
+    let asked_after_the_first_wait = asked_for(&account.server, &first);
+
+    account.clock.advance(FIRST_STALL_WAIT_MILLIS);
+    account.server.clear_requests();
+    transfer(&mut phone);
+
+    assert!(asked_after_the_first_wait);
+    assert!(!asked_for(&account.server, &first));
+}
+
+/// A stall spends its whole bound before it gives up, so a wait counted
+/// from the moment the call was sent would already be over.
+#[test]
+fn the_put_off_for_a_stall_runs_from_when_the_call_gave_up() {
+    let account = Account::new();
+    let (mut phone, first, _) = a_phone_owing_two_downloads(&account);
+    account.server.stall_body_of(&first);
+    let clock = account.clock.clone();
+    account
+        .server
+        .on_each_stall(move || clock.advance(FIRST_STALL_WAIT_MILLIS));
+    transfer(&mut phone);
+
+    account.server.clear_requests();
+    transfer(&mut phone);
+
+    assert!(!asked_for(&account.server, &first));
+}
+
+/// A drawing asks for its picture each time it is drawn; within the
+/// put-off it gets the stall's answer without a request.
+#[test]
+fn a_drawing_asking_for_a_stalled_picture_within_its_put_off_asks_nothing() {
+    let account = Account::new();
+    let (mut phone, first, _) = a_phone_owing_two_downloads(&account);
+    account.server.stall_body_of(&first);
+    transfer(&mut phone);
+
+    account.server.clear_requests();
+    let drawn = download(&mut phone, &first);
+
+    assert!(matches!(drawn, Downloaded::Ended(PassOutcome::Unreachable)));
+    assert!(!asked_for(&account.server, &first));
 }
 
 /// No headers is about the route, not the picture, so nothing is put
