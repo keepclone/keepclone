@@ -576,8 +576,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             open: &self.open_records,
             kept: Some(&self.kept),
         };
-        self.storage
-            .transaction(|db| note_index::notes(db, walker))
+        self.storage.transaction(|db| note_index::notes(db, walker))
     }
 
     /// Stores an edit of an account record and schedules it: sealed once

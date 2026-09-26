@@ -891,7 +891,10 @@ fn measured(shell: &mut Shell, command: Command) -> (Duration, u64) {
 fn cell(samples: &[(Duration, u64)]) -> String {
     let times: Vec<Duration> = samples.iter().map(|(took, _)| *took).collect();
     let decoded = samples.last().map_or(0, |(_, decoded)| *decoded);
-    format!("{:>9.2} ms {decoded:>6} decodes", quantile(&times, 0.5) / 1e3)
+    format!(
+        "{:>9.2} ms {decoded:>6} decodes",
+        quantile(&times, 0.5) / 1e3
+    )
 }
 
 fn scale_arm(notes: usize, owed: bool) {
@@ -938,7 +941,11 @@ fn scale_arm(notes: usize, owed: bool) {
             edits.push(sample);
         }
     }
-    let owing = if owed { "one picture owed" } else { "nothing owed" };
+    let owing = if owed {
+        "one picture owed"
+    } else {
+        "nothing owed"
+    };
     println!("\nN = {notes}, {owing}, two views open (median of {SAMPLES})");
     println!("  first OpenView (cold)     {}", cell(&[cold]));
     println!("  second OpenView           {}", cell(&[warm]));

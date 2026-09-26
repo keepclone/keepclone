@@ -235,7 +235,8 @@ fn write_entry(
     note_id: &str,
     note: &Note,
 ) -> Result<(), SyncError> {
-    let json = serde_json::to_string(note).map_err(|_| SyncError::IndexEntry)?;
+    let json =
+        serde_json::to_string(note).map_err(|_| SyncError::IndexEntry)?;
     db.execute(
         "INSERT INTO note_index (record_id, updated_at, note) \
          VALUES (?1, ?2, ?3) ON CONFLICT (record_id) DO UPDATE SET \
