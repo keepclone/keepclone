@@ -251,8 +251,9 @@ note always stands alone in the review: its note answers `NoSuchNote`.
 `AcknowledgeNotice` destroys the only record that the note is a copy,
 and a dismissal must not do that.
 
-The review offers **three** outcomes, in the order the Dart client drew
-them, each of them core commands:
+Beside two notes the review offers **three** outcomes, in the order the
+Dart client drew them; beside the copy alone it offers one. Each is
+a core command or a few:
 
 ```yaml
 Keep both:     AcknowledgeNotice{copy_id}
@@ -261,6 +262,8 @@ Keep the copy: KeepCopyContent{copy_id}
                then "Copy moved to trash", Undo = Restore{copy_id}
 Keep the note: Trash{copy_id}, then AcknowledgeNotice{copy_id}
                then "Copy moved to trash", Undo = Restore{copy_id}
+Got it:        AcknowledgeNotice{copy_id}, the copy alone only
+               then nothing said, and nothing to undo
 ```
 
 Both keep-ones land on the note, never on the copy (`ADR-0027`'s
@@ -283,8 +286,10 @@ list's does not: one still on screen long after would take back a
 decision long since made. It restores the copy as a note of its own and does not bring the
 notice back (`ADR-0027`'s 2026-09-24 revision); after *Keep the copy*
 the note keeps the copy's content and the pictures. A refused undo is
-said. *Keep both* says "Both notes kept" only where two notes were on
-screen.
+said. *Keep both* is drawn only where two notes are on screen, and says
+"Both notes kept" only where two notes were on screen when it was
+pressed; the
+copy alone has its own button, which says nothing after it.
 
 A refusal of *Keep the copy* that names either note — `NoSuchNote` or
 `NoteInTrash`, one of them moved since it was read — reads both again
@@ -301,9 +306,9 @@ rows are not the same fact:
 both read, neither
   in the trash:         the comparison, and the three outcomes
 the note answered
-  NoSuchNote:           the copy alone, and Keep both
+  NoSuchNote:           the copy alone, and Got it
 the note is
-  in the trash:         the copy alone, and Keep both, beside a sentence
+  in the trash:         the copy alone, and Got it, beside a sentence
                         saying the note is in the trash and that
                         restoring it brings the comparison back
 the copy answered
@@ -323,9 +328,12 @@ read, and out of the trash. A trashed note still opens and reads, and
 trashing the copy of one would leave both notes in the trash, the note
 to expire first; writing the copy onto one would leave it there. A
 `DeletedElsewhere` notice never offers them, since its note always
-answers `NoSuchNote`. Wherever the copy stands alone, *Keep both* says the
-copy stays as a note of its own, since there is no second note on screen
-for "both" to be.
+answers `NoSuchNote`. Wherever the copy stands alone, its one button is
+*Got it*, not *Keep both*: there is no second note on screen for "both"
+to be. It is the same acknowledgement, which keeps the copy as the
+ordinary note it already is, and the sentence under it says so; the
+label only acknowledges what the screen has just said, as the Dart
+client's did on the same screen.
 
 The answer does not stay as first drawn. A `NoteChanged` with origin
 `Remote` for either id — another device trashed, restored or edited one
