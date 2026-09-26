@@ -48,18 +48,25 @@ LifecycleEvent? lifecycleEventFor(AppLifecycleState state) => switch (state) {
 /// instant it fired at is remembered per kind, so a core that keeps
 /// naming the same instant is asked once and not in a loop.
 ///
-/// **One action at a time, whoever asked for it.** A due pass, a pass
-/// the app coming back to the front wants and a pass *Sync now* wants
-/// all go through the same guard: two passes are two writers of the same
-/// outbox. A pass asked for while one is in flight waits for it and then
-/// runs, because what was sealed while it waited is what it was asked to
-/// send.
+/// **One call at a time, whoever asked for it.** A due pass, a pass the
+/// app coming back to the front wants and a pass *Sync now* wants all go
+/// through the same guard, so the clock never has two of its commands
+/// out at once.
 ///
-/// **A transfer holds the guard for its call, not for its pictures.**
-/// The core answers it `Accepted` at once and keeps the pass in flight
-/// itself, one at a time, naming no transfer on the schedule until it
-/// ends; its end raises `StatusChanged`, and the schedule read after it
-/// is what arms the next one.
+/// **A pass holds the guard for its call, not for its work.** The core
+/// answers `SyncPass` and `TransferPass` `Accepted` at once and keeps
+/// each pass in flight itself, one of each kind, a second of a kind
+/// coalesced into the one running; the schedule names no pass of a kind
+/// in flight until it ends, and says a record pass is in flight
+/// (`passInFlight`). Its end raises `StatusChanged`, and the schedule
+/// read after it is what arms the next one.
+///
+/// **A pass somebody asked for resolves when the schedule says it is
+/// over** ([passNow]): on the first schedule read that says no record
+/// pass is in flight, a press coalesced into a pass already running
+/// included. The read, not the pass's `PassFinished`, is the truth: a
+/// coalesced press gets no end of its own, and a sink that resubscribed
+/// may have missed one.
 class SyncClock {
   SyncClock({
     required this.core,
@@ -94,6 +101,14 @@ class SyncClock {
   /// The instant each kind last fired at, in Unix millis.
   final _fired = <DueWork, int>{};
 
+  /// Whoever asked for a pass and waits for it to be over: completed by
+  /// the first schedule read that says none is in flight, or when the
+  /// clock stops.
+  final _waitingForThePass = <Completer<void>>[];
+
+  /// What the last schedule read said of a record pass in flight.
+  var _passSaidInFlight = false;
+
   /// Whether a timer is armed, which is what a test asks instead of
   /// waiting to see whether anything happens.
   bool get isArmed => _timer != null;
@@ -119,11 +134,15 @@ class SyncClock {
   }
 
   /// A pass somebody asked for rather than one the schedule made due:
-  /// the app coming back to the front, or *Sync now*.
+  /// the app coming back to the front, or *Sync now*. Completes once a
+  /// schedule read says no record pass is in flight — this one, or the
+  /// one already running that it was coalesced into.
   ///
-  /// It waits for an action already in flight instead of joining it, and
-  /// throws what the core refused — the surface that asked is the one
-  /// with somewhere to say it, where a due pass has nobody to tell.
+  /// It waits for a command of the clock's already out instead of
+  /// sending beside it, and throws what the core refused of the command
+  /// itself — the surface that asked is the one with somewhere to say
+  /// it, where a due pass has nobody to tell. How the pass ended is the
+  /// status's to say. A clock cancelled or stopped meanwhile releases it.
   Future<void> passNow() async {
     if (_stopped) return;
     final generation = _generation;
@@ -134,6 +153,12 @@ class SyncClock {
       busy = _busy;
     }
     await _work(DueWork.pass);
+    // The schedule was read as the command landed; a pass that ended in
+    // its first step is over already, and its status has been read.
+    if (_stopped || generation != _generation || !_passSaidInFlight) return;
+    final over = Completer<void>();
+    _waitingForThePass.add(over);
+    await over.future;
   }
 
   /// Disarms without stopping: the app went behind, so nothing is due
@@ -142,6 +167,7 @@ class SyncClock {
     _generation++;
     _timer?.cancel();
     _timer = null;
+    _passIsOver();
   }
 
   /// The account is closing. Nothing is armed again, and nothing in
@@ -149,6 +175,15 @@ class SyncClock {
   void dispose() {
     _stopped = true;
     cancel();
+  }
+
+  /// Everyone waiting for the pass is released.
+  void _passIsOver() {
+    final waiting = List.of(_waitingForThePass);
+    _waitingForThePass.clear();
+    for (final over in waiting) {
+      over.complete();
+    }
   }
 
   Future<void> _armOnce() async {
@@ -165,6 +200,14 @@ class SyncClock {
       return;
     }
     if (_stopped || generation != _generation) return;
+    _passSaidInFlight = schedule.passInFlight;
+    if (!schedule.passInFlight && _waitingForThePass.isNotEmpty) {
+      // The surfaces are owed the status the pass left before whoever
+      // asked for it hears it is over.
+      await afterWorking();
+      if (_stopped || generation != _generation) return;
+      _passIsOver();
+    }
     final due = _earliestOn(schedule);
     if (due == null) return;
     final after = due.at.difference(_now());
@@ -208,11 +251,12 @@ class SyncClock {
     }
   }
 
-  /// One action, with nothing else running beside it: the command, the
-  /// status every surface is owed when it lands, and the schedule asked
-  /// for again.
+  /// One action, with nothing else of the clock's running beside it: the
+  /// command, the status every surface is owed when it lands, and the
+  /// schedule asked for again. A pass's command lands at `Accepted`, so
+  /// the guard is free while the pass itself runs.
   ///
-  /// What the core refused is thrown last, so a pass that failed still
+  /// What the core refused is thrown last, so a command it refused still
   /// leaves the surfaces and the timer right.
   Future<void> _work(DueWork what) async {
     final generation = _generation;

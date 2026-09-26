@@ -268,10 +268,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         matches!(out, Some(Out::Push { .. }))
     }
 
-    /// Whether the last record step applied rows a reader may see: the
-    /// quarantine retried, a page or a refetch applied, the account
-    /// records kept. A step that only sent, acked or read the storage
-    /// changes no note and no label.
+    /// Whether the last record step applied rows a reader may see: a page
+    /// or a refetch applied, the account records kept. A step that only
+    /// sent, acked or read the storage changes no note and no label; the
+    /// first step's retry of the quarantine is not counted, since it
+    /// releases nothing on almost every pass, and whatever it did release
+    /// is read with the pass's end.
     pub fn record_step_applied(&self) -> bool {
         self.record_applied
     }
@@ -305,7 +307,6 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         match pass {
             RecordPass::Sync => {
                 self.retry_quarantine()?;
-                self.record_applied = true;
                 self.start_blob_deletes(plan)
             }
             RecordPass::ExitFlush if self.pulled_recently()? => {

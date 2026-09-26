@@ -1,0 +1,223 @@
+//! The record pass, parked at the network: the core serves commands
+//! while a pass pulls and pushes (ADR-0038, "One writer, and what it
+//! serialises").
+//!
+//! ```text
+//! SyncPass  the first step in the dispatch — the quarantine, the first
+//!           call — and Accepted at once; the request is parked for the
+//!           binding to take (`calls.rs`)
+//! arrived   the next step: its transactions, the open notes brought up
+//!           to what it stored, its events and its activity, and the
+//!           next call or the end: PassFinished, last
+//! ```
+//!
+//! **Every step ends in the open notes' refresh**, with no wait between
+//! the transaction and it: a page that rewrote an open note is merged
+//! into the session, a fork reset reopens the session and renews its
+//! view log, and a tombstone drops it, before the next command is
+//! served. What a step raises is what moved in it, so the icon says the
+//! pass is downloading while its pages come in (ADR-0032 §4).
+//!
+//! One record pass is in flight at a time: a `SyncPass` sent meanwhile
+//! is answered `Accepted` and does nothing more, and the schedule says a
+//! pass is in flight until the running one ends.
+
+use keepclone_sync::{Answer, Clock, Http, RecordPass, Request};
+
+use super::calls::{Call, next_ticket};
+use super::messages::{CoreEvent, PassEnded, Reply};
+use super::status::activity_of;
+use super::sync::Ending;
+use super::{Application, Origin, outcome_of, refusal};
+use crate::account::{
+    AccountError, PassMoved, PassOutcome, RecordNext, RecordStepped,
+};
+
+/// The record pass in flight, between two of its steps.
+pub(super) struct RecordInFlight {
+    /// The `SyncPass` that started it, which its
+    /// [`CoreEvent::PassFinished`] names.
+    command_id: u32,
+    /// The call out. An answer carrying another is a cancelled pass's.
+    ticket: u64,
+    /// The request, until the binding takes it to send.
+    request: Option<Request>,
+    /// The call out is a push: a batch of this device's rows on its way,
+    /// which is the activity while it is out (ADR-0032 §4).
+    pushing: bool,
+    /// The first of its steps' open-note refreshes that failed. It does
+    /// not stop the pass; the pass's end answers it, after the engine's
+    /// own error, as a pass whose refresh failed always has.
+    refresh_failed: Option<AccountError>,
+}
+
+impl RecordInFlight {
+    pub(super) fn pushing(&self) -> bool {
+        self.pushing
+    }
+}
+
+impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
+    /// [`super::Command::SyncPass`]: the first step, and `Accepted`; only
+    /// `Accepted` while a pass is already in flight.
+    ///
+    /// Stamped as it is dispatched rather than when it ends, so a slow
+    /// pass does not push the next one out by its own duration — which
+    /// is what the Dart tick stamped at its top.
+    pub(super) fn sync_pass(
+        &mut self,
+        command_id: u32,
+    ) -> (Reply, Vec<CoreEvent>) {
+        if self.sync.record.is_some() {
+            return (Reply::Accepted, Vec::new());
+        }
+        self.sync.last_pass_at = Some(self.account.now_millis());
+        let stepped = self.account.record_start(RecordPass::Sync);
+        let before = PassMoved::default();
+        let events = self.after_record_step(command_id, before, None, stepped);
+        (Reply::Accepted, events)
+    }
+
+    /// The answer to the record pass's call: its next step and the
+    /// events it raised.
+    pub(super) fn record_arrived(&mut self, answer: Answer) -> Vec<CoreEvent> {
+        let Some(in_flight) = self.sync.record.take() else {
+            return Vec::new();
+        };
+        let before = self.account.last_pass_moved();
+        let stepped = self.account.record_answer(answer);
+        let (command_id, failed) =
+            (in_flight.command_id, in_flight.refresh_failed);
+        self.after_record_step(command_id, before, failed, stepped)
+    }
+
+    /// The ticket of the call the record pass in flight waits on; none
+    /// while no pass is.
+    pub(super) fn record_ticket(&self) -> Option<u64> {
+        self.sync.record.as_ref().map(|in_flight| in_flight.ticket)
+    }
+
+    /// Cancels the record pass in flight: what its steps committed
+    /// stays — each page with its cursor — and the rest stays owed, a
+    /// batch whose ack is dropped sent again under the same change ids.
+    /// Its call's answer, if it comes, finds another ticket. How the last
+    /// pass ended is left as it was: a cancel is neither.
+    pub(super) fn cancel_record(&mut self) -> Vec<CoreEvent> {
+        let Some(in_flight) = self.sync.record.take() else {
+            return Vec::new();
+        };
+        self.account.record_cancel();
+        vec![CoreEvent::PassFinished {
+            command_id: in_flight.command_id,
+            ended: PassEnded::Cancelled,
+        }]
+    }
+
+    /// What a step leaves behind: the activity it earned, the pass
+    /// parked on its next call or ended, and its events in the fixed
+    /// order, the pass's end last.
+    fn after_record_step(
+        &mut self,
+        command_id: u32,
+        before: PassMoved,
+        refresh_failed: Option<AccountError>,
+        stepped: RecordStepped,
+    ) -> Vec<CoreEvent> {
+        self.report_record_step(before);
+        let refresh_failed = refresh_failed.or(stepped.refreshed.err());
+        let ended = match stepped.next {
+            Ok(RecordNext::Call(request)) => {
+                self.park_record(command_id, request, refresh_failed);
+                None
+            }
+            Ok(RecordNext::Ended(outcome)) => {
+                Some(self.record_ended(outcome, refresh_failed))
+            }
+            Err(error) => Some(self.record_refused(error)),
+        };
+        let mut events = self.record_events(stepped.applied || ended.is_some());
+        if let Some(ended) = ended {
+            events.push(CoreEvent::PassFinished { command_id, ended });
+        }
+        events
+    }
+
+    /// The activity the step's own work earned: rows it stored on the
+    /// account are `Uploading`, rows another device wrote that it
+    /// applied are `Downloading`, each held for the floor. A push out is
+    /// `Uploading` while it is ([`super::sync::SyncState::activity`]).
+    fn report_record_step(&mut self, before: PassMoved) {
+        let moved = self.account.last_pass_moved();
+        let received = moved.received.saturating_sub(before.received);
+        let sent = moved.sent.saturating_sub(before.sent);
+        let now = self.account.now_millis();
+        self.sync.report(activity_of(received, sent), now);
+    }
+
+    fn park_record(
+        &mut self,
+        command_id: u32,
+        request: Request,
+        refresh_failed: Option<AccountError>,
+    ) {
+        self.sync.record = Some(RecordInFlight {
+            command_id,
+            ticket: next_ticket(),
+            request: Some(request),
+            pushing: self.account.record_pushing(),
+            refresh_failed,
+        });
+    }
+
+    /// A pass that ran to its end, recorded as the attempt the status
+    /// reads — refused, when one of its refreshes failed.
+    fn record_ended(
+        &mut self,
+        outcome: PassOutcome,
+        refresh_failed: Option<AccountError>,
+    ) -> PassEnded {
+        if let Some(error) = refresh_failed {
+            return self.record_refused(error);
+        }
+        let outcome = outcome_of(outcome);
+        self.sync.last_ending = Some(Ending::Finished(outcome));
+        PassEnded::Record { outcome }
+    }
+
+    fn record_refused(&mut self, error: AccountError) -> PassEnded {
+        self.sync.record_refusal(&error);
+        let failure = refusal(error);
+        PassEnded::Refused { failure }
+    }
+
+    /// What a step raises, in the fixed order: the views whose cards
+    /// moved, the open notes it moved, the labels if it moved them, the
+    /// copies a fork made, and the status last.
+    ///
+    /// **The views are rebuilt only after a step that applied rows**, and
+    /// at the pass's end: a step that sent a delete, acked a push or read
+    /// the storage changes no card, and a rebuild walks every note the
+    /// views list. The open notes are asked every step: the refresh
+    /// knows which moved, and one that nothing reached costs no decode.
+    fn record_events(&mut self, reproject: bool) -> Vec<CoreEvent> {
+        let mut events = Vec::new();
+        if reproject {
+            events.extend(self.reproject(Origin::Remote));
+        }
+        events.extend(self.changed_notes(Origin::Remote));
+        events.extend(self.announce_labels());
+        events.extend(self.raise_notices());
+        events.extend(self.restate());
+        events
+    }
+}
+
+impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
+    /// The call the record pass in flight is waiting to send, once.
+    pub(super) fn take_record_call(&mut self) -> Option<Call> {
+        let in_flight = self.sync.record.as_mut()?;
+        let request = in_flight.request.take()?;
+        let ticket = in_flight.ticket;
+        Some(self.call(ticket, request))
+    }
+}

@@ -12,7 +12,8 @@ mod support;
 mod two_devices;
 
 use keepclone_core::application::{
-    Command, CoreEvent, Failure, NoteLayout, Reply, ViewFilter, ViewSort,
+    Answering, Command, CoreEvent, Failure, NoteLayout, Reply, ViewFilter,
+    ViewSort,
 };
 use keepclone_core::{
     Application, Enrolment, KEYRING_ENTRY, MetaKey, MetaValue, Storage,
@@ -23,7 +24,7 @@ use two_devices::{
     CADENCE, DAY, FakeServer, ManualClock, Shell, TwoDevices, block_on, cards,
     create_label, create_note, ids, label_names, labels, labels_events,
     labels_rows, listed_devices, open_view, send, send_as, settings, status,
-    sync, titled_note,
+    sync, sync_as, titled_note,
 };
 
 const SERVER: &str = "https://notes.test";
@@ -177,7 +178,7 @@ fn a_layout_toggle_leaves_an_expiry_that_time_brought_to_the_next_pass() {
 
     let (_, toggled) =
         send_as(&mut shell, 2, Command::SetNoteLayout { layout });
-    let (_, passed) = send_as(&mut shell, 3, Command::SyncPass);
+    let (_, passed) = sync_as(&mut shell, 3);
 
     assert_eq!(toggled, Vec::new(), "the toggle raised nothing");
     assert!(
@@ -995,6 +996,50 @@ fn a_device_revoked_by_mistake_is_refused_and_nothing_is_revoked() {
     );
 }
 
+/// Both of a revocation's calls wait at the network without holding the
+/// core, the list and the delete: a command sent while each is out is
+/// answered, and the revocation's own reply comes with the second.
+#[test]
+fn a_command_is_answered_while_each_call_of_a_revocation_is_out() {
+    let server = FakeServer::new();
+    let clock = ManualClock::new();
+    let first = Installation::first(&server);
+    let _second = Installation::beside(&first);
+    let mut shell = first.shell(&clock);
+    let listed = listed_devices(&mut shell);
+    let theirs = listed.iter().find(|row| !row.current).unwrap().clone();
+    let revoke = Command::RevokeDevice {
+        device_row_id: theirs.id.clone(),
+    };
+
+    let (answering, _) = block_on(shell.serve(7, revoke));
+    let Answering::Later { parked } = answering else {
+        panic!("the revocation was answered at once: {answering:?}");
+    };
+    let mut meanwhile = Vec::new();
+    let reply = loop {
+        let answered = shell.take_answers();
+        if let Some((_, reply)) =
+            answered.into_iter().find(|(id, _)| *id == parked)
+        {
+            break reply;
+        }
+        let call = shell.take_call().unwrap();
+        meanwhile.push(send(&mut shell, Command::Settings));
+        shell.arrived(block_on(call));
+    };
+
+    assert_eq!(meanwhile.len(), 2, "one command while each call was out");
+    assert!(
+        meanwhile
+            .iter()
+            .all(|reply| matches!(reply, Reply::Settings { .. })),
+        "{meanwhile:?}"
+    );
+    assert_eq!(reply, Reply::Done);
+    assert_eq!(listed_devices(&mut shell).len(), 1);
+}
+
 #[test]
 fn a_revoked_devices_name_comes_back_with_it() {
     let server = FakeServer::new();
@@ -1066,7 +1111,7 @@ fn a_restarted_shell_hears_a_notice_it_never_acknowledged() {
         &mut ahead,
     );
     let mut shell = Application::new(behind);
-    let (_, events) = send_as(&mut shell, 1, Command::SyncPass);
+    let (_, events) = sync_as(&mut shell, 1);
     let raised: Vec<&CoreEvent> = events
         .iter()
         .filter(|event| matches!(event, CoreEvent::NoticeRaised { .. }))

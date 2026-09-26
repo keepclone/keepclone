@@ -30,7 +30,7 @@ void main() {
 
   test('a schedule with nothing on it arms no timer', () {
     return _run((timers, core, clock) async {
-      core.schedules = [const Schedule()];
+      core.schedules = [_nothing];
 
       await clock.reArm();
 
@@ -44,7 +44,7 @@ void main() {
       // The core keeps naming the same past instant: the schedule it
       // answers after the pass is the one it answered before it.
       final past = timers.now.millisecondsSinceEpoch - 1000;
-      core.schedules = [Schedule(nextPassAt: past)];
+      core.schedules = [Schedule(nextPassAt: past, passInFlight: false)];
 
       await clock.reArm();
       await timers.settle(_drain);
@@ -55,7 +55,7 @@ void main() {
 
   test('a status change instant re-reads the status and sends no pass', () {
     return _run((timers, core, clock) async {
-      core.schedules = [_in(timers, statusChange: 1000), const Schedule()];
+      core.schedules = [_in(timers, statusChange: 1000), _nothing];
 
       await clock.reArm();
       await timers.advance(const Duration(seconds: 1), _drain);
@@ -68,7 +68,7 @@ void main() {
 
   test('a transfer instant sends a transfer pass and no sync pass', () {
     return _run((timers, core, clock) async {
-      core.schedules = [_in(timers, transfer: 2000), const Schedule()];
+      core.schedules = [_in(timers, transfer: 2000), _nothing];
 
       await clock.reArm();
       await timers.advance(const Duration(seconds: 2), _drain);
@@ -87,9 +87,9 @@ void main() {
       core.schedules = [
         _in(timers, transfer: 1000),
         _in(timers, pass: 2000),
-        const Schedule(),
+        _nothing,
         _in(timers, transfer: 33000),
-        const Schedule(),
+        _nothing,
       ];
 
       await clock.reArm();
@@ -114,7 +114,7 @@ void main() {
       core.schedules = [
         _in(timers, pass: 1000),
         _in(timers, pass: 61000),
-        const Schedule(),
+        _nothing,
       ];
 
       await clock.reArm();
@@ -178,14 +178,14 @@ void main() {
     test('a pass asked for while one is in flight waits for it', () {
       return _run((timers, core, clock) async {
         final held = core.holdingPass = Completer<void>();
-        core.schedules = [_in(timers, pass: 1000), const Schedule()];
+        core.schedules = [_in(timers, pass: 1000), _nothing];
 
         await clock.reArm();
         await timers.advance(const Duration(seconds: 1), _drain);
         check(core.passes, because: 'the schedule made one due').equals(1);
 
-        // The app comes back to the front while that pass is still in
-        // flight. A second one beside it is two writers of one outbox.
+        // The app comes back to the front while that pass's command is
+        // still out: the clock keeps one command of its own out at once.
         final asked = clock.passNow();
         await _drain();
         check(core.passes).equals(1);
@@ -198,6 +198,64 @@ void main() {
           core.passes,
           because: 'what was sealed while it waited still goes out',
         ).equals(2);
+      });
+    });
+
+    test('a pass asked for resolves on the schedule read that says it is '
+        'over, and the status is read first', () {
+      return _run((timers, core, clock) async {
+        // Accepted at once; the read after it says a pass is in flight —
+        // this one, or the one already running it was coalesced into —
+        // and the read a `StatusChanged` asks for says it is over.
+        core.schedules = [_passOut, _nothing];
+        var over = false;
+
+        final asked = clock.passNow().then((_) => over = true);
+        await _drain();
+        final whileInFlight = over;
+        final statusReadsBefore = core.statusReads;
+        await clock.reArm();
+        await asked;
+
+        check(core.passes).equals(1);
+        check(whileInFlight, because: 'the pass is still out').isFalse();
+        check(over).isTrue();
+        check(
+          core.statusReads,
+          because: 'the surfaces hear how it ended before the press does',
+        ).equals(statusReadsBefore + 1);
+      });
+    });
+
+    test('the clock is free while a record pass runs, so a transfer due '
+        'meanwhile goes', () {
+      return _run((timers, core, clock) async {
+        core.schedules = [
+          _in(timers, pass: 1000),
+          _in(timers, transfer: 2000, passInFlight: true),
+          _passOut,
+        ];
+
+        await clock.reArm();
+        await timers.advance(const Duration(seconds: 1), _drain);
+        await timers.advance(const Duration(seconds: 1), _drain);
+
+        check(core.passes).equals(1);
+        check(core.transfers, because: 'the pass holds no guard').equals(1);
+      });
+    });
+
+    test('a pass asked for is released when the app goes behind', () {
+      return _run((timers, core, clock) async {
+        core.schedules = [_passOut];
+        var over = false;
+
+        final asked = clock.passNow().then((_) => over = true);
+        await _drain();
+        clock.cancel();
+        await asked;
+
+        check(over, because: 'Sync now would spin for ever').isTrue();
       });
     });
 
@@ -346,15 +404,28 @@ Future<void> _run(
   }
 }
 
-Schedule _in(FakeTimers timers, {int? pass, int? transfer, int? statusChange}) {
+Schedule _in(
+  FakeTimers timers, {
+  int? pass,
+  int? transfer,
+  int? statusChange,
+  bool passInFlight = false,
+}) {
   int? at(int? millis) =>
       millis == null ? null : timers.now.millisecondsSinceEpoch + millis;
   return Schedule(
     nextPassAt: at(pass),
+    passInFlight: passInFlight,
     nextTransferAt: at(transfer),
     nextStatusChangeAt: at(statusChange),
   );
 }
+
+/// Nothing due, and no record pass in flight.
+const _nothing = Schedule(passInFlight: false);
+
+/// Nothing due while a record pass is in flight.
+const _passOut = Schedule(passInFlight: true);
 
 /// A core that counts what the clock asked it for and answers a queued
 /// schedule, the last one over and over once the queue runs out.
@@ -365,7 +436,7 @@ final class _CountingCore {
   var scheduleReads = 0;
   var refusingSchedule = false;
   var refusingPass = false;
-  List<Schedule> schedules = const [Schedule()];
+  List<Schedule> schedules = const [_nothing];
 
   /// Set to keep a pass, or the status read that follows it, from
   /// answering: what a test asks the clock while an action is in
@@ -397,7 +468,7 @@ final class _CountingCore {
     if (refusingPass) {
       return const Reply.refused(failure: Failure.signedOut());
     }
-    return const Reply.passFinished(outcome: PassOutcome.completed());
+    return const Reply.accepted();
   }
 
   Reply _transfer() {

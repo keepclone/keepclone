@@ -21,7 +21,9 @@
 //! unset or the server does not answer.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use keepclone_core::application::{Command, CoreEvent, Failure, Reply};
+use keepclone_core::application::{
+    Command, CoreEvent, Failure, PassEnded, Reply,
+};
 use keepclone_core::{
     Phase, SecretString, SecureStore, SecureStoreError, Session, Storage,
 };
@@ -182,8 +184,21 @@ async fn the_facade_alone_gets_a_device_from_an_address_to_an_open_account() {
 
     let (reply, _) = shell.dispatch(7, Command::CreateNote).await;
     assert!(matches!(reply, Reply::NoteCreated { .. }), "{reply:?}");
-    let (reply, _) = shell.dispatch(8, Command::SyncPass).await;
-    assert!(matches!(reply, Reply::PassFinished { .. }), "{reply:?}");
+    let (reply, mut events) = shell.dispatch(8, Command::SyncPass).await;
+    assert_eq!(reply, Reply::Accepted);
+    while let Some(call) = shell.take_call() {
+        events.extend(shell.arrived(call.await).await);
+    }
+    let ended = events.iter().any(|event| {
+        matches!(
+            event,
+            CoreEvent::PassFinished {
+                command_id: 8,
+                ended: PassEnded::Record { .. },
+            }
+        )
+    });
+    assert!(ended, "{events:?}");
 
     let (reply, events) = shell.dispatch(9, Command::SignOut).await;
     assert_eq!(reply, Reply::Done);

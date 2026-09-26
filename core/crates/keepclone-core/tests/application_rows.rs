@@ -13,7 +13,7 @@ use keepclone_core::application::{
 use keepclone_core::{Application, NoteOperation, SettingValue};
 use two_devices::{
     CADENCE, TwoDevices, a_note_behind_the_horizon, create_note, pass, send,
-    send_as, status, status_events, sync, titled_note, type_body,
+    send_as, status, status_events, sync, sync_as, titled_note, type_body,
 };
 
 /// The rows the core answers, held and quarantined.
@@ -224,8 +224,8 @@ fn a_horizon_copy_raises_one_notice_naming_both_sides() {
     let note_id = a_note_behind_the_horizon(&devices, &mut behind, &mut ahead);
     let mut shell = Application::new(behind);
 
-    let (_, first) = send_as(&mut shell, 1, Command::SyncPass);
-    let (_, again) = send_as(&mut shell, 2, Command::SyncPass);
+    let (_, first) = sync_as(&mut shell, 1);
+    let (_, again) = sync_as(&mut shell, 2);
 
     let raised: Vec<_> = first
         .iter()
@@ -307,7 +307,7 @@ fn text_typed_in_an_open_note_purged_elsewhere_is_kept_as_a_copy() {
     let note_id = an_open_note_purged_elsewhere(&devices, &mut here);
     let mut shell = Application::new(here);
 
-    let (_, events) = send_as(&mut shell, 1, Command::SyncPass);
+    let (_, events) = sync_as(&mut shell, 1);
 
     let raised: Vec<_> = events
         .iter()
@@ -344,7 +344,7 @@ fn an_editor_open_on_a_note_purged_elsewhere_is_told_it_moved_then_refused() {
     };
     assert_eq!(send(&mut shell, opened.clone()), Reply::Done);
 
-    let (_, events) = send_as(&mut shell, 1, Command::SyncPass);
+    let (_, events) = sync_as(&mut shell, 1);
 
     assert!(events.contains(&CoreEvent::NoteChanged {
         note_id: note_id.clone(),

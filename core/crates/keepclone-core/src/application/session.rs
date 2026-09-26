@@ -20,7 +20,7 @@ use super::messages::{
     Command, CoreEvent, Failure, NoAccountCause, PassEnded, Phase, Reply,
     ServerDescription,
 };
-use super::{Application, Arrival, Call};
+use super::{Answering, Application, Arrival, Call};
 use crate::account::SystemClock;
 use crate::device::account_settings_id;
 use crate::enrolment::{
@@ -53,6 +53,9 @@ pub struct Session<
     http: H,
     secrets: S,
     clock: C,
+    /// The replies of parked commands not yet taken: those whose calls
+    /// came back, and those an account closing under them refused.
+    answers: Vec<(u64, Reply)>,
 }
 
 /// What the session is holding: the lifecycle, or the open account.
@@ -84,7 +87,7 @@ impl<S: SecureStore + Clone> Session<S> {
 impl<S, H, C> Session<S, H, C>
 where
     S: SecureStore + Clone,
-    H: Http + Clone,
+    H: Http + Clone + 'static,
     C: Clock + Clone + 'static,
 {
     /// As [`Session::new`], over the ports given by name.
@@ -101,23 +104,61 @@ where
             http,
             secrets,
             clock,
+            answers: Vec::new(),
         })
     }
 
-    /// One command, its answer, and every event it raised.
+    /// One command, answered now or parked on its call, and every event
+    /// it raised.
     ///
     /// A command that does not fit the phase is refused rather than
     /// attempted, so nothing it would have written is written. What fits
     /// is either answered here or handed to the [`Application`]
-    /// unchanged.
+    /// unchanged ([`Application::serve`]).
+    pub async fn serve(
+        &mut self,
+        command_id: u32,
+        command: Command,
+    ) -> (Answering, Vec<CoreEvent>) {
+        if let Some(failure) = self.out_of_phase(&command) {
+            return (Answering::now(refused(failure)), Vec::new());
+        }
+        if parks(&command) {
+            return self.delegate_parked(command_id, command).await;
+        }
+        let (reply, events) = self.dispatch_now(command_id, command).await;
+        (Answering::now(reply), events)
+    }
+
+    /// One command, its answer, and every event it raised, a parked
+    /// command's call driven here to its answer: the whole command in
+    /// one call, for a caller that has nothing else to serve meanwhile.
     pub async fn dispatch(
         &mut self,
         command_id: u32,
         command: Command,
     ) -> (Reply, Vec<CoreEvent>) {
-        if let Some(failure) = self.out_of_phase(&command) {
-            return (refused(failure), Vec::new());
+        let (answering, mut events) = self.serve(command_id, command).await;
+        let parked = match answering {
+            Answering::Now(reply) => return (*reply, events),
+            Answering::Later { parked } => parked,
+        };
+        loop {
+            if let Some(reply) = self.take_answer(parked) {
+                return (reply, events);
+            }
+            let Some(call) = self.take_call_for(parked) else {
+                return (refused(lost()), events);
+            };
+            events.extend(self.arrived(call.await).await);
         }
+    }
+
+    async fn dispatch_now(
+        &mut self,
+        command_id: u32,
+        command: Command,
+    ) -> (Reply, Vec<CoreEvent>) {
         match command {
             Command::Start => self.start(command_id).await,
             Command::Phase => (Reply::Phase { phase: self.phase }, Vec::new()),
@@ -384,32 +425,69 @@ where
         (reply, events)
     }
 
-    /// The ticket of the call a transfer pass is waiting on; none while
-    /// no account is open or no pass is in flight. A binding holding a
-    /// call of another ticket holds a cancelled pass's, and drops it.
-    pub fn call_in_flight(&self) -> Option<u64> {
+    /// A command the application parks on its call, and nothing else: a
+    /// refusal whose failure says the server stopped accepting this
+    /// device is acted on when the reply comes ([`Session::arrived`]).
+    async fn delegate_parked(
+        &mut self,
+        command_id: u32,
+        command: Command,
+    ) -> (Answering, Vec<CoreEvent>) {
+        let Held::Open(application) = &mut self.held else {
+            return (Answering::now(refused(lost())), Vec::new());
+        };
+        application.serve(command_id, command).await
+    }
+
+    /// Every call something waits on, by ticket; none while no account
+    /// is open. A binding holding a call of another ticket holds a
+    /// cancelled one's, and drops it.
+    pub fn calls_in_flight(&self) -> Vec<u64> {
         match &self.held {
-            Held::Open(application) => application.call_in_flight(),
-            _ => None,
+            Held::Open(application) => application.calls_in_flight(),
+            _ => Vec::new(),
         }
     }
 
-    /// A call's answer: the transfer pass's next step and what it
-    /// raised. An answer no pass is waiting on — its pass cancelled, its
-    /// account signed out — writes nothing and raises nothing.
+    /// A call's answer: the step or the reply of what waits on it, and
+    /// what it raised. An answer nothing waits on — its pass cancelled,
+    /// its account signed out — writes nothing and raises nothing.
     ///
-    /// **A step that ends signed out is a refused command**, and does
-    /// here what [`Session::delegate`] does after one: the token entry
-    /// goes and the phase moves.
+    /// **A step that ends signed out is a refused command**, and so is a
+    /// parked command's reply saying so: each does here what
+    /// [`Session::delegate`] does after one — the token entry goes and
+    /// the phase moves.
     pub async fn arrived(&mut self, arrival: Arrival) -> Vec<CoreEvent> {
         let Held::Open(application) = &mut self.held else {
             return Vec::new();
         };
         let mut events = application.arrived(arrival);
-        if ended_signed_out(&events) {
+        let answered = application.take_answers();
+        let told_signed_out =
+            answered.iter().any(|(_, reply)| says_signed_out(reply));
+        self.answers.extend(answered);
+        if ended_signed_out(&events) || told_signed_out {
             events.extend(self.the_server_signed_this_device_out().await);
         }
         events
+    }
+
+    /// The replies of parked commands whose calls came back, or which the
+    /// account closing under them refused, by the id
+    /// [`Answering::Later`] named, once each.
+    pub fn take_answers(&mut self) -> Vec<(u64, Reply)> {
+        if let Held::Open(application) = &mut self.held {
+            self.answers.extend(application.take_answers());
+        }
+        mem::take(&mut self.answers)
+    }
+
+    fn take_answer(&mut self, parked: u64) -> Option<Reply> {
+        if let Held::Open(application) = &mut self.held {
+            self.answers.extend(application.take_answers());
+        }
+        let at = self.answers.iter().position(|(id, _)| *id == parked)?;
+        Some(self.answers.remove(at).1)
     }
 
     /// The server refuses this device's token.
@@ -450,14 +528,15 @@ where
         self.closing().map(|(enrolment, _)| enrolment)
     }
 
-    /// [`Session::closed`], and the end of the transfer pass the account
-    /// was holding in flight.
+    /// [`Session::closed`], and the end of the passes the account was
+    /// holding in flight and of the commands parked on a call, each
+    /// answered [`Failure::NoAccount`].
     ///
-    /// **The pass is cancelled only once the editors have closed**, so a
-    /// close that fails — and the refused command it answers — leaves
-    /// the pass in flight and raises nothing; and before the account is
-    /// let go of, so the cancel comes ahead of any clearing (`B033`) and
-    /// a call that outlives the account answers into nothing.
+    /// **The passes are cancelled only once the editors have closed**, so
+    /// a close that fails — and the refused command it answers — leaves
+    /// them in flight and raises nothing; and before the account is let
+    /// go of, so the cancel comes ahead of any clearing (`B033`) and a
+    /// call that outlives the account answers into nothing.
     fn closing(
         &mut self,
     ) -> Result<(Enrolment<H, S>, Vec<CoreEvent>), Failure> {
@@ -468,7 +547,10 @@ where
                     self.held = Held::Open(application);
                     return Err(super::refusal(error));
                 }
-                let cancelled = application.cancel_transfer();
+                let mut cancelled = application.cancel_transfer();
+                cancelled.extend(application.cancel_record());
+                application.refuse_parked(&Failure::NoAccount);
+                self.answers.extend(application.take_answers());
                 let storage = application.into_account().close();
                 let enrolment = Enrolment::new(
                     storage,
@@ -489,12 +571,21 @@ where
     H: Http + Clone + 'static,
     C: Clock + Clone + 'static,
 {
-    /// The call the open account's transfer pass is waiting to send,
-    /// once ([`Application::take_call`]). A binding asks after every
-    /// command and every answer it hands back.
+    /// The next call the open account is waiting to send, once
+    /// ([`Application::take_call`]). A binding asks after every command
+    /// and every answer it hands back, until this answers none.
     pub fn take_call(&mut self) -> Option<Call> {
         match &mut self.held {
             Held::Open(application) => application.take_call(),
+            _ => None,
+        }
+    }
+
+    /// The call a parked command waits on, for [`Session::dispatch`],
+    /// which drives that command's calls and no one else's.
+    fn take_call_for(&mut self, parked: u64) -> Option<Call> {
+        match &mut self.held {
+            Held::Open(application) => application.take_parked_call(parked),
             _ => None,
         }
     }
@@ -524,8 +615,8 @@ fn left_by_the_servers_drop() -> Phase {
 }
 
 /// Whether the answer says the server has stopped accepting this
-/// device: a refusal on a call that carried the token, or a record pass
-/// ending there. A transfer pass ends in an event ([`ended_signed_out`]).
+/// device: a refusal on a call that carried the token, or the exit flush
+/// ending there. A pass ends in an event ([`ended_signed_out`]).
 fn says_signed_out(reply: &Reply) -> bool {
     matches!(
         reply,
@@ -537,18 +628,20 @@ fn says_signed_out(reply: &Reply) -> bool {
     )
 }
 
-/// Whether a transfer pass ended signed out among these events.
+/// Whether a pass ended signed out among these events.
 ///
-/// **Both passes, because both carry the token.** A transfer answers
+/// **Both passes, because both carry the token.** Each answers
 /// `Accepted` and ends in a [`CoreEvent::PassFinished`], and a device
-/// the server has stopped accepting would otherwise go on asking for
-/// pictures with a token nothing honours.
+/// the server has stopped accepting would otherwise go on asking with a
+/// token nothing honours.
 fn ended_signed_out(events: &[CoreEvent]) -> bool {
     events.iter().any(|event| {
         matches!(
             event,
             CoreEvent::PassFinished {
-                ended: PassEnded::Transfer {
+                ended: PassEnded::Record {
+                    outcome: super::PassOutcome::SignedOut
+                } | PassEnded::Transfer {
                     transfer: super::Transfer {
                         outcome: super::PassOutcome::SignedOut,
                         ..
@@ -560,6 +653,16 @@ fn ended_signed_out(events: &[CoreEvent]) -> bool {
             }
         )
     })
+}
+
+/// The commands the application parks on their call.
+fn parks(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Devices
+            | Command::RevokeDevice { .. }
+            | Command::AttachmentBytes { .. }
+    )
 }
 
 /// What the server said about itself, with the verdict derived here.

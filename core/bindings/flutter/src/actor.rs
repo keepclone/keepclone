@@ -7,40 +7,45 @@
 //! thread, every command is a message with a reply channel, and only
 //! data crosses.
 //!
-//! That thread owns the tokio runtime too: awaiting a pass outside one
+//! That thread owns the tokio runtime too: awaiting a call outside one
 //! panics with "there is no reactor running"
 //! (`core/doc/architecture/sync.md`), and nothing above this module
 //! needs to know a runtime exists.
 //!
-//! **The loop waits at its inbox, never at the network.** A transfer
-//! pass answers `Accepted` and leaves a call behind; the loop spawns it
-//! on the same thread, beside itself, and serves the next envelope. The
-//! call owns a clone of the port and its request and nothing of the
-//! session, so the session stays a plain `&mut` of the loop's, and a
-//! borrow held across the wait does not compile. When the call comes
-//! back it posts its answer into the same inbox, behind whatever was
-//! queued before it, and the session takes the pass's next step there.
+//! **The loop waits at its inbox, never at the network.** A pass answers
+//! `Accepted` and leaves a call behind; a device list, a revocation or a
+//! picture's download is parked on its call and answered later. The
+//! loop spawns each call on the same thread, beside itself, and serves
+//! the next envelope. A call owns a clone of the port and its request
+//! and nothing of the session, so the session stays a plain `&mut` of
+//! the loop's, and a borrow held across the wait does not compile. When
+//! a call comes back it posts its answer into the same inbox, behind
+//! whatever was queued before it, and the session takes the next step
+//! there — or answers the parked command, on the reply channel the loop
+//! kept for it.
 //!
 //! ```text
-//! SD  a keystroke while a download is out
+//! SD  a keystroke while a pull page is out
 //!
 //!  Dart        inbox / loop               session           call task
-//!   Transfer ->| dispatch --------------->| free; GET x      |
-//!   <- Accepted| spawn_local(call) --------------------------> GET x ..
-//!   Edit ----->| dispatch --------------->| merge (1 tx)     |
+//!   SyncPass ->| serve ------------------>| step; POST pull  |
+//!   <- Accepted| spawn_local(call) --------------------------> POST ..
+//!   Edit ----->| serve ------------------>| merge (1 tx)     |
 //!   <- Edited  |                          |                  |
 //!              |<----------- Arrived { answer }, posted -----|
-//!              | arrived ---------------->| store (1 tx); end
-//!   <- events, PassFinished
+//!              | arrived ---------------->| page + cursor (1 tx);
+//!              |                          | open notes refreshed
+//!   <- events  |                          | next call, or the end
 //! ```
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread;
 
 use keepclone_core::application::messages::{Command, CoreEvent, Reply};
-use keepclone_core::application::{Arrival, Call};
+use keepclone_core::application::{Answering, Arrival, Call};
 use keepclone_core::{Session, Storage};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{
@@ -61,8 +66,8 @@ pub(crate) trait EventSink: Send {
     fn push(&self, event: CoreEvent);
 }
 
-/// What reaches the thread's mailbox: `A` is what a transfer call's
-/// answer is, [`Arrival`] for the session.
+/// What reaches the thread's mailbox: `A` is what a call's answer is,
+/// [`Arrival`] for the session.
 enum Envelope<A = Arrival> {
     Dispatch {
         command_id: u32,
@@ -76,8 +81,7 @@ enum Envelope<A = Arrival> {
         store: Box<dyn ShellStore>,
         answer: Sender<()>,
     },
-    /// A transfer call's answer, posted by the call itself from this
-    /// thread.
+    /// A call's answer, posted by the call itself from this thread.
     Arrived(A),
 }
 
@@ -235,14 +239,11 @@ fn run(
     if opened.send(Ok(())).is_err() {
         return;
     }
-    let serving = Serving {
-        session,
-        secrets,
-        sink,
-        poster,
-        call: None,
-    };
-    serve(inbox, &runtime, serving);
+    serve(
+        inbox,
+        &runtime,
+        Serving::new(session, secrets, sink, poster),
+    );
 }
 
 /// The database, and the session over it. `Session::new` defaults the
@@ -263,9 +264,8 @@ fn open(
 }
 
 /// The loop, on a `LocalSet` over the thread's runtime: every await it
-/// makes — the inbox, a command's own — lets the transfer call spawned
-/// beside it make progress, so a call's bound runs while a record pass
-/// is held too.
+/// makes — the inbox, a command's own — lets the calls spawned beside it
+/// make progress, so a call's bound runs while a command is served.
 fn serve<S: Served>(
     inbox: UnboundedReceiver<Envelope<S::Arrival>>,
     runtime: &Runtime,
@@ -275,41 +275,45 @@ fn serve<S: Served>(
 }
 
 /// What the loop asks of the session. A trait so the loop can be proved
-/// over a stand-in whose call a test holds: the session's own transfer
-/// needs an open account, and that needs a server to enrol on.
+/// over a stand-in whose calls a test holds: the session's own passes
+/// need an open account, and that needs a server to enrol on.
 pub(crate) trait Served {
-    /// A transfer pass's call, `'static`: it holds nothing of this.
+    /// A call, `'static`: it holds nothing of this.
     type Call: Future<Output = Self::Arrival> + 'static;
     type Arrival: Send + 'static;
 
-    fn dispatch(
+    /// One command, answered now or parked on a call.
+    fn serve(
         &mut self,
         command_id: u32,
         command: Command,
-    ) -> impl Future<Output = (Reply, Vec<CoreEvent>)>;
+    ) -> impl Future<Output = (Answering, Vec<CoreEvent>)>;
 
     fn arrived(
         &mut self,
         arrival: Self::Arrival,
     ) -> impl Future<Output = Vec<CoreEvent>>;
 
-    /// The call waiting to go out, and its ticket.
+    /// The next call waiting to go out, and its ticket.
     fn take_call(&mut self) -> Option<(u64, Self::Call)>;
 
-    /// The ticket of the call a pass waits on.
-    fn call_in_flight(&self) -> Option<u64>;
+    /// The tickets of every call something waits on.
+    fn calls_in_flight(&self) -> Vec<u64>;
+
+    /// The replies of parked commands, by the id their `Later` named.
+    fn take_answers(&mut self) -> Vec<(u64, Reply)>;
 }
 
 impl Served for Session<ShellSecrets> {
     type Call = Call;
     type Arrival = Arrival;
 
-    fn dispatch(
+    fn serve(
         &mut self,
         command_id: u32,
         command: Command,
-    ) -> impl Future<Output = (Reply, Vec<CoreEvent>)> {
-        Session::dispatch(self, command_id, command)
+    ) -> impl Future<Output = (Answering, Vec<CoreEvent>)> {
+        Session::serve(self, command_id, command)
     }
 
     fn arrived(
@@ -323,13 +327,17 @@ impl Served for Session<ShellSecrets> {
         Session::take_call(self).map(|call| (call.ticket(), call))
     }
 
-    fn call_in_flight(&self) -> Option<u64> {
-        Session::call_in_flight(self)
+    fn calls_in_flight(&self) -> Vec<u64> {
+        Session::calls_in_flight(self)
+    }
+
+    fn take_answers(&mut self) -> Vec<(u64, Reply)> {
+        Session::take_answers(self)
     }
 }
 
-/// The loop's own state: the session, the sink, and the one transfer
-/// call it has spawned.
+/// The loop's own state: the session, the sink, the calls it has
+/// spawned, and the reply channels of the commands parked on one.
 struct Serving<S: Served> {
     session: S,
     secrets: ShellSecrets,
@@ -337,11 +345,30 @@ struct Serving<S: Served> {
     /// Weak, so the calls in flight do not keep the inbox open once
     /// every handle on the actor is gone.
     poster: WeakUnboundedSender<Envelope<S::Arrival>>,
-    /// The call out, by ticket, and the task sending it.
-    call: Option<(u64, JoinHandle<()>)>,
+    /// Each call out, by ticket, and the task sending it.
+    calls: BTreeMap<u64, JoinHandle<()>>,
+    /// The reply channel of each parked command, by the id its `Later`
+    /// named.
+    replies: BTreeMap<u64, Sender<Reply>>,
 }
 
 impl<S: Served> Serving<S> {
+    fn new(
+        session: S,
+        secrets: ShellSecrets,
+        sink: Box<dyn EventSink>,
+        poster: WeakUnboundedSender<Envelope<S::Arrival>>,
+    ) -> Self {
+        Self {
+            session,
+            secrets,
+            sink,
+            poster,
+            calls: BTreeMap::new(),
+            replies: BTreeMap::new(),
+        }
+    }
+
     async fn run(mut self, mut inbox: UnboundedReceiver<Envelope<S::Arrival>>) {
         while let Some(envelope) = inbox.recv().await {
             self.serve(envelope).await;
@@ -364,9 +391,9 @@ impl<S: Served> Serving<S> {
                 command,
                 answer,
             } => {
-                let dispatched = self.session.dispatch(command_id, *command);
-                let (reply, events) = dispatched.await;
-                self.follow_the_call();
+                let served = self.session.serve(command_id, *command);
+                let (answering, events) = served.await;
+                self.follow_the_calls();
                 // The events first and the answer after, always. Dart
                 // mints the command id, so a shell recognises its own
                 // echo on the stream before the call it made has
@@ -374,22 +401,31 @@ impl<S: Served> Serving<S> {
                 // each other, and this is the order that needs no
                 // counting of commands in flight.
                 self.push(events);
-                let _ = answer.send(reply);
+                match answering {
+                    Answering::Now(reply) => {
+                        let _ = answer.send(*reply);
+                    }
+                    Answering::Later { parked } => {
+                        self.replies.insert(parked, answer);
+                    }
+                }
+                self.answer_the_parked();
             }
             Envelope::Arrived(arrival) => {
                 let events = self.session.arrived(arrival).await;
-                self.follow_the_call();
+                self.follow_the_calls();
                 self.push(events);
+                self.answer_the_parked();
             }
         }
     }
 
-    /// Spawns the call the session left waiting, if it left one, and
-    /// aborts the one it holds once the session waits on another or on
-    /// none: a cancelled pass's call is dropped, and with it the
-    /// request, so an upload goes whole again on a later pass.
-    fn follow_the_call(&mut self) {
-        if let Some((ticket, call)) = self.session.take_call() {
+    /// Spawns every call the session left waiting, and aborts each one it
+    /// holds that nothing waits on any more: a cancelled pass's call is
+    /// dropped, and with it the request, so an upload goes whole again on
+    /// a later pass.
+    fn follow_the_calls(&mut self) {
+        while let Some((ticket, call)) = self.session.take_call() {
             let poster = self.poster.clone();
             let sending = tokio::task::spawn_local(async move {
                 let arrival = call.await;
@@ -397,17 +433,32 @@ impl<S: Served> Serving<S> {
                     let _ = inbox.send(Envelope::Arrived(arrival));
                 }
             });
-            if let Some((_, replaced)) = self.call.replace((ticket, sending)) {
+            if let Some(replaced) = self.calls.insert(ticket, sending) {
                 replaced.abort();
             }
         }
-        let waited_on = self.session.call_in_flight();
-        let stale = self
-            .call
-            .as_ref()
-            .is_some_and(|(ticket, _)| Some(*ticket) != waited_on);
-        if stale && let Some((_, sending)) = self.call.take() {
-            sending.abort();
+        let waited_on = self.session.calls_in_flight();
+        let stale: Vec<u64> = self
+            .calls
+            .keys()
+            .filter(|ticket| !waited_on.contains(ticket))
+            .copied()
+            .collect();
+        for ticket in stale {
+            if let Some(sending) = self.calls.remove(&ticket) {
+                sending.abort();
+            }
+        }
+    }
+
+    /// Each parked command whose reply came, answered on the channel its
+    /// dispatch left. A caller that went away — a hot restart — leaves a
+    /// channel nobody reads, and the reply is dropped with it.
+    fn answer_the_parked(&mut self) {
+        for (parked, reply) in self.session.take_answers() {
+            if let Some(answer) = self.replies.remove(&parked) {
+                let _ = answer.send(reply);
+            }
         }
     }
 
@@ -431,7 +482,6 @@ fn runtime() -> Result<Runtime, CoreUnavailable> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use std::collections::BTreeMap;
     use std::pin::Pin;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::mpsc::Receiver;
@@ -453,74 +503,102 @@ mod tests {
     };
     use crate::secrets::StoreCall;
 
-    // ---- the loop over a stand-in whose transfer call the test holds ----
+    // ---- the loop over a stand-in whose calls the test holds ----------
 
     /// **The load-bearing claim**: the loop serves a keystroke while a
-    /// transfer's call is out, and the pass's end reaches the sink only
-    /// once the call's answer is in. Serving each command to its end
-    /// before the next, as a loop that blocked on its dispatch did, the
-    /// keystroke waits for the pass and this fails.
+    /// record pass's page is out, and the pass's end reaches the sink
+    /// only once the page's answer is in. A loop that awaited the pass
+    /// inside its command — the record pass held — answers the keystroke
+    /// only after the pass, and this fails.
+    #[test]
+    fn a_keystroke_is_answered_while_a_record_pass_is_out() {
+        let holds = Holds::new();
+        let sink = Recorder::default();
+        let actor = serving_a_stand_in(&holds, &sink);
+        let accepted = answered_within(&actor, 1, Command::SyncPass);
+
+        let typed = answered_within(&actor, 2, a_keystroke());
+
+        assert_eq!(accepted, Some(Reply::Accepted));
+        assert_eq!(typed, Some(Reply::Done));
+        assert!(sink.events().is_empty(), "the pass has not ended");
+        holds.release(Held::Record);
+        assert_eq!(sink.wait_for(1), vec![record_ended(1)]);
+    }
+
     #[test]
     fn a_keystroke_is_answered_while_a_transfer_call_is_out() {
         let holds = Holds::new();
         let sink = Recorder::default();
         let actor = serving_a_stand_in(&holds, &sink);
-        let transfer = Command::TransferPass;
-        let accepted = answered_within(&actor, 1, transfer, A_MOMENT);
+        let accepted = answered_within(&actor, 1, Command::TransferPass);
 
-        let typed = answered_within(&actor, 2, a_keystroke(), A_MOMENT);
+        let typed = answered_within(&actor, 2, a_keystroke());
 
         assert_eq!(accepted, Some(Reply::Accepted));
         assert_eq!(typed, Some(Reply::Done));
         assert!(sink.events().is_empty(), "the pass has not ended");
-        holds.release_the_call();
+        holds.release(Held::Transfer);
         assert_eq!(sink.wait_for(1), vec![transfer_ended(1)]);
     }
 
-    /// A call spawned beside the loop is polled while a command the loop
-    /// is serving waits on its own await, so its bound keeps running;
-    /// its answer is served after that command, in arrival order.
+    /// Both passes out at once, each with its own call: each ends when
+    /// its own answer is in, in the order the answers come.
     #[test]
-    fn a_transfer_call_runs_while_a_record_pass_waits() {
+    fn a_record_pass_and_a_transfer_are_out_at_once_and_end_apart() {
         let holds = Holds::new();
         let sink = Recorder::default();
         let actor = serving_a_stand_in(&holds, &sink);
-        actor.dispatch(1, Command::TransferPass).unwrap();
-        let passing =
-            dispatched_in_the_background(&actor, 2, Command::SyncPass);
-        wait_until(&holds.pass_started);
+        answered_within(&actor, 1, Command::TransferPass).unwrap();
+        answered_within(&actor, 2, Command::SyncPass).unwrap();
 
-        holds.release_the_call();
-        wait_until(&holds.landed);
-        let answered_meanwhile = passing.try_recv().is_ok();
-        let ended_meanwhile = !sink.events().is_empty();
-        holds.release_the_pass();
+        holds.release(Held::Record);
+        let first = sink.wait_for(1);
+        holds.release(Held::Transfer);
 
-        assert!(!answered_meanwhile, "the record pass still held");
-        assert!(!ended_meanwhile, "the answer waits behind the pass");
-        let passed = passing.recv_timeout(A_WHILE).unwrap().unwrap();
-        assert!(matches!(passed, Reply::PassFinished { .. }), "{passed:?}");
-        assert_eq!(sink.wait_for(1), vec![transfer_ended(1)]);
+        assert_eq!(first, vec![record_ended(2)]);
+        assert_eq!(sink.wait_for(2), vec![record_ended(2), transfer_ended(1)]);
+    }
+
+    /// A command parked on its call is answered with its own reply when
+    /// the call comes back, and every command sent after it is answered
+    /// meanwhile.
+    #[test]
+    fn a_parked_command_is_answered_when_its_call_comes_back() {
+        let holds = Holds::new();
+        let sink = Recorder::default();
+        let actor = serving_a_stand_in(&holds, &sink);
+        let listing = dispatched_in_the_background(&actor, 1, Command::Devices);
+        wait_until(&holds.parked);
+
+        let typed = answered_within(&actor, 2, a_keystroke());
+        let listed_meanwhile = listing.try_recv().is_ok();
+        holds.release(Held::Devices);
+
+        assert_eq!(typed, Some(Reply::Done));
+        assert!(!listed_meanwhile, "the list waits for its call");
+        let listed = listing.recv_timeout(A_WHILE).unwrap().unwrap();
+        assert_eq!(listed, Reply::Devices { devices: vec![] });
     }
 
     /// A cancel drops the call: it is never polled again, so its answer
     /// is never posted, and the pass ends once, cancelled.
     #[test]
-    fn a_cancelled_transfers_call_is_dropped_and_never_answers() {
+    fn a_cancelled_passs_call_is_dropped_and_never_answers() {
         let holds = Holds::new();
         let sink = Recorder::default();
         let actor = serving_a_stand_in(&holds, &sink);
-        actor.dispatch(1, Command::TransferPass).unwrap();
+        answered_within(&actor, 1, Command::SyncPass).unwrap();
         let background = Command::Lifecycle {
             event: LifecycleEvent::Background,
         };
 
-        let left = actor.dispatch(2, background).unwrap();
-        holds.release_the_call();
+        let left = answered_within(&actor, 2, background);
+        holds.release(Held::Record);
         thread::sleep(A_MOMENT);
 
-        assert_eq!(left, Reply::Done);
-        assert!(!holds.landed.load(Ordering::SeqCst), "the call ran on");
+        assert_eq!(left, Some(Reply::Done));
+        assert!(!holds.landed(Held::Record), "the call ran on");
         assert_eq!(
             sink.events(),
             vec![CoreEvent::PassFinished {
@@ -541,6 +619,15 @@ mod tests {
         }
     }
 
+    fn record_ended(command_id: u32) -> CoreEvent {
+        CoreEvent::PassFinished {
+            command_id,
+            ended: PassEnded::Record {
+                outcome: PassOutcome::Completed,
+            },
+        }
+    }
+
     fn transfer_ended(command_id: u32) -> CoreEvent {
         CoreEvent::PassFinished {
             command_id,
@@ -555,99 +642,119 @@ mod tests {
         }
     }
 
-    /// What the test holds of the stand-in: the transfer's call and the
-    /// record pass each wait until released, and each says how far it
-    /// got.
+    /// The three calls the stand-in makes, each held until the test
+    /// releases it; the ticket each carries is its index.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Held {
+        Transfer,
+        Record,
+        Devices,
+    }
+
+    const EVERY_HELD: [Held; 3] = [Held::Transfer, Held::Record, Held::Devices];
+
+    impl Held {
+        fn ticket(self) -> u64 {
+            self as u64
+        }
+    }
+
+    /// What the test holds of the stand-in: one release per call, and
+    /// whether each call's answer landed.
     struct Holds {
-        call: Mutex<Option<oneshot::Sender<()>>>,
-        pass: Mutex<Option<oneshot::Sender<()>>>,
-        waits: Mutex<Option<(oneshot::Receiver<()>, oneshot::Receiver<()>)>>,
-        landed: Arc<AtomicBool>,
-        pass_started: Arc<AtomicBool>,
+        releases: Mutex<Vec<Option<oneshot::Sender<()>>>>,
+        waits: Mutex<Option<Vec<oneshot::Receiver<()>>>>,
+        landed: Arc<[AtomicBool; 3]>,
+        parked: Arc<AtomicBool>,
     }
 
     impl Holds {
         fn new() -> Self {
-            let (call, call_waits) = oneshot::channel();
-            let (pass, pass_waits) = oneshot::channel();
+            let (releases, waits) = EVERY_HELD
+                .iter()
+                .map(|_| oneshot::channel())
+                .map(|(release, wait)| (Some(release), wait))
+                .unzip();
             Self {
-                call: Mutex::new(Some(call)),
-                pass: Mutex::new(Some(pass)),
-                waits: Mutex::new(Some((call_waits, pass_waits))),
+                releases: Mutex::new(releases),
+                waits: Mutex::new(Some(waits)),
                 landed: Arc::default(),
-                pass_started: Arc::default(),
+                parked: Arc::default(),
             }
         }
 
-        fn release_the_call(&self) {
-            if let Some(call) = self.call.lock().unwrap().take() {
-                let _ = call.send(());
+        fn release(&self, held: Held) {
+            let index = usize::try_from(held.ticket()).unwrap();
+            if let Some(release) = self.releases.lock().unwrap()[index].take() {
+                let _ = release.send(());
             }
         }
 
-        fn release_the_pass(&self) {
-            if let Some(pass) = self.pass.lock().unwrap().take() {
-                let _ = pass.send(());
-            }
+        fn landed(&self, held: Held) -> bool {
+            let index = usize::try_from(held.ticket()).unwrap();
+            self.landed[index].load(Ordering::SeqCst)
         }
     }
 
     type StandInCall = Pin<Box<dyn Future<Output = u64>>>;
 
-    /// The one ticket the stand-in's call carries.
-    const TICKET: u64 = 7;
-
-    /// A session whose transfer pass parks on a call that waits for the
-    /// test, and whose record pass waits for it too; a lifecycle event
-    /// cancels the transfer, and every other command answers `Done`.
+    /// A session whose record pass and transfer each park on a call that
+    /// waits for the test, whose device list is parked the same way, and
+    /// whose lifecycle event cancels both passes; every other command
+    /// answers `Done`.
     struct StandIn {
-        call_waits: Option<oneshot::Receiver<()>>,
-        pass_waits: Option<oneshot::Receiver<()>>,
-        landed: Arc<AtomicBool>,
-        pass_started: Arc<AtomicBool>,
-        /// The pass in flight: the ticket it waits on, its command id.
-        parked: Option<u32>,
-        waiting: Option<StandInCall>,
+        waits: Vec<Option<oneshot::Receiver<()>>>,
+        landed: Arc<[AtomicBool; 3]>,
+        parked: Arc<AtomicBool>,
+        /// Each call in flight, and the command it answers for.
+        in_flight: BTreeMap<u64, u32>,
+        waiting: Vec<(u64, StandInCall)>,
+        answers: Vec<(u64, Reply)>,
     }
 
     impl StandIn {
-        fn transfer(&mut self, command_id: u32) -> Reply {
-            if self.parked.is_some() {
-                return Reply::Accepted;
+        fn park(&mut self, held: Held, command_id: u32) -> Answering {
+            let ticket = held.ticket();
+            if self.in_flight.contains_key(&ticket) {
+                return Answering::now(Reply::Accepted);
             }
-            self.parked = Some(command_id);
-            let waits = self.call_waits.take();
+            self.in_flight.insert(ticket, command_id);
+            let index = usize::try_from(ticket).unwrap();
+            let wait = self.waits[index].take();
             let landed = self.landed.clone();
-            self.waiting = Some(Box::pin(async move {
-                if let Some(waits) = waits {
-                    let _ = waits.await;
+            self.waiting.push((
+                ticket,
+                Box::pin(async move {
+                    if let Some(wait) = wait {
+                        let _ = wait.await;
+                    }
+                    landed[index].store(true, Ordering::SeqCst);
+                    ticket
+                }),
+            ));
+            match held {
+                Held::Devices => {
+                    self.parked.store(true, Ordering::SeqCst);
+                    Answering::Later { parked: ticket }
                 }
-                landed.store(true, Ordering::SeqCst);
-                TICKET
-            }));
-            Reply::Accepted
-        }
-
-        async fn record_pass(&mut self) -> Reply {
-            self.pass_started.store(true, Ordering::SeqCst);
-            if let Some(waits) = self.pass_waits.take() {
-                let _ = waits.await;
-            }
-            Reply::PassFinished {
-                outcome: PassOutcome::Completed,
+                _ => Answering::now(Reply::Accepted),
             }
         }
 
         fn cancel(&mut self) -> Vec<CoreEvent> {
-            self.waiting = None;
-            self.parked
-                .take()
-                .map(|command_id| CoreEvent::PassFinished {
-                    command_id,
-                    ended: PassEnded::Cancelled,
-                })
-                .into_iter()
-                .collect()
+            let mut cancelled = Vec::new();
+            for held in [Held::Transfer, Held::Record] {
+                if let Some(command_id) = self.in_flight.remove(&held.ticket())
+                {
+                    cancelled.push(CoreEvent::PassFinished {
+                        command_id,
+                        ended: PassEnded::Cancelled,
+                    });
+                }
+            }
+            self.waiting
+                .retain(|(ticket, _)| *ticket == Held::Devices.ticket());
+            cancelled
         }
     }
 
@@ -655,18 +762,25 @@ mod tests {
         type Call = StandInCall;
         type Arrival = u64;
 
-        async fn dispatch(
+        async fn serve(
             &mut self,
             command_id: u32,
             command: Command,
-        ) -> (Reply, Vec<CoreEvent>) {
+        ) -> (Answering, Vec<CoreEvent>) {
             match command {
                 Command::TransferPass => {
-                    (self.transfer(command_id), Vec::new())
+                    (self.park(Held::Transfer, command_id), Vec::new())
                 }
-                Command::SyncPass => (self.record_pass().await, Vec::new()),
-                Command::Lifecycle { .. } => (Reply::Done, self.cancel()),
-                _ => (Reply::Done, Vec::new()),
+                Command::SyncPass => {
+                    (self.park(Held::Record, command_id), Vec::new())
+                }
+                Command::Devices => {
+                    (self.park(Held::Devices, command_id), Vec::new())
+                }
+                Command::Lifecycle { .. } => {
+                    (Answering::now(Reply::Done), self.cancel())
+                }
+                _ => (Answering::now(Reply::Done), Vec::new()),
             }
         }
 
@@ -674,22 +788,33 @@ mod tests {
             &mut self,
             ticket: u64,
         ) -> impl Future<Output = Vec<CoreEvent>> {
-            let ended = match self.parked {
-                Some(command_id) if ticket == TICKET => {
-                    self.parked = None;
+            let ended = match self.in_flight.remove(&ticket) {
+                Some(command_id) if ticket == Held::Transfer.ticket() => {
                     vec![transfer_ended(command_id)]
                 }
-                _ => Vec::new(),
+                Some(command_id) if ticket == Held::Record.ticket() => {
+                    vec![record_ended(command_id)]
+                }
+                Some(_) => {
+                    let devices = Reply::Devices { devices: vec![] };
+                    self.answers.push((ticket, devices));
+                    Vec::new()
+                }
+                None => Vec::new(),
             };
             async move { ended }
         }
 
         fn take_call(&mut self) -> Option<(u64, StandInCall)> {
-            self.waiting.take().map(|call| (TICKET, call))
+            self.waiting.pop()
         }
 
-        fn call_in_flight(&self) -> Option<u64> {
-            self.parked.map(|_| TICKET)
+        fn calls_in_flight(&self) -> Vec<u64> {
+            self.in_flight.keys().copied().collect()
+        }
+
+        fn take_answers(&mut self) -> Vec<(u64, Reply)> {
+            std::mem::take(&mut self.answers)
         }
     }
 
@@ -698,35 +823,29 @@ mod tests {
     fn serving_a_stand_in(holds: &Holds, sink: &Recorder) -> Actor<u64> {
         let (commands, inbox) = unbounded_channel();
         let poster = commands.downgrade();
-        let (call_waits, pass_waits) =
-            holds.waits.lock().unwrap().take().unwrap();
+        let waits = holds.waits.lock().unwrap().take().unwrap();
         let landed = holds.landed.clone();
-        let pass_started = holds.pass_started.clone();
+        let parked = holds.parked.clone();
         let sink: Box<dyn EventSink> = Box::new(sink.clone());
         thread::spawn(move || {
             let session = StandIn {
-                call_waits: Some(call_waits),
-                pass_waits: Some(pass_waits),
+                waits: waits.into_iter().map(Some).collect(),
                 landed,
-                pass_started,
-                parked: None,
-                waiting: None,
+                parked,
+                in_flight: BTreeMap::new(),
+                waiting: Vec::new(),
+                answers: Vec::new(),
             };
             let store = Box::new(FakeStore::holding_nothing());
-            let serving = Serving {
-                session,
-                secrets: ShellSecrets::new(store),
-                sink,
-                poster,
-                call: None,
-            };
+            let secrets = ShellSecrets::new(store);
+            let serving = Serving::new(session, secrets, sink, poster);
             serve(inbox, &runtime().unwrap(), serving);
         });
         Actor { commands }
     }
 
-    fn dispatched_in_the_background(
-        actor: &Actor<u64>,
+    fn dispatched_in_the_background<A: Send + 'static>(
+        actor: &Actor<A>,
         command_id: u32,
         command: Command,
     ) -> Receiver<Result<Reply, CoreUnavailable>> {
@@ -738,16 +857,27 @@ mod tests {
         answered
     }
 
-    /// The answer, if it came within `within`: a loop that is not
-    /// serving answers nothing.
-    fn answered_within(
-        actor: &Actor<u64>,
+    /// The answer, if it came within [`A_WHILE`]: a loop that is not
+    /// serving answers nothing, and the test fails instead of hanging.
+    fn answered_within<A: Send + 'static>(
+        actor: &Actor<A>,
         command_id: u32,
         command: Command,
-        within: Duration,
     ) -> Option<Reply> {
         let answered = dispatched_in_the_background(actor, command_id, command);
-        answered.recv_timeout(within).ok().and_then(Result::ok)
+        answered.recv_timeout(A_WHILE).ok().and_then(Result::ok)
+    }
+
+    /// The refusal a command came back with within [`A_WHILE`].
+    fn refused_within<A: Send + 'static>(
+        actor: &Actor<A>,
+        command_id: u32,
+        command: Command,
+    ) -> Result<Reply, CoreUnavailable> {
+        let answered = dispatched_in_the_background(actor, command_id, command);
+        answered
+            .recv_timeout(A_WHILE)
+            .expect("the actor answered within the bound")
     }
 
     fn wait_until(flag: &AtomicBool) {
@@ -757,6 +887,8 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
     }
+
+    // ---- the loop over a real session ---------------------------------
 
     /// Both orders leave the same end state, so the assertion has to be
     /// made **while the event is still in the sink**: the command is
@@ -773,11 +905,7 @@ mod tests {
         )
         .unwrap();
 
-        let commanding = actor.clone();
-        let (told, replied) = mpsc::channel();
-        let dispatching = thread::spawn(move || {
-            let _ = told.send(commanding.dispatch(1, Command::Start));
-        });
+        let replied = dispatched_in_the_background(&actor, 1, Command::Start);
 
         holding.wait_until_pushing();
         if let Ok(answered) = replied.recv_timeout(A_MOMENT) {
@@ -789,7 +917,6 @@ mod tests {
         holding.release();
 
         let reply = replied.recv_timeout(A_WHILE).unwrap().unwrap();
-        dispatching.join().unwrap();
         assert_eq!(reply, Reply::Started);
         assert_eq!(
             holding.events(),
@@ -804,7 +931,7 @@ mod tests {
         let database = Database::bound();
         let first = Recorder::default();
         let actor = spawn(&database, &first, FakeStore::holding_both());
-        actor.dispatch(1, Command::Start).unwrap();
+        answered_within(&actor, 1, Command::Start).unwrap();
 
         let second = Recorder::default();
         actor
@@ -813,9 +940,9 @@ mod tests {
                 Box::new(FakeStore::holding_nothing()),
             )
             .unwrap();
-        let reply = actor.dispatch(2, Command::Start).unwrap();
+        let reply = answered_within(&actor, 2, Command::Start);
 
-        assert_eq!(reply, Reply::Started);
+        assert_eq!(reply, Some(Reply::Started));
         assert_eq!(
             second.events(),
             vec![CoreEvent::PhaseChanged {
@@ -834,7 +961,7 @@ mod tests {
             Box::new(FakeStore::holding_both()),
         )
         .unwrap();
-        actor.dispatch(1, Command::Start).unwrap();
+        answered_within(&actor, 1, Command::Start).unwrap();
 
         let live = Recorder::default();
         actor
@@ -843,9 +970,9 @@ mod tests {
                 Box::new(FakeStore::holding_nothing()),
             )
             .unwrap();
-        let reply = actor.dispatch(2, Command::Start).unwrap();
+        let reply = answered_within(&actor, 2, Command::Start);
 
-        assert_eq!(reply, Reply::Started);
+        assert_eq!(reply, Some(Reply::Started));
         assert_eq!(
             live.events(),
             vec![CoreEvent::PhaseChanged {
@@ -860,9 +987,9 @@ mod tests {
         let sink = Recorder::default();
         let actor = spawn(&database, &sink, FakeStore::unreachable());
 
-        let reply = actor.dispatch(1, Command::Start).unwrap();
+        let reply = answered_within(&actor, 1, Command::Start);
 
-        let Reply::Refused { failure } = reply else {
+        let Some(Reply::Refused { failure }) = reply else {
             panic!("a store that cannot be reached is a refusal: {reply:?}");
         };
         assert!(
@@ -877,9 +1004,9 @@ mod tests {
         let sink = Recorder::default();
         let actor = spawn(&database, &sink, FakeStore::throwing());
 
-        let reply = actor.dispatch(1, Command::Start).unwrap();
+        let reply = answered_within(&actor, 1, Command::Start);
 
-        let Reply::Refused { failure } = reply else {
+        let Some(Reply::Refused { failure }) = reply else {
             panic!("an adapter that threw is a refusal: {reply:?}");
         };
         assert!(
@@ -894,8 +1021,8 @@ mod tests {
         let sink = Recorder::default();
         let actor = spawn(&database, &sink, FakeStore::falling_over());
 
-        let during = actor.dispatch(1, Command::Start);
-        let after = actor.dispatch(2, Command::Phase);
+        let during = refused_within(&actor, 1, Command::Start);
+        let after = refused_within(&actor, 2, Command::Phase);
 
         assert_eq!(kind_of(during), CoreUnavailableKind::Stopped);
         assert_eq!(kind_of(after), CoreUnavailableKind::Stopped);

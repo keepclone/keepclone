@@ -24,8 +24,8 @@ use keepclone_document::{
     AttachmentRef, Document, Edit, MetaKey, MetaValue, Note,
 };
 use keepclone_sync::{
-    Answer, BlobState, Clock, Downloaded, Http, Request, SyncError,
-    TransferStep, Undelivered,
+    Answer, BlobState, Clock, DownloadStart, Downloaded, Http, Request,
+    SyncError, TransferStep, Undelivered,
 };
 
 use super::{
@@ -54,6 +54,18 @@ pub struct UndeliveredAttachments {
 pub struct TransferStepped {
     pub moved: TransferMoved,
     pub next: Result<TransferNext, AccountError>,
+}
+
+/// How a picture's bytes are asked for: answered from this device, or a
+/// download to send.
+pub enum BytesStart {
+    Answered(Result<Vec<u8>, AccountError>),
+    /// The download, and the clock reading its answer's wait counts from;
+    /// its answer goes to [`Account::attachment_bytes_answered`].
+    Call {
+        request: Request,
+        sent_at: i64,
+    },
 }
 
 /// Where a transfer pass stands after a step that did not fail.
@@ -167,7 +179,23 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     }
 
     /// The picture at `address`, opened: this device's bytes, or one
-    /// download for what it does not hold.
+    /// download for what it does not hold —
+    /// [`Account::attachment_bytes_start`] and
+    /// [`Account::attachment_bytes_answered`] in one call.
+    pub async fn attachment_bytes(
+        &mut self,
+        address: &str,
+    ) -> Result<Vec<u8>, AccountError> {
+        let (request, sent_at) = match self.attachment_bytes_start(address) {
+            BytesStart::Answered(answered) => return answered,
+            BytesStart::Call { request, sent_at } => (request, sent_at),
+        };
+        let answer = self.engine.http().send(request).await;
+        self.attachment_bytes_answered(address, sent_at, answer)
+    }
+
+    /// The picture at `address` when this device holds it or knows it is
+    /// gone, and otherwise the download to send.
     ///
     /// Every way this can fail is a variant a shell shows differently:
     /// [`AccountError::BlobNotYetStored`] draws the reserved space and
@@ -176,20 +204,63 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Asking also puts the address on what a transfer pass fetches, so
     /// a device that keeps only what it draws gets the bytes without
     /// this call being made a second time.
-    pub async fn attachment_bytes(
+    pub fn attachment_bytes_start(&mut self, address: &str) -> BytesStart {
+        match self.held_bytes(address) {
+            Ok(Some(answered)) => return BytesStart::Answered(answered),
+            Ok(None) => {}
+            Err(error) => return BytesStart::Answered(Err(error)),
+        }
+        match self.engine.download_start(address) {
+            Ok(DownloadStart::Call { request, sent_at }) => {
+                BytesStart::Call { request, sent_at }
+            }
+            Ok(DownloadStart::PutOff(stalled)) => {
+                BytesStart::Answered(self.opened(address, stalled))
+            }
+            Err(error) => BytesStart::Answered(Err(error.into())),
+        }
+    }
+
+    /// What the download sent at `sent_at` came back with, stored and
+    /// opened, in transactions that read the rows again: a command or a
+    /// pass may have run while it was out.
+    pub fn attachment_bytes_answered(
         &mut self,
         address: &str,
+        sent_at: i64,
+        answer: Answer,
     ) -> Result<Vec<u8>, AccountError> {
+        let downloaded =
+            self.engine.download_answer(address, sent_at, answer)?;
+        self.opened(address, downloaded)
+    }
+
+    /// This device's own answer for `address`, when it has one: the
+    /// bytes it holds, or the account's word that they are gone.
+    fn held_bytes(
+        &mut self,
+        address: &str,
+    ) -> Result<Option<Result<Vec<u8>, AccountError>>, AccountError> {
         if let Some(sealed) = self.engine.blob_bytes(address)? {
-            return self.open_held(&sealed);
+            return Ok(Some(self.open_held(&sealed)));
         }
         if self.engine.blob_state(address)? == Some(BlobState::DeletedOnAccount)
         {
-            return Err(AccountError::BlobDeleted {
+            return Ok(Some(Err(AccountError::BlobDeleted {
                 address: address.to_owned(),
-            });
+            })));
         }
-        match self.engine.download_blob(address).await? {
+        Ok(None)
+    }
+
+    /// A download's answer as the bytes a shell draws, or the refusal
+    /// that says why there are none.
+    fn opened(
+        &mut self,
+        address: &str,
+        downloaded: Downloaded,
+    ) -> Result<Vec<u8>, AccountError> {
+        match downloaded {
             Downloaded::Bytes(sealed) => self.open_held(&sealed),
             Downloaded::NotYetStored => Err(AccountError::BlobNotYetStored {
                 address: address.to_owned(),

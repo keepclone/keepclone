@@ -134,6 +134,44 @@ void main() {
     });
   });
 
+  group('a command answered by its own call goes beside the lane', () {
+    test('it waits for the commands before it, so bytes asked after an '
+        'attach see the picture', () async {
+      final bindings = _HeldBindings();
+      final client = BridgeCoreClient(bindings, const Stream.empty());
+
+      client.send(const Command.phase());
+      client.send(const Command.attachmentBytes(hash: 'a-picture'));
+      await pumpEventQueue();
+      final whileTheFirstIsOut = [...bindings.dispatched];
+      bindings.answer(1);
+      await pumpEventQueue();
+
+      check(whileTheFirstIsOut).deepEquals([1]);
+      check(bindings.dispatched).deepEquals([1, 2]);
+    });
+
+    test('nothing after it waits for its answer', () async {
+      for (final parked in [
+        const Command.devices(),
+        const Command.revokeDevice(deviceRowId: 'a-row'),
+        const Command.attachmentBytes(hash: 'a-picture'),
+      ]) {
+        final bindings = _HeldBindings();
+        final client = BridgeCoreClient(bindings, const Stream.empty());
+
+        client.send(parked);
+        client.send(const Command.phase());
+        await pumpEventQueue();
+
+        check(
+          because: '$parked holds nothing',
+          bindings.dispatched,
+        ).deepEquals([1, 2]);
+      }
+    });
+  });
+
   test('the id is known while the reply is still pending', () async {
     final pending = Completer<Reply>();
     final bindings = _RecordingBindings(answering: (_) => pending);

@@ -1,5 +1,6 @@
 //! When a pass is due, what a lifecycle event does to that, and the one
-//! event that says the answer moved. The transfer pass is `transfer.rs`.
+//! event that says the answer moved. The record pass is `record.rs`, the
+//! transfer pass `transfer.rs`.
 //!
 //! **The core owns the rule and the shell owns the timer.** Nothing here
 //! holds a thread, a timer or a handle: every answer is arithmetic over
@@ -14,6 +15,7 @@ use keepclone_sync::{Clock, Http};
 use super::messages::{
     Activity, CoreEvent, LifecycleEvent, PassOutcome, Reply, Schedule, Status,
 };
+use super::record::RecordInFlight;
 use super::status::{activity_of, attempt_failed, went_offline};
 use super::transfer::InFlight;
 use super::{Application, outcome_of, refusal};
@@ -55,6 +57,8 @@ pub(super) struct SyncState {
     pub(super) told_of: BTreeSet<String>,
     /// The transfer pass waiting at the network, if one is.
     pub(super) transfer: Option<InFlight>,
+    /// The record pass waiting at the network, if one is.
+    pub(super) record: Option<RecordInFlight>,
 }
 
 impl SyncState {
@@ -69,6 +73,7 @@ impl SyncState {
             stated: None,
             told_of: BTreeSet::new(),
             transfer: None,
+            record: None,
         }
     }
 
@@ -136,10 +141,13 @@ impl SyncState {
     /// What is showing now. Health is never latched — only this is — so
     /// a pass that pulled a page and then failed says `Blocked`.
     ///
-    /// An upload out is `Uploading` for as long as it is out, before any
-    /// floor: ADR-0032 §4's activity while a non-empty batch goes out.
+    /// An upload out — a picture, or a record pass's push — is
+    /// `Uploading` for as long as it is out, before any floor: ADR-0032
+    /// §4's activity while a non-empty batch goes out.
     pub(super) fn activity(&self, now: i64) -> Activity {
-        if self.transfer.as_ref().is_some_and(InFlight::uploading) {
+        let uploading = self.transfer.as_ref().is_some_and(InFlight::uploading)
+            || self.record.as_ref().is_some_and(RecordInFlight::pushing);
+        if uploading {
             return Activity::Uploading;
         }
         self.latched
@@ -257,14 +265,20 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let due = |last: Option<i64>| {
             runs.then(|| last.map_or(now, |at| at + INTERVAL_MILLIS))
         };
-        // One transfer in flight: while it is, none is due, and its end
-        // names the next one.
+        // One pass of each kind in flight: while it is, none of its kind
+        // is due, and its end names the next one.
+        let pass_in_flight = self.sync.record.is_some();
+        let next_pass_at = match pass_in_flight {
+            true => None,
+            false => due(self.sync.last_pass_at),
+        };
         let next_transfer_at = match self.sync.transfer {
             Some(_) => None,
             None => due(self.sync.last_transfer_at),
         };
         Ok(Schedule {
-            next_pass_at: due(self.sync.last_pass_at),
+            next_pass_at,
+            pass_in_flight,
             next_transfer_at,
             next_status_change_at: self.next_status_change_at(reported)?,
         })
@@ -310,29 +324,32 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         if event == LifecycleEvent::Background {
             self.sync.lifecycle = event;
         }
-        // A picture going up is cut off rather than left running behind
-        // a shell that is leaving: the flush sends the edits, which are
-        // what cannot wait, and the cancelled upload goes whole next
-        // time. Its end is raised after the flush's status, last.
-        let cancelled = self.cancel_transfer();
+        // A pass waiting at the network is cut off rather than left
+        // running behind a shell that is leaving: the flush sends the
+        // edits, which are what cannot wait; the pages a record pass
+        // applied stay with their cursor, a push whose ack is dropped
+        // goes again under the same change ids, and a cancelled upload
+        // goes whole next time. Their ends are raised after the flush's
+        // status, last.
+        let mut cancelled = self.cancel_transfer();
+        cancelled.extend(self.cancel_record());
         let reply = self.flush().await;
         let mut events = self.pulled();
         events.extend(cancelled);
         (reply, events)
     }
 
-    /// What a flush, or a pass refused after its pull, raises, in the
-    /// order a pass does: the views whose cards moved, the open notes it
-    /// moved, the labels if it moved them, and the status last.
+    /// What a flush raises, in the order a pass does: the views whose
+    /// cards moved, the open notes it moved, the labels if it moved
+    /// them, and the status last.
     ///
     /// The open notes are said here and not left to the next pass: a
     /// shell that goes to the background and stays open draws a stale
     /// editor until then, and a note the pull reset would keep answering
     /// the view numbers drawn before it. A refusal does not undo what
-    /// the pull landed, so a refused pass or flush raises the same.
-    /// Nothing else a pass raises has news here: no notices, which a
-    /// background shell may drop unseen and a refused pass leaves in the
-    /// ledger for the next; no arrivals, because neither downloads.
+    /// the pull landed, so a refused flush raises the same. Nothing else
+    /// a pass raises has news here: no notices, which a background shell
+    /// may drop unseen; no arrivals, because a flush does not download.
     pub(super) fn pulled(&mut self) -> Vec<CoreEvent> {
         let mut events = self.reproject(super::Origin::Remote);
         events.extend(self.changed_notes(super::Origin::Remote));
@@ -341,7 +358,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         events
     }
 
-    /// Everything owed, sealed now and sent.
+    /// Everything owed, sealed now and sent: the exit flush driven to its
+    /// end inside the lifecycle command, its steps each bringing the open
+    /// notes up to what they stored, because a process on its way out may
+    /// never see an event that came after it.
     async fn flush(&mut self) -> Reply {
         match self.account.flush_on_exit().await {
             Ok(outcome) => {
@@ -358,9 +378,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
-    /// What a finished pass leaves behind on the status: how it ended,
+    /// What a finished flush leaves behind on the status: how it ended,
     /// and the activity it earned.
-    pub(super) fn record_pass(&mut self, outcome: PassOutcome) {
+    fn record_pass(&mut self, outcome: PassOutcome) {
         self.sync.last_ending = Some(Ending::Finished(outcome));
         let moved = self.account.last_pass_moved();
         let now = self.account.now_millis();

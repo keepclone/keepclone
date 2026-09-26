@@ -6,7 +6,7 @@
 //! list here, by the id the device enrolled under; naming a device is
 //! `account/labels.rs`, since it is a record edit and not a call.
 
-use keepclone_sync::{Clock, Http, Method};
+use keepclone_sync::{Clock, Http, Method, Request};
 
 use super::keys::read;
 use super::{Account, AccountError};
@@ -49,14 +49,30 @@ pub struct MintedApiKey {
 
 impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Every device on the account, each with the name the account holds
-    /// for it.
+    /// for it: [`Account::devices_request`] and
+    /// [`Account::devices_answered`] in one call.
     pub async fn devices(
         &mut self,
     ) -> Result<Vec<DeviceListing>, AccountError> {
-        let answer = self
-            .send(Method::Get, DEVICES_PATH, Vec::new())
-            .await?
-            .map_err(|refusal| self.refused(refusal))?;
+        let request = self.devices_request();
+        let answer = self.engine.http().send(request).await;
+        self.devices_answered(answer)
+    }
+
+    /// The call the device list is, for a caller that sends it itself.
+    pub fn devices_request(&self) -> Request {
+        self.account_request(Method::Get, DEVICES_PATH, Vec::new())
+    }
+
+    /// The list the server answered, each device named from the account's
+    /// record as it reads now: the call may have been out while a rename
+    /// ran.
+    pub fn devices_answered(
+        &mut self,
+        answer: keepclone_sync::Answer,
+    ) -> Result<Vec<DeviceListing>, AccountError> {
+        let answer =
+            Self::answered(answer)?.map_err(|refusal| self.refused(refusal))?;
         let rows: Vec<DeviceRow> = read(&answer, DEVICES_PATH)?;
         let names = self.device_names()?;
         Ok(rows
@@ -83,7 +99,27 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         &mut self,
         id: &str,
     ) -> Result<bool, AccountError> {
-        self.revoke(&format!("{DEVICES_PATH}/{id}")).await
+        let request = self.revoke_device_request(id);
+        let answer = self.engine.http().send(request).await;
+        self.revoke_answered(answer)
+    }
+
+    /// The revocation's call, for a caller that sends it itself.
+    pub fn revoke_device_request(&self, id: &str) -> Request {
+        let path = format!("{DEVICES_PATH}/{id}");
+        self.account_request(Method::Delete, &path, Vec::new())
+    }
+
+    /// What a revocation's call came back with: `false` for a 404.
+    pub fn revoke_answered(
+        &self,
+        answer: keepclone_sync::Answer,
+    ) -> Result<bool, AccountError> {
+        match Self::answered(answer)? {
+            Ok(_) => Ok(true),
+            Err(refusal) if refusal.status == 404 => Ok(false),
+            Err(refusal) => Err(self.refused(refusal)),
+        }
     }
 
     /// Every API key on the account. The keys themselves are not here

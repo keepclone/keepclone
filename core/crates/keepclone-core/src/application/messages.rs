@@ -110,6 +110,17 @@ pub enum Command {
         previous_note_id: Option<String>,
         next_note_id: Option<String>,
     },
+    /// A record pass: what is due goes out, what the account has comes
+    /// in, and an open note shows what arrived in the step that brought
+    /// it.
+    ///
+    /// Answered [`Reply::Accepted`] at once: the pass waits at the network
+    /// without holding the core, and its end is a
+    /// [`CoreEvent::PassFinished`] naming this command. One record pass
+    /// is in flight at a time; a second sent meanwhile is answered
+    /// `Accepted` and does nothing more — no request, no `PassFinished`
+    /// of its own — and [`Schedule::pass_in_flight`] says when the one
+    /// running is over.
     SyncPass,
     /// How long the trash keeps a note, in days (ADR-0013). Asked of the
     /// core rather than compiled into a shell.
@@ -165,6 +176,10 @@ pub enum Command {
     },
     /// The picture's bytes, from this device or by one download
     /// (ADR-0014 §6). Changes nothing.
+    ///
+    /// A download waits at the network without holding the core: it is
+    /// answered when the bytes come, and every command sent after it is
+    /// served meanwhile, so an answer may come back after theirs.
     AttachmentBytes {
         hash: String,
     },
@@ -362,7 +377,8 @@ pub enum Command {
         label_id: String,
     },
     /// The devices on the account, each with the name the account holds
-    /// for it. Reaches the server.
+    /// for it. Reaches the server, and is answered when the server does,
+    /// as [`Command::AttachmentBytes`] is.
     Devices,
     /// Names a device, by the installation's own id and not by the row
     /// the listing carries.
@@ -373,6 +389,8 @@ pub enum Command {
     /// Signs a device out for good, by the row id the listing carries.
     /// The device that is asking cannot revoke itself: signing this
     /// device out is a different act, with different consequences.
+    /// Two calls, the list and the revocation, and answered when the
+    /// second is, as [`Command::AttachmentBytes`] is.
     RevokeDevice {
         device_row_id: String,
     },
@@ -519,10 +537,13 @@ pub enum Reply {
     },
     Done,
     /// The command was taken, and its work goes on without holding the
-    /// core: [`Command::TransferPass`]'s only answer. How it ended comes
-    /// as a [`CoreEvent::PassFinished`], and the status read after it is
-    /// the truth.
+    /// core: [`Command::SyncPass`]'s and [`Command::TransferPass`]'s only
+    /// answer. How it ended comes as a [`CoreEvent::PassFinished`], and
+    /// the status read after it is the truth.
     Accepted,
+    /// How the exit flush a [`Command::Lifecycle`] ran ended: the flush
+    /// is driven to its end inside that command, because a process on
+    /// its way out may never see an event after it.
     PassFinished {
         outcome: PassOutcome,
     },
@@ -907,11 +928,12 @@ pub enum CoreEvent {
     AttachmentsArrived {
         hashes: Vec<String>,
     },
-    /// The pass [`Command::TransferPass`] `command_id` started is over,
-    /// and how. Exactly one per accepted pass, a cancelled one included,
-    /// raised last, after the pass's status: a wake-up, not the truth.
-    /// A shell resolves on the status and the schedule it reads next,
-    /// and stores none of this.
+    /// The pass [`Command::SyncPass`] or [`Command::TransferPass`]
+    /// `command_id` started is over, and how. Exactly one per accepted
+    /// pass, a cancelled one included, raised last, after the pass's
+    /// status: a wake-up, not the truth. A shell resolves on the status
+    /// and the schedule it reads next, and stores none of this; a pass
+    /// coalesced into one already running raises none of its own.
     PassFinished {
         command_id: u32,
         ended: PassEnded,
@@ -993,6 +1015,8 @@ pub enum ViewFilter {
 #[serde(tag = "type", rename_all = "camelCase")]
 #[serde(rename_all_fields = "camelCase")]
 pub enum PassEnded {
+    /// The record pass ran to its end, and how it stopped.
+    Record { outcome: PassOutcome },
     /// The transfer ran to its end: what it moved and how it stopped.
     Transfer { transfer: Transfer },
     /// It ended in an error; what its steps committed stays.
@@ -1146,8 +1170,9 @@ pub enum LifecycleEvent {
     GoingAway,
 }
 
-/// When the core wants each of its two passes sent, and when its own
-/// answer changes although nothing happened.
+/// When the core wants each of its two passes sent, whether a record
+/// pass is running, and when its own answer changes although nothing
+/// happened.
 ///
 /// **Three absolute instants and no duration.** Anything that moves with
 /// the clock is kept off the status so a five-second republish is a
@@ -1159,8 +1184,15 @@ pub enum LifecycleEvent {
 pub struct Schedule {
     /// When the core wants [`Command::SyncPass`] sent, in Unix millis.
     /// `None` means no pass is due until something changes — signed out,
-    /// below the API floor, or in the background.
+    /// below the API floor, or in the background — and also while a
+    /// record pass is in flight: its end names the next one.
     pub next_pass_at: Option<i64>,
+    /// A record pass is in flight: from the [`Reply::Accepted`] that
+    /// started it to the step that ends it. What a "Sync now" waits on,
+    /// read from the status rather than from the [`CoreEvent::PassFinished`]
+    /// a press coalesced into a running pass never gets. Not durable: a
+    /// process that starts has none in flight.
+    pub pass_in_flight: bool,
     /// The same, for [`Command::TransferPass`]. It has its own due time
     /// because it runs beside the record flush and not inside it. `None`
     /// also while a transfer pass is in flight: its end names the next

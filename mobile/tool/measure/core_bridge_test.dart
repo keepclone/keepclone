@@ -11,7 +11,6 @@ import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/core_editor.dart';
 import 'package:keepclone/core/core_notes.dart';
 import 'package:keepclone/core/core_secrets.dart';
-import 'package:keepclone/core/core_sync.dart';
 import 'package:keepclone/core/core_views.dart';
 import 'package:keepclone/core/secure_store_adapter.dart';
 
@@ -111,7 +110,7 @@ void main() {
       check(burst.readBack).equals(burst.spelled);
       await core.closeNote(typed);
 
-      check(await core.syncPass()).equals(const PassOutcome.completed());
+      await _synced(core, seen);
 
       // Device B, on the same account, typing into the same note.
       final kit = await core.recoveryKit();
@@ -124,7 +123,7 @@ void main() {
         text: 'from the other device: ',
         databasePath: '${workspace.path}/device-b.sqlite',
       );
-      check(await core.syncPass()).equals(const PassOutcome.completed());
+      await _synced(core, seen);
 
       final landed = seen.of<CoreEvent_NoteChanged>().where(
         (event) => event.noteId == noteId && event.origin is Origin_Remote,
@@ -309,6 +308,21 @@ void main() {
 }
 
 /// How the transfer pass sent as [commandId] ended, once it has.
+/// A record pass sent and waited for as a shell waits for one: accepted
+/// at once, and over when the `PassFinished` naming it arrives. Fails
+/// unless it completed.
+Future<void> _synced(CoreClient core, EventLog seen) async {
+  final sent = core.send(const Command.syncPass());
+  check(await sent.reply).equals(const Reply.accepted());
+  for (var waited = 0; waited < 3000; waited++) {
+    if (_endOf(seen, sent.commandId) != null) break;
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  check(
+    _endOf(seen, sent.commandId),
+  ).equals(const PassEnded.record(outcome: PassOutcome.completed()));
+}
+
 PassEnded? _endOf(EventLog seen, int commandId) {
   for (final event in seen.of<CoreEvent_PassFinished>()) {
     if (event.commandId == commandId) return event.ended;

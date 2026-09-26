@@ -253,10 +253,46 @@ pub fn pass(device: &mut Device) -> PassOutcome {
 }
 
 /// One pass through the API, and how it ended in the API's own
-/// vocabulary — which is a different enum from the facade's.
+/// vocabulary — which is a different enum from the facade's. Panics on
+/// a pass that was refused.
 pub fn sync(shell: &mut Shell) -> keepclone_core::application::PassOutcome {
-    match send(shell, Command::SyncPass) {
-        Reply::PassFinished { outcome } => outcome,
+    let (_, events) = sync_as(shell, 1);
+    record_outcome(&events)
+}
+
+/// A record pass driven the way a binding drives it: the command
+/// answered, then each call the pass makes sent and its answer handed
+/// back until the pass `command_id` started is over. The answer, and
+/// every event in the order it was raised, the pass's end last.
+///
+/// A `SyncPass` coalesced into a pass already in flight ends nothing of
+/// its own, so its events are only what the command raised.
+pub fn sync_as(shell: &mut Shell, command_id: u32) -> (Reply, Vec<CoreEvent>) {
+    let (reply, mut events) = send_as(shell, command_id, Command::SyncPass);
+    while !ended(&events, command_id) {
+        let Some(call) = shell.take_call() else { break };
+        events.extend(shell.arrived(block_on(call)));
+    }
+    (reply, events)
+}
+
+/// Whether the pass `command_id` started ended among `events`.
+pub fn ended(events: &[CoreEvent], command_id: u32) -> bool {
+    events.iter().any(|event| {
+        matches!(
+            event,
+            CoreEvent::PassFinished { command_id: id, .. } if *id == command_id
+        )
+    })
+}
+
+/// How the record pass among `events` ended; panics where it was refused,
+/// cancelled, or did not end.
+pub fn record_outcome(
+    events: &[CoreEvent],
+) -> keepclone_core::application::PassOutcome {
+    match pass_ended(events) {
+        PassEnded::Record { outcome } => outcome,
         other => panic!("the pass was refused: {other:?}"),
     }
 }

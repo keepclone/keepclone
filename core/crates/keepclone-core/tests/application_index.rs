@@ -23,8 +23,8 @@ use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
     CADENCE, DAY, Device, PNG_HEADER, Shell, TwoDevices,
     a_note_behind_the_horizon, attach, cards, create_label, create_note,
-    open_view, pass, pass_ended, send, set_meta, status, sync, titled_note,
-    transfer, type_body,
+    open_view, pass, pass_ended, send, set_meta, status, sync, sync_as,
+    titled_note, transfer, type_body,
 };
 
 /// The loop the schedule runs on.
@@ -139,8 +139,9 @@ fn run(shell: &mut Shell, command: Command) {
 /// A sync pass and a transfer pass, as the phone's schedule sends them.
 fn tick(devices: &TwoDevices, shell: &mut Shell) {
     devices.clock.advance(INTERVAL);
-    let pass = send(shell, Command::SyncPass);
-    assert!(matches!(pass, Reply::PassFinished { .. }), "{pass:?}");
+    let (_, passed) = sync_as(shell, 1);
+    let passed = pass_ended(&passed);
+    assert!(matches!(passed, PassEnded::Record { .. }), "{passed:?}");
     let (_, events) = transfer(shell);
     let ended = pass_ended(&events);
     assert!(matches!(ended, PassEnded::Transfer { .. }), "{ended:?}");

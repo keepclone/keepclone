@@ -244,11 +244,9 @@ void main() {
             archivedCount: 0,
           ),
           Command_Schedule() => Reply.schedule(
-            schedule: Schedule(nextPassAt: due),
+            schedule: Schedule(nextPassAt: due, passInFlight: false),
           ),
-          Command_SyncPass() => const Reply.passFinished(
-            outcome: PassOutcome.completed(),
-          ),
+          Command_SyncPass() => const Reply.accepted(),
           _ => const Reply.done(),
         },
       ),

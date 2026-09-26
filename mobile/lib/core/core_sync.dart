@@ -8,13 +8,22 @@ import 'core_client.dart';
 /// is fed nowhere: being offline is derived from the pass, which is the
 /// only source that cannot lie about a private server.
 extension CoreSync on CoreClient {
-  Future<PassOutcome> syncPass() => reading(
-    const Command.syncPass(),
-    (reply) => switch (reply) {
-      Reply_PassFinished(:final outcome) => outcome,
-      _ => null,
-    },
-  );
+  /// Starts a record pass, and is answered at once: the pass pulls and
+  /// pushes while the core serves every other command. How it ended is
+  /// a `PassFinished` event and nothing here keeps it; the schedule says
+  /// whether a pass is still in flight (`Schedule.passInFlight`), and
+  /// the read that follows each `StatusChanged` is what tells. Asked
+  /// while a pass is in flight, it is answered the same and does
+  /// nothing.
+  Future<void> syncPass() async {
+    await reading(
+      const Command.syncPass(),
+      (reply) => switch (reply) {
+        Reply_Accepted() => reply,
+        _ => null,
+      },
+    );
+  }
 
   /// Starts a transfer pass, and is answered at once: the pictures move
   /// while the core serves every other command. How the pass ended is a

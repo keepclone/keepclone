@@ -19,9 +19,9 @@ use keepclone_core::{Application, SettingValue};
 use two_devices::{
     CADENCE, DAY, PNG_HEADER, Shell, TwoDevices, attach, block_on, cards,
     checkpoint_on, create_label, create_note, label_names, labels_events,
-    lifecycle, open_view, pass, pass_ended, schedule, send, send_as, status,
-    status_events, sync, titled_note, transfer, transfer_as, transferred,
-    type_body,
+    lifecycle, open_view, pass, pass_ended, record_outcome, schedule, send,
+    send_as, status, status_events, sync, sync_as, titled_note, transfer,
+    transfer_as, transferred, type_body,
 };
 
 /// The loop the schedule runs on, as `sync_scheduler.dart` ran it.
@@ -1259,7 +1259,8 @@ fn a_flush_announces_the_open_note_it_moved(event: LifecycleEvent) {
 }
 
 /// `note_id` is announced once, from elsewhere, after the last view and
-/// before the status, and nothing but moves rides along with it.
+/// before the status of the step that pulled it, and nothing but moves
+/// rides along with it — and a pass's end.
 fn assert_the_pull_is_announced(events: &[CoreEvent], note_id: String) {
     let moved = CoreEvent::NoteChanged {
         note_id,
@@ -1271,8 +1272,10 @@ fn assert_the_pull_is_announced(events: &[CoreEvent], note_id: String) {
         .rposition(|event| matches!(event, CoreEvent::ViewChanged { .. }))
         .unwrap_or_else(|| panic!("no view moved: {events:?}"));
     let note = position(events, |event| *event == moved);
-    let summary =
-        position(events, |event| matches!(event, CoreEvent::StatusChanged));
+    let summary = note
+        + position(&events[note..], |event| {
+            matches!(event, CoreEvent::StatusChanged)
+        });
     assert!(last_view < note && note < summary, "{events:?}");
     let only_moves = events.iter().all(|event| {
         matches!(
@@ -1280,6 +1283,7 @@ fn assert_the_pull_is_announced(events: &[CoreEvent], note_id: String) {
             CoreEvent::ViewChanged { .. }
                 | CoreEvent::NoteChanged { .. }
                 | CoreEvent::StatusChanged
+                | CoreEvent::PassFinished { .. }
         )
     });
     assert!(only_moves, "{events:?}");
@@ -1325,7 +1329,7 @@ fn the_pass_after_a_flush_does_not_announce_its_change_again() {
     lifecycle(&mut shell, LifecycleEvent::Background);
     lifecycle(&mut shell, LifecycleEvent::Foreground);
 
-    let (_, events) = send_as(&mut shell, 2, Command::SyncPass);
+    let (_, events) = sync_as(&mut shell, 2);
 
     assert!(note_events(&events).is_empty(), "{events:?}");
 }
@@ -1356,21 +1360,22 @@ fn type_into(shell: &mut Shell, note_id: &str, text: &str) {
 fn a_pass_refused_at_its_push(
     devices: &TwoDevices,
     shell: &mut Shell,
-) -> (Reply, Vec<CoreEvent>) {
+) -> (PassEnded, Vec<CoreEvent>) {
     devices.server.answer_pushes_with(Some(418));
-    let answered = send_as(shell, 2, Command::SyncPass);
+    let (_, events) = sync_as(shell, 2);
     devices.server.answer_pushes_with(None);
-    assert!(matches!(answered.0, Reply::Refused { .. }), "{answered:?}");
-    answered
+    let ended = pass_ended(&events);
+    assert!(matches!(ended, PassEnded::Refused { .. }), "{events:?}");
+    (ended, events)
 }
 
 /// An open note another device wrote to, an edit of this device's owed,
 /// and a pass that pulled the other device's edit and was then refused
-/// at its push. Answers the note, the reply and what the pass raised.
+/// at its push. Answers the note, how the pass ended and what it raised.
 fn an_edit_a_refused_pass_pulled(
     devices: &TwoDevices,
     shell: &mut Shell,
-) -> (String, Reply, Vec<CoreEvent>) {
+) -> (String, PassEnded, Vec<CoreEvent>) {
     let note_id = an_open_note_on_the_account(shell);
     let mut there = devices.device();
     pass(&mut there);
@@ -1378,8 +1383,8 @@ fn an_edit_a_refused_pass_pulled(
     pass(&mut there);
     type_into(shell, &note_id, "x");
     devices.clock.advance(CADENCE);
-    let (reply, events) = a_pass_refused_at_its_push(devices, shell);
-    (note_id, reply, events)
+    let (ended, events) = a_pass_refused_at_its_push(devices, shell);
+    (note_id, ended, events)
 }
 
 fn body_of(note: &Note) -> String {
@@ -1405,15 +1410,21 @@ fn a_refused_pass_announces_the_open_note_its_pull_moved() {
     assert!(body.contains("oat milk"), "{body:?}");
 }
 
-/// What the pull landed is announced; the failure is still the answer.
+/// What the pull landed is announced; the failure is still how the pass
+/// ended.
 #[test]
-fn a_pass_refused_after_its_pull_still_answers_the_refusal() {
+fn a_pass_refused_after_its_pull_still_ends_refused() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
 
-    let (_, reply, _) = an_edit_a_refused_pass_pulled(&devices, &mut shell);
+    let (_, ended, events) =
+        an_edit_a_refused_pass_pulled(&devices, &mut shell);
 
-    assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
+    assert!(matches!(ended, PassEnded::Refused { .. }), "{ended:?}");
+    assert!(
+        matches!(events.last(), Some(CoreEvent::PassFinished { .. })),
+        "the end is raised last: {events:?}"
+    );
 }
 
 /// Only what the pull applied moves an editor: a refused pass that
@@ -1426,9 +1437,8 @@ fn a_refused_pass_whose_pull_brought_nothing_announces_no_note() {
     type_into(&mut shell, &note_id, "x");
     devices.clock.advance(CADENCE);
 
-    let (reply, events) = a_pass_refused_at_its_push(&devices, &mut shell);
+    let (_, events) = a_pass_refused_at_its_push(&devices, &mut shell);
 
-    assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
     assert!(note_events(&events).is_empty(), "{events:?}");
 }
 
@@ -1440,22 +1450,23 @@ fn the_pass_after_a_refused_pass_does_not_announce_its_change_again() {
     let mut shell = devices.shell();
     an_edit_a_refused_pass_pulled(&devices, &mut shell);
 
-    let (reply, events) = send_as(&mut shell, 3, Command::SyncPass);
+    let (_, events) = sync_as(&mut shell, 3);
 
-    assert!(matches!(reply, Reply::PassFinished { .. }), "{reply:?}");
+    assert_eq!(record_outcome(&events), PassOutcome::Completed);
     assert!(note_events(&events).is_empty(), "{events:?}");
 }
 
-/// The activity is what a finished pass earned, and a refused pass
-/// finished nothing: it pulled, and it still enters no activity.
+/// ADR-0032 §4: the activity is what is moving while it moves, reported
+/// by the step that moved it. A pass refused at its push had already
+/// pulled another device's edit, and the page's step said so.
 #[test]
-fn a_refused_pass_enters_no_activity() {
+fn a_refused_pass_reports_the_downloading_its_pull_did() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
 
     an_edit_a_refused_pass_pulled(&devices, &mut shell);
 
-    assert_eq!(status(&mut shell).activity, Activity::Idle);
+    assert_eq!(status(&mut shell).activity, Activity::Downloading);
 }
 
 /// A refused pass is a failed attempt: after a completed pass, one the
@@ -1470,7 +1481,14 @@ fn a_refused_pass_after_a_completed_one_reads_as_a_failed_attempt() {
 
     let (_, events) = a_pass_refused_at_its_push(&devices, &mut shell);
 
-    assert_eq!(status_events(&events), 1, "{events:?}");
+    let last_two = &events[events.len().saturating_sub(2)..];
+    assert!(
+        matches!(
+            last_two,
+            [CoreEvent::StatusChanged, CoreEvent::PassFinished { .. }]
+        ),
+        "the ending step restates, and the end is last: {events:?}"
+    );
     assert_a_failed_attempt(&status(&mut shell));
 }
 
@@ -1541,22 +1559,22 @@ fn a_refusal_the_server_answered_says_the_device_is_not_offline() {
     assert_a_failed_attempt(&status(&mut shell));
 }
 
-/// A copy the refused pass's pull made waits in the ledger: the refused
-/// pass raises no notice, and the pass that completes after it does.
+/// A copy is raised by the step whose pull made it, before the pass
+/// knows how it ends: a pass refused at its push after that has said
+/// it, once, and the pass that completes after it does not again.
 #[test]
-fn a_refused_pass_raises_no_notice_and_the_next_pass_does() {
+fn a_refused_pass_raises_the_notice_its_pull_made_and_the_next_does_not() {
     let devices = TwoDevices::new();
     let mut behind = devices.device();
     let mut ahead = devices.device();
     two_devices::a_note_behind_the_horizon(&devices, &mut behind, &mut ahead);
     let mut shell = Application::new(behind);
 
-    let (reply, events) = a_pass_refused_at_its_push(&devices, &mut shell);
+    let (_, events) = a_pass_refused_at_its_push(&devices, &mut shell);
 
-    assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
-    assert_eq!(notices_raised(&events), 0, "{events:?}");
-    let (_, next) = send_as(&mut shell, 3, Command::SyncPass);
-    assert_eq!(notices_raised(&next), 1, "the ledger kept it: {next:?}");
+    assert_eq!(notices_raised(&events), 1, "{events:?}");
+    let (_, next) = sync_as(&mut shell, 3);
+    assert_eq!(notices_raised(&next), 0, "said once: {next:?}");
 }
 
 fn notices_raised(events: &[CoreEvent]) -> usize {
@@ -1720,7 +1738,7 @@ fn a_pass_that_pulls_a_label_trash_says_so_after_the_notes_and_the_views() {
     let commands = vec![trashed(&shells.shopping), pinned(&shells.note_id)];
     written_there(&devices, &mut shells.there, commands);
 
-    let (_, events) = send_as(&mut shells.here, 2, Command::SyncPass);
+    let (_, events) = sync_as(&mut shells.here, 2);
 
     assert_eq!(labels_events(&events), 1, "{events:?}");
     assert_eq!(note_events(&events).len(), 1, "{events:?}");
@@ -1734,8 +1752,12 @@ fn a_pass_that_pulls_a_label_trash_says_so_after_the_notes_and_the_views() {
             )
         })
         .unwrap();
-    let summary =
-        position(&events, |event| matches!(event, CoreEvent::StatusChanged));
+    // Each step restates: the status of the step that pulled the trash
+    // is the first one after its labels.
+    let summary = labels
+        + position(&events[labels..], |event| {
+            matches!(event, CoreEvent::StatusChanged)
+        });
     assert!(last_move < labels && labels < summary, "{events:?}");
 }
 
@@ -1750,7 +1772,7 @@ fn a_pass_that_pulls_two_label_changes_raises_one_labels_changed() {
     let commands = vec![trashed(&shells.shopping), renamed];
     written_there(&devices, &mut shells.there, commands);
 
-    let (_, events) = send_as(&mut shells.here, 2, Command::SyncPass);
+    let (_, events) = sync_as(&mut shells.here, 2);
 
     assert_eq!(labels_events(&events), 1, "{events:?}");
 }
@@ -1761,7 +1783,7 @@ fn a_pass_that_pulls_only_a_note_change_raises_no_labels_changed() {
     let mut shells = two_labelled_shells(&devices);
     written_there(&devices, &mut shells.there, vec![pinned(&shells.note_id)]);
 
-    let (_, events) = send_as(&mut shells.here, 2, Command::SyncPass);
+    let (_, events) = sync_as(&mut shells.here, 2);
 
     assert_eq!(note_events(&events).len(), 1, "no pull: {events:?}");
     assert_eq!(labels_events(&events), 0, "{events:?}");
@@ -1783,10 +1805,15 @@ fn a_pulled_merge_raises_labels_changed_though_the_names_read_the_same() {
     create_label(&mut there, "shopping");
     let before = label_names(&mut there);
 
-    let (_, events) = send_as(&mut there, 2, Command::SyncPass);
+    let (_, events) = sync_as(&mut there, 2);
 
-    assert_eq!(labels_events(&events), 1, "{events:?}");
+    // The step whose account records collapsed one "shopping" into the
+    // other says so though the names read as they did. Whether the page
+    // that brought the other one says so too depends on which random id
+    // the fold keeps, so the count is at least one, not a number.
+    assert!(labels_events(&events) >= 1, "{events:?}");
     assert_eq!(label_names(&mut there), before);
+    assert_eq!(two_devices::labels(&mut there).len(), 1);
 }
 
 /// The flush pulled another device's label trash, so it says so, before
@@ -1801,7 +1828,7 @@ fn a_flush_that_pulls_a_label_trash_says_so_and_the_next_pass_does_not() {
 
     let (_, flushed) = lifecycle(&mut shells.here, LifecycleEvent::Background);
     lifecycle(&mut shells.here, LifecycleEvent::Foreground);
-    let (_, passed) = send_as(&mut shells.here, 2, Command::SyncPass);
+    let (_, passed) = sync_as(&mut shells.here, 2);
 
     assert_eq!(labels_events(&flushed), 1, "{flushed:?}");
     let labels = position(&flushed, |event| *event == CoreEvent::LabelsChanged);
@@ -1821,7 +1848,7 @@ fn a_first_pass_that_pulls_no_label_raises_no_labels_changed() {
     device.create_label("shopping").unwrap();
     let mut shell = Application::new(device);
 
-    let (_, events) = send_as(&mut shell, 1, Command::SyncPass);
+    let (_, events) = sync_as(&mut shell, 1);
 
     assert_eq!(labels_events(&events), 0, "{events:?}");
 }
@@ -1840,7 +1867,7 @@ fn a_pass_says_the_labels_moved_before_its_notices() {
     pass(&mut ahead);
     let mut shell = Application::new(behind);
 
-    let (_, events) = send_as(&mut shell, 1, Command::SyncPass);
+    let (_, events) = sync_as(&mut shell, 1);
 
     assert_eq!(labels_events(&events), 1, "{events:?}");
     assert_eq!(notices_raised(&events), 1, "{events:?}");
@@ -2166,10 +2193,8 @@ fn rows_a_tick_decodes(
 ) -> u64 {
     let before = shell.note_rows_decoded();
     devices.clock.advance(INTERVAL);
-    assert!(matches!(
-        send(shell, Command::SyncPass),
-        Reply::PassFinished { .. }
-    ));
+    let (_, passed) = sync_as(shell, 1);
+    assert!(matches!(pass_ended(&passed), PassEnded::Record { .. }));
     let (_, events) = transfer(shell);
     assert!(matches!(pass_ended(&events), PassEnded::Transfer { .. }));
     type_into(shell, note_id, "y");

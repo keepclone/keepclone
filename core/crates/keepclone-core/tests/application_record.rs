@@ -1,0 +1,1022 @@
+//! The record pass parked at the network, through the application: a
+//! command dispatched while each of its calls is out is answered, and
+//! the pass then ends as one no command interrupted; what each step
+//! raises; one pass in flight, and what a second would share; a cancel
+//! on the way out; and the commands parked on a call of their own.
+//!
+//! A call here is held by not polling it: the fake server answers the
+//! moment a call is polled, so a call not yet polled is one whose answer
+//! has not come back.
+#![allow(clippy::unwrap_used)]
+
+#[path = "support/two_devices.rs"]
+mod two_devices;
+
+use keepclone_core::application::{
+    Activity, Answering, Call, Command, CoreEvent, Failure, LifecycleEvent,
+    Note, Operation, Origin, PassEnded, PassOutcome, Reply,
+};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use keepclone_storage::Storage;
+use keepclone_storage::rusqlite::Connection;
+use keepclone_sync::Method;
+use keepclone_sync::wire::{
+    PULL_PATH, PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT, PUSH_PATH, STORAGE_PATH,
+};
+use two_devices::{
+    CADENCE, PNG_HEADER, Shell, TwoDevices, a_note_behind_the_horizon, attach,
+    block_on, create_label, create_note, ended, lifecycle, pass, pass_ended,
+    record_outcome, schedule, send, send_as, status, sync, sync_as,
+    titled_note, type_body,
+};
+
+/// The loop the schedule runs on.
+const INTERVAL: i64 = 5_000;
+
+/// The command id every pass here is started under.
+const PASS: u32 = 2;
+
+fn note_of(shell: &mut Shell, note_id: &str) -> Note {
+    let read = Command::Note {
+        note_id: note_id.to_owned(),
+    };
+    match send(shell, read) {
+        Reply::NoteRead { note } => note,
+        other => panic!("the note was not read: {other:?}"),
+    }
+}
+
+fn open(shell: &mut Shell, note_id: &str) {
+    let open = Command::OpenNote {
+        note_id: note_id.to_owned(),
+    };
+    assert_eq!(send(shell, open), Reply::Done);
+}
+
+/// A note of this device's, open, with an edit owed: what a person is
+/// writing.
+fn a_note_being_written(shell: &mut Shell) -> String {
+    let note_id = create_note(shell);
+    open(shell, &note_id);
+    type_into(shell, &note_id, "list ");
+    note_id
+}
+
+/// A keystroke at the head of the body, counted in the view the shell
+/// last read.
+fn type_into(shell: &mut Shell, note_id: &str, text: &str) -> Reply {
+    let view = note_of(shell, note_id).view;
+    edit(shell, note_id, view, text)
+}
+
+fn edit(shell: &mut Shell, note_id: &str, view: u32, text: &str) -> Reply {
+    let typed = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation: Operation::InsertText {
+            at: 0,
+            text: text.to_owned(),
+        },
+        view,
+    };
+    send_as(shell, 90, typed).0
+}
+
+/// What a person does while a pass waits: a keystroke, a checklist
+/// line's new row, and a pin. Answers the three replies.
+fn three_commands(shell: &mut Shell, note_id: &str) -> Vec<Reply> {
+    let typed = type_into(shell, note_id, "typed meanwhile ");
+    let view = note_of(shell, note_id).view;
+    let split = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation: Operation::SplitLine { at: 0 },
+        view,
+    };
+    let split = send_as(shell, 91, split).0;
+    let pin = Command::SetPinned {
+        note_id: note_id.to_owned(),
+        pinned: true,
+    };
+    let pinned = send_as(shell, 92, pin).0;
+    vec![typed, split, pinned]
+}
+
+fn all_answered(replies: &[Reply]) -> bool {
+    matches!(
+        replies,
+        [Reply::Edited { .. }, Reply::Edited { .. }, Reply::Done]
+    )
+}
+
+/// A record pass, each call sent and answered in turn; while call `at`
+/// is out — taken, not yet answered — `meanwhile` runs. Answers every
+/// event the pass raised and how many calls it made.
+fn a_pass_holding(
+    shell: &mut Shell,
+    at: Option<usize>,
+    mut meanwhile: impl FnMut(&mut Shell),
+) -> (Vec<CoreEvent>, usize) {
+    let (reply, mut events) = send_as(shell, PASS, Command::SyncPass);
+    assert_eq!(reply, Reply::Accepted);
+    let mut index = 0;
+    while !ended(&events, PASS) {
+        let Some(call) = shell.take_call() else {
+            panic!("the pass stopped with no call out: {events:?}");
+        };
+        if Some(index) == at {
+            meanwhile(shell);
+        }
+        events.extend(shell.arrived(block_on(call)));
+        index += 1;
+    }
+    (events, index)
+}
+
+/// The request each call of a pass went out as, in order, from a run
+/// nothing interrupts.
+fn calls_of(devices: &TwoDevices, shell: &mut Shell) -> Vec<(Method, String)> {
+    devices.server.clear_requests();
+    let (_, mut events) = send_as(shell, PASS, Command::SyncPass);
+    let mut sent = Vec::new();
+    while !ended(&events, PASS) {
+        let call = shell.take_call().unwrap();
+        events.extend(shell.arrived(block_on(call)));
+        sent.push(devices.server.requests().last().cloned().unwrap());
+    }
+    sent
+}
+
+/// The index of the `nth` call (from 0) that went out as `method` to
+/// `path` in `calls`.
+fn nth_call(
+    calls: &[(Method, String)],
+    method: Method,
+    path: &str,
+    nth: usize,
+) -> usize {
+    calls
+        .iter()
+        .enumerate()
+        .filter(|(_, (m, p))| *m == method && p == path)
+        .nth(nth)
+        .unwrap_or_else(|| panic!("no call {nth} to {path} in {calls:?}"))
+        .0
+}
+
+// ---- a command while each call is out -----------------------------------
+
+/// The same arrangement run once through, and once for every call it
+/// makes with three commands dispatched while that call was out: each
+/// command is answered, and each pass ends as the one no command
+/// interrupted did.
+fn every_call_held(arrange: impl Fn(&TwoDevices, &mut Shell) -> String) {
+    let unheld_devices = TwoDevices::new();
+    let mut unheld = unheld_devices.shell();
+    arrange(&unheld_devices, &mut unheld);
+    let (events, calls) = a_pass_holding(&mut unheld, None, |_| {});
+    let ending = pass_ended(&events);
+    assert!(calls > 0, "the pass made no call");
+    for at in 0..calls {
+        let devices = TwoDevices::new();
+        let mut shell = devices.shell();
+        let note_id = arrange(&devices, &mut shell);
+        let mut replies = Vec::new();
+        let (events, _) = a_pass_holding(&mut shell, Some(at), |shell| {
+            replies = three_commands(shell, &note_id);
+        });
+        assert!(all_answered(&replies), "call {at}: {replies:?}");
+        assert_eq!(pass_ended(&events), ending, "call {at}: {events:?}");
+    }
+}
+
+/// A first sync that pulls three notes of another device's a page at a
+/// time, and before it sends a picture's delete, a note's delete and
+/// this device's own edit: a call of each kind the ordinary pass makes.
+fn deletes_pages_and_a_push(devices: &TwoDevices, shell: &mut Shell) -> String {
+    let mut there = devices.device();
+    for title in ["one", "two", "three"] {
+        titled_note(&mut there, title);
+    }
+    pass(&mut there);
+    devices.server.set_page_size(1);
+    let note_id = a_note_being_written(shell);
+    a_picture_attached_and_removed(shell, &note_id);
+    a_note_deleted_forever(shell);
+    devices.clock.advance(CADENCE);
+    note_id
+}
+
+/// A picture on the note, taken off again: its delete is owed.
+fn a_picture_attached_and_removed(shell: &mut Shell, note_id: &str) {
+    let view = note_of(shell, note_id).view;
+    let attach = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation: Operation::AttachPicture {
+            bytes: PNG_HEADER.to_vec(),
+            width: 10,
+            height: 10,
+            mime: "image/png".to_owned(),
+        },
+        view,
+    };
+    assert!(matches!(send(shell, attach), Reply::Edited { .. }));
+    let hash = note_of(shell, note_id).attachments[0].hash.clone();
+    let view = note_of(shell, note_id).view;
+    let remove = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation: Operation::RemoveAttachment { hash },
+        view,
+    };
+    assert!(matches!(send(shell, remove), Reply::Edited { .. }));
+}
+
+/// A note put in the trash and deleted for good: its delete is owed.
+fn a_note_deleted_forever(shell: &mut Shell) {
+    let note_id = create_note(shell);
+    let trash = Command::Trash {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(shell, trash), Reply::Done);
+    let delete = Command::DeleteForever { note_id };
+    assert_eq!(send(shell, delete), Reply::Done);
+}
+
+#[test]
+fn commands_are_answered_while_each_delete_page_and_push_is_out() {
+    every_call_held(deletes_pages_and_a_push);
+}
+
+/// A note the account has checkpointed past this device's horizon: the
+/// pull forks it, and the refetch is a call of its own.
+fn a_fork_to_refetch(devices: &TwoDevices, shell: &mut Shell) -> String {
+    let mut behind = devices.device();
+    let mut ahead = devices.device();
+    a_note_behind_the_horizon(devices, &mut behind, &mut ahead);
+    *shell = Shell::new(behind);
+    a_note_being_written(shell)
+}
+
+#[test]
+fn commands_are_answered_while_the_refetch_is_out() {
+    every_call_held(a_fork_to_refetch);
+}
+
+/// An account with no room left for this device's edit: the push is
+/// refused `account_full`, and the storage read it asks for is a call.
+fn an_account_with_no_room(devices: &TwoDevices, shell: &mut Shell) -> String {
+    let note_id = a_note_being_written(shell);
+    sync(shell);
+    type_into(shell, &note_id, "more ");
+    devices.clock.advance(CADENCE);
+    devices
+        .server
+        .set_limit_bytes(Some(devices.server.total_bytes()));
+    note_id
+}
+
+#[test]
+fn commands_are_answered_while_the_storage_read_after_a_507_is_out() {
+    every_call_held(an_account_with_no_room);
+}
+
+/// An account already full, with a storage read due: the push reads the
+/// room before it sends anything.
+fn a_full_account_to_read(devices: &TwoDevices, shell: &mut Shell) -> String {
+    let note_id = an_account_with_no_room(devices, shell);
+    sync(shell);
+    type_into(shell, &note_id, "still more ");
+    devices.clock.advance(60_000);
+    note_id
+}
+
+#[test]
+fn commands_are_answered_while_the_rooms_storage_read_is_out() {
+    every_call_held(a_full_account_to_read);
+}
+
+/// A checkpoint the account refuses as behind its newest: the pass pulls
+/// to answer it, seals again and pushes once more.
+fn a_checkpoint_refused_as_behind(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> String {
+    let note_id = a_note_being_written(shell);
+    devices.clock.advance(CADENCE);
+    devices
+        .server
+        .refuse_record(&note_id, PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT);
+    note_id
+}
+
+#[test]
+fn commands_are_answered_while_the_refusals_pull_and_the_retry_are_out() {
+    every_call_held(a_checkpoint_refused_as_behind);
+}
+
+/// The arrangements above do make the calls they are named for.
+#[test]
+fn the_held_arrangements_make_every_call_a_record_pass_waits_on() {
+    let calls = |arrange: fn(&TwoDevices, &mut Shell) -> String| {
+        let devices = TwoDevices::new();
+        let mut shell = devices.shell();
+        arrange(&devices, &mut shell);
+        calls_of(&devices, &mut shell)
+    };
+    let ordinary = calls(deletes_pages_and_a_push);
+    assert_eq!(ordinary[0].0, Method::Delete);
+    assert!(
+        ordinary[0].1.starts_with("/attachment/blobs/"),
+        "{ordinary:?}"
+    );
+    assert!(ordinary[1].1.starts_with("/sync/records/"), "{ordinary:?}");
+    nth_call(&ordinary, Method::Post, PULL_PATH, 3);
+    nth_call(&ordinary, Method::Post, PUSH_PATH, 0);
+    let fork = calls(a_fork_to_refetch);
+    nth_call(&fork, Method::Post, "/sync/records:fetch", 0);
+    let full = calls(an_account_with_no_room);
+    nth_call(&full, Method::Get, STORAGE_PATH, 0);
+    let room = calls(a_full_account_to_read);
+    let read = nth_call(&room, Method::Get, STORAGE_PATH, 0);
+    assert!(
+        read < nth_call(&room, Method::Post, PUSH_PATH, 0),
+        "{room:?}"
+    );
+    let refused = calls(a_checkpoint_refused_as_behind);
+    let first_push = nth_call(&refused, Method::Post, PUSH_PATH, 0);
+    let answering = nth_call(&refused, Method::Post, PULL_PATH, 1);
+    let retry = nth_call(&refused, Method::Post, PUSH_PATH, 1);
+    assert!(first_push < answering && answering < retry, "{refused:?}");
+}
+
+/// A first sync's pages each hold the core for their own step only: a
+/// command sent between two of them is answered before the next is.
+#[test]
+fn a_first_sync_answers_a_command_between_two_of_its_pages() {
+    let devices = TwoDevices::new();
+    let mut learning = devices.shell();
+    deletes_pages_and_a_push(&devices, &mut learning);
+    let second_page = nth_call(
+        &calls_of(&devices, &mut learning),
+        Method::Post,
+        PULL_PATH,
+        1,
+    );
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = deletes_pages_and_a_push(&devices, &mut shell);
+    let pulled_before = devices.server.pulls();
+    let mut typed = None;
+
+    a_pass_holding(&mut shell, Some(second_page), |shell| {
+        typed = Some((type_into(shell, &note_id, "x"), devices.server.pulls()));
+    });
+
+    let (typed, pulls_when_typed) = typed.unwrap();
+    assert!(matches!(typed, Reply::Edited { .. }), "{typed:?}");
+    assert_eq!(pulls_when_typed, pulled_before + 1, "one page was in");
+}
+
+// ---- what each step raises -----------------------------------------------
+
+/// ADR-0032 §4, now true of the record pass: while the second page is
+/// out the first has been applied and the status says downloading;
+/// while the push is out it says uploading. Each step's own events come
+/// before the pass's end.
+#[test]
+fn the_status_says_what_the_pass_is_doing_as_it_does_it() {
+    let devices = TwoDevices::new();
+    let mut learning = devices.shell();
+    deletes_pages_and_a_push(&devices, &mut learning);
+    let calls = calls_of(&devices, &mut learning);
+    let second_page = nth_call(&calls, Method::Post, PULL_PATH, 1);
+    let push = nth_call(&calls, Method::Post, PUSH_PATH, 0);
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    deletes_pages_and_a_push(&devices, &mut shell);
+    let mut read = Vec::new();
+
+    let (events, _) = {
+        let mut index = 0;
+        let (reply, mut events) = send_as(&mut shell, PASS, Command::SyncPass);
+        assert_eq!(reply, Reply::Accepted);
+        while !ended(&events, PASS) {
+            let call = shell.take_call().unwrap();
+            if index == second_page || index == push {
+                read.push(status(&mut shell).activity);
+            }
+            events.extend(shell.arrived(block_on(call)));
+            index += 1;
+        }
+        (events, index)
+    };
+
+    assert_eq!(read, vec![Activity::Downloading, Activity::Uploading]);
+    let end = events.len() - 1;
+    assert!(matches!(events[end], CoreEvent::PassFinished { .. }));
+    let first_status = events
+        .iter()
+        .position(|event| *event == CoreEvent::StatusChanged)
+        .unwrap();
+    assert!(first_status < end, "{events:?}");
+}
+
+/// A page that rewrites the open note refreshes it in its own step: a
+/// keystroke drawn before the page and sent after it is rebased into the
+/// row the page wrote, and the other device reads both.
+#[test]
+fn a_keystroke_drawn_before_a_page_merges_into_what_the_page_wrote() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = a_note_being_written(&mut shell);
+    sync(&mut shell);
+    let mut there = devices.device();
+    pass(&mut there);
+    let drawn = note_of(&mut shell, &note_id).view;
+    type_body(&mut there, &note_id, 0, "milk ");
+    pass(&mut there);
+    let mut typed = None;
+
+    let (events, _) = a_pass_holding(&mut shell, Some(1), |shell| {
+        typed = Some(edit(shell, &note_id, drawn, "eggs "));
+    });
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    pass(&mut there);
+
+    let moved = CoreEvent::NoteChanged {
+        note_id: note_id.clone(),
+        origin: Origin::Remote,
+    };
+    assert!(events.contains(&moved), "{events:?}");
+    assert!(matches!(typed, Some(Reply::Edited { .. })), "{typed:?}");
+    let text = there.note(&note_id).unwrap().plaintext();
+    assert!(text.contains("milk") && text.contains("eggs"), "{text:?}");
+}
+
+/// A tombstone ends the open note's session in the page's own step: the
+/// note moved, a read after that step is refused, and the copy the page
+/// kept holds what was typed before it (B088).
+#[test]
+fn a_tombstone_drops_the_session_in_the_step_of_its_page() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = a_note_being_written(&mut shell);
+    sync(&mut shell);
+    let mut there = devices.device();
+    pass(&mut there);
+    there.delete_record(&note_id).unwrap();
+    pass(&mut there);
+    type_into(&mut shell, &note_id, "typed before the page ");
+    let mut read = None;
+
+    let (events, _) = a_pass_holding(&mut shell, Some(1), |shell| {
+        read = Some(send(
+            shell,
+            Command::Note {
+                note_id: note_id.clone(),
+            },
+        ));
+    });
+
+    let refused = matches!(
+        read,
+        Some(Reply::Refused {
+            failure: Failure::NoteNotOpen { .. }
+        })
+    );
+    assert!(refused, "{read:?}");
+    let moved = position(&events, |event| {
+        *event
+            == CoreEvent::NoteChanged {
+                note_id: note_id.clone(),
+                origin: Origin::Remote,
+            }
+    });
+    let finished = position(&events, |event| {
+        matches!(event, CoreEvent::PassFinished { .. })
+    });
+    assert!(moved < finished, "{events:?}");
+    let copy = copy_of(&events);
+    let copied = note_of_closed(&mut shell, &copy);
+    assert!(copied.contains("typed before the page"), "{copied:?}");
+}
+
+fn position(
+    events: &[CoreEvent],
+    wanted: impl Fn(&CoreEvent) -> bool,
+) -> usize {
+    events
+        .iter()
+        .position(wanted)
+        .unwrap_or_else(|| panic!("not raised: {events:?}"))
+}
+
+fn copy_of(events: &[CoreEvent]) -> String {
+    events
+        .iter()
+        .find_map(|event| match event {
+            CoreEvent::NoticeRaised { notice } => Some(notice.copy_id.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no copy was raised: {events:?}"))
+}
+
+fn note_of_closed(shell: &mut Shell, note_id: &str) -> String {
+    open(shell, note_id);
+    let note = note_of(shell, note_id);
+    note.lines
+        .iter()
+        .flat_map(|line| line.spans.iter())
+        .map(|span| span.text.clone())
+        .collect()
+}
+
+// ---- one pass in flight ----------------------------------------------------
+
+/// A second pass sent while the first waits on its call sends nothing
+/// and ends nothing of its own; the first ends once, under its own id.
+#[test]
+fn a_second_sync_pass_while_one_is_out_is_accepted_and_does_nothing() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    a_note_being_written(&mut shell);
+    let (accepted, _) = send_as(&mut shell, PASS, Command::SyncPass);
+    let call = shell.take_call().unwrap();
+    let asked = devices.server.requests().len();
+
+    let (reply, events) = send_as(&mut shell, 3, Command::SyncPass);
+
+    assert_eq!(accepted, Reply::Accepted);
+    assert_eq!(reply, Reply::Accepted);
+    assert!(events.is_empty(), "{events:?}");
+    assert!(shell.take_call().is_none(), "the second sent nothing");
+    assert_eq!(devices.server.requests().len(), asked);
+    let mut ended_events = shell.arrived(block_on(call));
+    while let Some(call) = shell.take_call() {
+        ended_events.extend(shell.arrived(block_on(call)));
+    }
+    let ends: Vec<u32> = ended_events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::PassFinished { command_id, .. } => Some(*command_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends, vec![PASS]);
+}
+
+/// What a record pass rests on, with a second one sent while its push is
+/// out: no pull goes out beside the push, so the ack steps the cursor
+/// over this device's own rows and nothing of them comes back as another
+/// device's work; and the first pass's own tally is not wiped by the
+/// second, so what it sent still reads as uploading.
+#[test]
+fn a_second_pass_while_the_push_is_out_leaves_the_echo_and_the_tally() {
+    let devices = TwoDevices::new();
+    let mut learning = devices.shell();
+    a_note_being_written(&mut learning);
+    devices.clock.advance(CADENCE);
+    let push = nth_call(
+        &calls_of(&devices, &mut learning),
+        Method::Post,
+        PUSH_PATH,
+        0,
+    );
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    a_note_being_written(&mut shell);
+    devices.clock.advance(CADENCE);
+    let mut coalesced = None;
+    let mut pulls_meanwhile = 0;
+
+    let (events, _) = a_pass_holding(&mut shell, Some(push), |shell| {
+        let before = devices.server.pulls();
+        coalesced = Some(send_as(shell, 3, Command::SyncPass));
+        pulls_meanwhile = devices.server.pulls() - before;
+    });
+    let uploading = status(&mut shell).activity;
+    devices.clock.advance(INTERVAL);
+    let (_, next) = sync_as(&mut shell, 4);
+
+    assert_eq!(coalesced, Some((Reply::Accepted, Vec::new())));
+    assert_eq!(pulls_meanwhile, 0, "no pull went out beside the push");
+    assert_eq!(record_outcome(&events), PassOutcome::Completed);
+    assert_eq!(uploading, Activity::Uploading, "the first pass's tally");
+    assert_eq!(record_outcome(&next), PassOutcome::Completed);
+    assert_eq!(
+        status(&mut shell).activity,
+        Activity::Idle,
+        "the next pull brought none of this device's own rows back"
+    );
+}
+
+/// A note deleted for good while its rows are in the push: the ack finds
+/// them gone and writes nothing that brings the note back, and the next
+/// pass deletes it on the account.
+#[test]
+fn a_note_deleted_forever_while_its_rows_are_pushed_is_gone_after_the_next_pass()
+ {
+    let devices = TwoDevices::new();
+    let mut learning = devices.shell();
+    a_note_being_written(&mut learning);
+    devices.clock.advance(CADENCE);
+    let push = nth_call(
+        &calls_of(&devices, &mut learning),
+        Method::Post,
+        PUSH_PATH,
+        0,
+    );
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = a_note_being_written(&mut shell);
+    devices.clock.advance(CADENCE);
+
+    a_pass_holding(&mut shell, Some(push), |shell| {
+        let close = Command::CloseNote {
+            note_id: note_id.clone(),
+        };
+        assert_eq!(send(shell, close), Reply::Done);
+        let trash = Command::Trash {
+            note_id: note_id.clone(),
+        };
+        assert_eq!(send(shell, trash), Reply::Done);
+        let delete = Command::DeleteForever {
+            note_id: note_id.clone(),
+        };
+        assert_eq!(send(shell, delete), Reply::Done);
+    });
+    devices.clock.advance(INTERVAL);
+    sync(&mut shell);
+    let mut there = devices.device();
+    pass(&mut there);
+
+    let rows = devices.server.rows_of(&note_id);
+    assert!(rows.iter().all(|row| row.deleted), "{rows:?}");
+    assert!(there.note(&note_id).is_err(), "nowhere back");
+    assert_eq!(status(&mut shell).queued, 0);
+}
+
+// ---- the schedule ------------------------------------------------------------
+
+#[test]
+fn the_schedule_says_a_pass_is_in_flight_from_accepted_to_its_end() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let started = devices.clock.millis();
+    let (_, accepted) = send_as(&mut shell, PASS, Command::SyncPass);
+    let during = schedule(&mut shell);
+    let mut events = Vec::new();
+    while let Some(call) = shell.take_call() {
+        events.extend(shell.arrived(block_on(call)));
+    }
+    let after = schedule(&mut shell);
+
+    assert!(during.pass_in_flight);
+    assert_eq!(during.next_pass_at, None);
+    assert!(!after.pass_in_flight);
+    assert_eq!(after.next_pass_at, Some(started + INTERVAL));
+    assert!(accepted.contains(&CoreEvent::StatusChanged), "{accepted:?}");
+    let last_two = &events[events.len() - 2..];
+    assert!(
+        matches!(
+            last_two,
+            [CoreEvent::StatusChanged, CoreEvent::PassFinished { .. }]
+        ),
+        "{events:?}"
+    );
+}
+
+// ---- a cancel on the way out ------------------------------------------------
+
+/// A device that pulled a moment ago, so its flush does not pull, and a
+/// note of another device's the next page would bring.
+fn a_page_to_hold(devices: &TwoDevices, shell: &mut Shell) -> String {
+    sync(shell);
+    let mut there = devices.device();
+    let theirs = titled_note(&mut there, "theirs");
+    pass(&mut there);
+    theirs
+}
+
+/// Leaving while a page is out: nothing of the page lands, late or not,
+/// the flush answers, and the pass ends cancelled, last; the next pass
+/// pulls the page again from the cursor the last applied page left.
+fn leaving_while_a_page_is_out_cancels_the_pass(event: LifecycleEvent) {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let theirs = a_page_to_hold(&devices, &mut shell);
+    let (accepted, _) = send_as(&mut shell, PASS, Command::SyncPass);
+    let page = shell.take_call().unwrap();
+
+    let (reply, events) = lifecycle(&mut shell, event);
+    let late = shell.arrived(block_on(page));
+
+    assert_eq!(accepted, Reply::Accepted);
+    assert!(matches!(reply, Reply::PassFinished { .. }), "{reply:?}");
+    assert_eq!(
+        events.last(),
+        Some(&CoreEvent::PassFinished {
+            command_id: PASS,
+            ended: PassEnded::Cancelled,
+        }),
+        "{events:?}"
+    );
+    assert!(late.is_empty(), "{late:?}");
+    assert!(shell.calls_in_flight().is_empty());
+    let read = Command::OpenNote {
+        note_id: theirs.clone(),
+    };
+    assert!(
+        matches!(send(&mut shell, read), Reply::Refused { .. }),
+        "the held page did not land"
+    );
+    lifecycle(&mut shell, LifecycleEvent::Foreground);
+    sync(&mut shell);
+    open(&mut shell, &theirs);
+}
+
+#[test]
+fn going_to_the_background_cancels_a_record_pass_waiting_on_a_page() {
+    leaving_while_a_page_is_out_cancels_the_pass(LifecycleEvent::Background);
+}
+
+#[test]
+fn going_away_cancels_a_record_pass_waiting_on_a_page() {
+    leaving_while_a_page_is_out_cancels_the_pass(LifecycleEvent::GoingAway);
+}
+
+/// A database file of the test's own, so a second connection can add a
+/// trigger under the application's.
+fn a_file() -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!(
+        "keepclone-record-{}-{number}.sqlite",
+        std::process::id()
+    ));
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+    path.to_str().unwrap().to_owned()
+}
+
+/// Every later write of `note_id`'s row is refused by the database, the
+/// way a storage fault is.
+fn refuse_writes_of(location: &str, note_id: &str) {
+    let connection = Connection::open(location).unwrap();
+    connection
+        .execute_batch(&format!(
+            "CREATE TRIGGER refuses_the_note BEFORE UPDATE ON sync_records \
+             WHEN new.record_id = '{note_id}' \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        ))
+        .unwrap();
+}
+
+/// A device back on its account re-reads the log: the step that drains
+/// it commits a copy of a note the account deleted for good meanwhile,
+/// and collapses two labels of one name, and then fails at the seal.
+/// What it committed stays, so the step still says so — the copy's
+/// notice and the labels — before the pass ends refused.
+#[test]
+fn a_step_that_fails_after_its_page_still_raises_what_the_page_committed() {
+    let devices = TwoDevices::new();
+    let location = a_file();
+    let mut labeller = devices.device();
+    pass(&mut labeller);
+    let mut shell = Shell::new(devices.device_at(&location));
+    let deleted = a_note_being_written(&mut shell);
+    create_label(&mut shell, "shopping");
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    type_into(&mut shell, &deleted, "owed ");
+    let close = Command::CloseNote {
+        note_id: deleted.clone(),
+    };
+    assert_eq!(send(&mut shell, close), Reply::Done);
+    drop(shell);
+    let mut deleter = devices.device();
+    pass(&mut deleter);
+    deleter.delete_record(&deleted).unwrap();
+    pass(&mut deleter);
+    devices.server.collect_tombstones();
+    // A second "shopping", pushed by an exit flush that does not pull:
+    // no device has collapsed the two, so the step after the re-read
+    // drains does.
+    labeller.create_label("shopping").unwrap();
+    block_on(labeller.flush_on_exit()).unwrap();
+    let mut storage = Storage::open(&location).unwrap();
+    keepclone_sync::rejoin(&mut storage).unwrap();
+    drop(storage);
+    let mut shell = Shell::new(devices.device_at(&location));
+    let refusing = a_note_being_written(&mut shell);
+    refuse_writes_of(&location, &refusing);
+
+    let (_, mut events) = send_as(&mut shell, PASS, Command::SyncPass);
+    let mut last_step = Vec::new();
+    while !ended(&events, PASS) {
+        let call = shell.take_call().unwrap();
+        last_step = shell.arrived(block_on(call));
+        events.extend(last_step.clone());
+    }
+
+    assert!(
+        matches!(pass_ended(&last_step), PassEnded::Refused { .. }),
+        "{last_step:?}"
+    );
+    let noticed = position(&last_step, |event| {
+        matches!(
+            event,
+            CoreEvent::NoticeRaised { notice } if notice.note_id == deleted
+        )
+    });
+    let labelled =
+        position(&last_step, |event| *event == CoreEvent::LabelsChanged);
+    let finished = position(&last_step, |event| {
+        matches!(event, CoreEvent::PassFinished { .. })
+    });
+    assert!(noticed < finished && labelled < finished, "{last_step:?}");
+}
+
+/// The page a cancelled pass asked for, answered while the next pass
+/// waits on a page of its own, is not that page: taken for it, the next
+/// pass would apply a page it did not ask for under a cursor it did not
+/// send. It writes and raises nothing, and the next pass ends once,
+/// under its own id.
+#[test]
+fn a_cancelled_passs_late_page_is_not_taken_for_the_next_passs() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let theirs = a_page_to_hold(&devices, &mut shell);
+    send_as(&mut shell, PASS, Command::SyncPass);
+    let cancelled_page = shell.take_call().unwrap();
+    lifecycle(&mut shell, LifecycleEvent::Background);
+    lifecycle(&mut shell, LifecycleEvent::Foreground);
+    let (accepted, mut events) = send_as(&mut shell, 3, Command::SyncPass);
+    let next_page = shell.take_call().unwrap();
+    assert_eq!(accepted, Reply::Accepted);
+    assert_ne!(next_page.ticket(), cancelled_page.ticket());
+
+    let late = shell.arrived(block_on(cancelled_page));
+
+    assert!(late.is_empty(), "{late:?}");
+    let read = Command::OpenNote {
+        note_id: theirs.clone(),
+    };
+    assert!(
+        matches!(send(&mut shell, read), Reply::Refused { .. }),
+        "the cancelled pass's page did not land"
+    );
+    events.extend(shell.arrived(block_on(next_page)));
+    while !ended(&events, 3) {
+        let call = shell.take_call().unwrap();
+        events.extend(shell.arrived(block_on(call)));
+    }
+    let ends = events
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::PassFinished { .. }))
+        .count();
+    assert_eq!(ends, 1, "{events:?}");
+    assert_eq!(record_outcome(&events), PassOutcome::Completed);
+    open(&mut shell, &theirs);
+}
+
+/// Leaving while the push is out: the flush sends the rows again under
+/// the same change ids, the late ack writes nothing, and nothing is
+/// counted twice or left owed.
+fn leaving_while_the_push_is_out_cancels_the_pass(event: LifecycleEvent) {
+    let learning = TwoDevices::new();
+    let mut learner = learning.shell();
+    a_note_being_written(&mut learner);
+    learning.clock.advance(CADENCE);
+    let calls = calls_of(&learning, &mut learner);
+    let push_at = nth_call(&calls, Method::Post, PUSH_PATH, 0);
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = a_note_being_written(&mut shell);
+    devices.clock.advance(CADENCE);
+    let (_, _) = send_as(&mut shell, PASS, Command::SyncPass);
+    for _ in 0..push_at {
+        let call = shell.take_call().unwrap();
+        shell.arrived(block_on(call));
+    }
+    let push = shell.take_call().unwrap();
+
+    let (reply, events) = lifecycle(&mut shell, event);
+    let late = shell.arrived(block_on(push));
+
+    assert!(
+        matches!(
+            reply,
+            Reply::PassFinished {
+                outcome: PassOutcome::Completed
+            }
+        ),
+        "{reply:?}"
+    );
+    assert!(matches!(
+        events.last(),
+        Some(CoreEvent::PassFinished {
+            ended: PassEnded::Cancelled,
+            ..
+        })
+    ));
+    assert!(late.is_empty(), "{late:?}");
+    assert!(
+        !devices.server.rows_of(&note_id).is_empty(),
+        "the flush sent"
+    );
+    assert_eq!(status(&mut shell).queued, 0);
+}
+
+#[test]
+fn going_to_the_background_cancels_a_record_pass_waiting_on_its_push() {
+    leaving_while_the_push_is_out_cancels_the_pass(LifecycleEvent::Background);
+}
+
+#[test]
+fn going_away_cancels_a_record_pass_waiting_on_its_push() {
+    leaving_while_the_push_is_out_cancels_the_pass(LifecycleEvent::GoingAway);
+}
+
+// ---- the commands parked on a call of their own ----------------------------
+
+/// A command served and parked on its call, a keystroke answered while
+/// the call is out, and the parked command's reply once its answer is in.
+fn parked_while_typing(
+    shell: &mut Shell,
+    note_id: &str,
+    command: Command,
+) -> (Reply, Reply) {
+    let (answering, _) = block_on(shell.serve(7, command));
+    let Answering::Later { parked } = answering else {
+        panic!("the command was answered at once: {answering:?}");
+    };
+    let mut typed = None;
+    loop {
+        if let Some((_, reply)) = shell
+            .take_answers()
+            .into_iter()
+            .find(|(id, _)| *id == parked)
+        {
+            return (typed.unwrap(), reply);
+        }
+        let call: Call = shell.take_call().unwrap();
+        typed.get_or_insert_with(|| type_into(shell, note_id, "z"));
+        shell.arrived(block_on(call));
+    }
+}
+
+/// Another device's picture, pulled here and its bytes not: the shell
+/// asks for them as a drawing does. Answers the shell and the hash.
+fn a_picture_not_on_this_device(devices: &TwoDevices) -> (Shell, String) {
+    let mut there = devices.device();
+    let theirs = titled_note(&mut there, "a holiday");
+    let picture = attach(&mut there, &theirs, 10, 10);
+    pass(&mut there);
+    block_on(there.transfer_pass()).unwrap();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    (shell, picture.hash)
+}
+
+/// Its bytes are a download, and a keystroke is answered while it is
+/// out; the reply that comes with the download is the picture's own.
+#[test]
+fn a_keystroke_is_answered_while_a_pictures_download_is_out() {
+    let devices = TwoDevices::new();
+    let (mut shell, hash) = a_picture_not_on_this_device(&devices);
+    let note_id = a_note_being_written(&mut shell);
+
+    let (typed, bytes) = parked_while_typing(
+        &mut shell,
+        &note_id,
+        Command::AttachmentBytes { hash },
+    );
+
+    assert!(matches!(typed, Reply::Edited { .. }), "{typed:?}");
+    assert_eq!(
+        bytes,
+        Reply::Bytes {
+            bytes: PNG_HEADER.to_vec()
+        }
+    );
+}
+
+/// The whole-command form a test and a live check call drives the
+/// command's own call to its answer, and nothing else's.
+#[test]
+fn dispatching_a_parked_command_answers_it_and_leaves_a_pass_waiting() {
+    let devices = TwoDevices::new();
+    let (mut shell, hash) = a_picture_not_on_this_device(&devices);
+    let (_, _) = send_as(&mut shell, PASS, Command::SyncPass);
+
+    let bytes = send(&mut shell, Command::AttachmentBytes { hash });
+
+    assert!(matches!(bytes, Reply::Bytes { .. }), "{bytes:?}");
+    assert!(schedule(&mut shell).pass_in_flight);
+    assert!(
+        shell.take_call().is_some(),
+        "the pass's call is still there"
+    );
+}

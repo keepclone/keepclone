@@ -242,19 +242,22 @@ class _NextPassState extends State<_NextPass> {
   }
 }
 
-/// Asks for a pass now, and says nothing about the outcome.
+/// Asks for a pass now, spins until the schedule says no record pass is
+/// in flight, and says nothing about the outcome.
 ///
-/// What the pass did lands on the status this screen is already showing,
-/// so a message would report the same fact twice and be a frame behind
-/// it. A refusal is the exception: nothing else would say it.
+/// What the pass did lands on the status this screen is already showing
+/// — a pass that ended refused included, on its status line — so a
+/// message would report the same fact twice and be a frame behind it.
+/// The exception is a `SyncPass` the core refused as a command, or a core
+/// that is gone: nothing else would say those.
 ///
-/// The pass is the clock's, through the presence: an armed pass may be
-/// in flight when the button is pressed, and two passes are two writers
-/// of the same outbox.
+/// The pass is the clock's, through the presence: a pass may already be
+/// in flight when the button is pressed, and the press then waits for
+/// that one to end rather than starting a second.
 ///
 /// **It re-reads nothing.** The clock reports the status through the
-/// presence before it hands the pass back, refused or not, so a read
-/// here would ask again for what has already arrived.
+/// presence before it hands the pass back, so a read here would ask
+/// again for what has already arrived.
 class _SyncNowButton extends StatefulWidget {
   const _SyncNowButton({required this.presence});
 

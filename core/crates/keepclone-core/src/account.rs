@@ -30,10 +30,13 @@ use keepclone_document::{
     Timestamp,
 };
 use keepclone_sync::{
-    Clock, Http, NativeHttp, RecordType, SyncConfig, SyncEngine, SyncError,
+    Answer, Clock, Http, NativeHttp, RecordPass, RecordType, Request,
+    SyncConfig, SyncEngine, SyncError,
 };
 
-pub use attachments::{TransferNext, TransferStepped, UndeliveredAttachments};
+pub use attachments::{
+    BytesStart, TransferNext, TransferStepped, UndeliveredAttachments,
+};
 pub use devices::{ApiKeyListing, DeviceListing, MintedApiKey};
 pub use keys::RecoveryKit;
 pub use labels::ForkNotice;
@@ -97,9 +100,9 @@ pub struct Account<
     open_notes: BTreeMap<String, Session<LoroDocument>>,
     /// The open notes a pass changed, waiting to be reported.
     ///
-    /// Drained by a reader of its own rather than answered by
-    /// [`Account::sync_pass`]: an editor is one caller of a pass among
-    /// several, and the pass's own signature says how the pass ended.
+    /// Drained by a reader of its own rather than answered by a pass's
+    /// step: an editor is one caller of a pass among several, and the
+    /// step's own answer says where the pass stands.
     changed_open_notes: BTreeSet<String>,
     /// The open notes a fork reset, for the editor above to drop what it
     /// counted against the document that is gone.
@@ -271,64 +274,146 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Binds a fresh device to the account: the settings record and the
     /// labels and devices records it points at arrive before the rest,
     /// then a pass. On a device already bound, a pass.
+    ///
+    /// Driven in one call, inside a join: no session serves a command
+    /// before it ends, so what its pull purged is stripped once, after it.
     pub async fn bootstrap(&mut self) -> Result<PassOutcome, AccountError> {
         let purged = self.purged_label_ids().ok();
         let answered = self.engine.bootstrap().await;
-        self.refresh_after(answered, purged)
+        let refreshed = self.bring_open_notes_up(purged.as_ref());
+        let outcome = answered?;
+        refreshed?;
+        Ok(outcome.into())
     }
 
-    /// One pass: what is due goes out, what the account has comes in, and
-    /// an open note shows what arrived.
+    /// One pass, its steps driven in one call ([`Account::record_start`]):
+    /// what is due goes out, what the account has comes in, and an open
+    /// note shows what arrived.
     pub async fn sync_pass(&mut self) -> Result<PassOutcome, AccountError> {
-        let purged = self.purged_label_ids().ok();
-        let answered = self.engine.sync_pass().await;
-        self.refresh_after(answered, purged)
+        self.drive(RecordPass::Sync).await
     }
 
-    /// The process is ending: every owed edit is sealed now and sent.
+    /// The process is ending: every owed edit is sealed now and sent, the
+    /// steps driven in one call.
     pub async fn flush_on_exit(&mut self) -> Result<PassOutcome, AccountError> {
+        self.drive(RecordPass::ExitFlush).await
+    }
+
+    /// A record pass's steps, each request sent through the engine's own
+    /// port: the engine's error if one ended it, else the first refresh
+    /// that failed, else how it ended ([`RecordStepped::refreshed`]).
+    async fn drive(
+        &mut self,
+        pass: RecordPass,
+    ) -> Result<PassOutcome, AccountError> {
+        let mut stepped = self.record_start(pass);
+        let mut refresh_failed = None;
+        loop {
+            if let Err(error) = stepped.refreshed {
+                refresh_failed.get_or_insert(error);
+            }
+            let request = match stepped.next? {
+                RecordNext::Ended(outcome) => {
+                    return refresh_failed.map_or(Ok(outcome), Err);
+                }
+                RecordNext::Call(request) => request,
+            };
+            let answer = self.engine.http().send(request).await;
+            stepped = self.record_answer(answer);
+        }
+    }
+
+    /// The first step of a record pass: what runs before its first call,
+    /// and that call or the end, with the open notes brought up to what
+    /// the step stored. The request borrows nothing of the account; its
+    /// answer goes to [`Account::record_answer`].
+    ///
+    /// A record pass already waiting on a call answers
+    /// [`AccountError::Record`] carrying the engine's refusal, and moves
+    /// nothing: one is in flight at a time.
+    pub fn record_start(&mut self, pass: RecordPass) -> RecordStepped {
         let purged = self.purged_label_ids().ok();
-        let answered = self.engine.flush_on_exit().await;
-        self.refresh_after(answered, purged)
+        let answered = self.engine.record_start(pass);
+        self.record_stepped(purged, answered)
+    }
+
+    /// The step a record call's answer takes, and the next request or the
+    /// end, with the open notes brought up to what the step stored.
+    pub fn record_answer(&mut self, answer: Answer) -> RecordStepped {
+        let purged = self.purged_label_ids().ok();
+        let answered = self.engine.record_answer(answer);
+        self.record_stepped(purged, answered)
+    }
+
+    /// Forgets the record pass in flight: what its steps committed stays,
+    /// the rest stays owed, and its call's answer steps nothing.
+    pub fn record_cancel(&mut self) {
+        self.engine.record_cancel();
+    }
+
+    /// Whether the record pass's call out is a push.
+    pub fn record_pushing(&self) -> bool {
+        self.engine.record_pushing()
+    }
+
+    /// Where a step left the pass, and the open notes brought up to what
+    /// it stored — **in the step that stored it**, with no wait between:
+    /// a fork reset reopens its note's session before any keystroke can
+    /// merge into the reset row, and a tombstone drops the session
+    /// (`core/doc/architecture/sync.md`, "A local edit's import never
+    /// waits").
+    fn record_stepped(
+        &mut self,
+        purged_before: Option<BTreeSet<String>>,
+        answered: Result<keepclone_sync::RecordStep, SyncError>,
+    ) -> RecordStepped {
+        let refreshed = self.bring_open_notes_up(purged_before.as_ref());
+        let next =
+            answered.map_err(AccountError::from).map(|step| match step {
+                keepclone_sync::RecordStep::Call(request) => {
+                    RecordNext::Call(request)
+                }
+                keepclone_sync::RecordStep::Ended(outcome) => {
+                    RecordNext::Ended(outcome.into())
+                }
+            });
+        RecordStepped {
+            next,
+            applied: self.engine.record_step_applied(),
+            refreshed,
+        }
     }
 
     /// The open notes are brought up to what the engine stored, however
-    /// it answered, a label purged elsewhere is taken off the notes the
-    /// pull left it on, and then the engine's answer is returned.
+    /// the step answered, and a label purged elsewhere is taken off the
+    /// notes the step's pull left it on.
     ///
-    /// `purged_before` is what the labels record purged before the
-    /// engine ran, `None` when it could not be read: the strip then reads
-    /// every note, as for a pull that purged something
+    /// `purged_before` is what the labels record purged before the step
+    /// ran, `None` when it could not be read: the strip then reads every
+    /// note, as for a pull that purged something
     /// ([`Account::strip_purged_after_pull`]). The strip runs after a
     /// refresh that succeeded, over the sessions it brought up to date.
     ///
-    /// **A pass that fails after its pull has still landed the pull**:
+    /// **A step that fails after its pull has still landed the pull**:
     /// an unexpected status at the push, an unreadable answer or a local
-    /// fault ends it with an error, and an open note refreshed only on
-    /// success would be left on a document the stored record has moved
-    /// past — on a reset note, one whose view numbers name nothing. The
-    /// engine's error is the one answered when both fail: it is what the
-    /// pass was about.
+    /// fault ends the pass with an error, and an open note refreshed only
+    /// on success would be left on a document the stored record has
+    /// moved past — on a reset note, one whose view numbers name nothing.
     ///
     /// A refresh that fails is not retried, but it has still refreshed
     /// every open note it could, and an open note a fork reset that it
-    /// could not read keeps its reset for the next refresh that can
+    /// could not read keeps its reset for the next step's refresh
     /// ([`Account::refresh_open_notes`]). The strip does not run after a
     /// failed refresh and is not retried either: a purge the pull brought
     /// is one there was by the next pass, so a note it missed is read
     /// again only when a pull brings that note — and the device the note
     /// came from strips it when that purge reaches it.
-    fn refresh_after(
+    fn bring_open_notes_up(
         &mut self,
-        answered: Result<keepclone_sync::PassOutcome, SyncError>,
-        purged_before: Option<BTreeSet<String>>,
-    ) -> Result<PassOutcome, AccountError> {
-        let refreshed = self.refresh_open_notes().and_then(|()| {
-            self.strip_purged_after_pull(purged_before.as_ref())
-        });
-        let outcome = answered?;
-        refreshed?;
-        Ok(outcome.into())
+        purged_before: Option<&BTreeSet<String>>,
+    ) -> Result<(), AccountError> {
+        self.refresh_open_notes()
+            .and_then(|()| self.strip_purged_after_pull(purged_before))
     }
 
     /// What this device owes the account and what it could not apply.
@@ -472,6 +557,27 @@ pub enum PassOutcome {
     UpgradeRequired,
     /// The server refuses the token; no pass runs until a new one.
     SignedOut,
+}
+
+/// One step of a record pass: where it left the pass, whether it applied
+/// what a reader sees, and whether the open notes came up to it.
+pub struct RecordStepped {
+    /// The engine's answer. An error ended the pass.
+    pub next: Result<RecordNext, AccountError>,
+    /// The step applied rows a reader may see — a page, the refetch, the
+    /// account records kept — so the views are rebuilt after it.
+    pub applied: bool,
+    /// The open notes' refresh and the strip after it, however the step
+    /// answered. A failure here does not end a pass that goes on; the
+    /// pass that ends answers it, after the engine's own error.
+    pub refreshed: Result<(), AccountError>,
+}
+
+/// Where a record pass stands after a step that did not fail.
+pub enum RecordNext {
+    /// This request goes out next; it borrows nothing of the account.
+    Call(Request),
+    Ended(PassOutcome),
 }
 
 /// What the pass that ran last moved. Restated from the engine's own.

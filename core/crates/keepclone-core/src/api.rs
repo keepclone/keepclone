@@ -82,7 +82,28 @@ pub(crate) async fn call<H: Http>(
     body: Vec<u8>,
 ) -> Result<Answer, Wire> {
     let request = build(base_url, method, path, token, body);
-    let Ok(response) = http.send(request).await else {
+    classify(http.send(request).await)
+}
+
+/// The request [`call`] sends, for a caller that sends it itself and
+/// hands the answer to [`classify`]: a command that waits at the network
+/// without holding the core.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub(crate) fn request(
+    base_url: &str,
+    method: Method,
+    path: &str,
+    token: Option<&str>,
+    body: Vec<u8>,
+) -> Request {
+    build(base_url, method, path, token, body)
+}
+
+/// What the port answered one call, classified as [`call`] classifies it.
+pub(crate) fn classify(
+    answered: Result<keepclone_sync::Response, keepclone_sync::Unreachable>,
+) -> Result<Answer, Wire> {
+    let Ok(response) = answered else {
         return Err(Wire::Unreachable);
     };
     match response.status {

@@ -42,6 +42,25 @@ impl StoredRows {
             .unwrap();
     }
 
+    /// The note does not read once a fork has reset it, in the page's
+    /// own transaction: the pull lands whole, and the refresh in that
+    /// page's step is what fails.
+    pub fn break_note_once_reset(&self, note_id: &str) {
+        let quoted = note_id.replace('\'', "''");
+        self.0
+            .execute_batch(&format!(
+                "CREATE TRIGGER {TRIGGER} AFTER UPDATE OF refetch_due \
+                 ON sync_records \
+                 WHEN new.record_id = '{quoted}' \
+                     AND old.refetch_due = 0 AND new.refetch_due = 1 \
+                 BEGIN \
+                     UPDATE sync_records SET type = 'unreadable' \
+                     WHERE record_id = new.record_id; \
+                 END"
+            ))
+            .unwrap();
+    }
+
     /// The note does not read once something writes other document
     /// bytes into its row: a pull landing in it does, and a seal or an
     /// acknowledgement does not, so the pass that pulls lands whole and

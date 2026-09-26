@@ -2712,14 +2712,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
       case 0:
+        return PassEnded_Record(
+          outcome: dco_decode_box_autoadd_pass_outcome(raw[1]),
+        );
+      case 1:
         return PassEnded_Transfer(
           transfer: dco_decode_box_autoadd_transfer(raw[1]),
         );
-      case 1:
+      case 2:
         return PassEnded_Refused(
           failure: dco_decode_box_autoadd_failure(raw[1]),
         );
-      case 2:
+      case 3:
         return PassEnded_Cancelled();
       default:
         throw Exception("unreachable");
@@ -2958,12 +2962,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Schedule dco_decode_schedule(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return Schedule(
       nextPassAt: dco_decode_opt_box_autoadd_i_64(arr[0]),
-      nextTransferAt: dco_decode_opt_box_autoadd_i_64(arr[1]),
-      nextStatusChangeAt: dco_decode_opt_box_autoadd_i_64(arr[2]),
+      passInFlight: dco_decode_bool(arr[1]),
+      nextTransferAt: dco_decode_opt_box_autoadd_i_64(arr[2]),
+      nextStatusChangeAt: dco_decode_opt_box_autoadd_i_64(arr[3]),
     );
   }
 
@@ -4777,12 +4782,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var tag_ = sse_decode_i_32(deserializer);
     switch (tag_) {
       case 0:
+        var var_outcome = sse_decode_box_autoadd_pass_outcome(deserializer);
+        return PassEnded_Record(outcome: var_outcome);
+      case 1:
         var var_transfer = sse_decode_box_autoadd_transfer(deserializer);
         return PassEnded_Transfer(transfer: var_transfer);
-      case 1:
+      case 2:
         var var_failure = sse_decode_box_autoadd_failure(deserializer);
         return PassEnded_Refused(failure: var_failure);
-      case 2:
+      case 3:
         return PassEnded_Cancelled();
       default:
         throw UnimplementedError('');
@@ -5061,10 +5069,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Schedule sse_decode_schedule(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_nextPassAt = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_passInFlight = sse_decode_bool(deserializer);
     var var_nextTransferAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_nextStatusChangeAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     return Schedule(
       nextPassAt: var_nextPassAt,
+      passInFlight: var_passInFlight,
       nextTransferAt: var_nextTransferAt,
       nextStatusChangeAt: var_nextStatusChangeAt,
     );
@@ -6875,14 +6885,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_pass_ended(PassEnded self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     switch (self) {
-      case PassEnded_Transfer(transfer: final transfer):
+      case PassEnded_Record(outcome: final outcome):
         sse_encode_i_32(0, serializer);
+        sse_encode_box_autoadd_pass_outcome(outcome, serializer);
+      case PassEnded_Transfer(transfer: final transfer):
+        sse_encode_i_32(1, serializer);
         sse_encode_box_autoadd_transfer(transfer, serializer);
       case PassEnded_Refused(failure: final failure):
-        sse_encode_i_32(1, serializer);
+        sse_encode_i_32(2, serializer);
         sse_encode_box_autoadd_failure(failure, serializer);
       case PassEnded_Cancelled():
-        sse_encode_i_32(2, serializer);
+        sse_encode_i_32(3, serializer);
     }
   }
 
@@ -7123,6 +7136,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_schedule(Schedule self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_box_autoadd_i_64(self.nextPassAt, serializer);
+    sse_encode_bool(self.passInFlight, serializer);
     sse_encode_opt_box_autoadd_i_64(self.nextTransferAt, serializer);
     sse_encode_opt_box_autoadd_i_64(self.nextStatusChangeAt, serializer);
   }

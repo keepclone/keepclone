@@ -102,6 +102,23 @@ async fn dispatched(
     session.dispatch(9, command).await.0
 }
 
+/// A record pass through the session's parked path, each call sent and
+/// its answer handed back until it is over; panics unless it completed.
+async fn synced(session: &mut Session<FakeSecureStore>) {
+    let (accepted, mut events) = session.dispatch(4, Command::SyncPass).await;
+    assert_eq!(accepted, Reply::Accepted);
+    while let Some(call) = session.take_call() {
+        events.extend(session.arrived(call.await).await);
+    }
+    let completed = CoreEvent::PassFinished {
+        command_id: 4,
+        ended: PassEnded::Record {
+            outcome: Outcome::Completed,
+        },
+    };
+    assert!(events.contains(&completed), "{events:?}");
+}
+
 /// A note of the session's own, open, holding `picture`.
 async fn an_open_note_holding(
     session: &mut Session<FakeSecureStore>,
@@ -203,7 +220,7 @@ async fn a_picture_travels_through_two_sessions() {
     let mut first = opened_session(&laptop).await;
     let note_id = an_open_note_holding(&mut first, picture.clone()).await;
     let went_up = a_parked_transfer_typing_into(&mut first, &note_id).await;
-    dispatched(&mut first, Command::SyncPass).await;
+    synced(&mut first).await;
 
     let mut second = opened_session(&phone).await;
     let Reply::NoteCreated { note_id: own } =

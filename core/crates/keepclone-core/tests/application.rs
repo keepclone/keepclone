@@ -18,8 +18,8 @@ use keepclone_core::{
 };
 use two_devices::{
     CADENCE, Device, Shell, TwoDevices, add_label, attach, body, cards,
-    create_label, ids, labels, open_view, operate, pass, send, send_as,
-    set_meta, sync, titled_note, type_body, window,
+    create_label, ids, labels, open_view, operate, pass, record_outcome, send,
+    send_as, set_meta, sync, sync_as, titled_note, type_body, window,
 };
 
 /// A view over the live notes, in the manual order.
@@ -1687,16 +1687,16 @@ fn a_restore_pulled_from_another_device_is_refused_delete_forever() {
     };
     send(&mut laptop, trash);
     account.clock.advance(CADENCE);
-    send(&mut laptop, Command::SyncPass);
+    sync_as(&mut laptop, 1);
     let mut phone = account.shell();
-    send(&mut phone, Command::SyncPass);
+    sync_as(&mut phone, 1);
     let restore = Command::Restore {
         note_id: note_id.clone(),
     };
     send(&mut phone, restore);
     account.clock.advance(CADENCE);
-    send(&mut phone, Command::SyncPass);
-    send(&mut laptop, Command::SyncPass);
+    sync_as(&mut phone, 1);
+    sync_as(&mut laptop, 1);
 
     let answer = send(
         &mut laptop,
@@ -1847,7 +1847,7 @@ fn a_second_trash_keeps_the_first_stamp_and_pushes_nothing() {
     let (mut shell, note_id, _) = a_trashed_note_labelled(&account);
     let stamped = account.clock.millis() / 1000;
     account.clock.advance(CADENCE * 2);
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
     let rows = account.server.rows_of(&note_id).len();
     account.clock.advance(60_000);
 
@@ -1858,7 +1858,7 @@ fn a_second_trash_keeps_the_first_stamp_and_pushes_nothing() {
         },
     );
     account.clock.advance(CADENCE * 2);
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
 
     assert_eq!(answer, Reply::Done);
     assert_eq!(account.server.rows_of(&note_id).len(), rows);
@@ -1934,15 +1934,10 @@ fn a_note_created_through_the_api_reaches_the_other_device() {
 
     let note_id = created(&mut shell);
     account.clock.advance(CADENCE);
-    let finished = send(&mut shell, Command::SyncPass);
+    let finished = sync(&mut shell);
     pass(&mut phone);
 
-    assert_eq!(
-        finished,
-        Reply::PassFinished {
-            outcome: PassOutcome::Completed,
-        }
-    );
+    assert_eq!(finished, PassOutcome::Completed);
     // That the note was left closed is
     // `a_note_created_through_the_api_is_left_closed`'s claim, which the
     // anchor refusal is what still distinguishes: every pass seals an
@@ -2023,14 +2018,10 @@ fn a_pull_of_many_notes_raises_one_event_per_open_view() {
     account.clock.advance(CADENCE);
     pass(&mut laptop);
 
-    let (reply, events) = send_as(&mut shell, 9, Command::SyncPass);
+    let (reply, events) = sync_as(&mut shell, 9);
 
-    assert_eq!(
-        reply,
-        Reply::PassFinished {
-            outcome: PassOutcome::Completed,
-        }
-    );
+    assert_eq!(reply, Reply::Accepted);
+    assert_eq!(record_outcome(&events), PassOutcome::Completed);
     // Five records arrived and three views are open: two events, one
     // for each view that is not the archive, which holds none of them.
     assert_eq!(
@@ -2051,7 +2042,7 @@ fn an_edit_elsewhere_that_moves_no_card_is_inside_the_range_it_names() {
     let mut shell = account.shell();
     account.clock.advance(CADENCE);
     pass(&mut laptop);
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
     let view_id = notes_view(&mut shell);
     let before = ids(&mut shell, &view_id);
 
@@ -2060,7 +2051,7 @@ fn an_edit_elsewhere_that_moves_no_card_is_inside_the_range_it_names() {
     type_body(&mut laptop, &two, 0, "oat milk");
     account.clock.advance(CADENCE);
     pass(&mut laptop);
-    let (_, events) = send_as(&mut shell, 5, Command::SyncPass);
+    let (_, events) = sync_as(&mut shell, 5);
     let drawn = cards(&mut shell, &view_id);
 
     let order = vec![three.clone(), two.clone(), one.clone()];
@@ -2090,7 +2081,7 @@ fn a_local_commands_event_carries_its_id_and_a_passs_carries_remote() {
     );
     account.clock.advance(CADENCE);
     pass(&mut laptop);
-    let (_, remote) = send_as(&mut shell, 78, Command::SyncPass);
+    let (_, remote) = sync_as(&mut shell, 78);
 
     assert_eq!(
         view_events(&local),
@@ -2166,9 +2157,9 @@ fn a_cleared_register_reaches_the_other_device() {
         },
     );
     account.clock.advance(CADENCE);
-    send(&mut laptop, Command::SyncPass);
+    sync_as(&mut laptop, 1);
     let mut phone = account.shell();
-    send(&mut phone, Command::SyncPass);
+    sync_as(&mut phone, 1);
     let while_trashed = shown_in(&mut phone, &note_id);
 
     // Removing a key from the map is not the same delta as writing one,
@@ -2181,8 +2172,8 @@ fn a_cleared_register_reaches_the_other_device() {
         },
     );
     account.clock.advance(CADENCE);
-    send(&mut laptop, Command::SyncPass);
-    send(&mut phone, Command::SyncPass);
+    sync_as(&mut laptop, 1);
+    sync_as(&mut phone, 1);
 
     assert_eq!(while_trashed, "the trash");
     assert_eq!(shown_in(&mut phone, &note_id), "the list");
@@ -2201,9 +2192,9 @@ fn a_cleared_trash_stamp_converges_with_one_written_elsewhere() {
         },
     );
     account.clock.advance(CADENCE);
-    send(&mut laptop, Command::SyncPass);
+    sync_as(&mut laptop, 1);
     let mut phone = account.shell();
-    send(&mut phone, Command::SyncPass);
+    sync_as(&mut phone, 1);
 
     // One device clears the register while the other writes it, neither
     // having seen the other's: last writer wins and the two have to land
@@ -2223,8 +2214,8 @@ fn a_cleared_trash_stamp_converges_with_one_written_elsewhere() {
     );
     account.clock.advance(CADENCE);
     for _ in 0..2 {
-        send(&mut laptop, Command::SyncPass);
-        send(&mut phone, Command::SyncPass);
+        sync_as(&mut laptop, 1);
+        sync_as(&mut phone, 1);
     }
 
     let on_laptop = shown_in(&mut laptop, &note_id);
@@ -2255,9 +2246,9 @@ fn a_cleared_colour_converges_with_one_set_elsewhere() {
         },
     );
     account.clock.advance(CADENCE);
-    send(&mut laptop, Command::SyncPass);
+    sync_as(&mut laptop, 1);
     let mut phone = account.shell();
-    send(&mut phone, Command::SyncPass);
+    sync_as(&mut phone, 1);
 
     send(
         &mut laptop,
@@ -2276,8 +2267,8 @@ fn a_cleared_colour_converges_with_one_set_elsewhere() {
     );
     account.clock.advance(CADENCE);
     for _ in 0..2 {
-        send(&mut laptop, Command::SyncPass);
-        send(&mut phone, Command::SyncPass);
+        sync_as(&mut laptop, 1);
+        sync_as(&mut phone, 1);
     }
 
     let here = fresh_cards(&mut laptop, ViewFilter::Notes);

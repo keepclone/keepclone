@@ -384,17 +384,6 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
-    /// The picture's bytes: this device's, or one download for what it
-    /// has not got (ADR-0014 §6).
-    pub(super) async fn attachment_bytes(&mut self, hash: &str) -> Reply {
-        match self.account.attachment_bytes(hash).await {
-            Ok(bytes) => Reply::Bytes { bytes },
-            Err(error) => Reply::Refused {
-                failure: editor_failure(error, ""),
-            },
-        }
-    }
-
     /// The one reply an edit, an undo and a redo all answer: what the
     /// operation did, and what the two buttons now show.
     fn edited(
@@ -443,7 +432,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// already tells it to do.
     ///
     /// **It has to run before any operation is served against the
-    /// reopened session**, today in the command that reopened it: one
+    /// reopened session**, in the step that reopened it: one
     /// served in between is taken against the old count and written
     /// into the new document unrebased.
     pub(super) fn forget_reset_views(&mut self) {
@@ -923,6 +912,17 @@ fn no_such_anchor(anchor_id: u32) -> Reply {
 fn refused(error: AccountError, note_id: &str) -> Reply {
     Reply::Refused {
         failure: editor_failure(error, note_id),
+    }
+}
+
+/// The picture's bytes as [`super::Command::AttachmentBytes`] answers
+/// them: this device's, or those one download brought (ADR-0014 §6).
+pub(super) fn bytes_reply(answered: Result<Vec<u8>, AccountError>) -> Reply {
+    match answered {
+        Ok(bytes) => Reply::Bytes { bytes },
+        Err(error) => Reply::Refused {
+            failure: editor_failure(error, ""),
+        },
     }
 }
 

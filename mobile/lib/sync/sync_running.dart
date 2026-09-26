@@ -115,10 +115,10 @@ class _SyncRunningState extends State<SyncRunning> with WidgetsBindingObserver {
   /// alone, and nothing follows it.
   ///
   /// The pass is the clock's [SyncClock.passNow] and not a `syncPass()`
-  /// of its own: an armed pass may be in flight at the moment the app
-  /// comes back, and a second one beside it is two writers of the same
-  /// outbox. The clock also re-reads the status and re-arms when it
-  /// lands, so nothing follows it here.
+  /// of its own: the clock keeps one command of its own out at a time,
+  /// and a pass already in flight when the app comes back is the one the
+  /// core coalesces this into. The clock also re-reads the status and
+  /// re-arms when it lands, so nothing follows it here.
   ///
   /// The account can close while the core is being told — a sign-out
   /// takes the phase off `open` and this with it. Nothing is needed here

@@ -175,8 +175,8 @@ void main() {
     check(world.core.commands.whereType<Command_SyncPass>()).length.equals(1);
   });
 
-  testWidgets('a pass in flight is not joined by the one coming back to '
-      'the front', (tester) async {
+  testWidgets('a pass command still out is not joined by the one coming '
+      'back to the front', (tester) async {
     final world = _World(
       nextPassIn: const Duration(seconds: 5),
       holding: (command) => command is Command_SyncPass,
@@ -190,7 +190,7 @@ void main() {
 
     check(
       world.passes,
-      because: 'two overlapping passes are two writers of one outbox',
+      because: 'the clock keeps one command of its own out at a time',
     ).equals(1);
 
     world.release();
@@ -198,7 +198,9 @@ void main() {
 
     check(
       world.passes,
-      because: 'what was sealed while it waited still goes out',
+      because:
+          'it is sent once the first is answered; the core runs it, or '
+          'coalesces it into the pass still running',
     ).equals(2);
   });
 
@@ -283,9 +285,7 @@ final class _World {
         Command_Status() => Reply.status(status: aStatus()),
         Command_Notices() => Reply.notices(notices: notices),
         Command_Schedule() => Reply.schedule(schedule: _schedule()),
-        Command_SyncPass() => const Reply.passFinished(
-          outcome: PassOutcome.completed(),
-        ),
+        Command_SyncPass() => const Reply.accepted(),
         Command_HeldRows() => const Reply.heldRows(held: [], quarantined: []),
         Command_Lifecycle(:final event) => _told(event),
         _ => const Reply.done(),
@@ -304,8 +304,11 @@ final class _World {
 
   Schedule _schedule() {
     final at = nextPassIn;
-    if (at == null) return const Schedule();
-    return Schedule(nextPassAt: timers.now.add(at).millisecondsSinceEpoch);
+    if (at == null) return const Schedule(passInFlight: false);
+    return Schedule(
+      nextPassAt: timers.now.add(at).millisecondsSinceEpoch,
+      passInFlight: false,
+    );
   }
 
   Reply _told(LifecycleEvent event) {

@@ -11,8 +11,10 @@ import 'secure_store_adapter.dart';
 /// shell's own command coming back, and it reaches the stream before
 /// the reply does.
 ///
-/// **It hands the bindings one command at a time**, the next once the
-/// previous one's reply has completed, with a value or an error. frb
+/// **It hands the bindings one command of its lane at a time**, the next
+/// once the previous one's reply has completed, with a value or an
+/// error; the three commands answered by a call of their own go beside
+/// the lane ([send]). frb
 /// runs each `dispatch` on its own pool worker and two of them race to
 /// the actor's mailbox, and their replies race back
 /// (`core/doc/architecture/bindings.md`, "Two `dispatch` calls are not
@@ -81,12 +83,24 @@ final class BridgeCoreClient implements CoreClient {
   /// Mints the id and answers it at once; the command itself reaches
   /// the bindings once every command sent before it has answered.
   ///
+  /// **A command whose work is a call is sent outside the lane**: the
+  /// device list, a revocation, a picture's bytes. The core parks each
+  /// on its call and answers it when the network does, so it waits for
+  /// the commands before it — bytes asked right after an attach still see
+  /// the picture — and nothing after it waits for its answer.
+  ///
   /// **Nothing the core does may wait on a command sent later**, or
   /// both wait for ever. None does: the core calls out only to the
   /// secure store, which sends no command.
   @override
   Sent send(Command command) {
     final commandId = _lastCommandId = (_lastCommandId + 1) % _idLimit;
+    if (_answeredByItsCall(command)) {
+      final reply = _lastAnswered.then(
+        (_) => _bindings.dispatch(commandId: commandId, command: command),
+      );
+      return Sent(commandId, reply);
+    }
     // A completer of its own rather than a handler on `reply`: a
     // handler there would mark a failed reply handled, and a send nobody
     // awaits would lose its error silently.
@@ -97,4 +111,11 @@ final class BridgeCoreClient implements CoreClient {
     _lastAnswered = answered.future;
     return Sent(commandId, reply);
   }
+
+  static bool _answeredByItsCall(Command command) => switch (command) {
+    Command_Devices() ||
+    Command_RevokeDevice() ||
+    Command_AttachmentBytes() => true,
+    _ => false,
+  };
 }

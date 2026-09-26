@@ -164,15 +164,14 @@ fn a_repair_an_import_leaves_to_an_open_note_reaches_the_other_device() {
     phone.close_note(&id).unwrap();
     pass(&mut phone);
     fixture.clock.advance(support::CADENCE);
+    // The refresh runs in the step of the page that brought the phone's
+    // edit, before the pass seals what the open note owes, so the repair
+    // it writes goes out in this same pass.
     pass(&mut laptop);
     let laptop_view = checks(&mut laptop, &id);
-    let pushes = fixture.server.pushes();
-    laptop.close_note(&id).unwrap();
-    pass(&mut laptop);
     pass(&mut phone);
 
     assert_eq!(laptop_view[0], ("food".to_owned(), false));
-    assert!(fixture.server.pushes() > pushes);
     assert_eq!(checks(&mut phone, &id), laptop_view);
 }
 
@@ -431,11 +430,13 @@ impl ResetScene {
     }
 }
 
+/// The reset reopens a note in the step of the page that reset it, so a
+/// note that does not read there is the reopen that fails.
 #[test]
 fn a_refresh_failing_on_one_reset_note_still_reopens_the_others() {
     let mut scene = ResetScene::new();
     let (failing, other) = scene.two_open_notes_a_pull_resets();
-    scene.rows.break_note_once_refetched(&failing);
+    scene.rows.break_note_once_reset(&failing);
 
     let _ = scene.pass();
 
@@ -447,7 +448,7 @@ fn a_refresh_failing_on_one_reset_note_still_reopens_the_others() {
 fn a_reset_note_that_would_not_read_is_reopened_once_it_reads() {
     let mut scene = ResetScene::new();
     let (failing, _) = scene.two_open_notes_a_pull_resets();
-    scene.rows.break_note_once_refetched(&failing);
+    scene.rows.break_note_once_reset(&failing);
     let _ = scene.pass();
     scene.laptop.take_reset_open_notes();
     scene.rows.heal_note(&failing);

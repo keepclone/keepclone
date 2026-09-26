@@ -17,8 +17,8 @@ mod support;
 
 use fake_server::FakeServer;
 use keepclone_core::application::{
-    Command, CoreEvent, Failure, LifecycleEvent, NoteLayout, Operation,
-    PassEnded, PassOutcome, Reply, Transfer, ViewFilter, ViewSort,
+    Answering, Command, CoreEvent, Failure, LifecycleEvent, NoteLayout,
+    Operation, PassEnded, PassOutcome, Reply, Transfer, ViewFilter, ViewSort,
 };
 use keepclone_core::{
     Application, DEVICE_TOKEN_ENTRY, Enrolment, KEYRING_ENTRY, NoAccountCause,
@@ -71,7 +71,7 @@ impl Device {
         self.session_against(&self.server)
     }
 
-    fn session_against<H: Http + Clone>(
+    fn session_against<H: Http + Clone + 'static>(
         &self,
         http: &H,
     ) -> Session<FakeSecureStore, H, ManualClock> {
@@ -112,6 +112,32 @@ fn send_watched(
     command: Command,
 ) -> (Reply, Vec<CoreEvent>) {
     block_on(shell.dispatch(1, command))
+}
+
+/// A record pass driven the way a binding drives it: `SyncPass`
+/// answered, then each call sent and its answer handed back until the
+/// pass is over or no call is left — a pass whose end signed this
+/// device out leaves no account to call for.
+fn sync_watched(shell: &mut Shell) -> (Reply, Vec<CoreEvent>) {
+    let (reply, mut events) = send_watched(shell, Command::SyncPass);
+    let ended = |events: &[CoreEvent]| {
+        events
+            .iter()
+            .any(|event| matches!(event, CoreEvent::PassFinished { .. }))
+    };
+    while !ended(&events) {
+        let Some(call) = shell.take_call() else { break };
+        events.extend(block_on(shell.arrived(block_on(call))));
+    }
+    (reply, events)
+}
+
+/// How the record pass among `events` ended.
+fn record_ended(events: &[CoreEvent]) -> Option<PassEnded> {
+    events.iter().find_map(|event| match event {
+        CoreEvent::PassFinished { ended, .. } => Some(ended.clone()),
+        _ => None,
+    })
 }
 
 /// Every `PhaseChanged` among the events, for a claim about the phase
@@ -202,7 +228,7 @@ impl Http for CannedServer {
 }
 
 /// What the server says about itself, asked through the session.
-fn described<H: Http + Clone>(
+fn described<H: Http + Clone + 'static>(
     shell: &mut Session<FakeSecureStore, H, ManualClock>,
 ) -> Reply {
     block_on(shell.dispatch(
@@ -648,13 +674,14 @@ fn a_server_side_sign_out_drops_the_token_and_keeps_the_keyring() {
     send(&mut shell, Command::CreateNote);
 
     server.answer_every_request_with(Some(401));
-    let (reply, events) = send_watched(&mut shell, Command::SyncPass);
+    let (reply, events) = sync_watched(&mut shell);
 
+    assert_eq!(reply, Reply::Accepted);
     assert_eq!(
-        reply,
-        Reply::PassFinished {
+        record_ended(&events),
+        Some(PassEnded::Record {
             outcome: PassOutcome::SignedOut
-        }
+        })
     );
     assert!(
         events.contains(&CoreEvent::PhaseChanged { phase: SIGNED_OUT }),
@@ -679,7 +706,7 @@ fn dropped_by_the_server(shell: &mut Shell, server: &FakeServer) {
     enrolled(shell);
     opened(shell);
     server.answer_every_request_with(Some(401));
-    send(shell, Command::SyncPass);
+    sync_watched(shell);
     server.answer_every_request_with(None);
 }
 
@@ -767,7 +794,7 @@ fn a_bootstrap_that_ended_signed_out_drops_with_the_cause_on_the_next_pass() {
             app_version: APP_VERSION.to_owned(),
         },
     );
-    let (_, events) = send_watched(&mut shell, Command::SyncPass);
+    let (_, events) = sync_watched(&mut shell);
 
     assert_eq!(
         opening,
@@ -906,7 +933,55 @@ fn a_sign_out_while_a_picture_goes_up_cancels_the_pass() {
         ]
     );
     assert!(late.is_empty(), "{late:?}");
-    assert_eq!(shell.call_in_flight(), None);
+    assert!(shell.calls_in_flight().is_empty());
+    assert!(!device.still_bound());
+}
+
+/// A sign-out while a record pass waits on a page: the pass is cancelled
+/// before the phase moves, the page's late answer writes nothing into
+/// the emptied database, and a device list parked beside it is answered
+/// that there is no account any more.
+#[test]
+fn a_sign_out_while_a_page_is_out_cancels_the_pass_and_answers_the_parked() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    send(&mut shell, Command::CreateNote);
+    let (accepted, _) = block_on(shell.serve(2, Command::SyncPass));
+    let page = shell.take_call().unwrap();
+    let (listing, _) = block_on(shell.serve(3, Command::Devices));
+    let Answering::Later { parked } = listing else {
+        panic!("the list was answered at once: {listing:?}");
+    };
+
+    let (reply, events) = send_watched(&mut shell, Command::SignOut);
+    let late = block_on(shell.arrived(block_on(page)));
+
+    assert_eq!(accepted, Answering::now(Reply::Accepted));
+    assert_eq!(reply, Reply::Done);
+    assert_eq!(
+        events,
+        vec![
+            CoreEvent::PassFinished {
+                command_id: 2,
+                ended: PassEnded::Cancelled,
+            },
+            CoreEvent::PhaseChanged { phase: NO_ACCOUNT },
+        ]
+    );
+    assert!(late.is_empty(), "{late:?}");
+    assert_eq!(
+        shell.take_answers(),
+        vec![(
+            parked,
+            Reply::Refused {
+                failure: Failure::NoAccount
+            }
+        )]
+    );
+    assert!(shell.calls_in_flight().is_empty());
     assert!(!device.still_bound());
 }
 
@@ -951,14 +1026,14 @@ fn a_refused_sign_out_leaves_the_transfer_in_flight() {
     refuse_writes_of(&device, &note_id);
 
     let (refused, refused_events) = send_watched(&mut shell, Command::SignOut);
-    let still_out = shell.call_in_flight();
+    let still_out = shell.calls_in_flight();
     stop_refusing_writes(&device);
     let (signed_out, events) = send_watched(&mut shell, Command::SignOut);
     let late = block_on(shell.arrived(block_on(call)));
 
     assert!(matches!(refused, Reply::Refused { .. }), "{refused:?}");
     assert!(refused_events.is_empty(), "{refused_events:?}");
-    assert_eq!(still_out, Some(ticket));
+    assert_eq!(still_out, vec![ticket]);
     assert_eq!(signed_out, Reply::Done);
     assert_eq!(
         events,
@@ -1702,7 +1777,7 @@ fn a_revocation_seals_what_an_editor_holds_open_before_the_account_closes() {
     enrolled(&mut shell);
     opened(&mut shell);
     let note_id = a_note_being_written(&mut shell);
-    send(&mut shell, Command::SyncPass);
+    sync_watched(&mut shell);
     // One more keystroke after the last pass: its due date is a cadence
     // away, and this clock does not move, so nothing but closing the
     // note brings it forward.
@@ -1710,7 +1785,7 @@ fn a_revocation_seals_what_an_editor_holds_open_before_the_account_closes() {
     let before = server.rows_of(&note_id).len();
 
     server.answer_every_request_with(Some(401));
-    send(&mut shell, Command::SyncPass);
+    sync_watched(&mut shell);
     assert_eq!(phase_of(&mut shell), SIGNED_OUT);
     server.answer_every_request_with(None);
 
@@ -1724,13 +1799,13 @@ fn a_revocation_seals_what_an_editor_holds_open_before_the_account_closes() {
     );
     assert!(matches!(reply, Reply::Enrolled { .. }), "{reply:?}");
     opened(&mut shell);
-    let reply = send(&mut shell, Command::SyncPass);
+    let (_, events) = sync_watched(&mut shell);
 
     assert_eq!(
-        reply,
-        Reply::PassFinished {
+        record_ended(&events),
+        Some(PassEnded::Record {
             outcome: PassOutcome::Completed
-        }
+        })
     );
     assert!(
         server.rows_of(&note_id).len() > before,

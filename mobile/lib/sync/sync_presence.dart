@@ -30,13 +30,14 @@ class SyncPresence extends ChangeNotifier implements StatusPresence {
   /// not a status.
   final CoreClient core;
 
-  /// A pass a surface asks for: *Sync now*.
+  /// A pass a surface asks for: *Sync now*. It completes once the
+  /// schedule says no record pass is in flight.
   ///
-  /// It is the clock's and never `core.syncPass()` directly. The clock
-  /// holds the one guard that keeps two passes from writing the same
-  /// outbox, and a surface sending its own would be the second writer.
-  /// It throws what the core refused, so the surface that asked can say
-  /// it.
+  /// It is the clock's and never `core.syncPass()` directly: the clock
+  /// keeps one command of its own out at a time, and knows when the pass
+  /// it asked for — or the one already running it joined — is over. It
+  /// throws what the core refused of the command, so the surface that
+  /// asked can say it; how the pass ended is the status's.
   final Future<void> Function() passNow;
 
   Status? _status;

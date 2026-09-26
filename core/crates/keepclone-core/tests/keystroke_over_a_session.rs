@@ -27,13 +27,14 @@ use std::time::{Duration, Instant};
 
 use keepclone_core::NoteOperation;
 use keepclone_core::application::{
-    Command, CoreEvent, Operation, Reply, ViewFilter, ViewSort,
+    Command, CoreEvent, Operation, PassEnded, Reply, ViewFilter, ViewSort,
 };
 use keepclone_document::{Clock, Document, LoroDocument, Session};
 use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
     CADENCE, DAY, Device, Shell, TwoDevices, block_on, body, open_view, pass,
-    send, send_as, titled_note, transfer, transferred, type_body,
+    pass_ended, send, send_as, sync_as, titled_note, transfer, transferred,
+    type_body,
 };
 
 const WINDOW: usize = 50;
@@ -229,9 +230,9 @@ fn run_arm(arm: Arm) -> Samples {
         {
             clock.advance(CADENCE * 2);
             let started = Instant::now();
-            let reply = send(&mut shell, Command::SyncPass);
+            let (_, passed) = sync_as(&mut shell, 1);
             samples.passes.push(started.elapsed());
-            assert!(matches!(reply, Reply::PassFinished { .. }));
+            assert!(matches!(pass_ended(&passed), PassEnded::Record { .. }));
             just_passed = true;
             view = view_of(&mut shell, &note_id).0;
         }
@@ -650,18 +651,19 @@ fn edit_once(
     took
 }
 
-/// One pass, timed. A transfer pass is timed with every call it makes
-/// sent and answered: the work of the whole pass, the steps together.
+/// One pass, timed, with every call it makes sent and answered: the work
+/// of the whole pass, the steps together.
 fn timed(shell: &mut Shell, command: Command) -> Duration {
     let started = Instant::now();
-    let reply = match command {
-        Command::TransferPass => transfer(shell).0,
-        other => send(shell, other),
+    let (reply, events) = match command {
+        Command::TransferPass => transfer(shell),
+        _ => sync_as(shell, 1),
     };
     let took = started.elapsed();
+    assert_eq!(reply, Reply::Accepted);
     assert!(
-        matches!(reply, Reply::PassFinished { .. } | Reply::Accepted),
-        "{reply:?}"
+        !matches!(pass_ended(&events), PassEnded::Refused { .. }),
+        "{events:?}"
     );
     took
 }

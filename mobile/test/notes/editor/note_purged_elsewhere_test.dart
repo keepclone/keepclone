@@ -309,7 +309,9 @@ final class _World {
   Reply _answer(Command command) => switch (command) {
     Command_Status() => Reply.status(status: aStatus(lastSyncedAt: 1)),
     Command_Notices() => Reply.notices(notices: _notices),
-    Command_Schedule() => const Reply.schedule(schedule: Schedule()),
+    Command_Schedule() => const Reply.schedule(
+      schedule: Schedule(passInFlight: false),
+    ),
     Command_OpenNote(:final noteId) when noteId == _noteId => _open(),
     Command_CloseNote(:final noteId) when noteId == _noteId => _close(),
     Command_Note(:final noteId) when noteId == _noteId => _read(),

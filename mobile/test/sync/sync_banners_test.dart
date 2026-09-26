@@ -143,7 +143,9 @@ Future<void> _pump(WidgetTester tester, Status? status) async {
   final core = FakeCoreClient(
     answering: (command) => switch (command) {
       Command_Status() when status != null => Reply.status(status: status),
-      Command_Schedule() => const Reply.schedule(schedule: Schedule()),
+      Command_Schedule() => const Reply.schedule(
+        schedule: Schedule(passInFlight: false),
+      ),
       Command_HeldRows() => const Reply.heldRows(held: [], quarantined: []),
       _ => const Reply.done(),
     },

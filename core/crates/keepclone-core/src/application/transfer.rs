@@ -5,10 +5,7 @@
 //! ```text
 //! TransferPass  the first step in the dispatch — the free and its walk,
 //!               one transaction — and Accepted at once; the request is
-//!               parked for the binding to take
-//! the call      'static: a clone of the port and the request, nothing
-//!               of the application, so no borrow can be held across the
-//!               wait; the binding sends it and hands its answer back
+//!               parked for the binding to take (`calls.rs`)
 //! arrived       the next step, its own transactions, and the next call
 //!               or the end: PassFinished, last
 //! ```
@@ -19,24 +16,15 @@
 //! an answer whose ticket is not the call out belongs to a pass that
 //! was cancelled: it writes nothing and raises nothing.
 
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::task::{Context, Poll};
-
 use keepclone_sync::{Answer, Carries, Clock, Http, Request};
 
+use super::calls::{Call, next_ticket};
 use super::messages::{CoreEvent, PassEnded, Reply, Transfer};
 use super::status::activity_of;
 use super::{Application, Origin, outcome_of, refusal};
 use crate::account::{
     TransferNext, TransferOutcome, TransferStepped, UndeliveredAttachments,
 };
-
-/// Unique in the process rather than per application: a call sent
-/// before a sign-out may answer after the next account has opened, and
-/// must not be taken for that account's call.
-static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
 
 /// The transfer pass in flight, between two of its steps.
 pub(super) struct InFlight {
@@ -56,46 +44,6 @@ impl InFlight {
     pub(super) fn uploading(&self) -> bool {
         self.uploading
     }
-}
-
-/// A transfer pass's call, out at the network while the core serves
-/// commands. It owns a clone of the port and its request and nothing of
-/// the application, so it is `'static`: a binding spawns it beside the
-/// loop that holds the application, and hands what it resolves to back
-/// to [`Application::arrived`] or [`super::Session::arrived`].
-///
-/// Dropping it drops the request; an upload cut off that way goes again
-/// whole on a later pass.
-pub struct Call {
-    ticket: u64,
-    sending: Pin<Box<dyn Future<Output = Answer>>>,
-}
-
-impl Call {
-    /// Which call this is: what [`Application::call_in_flight`] answers
-    /// while the pass still waits on it.
-    pub fn ticket(&self) -> u64 {
-        self.ticket
-    }
-}
-
-impl Future for Call {
-    type Output = Arrival;
-
-    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Arrival> {
-        let call = self.get_mut();
-        let ticket = call.ticket;
-        call.sending
-            .as_mut()
-            .poll(context)
-            .map(|answer| Arrival { ticket, answer })
-    }
-}
-
-/// A call's answer, and which call it answers.
-pub struct Arrival {
-    ticket: u64,
-    answer: Answer,
 }
 
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
@@ -120,24 +68,23 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         )
     }
 
-    /// A call's answer: the pass's next step and the events it raised,
-    /// or nothing at all for an answer no pass is waiting on.
-    pub fn arrived(&mut self, arrival: Arrival) -> Vec<CoreEvent> {
-        if self.call_in_flight() != Some(arrival.ticket) {
-            return Vec::new();
-        }
+    /// The answer to the transfer's call: the pass's next step and the
+    /// events it raised.
+    pub(super) fn transfer_arrived(
+        &mut self,
+        answer: Answer,
+    ) -> Vec<CoreEvent> {
         let Some(in_flight) = self.sync.transfer.take() else {
             return Vec::new();
         };
         let before = self.account.undelivered_attachments().ok();
-        let stepped = self.account.transfer_answer(arrival.answer);
+        let stepped = self.account.transfer_answer(answer);
         self.after_step(in_flight.command_id, before, stepped)
     }
 
     /// The ticket of the call the transfer pass in flight waits on; none
-    /// while no pass is. A binding holding a call of another ticket
-    /// holds a cancelled pass's, and drops it.
-    pub fn call_in_flight(&self) -> Option<u64> {
+    /// while no pass is.
+    pub(super) fn transfer_ticket(&self) -> Option<u64> {
         self.sync
             .transfer
             .as_ref()
@@ -180,7 +127,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         self.sync.report(activity_of(downloaded, uploaded), now);
         let ended = match stepped.next {
             Ok(TransferNext::Call(request)) => {
-                self.park(command_id, request);
+                self.park_transfer(command_id, request);
                 None
             }
             Ok(TransferNext::Ended(outcome)) => Some(self.ended(&outcome)),
@@ -197,10 +144,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         events
     }
 
-    fn park(&mut self, command_id: u32, request: Request) {
+    fn park_transfer(&mut self, command_id: u32, request: Request) {
         self.sync.transfer = Some(InFlight {
             command_id,
-            ticket: NEXT_TICKET.fetch_add(1, Ordering::Relaxed),
+            ticket: next_ticket(),
             uploading: request.carries == Carries::Upload,
             request: Some(request),
         });
@@ -264,23 +211,18 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 }
 
 impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
-    /// The call the transfer pass in flight is waiting to send, once:
-    /// a binding takes it after every command and every answer it hands
-    /// back, and sends it beside the loop that holds this application.
-    pub fn take_call(&mut self) -> Option<Call> {
+    /// The call the transfer pass in flight is waiting to send, once.
+    pub(super) fn take_transfer_call(&mut self) -> Option<Call> {
         let in_flight = self.sync.transfer.as_mut()?;
         let request = in_flight.request.take()?;
-        let http = self.account.http().clone();
-        Some(Call {
-            ticket: in_flight.ticket,
-            sending: Box::pin(async move { http.send(request).await }),
-        })
+        let ticket = in_flight.ticket;
+        Some(self.call(ticket, request))
     }
 }
 
 /// A figure the engine counts in `usize` as the vocabulary carries it.
 /// Nothing here can plausibly exceed a `u32`, and a saturating answer is
 /// a count that is wrong rather than a panic in a shell.
-fn count(figure: usize) -> u32 {
+pub(super) fn count(figure: usize) -> u32 {
     u32::try_from(figure).unwrap_or(u32::MAX)
 }

@@ -10149,10 +10149,11 @@ extension PassEndedPatterns on PassEnded {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PassEnded_Transfer value)?  transfer,TResult Function( PassEnded_Refused value)?  refused,TResult Function( PassEnded_Cancelled value)?  cancelled,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PassEnded_Record value)?  record,TResult Function( PassEnded_Transfer value)?  transfer,TResult Function( PassEnded_Refused value)?  refused,TResult Function( PassEnded_Cancelled value)?  cancelled,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
-case PassEnded_Transfer() when transfer != null:
+case PassEnded_Record() when record != null:
+return record(_that);case PassEnded_Transfer() when transfer != null:
 return transfer(_that);case PassEnded_Refused() when refused != null:
 return refused(_that);case PassEnded_Cancelled() when cancelled != null:
 return cancelled(_that);case _:
@@ -10173,10 +10174,11 @@ return cancelled(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PassEnded_Transfer value)  transfer,required TResult Function( PassEnded_Refused value)  refused,required TResult Function( PassEnded_Cancelled value)  cancelled,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PassEnded_Record value)  record,required TResult Function( PassEnded_Transfer value)  transfer,required TResult Function( PassEnded_Refused value)  refused,required TResult Function( PassEnded_Cancelled value)  cancelled,}){
 final _that = this;
 switch (_that) {
-case PassEnded_Transfer():
+case PassEnded_Record():
+return record(_that);case PassEnded_Transfer():
 return transfer(_that);case PassEnded_Refused():
 return refused(_that);case PassEnded_Cancelled():
 return cancelled(_that);}
@@ -10193,10 +10195,11 @@ return cancelled(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PassEnded_Transfer value)?  transfer,TResult? Function( PassEnded_Refused value)?  refused,TResult? Function( PassEnded_Cancelled value)?  cancelled,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PassEnded_Record value)?  record,TResult? Function( PassEnded_Transfer value)?  transfer,TResult? Function( PassEnded_Refused value)?  refused,TResult? Function( PassEnded_Cancelled value)?  cancelled,}){
 final _that = this;
 switch (_that) {
-case PassEnded_Transfer() when transfer != null:
+case PassEnded_Record() when record != null:
+return record(_that);case PassEnded_Transfer() when transfer != null:
 return transfer(_that);case PassEnded_Refused() when refused != null:
 return refused(_that);case PassEnded_Cancelled() when cancelled != null:
 return cancelled(_that);case _:
@@ -10216,9 +10219,10 @@ return cancelled(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( Transfer transfer)?  transfer,TResult Function( Failure failure)?  refused,TResult Function()?  cancelled,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( PassOutcome outcome)?  record,TResult Function( Transfer transfer)?  transfer,TResult Function( Failure failure)?  refused,TResult Function()?  cancelled,required TResult orElse(),}) {final _that = this;
 switch (_that) {
-case PassEnded_Transfer() when transfer != null:
+case PassEnded_Record() when record != null:
+return record(_that.outcome);case PassEnded_Transfer() when transfer != null:
 return transfer(_that.transfer);case PassEnded_Refused() when refused != null:
 return refused(_that.failure);case PassEnded_Cancelled() when cancelled != null:
 return cancelled();case _:
@@ -10239,9 +10243,10 @@ return cancelled();case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( Transfer transfer)  transfer,required TResult Function( Failure failure)  refused,required TResult Function()  cancelled,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( PassOutcome outcome)  record,required TResult Function( Transfer transfer)  transfer,required TResult Function( Failure failure)  refused,required TResult Function()  cancelled,}) {final _that = this;
 switch (_that) {
-case PassEnded_Transfer():
+case PassEnded_Record():
+return record(_that.outcome);case PassEnded_Transfer():
 return transfer(_that.transfer);case PassEnded_Refused():
 return refused(_that.failure);case PassEnded_Cancelled():
 return cancelled();}
@@ -10258,9 +10263,10 @@ return cancelled();}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( Transfer transfer)?  transfer,TResult? Function( Failure failure)?  refused,TResult? Function()?  cancelled,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( PassOutcome outcome)?  record,TResult? Function( Transfer transfer)?  transfer,TResult? Function( Failure failure)?  refused,TResult? Function()?  cancelled,}) {final _that = this;
 switch (_that) {
-case PassEnded_Transfer() when transfer != null:
+case PassEnded_Record() when record != null:
+return record(_that.outcome);case PassEnded_Transfer() when transfer != null:
 return transfer(_that.transfer);case PassEnded_Refused() when refused != null:
 return refused(_that.failure);case PassEnded_Cancelled() when cancelled != null:
 return cancelled();case _:
@@ -10269,6 +10275,81 @@ return cancelled();case _:
 }
 }
 
+}
+
+/// @nodoc
+
+
+class PassEnded_Record extends PassEnded {
+  const PassEnded_Record({required this.outcome}): super._();
+  
+
+ final  PassOutcome outcome;
+
+/// Create a copy of PassEnded
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PassEnded_RecordCopyWith<PassEnded_Record> get copyWith => _$PassEnded_RecordCopyWithImpl<PassEnded_Record>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PassEnded_Record&&(identical(other.outcome, outcome) || other.outcome == outcome));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,outcome);
+
+@override
+String toString() {
+  return 'PassEnded.record(outcome: $outcome)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PassEnded_RecordCopyWith<$Res> implements $PassEndedCopyWith<$Res> {
+  factory $PassEnded_RecordCopyWith(PassEnded_Record value, $Res Function(PassEnded_Record) _then) = _$PassEnded_RecordCopyWithImpl;
+@useResult
+$Res call({
+ PassOutcome outcome
+});
+
+
+$PassOutcomeCopyWith<$Res> get outcome;
+
+}
+/// @nodoc
+class _$PassEnded_RecordCopyWithImpl<$Res>
+    implements $PassEnded_RecordCopyWith<$Res> {
+  _$PassEnded_RecordCopyWithImpl(this._self, this._then);
+
+  final PassEnded_Record _self;
+  final $Res Function(PassEnded_Record) _then;
+
+/// Create a copy of PassEnded
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? outcome = null,}) {
+  return _then(PassEnded_Record(
+outcome: null == outcome ? _self.outcome : outcome // ignore: cast_nullable_to_non_nullable
+as PassOutcome,
+  ));
+}
+
+/// Create a copy of PassEnded
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$PassOutcomeCopyWith<$Res> get outcome {
+  
+  return $PassOutcomeCopyWith<$Res>(_self.outcome, (value) {
+    return _then(_self.copyWith(outcome: value));
+  });
+}
 }
 
 /// @nodoc

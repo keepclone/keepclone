@@ -933,6 +933,11 @@ let _: String = mime;
         keepclone_core::application::messages::Origin::Remote => {}
     }
     match None::<keepclone_core::application::messages::PassEnded>.unwrap() {
+        keepclone_core::application::messages::PassEnded::Record {
+            outcome,
+        } => {
+            let _: keepclone_core::application::messages::PassOutcome = outcome;
+        }
         keepclone_core::application::messages::PassEnded::Transfer {
             transfer,
         } => {
@@ -1152,6 +1157,7 @@ let _: String = mime;
         let Schedule =
             None::<keepclone_core::application::messages::Schedule>.unwrap();
         let _: Option<i64> = Schedule.next_pass_at;
+        let _: bool = Schedule.pass_in_flight;
         let _: Option<i64> = Schedule.next_transfer_at;
         let _: Option<i64> = Schedule.next_status_change_at;
     }
@@ -3372,14 +3378,18 @@ impl SseDecode for keepclone_core::application::messages::PassEnded {
         let mut tag_ = <i32>::sse_decode(deserializer);
         match tag_ {
             0 => {
+                let mut var_outcome = <keepclone_core::application::messages::PassOutcome>::sse_decode(deserializer);
+                return keepclone_core::application::messages::PassEnded::Record{outcome: var_outcome};
+            }
+            1 => {
                 let mut var_transfer = <keepclone_core::application::messages::Transfer>::sse_decode(deserializer);
                 return keepclone_core::application::messages::PassEnded::Transfer{transfer: var_transfer};
             }
-            1 => {
+            2 => {
                 let mut var_failure = <keepclone_core::application::messages::Failure>::sse_decode(deserializer);
                 return keepclone_core::application::messages::PassEnded::Refused{failure: var_failure};
             }
-            2 => {
+            3 => {
                 return keepclone_core::application::messages::PassEnded::Cancelled;
             }
             _ => {
@@ -3797,11 +3807,13 @@ impl SseDecode for keepclone_core::application::messages::Schedule {
         deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
     ) -> Self {
         let mut var_nextPassAt = <Option<i64>>::sse_decode(deserializer);
+        let mut var_passInFlight = <bool>::sse_decode(deserializer);
         let mut var_nextTransferAt = <Option<i64>>::sse_decode(deserializer);
         let mut var_nextStatusChangeAt =
             <Option<i64>>::sse_decode(deserializer);
         return keepclone_core::application::messages::Schedule {
             next_pass_at: var_nextPassAt,
+            pass_in_flight: var_passInFlight,
             next_transfer_at: var_nextTransferAt,
             next_status_change_at: var_nextStatusChangeAt,
         };
@@ -5770,16 +5782,20 @@ impl flutter_rust_bridge::IntoDart
 {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self.0 {
+            keepclone_core::application::messages::PassEnded::Record {
+                outcome,
+            } => [0.into_dart(), outcome.into_into_dart().into_dart()]
+                .into_dart(),
             keepclone_core::application::messages::PassEnded::Transfer {
                 transfer,
-            } => [0.into_dart(), transfer.into_into_dart().into_dart()]
+            } => [1.into_dart(), transfer.into_into_dart().into_dart()]
                 .into_dart(),
             keepclone_core::application::messages::PassEnded::Refused {
                 failure,
-            } => [1.into_dart(), failure.into_into_dart().into_dart()]
+            } => [2.into_dart(), failure.into_into_dart().into_dart()]
                 .into_dart(),
             keepclone_core::application::messages::PassEnded::Cancelled => {
-                [2.into_dart()].into_dart()
+                [3.into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -6280,6 +6296,7 @@ impl flutter_rust_bridge::IntoDart
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.0.next_pass_at.into_into_dart().into_dart(),
+            self.0.pass_in_flight.into_into_dart().into_dart(),
             self.0.next_transfer_at.into_into_dart().into_dart(),
             self.0.next_status_change_at.into_into_dart().into_dart(),
         ]
@@ -8176,10 +8193,16 @@ impl SseEncode for keepclone_core::application::messages::PassEnded {
         serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
     ) {
         match self {
+            keepclone_core::application::messages::PassEnded::Record {
+                outcome,
+            } => {
+                <i32>::sse_encode(0, serializer);
+                <keepclone_core::application::messages::PassOutcome>::sse_encode(outcome, serializer);
+            }
             keepclone_core::application::messages::PassEnded::Transfer {
                 transfer,
             } => {
-                <i32>::sse_encode(0, serializer);
+                <i32>::sse_encode(1, serializer);
                 <keepclone_core::application::messages::Transfer>::sse_encode(
                     transfer, serializer,
                 );
@@ -8187,13 +8210,13 @@ impl SseEncode for keepclone_core::application::messages::PassEnded {
             keepclone_core::application::messages::PassEnded::Refused {
                 failure,
             } => {
-                <i32>::sse_encode(1, serializer);
+                <i32>::sse_encode(2, serializer);
                 <keepclone_core::application::messages::Failure>::sse_encode(
                     failure, serializer,
                 );
             }
             keepclone_core::application::messages::PassEnded::Cancelled => {
-                <i32>::sse_encode(2, serializer);
+                <i32>::sse_encode(3, serializer);
             }
             _ => {
                 unimplemented!("");
@@ -8610,6 +8633,7 @@ impl SseEncode for keepclone_core::application::messages::Schedule {
         serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
     ) {
         <Option<i64>>::sse_encode(self.next_pass_at, serializer);
+        <bool>::sse_encode(self.pass_in_flight, serializer);
         <Option<i64>>::sse_encode(self.next_transfer_at, serializer);
         <Option<i64>>::sse_encode(self.next_status_change_at, serializer);
     }

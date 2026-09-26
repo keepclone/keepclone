@@ -414,6 +414,18 @@ sealed class Command with _$Command {
     String? previousNoteId,
     String? nextNoteId,
   }) = Command_MoveNote;
+
+  /// A record pass: what is due goes out, what the account has comes
+  /// in, and an open note shows what arrived in the step that brought
+  /// it.
+  ///
+  /// Answered [`Reply::Accepted`] at once: the pass waits at the network
+  /// without holding the core, and its end is a
+  /// [`CoreEvent::PassFinished`] naming this command. One record pass
+  /// is in flight at a time; a second sent meanwhile is answered
+  /// `Accepted` and does nothing more — no request, no `PassFinished`
+  /// of its own — and [`Schedule::pass_in_flight`] says when the one
+  /// running is over.
   const factory Command.syncPass() = Command_SyncPass;
 
   /// How long the trash keeps a note, in days (ADR-0013). Asked of the
@@ -468,6 +480,10 @@ sealed class Command with _$Command {
 
   /// The picture's bytes, from this device or by one download
   /// (ADR-0014 §6). Changes nothing.
+  ///
+  /// A download waits at the network without holding the core: it is
+  /// answered when the bytes come, and every command sent after it is
+  /// served meanwhile, so an answer may come back after theirs.
   const factory Command.attachmentBytes({required String hash}) =
       Command_AttachmentBytes;
 
@@ -672,7 +688,8 @@ sealed class Command with _$Command {
       Command_PurgeLabel;
 
   /// The devices on the account, each with the name the account holds
-  /// for it. Reaches the server.
+  /// for it. Reaches the server, and is answered when the server does,
+  /// as [`Command::AttachmentBytes`] is.
   const factory Command.devices() = Command_Devices;
 
   /// Names a device, by the installation's own id and not by the row
@@ -685,6 +702,8 @@ sealed class Command with _$Command {
   /// Signs a device out for good, by the row id the listing carries.
   /// The device that is asking cannot revoke itself: signing this
   /// device out is a different act, with different consequences.
+  /// Two calls, the list and the revocation, and answered when the
+  /// second is, as [`Command::AttachmentBytes`] is.
   const factory Command.revokeDevice({required String deviceRowId}) =
       Command_RevokeDevice;
 }
@@ -736,11 +755,12 @@ sealed class CoreEvent with _$CoreEvent {
   const factory CoreEvent.attachmentsArrived({required List<String> hashes}) =
       CoreEvent_AttachmentsArrived;
 
-  /// The pass [`Command::TransferPass`] `command_id` started is over,
-  /// and how. Exactly one per accepted pass, a cancelled one included,
-  /// raised last, after the pass's status: a wake-up, not the truth.
-  /// A shell resolves on the status and the schedule it reads next,
-  /// and stores none of this.
+  /// The pass [`Command::SyncPass`] or [`Command::TransferPass`]
+  /// `command_id` started is over, and how. Exactly one per accepted
+  /// pass, a cancelled one included, raised last, after the pass's
+  /// status: a wake-up, not the truth. A shell resolves on the status
+  /// and the schedule it reads next, and stores none of this; a pass
+  /// coalesced into one already running raises none of its own.
   const factory CoreEvent.passFinished({
     required int commandId,
     required PassEnded ended,
@@ -1576,6 +1596,10 @@ sealed class Origin with _$Origin {
 sealed class PassEnded with _$PassEnded {
   const PassEnded._();
 
+  /// The record pass ran to its end, and how it stopped.
+  const factory PassEnded.record({required PassOutcome outcome}) =
+      PassEnded_Record;
+
   /// The transfer ran to its end: what it moved and how it stopped.
   const factory PassEnded.transfer({required Transfer transfer}) =
       PassEnded_Transfer;
@@ -1754,10 +1778,14 @@ sealed class Reply with _$Reply {
   const factory Reply.done() = Reply_Done;
 
   /// The command was taken, and its work goes on without holding the
-  /// core: [`Command::TransferPass`]'s only answer. How it ended comes
-  /// as a [`CoreEvent::PassFinished`], and the status read after it is
-  /// the truth.
+  /// core: [`Command::SyncPass`]'s and [`Command::TransferPass`]'s only
+  /// answer. How it ended comes as a [`CoreEvent::PassFinished`], and
+  /// the status read after it is the truth.
   const factory Reply.accepted() = Reply_Accepted;
+
+  /// How the exit flush a [`Command::Lifecycle`] ran ended: the flush
+  /// is driven to its end inside that command, because a process on
+  /// its way out may never see an event after it.
   const factory Reply.passFinished({required PassOutcome outcome}) =
       Reply_PassFinished;
   const factory Reply.trashWindow({required int days}) = Reply_TrashWindow;
@@ -1837,8 +1865,9 @@ sealed class Reply with _$Reply {
 /// Whether a row carries a record's whole state or a change to it.
 enum RowKind { checkpoint, delta }
 
-/// When the core wants each of its two passes sent, and when its own
-/// answer changes although nothing happened.
+/// When the core wants each of its two passes sent, whether a record
+/// pass is running, and when its own answer changes although nothing
+/// happened.
 ///
 /// **Three absolute instants and no duration.** Anything that moves with
 /// the clock is kept off the status so a five-second republish is a
@@ -1846,8 +1875,16 @@ enum RowKind { checkpoint, delta }
 class Schedule {
   /// When the core wants [`Command::SyncPass`] sent, in Unix millis.
   /// `None` means no pass is due until something changes — signed out,
-  /// below the API floor, or in the background.
+  /// below the API floor, or in the background — and also while a
+  /// record pass is in flight: its end names the next one.
   final PlatformInt64? nextPassAt;
+
+  /// A record pass is in flight: from the [`Reply::Accepted`] that
+  /// started it to the step that ends it. What a "Sync now" waits on,
+  /// read from the status rather than from the [`CoreEvent::PassFinished`]
+  /// a press coalesced into a running pass never gets. Not durable: a
+  /// process that starts has none in flight.
+  final bool passInFlight;
 
   /// The same, for [`Command::TransferPass`]. It has its own due time
   /// because it runs beside the record flush and not inside it. `None`
@@ -1862,6 +1899,7 @@ class Schedule {
 
   const Schedule({
     this.nextPassAt,
+    required this.passInFlight,
     this.nextTransferAt,
     this.nextStatusChangeAt,
   });
@@ -1872,6 +1910,7 @@ class Schedule {
   @override
   int get hashCode =>
       nextPassAt.hashCode ^
+      passInFlight.hashCode ^
       nextTransferAt.hashCode ^
       nextStatusChangeAt.hashCode;
 
@@ -1881,6 +1920,7 @@ class Schedule {
       other is Schedule &&
           runtimeType == other.runtimeType &&
           nextPassAt == other.nextPassAt &&
+          passInFlight == other.passInFlight &&
           nextTransferAt == other.nextTransferAt &&
           nextStatusChangeAt == other.nextStatusChangeAt;
 }

@@ -15,8 +15,12 @@
 //!            operation it runs, undo and the carets it holds
 //! sync       when a pass is due, the lifecycle a shell feeds it, and
 //!            the event that says the answer moved
-//! transfer   the transfer pass parked at the network: its steps, the
-//!            call a binding sends, one pass in flight, and a cancel
+//! calls      what is out at the network: the call a binding sends, the
+//!            answer it hands back, and the commands parked on a call
+//! record     the record pass parked at the network: its steps, the
+//!            open notes refreshed in each, one pass in flight, a cancel
+//! transfer   the transfer pass parked at the network: its steps, one
+//!            pass in flight, and a cancel
 //! status     the two axes of ADR-0032, its ladder and its remedies
 //! rows       what is held, what is quarantined, and the copies a fork
 //!            kept
@@ -35,6 +39,8 @@
 pub mod messages;
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod calls;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod cards;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod devices;
@@ -50,6 +56,8 @@ mod name_order;
 mod notes;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod preview;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod record;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod rows;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -67,6 +75,8 @@ mod view_log;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod views;
 
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub use calls::{Answering, Arrival, Call};
 pub use messages::{
     AccountSettings, AccountState, Activity, ApiKey, Card, CardAttachment,
     CardPreview, CarriedLabel, ChecklistRow, Command, CoreEvent, Delivery,
@@ -80,8 +90,6 @@ pub use messages::{
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use session::Session;
-#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-pub use transfer::{Arrival, Call};
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use std::collections::{BTreeMap, BTreeSet};
@@ -121,6 +129,12 @@ pub struct Application<H: Http, C: Clock + Clone + 'static> {
     /// The label entries [`CoreEvent::LabelsChanged`] last said, or
     /// `None` when none have been read.
     announced_labels: Option<BTreeMap<String, LabelEntry>>,
+    /// The commands parked on a call, by the id [`Answering::Later`]
+    /// named.
+    parked: BTreeMap<u64, calls::Parked>,
+    /// The replies of parked commands whose calls came back, not yet
+    /// taken.
+    answers: Vec<(u64, Reply)>,
 }
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -137,41 +151,34 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             editors: Editors::default(),
             sync: SyncState::new(),
             announced_labels,
+            parked: BTreeMap::new(),
+            answers: Vec::new(),
         }
     }
 
-    /// One command, its answer, and every event it raised.
+    /// One command that is answered as it is served, its answer and
+    /// every event it raised: every command but the three parked on a
+    /// call ([`Application::serve`]).
     ///
-    /// Asynchronous because a pass is, and because a shell must never
-    /// block on the core. No executor is linked in here: a test drives it
-    /// with a bare `block_on`, the phone's actor thread on a
-    /// current-thread runtime, and a worker with `spawn_local`.
+    /// Asynchronous because an account's lifecycle and the exit flush
+    /// still wait inside their command. No executor is linked in here: a
+    /// test drives it with a bare `block_on`, the phone's actor thread on
+    /// a current-thread runtime, and a worker with `spawn_local`.
     ///
     /// The events come back with the reply rather than through a sink,
     /// because who owns the sink is the binding's answer; posting them
     /// before the answer is the binding's rule.
-    pub async fn dispatch(
+    async fn dispatch_now(
         &mut self,
         command_id: u32,
         command: Command,
     ) -> (Reply, Vec<CoreEvent>) {
         let reply = match command {
-            Command::SyncPass => return self.pass().await,
-            // The one read that may go to the server, so the one that
-            // cannot sit with the others.
-            Command::AttachmentBytes { hash } => {
-                return (self.attachment_bytes(&hash).await, Vec::new());
-            }
+            Command::SyncPass => return self.sync_pass(command_id),
             other if lifecycle::owns(&other) => self.lifecycle(other).await,
             Command::TransferPass => return self.transfer(command_id),
             Command::Lifecycle { event } => {
                 return self.shell_lifecycle(event).await;
-            }
-            // The devices are the server's list, so both of these go to
-            // it; a revoke reads the list before it sends anything.
-            Command::Devices => return self.devices().await,
-            Command::RevokeDevice { device_row_id } => {
-                return self.revoke_device(&device_row_id).await;
             }
             other if moves_the_account(&other) => {
                 return self.write_and_follow(command_id, other);
@@ -270,47 +277,16 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             .collect()
     }
 
-    /// One pass, and the views that followed what it brought in.
+    /// One event per open note a pass's step moved, after the views'. The
+    /// events carry [`Origin::Remote`]: a pass is the only place a change
+    /// this shell did not ask for arrives, and a shell that could not
+    /// tell the two apart would be back to counting its own commands in
+    /// flight.
     ///
-    /// The events carry [`Origin::Remote`]: a pass is the only place a
-    /// change this shell did not ask for arrives, and a shell that could
-    /// not tell the two apart would be back to counting its own commands
-    /// in flight.
-    ///
-    /// A refused pass answers the refusal and raises what its pull moved,
-    /// as a flush does. It is recorded as a failed attempt, and enters no
-    /// activity, which only a finished pass earns.
-    async fn pass(&mut self) -> (Reply, Vec<CoreEvent>) {
-        // Stamped as the pass is dispatched rather than when it returns,
-        // so a slow pass does not push the next one out by its own
-        // duration — which is what the Dart tick stamped at its top.
-        self.sync.last_pass_at = Some(self.account.now_millis());
-        let outcome = match self.account.sync_pass().await {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                self.sync.record_refusal(&error);
-                let failure = refusal(error);
-                return (Reply::Refused { failure }, self.pulled());
-            }
-        };
-        self.record_pass(outcome_of(outcome));
-        let mut events = self.reproject(Origin::Remote);
-        events.extend(self.changed_notes(Origin::Remote));
-        events.extend(self.announce_labels());
-        events.extend(self.raise_notices());
-        events.extend(self.restate());
-        (
-            Reply::PassFinished {
-                outcome: outcome_of(outcome),
-            },
-            events,
-        )
-    }
-
-    /// One event per open note the pass moved, after the views'.
-    ///
-    /// A pass that changed no open note raises none of these, so a shell
-    /// is never told to redraw an editor that did not move.
+    /// A step that changed no open note raises none of these, so a shell
+    /// is never told to redraw an editor that did not move. A note a fork
+    /// reset has its view log renewed here, in the step that reopened it
+    /// and before any operation is served against it.
     fn changed_notes(&mut self, origin: Origin) -> Vec<CoreEvent> {
         self.forget_reset_views();
         self.account
@@ -322,9 +298,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 
     /// Rebuilds every open view and says which range of each one moved.
     ///
-    /// **At most one event per open view per command or pass**, and
-    /// never one per record: the whole of the back-pressure answer is
-    /// that a pull of a thousand notes is one diff of each open view.
+    /// **At most one event per open view per command or step of a pass**,
+    /// and never one per record: the whole of the back-pressure answer is
+    /// that a page of a thousand notes is one diff of each open view.
     /// The diff is over the cards and not their ids, so an edit that
     /// changes what a card draws without moving it is reported.
     ///

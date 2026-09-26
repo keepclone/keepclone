@@ -11,7 +11,7 @@ use keepclone_crypto::kdf::PassphraseCost;
 use keepclone_crypto::keyring::{KeyMaterial, Keyring};
 use keepclone_crypto::vault;
 use keepclone_document::Settings;
-use keepclone_sync::{Clock, Http, Method};
+use keepclone_sync::{Clock, Http, Method, Request};
 
 use super::{Account, AccountError};
 use crate::api::{
@@ -241,6 +241,31 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             body,
         )
         .await?)
+    }
+
+    /// The request [`Account::send`] would send, for a command that sends
+    /// it itself and hands the answer to [`Account::answered`].
+    pub(super) fn account_request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Vec<u8>,
+    ) -> Request {
+        api::request(
+            &self.server.base_url,
+            method,
+            path,
+            Some(self.server.token.reveal()),
+            body,
+        )
+    }
+
+    /// What such a request came back with, classified as
+    /// [`Account::send`] classifies it.
+    pub(super) fn answered(
+        answer: keepclone_sync::Answer,
+    ) -> Result<api::Answer, AccountError> {
+        Ok(api::classify(answer)?)
     }
 
     /// A refusal on a call that carried the token: 401 is the session,

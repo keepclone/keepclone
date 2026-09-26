@@ -13,7 +13,7 @@ use keepclone_core::application::{
 use keepclone_core::{Application, NoteOperation, SettingValue};
 use two_devices::{
     CADENCE, Device, PNG_HEADER, Shell, TwoDevices, block_on, open_view, pass,
-    send, send_as, transfer,
+    send, send_as, sync_as, transfer,
 };
 
 /// A note created, titled and left **open** — which is what a note a
@@ -984,7 +984,7 @@ fn a_caret_held_across_a_remote_insertion_lands_where_it_should() {
             text: "Oat milk".to_owned(),
         },
     );
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
     pass(&mut there);
     there.open_note(&note_id).unwrap();
     there
@@ -1000,7 +1000,7 @@ fn a_caret_held_across_a_remote_insertion_lands_where_it_should() {
     pass(&mut there);
 
     let anchor_id = hold(&mut shell, &note_id, 8);
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
 
     assert_eq!(drawn(&read(&mut shell, &note_id)), "oat Oat milk");
     assert_eq!(
@@ -1022,7 +1022,7 @@ fn a_caret_held_across_a_remote_insertion_at_it_stays_before_it() {
         text: "Wond".to_owned(),
     };
     edited(&mut shell, &note_id, wond);
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
     pass(&mut there);
     there.open_note(&note_id).unwrap();
     let remote = NoteOperation::InsertText {
@@ -1034,7 +1034,7 @@ fn a_caret_held_across_a_remote_insertion_at_it_stays_before_it() {
     pass(&mut there);
 
     let anchor_id = hold(&mut shell, &note_id, 4);
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
 
     assert_eq!(drawn(&read(&mut shell, &note_id)), "WondREMOTE");
     assert_eq!(
@@ -1123,7 +1123,7 @@ fn a_picture_attached_through_the_vocabulary_reaches_the_other_device() {
     let bytes = png("a picture two devices share");
 
     edited(&mut shell, &note_id, attach_picture(bytes.clone()));
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
     let mut here = shell.into_account();
     block_on(here.transfer_pass()).unwrap();
     pass(&mut there);
@@ -1314,7 +1314,7 @@ fn the_bytes_of_a_deleted_picture_are_deleted_after_an_undo() {
 
     remove_picture(&mut shell, &note_id, &hash);
     undo(&mut shell, &note_id);
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
     transfer(&mut shell);
     let asked =
         send(&mut shell, Command::AttachmentBytes { hash: hash.clone() });
@@ -1337,16 +1337,16 @@ fn a_picture_deleted_on_another_device_comes_back_with_no_undo_or_redo() {
     let mut shell = account.shell();
     let mut there = account.shell();
     let (note_id, hash) = a_note_with_a_picture(&mut shell, "elsewhere");
-    send(&mut shell, Command::SyncPass);
-    send(&mut there, Command::SyncPass);
+    sync_as(&mut shell, 1);
+    sync_as(&mut there, 1);
     let open = Command::OpenNote {
         note_id: note_id.clone(),
     };
     assert_eq!(send(&mut there, open), Reply::Done);
     remove_picture(&mut there, &note_id, &hash);
     account.clock.advance(CADENCE * 2);
-    send(&mut there, Command::SyncPass);
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut there, 1);
+    sync_as(&mut shell, 1);
     let pulled = read(&mut shell, &note_id).attachments.len();
 
     let presses = after_each(&mut shell, &note_id, &[undo, redo, undo, redo]);
@@ -1404,7 +1404,7 @@ fn every_picture_a_note_names_after_undo_and_redo_is_on_the_account() {
     undo(&mut shell, &note_id);
     transfer(&mut shell);
     redo(&mut shell, &note_id);
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
     transfer(&mut shell);
     let named = read(&mut shell, &note_id).attachments;
 
@@ -1427,7 +1427,7 @@ fn an_uploaded_picture_outlives_an_undo() {
     transfer(&mut shell);
 
     undo(&mut shell, &note_id);
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
     transfer(&mut shell);
     let named = read(&mut shell, &note_id).attachments;
 
@@ -1466,7 +1466,7 @@ fn a_second_start_leaves_no_session_open() {
     ));
     // Closing sealed, so the edit is not lost: the next pass carries it
     // like any other closed note's.
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
     pass(&mut there);
     assert_eq!(there.note(&note_id).unwrap().plaintext(), "milk");
 }
@@ -1603,12 +1603,12 @@ fn milk_trashed_there(
 ) -> String {
     let note_id = opened(shell);
     edited(shell, &note_id, typed("milk"));
-    send(shell, Command::SyncPass);
-    send(there, Command::SyncPass);
+    sync_as(shell, 1);
+    sync_as(there, 1);
     trash(there, &note_id);
     account.clock.advance(CADENCE * 2);
-    send(there, Command::SyncPass);
-    send(shell, Command::SyncPass);
+    sync_as(there, 1);
+    sync_as(shell, 1);
     note_id
 }
 
@@ -1754,8 +1754,8 @@ fn an_undo_step_made_before_the_trash_undoes_once_the_note_is_restored() {
     let while_trashed = read(&mut shell, &note_id);
     restored(&mut there, &note_id);
     account.clock.advance(CADENCE * 2);
-    send(&mut there, Command::SyncPass);
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut there, 1);
+    sync_as(&mut shell, 1);
     let undone = send(&mut shell, undo);
 
     assert_eq!(undone_in_the_trash, in_the_trash(&note_id));
@@ -1950,8 +1950,8 @@ fn closed(shell: &mut Shell, note_id: &str) {
 /// pulls.
 fn carried(account: &TwoDevices, from: &mut Shell, to: &mut Shell) {
     account.clock.advance(CADENCE * 2);
-    send(from, Command::SyncPass);
-    send(to, Command::SyncPass);
+    sync_as(from, 1);
+    sync_as(to, 1);
 }
 
 /// The check before a write reads the stamp alone, and answers what the
@@ -2091,14 +2091,14 @@ fn a_note_trashed_elsewhere_while_open_moves_and_says_it_is_trashed() {
             text: "milk".to_owned(),
         },
     );
-    send(&mut shell, Command::SyncPass);
-    send(&mut there, Command::SyncPass);
+    sync_as(&mut shell, 1);
+    sync_as(&mut there, 1);
     trash(&mut there, &note_id);
     let trashed_at = seconds_now(&account);
     account.clock.advance(CADENCE * 2);
-    send(&mut there, Command::SyncPass);
+    sync_as(&mut there, 1);
 
-    let (_, events) = send_as(&mut shell, 7, Command::SyncPass);
+    let (_, events) = sync_as(&mut shell, 7);
 
     assert_eq!(
         note_events(&events),
@@ -2139,7 +2139,7 @@ fn an_edit_merged_into_an_open_note_says_it_came_from_elsewhere() {
             text: "milk".to_owned(),
         },
     );
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
     pass(&mut there);
     there.open_note(&note_id).unwrap();
     there
@@ -2154,7 +2154,7 @@ fn an_edit_merged_into_an_open_note_says_it_came_from_elsewhere() {
     there.close_note(&note_id).unwrap();
     pass(&mut there);
 
-    let (_, events) = send_as(&mut shell, 7, Command::SyncPass);
+    let (_, events) = sync_as(&mut shell, 7);
 
     assert_eq!(
         note_events(&events),
@@ -2205,9 +2205,9 @@ fn a_pass_that_changes_no_open_note_raises_no_note_event() {
             text: "milk".to_owned(),
         },
     );
-    send(&mut shell, Command::SyncPass);
+    sync_as(&mut shell, 1);
 
-    let (_, events) = send_as(&mut shell, 3, Command::SyncPass);
+    let (_, events) = sync_as(&mut shell, 3);
 
     assert_eq!(note_events(&events), Vec::new());
 }

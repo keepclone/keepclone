@@ -13,12 +13,13 @@ mod two_devices;
 
 use keepclone_core::NoteOperation;
 use keepclone_core::application::{
-    Command, Failure, Heading, LifecycleEvent, Mark, Note, Operation, Reply,
+    Command, CoreEvent, Failure, Heading, LifecycleEvent, Mark, Note,
+    Operation, Origin, PassEnded, Reply,
 };
 use std::ops::Range;
 use two_devices::{
-    DAY, Device, Shell, TwoDevices, create_note, lifecycle, operate, pass,
-    send, sync,
+    CADENCE, DAY, Device, Shell, TwoDevices, block_on, create_note, ended,
+    lifecycle, operate, pass, pass_ended, send, send_as, sync, sync_as,
 };
 
 /// A note the shell is writing, another device holding the same note,
@@ -1015,10 +1016,11 @@ fn a_note_a_refused_pass_reset_forgets_what_was_counted_against_it() {
     create_note(&mut window.shell);
     account.server.answer_pushes_with(Some(418));
 
-    let answered = send(&mut window.shell, Command::SyncPass);
+    let (_, events) = sync_as(&mut window.shell, 1);
 
     account.server.answer_pushes_with(None);
-    assert!(matches!(answered, Reply::Refused { .. }), "{answered:?}");
+    let ended = pass_ended(&events);
+    assert!(matches!(ended, PassEnded::Refused { .. }), "{ended:?}");
     assert_the_old_view_is_spent(&mut window, drawn);
 }
 
@@ -1076,6 +1078,58 @@ fn a_read_after_a_reset_answers_a_view_the_next_keystroke_lands_under() {
     let mut expected = pulled();
     expected.insert(3, 'Z');
     assert_eq!(window.body(), expected);
+}
+
+/// The reset reopens the note in the step of the page that reset it,
+/// before the next command is served — not at the pass's end: while the
+/// pass still waits on its next call, a keystroke drawn before the reset
+/// is refused, and one drawn after it lands in the reset row and carries
+/// nothing of the history the reset let go of (a pre-reset session
+/// merging into the row is what B050 refuses).
+#[test]
+fn a_reset_reopens_the_note_in_the_step_of_the_page_that_reset_it() {
+    let account = TwoDevices::new();
+    let mut window = a_window_drawn_at_zero_a_fork_will_reset(&account);
+    let note_id = window.note_id.clone();
+
+    let (_, mut events) = send_as(&mut window.shell, 5, Command::SyncPass);
+    let moved = CoreEvent::NoteChanged {
+        note_id: note_id.clone(),
+        origin: Origin::Remote,
+    };
+    while !events.contains(&moved) {
+        let call = window.shell.take_call().unwrap();
+        events.extend(window.shell.arrived(block_on(call)));
+    }
+    let parked = window.shell.calls_in_flight();
+    let refused = window.edit(0, typing(3, "Z"));
+    let read = window.view();
+    let typed = window.edit(read, typing(3, "Q"));
+    let rest = finish(&mut window.shell);
+    account.clock.advance(CADENCE);
+    sync(&mut window.shell);
+    pass(&mut window.other);
+
+    assert!(!parked.is_empty(), "the pass was still waiting on a call");
+    assert!(
+        matches!(refusal(&refused), Failure::ViewOutOfDate { .. }),
+        "{refused:?}"
+    );
+    assert!(matches!(typed, Reply::Edited { .. }), "{typed:?}");
+    assert!(ended(&rest, 5), "{rest:?}");
+    let mut expected = pulled();
+    expected.insert(3, 'Q');
+    let there = window.other.note(&note_id).unwrap().plaintext();
+    assert_eq!(there, expected, "the reset row holds no pre-reset change");
+}
+
+/// Every call the pass in flight still makes, sent and answered.
+fn finish(shell: &mut Shell) -> Vec<CoreEvent> {
+    let mut events = Vec::new();
+    while let Some(call) = shell.take_call() {
+        events.extend(shell.arrived(block_on(call)));
+    }
+    events
 }
 
 /// An open note with a view the shell has drawn, whose history the

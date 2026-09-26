@@ -937,7 +937,9 @@ final class _World {
     answering: (command) => switch (command) {
       Command_Status() => Reply.status(status: aStatus(lastSyncedAt: 1)),
       Command_Notices() => Reply.notices(notices: notices),
-      Command_Schedule() => const Reply.schedule(schedule: Schedule()),
+      Command_Schedule() => const Reply.schedule(
+        schedule: Schedule(passInFlight: false),
+      ),
       Command_OpenNote(:final noteId) => _open_(noteId),
       Command_Note(:final noteId) => _read(noteId),
       Command_AcknowledgeNotice() when refusingAcknowledge =>

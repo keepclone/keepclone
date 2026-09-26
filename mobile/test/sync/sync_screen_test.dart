@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -170,9 +172,9 @@ void main() {
 
   testWidgets('Sync now asks the pass it was handed, and sends none of '
       'its own', (tester) async {
-    // The clock holds the one guard against two writers of the same
-    // outbox, and the presence is how a surface reaches it. A button
-    // sending `SyncPass` itself would be the second writer.
+    // The clock keeps one command of its own out at a time and knows
+    // when the pass is over, and the presence is how a surface reaches
+    // it. A button sending `SyncPass` itself would know neither.
     var asked = 0;
     final world = _World(passNow: () async => asked++);
     await world.pump(tester);
@@ -186,6 +188,25 @@ void main() {
       world.core.commands,
       because: 'the guarded pass is the only pass',
     ).not((it) => it.contains(const Command.syncPass()));
+  });
+
+  testWidgets('Sync now spins until the pass it asked for is over', (
+    tester,
+  ) async {
+    final over = Completer<void>();
+    final world = _World(passNow: () => over.future);
+    await world.pump(tester);
+
+    await tester.tap(find.text('Sync now'));
+    await tester.pump();
+    final whileOut = find.byType(CircularProgressIndicator);
+    expect(whileOut, findsOneWidget);
+    over.complete();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Sync now'), findsOneWidget);
   });
 
   testWidgets('a refused pass is said in this slice, never rendered from '
@@ -619,7 +640,10 @@ final class _World {
     answering: (command) => switch (command) {
       Command_Status() => Reply.status(status: status),
       Command_Schedule() => Reply.schedule(
-        schedule: Schedule(nextPassAt: nextPassAt?.millisecondsSinceEpoch),
+        schedule: Schedule(
+          nextPassAt: nextPassAt?.millisecondsSinceEpoch,
+          passInFlight: false,
+        ),
       ),
       Command_HeldRows() when refusingHeldRows != null => Reply.refused(
         failure: refusingHeldRows!,
@@ -633,9 +657,7 @@ final class _World {
       Command_SyncPass() when refusal != null => Reply.refused(
         failure: refusal!,
       ),
-      Command_SyncPass() => const Reply.passFinished(
-        outcome: PassOutcome.completed(),
-      ),
+      Command_SyncPass() => const Reply.accepted(),
       _ => const Reply.done(),
     },
   );

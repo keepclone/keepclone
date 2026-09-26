@@ -350,7 +350,7 @@ fn leaving_cancels_the_transfer(event: LifecycleEvent) {
         }),
         "{events:?}"
     );
-    assert_eq!(shell.call_in_flight(), None);
+    assert!(shell.calls_in_flight().is_empty());
     assert!(devices.server.blob(&first_hash).is_some());
     assert!(!devices.server.rows_of(&first).is_empty(), "the flush ran");
     assert_eq!(
