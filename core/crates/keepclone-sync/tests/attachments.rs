@@ -881,6 +881,40 @@ fn a_download_that_stalls_again_is_put_off_for_longer() {
     assert!(!asked_for(&account.server, &first));
 }
 
+/// A stall is not a drawing waiting on the picture: once its put-off is
+/// over it takes its place by note recency again, behind a newer note's
+/// picture that arrived meanwhile, not ahead of it.
+#[test]
+fn a_stalled_picture_goes_back_in_recency_order_when_its_put_off_ends() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let older = laptop.create_note("a holiday");
+    let stalled = attach(&mut laptop, &older, b"the older picture");
+    account.clock.advance(DAY);
+    let newer = laptop.create_note("a birthday");
+    attach(&mut laptop, &newer, b"the newer picture");
+    laptop.settle();
+    transfer(&mut laptop);
+    let mut phone = account.device();
+    phone.pass();
+    account.server.stall_body_of(&stalled);
+    transfer(&mut phone);
+    account.clock.advance(DAY);
+    let newest_note = laptop.create_note("a wedding");
+    let newest = attach(&mut laptop, &newest_note, b"the newest picture");
+    laptop.settle();
+    transfer(&mut laptop);
+    phone.pass();
+    account.clock.advance(FIRST_STALL_WAIT_MILLIS);
+    account.server.clear_requests();
+
+    transfer(&mut phone);
+
+    let asked = downloads_asked(&account.server);
+    assert!(asked[0].ends_with(&newest), "asked {asked:?}");
+    assert!(asked[1].ends_with(&stalled), "asked {asked:?}");
+}
+
 /// A stall spends its whole bound before it gives up, so a wait counted
 /// from the moment the call was sent would already be over.
 #[test]
