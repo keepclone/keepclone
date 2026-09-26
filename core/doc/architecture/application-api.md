@@ -799,22 +799,56 @@ the start of the next item on it. Held to `at` alone, the return would
 count as unseen, and everything typed after it under the same view
 would land one position into the next item.
 
-**The tie is answered the same way in both directions.** Where the shell
-and the other device put text at one position, the other device's goes
-first — what an operation computed against an older view lands *after* —
-and that holds whether the change is being read against the operation or
-the operation against the change. The two are the halves of one
-transform: answered differently, they do not compose, and an operation
-carried from one unseen change to the next sits an insertion too early.
+**A typed character goes where the caret is drawn.** `HoldCaret`
+against a view older than an insert exactly at the caret places the
+caret *before* the insert, which is where the anchor keeps it had the
+insert arrived after the hold ([`document.md`](document.md), "Anchors:
+a caret across an import") — except where that is a line's start in the
+document, where it goes after, so a return on the item above leaves a
+row-start caret on its row. Text typed against that older view
+(`InsertText`, `TitleInsert`) is tied the same way, so the character
+stays on the word being typed: `Wond|` with the other device's `REMOTE`
+landed unseen at 4, and `e` sent at 4, reads `WondeREMOTE`, not
+`WondREMOTEe`. The title has no line start, so there it is always
+before. The device that places second decides, and the other reads the
+same text: the rebased operation is written into a document that
+already holds the other device's text, so no peer order is involved.
 
-**A held caret ties the other way.** `HoldCaret` against a view older
-than an insert exactly at the caret places the caret *before* the
-insert, which is where the anchor keeps it had the insert arrived after
-the hold ([`document.md`](document.md), "Anchors: a caret across an
-import") — except where that is a line's start in the document, where
-it goes after, so a return on the item above leaves a row-start caret
-on its row. Only the caret: what the shell types against that older
-view still lands after the other device's text.
+**A return goes after it.** `SplitLine` at that tie keeps the other
+device's text on its line and opens an empty row — `WondREMOTE\n|` — as
+a return at the end of a Keep list item makes a new item after it,
+whatever another device appended to the item. A forward delete and a
+range's start hold forward as well, and a backspace and a range's end
+backward: neither ever deletes a character nobody saw. The cost of two
+rules is a paste with a line break: the shell sends it as pieces, text,
+return, text, each against the same older view, so its text goes
+before the remote text and its return after it. `a\nb` pasted at
+`Wond|` with `REMOTE` landed there unseen reads `WondaREMOTE\nb`: the
+other device's text ends up inside the pasted text. The piece after the
+return meets no remote insert at its offset, so the line-start rule
+plays no part in it.
+
+#### An insertion's tie is decided once, and both halves of the rebase read it
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/view_log.rs
+    - core/crates/keepclone-core/src/application/editor.rs
+```
+
+The mapping places the operation (`rebase_operation`), and the rebase
+then transforms every kept entry against it (`ViewLog::rebase`). Those
+are the two halves of one transform, and both have to give the tie to
+the side the mapping gave it to: the entry first after a forward
+mapping, the operation first after a backward one. Answered differently
+they do not compose — the operation carried from one unseen change to
+the next sits an insertion off, the entry after it is read against a
+position nothing stands at, and the *next* operation named against the
+same view lands wrong. No single-operation test sees it; the two-operation
+tests in `application_view.rs` do. The typed tie reads the document (a
+line's start), so it is decided in `editor.rs` before the operation
+runs and handed through, never recomputed after.
 
 ### Every pass seals the note an editor holds open
 

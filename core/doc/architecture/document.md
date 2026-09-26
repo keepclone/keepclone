@@ -1103,9 +1103,10 @@ both typed this device's er and the other's XY at one offset ->
            the caret right after er, in either merge order
 ```
 
-The application's `HoldCaret` ties the same way through the view log:
-a caret held against a view older than an insert at it maps to before
-the insert, except where that is a line's start
+The application's `HoldCaret` ties the same way through the view log,
+and so does a character typed against an older view: either maps to
+before an insert at it, except where that is a line's start, so the
+character lands where the caret is drawn. A return maps to after it
 (`application-api.md`).
 
 #### An anchor names the character on the caret's side of its line
@@ -1135,8 +1136,9 @@ other device's new row and take the focus with it. So a line's start
 names the character after the caret, as a plain cursor would; its cost
 is that a remote insert at the very start of the caret's line lands
 before the caret (`REMOTE|tea`), and a caret on an empty row follows
-it. Anything that holds a caret by offset against an older view has to
-decide the same way against the document, not against that view.
+it. Anything that holds a caret or places a typed insertion by offset
+against an older view has to decide the same way against the document,
+not against that view.
 
 ## Undo
 
