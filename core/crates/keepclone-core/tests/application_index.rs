@@ -400,6 +400,36 @@ fn a_pulled_edit_of_a_closed_note_shows_in_the_next_window_and_count() {
     checked_index(&location);
 }
 
+/// **The open note is never in the index, and no entry comes from a
+/// session or the kept copy**: a pull rewrites the row of the note this
+/// device holds open, so its kept copy and its row part, and a tick
+/// walks every note. Closed again, the note shows what was pulled.
+#[test]
+fn a_note_held_open_through_a_pull_stays_out_of_the_index() {
+    let devices = TwoDevices::new();
+    let (mut shell, location) = a_shell_on_a_file(&devices);
+    let note_id = a_note(&mut shell, "milk");
+    sync(&mut shell);
+    let mut other = devices.device();
+    pass(&mut other);
+    let view_id = manual_view(&mut shell);
+    open(&mut shell, &note_id);
+    type_into(&mut shell, &note_id, "two litres");
+    assert!(!checked_index(&location).contains(&note_id));
+    type_title(&mut other, &note_id, "oat ");
+    devices.clock.advance(CADENCE * 2);
+    pass(&mut other);
+
+    tick(&devices, &mut shell);
+    tick(&devices, &mut shell);
+
+    assert!(!checked_index(&location).contains(&note_id));
+    close(&mut shell, &note_id);
+    let shown = cards(&mut shell, &view_id);
+    assert_eq!(card(&shown, &note_id).unwrap().title, "oat milk");
+    checked_index(&location);
+}
+
 fn type_title(device: &mut Device, note_id: &str, text: &str) {
     two_devices::operate(
         device,
