@@ -230,6 +230,20 @@ code path serves both targets. Another crate writes its tables through
 transaction. A step once committed is never edited, only followed by
 another.
 
+**That transaction is `BEGIN IMMEDIATE`**, so it holds the write lock
+from its first statement rather than from its first write: a check the
+closure reads is still true when the same closure writes, whoever else
+holds the file. A deferred transaction would take the lock only at its
+first write, and under a write-ahead log a reader blocks no writer, so
+another writer's commit could land between the read and the write. The
+core opens one connection and runs one transaction at a time, so the
+lock costs it nothing; what it buys is that a command's check read in
+the transaction that writes stands on the database, not on how the
+owner happens to schedule (ADR-0038 r8, and
+[`application-api.md`](application-api.md) for the commands that read
+before they write). Read-only calls take the lock too, and with one
+writer none contends.
+
 ## A derived table is invalidated by the database, never by its writers
 
 ```yaml

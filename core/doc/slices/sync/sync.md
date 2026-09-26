@@ -5,8 +5,11 @@ src/engine.rs    SyncEngine<H, C, P>: SyncConfig, CheckpointPolicy and
                  TailAsLargeAsCheckpoint; read_map, read_note,
                  write_records, open, close, delete_record, fork notices,
                  retry_rejected, set_keyring, set_token, status
-src/pass.rs      sync_pass and flush_on_exit, in the order they run;
-                 the pull; HORIZON_MILLIS and the exit margin
+src/pass.rs      the record pass as steps (record_start, record_answer,
+                 record_cancel) and the drivers over them, sync_pass and
+                 flush_on_exit; the pull; HORIZON_MILLIS, the exit margin
+src/checked.rs   checked_write: a command's check and its writes in one
+                 transaction
 src/fetch.rs     records:fetch: bootstrap, a forked note's rows again
 src/fork.rs      a note behind the horizon: its copy, reset, notice
 src/account_records.rs  adopt and republish; one active label per name

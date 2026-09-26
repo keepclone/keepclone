@@ -620,12 +620,14 @@ trap:
 ```
 
 Another device deleting an open note for good reaches this one as a
-pass, and the core reports it as a pair rather than as an event of its
-own (`take_changed_open_notes` in the core's `account/notes.rs`): the
-pass drops the note's session and raises `NoteChanged`; every ask after
-it is refused. A read, a keystroke or a caret queued behind the pass
+page of a pass, and the core reports it as a pair rather than as an
+event of its own (`take_changed_open_notes` in the core's
+`account/notes.rs`): the step that applies the page drops the note's
+session and raises `NoteChanged`; every ask after that step is
+refused. A read, a keystroke or a caret that reaches the core after it
 answers `NoteNotOpen`, whose reconcile sends `OpenNote` — and that
-answers `NoSuchNote`. `application_rows.rs` pins the sequence.
+answers `NoSuchNote`. `application_rows.rs` and `application_record.rs`
+pin the sequence.
 
 **`NoSuchNote` is a refusal a re-read cannot answer.** Taken as
 any other refusal it wants a reconcile, the reconcile reads, the read is
@@ -665,10 +667,13 @@ The editor learns nothing of a copy: where the pass kept
 one, its `NoticeRaised` is `SyncRunning`'s, which runs while the editor
 is pushed, and the list's banner leads to the review.
 
-**What was typed behind the pass is in neither note.** The copy is
-taken inside the pull, from the stored document, so it holds every
-keystroke the core took before the pass; a keystroke sent while the
-pass ran waits behind it and is refused. Where anything but a caret move
+**What was typed after the page's step is in neither note.** The copy
+is taken in the step that applies the page, from the stored document,
+so it holds every keystroke the core took before that step — those
+sent while the page was out included, since the core serves them
+meanwhile; a keystroke that reaches the core after the step is
+refused, a bridge round trip's worth of typing at most. Where anything
+but a caret move
 was refused since the note was last drawn, the sentence adds "What you
 typed last could not be kept."
 

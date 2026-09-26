@@ -89,11 +89,13 @@ the editor:
   ResolveCaret(id, tok) -> CaretAt { at }
   AttachmentBytes(hash) -> Bytes { bytes }
 the account:
-  SyncPass              -> PassFinished { outcome }
+  SyncPass              -> Accepted, at once; its end is the event
+                           PassFinished { command_id, ended }
   TrashWindow           -> TrashWindow { days }
 sync:
   Status                -> Status { status }
-  Schedule              -> Schedule { schedule }
+  Schedule              -> Schedule { schedule }, pass_in_flight
+                           among it
   Lifecycle(event)      -> Done, or PassFinished on the way out
   TransferPass          -> Accepted, at once; its end is the event
                            PassFinished { command_id, ended }
@@ -153,10 +155,12 @@ A MoveNote whose neighbours do not ascend lands after the previous:
   Where the previous is the last of its twins, only the moved note is
   written, between it and the next rank above. A re-ranked note open in
   an editor is written through its session, one undo step there, like
-  every register but the trash stamp. The twins are written before the
-  moved note, from the outermost towards the tie, so a storage error
-  midway leaves them in their order and the move undone; that is
-  argued, not tested, since no storage fake fails midway. Two devices
+  every register but the trash stamp. The rows of the twins and the
+  moved note are written in one transaction, so a storage error midway
+  stores none of them; a twin open in an editor is changed in its
+  session inside that transaction, the session is not rolled back with
+  it, and the rank lands with that note's next write — as after any
+  write to an open note that failed. Two devices
   that drop, offline, between the same twins naming different twins as
   the previous each spread the tie their own way, and after the merge
   one note can stand a slot off where it was dropped, the same on both
@@ -167,9 +171,10 @@ A refused MoveNote names the note that is missing:
   neighbour deleted for good on another device leaves the card in
   place, so a shell tells that from "your note is gone" by comparing
   the id with the note it moved; the redrawn view names the new
-  neighbours, and no variant of its own is needed. The core finds the
-  id by reading the three after the refusal, on DeleteForever's
-  argument: one command at a time, a pull only inside SyncPass
+  neighbours, and no variant of its own is needed. The core reads the
+  three, the ranks and the twins inside the one transaction that writes
+  the move (SyncEngine::checked_write), so a page landing between two
+  commands never lands between the check and the write
 ViewSort carries its own direction:
   one variant per thing the sort sheet offers, so "manual, descending" —
   which the Dart list silently ignored — cannot be sent at all
@@ -177,16 +182,19 @@ Reply::Done answers every command that has nothing to say:
   the envelope the binding carries already names which command it
   answered, and a reply per mutating command would be ten variants
   carrying nothing
-TransferPass answers Accepted, and its end is an event:
-  the pass waits at the network without holding the core, so the
+SyncPass and TransferPass answer Accepted, and their end is an event:
+  either pass waits at the network without holding the core, so the
   answer cannot carry what it moved without keeping every command
   behind it waiting. CoreEvent::PassFinished { command_id, ended }
-  names the command and how it ended — Transfer { transfer }, Refused
-  { failure }, or Cancelled — exactly once per accepted pass, and last
-  among its events. It is a wake-up, not the truth: a shell resolves on
-  the status and the schedule it reads next, and stores no outcome. One
-  pass is in flight: a TransferPass sent meanwhile answers Accepted,
-  sends nothing and raises no PassFinished of its own
+  names the command and how it ended — Record { outcome }, Transfer
+  { transfer }, Refused { failure }, or Cancelled — exactly once per
+  accepted pass, and last among its events. It is a wake-up, not the
+  truth: a shell resolves on the status and the schedule it reads
+  next, and stores no outcome. One pass of each kind is in flight: a
+  second sent meanwhile answers Accepted, sends nothing and raises no
+  PassFinished of its own, which is why Schedule carries
+  pass_in_flight — a "Sync now" coalesced into a running record pass
+  waits on it, not on an event it never gets
 Failure names the states a list can actually meet and stops:
   NoSuchView, NoSuchNote, Offline, ServerUnavailable, UpgradeRequired,
   SignedOut, AccountFull, and Internal for a record that would not read
@@ -199,9 +207,10 @@ DeleteForever refuses a note that is not in the trash:
   the trash, so a command that reaches past it is one no screen offers
   — yet a shell asks from a view, and a note restored meanwhile, here
   or on a device whose restore was pulled, is still on that view when
-  the command runs. The core reads the stamp in the same command that
-  tombstones, and one command runs at a time with a pull only inside
-  SyncPass, so no restore lands between the two. A note the device does
+  the command runs. The core reads the stamp inside the transaction
+  that tombstones, a BEGIN IMMEDIATE one, so no restore — a page the
+  record pass applies between two commands included — lands between
+  the two. A note the device does
   not hold is NoSuchNote, as for Trash and Restore. A shell says so for
   one card and passes over it in an emptied trash
 A note in the trash takes no write but its two ways out:
@@ -238,7 +247,10 @@ PurgeLabel refuses a label that is not in the label trash:
   good is the second step ADR-0018 takes from the label trash, and a
   labels screen asks from a row a restore, here or pulled from another
   device, has since moved. The core resolves the id in the same command
-  that purges, on DeleteForever's argument. An alias answers for the
+  that purges, on DeleteForever's argument. The rows the purge strips
+  are that one transaction; a note open in an editor loses the ids in
+  its session inside it, a failed transaction does not put them back,
+  and the strip lands with its next write. An alias answers for the
   label it resolves to; an id resolving to nothing, one already purged
   included, is NoSuchLabel, as for TrashLabel and RestoreLabel
 ```
@@ -528,7 +540,8 @@ positions its cards left behind — `from` may be inside the new cards and
 ## What a reprojection costs
 
 **A projection reads every note the device holds and builds a card for
-each one the filter admits**, once per open view per command or pass.
+each one the filter admits**, once per open view per command, per
+step of a record pass that applied rows and at its end.
 It reads the closed notes from the note index and the open one from
 its session, so a projection decodes no row that has not changed since
 it was last read (`sync.md`, "The tables"; `storage.md`, "A derived
@@ -975,7 +988,10 @@ and the rule is the half that must not be written twice (`P001` r3).
 
 ```yaml
 Schedule:
-  next_pass_at:           five seconds after the last pass, or now
+  next_pass_at:           five seconds after the last pass, or now;
+                          absent while a record pass is in flight
+  pass_in_flight:         a record pass is in flight, from its Accepted
+                          to the step that ends it
   next_transfer_at:       the same loop, for the pictures; absent while
                           a transfer pass is in flight
   next_status_change_at:  when the core's own answer moves with nothing
@@ -983,14 +999,17 @@ Schedule:
                           stale boundary, the stuck one
 ```
 
-**The schedule is how a shell learns a transfer ended.** A transfer
-pass answers `Accepted` and goes on at the network; while it does, the
-schedule names no transfer, and its end names the next one, five
+**The schedule is how a shell learns a pass ended.** Either pass
+answers `Accepted` and goes on at the network; while it does, the
+schedule names none of its kind, and its end names the next one, five
 seconds after the one that ended started. The end raises
 `StatusChanged` before its `PassFinished`, so a shell that re-reads the
 schedule on every `StatusChanged` — which it does anyway — re-arms
-without storing anything about the pass. A shell killed mid-pass reads
-the schedule on start and finds a transfer due: nothing about a pass in
+without storing anything about the pass. `pass_in_flight` is there
+for the one caller that waits: a "Sync now" coalesced into a running
+record pass gets no `PassFinished` of its own, so it waits for a
+schedule that says none is in flight. A shell killed mid-pass reads
+the schedule on start and finds both due: nothing about a pass in
 flight is durable.
 
 **Three absolute timestamps and no duration.** ADR-0032 §7 keeps
@@ -1009,10 +1028,11 @@ schedule and seals and sends what is owed; `GoingAway` seals and sends
 and leaves the schedule alone, because the process is ending and what
 the core would want next is nobody's question — and a shell that says it
 is going away and then stays open is not left with no schedule. Both
-cancel a transfer pass in flight before they flush: the edits are what
-cannot wait, a picture cut off goes whole on a later pass, and the
-cancelled pass's `PassFinished { Cancelled }` is the last event of the
-lifecycle command.
+cancel a record pass and a transfer pass in flight before they flush:
+the edits are what cannot wait, what a record pass's steps committed
+stays and the flush pushes the rest, a picture cut off goes whole on a
+later pass, and each cancelled pass's `PassFinished { Cancelled }`
+comes among the last events of the lifecycle command.
 
 **Connectivity is fed nowhere.** Offline is derived from the passes —
 the record pass and the transfer — which are the only source that
@@ -1238,6 +1258,7 @@ trap:
   binds:
     - core/crates/keepclone-core/src/account/notes.rs
     - core/crates/keepclone-core/src/application/sync.rs
+    - core/crates/keepclone-core/src/application/record.rs
     - core/crates/keepclone-core/src/application/transfer.rs
     - core/crates/keepclone-sync/src/seal.rs
     - core/crates/keepclone-sync/src/transfer.rs
@@ -1366,35 +1387,53 @@ On a phone the upload is seconds — 10 MiB at 1 MB/s is ten — and every
 keystroke sent meanwhile is answered as if no pass were running; what
 the phone's figure is stays open until a device measures it.
 
-### A record pass's activity is reported after the pass, not during it
+**A command waits behind one step of a record pass, never behind the
+pass.** The record pass is steps the same way (`application/record.rs`):
+a page's step is its transaction, the open notes' refresh and, when it
+applied rows, one reprojection of every open view; a push's step is
+its seal or its ack. On a first sync of 10,000 notes the reprojection
+per page is 44% of the pass: each page's step pays a walk of every note
+the device holds so far, where a pass held to its end paid one.
+Reprojecting once at the drain instead would give that back and leave
+the list still until the last page, which is a behaviour this page does
+not choose:
 
 ```yaml
-trap:
-  binds:
-    - core/crates/keepclone-core/src/application/sync.rs
-    - core/crates/keepclone-core/src/application/status.rs
+a first sync, release, host, ms, median of 3 (a shared, loaded host):
+                          the whole pass   its longest step   steps
+  N = 1,000,  two views        496               54              12
+  N = 1,000,  no view          436               43              12
+  N = 10,000, two views       9857              162             102
+  N = 10,000, no view         5563              101             102
+  the calls are the fake server's, answered as they are polled, so the
+  whole pass here holds no network wait
+taken by: what_a_command_waits_behind_a_record_pass in
+  keystroke_over_a_session.rs (doc/toolbox.md)
+
+over the bridge, release library, a backend on this host:
+  500 owed notes pushed, Accepted -> PassFinished:        1391 ms
+  Accepted, after the first step:                          1.7 ms
+  338 keystrokes sent while it was out: median 2.1 ms, slowest 390 ms
+  a steady keystroke, nothing going out: median 1.6 ms
+taken by: tool/measure/core_bridge_test.dart (doc/toolbox.md)
 ```
 
-A record pass is still one command that holds the core across its
-waits, so nothing can say what it is doing while it runs: nothing else
-is dispatched until it answers. What it moved is entered when it
-returns and held for ADR-0032 r5's one-second floor, which is what
-makes a pulse visible at all when a pass takes ten milliseconds.
+The slowest keystroke is the one that arrived behind the step sealing
+the 500 notes; every other waited for a step's transaction at most.
 
-**The transfer pass is not this.** It is steps with the network
-between them (`application/transfer.rs`), and its activity is each
-step's: `Uploading` for as long as an upload is out, as ADR-0032 §4
-asks, then held for the floor once the account has stored it;
-`Downloading` when a picture lands. A step that ends the pass in a
-refusal keeps what an earlier step earned.
+### A pass's activity is each step's
 
-The cost of the record pass's is real and is the one place this API
-differs behaviourally from the shipped Dart client: on a slow link its
-pulse arrives after the pass where the Dart client showed it during.
-Do not fix it with a callback or a second channel — that is the port
-shape F108 removed — and do not latch health beside the activity: a
-pass that pulled a page and then failed answers `Blocked`, never
-`Downloading`.
+Both passes are steps with the network between them
+(`application/record.rs`, `application/transfer.rs`), so the status a
+shell reads while one is out says what it is doing. `Uploading` stands
+for as long as a push or a picture's upload is out, as ADR-0032 §4
+asks, and is held for ADR-0032 r5's one-second floor once the account
+has stored what the server took; `Downloading` is entered by the step
+that applies a page, or lands a picture, and held the same way. A step
+that ends the pass in a refusal keeps what an earlier step earned.
+
+Health is not latched beside the activity: a pass that pulled a page
+and then failed answers `Blocked`, never `Downloading`.
 
 ## What is not moving: held rows, the quarantine, the notices
 
@@ -1448,13 +1487,14 @@ is `Trash` then `AcknowledgeNotice` from the shell.
 ```text
 SD  KeepCopyContent { copy_id }
 
+  one transaction (SyncEngine::checked_write), BEGIN IMMEDIATE:
   1 the ledger: a notice naming copy_id?      no ─▶ NoSuchNotice
-  2 the notice's note, then the copy:
+  2 the notice's note, then the copy, off their rows:
       not on this device  ─▶ NoSuchNote { that id }
       in the trash        ─▶ NoteInTrash { that id }
   3 the note written from the copy     (its session if open, else stored)
   4 the copy: every picture off, trashed now          (likewise)
-  5 one transaction: both records, the deletes, the notice removed
+  5 both records, the deletes, the notice removed; committed
   ─▶ Done; ViewChanged per view that moved; NoteChanged { Local } for
      the note, then the copy, each where an editor holds it open;
      StatusChanged where the status moved. No LabelsChanged, no
@@ -1468,7 +1508,13 @@ notes until the trash arrived, and removing either would delete both.
 A sequence is also written once per shell, and a killed app or a
 refused second step would leave a live copy beside a rewritten note.
 The notice is a device-local row in the same store as the records, so
-one transaction reaches it. A refusal writes and raises nothing. A copy
+one transaction reaches it, and the checks read inside it: a page the
+record pass applies between two commands trashes or deletes the note
+before the command reads it or after it wrote, never between. The
+rows are what the transaction holds: a note open in an editor is
+written in its session inside it, a failed transaction does not undo
+that, and it lands with the note's next write, as after any failed
+write to an open note. A refusal writes and raises nothing. A copy
 deleted for good takes its notice with it, so its answer is
 `NoSuchNotice`. `NoSuchNote` and `NoteInTrash` naming the note are the
 review's copy-alone case, and `NoSuchNote` is the answer to every
@@ -1741,7 +1787,9 @@ argument's spelling, `note_ids`.
 server's; only the names are the account's, joined on by the id a device
 enrolled under. `RenameDevice` is a record edit and not a call, and it
 cuts the devices record's history so the old name is in no row the
-account keeps.
+account keeps. `Devices` and `RevokeDevice` are parked on their calls
+("What this module does not own"): the core serves every other command
+while the list comes back, and the reply follows when it has.
 
 **A row carries both ids, because a revoke and a name want different
 ones.** `id` is the account's row id, which is what the server's path
@@ -1766,28 +1814,32 @@ a date dependency this core does not carry.
 
 ```yaml
 ViewChanged { view_id, from, to, origin }:
-  at most one per open view per command, pass or flush
+  at most one per open view per command, step of a pass, or flush; a
+  record pass's step rebuilds the views only when it applied rows, and
+  at the pass's end
 NoteChanged { note_id, origin }:
-  one per open note a pass or a lifecycle flush moved, refused ones
-  included, after the ViewChanged events, in id order; and one for
-  each note a command writes that an editor holds open (the note and
-  then the copy, for KeepCopyContent)
+  one per open note a step of a pass or a lifecycle flush moved,
+  refused ones included, after the ViewChanged events, in id order;
+  and one for each note a command writes that an editor holds open
+  (the note and then the copy, for KeepCopyContent)
 NoticeRaised { notice }:
-  one per copy this shell has not been told about, after a completed
-  pass and on a Start
+  one per copy this shell has not been told about, after each step of
+  a record pass, refused ones included, and on a Start
 AttachmentsArrived { hashes }:
   one per step of a transfer pass that landed a picture, refused
   passes included, naming exactly the hash it landed; none for a step
   that landed nothing
 PassFinished { command_id, ended }:
-  exactly one per TransferPass answered Accepted and not coalesced,
-  a cancelled one included, naming that command; the last event of
-  the step or the lifecycle command that ended it, and on a sign-out
-  or the server's drop the first, ahead of PhaseChanged.
-  ended is Transfer { transfer } | Refused { failure } | Cancelled
+  exactly one per SyncPass or TransferPass answered Accepted and not
+  coalesced, a cancelled one included, naming that command; the last
+  event of the step that ended it, among the last of the lifecycle
+  command that cancelled it, and on a sign-out or the server's drop
+  the first, ahead of PhaseChanged.
+  ended is Record { outcome } | Transfer { transfer } |
+  Refused { failure } | Cancelled
 LabelsChanged:
-  at most one per label command, pass or lifecycle flush, refused
-  passes and flushes included, and only where the label entries differ
+  at most one per label command, step of a record pass or lifecycle
+  flush, refused ones included, and only where the label entries differ
   from the ones it last said; no payload
 StatusChanged:
   at most one, and only where the status or the schedule a shell would
@@ -1798,24 +1850,25 @@ StatusChanged:
 labels, then the notices or the arrivals, then the status. The status
 is the summary of where the account stands once everything else has
 moved, so it is stated after what moved and never before it. A
-completed record pass raises notices and no arrivals; a transfer pass
-raises arrivals and no notices, and no labels, since it pulls no
-record.
+record pass raises notices and no arrivals; a transfer pass raises
+arrivals and no notices, and no labels, since it pulls no record.
 
-**A transfer pass raises its events per step, each step in that
-order**, so a tile turns as its own picture lands rather than when the
-last one has: its first step's events come with the `Accepted` answer
-(before it, as every command's do), and each later step's come when
-the call's answer is taken. The pass's `PassFinished` follows the
+**Both passes raise their events per step, each step in that order**,
+so an open note shows a page as the step that stored it ends, and a
+tile turns as its own picture lands rather than when the last one has:
+the first step's events come with the `Accepted` answer (before it,
+as every command's do), and each later step's come when the call's
+answer is taken. The pass's `PassFinished` follows the
 status of the step that ended it, last.
 
 **`LabelsChanged` is a comparison, not a count of writes.** The
 application keeps the entries it last announced — read when it is
-built, since a shell reads `Labels` at start — and after a pass, a
-flush or one of the five label commands the core took it reads them
-again and raises the event only when they differ. So a trash of a label
-already in the trash raises nothing, a pull of many label changes
-raises one, and a merge `keep_labels` collapsed on the pull raises one
+built, since a shell reads `Labels` at start — and after a step of a
+record pass, a flush or one of the five label commands the core took
+it reads them again and raises the event only when they differ. So a
+trash of a label already in the trash raises nothing, a pull of many
+label changes raises one, and a merge `keep_labels` collapsed on the
+pull raises one
 though every name a list reads is what it was: the entries are
 compared, never the names. A read that fails raises nothing and keeps
 what was said, so the next comparison still sees the change. No other
@@ -1837,29 +1890,32 @@ background may drop unseen, and no arrivals, because a flush downloads
 nothing. `Foreground` runs no flush, so it announces no note: what is
 waiting is the next pass's, due at once.
 
-**A pass or flush refused after its pull still announces what the pull
-landed.** An unexpected status at the push, an unreadable answer or a
-local fault ends it in an error after the pull has been stored, and an
-editor left on the note as it was would draw a document the stored
-record has moved past — on a note the pull reset, one still answering
-the view numbers drawn before it. So the account refreshes the open
-notes whatever the engine answered: a note the pull reset is re-opened,
+**Every step of a record pass, and every flush, brings the open notes
+up to what it stored, whatever the engine answered.** A page lands in
+the step that stored it, before the next command is served, and an
+unexpected status at the push, an unreadable answer or a local fault
+can end the pass in an error after a page has been stored; an editor
+left on the note as it was would draw a document the stored record
+has moved past — on a note the pull reset, one still answering the
+view numbers drawn before it. So the account refreshes the open notes
+at the end of each step: a note the pull reset is re-opened,
 one it purged is closed, one it moved is marked, and a pull that
 applied nothing marks nothing. A refresh that succeeds is followed by
 the strip of purged label ids (under "Labels"), which marks an open
-note it takes one off. The reply is the refusal, the engine's own error
-when the refresh fails too. A refresh that fails on one open note still
-refreshes the others, answers the first failure in id order (after a
-completed pass as well) and is not retried; a note the pull reset that
+note it takes one off. A refresh that fails on one open note still
+refreshes the others and is not retried; a note the pull reset that
 would not read keeps its reset, so the first refresh that reads it
 re-opens it, and closing it drops the reset, because a note opened
-again is read as it is stored. The events are a flush's — the views,
-the open notes, the labels, the status, in that order — and the marks
-they drain are spent, so the next pass or flush does not announce the
-same change again. It raises no notices, which the ledger keeps for the
-next completed pass, and enters no activity, which only a finished pass
-earns. It is recorded as a failed attempt (under "The status"), so the
-status it raises reads at least `Blocked`.
+again is read as it is stored. A failed refresh does not stop the
+pass: its steps go on, and its end is `PassFinished { Refused }` with
+the engine's own error, else the first refresh failure in id order —
+a flush's reply is the same refusal. The marks the events drain are
+spent, so the next step or flush does not announce the same change
+again. A refused step raises what a step does, the notices included;
+a refused flush raises a flush's and no notices, which the ledger
+keeps for the next pass. Either keeps the activity earlier steps
+earned and is recorded as a failed attempt (under "The status"), so
+the status it raises reads at least `Blocked`.
 
 **A transfer pass that stores or refuses a picture moves its card and
 its open note**, because each draws the picture's delivery: the card's
@@ -1926,24 +1982,41 @@ it.
 
 The thread, the mailbox, the reply channel, the `StreamSink` and the
 runtime are the bindings' — one answer per shell, and the worker spike
-showed each of the four is answered there. `dispatch` is `async` because
-a pass is; the `Http` port carries no `Send` bound, so a `!Send` future
+showed each of the four is answered there. `serve` is `async` because
+some commands are still held to their end inside themselves: the exit
+flush; the commands on the key material (`SetPassphrase`,
+`RemovePassphrase`, `RestoreKeys`, the API keys), which reach the
+server or the secure store; and the session's `Start`, which reads the
+secure store, the way onto an account (`ServerInfo`, `CreateAccount`,
+`Enrol`, `RestoreKeysAndEnrol`, `Open` with its bootstrap) and
+`SignOut`. The `Http` port carries no `Send` bound, so a `!Send` future
 satisfies it. No executor is linked in: the tests drive it with a bare
 `block_on`, the phone's actor thread on a current-thread tokio runtime,
 and a worker with `spawn_local`.
 
-**Nor does it send a transfer's calls.** After every command and every
-answer a binding asks `take_call` for the call a transfer pass left
-waiting — a `'static` future owning a clone of the `Http` port and the
-request, nothing of the application — sends it beside its loop, and
-hands what it resolves to back through `arrived`. `call_in_flight`
-names the ticket the pass waits on, so a binding holding a call of
+**Nor does it send any call** (`application/calls.rs`). A binding
+sends a command through `serve`, which answers `Now` with the reply or
+`Later` with the command parked on a call: `Devices`, `RevokeDevice`,
+and an `AttachmentBytes` whose bytes are not on this device, have
+nothing to do but wait for the server, so their reply waits at the
+network, not the core. After every command and every
+answer the binding asks `take_call` for each call waiting to go out —
+a record pass's, a transfer pass's, a parked command's; a `'static`
+future owning a clone of the `Http` port and the request, nothing of
+the application — sends it beside its loop, and hands what it
+resolves to back through `arrived`, then collects the parked
+commands' replies with `take_answers`. `calls_in_flight` names the
+tickets something still waits on, so a binding holding a call of
 another ticket drops it: that pass was cancelled, and an answer that
-came anyway is ignored by ticket. Because the call borrows nothing, the
-application stays a plain `&mut` of whoever serves it, and a borrow
-held across the wait does not compile (ADR-0038, "One writer, and what
-it serialises"). The phone's loop is `bindings.md`'s; a worker's
-mailbox takes the answer the same way.
+came anyway is ignored by ticket. Tickets are unique in the process,
+so a call sent before a sign-out never answers the next account's.
+Because the call borrows nothing, the application stays a plain `&mut`
+of whoever serves it, and a borrow held across the wait does not
+compile (ADR-0038, "One writer, and what it serialises"). The phone's
+loop is `bindings.md`'s; a worker's mailbox takes the answer the same
+way. `dispatch` is `serve` for a caller with nothing else to serve
+meanwhile, the tests': it drives a parked command's call to its answer
+in place, and leaves a pass's calls to `take_call`.
 
 ## The tests
 
@@ -1969,17 +2042,25 @@ the refusals, the note a screen draws, the undo step, the carets, the
 pictures, the trash the note stands in, the events and a session's
 lifetime.
 
-Three more files carry the sync surface, over the same fixture:
+More files carry the sync surface, over the same fixture:
 
 ```text
 tests/application_sync.rs     the schedule, lifecycle and the status —
                               each claim a cell of ADR-0032 rather than
                               a method call
+tests/application_record.rs   the record pass parked at the network: a
+                              command answered while each of its calls
+                              is out, an open note brought up in the
+                              step that stored its page, one pass in
+                              flight, the cancel on the way out
 tests/application_transfer.rs the transfer parked at the network: a
                               keystroke answered while each of its calls
                               is out, one pass in flight, the cancel on
                               the way out, and a note written between
                               two steps
+tests/application_checked.rs  a command's check read in the transaction
+                              that writes it, with a page landing
+                              between two commands
 tests/application_rows.rs     the held rows, the quarantine, the retry
                               and the copies a fork kept
 tests/application_account.rs  the settings, the labels, the devices,
@@ -2086,17 +2167,18 @@ sentence is the shell's.
 on a device the server dropped announces `NoAccount { cause: None }`,
 because the notes the cause was about are gone.
 
-**Both passes carry the token, so both reach that edge.** A record pass
-says so as the reply `PassFinished { SignedOut }`, and a transfer pass
-in the event that ends it, `PassFinished { Transfer { SignedOut } }`,
-raised by whichever step met the 401 — which may be `arrived` rather
-than a dispatch, so the session watches both. A session watching only
-the reply would leave a device asking the server for pictures with a
-token nothing honours.
+**Both passes carry the token, so both reach that edge.** Each says so
+in the event that ends it, `PassFinished { Record { SignedOut } }` or
+`PassFinished { Transfer { SignedOut } }`, raised by whichever step met
+the 401 — which may be `arrived` rather than a command — and the exit
+flush and a parked command say so in their reply, so the session
+watches both. A session watching only replies would leave a device
+asking the server with a token nothing honours.
 
-**Leaving an open account cancels its transfer.** A sign-out, and the
-server's drop, raise the pass's `PassFinished { Cancelled }` before the
-account goes, ahead of the `PhaseChanged`; the call's answer, if it
+**Leaving an open account cancels its passes.** A sign-out, and the
+server's drop, raise each pass's `PassFinished { Cancelled }` before
+the account goes, ahead of the `PhaseChanged`, and answer a command
+parked on its call `NoAccount`; the call's answer, if it
 comes, finds no account and writes nothing into the emptied database.
 The cancel is made once the editors have closed and before the account
 is let go of, so a sign-out refused because an editor would not seal

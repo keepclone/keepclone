@@ -205,6 +205,23 @@ SD  sync_pass
                       due, queued, held or waiting
 ```
 
+**The pass is steps, and the network is between them.** A step is a
+plain call on the engine that runs its transactions and answers the
+next request or the end (`record_start`, `record_answer` in
+`src/pass.rs`); the request borrows nothing of the engine, so whoever
+holds the engine sends it and serves other commands while it is out
+(ADR-0038, "One writer, and what it serialises"). Every write is
+already one transaction — a page and its cursor, an ack and its cursor,
+the seal, the gate, compaction — so the store is consistent at every
+wait. `sync_pass` and `flush_on_exit` are the same steps driven in one
+call, as `bootstrap` drives them inside a join. **Each step ends in the
+open notes' refresh** (`keepclone-core`'s `Account::record_answer`),
+with no wait between the page's transaction and it: a page that
+rewrote an open note is merged into its session, a fork reset reopens
+the session and renews its view log, and a tombstone drops it, before
+the next command is served; a purge the step's pull brought is taken
+off the notes it left the label on in the same step.
+
 **The uploads and the downloads are not in it.** They run in
 `transfer_pass`, beside this one and never inside it (ADR-0014 §7), and
 [`attachments.md`](attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)
@@ -245,7 +262,7 @@ hold the batch `refused-whole-request`; anything else is
 `SyncError::UnexpectedStatus`. `Unreachable` ends the pass as offline:
 no route, a refused connection, a body cut off, or a request bound
 that expired
-([below](#every-request-is-bounded-by-phase-or-a-silent-server-holds-the-core)).
+([below](#every-request-is-bounded-by-phase-or-a-silent-server-holds-its-pass)).
 Only 426 and 401 are classified for every caller; the rest belongs to
 the endpoint, because a blob reads four of those statuses differently
 ([`attachments.md`](attachments.md#a-507-is-not-a-5xx)).
@@ -295,13 +312,14 @@ counter must not become a way to change the pass. Who classifies them is
 [`application-api.md`](application-api.md), where the two axes and the
 ladder live.
 
-## One record pass is in flight per device, and the engine does not refuse a second
+## One record pass is in flight per device, and the engine refuses a second
 
 ```yaml
 trap:
   binds:
     - core/crates/keepclone-sync/src/pass.rs
     - core/crates/keepclone-sync/src/push.rs
+    - core/crates/keepclone-core/src/application/record.rs
 ```
 
 A record pass (`sync_pass` or `flush_on_exit`) is written as the only
@@ -325,12 +343,18 @@ transaction that exports it
 ([ADR-0040](../../../doc/adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
 r12).
 
-Nothing in the engine keeps a second one out: `&mut self` on both entry
-points is the whole guard, and it holds only while a pass holds the
-engine across its waits. A caller that lets a pass wait at the network
-while commands are served (ADR-0038, "One writer, and what it
-serialises") keeps its own one-pass guard, and a second request while
-one is out is coalesced rather than started.
+A pass waits at the network between its steps while commands are served
+(ADR-0038, "One writer, and what it serialises"), so `&mut self` is no
+guard: the engine holds the pass's plan between two steps, and
+`record_start` while one is parked is `SyncError::RecordPassInFlight`
+and changes nothing. It is refused rather than forgotten, as a transfer
+is: a record pass forgotten after its push went out would lose the ack.
+A cancel (`record_cancel`) is the one early end, and what it leaves is
+what a process killed mid-push leaves: the rows queued, sent again under
+the same change ids. Above the engine the application coalesces a
+`SyncPass` sent while one is in flight — `Accepted`, no request, no
+`PassFinished` of its own — so the refusal is what a caller that forgot
+the guard meets, not what a person does.
 
 ## A checkpoint is sealed only in a sync that pulled
 
@@ -464,19 +488,20 @@ document descends from the row it is merged into:
 - **An open note's session** was opened from the row, or created here,
   and the row's version does not shrink while it is open: compaction
   skips an open note, and pulls, fetches and releases only add. The one
-  shrink is a fork reset, and `refresh_after` reopens the session from
-  the reset row in the same command, before a keystroke can merge. A
-  refresh that fails keeps the reset for the next one, and until then
-  the window is open.
+  shrink is a fork reset, and the step of the pass whose page reset the
+  note reopens the session from the reset row, with no wait between the
+  page's transaction and the reopen, so no keystroke can merge in
+  between. A refresh that fails keeps the reset for the next step's
+  refresh, and until then the window is open (B157).
 - **A note no session holds, an account record, and the engine's own
   repairs** each decode the row, edit it and merge it in one call or
   one transaction.
 
 That is a contract on the callers, which `merge_edit` cannot see:
-`write_note` takes any document, and anything that runs a refresh later
-than the pass that reset the note — parking the record pass, refreshing
-an open note in its page's step — widens the window between the reset
-and the reopen.
+`write_note` takes any document, and anything that ran the refresh
+later than the step that reset the note — at the pass's end, or at its
+drain — would open a window between the reset and the reopen in which
+a keystroke is served.
 
 A waiting part of a local edit has nowhere to go. `sync_waiting` holds
 sealed rows keyed by the `seq` a pull brought them at, and a local edit
@@ -1041,7 +1066,7 @@ and every native shell's. The live tests use `#[tokio::test]`. What
 is tokio, hyper and `ring` in every native build, the Flutter binding's
 included.
 
-## Every request is bounded by phase, or a silent server holds the core
+## Every request is bounded by phase, or a silent server holds its pass
 
 ```yaml
 trap:
@@ -1053,13 +1078,14 @@ trap:
 Neither `reqwest` nor `fetch` has a timeout by default. Without one a
 dead route waits out the OS's connect give-up (about 30 s on the host),
 and a server that accepts the connection and never answers holds the
-request for as long as it likes. A pass that holds the core across its
-requests freezes every command behind it; a pass that waits at the
-network while commands are served
+request for as long as it likes. Every pass waits at the network while
+commands are served
 ([ADR-0038](../../../doc/adr/0038-one-rust-core-and-a-shell-per-platform.md),
-"One writer, and what it serialises") holds the one-pass guard for
-ever, and the status goes on saying a pass is out. So every adapter
-bounds every phase of every request:
+"One writer, and what it serialises"), so a request that never ends
+freezes no command; it holds its pass's one-in-flight guard for ever,
+every later pass of that kind is coalesced into it, and the status goes
+on saying a pass is out. So every adapter bounds every phase of every
+request:
 
 ```yaml
 connect:  10 s   on the client, so a new connection to a route that

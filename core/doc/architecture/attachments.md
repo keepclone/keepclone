@@ -463,12 +463,13 @@ picture bound, so the picture takes at most a third of the time on its
 first repeat; each further stall doubles the wait, up to an hour
 (`LONGEST_STALL_WAIT_MILLIS`), about 3% of the time.
 
-**What the wait protects is a drawing's download.** A transfer pass
-waits at the network without holding the core, so a stall in one holds
-only the one transfer in flight and the pictures behind it. A drawing's
-`AttachmentBytes` still holds the core for its call, and a drawing asks
-each time it is drawn, so without the wait every draw of a stalling
-picture would hold every command for the whole bound.
+**What the wait protects is the link, not the core.** A transfer pass
+waits at the network without holding the core, and a drawing's
+`AttachmentBytes` is parked on its call (`application-api.md`, "What
+this module does not own"), so a stall holds no command. It holds the
+one transfer in flight, every picture queued behind it, and the link:
+a drawing asks each time it is drawn, so without the wait every draw
+of a stalling picture would spend a picture bound on it again.
 
 Three things keep it honest, each with a test in `tests/attachments.rs`:
 

@@ -194,12 +194,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 }
 
-/// What a pass moved, entered when the pass returns.
-///
-/// **A serialized command API cannot report what a pass is doing while
-/// it runs**: `dispatch` runs the pass and answers, and there is no
-/// channel out of it. So the core decides what the pass *was* from what
-/// it moved, and the floor is what makes the answer visible either way.
+/// What a step or an exit flush moved: `Uploading` when it stored rows
+/// the server took, else `Downloading` when it applied some, else
+/// nothing. The floor is what makes the answer visible when the work
+/// took ten milliseconds.
 pub(super) fn activity_of(received: u32, sent: u32) -> Option<Activity> {
     if sent > 0 {
         return Some(Activity::Uploading);

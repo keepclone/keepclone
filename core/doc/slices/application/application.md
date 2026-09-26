@@ -23,7 +23,8 @@ src/account.rs   Account<H, C> (native only): open over the ports, the
                  status; PassOutcome, AccountStatus, AccountError — the
                  engine's types restated here
 src/account/notes.rs   notes: create, list, a session opened and closed,
-                 NoteOperation, anchors; open notes refreshed after a pass
+                 NoteOperation, anchors; open notes brought up to what
+                 each step of a pass stored
 src/account/labels.rs  labels (purge strips notes), device names,
                  ForkNotice
 src/account/keys.rs    the passphrase, the recovery kit and its flag
@@ -50,9 +51,15 @@ src/application/editor.rs    the editor session: the note a screen
 src/application/sync.rs      when a pass is due, the lifecycle a shell
                  feeds it, and the one event that says the core's
                  answer moved
+src/application/calls.rs     what is out at the network: serve, a
+                 command answered now or parked on its call, the
+                 'static calls a binding sends, arrived by ticket, the
+                 parked commands' answers
+src/application/record.rs    the record pass parked at the network: its
+                 steps, each ending in the open notes' refresh and its
+                 events, one pass in flight, and the cancel
 src/application/transfer.rs  the transfer pass parked at the network:
-                 its steps, the 'static call a binding sends, one pass
-                 in flight, and the cancel
+                 its steps, one pass in flight, and the cancel
 src/application/status.rs    ADR-0032's two axes, the severity, the
                  loudness ladder and the two remedies, the activity
                  latch and its floor, stale and stuck
@@ -77,7 +84,9 @@ tests/           the facade against the vectors, a file that survives a
                  application.rs over the list half of the application
                  API, application_editor.rs over the editor half,
                  application_sync.rs over the schedule and the status,
-                 application_transfer.rs over the parked transfer,
+                 application_record.rs and application_transfer.rs
+                 over the parked passes, application_checked.rs over
+                 a command's check in the transaction that writes it,
                  application_rows.rs over what is not moving,
                  application_account.rs over the settings, the labels
                  and the devices, and session.rs over the phases and

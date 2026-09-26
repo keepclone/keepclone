@@ -18,10 +18,11 @@ built_note: >-
   front of it, so one `dispatch` carries the whole path from a server
   address to an open account (F107, F108, F109, T026); and the transfer
   pass as steps that wait at the network without holding the core,
-  the phone's actor serving commands meanwhile (F150). Not built:
-  search, a record pass that waits at the network without holding the
-  core, a command's read before it writes inside the transaction that
-  writes, the DOM shell, the re-plumbed Flutter shell, and the deletion
+  the phone's actor serving commands meanwhile (F150); and the record
+  pass as steps the same way, each ending in the open notes' refresh,
+  with a command's check read in the transaction that writes it
+  (F151). Not built:
+  search, the DOM shell, the re-plumbed Flutter shell, and the deletion
   of the Dart underside.
 decided: 2026-09-16
 revised: [2026-09-16, 2026-09-17, 2026-09-20, 2026-09-21, 2026-09-22, 2026-09-26]

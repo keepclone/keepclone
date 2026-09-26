@@ -1028,6 +1028,93 @@ fn what_a_command_waits_behind_a_transfer() {
     }
 }
 
+/// An account of `notes` notes on the server, pushed by a device of its
+/// own: twenty built through the account, the rest copies of one of
+/// their rows made before the pass, so each goes up as a note of its
+/// own. Answers the pair of devices, to open the one that syncs first.
+fn an_account_on_the_server(notes: usize) -> TwoDevices {
+    let location = temporary_location();
+    let devices = TwoDevices::new();
+    let mut device = devices.device_at(&location);
+    let mut seeds = Vec::new();
+    for index in 0..SEEDS {
+        let id = titled_note(&mut device, &format!("seed {index}"));
+        body(&mut device, &id, &["oat milk and bread", "call Anna"]);
+        seeds.push(id);
+    }
+    copy_rows(&location, &seeds[1], notes - SEEDS);
+    devices.clock.advance(CADENCE * 2);
+    pass(&mut device);
+    assert_eq!(two_devices::status_of(&mut device).queued, 0);
+    devices
+}
+
+/// A record pass driven to its end with each step timed apart from its
+/// call: every step's time, and the whole pass's with the calls in it.
+fn timed_record_steps(shell: &mut Shell) -> (Vec<Duration>, Duration) {
+    let started = Instant::now();
+    let (reply, mut events) = send_as(shell, 2, Command::SyncPass);
+    let mut steps = vec![started.elapsed()];
+    assert_eq!(reply, Reply::Accepted);
+    while !two_devices::ended(&events, 2) {
+        let call = shell.take_call().unwrap();
+        let arrival = block_on(call);
+        let step = Instant::now();
+        events.extend(shell.arrived(arrival));
+        steps.push(step.elapsed());
+    }
+    assert!(matches!(pass_ended(&events), PassEnded::Record { .. }));
+    (steps, started.elapsed())
+}
+
+/// What a command waits behind a record pass on a first sync, at a
+/// thousand notes and ten thousand, two views open: the whole pass,
+/// which a pass holding the core to its end kept every command waiting,
+/// against its longest step — a page's apply, the open notes' refresh
+/// and the views' reprojection — which is the most one waits now. The
+/// calls are the fake server's, so the network's share is the bridge
+/// harness's (`tool/measure`).
+///
+/// With no view open the same pass shows what the views' reprojection
+/// per page adds to it.
+#[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
+fn what_a_command_waits_behind_a_record_pass() {
+    for notes in [1_000, 10_000] {
+        let devices = an_account_on_the_server(notes);
+        for views in [2, 0] {
+            record_pass_arm(&devices, notes, views);
+        }
+    }
+}
+
+fn record_pass_arm(devices: &TwoDevices, notes: usize, views: usize) {
+    let (mut whole, mut longest, mut counts) = (vec![], vec![], vec![]);
+    for _ in 0..3 {
+        let mut shell = Shell::new(devices.device_at(&temporary_location()));
+        let filters = [ViewFilter::Notes, ViewFilter::Archive];
+        for filter in filters.into_iter().take(views) {
+            open_view(&mut shell, ViewSort::Manual, filter);
+        }
+        let (steps, total) = timed_record_steps(&mut shell);
+        counts.push(steps.len());
+        longest.push(steps.iter().copied().max().unwrap());
+        whole.push(total);
+    }
+    println!(
+        "\nN = {notes}, a first sync, {views} views open \
+         (median of 3, ms; steps {counts:?})"
+    );
+    println!(
+        "  the whole pass            {:>9.2}",
+        quantile(&whole, 0.5) / 1e3
+    );
+    println!(
+        "  its longest step          {:>9.2}",
+        quantile(&longest, 0.5) / 1e3
+    );
+}
+
 /// One closed note merged from `deltas` rows another device pushed, and
 /// what the first view and the second cost over it, beside a note typed
 /// here with the same text (B118's follow-up).

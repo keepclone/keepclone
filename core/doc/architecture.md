@@ -142,8 +142,8 @@ and the re-seal inside the pull's transaction on
 the device list's two ids and the wasm build that proves the port on
 [`account.md`](architecture/account.md),
 the card diff that keeps a list fresh, the insertion at the head that
-reports the whole tail, the pass that seals an open note, the activity
-reported after the pass rather than during it and the two name folds
+reports the whole tail, the pass that seals an open note and the two
+name folds
 that must not be confused on
 [`application-api.md`](architecture/application-api.md),
 the pin on `p` on [`crypto.md`](architecture/crypto.md), Loro's marks,

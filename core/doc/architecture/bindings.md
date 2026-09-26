@@ -466,13 +466,17 @@ presents as a command that never answers.
 tokio unbounded channel (`sync`), whose `send` is synchronous, so frb's
 pool threads post into it without a runtime of their own. The loop
 runs on a `LocalSet` over the runtime: it awaits the next envelope,
-awaits the session's `dispatch`, pushes the events and answers. A
-`TransferPass` answers `Accepted` and leaves a call behind
-(`Session::take_call`); the loop spawns it with `spawn_local` beside
-itself and serves the next envelope. When the call comes back it posts
-`Envelope::Arrived` into the same inbox, behind whatever was queued
-first, and the loop hands it to `Session::arrived`, which takes the
-pass's next step and answers its events for the sink.
+awaits the session's `serve`, pushes the events and answers. A
+`SyncPass` or a `TransferPass` answers `Accepted` and leaves a call
+behind (`Session::take_call`); a `Devices`, a `RevokeDevice` or an
+`AttachmentBytes` that has to download answers `Later`, parked on its
+call, and the loop keeps its reply channel by the parked id. The loop
+spawns each call with `spawn_local` beside itself and serves the next
+envelope. When a call comes back it posts `Envelope::Arrived` into the
+same inbox, behind whatever was queued first, and the loop hands it to
+`Session::arrived`, which takes the pass's next step and answers its
+events for the sink, then answers every parked command whose reply
+came (`Session::take_answers`) on the channel it kept.
 
 ```yaml
 the call is 'static:
@@ -483,20 +487,26 @@ the call is 'static:
   serialises")
 every await is under the LocalSet:
   the inbox's and a command's own, so a call spawned beside the loop
-  makes progress — and its bound runs — while a record pass is held
-the loop holds one call, by ticket:
-  after every envelope it asks call_in_flight; a held call of another
-  ticket is a cancelled pass's, and is aborted, which drops the request
+  makes progress — and its bound runs — while the exit flush waits
+  inside its command
+the loop holds its calls by ticket:
+  after every envelope it asks calls_in_flight; a held call whose
+  ticket is not among them is a cancelled pass's, and is aborted,
+  which drops the request
+a parked command's reply channel is held by its parked id:
+  a sign-out or the server's drop answers it Refused { NoAccount }, so
+  no Dart future waits on a call whose account is gone
 the call posts through a weak sender:
   so a call in flight does not keep the inbox open once every handle on
   the actor has gone
 ```
 
 `serve` is generic over what it serves (`Served`): the session in the
-app, and in `actor.rs`'s own tests a stand-in whose transfer call the
-test holds, because the session's transfer needs an open account and
-that needs a server to enrol on. The session's own held-call tests are
-the core's (`tests/application_transfer.rs`).
+app, and in `actor.rs`'s own tests a stand-in whose pass call and
+parked device list the test holds, because the session's passes need
+an open account and that needs a server to enrol on. The session's own
+held-call tests are the core's (`tests/application_record.rs`,
+`tests/application_transfer.rs`).
 
 ## Two `dispatch` calls are not ordered by frb
 
@@ -537,9 +547,13 @@ is not seen is not one that is closed.
 
 **The Flutter shell orders them, in `BridgeCoreClient`**: it hands the
 bindings a command only once the previous one's reply has completed,
-so one command at a time crosses all three layers. A screen can send
-without awaiting and count on the order, which the editor does on
-every keystroke. It has one rule: nothing the core does may wait on a
+so the lane's commands cross all three layers in the order they were
+sent. A screen can send without awaiting and count on the order, which
+the editor does on every keystroke. The three commands the core parks
+on a call — `Devices`, `RevokeDevice`, `AttachmentBytes` — are handed
+over once the lane before them has answered, and nothing after them
+waits for their reply, which comes when the network does. It has one
+rule: nothing the core does may wait on a
 command the shell sends later, or both wait for ever; the core calls
 out only to the secure store, which sends none. The web binding needs
 no such queue — its worker serves its mailbox in `onmessage` order
@@ -550,14 +564,25 @@ the process.** One handed to frb is a job in the pool and is served
 while the process lives; one still queued in `BridgeCoreClient` is Dart
 memory and goes with the isolate. On Android 11 and below, back at the
 root finishes the activity and its engine while the process and the
-actor thread run on: with a `SyncPass` in flight, a pin made from the
-list and then back, the pin and the `Background` and `GoingAway` that
-`sync_running.dart`'s lifecycle sends are queued behind the pass and
-never reach the core. The editor's own edits are not among them — its
-leave awaits `CloseNote`'s answer. A `TransferPass` holds nothing
-there: it is answered `Accepted` at once, so nothing queues behind an
-upload. A one-worker frb handler inside the binding would keep the
-order and the process lifetime both.
+actor thread run on: a pin made from the list and then back, the pin
+and the `Background` and `GoingAway` that `sync_running.dart`'s
+lifecycle sends are queued behind whatever command was still being
+answered and are lost with the isolate if it outlives it. The editor's
+own edits are not among them — its leave awaits `CloseNote`'s answer.
+Neither pass holds the lane: each is answered `Accepted` at once, so
+nothing queues behind a pull page or an upload. A one-worker frb
+handler inside the binding would keep the order and the process
+lifetime both.
+
+**A parked command holds one of frb's pool workers until the network
+answers.** `dispatch` is a synchronous frb function that blocks its
+worker on the reply channel, and the pool has `num_cpus` workers, so
+as many parked commands as the phone has cores, all waiting on a slow
+server, leave no worker for the lane's next command until one
+answers. A screen of tiles whose pictures are not on this device can
+ask for more than that; the lane then waits for the first download to
+answer, which is what every command did behind a download sent in the
+lane.
 
 **It does not order `start()`.** `start` is a pool job of its own
 (`frb_generated.rs`, `wrap_normal`), outside the queue, so on a

@@ -44,7 +44,8 @@ both cancel, because nothing is due until the app is back (`ADR-0021`).
 
 `Schedule` carries three absolute instants and no duration:
 `next_pass_at`, `next_transfer_at` and `next_status_change_at`, each
-Unix millis or absent. One `Timer` is armed at the earliest of them.
+Unix millis or absent — and `pass_in_flight`, which only *Sync now*
+reads (below). One `Timer` is armed at the earliest of them.
 When it fires, the matching command is sent, the status is re-read, and
 the schedule is asked for again — so the interval, the backoff and the
 activity floor all stay in one place, which is the core.
@@ -65,7 +66,8 @@ answers:
              with how many (a trashed note is left out), and the notes
              holding a picture not uploaded yet, by id alone (a trashed
              note is listed)
-  Schedule:  three absolute instants
+  Schedule:  three absolute instants, and whether a record pass is in
+             flight
   HeldRows:  the rows this device is not sending and the versions it
              could not apply, neither carrying a payload
   Notices:   a copy the core kept, by note id, copy id and cause
@@ -142,30 +144,44 @@ next instant from that, so reaching this needs the device's clock to
 step backwards. It is a stop and not a spin, and the status goes on
 saying that sync is not happening.
 
-The other half of the same rule is that only one action runs at a time.
-A timer armed during a pass would send the next one before the first
-answered, and two overlapping passes are two writers of the same outbox.
-**Every pass goes through that one guard**, including the two nobody
-scheduled: the app coming back to the front, and *Sync now*. One asked
-for while an action is in flight waits for it and then runs, because
-what was sealed while it waited is what it was asked to send. A pass
-asked for that way throws what the core refused — the surface that asked
-is the one with somewhere to say it — where a due pass has nobody to
-tell and is answered by the status like any other.
+The other half of the same rule is that only one action is sent at a
+time. **Every pass goes through that one guard**, including the two
+nobody scheduled: the app coming back to the front, and *Sync now*.
+One asked for while the guard holds another call waits for that call's
+answer and then sends its own. A `SyncPass` sent while a record pass
+is already out is coalesced by the core: answered `Accepted`, it sends
+nothing of its own, and an edit made meanwhile goes out with the
+running pass when its seal has not run yet, else with the next pass
+the schedule names. A pass asked for that way throws what the
+core refused outright — the surface that asked is the one with
+somewhere to say it — where a due pass has nobody to tell and is
+answered by the status like any other.
 
-**A transfer holds the guard for its call, not for its pictures.** The
-core answers `TransferPass` with `Accepted` at once and moves the
-pictures itself, one transfer in flight at a time, serving every other
-command meanwhile; so the clock is free the moment the answer lands,
-and a record pass due during a long upload goes out on time. While the
-transfer is in flight the schedule names none; its end raises
+**A pass holds the guard for its call, not for its network.** The
+core answers `SyncPass` and `TransferPass` with `Accepted` at once and
+pulls, pushes and moves the pictures itself, one pass of each kind in
+flight at a time, serving every other command meanwhile; so the clock
+is free the moment the answer lands, and a record pass due during a
+long upload goes out on time. The guard keeps two calls from
+overlapping; the core keeps two passes of one kind from overlapping,
+and answers a second `Accepted` with nothing sent. While a pass is in
+flight the schedule names none of its kind; its end raises
 `StatusChanged` and then `PassFinished`, and the schedule read on the
 `StatusChanged` — which `SyncRunning` makes anyway — names the next
-one. Nothing here stores how a transfer ended or keeps a flag that one
-is running: the core keeps one in flight, and a killed app finds a
-transfer due on its first read. The shell does not read
-`PassFinished`: the event is a wake-up, and the status and the
-schedule are the truth.
+one. Nothing here stores how a pass ended: a killed app finds both due
+on its first read. The shell does not read `PassFinished`: the event
+is a wake-up, and the status and the schedule are the truth.
+
+**_Sync now_ resolves on the schedule, not on the event.** `passNow`
+sends its `SyncPass` through the guard and then waits for the first
+schedule read that says `pass_in_flight` is false — the one
+`SyncRunning` makes on the pass's `StatusChanged` — after the
+surfaces have read the status it left. A press while a pass is already
+running is coalesced into it by the core and gets no `PassFinished` of
+its own, and a sink that resubscribed may have missed one, so the
+flag is what it waits on. A pass that ended refused is said by the
+sync screen's status line; the snackbar is kept for a `SyncPass` the
+core refused outright and a core that is gone.
 
 ## Health is rendered before activity
 

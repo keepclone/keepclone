@@ -332,6 +332,9 @@ what a command waits behind a transfer pass that uploads a picture, at
 1,000 and 10,000 notes — the whole pass, calls included, against its
 first and its longest step
 ([`application-api.md`](../core/doc/architecture/application-api.md#a-tick-reads-the-open-note-from-the-kept-copy));
+what a command waits behind a record pass on a first sync of 1,000 and
+10,000 notes, with two views open and with none — the whole pass
+against its longest step, and the steps it took;
 and one note merged from 300 pulled rows beside the same text typed
 here, its first view and its second. They print rather than
 assert, so they are `#[ignore]`d. So is one guard, a note reopened
@@ -703,7 +706,9 @@ of a thousand unawaited edits that must spell back in the order they
 were sent (`core/doc/architecture/bindings.md`), a pass, and another
 device's edit landing in the open note; and, on an account of its own,
 keystrokes answered while an 8 MiB picture uploads, beside the time the
-upload took from `Accepted` to its `PassFinished`. `KEEPCLONE_SERVER_URL`
+upload took from `Accepted` to its `PassFinished`; and, on another,
+keystrokes answered while a record pass pushes 500 notes, beside the
+pass's own time. `KEEPCLONE_SERVER_URL`
 names the backend (`http://localhost:8080` by default, the machine-wide
 stack) and `KEEPCLONE_SECOND_DEVICE` the binary of the row below.
 

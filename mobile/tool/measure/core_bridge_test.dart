@@ -226,6 +226,89 @@ void main() {
     timeout: const Timeout(Duration(minutes: 2)),
   );
 
+  /// What a keystroke waits for while a record pass is out: the core
+  /// answers `SyncPass` `Accepted` and serves keystrokes while its push
+  /// batches are at the server, each step's transaction the most one
+  /// waits. The time from `Accepted` to the pass's `PassFinished` is
+  /// what a keystroke sent behind it waited when a pass held the core.
+  test(
+    'a keystroke is answered while a record pass pushes',
+    () async {
+      final core = BridgeCoreClient.starting(
+        bindings: const GeneratedCoreBindings(),
+        databasePath: '${workspace.path}/pushing.sqlite',
+        store: MemorySecureStore(),
+      );
+      final seen = EventLog(core);
+      await core.startSession();
+      if (await core.phase() is! Phase_NoAccount) {
+        await core.signOut();
+      }
+      final server = serverUrl();
+      final account = await core.createAccount(server);
+      await core.enrol(baseUrl: server, apiKey: account.apiKey);
+      await core.openAccount('f151-measure');
+      for (var index = 0; index < _owedNotes; index++) {
+        final owed = await core.createNote();
+        await core.openNote(owed);
+        // Not 0: a note's first view is one past every log a close
+        // dropped, so it is read.
+        await core.edit(
+          noteId: owed,
+          operation: Operation.titleInsert(at: 0, text: 'note $index'),
+          view: (await core.note(owed)).view,
+        );
+        await core.closeNote(owed);
+      }
+      final noteId = await core.createNote();
+      await core.openNote(noteId);
+      final steady = await timeKeystrokes(core, noteId, 50);
+      seen.clear();
+
+      final view = (await core.note(noteId)).view;
+      final sent = core.send(const Command.syncPass());
+      final pass = Stopwatch()..start();
+      check(await sent.reply).equals(const Reply.accepted());
+      final answeredAt = pass.elapsedMicroseconds;
+      final whileOut = <int>[];
+      var at = 0;
+      while (_endOf(seen, sent.commandId) == null && whileOut.length < 5000) {
+        final typing = Stopwatch()..start();
+        await core.edit(
+          noteId: noteId,
+          operation: Operation.insertText(at: at++, text: 'a'),
+          view: view,
+        );
+        whileOut.add(typing.elapsedMicroseconds);
+        await pumpEventQueue(times: 1);
+      }
+      final pushedAt = pass.elapsedMicroseconds;
+
+      check(
+        _endOf(seen, sent.commandId),
+      ).equals(const PassEnded.record(outcome: PassOutcome.completed()));
+      check(
+        because: 'keystrokes were answered while the push was out',
+        whileOut,
+      ).isNotEmpty();
+      stdout.writeln(steady.asReported(libraryBuild(), 'a steady keystroke'));
+      stdout.writeln(
+        Keystrokes(whileOut).asReported(
+          libraryBuild(),
+          '${whileOut.length} keystrokes while $_owedNotes notes are pushed',
+        ),
+      );
+      stdout.writeln(
+        '[${libraryBuild()}] the record pass: Accepted after '
+        '${answeredAt}us, PassFinished after ${pushedAt}us '
+        '(what a keystroke behind a held pass waited)',
+      );
+      await core.closeNote(noteId);
+      await seen.stop();
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
   /// What a Dart-only hot restart does, on the host.
   ///
   /// **One process holds one session**, so `databasePath` is read by the
@@ -307,7 +390,10 @@ void main() {
   );
 }
 
-/// How the transfer pass sent as [commandId] ended, once it has.
+/// Notes created before the record pass is timed, each owed: enough
+/// that the pass pushes more than one batch.
+const _owedNotes = 500;
+
 /// A record pass sent and waited for as a shell waits for one: accepted
 /// at once, and over when the `PassFinished` naming it arrives. Fails
 /// unless it completed.
@@ -323,6 +409,7 @@ Future<void> _synced(CoreClient core, EventLog seen) async {
   ).equals(const PassEnded.record(outcome: PassOutcome.completed()));
 }
 
+/// How the pass sent as [commandId] ended, once it has.
 PassEnded? _endOf(EventLog seen, int commandId) {
   for (final event in seen.of<CoreEvent_PassFinished>()) {
     if (event.commandId == commandId) return event.ended;
