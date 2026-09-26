@@ -22,8 +22,8 @@ migrate_working_dir/
 #.vscode/
 
 # Flutter/Dart/Pub related
-# pubspec.lock is tracked, as frontend/'s is: the pins travel with the
-# repository (ADR-0010).
+# pubspec.lock is tracked, so the resolved versions are pinned in the
+# repository and every checkout builds against the same ones (ADR-0010).
 **/doc/api/
 .dart_tool/
 .flutter-plugins

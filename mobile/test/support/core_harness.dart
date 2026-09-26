@@ -6,11 +6,8 @@ import 'fake_core_client.dart';
 
 /// Pumps a widget with a [FakeCoreClient] under it.
 ///
-/// The harness replaces `frontend/test/support/test_harness.dart` and
-/// `test_services.dart`, which pumped the real Dart services over an
-/// in-memory database. There is no database here and no service: a
-/// screen's whole world is the seam, so a widget test is a widget and a
-/// fake.
+/// There is no database here and no service: a screen's whole world is
+/// the seam, so a widget test is a widget and a fake.
 final class CoreHarness {
   CoreHarness({FakeCoreClient? core}) : core = core ?? FakeCoreClient();
 
