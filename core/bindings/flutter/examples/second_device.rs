@@ -23,7 +23,9 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 
-use keepclone_core::application::{Command, Operation, Reply};
+use keepclone_core::application::{
+    Command, CoreEvent, Operation, PassEnded, PassOutcome, Reply,
+};
 use keepclone_core::{
     SecretString, SecureStore, SecureStoreError, Session, Storage,
 };
@@ -65,11 +67,45 @@ async fn enrol_and_type() -> Result<(), Box<dyn Error>> {
     let opening = Command::OpenNote { note_id };
     expect("Done", &send(&mut session, 3, opening).await)?;
     expect("Edited", &send(&mut session, 4, edit).await)?;
-    let pass = send(&mut session, 5, Command::SyncPass).await;
-    expect("PassFinished", &pass)?;
+    let pass = synced(&mut session, 5).await?;
 
     println!("device B typed and pushed: {pass:?}");
     Ok(())
+}
+
+/// A record pass driven to its end the way the actor drives one: the
+/// command answered `Accepted`, then each call it leaves sent and its
+/// answer handed back until the `PassFinished` naming it. Answers how it
+/// ended, and fails unless it completed.
+async fn synced(
+    session: &mut Session<Keychain>,
+    command_id: u32,
+) -> Result<PassEnded, Box<dyn Error>> {
+    let (reply, mut events) =
+        session.dispatch(command_id, Command::SyncPass).await;
+    expect("Accepted", &reply)?;
+    loop {
+        if let Some(ended) = ended(&events, command_id) {
+            return match ended {
+                PassEnded::Record {
+                    outcome: PassOutcome::Completed,
+                } => Ok(ended),
+                other => Err(format!("the pass ended {other:?}").into()),
+            };
+        }
+        let call = session.take_call().ok_or("the pass left no call")?;
+        events = session.arrived(call.await).await;
+    }
+}
+
+fn ended(events: &[CoreEvent], command_id: u32) -> Option<PassEnded> {
+    events.iter().find_map(|event| match event {
+        CoreEvent::PassFinished {
+            command_id: id,
+            ended,
+        } if *id == command_id => Some(ended.clone()),
+        _ => None,
+    })
 }
 
 async fn send(
@@ -93,7 +129,7 @@ fn expect(wanted: &str, reply: &Reply) -> Result<(), Box<dyn Error>> {
         Reply::Opened { .. } => "Opened",
         Reply::Done => "Done",
         Reply::Edited { .. } => "Edited",
-        Reply::PassFinished { .. } => "PassFinished",
+        Reply::Accepted => "Accepted",
         _ => "",
     };
     if answered == wanted {
