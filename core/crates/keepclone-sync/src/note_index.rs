@@ -53,14 +53,21 @@ pub(crate) struct Walker<'a> {
     pub(crate) fills: bool,
 }
 
-/// Runs a walk that only reads the notes in one transaction, and, when
-/// that transaction fails on the storage, once more without filling.
+/// Runs a walk of the notes in one transaction, and, when that
+/// transaction fails on the storage, once more without filling.
 ///
-/// A fill is a write, and a phone whose disk is full refuses it at the
-/// commit, where [`fill`]'s savepoint cannot reach: the entries the
-/// first attempt wrote are rolled back with it, and the second answers
-/// every miss by its decode alone. A read never fails because the index
-/// could not be written; one that fails for another reason fails twice.
+/// A fill is a write, and a phone whose disk is full refuses it. A real
+/// `SQLITE_FULL` rolls back the whole transaction, not the statement,
+/// so [`fill`]'s savepoint is gone with it and the fill fails; so does a
+/// refusal at the commit, which no savepoint reaches. Either way the
+/// first attempt left nothing, and the second answers every miss by its
+/// decode alone. A walk never fails because the index could not be
+/// written; one that fails for another reason fails twice.
+///
+/// The walks are the listing, the picture count, and the transfer's
+/// `free_unnamed`, which is not read-only: it forgets the blobs no note
+/// names. Its second attempt forgets them again, which is safe because
+/// the first was rolled back whole.
 pub(crate) fn walked<T>(
     storage: &mut Storage,
     walker: Walker<'_>,
@@ -266,22 +273,56 @@ fn fill(
 }
 
 /// [`write_entry`] inside a savepoint: all of the entry, or none of it
-/// and the caller's transaction as it was. It fails only when the
-/// savepoint itself cannot be taken or ended, which leaves a part of an
-/// entry in the transaction; `walked` answers that by reading again
-/// without filling.
+/// and the caller's transaction as it was.
+///
+/// Only the file refusing the write is let go ([`is_refused`]): the
+/// entry is rolled back and the fill answers without it. Anything else
+/// — an entry that would not serialise, a table that is not there — is
+/// a fault and fails the fill. When SQLite has rolled back the whole
+/// transaction on the refusal, as a real `SQLITE_FULL` may, the
+/// savepoint is gone with it, and the refusal itself is what fails the
+/// fill: [`walked`] answers it by reading again without filling, and a
+/// writer's transaction fails with the error the disk gave.
 fn write_entry_if_it_fits(
     db: &Connection,
     note_id: &str,
     note: &Note,
 ) -> Result<(), SyncError> {
     db.execute_batch("SAVEPOINT note_index_fill")?;
-    let end = match write_entry(db, note_id, note) {
-        Ok(()) => "RELEASE note_index_fill",
-        Err(_) => "ROLLBACK TO note_index_fill; RELEASE note_index_fill",
-    };
-    db.execute_batch(end)?;
+    match write_entry(db, note_id, note) {
+        Ok(()) => db.execute_batch("RELEASE note_index_fill")?,
+        Err(written) => {
+            let undone = db.execute_batch(
+                "ROLLBACK TO note_index_fill; RELEASE note_index_fill",
+            );
+            if undone.is_err() || !is_refused(&written) {
+                return Err(written);
+            }
+        }
+    }
     Ok(())
+}
+
+/// Whether SQLite refused a write because of the file rather than the
+/// statement: full, read-only, failing to write, or held by another.
+fn is_refused(error: &SyncError) -> bool {
+    use keepclone_storage::StorageError;
+    use keepclone_storage::rusqlite::{Error, ErrorCode};
+    let SyncError::Storage(StorageError::Sqlite(Error::SqliteFailure(
+        failure,
+        _,
+    ))) = error
+    else {
+        return false;
+    };
+    matches!(
+        failure.code,
+        ErrorCode::DiskFull
+            | ErrorCode::ReadOnly
+            | ErrorCode::SystemIoFailure
+            | ErrorCode::DatabaseBusy
+            | ErrorCode::DatabaseLocked
+    )
 }
 
 fn write_entry(
@@ -597,14 +638,22 @@ mod tests {
         assert_eq!(rows.count(), 1);
     }
 
-    /// The file refuses every write of the addresses table, as a full
-    /// disk refuses a page: the entry's first table is written, its
-    /// second is not.
-    fn refusing_the_addresses(db: &Connection) {
-        db.execute_batch(
-            "CREATE TEMP TRIGGER full BEFORE INSERT ON note_index_addresses \
-             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
-        )
+    /// The file refuses every write, as a read-only or full one does,
+    /// and leaves the transaction open.
+    fn refusing_writes(db: &Connection, refusing: bool) {
+        let pragma = if refusing { "ON" } else { "OFF" };
+        db.execute_batch(&format!("PRAGMA query_only = {pragma}"))
+            .unwrap();
+    }
+
+    /// The largest the file may grow is what it is: SQLITE_FULL.
+    fn full(db: &Connection) {
+        let pages: i64 = db
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .unwrap();
+        db.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |_| {
+            Ok(())
+        })
         .unwrap();
     }
 
@@ -615,13 +664,13 @@ mod tests {
         storage
             .transaction(|db| {
                 store::save_record(db, &a_row("a", &titled("milk")))?;
-                refusing_the_addresses(db);
+                refusing_writes(db, true);
 
                 let held = walk_all(db, &rows);
 
                 assert_eq!(held[0].note, Some(decoded(&titled("milk"))));
                 assert_eq!(entry_rows(db, "a"), (0, 0));
-                db.execute_batch("DROP TRIGGER temp.full")?;
+                refusing_writes(db, false);
                 walk_all(db, &rows);
                 assert_eq!(entry_rows(db, "a"), (1, 1));
                 Ok::<_, SyncError>(())
@@ -645,7 +694,7 @@ mod tests {
         storage
             .transaction(|db| {
                 store::save_record(db, &a_row("a", &titled("milk")))?;
-                refusing_the_addresses(db);
+                refusing_writes(db, true);
 
                 let named = naming(db, walker, None)?;
 
@@ -654,6 +703,61 @@ mod tests {
                 Ok::<_, SyncError>(())
             })
             .unwrap();
+    }
+
+    #[test]
+    fn a_fault_writing_an_entry_fails_the_walk() {
+        let mut storage = a_database();
+        let rows = NoteRowDecodes::default();
+        let open = BTreeSet::new();
+        let walker = Walker {
+            peer: PEER,
+            rows: &rows,
+            open: &open,
+            kept: None,
+            fills: true,
+        };
+        storage
+            .transaction(|db| {
+                store::save_record(db, &a_row("a", &titled("milk")))?;
+                db.execute_batch(
+                    "CREATE TEMP TRIGGER broken BEFORE INSERT ON \
+                     note_index_addresses BEGIN \
+                     SELECT RAISE(ABORT, 'not a refusal'); END",
+                )?;
+
+                let walked = notes(db, walker);
+
+                let failed = walked.unwrap_err().to_string();
+                assert!(failed.contains("not a refusal"), "{failed}");
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_full_file_fails_a_fill_with_what_the_disk_said() {
+        let mut storage = a_database();
+        let rows = NoteRowDecodes::default();
+        let open = BTreeSet::new();
+        let walker = Walker {
+            peer: PEER,
+            rows: &rows,
+            open: &open,
+            kept: None,
+            fills: true,
+        };
+        let long = "milk and bread ".repeat(2_000);
+        let walked = storage.transaction(|db| {
+            store::save_record(db, &a_row("a", &titled(&long)))?;
+            full(db);
+            notes(db, walker)
+        });
+
+        // SQLite rolled the whole transaction back, the savepoint with
+        // it: the error is the disk's, not "no such savepoint".
+        let error = walked.unwrap_err();
+        assert!(is_refused(&error), "{error}");
     }
 
     #[test]

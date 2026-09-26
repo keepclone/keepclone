@@ -267,15 +267,23 @@ arriving on an existing file — one walk that decodes every note once.
 **A fill the file refuses fails no read.** The decode is the answer
 and the entry only spares the next reader one, so a phone whose disk
 is full (`SQLITE_FULL`) still lists its notes, counts its pictures and
-runs its transfer. A fill is written inside a savepoint and rolled back
-to before it when a statement is refused; a walk that only reads —
-the listing, the picture count, the transfer's walk — runs through
-`note_index::walked`, which reads again without filling when its
-transaction fails on the storage, the commit included, where a full
-disk usually refuses. Either way the entry stays unwritten and the next
-reader tries again. A walk inside a writer's transaction fills the same
-way, and a commit refused there fails the writer, whose own write is
-what the disk refused.
+runs its transfer. A fill is written inside a savepoint, and a refusal
+by the file — full, read-only, failing to write, held by another — that
+leaves the transaction open is rolled back to it and let go; any other
+error writing an entry is a fault and fails the fill. A real
+`SQLITE_FULL` does not leave the transaction open: SQLite rolls all of
+it back, the savepoint with it, and the fill fails with the disk's
+error. So the readers rely on `note_index::walked`, which runs the
+listing, the picture count and the transfer's `free_unnamed` and reads
+again without filling when the transaction fails on the storage — the
+commit included, where a full disk also refuses. `free_unnamed` is not
+read-only: it forgets the blobs no note names, and the second attempt
+forgets them again, which is safe because the first was rolled back
+whole. Either way the entry stays unwritten and the next reader tries
+again. A writer's transaction — a keep-copy, a delete, a pull, a fork —
+walks with the same fill and gets no second attempt: a full disk fails
+it at the fill or at its commit, with the error the disk gave, as its
+own write would have.
 
 **The note a shell holds open is never read from it or written into
 it.** Its session answers the account and the engine's kept copy the
