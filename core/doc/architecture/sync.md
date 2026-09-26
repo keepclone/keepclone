@@ -835,6 +835,15 @@ drops an edit that is only a trashing (ADR-0013's revisions of
 trashing pulled from elsewhere and a delete forever there, all before
 this device's next push: dropped.
 
+**The copy holds what the core took before the page's step, and
+nothing after it.** The step that applies the tombstone also drops an
+open note's session (the application's refresh, in the same step), so
+a keystroke that reaches the core after it is refused `NoteNotOpen` and
+is written nowhere: no row under the forgotten id, nothing added to the
+copy. What that loses is what one round trip over the bridge holds,
+and the editor closes saying so (ADR-0013, "What the copy keeps is what
+the core took"; `application-api.md`).
+
 `forget_record`'s other caller, `pass.rs`'s delete step, is this
 device's own delete forever answered by the server, and makes no copy:
 the person here asked for it. An account record's tombstone makes none

@@ -560,12 +560,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(self.engine.kept_note_is_current(id, &version)?)
     }
 
-    /// The open notes a pass has changed since this was last asked, in
+    /// The open notes a step has changed since this was last asked, in
     /// id order, and empties the set.
     ///
-    /// A note the pass deleted is in here and then answers
-    /// [`AccountError::NoSuchNote`] to a read: one report that it moved,
-    /// one refusal, and no second kind of event.
+    /// A note a step deleted is in here, and its session is gone: a read
+    /// or an edit then answers [`AccountError::NoteNotOpen`], and opening
+    /// it again [`AccountError::NoSuchNote`]. One report that it moved,
+    /// refusals after it, and no second kind of event.
     pub fn take_changed_open_notes(&mut self) -> Vec<String> {
         std::mem::take(&mut self.changed_open_notes)
             .into_iter()

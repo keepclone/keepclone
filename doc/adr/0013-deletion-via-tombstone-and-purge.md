@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-08-13, 2026-08-19, 2026-09-14, 2026-09-24, 2026-09-25]
+revised: [2026-08-13, 2026-08-19, 2026-09-14, 2026-09-24, 2026-09-25, 2026-09-26]
 rationale:
   - id: r1
     kind: logical
@@ -63,6 +63,12 @@ alternatives:
       It needs a document query for what changed apart from `trashed_at`,
       and brings back as a live copy a note the person trashed here after
       editing it.
+  - name: Keystrokes that reach the core after the tombstone continue in the copy
+    rejected_because: >-
+      It needs the purged id resolved to the copy by every command and an
+      editor moved onto another note, for what one round trip holds; and
+      for a note that owed nothing when the tombstone came it makes a
+      copy out of a keystroke, which undoes a delete forever.
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0013
 binds:
@@ -440,4 +446,30 @@ cost of a permanent trail. That trade was rejected.
   and the tombstone keeps it as a note of its own. A
   tombstone already collected refuses nothing: resurrection, above, is
   unchanged.
+
+- **2026-09-26** — **What the copy keeps is what the core took**
+  (task `U016`). The 2026-09-24 entry keeps the text of a note held
+  open; the copy is read from the stored document in the step that
+  applies the tombstone, and that document holds every edit the core
+  answered before the step, each written before its answer. The step
+  closes the note's session, so a keystroke that reaches the core after
+  it finds no open note and is refused: it is in neither the purged
+  note nor the copy, and the editor closes saying so ("What you typed
+  last could not be kept."). r4 holds by its telling: nothing is
+  discarded silently, and what comes back is what the core took.
+
+  **The loss is what one round trip holds.** It is what the shell sent
+  between the step and the refusal that closes the editor — at typing
+  speed a character or none — and only where the trash and the delete
+  forever were made elsewhere and reach this device in one pass while
+  someone types here: a note trashed here first is read-only (r5).
+  Google Keep makes no copy of a deleted note at all.
+
+  **No rescue.** Carrying later keystrokes into the copy needs a second
+  way into it: the purged id resolved to the copy by every command, an
+  editor moved onto another note, its undo cut at the purge. For a note
+  that owed nothing when its tombstone came it would make a copy out of
+  one keystroke, which undoes a delete forever. Refusing at once and
+  opening the copy in the editor's place loses the same characters,
+  sooner, and skips the review where keeping both or one is decided.
 

@@ -14,7 +14,7 @@ mod two_devices;
 
 use keepclone_core::application::{
     Activity, Answering, Call, Command, CoreEvent, Failure, LifecycleEvent,
-    Note, Operation, Origin, PassEnded, PassOutcome, Reply,
+    Note, NoticeCause, Operation, Origin, PassEnded, PassOutcome, Reply,
 };
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -529,6 +529,144 @@ fn note_of_closed(shell: &mut Shell, note_id: &str) -> String {
         .flat_map(|line| line.spans.iter())
         .map(|span| span.text.clone())
         .collect()
+}
+
+const WHILE_OUT: &str = "typed while the page is out ";
+const AFTER_THE_STEP: &str = "typed after the step ";
+
+/// Where a tombstone's page draws the line (ADR-0013, "What the copy
+/// keeps is what the core took"): a keystroke the core took while the
+/// page was out is in the copy the page's step kept; one that reaches the
+/// core after that step is refused, the reopen too, and it is in no note
+/// on either device and under no live row on the server. One notice, one
+/// copy.
+#[test]
+fn a_keystroke_after_the_step_that_purges_its_note_is_kept_nowhere() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let mut there = devices.device();
+    let note_id = a_note_being_written_and_purged_there(&mut shell, &mut there);
+    devices.server.clear_requests();
+    let mut replies = Vec::new();
+    let mut drawn = 0;
+
+    let steps = a_pass_holding_each(&mut shell, |shell, call| match call {
+        0 => {
+            replies.push(type_into(shell, &note_id, WHILE_OUT));
+            drawn = note_of(shell, &note_id).view;
+        }
+        1 => {
+            replies.push(edit(shell, &note_id, drawn, AFTER_THE_STEP));
+            let reopen = Command::OpenNote {
+                note_id: note_id.clone(),
+            };
+            replies.push(send(shell, reopen));
+        }
+        _ => {}
+    });
+    devices.clock.advance(CADENCE);
+    let (_, later) = sync_as(&mut shell, PASS + 1);
+    pass(&mut there);
+
+    the_page_out_first_carried_the_tombstone(&devices, &steps, &note_id);
+    refused_after_the_step(&replies, &note_id);
+    let events = [steps.concat(), later].concat();
+    let copy = one_copy_of(&events, &note_id);
+    let copied = note_of_closed(&mut shell, &copy);
+    assert!(copied.contains(WHILE_OUT), "{copied:?}");
+    assert!(!copied.contains(AFTER_THE_STEP), "{copied:?}");
+    let rows = devices.server.rows_of(&note_id);
+    assert!(rows.len() == 1 && rows[0].deleted, "{rows:?}");
+    let mut here = shell.into_account();
+    assert_eq!(here.note_ids().unwrap(), vec![copy]);
+    for device in [&mut here, &mut there] {
+        for id in device.note_ids().unwrap() {
+            let text = device.note(&id).unwrap().plaintext();
+            assert!(!text.contains(AFTER_THE_STEP), "{id}: {text:?}");
+        }
+    }
+}
+
+/// A note open here with an edit owed, which `there` has read and then
+/// deleted for good. Answers its id.
+fn a_note_being_written_and_purged_there(
+    shell: &mut Shell,
+    there: &mut two_devices::Device,
+) -> String {
+    let note_id = a_note_being_written(shell);
+    sync(shell);
+    pass(there);
+    there.delete_record(&note_id).unwrap();
+    pass(there);
+    type_into(shell, &note_id, "typed before the pass ");
+    note_id
+}
+
+/// A record pass whose calls are answered in turn, with `meanwhile` run
+/// while each is out and told which call (from 0). Answers the events
+/// the `SyncPass` raised, then those each call's answer raised.
+fn a_pass_holding_each(
+    shell: &mut Shell,
+    mut meanwhile: impl FnMut(&mut Shell, usize),
+) -> Vec<Vec<CoreEvent>> {
+    let (reply, events) = send_as(shell, PASS, Command::SyncPass);
+    assert_eq!(reply, Reply::Accepted);
+    let mut steps = vec![events];
+    while !steps.iter().any(|step| ended(step, PASS)) {
+        let Some(call) = shell.take_call() else {
+            panic!("the pass stopped with no call out: {steps:?}");
+        };
+        meanwhile(shell, steps.len() - 1);
+        steps.push(shell.arrived(block_on(call)));
+    }
+    steps
+}
+
+/// The pass's first call was the pull, and its answer's step is the one
+/// that told the editor its note moved.
+fn the_page_out_first_carried_the_tombstone(
+    devices: &TwoDevices,
+    steps: &[Vec<CoreEvent>],
+    note_id: &str,
+) {
+    let first = devices.server.requests()[0].clone();
+    assert_eq!(first, (Method::Post, PULL_PATH.to_owned()));
+    let moved = CoreEvent::NoteChanged {
+        note_id: note_id.to_owned(),
+        origin: Origin::Remote,
+    };
+    assert!(steps[1].contains(&moved), "{steps:?}");
+}
+
+/// The keystroke sent while the page was out was taken; the one sent
+/// after its step is refused as not open, and the reopen as no note.
+fn refused_after_the_step(replies: &[Reply], note_id: &str) {
+    assert!(matches!(replies[0], Reply::Edited { .. }), "{replies:?}");
+    let refused = |failure| Reply::Refused { failure };
+    let note_id = note_id.to_owned();
+    let expected = [
+        refused(Failure::NoteNotOpen {
+            note_id: note_id.clone(),
+        }),
+        refused(Failure::NoSuchNote { note_id }),
+    ];
+    assert_eq!(replies[1..], expected);
+}
+
+/// The one copy raised for the note, over every event: a
+/// `DeletedElsewhere` notice naming it. Answers the copy's id.
+fn one_copy_of(events: &[CoreEvent], note_id: &str) -> String {
+    let raised: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::NoticeRaised { notice } => Some(notice),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(raised.len(), 1, "{events:?}");
+    assert_eq!(raised[0].note_id, note_id);
+    assert_eq!(raised[0].cause, NoticeCause::DeletedElsewhere);
+    raised[0].copy_id.clone()
 }
 
 // ---- one pass in flight ----------------------------------------------------

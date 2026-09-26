@@ -672,10 +672,16 @@ is taken in the step that applies the page, from the stored document,
 so it holds every keystroke the core took before that step — those
 sent while the page was out included, since the core serves them
 meanwhile; a keystroke that reaches the core after the step is
-refused, a bridge round trip's worth of typing at most. Where anything
-but a caret move
-was refused since the note was last drawn, the sentence adds "What you
-typed last could not be kept."
+refused, a bridge round trip's worth of typing at most — at typing
+speed a character or none. Where anything but a caret move was refused
+since the note was last drawn, the sentence adds "What you typed last
+could not be kept."
+
+That clause is the whole answer, and a true one: nothing carries a
+refused keystroke into the copy (ADR-0013, "What the copy keeps is what
+the core took"). Rescuing it would move the editor onto another note
+for what one round trip holds; the loss is said instead of kept. Google
+Keep makes no copy of a note deleted elsewhere at all.
 
 ## A read no second read cures, or a core that does not answer, locks the editor
 

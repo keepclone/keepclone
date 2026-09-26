@@ -1951,11 +1951,26 @@ construction: the outcome and the refusal read the same record.
 
 **A pass that changed no open note raises no `NoteChanged`**, so a shell
 is never told to redraw an editor that did not move. A note the pass
-deleted is reported as changed once, and the pass drops its session: a
-read or an edit after it answers `NoteNotOpen`, and the `OpenNote` a
-shell sends to recover answers `NoSuchNote`. One event, then refusals,
-and no second event type; the last refusal is the one that says the
-note is gone (`tests/application_rows.rs` pins the sequence).
+deleted is reported as changed once, and the step that applied its
+tombstone drops its session: a read or an edit after that step answers
+`NoteNotOpen`, and the `OpenNote` a shell sends to recover answers
+`NoSuchNote`. One event, then refusals, and no second event type; the
+last refusal is the one that says the note is gone
+(`tests/application_rows.rs` pins the sequence).
+
+**The page's step is where what is kept ends.** The copy of a note
+that owes an edit (`DeletedElsewhere`) is read from the stored document
+in that step, and every edit the core answered is in it, those served
+while the page was out included. An edit that reaches the core after
+the step is refused and is in no note, the copy's included: at most
+what the shell sent in one round trip over the bridge, between the
+step and the refusal that closes the editor — at typing speed a
+character or none. Nothing carries it on (ADR-0013, "What the copy
+keeps is what the core took"); the shell says so, "What you typed last
+could not be kept.", and that sentence is the true one.
+`tests/application_record.rs`'s
+`a_keystroke_after_the_step_that_purges_its_note_is_kept_nowhere` pins
+both sides of the step.
 
 **A note trashed on another device while it is open here is a
 `NoteChanged { Remote }` like any pulled edit.** The trash stamp is a
