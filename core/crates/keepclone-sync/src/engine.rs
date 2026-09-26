@@ -575,8 +575,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             rows: &self.note_rows,
             open: &self.open_records,
             kept: Some(&self.kept),
+            fills: true,
         };
-        self.storage.transaction(|db| note_index::notes(db, walker))
+        note_index::walked(&mut self.storage, walker, note_index::notes)
     }
 
     /// Stores an edit of an account record and schedules it: sealed once
@@ -736,6 +737,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             rows: &self.note_rows,
             open: &self.open_records,
             kept: Some(&self.kept),
+            fills: true,
         };
         self.storage.transaction(|db| {
             let Some(mut record) = store::record(db, record_id)? else {
@@ -810,6 +812,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 rows,
                 open,
                 kept: Some(&*kept),
+                fills: true,
             };
             if is_address(address)
                 && !blobs::addresses_notes_name(db, walker)?.contains(address)
@@ -860,6 +863,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 rows,
                 open,
                 kept: Some(&*kept),
+                fills: true,
             };
             let named = blobs::addresses_notes_name(db, walker)?;
             for address in dropped {
@@ -903,9 +907,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             rows: &self.note_rows,
             open: &self.open_records,
             kept: Some(&self.kept),
+            fills: true,
         };
-        self.storage
-            .transaction(|db| blobs::not_on_device(db, walker))
+        note_index::walked(&mut self.storage, walker, blobs::not_on_device)
     }
 
     /// What this device still owes the account, refused pictures

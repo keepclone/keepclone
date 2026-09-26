@@ -27,7 +27,7 @@ use crate::SyncError;
 use crate::blobs::{self, BlobState, NotesNaming};
 use crate::engine::{CheckpointPolicy, SyncEngine};
 use crate::http::BlobExchange;
-use crate::note_index::Walker;
+use crate::note_index::{self, Walker};
 use crate::pass::Step;
 use crate::ports::{Clock, Http, Method};
 use crate::status::{AccountState, PassOutcome};
@@ -185,10 +185,10 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             rows: &self.note_rows,
             open: &self.open_records,
             kept: Some(&self.kept),
+            fills: true,
         };
-        let freed = self
-            .storage
-            .transaction(|db| blobs::free_unnamed(db, walker))?;
+        let freed =
+            note_index::walked(&mut self.storage, walker, blobs::free_unnamed)?;
         let named = freed.notes.named();
         if let Some(ended) = self.upload_owed(&named, started).await? {
             return Ok((freed.count, ended));

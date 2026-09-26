@@ -33,6 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use keepclone_crypto::blob_envelope::is_address;
 use keepclone_document::{Document, LoroDocument, Note};
+use keepclone_storage::Storage;
 use keepclone_storage::rusqlite::{Connection, params};
 
 use crate::SyncError;
@@ -41,13 +42,40 @@ use crate::store;
 
 /// Who walks the notes: this device's peer id, where a decode is
 /// counted, the notes a shell holds open, and the engine's copy of one.
-/// A walk inside a pull has no copy to read.
+/// A walk inside a pull has no copy to read. `fills` is false only on
+/// [`walked`]'s second attempt, which answers without writing.
 #[derive(Clone, Copy)]
 pub(crate) struct Walker<'a> {
     pub(crate) peer: u64,
     pub(crate) rows: &'a NoteRowDecodes,
     pub(crate) open: &'a BTreeSet<String>,
     pub(crate) kept: Option<&'a KeptDocuments>,
+    pub(crate) fills: bool,
+}
+
+/// Runs a walk that only reads the notes in one transaction, and, when
+/// that transaction fails on the storage, once more without filling.
+///
+/// A fill is a write, and a phone whose disk is full refuses it at the
+/// commit, where [`fill`]'s savepoint cannot reach: the entries the
+/// first attempt wrote are rolled back with it, and the second answers
+/// every miss by its decode alone. A read never fails because the index
+/// could not be written; one that fails for another reason fails twice.
+pub(crate) fn walked<T>(
+    storage: &mut Storage,
+    walker: Walker<'_>,
+    walk: impl Fn(&Connection, Walker<'_>) -> Result<T, SyncError>,
+) -> Result<T, SyncError> {
+    match storage.transaction(|db| walk(db, walker)) {
+        Err(SyncError::Storage(_)) => {
+            let reading = Walker {
+                fills: false,
+                ..walker
+            };
+            storage.transaction(|db| walk(db, reading))
+        }
+        answered => answered,
+    }
 }
 
 /// One held note, as a listing of every note answers it.
@@ -219,6 +247,11 @@ pub(crate) fn addresses_of(note: &Note) -> Vec<String> {
 
 /// A miss: the note's row decoded, counted, and its entry written from
 /// what that decode reads, in the caller's transaction.
+///
+/// The decode is the answer; the entry is only what spares the next
+/// reader one. So a write the file refuses — `SQLITE_FULL` on a full
+/// phone — is rolled back to before it and the note answered anyway:
+/// the entry stays unwritten and the next reader tries again.
 fn fill(
     db: &Connection,
     walker: Walker<'_>,
@@ -226,8 +259,29 @@ fn fill(
 ) -> Result<Note, SyncError> {
     let row = store::record(db, note_id)?.ok_or(SyncError::RecordDeleted)?;
     let note = walker.rows.note(walker.peer, &row.document)?.note();
-    write_entry(db, note_id, &note)?;
+    if walker.fills {
+        write_entry_if_it_fits(db, note_id, &note)?;
+    }
     Ok(note)
+}
+
+/// [`write_entry`] inside a savepoint: all of the entry, or none of it
+/// and the caller's transaction as it was. It fails only when the
+/// savepoint itself cannot be taken or ended, which leaves a part of an
+/// entry in the transaction; `walked` answers that by reading again
+/// without filling.
+fn write_entry_if_it_fits(
+    db: &Connection,
+    note_id: &str,
+    note: &Note,
+) -> Result<(), SyncError> {
+    db.execute_batch("SAVEPOINT note_index_fill")?;
+    let end = match write_entry(db, note_id, note) {
+        Ok(()) => "RELEASE note_index_fill",
+        Err(_) => "ROLLBACK TO note_index_fill; RELEASE note_index_fill",
+    };
+    db.execute_batch(end)?;
+    Ok(())
 }
 
 fn write_entry(
@@ -314,13 +368,14 @@ mod tests {
     }
 
     /// Every note held, walked with nothing open: what fills the index.
-    fn walked(db: &Connection, rows: &NoteRowDecodes) -> Vec<HeldNote> {
+    fn walk_all(db: &Connection, rows: &NoteRowDecodes) -> Vec<HeldNote> {
         let open = BTreeSet::new();
         let walker = Walker {
             peer: PEER,
             rows,
             open: &open,
             kept: None,
+            fills: true,
         };
         notes(db, walker).unwrap()
     }
@@ -341,7 +396,7 @@ mod tests {
     /// The note stored and walked once, so its entry is there.
     fn indexed(db: &Connection, note_id: &str, note: &LoroDocument) {
         store::save_record(db, &a_row(note_id, note)).unwrap();
-        walked(db, &NoteRowDecodes::default());
+        walk_all(db, &NoteRowDecodes::default());
         assert_eq!(entry_rows(db, note_id), (1, 1));
     }
 
@@ -479,9 +534,9 @@ mod tests {
         storage
             .transaction(|db| {
                 store::save_record(db, &a_row("a", &note))?;
-                walked(db, &rows);
+                walk_all(db, &rows);
 
-                let held = walked(db, &rows);
+                let held = walk_all(db, &rows);
 
                 assert_eq!(held[0].note.as_ref(), Some(&decoded));
                 let open = BTreeSet::new();
@@ -490,6 +545,7 @@ mod tests {
                     rows: &rows,
                     open: &open,
                     kept: None,
+                    fills: true,
                 };
                 let named = naming(db, walker, None)?;
                 let order = vec![PICTURE.to_owned(), RECORDING.to_owned()];
@@ -510,9 +566,9 @@ mod tests {
         storage
             .transaction(|db| {
                 store::save_record(db, &a_row("a", &note))?;
-                walked(db, &rows);
+                walk_all(db, &rows);
 
-                let held = walked(db, &rows);
+                let held = walk_all(db, &rows);
 
                 assert_eq!(held[0].note.as_ref(), Some(&decoded));
                 Ok::<_, SyncError>(())
@@ -530,15 +586,149 @@ mod tests {
                 indexed(db, "a", &titled("milk"));
                 db.execute("UPDATE note_index SET note = '{'", [])?;
 
-                let held = walked(db, &rows);
+                let held = walk_all(db, &rows);
 
                 assert_eq!(held[0].note.as_ref().unwrap().title, "milk");
-                let again = walked(db, &rows);
+                let again = walk_all(db, &rows);
                 assert_eq!(again, held);
                 Ok::<_, SyncError>(())
             })
             .unwrap();
         assert_eq!(rows.count(), 1);
+    }
+
+    /// The file refuses every write of the addresses table, as a full
+    /// disk refuses a page: the entry's first table is written, its
+    /// second is not.
+    fn refusing_the_addresses(db: &Connection) {
+        db.execute_batch(
+            "CREATE TEMP TRIGGER full BEFORE INSERT ON note_index_addresses \
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_refused_entry_is_answered_by_its_decode_and_left_unwritten() {
+        let mut storage = a_database();
+        let rows = NoteRowDecodes::default();
+        storage
+            .transaction(|db| {
+                store::save_record(db, &a_row("a", &titled("milk")))?;
+                refusing_the_addresses(db);
+
+                let held = walk_all(db, &rows);
+
+                assert_eq!(held[0].note, Some(decoded(&titled("milk"))));
+                assert_eq!(entry_rows(db, "a"), (0, 0));
+                db.execute_batch("DROP TRIGGER temp.full")?;
+                walk_all(db, &rows);
+                assert_eq!(entry_rows(db, "a"), (1, 1));
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+        assert_eq!(rows.count(), 2);
+    }
+
+    #[test]
+    fn a_refused_entry_leaves_the_count_and_the_listing_whole() {
+        let mut storage = a_database();
+        let rows = NoteRowDecodes::default();
+        let open = BTreeSet::new();
+        let walker = Walker {
+            peer: PEER,
+            rows: &rows,
+            open: &open,
+            kept: None,
+            fills: true,
+        };
+        storage
+            .transaction(|db| {
+                store::save_record(db, &a_row("a", &titled("milk")))?;
+                refusing_the_addresses(db);
+
+                let named = naming(db, walker, None)?;
+
+                assert_eq!(named[0].1, vec![PICTURE.to_owned()]);
+                assert_eq!(entry_rows(db, "a"), (0, 0));
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_full_file_answers_the_listing_and_holds_no_entry() {
+        let mut storage = a_database();
+        let rows = NoteRowDecodes::default();
+        let open = BTreeSet::new();
+        let walker = Walker {
+            peer: PEER,
+            rows: &rows,
+            open: &open,
+            kept: None,
+            fills: true,
+        };
+        let long = "milk and bread ".repeat(2_000);
+        storage
+            .transaction(|db| {
+                store::save_record(db, &a_row("a", &titled(&long)))?;
+                // The file may grow no further: SQLITE_FULL, as on a
+                // phone whose disk is full.
+                let pages: i64 =
+                    db.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+                db.query_row(
+                    &format!("PRAGMA max_page_count = {pages}"),
+                    [],
+                    |_| Ok(()),
+                )?;
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+
+        let held = super::walked(&mut storage, walker, notes).unwrap();
+
+        assert_eq!(held[0].note, Some(decoded(&titled(&long))));
+        let entry = storage
+            .transaction(|db| Ok::<_, SyncError>(entry_rows(db, "a")))
+            .unwrap();
+        assert_eq!(entry, (0, 0));
+    }
+
+    #[test]
+    fn a_walk_whose_commit_fails_is_read_again_without_filling() {
+        let mut storage = a_database();
+        let rows = NoteRowDecodes::default();
+        let open = BTreeSet::new();
+        let walker = Walker {
+            peer: PEER,
+            rows: &rows,
+            open: &open,
+            kept: None,
+            fills: true,
+        };
+        storage
+            .transaction(|db| {
+                store::save_record(db, &a_row("a", &titled("milk")))
+            })
+            .unwrap();
+
+        // What a commit refused on a full disk looks like to the walk: a
+        // storage error from the transaction that filled.
+        let held = super::walked(&mut storage, walker, |db, walker| {
+            let held = notes(db, walker)?;
+            if walker.fills {
+                db.execute_batch("SELECT * FROM a_table_not_there")?;
+            }
+            Ok(held)
+        })
+        .unwrap();
+
+        assert_eq!(held[0].note, Some(decoded(&titled("milk"))));
+        let entry = storage
+            .transaction(|db| Ok::<_, SyncError>(entry_rows(db, "a")))
+            .unwrap();
+        assert_eq!(entry, (0, 0));
+        assert_eq!(rows.count(), 2);
     }
 
     #[test]
@@ -554,6 +744,7 @@ mod tests {
                     rows: &rows,
                     open: &open,
                     kept: None,
+                    fills: true,
                 };
 
                 let held = notes(db, walker)?;

@@ -315,6 +315,7 @@ fn rank_above_every_note(
         rows: device.note_rows,
         open: device.open_records,
         kept: None,
+        fills: true,
     };
     let mut lowest: Option<String> = None;
     for held in note_index::notes(db, walker)? {

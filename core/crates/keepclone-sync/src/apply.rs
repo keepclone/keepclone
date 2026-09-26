@@ -97,6 +97,7 @@ impl Reader<'_> {
             rows: self.note_rows,
             open: self.open_records,
             kept: None,
+            fills: true,
         }
     }
 
