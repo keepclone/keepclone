@@ -772,6 +772,13 @@ goes, and an operation naming it is `ViewOutOfDate` with `held` saying
 what the core is at — a memory bound that says so rather than rebasing
 from a log it has dropped.
 
+**A fork reset retires every view drawn before it, and the count runs
+on.** Nothing relates an offset in the document a reset replaced to one
+in the pulled version, so the log keeps no entry and moves one past the
+highest view it issued while the note stayed open. Every earlier view
+is `ViewOutOfDate`, 0 included — the number a shell holds when it has only typed since opening
+the note, and which a log starting again would take for current.
+
 **A delete drawn around an insertion the shell had not seen keeps it.**
 The range becomes several spans — the person's own text on either side —
 deleted right to left in one commit, so it is one change, one `Edited`
