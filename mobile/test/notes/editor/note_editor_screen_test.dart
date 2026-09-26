@@ -363,6 +363,87 @@ void main() {
     });
   });
 
+  group('a core that stops under the drawn note locks it and says why', () {
+    testWidgets('a character typed says so once, with the character lost, '
+        'and lets go of the field', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await tester.tap(find.byType(TextField).last);
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('Formatting'));
+      await tester.pumpAndSettle();
+
+      note.stops = _allButClose;
+      await tester.enterText(find.byType(TextField).last, 'milk!');
+      await tester.pumpAndSettle();
+
+      expect(find.text(_coreStoppedActLost), findsOneWidget);
+      check(_bodyField(tester).readOnly).isTrue();
+      check(_titleField(tester).readOnly).isTrue();
+      check(_bodyField(tester).focusNode!.hasFocus).isFalse();
+      expect(find.bySemanticsLabel('Bold'), findsNothing);
+    });
+
+    testWidgets("another device's edit says so without a lost character", (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+
+      note.stops = _allButClose;
+      note.client.raise(_remoteChange);
+      await tester.pumpAndSettle();
+
+      expect(find.text(_coreStopped), findsOneWidget);
+      check(_bodyField(tester).readOnly).isTrue();
+    });
+
+    testWidgets('a pin says so, with the pin lost, and throws nothing', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+
+      note.stops = _allButClose;
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(_coreStoppedActLost), findsOneWidget);
+      check(_bodyField(tester).readOnly).isTrue();
+    });
+
+    testWidgets('a tap on the locked note and on a greyed pill says it '
+        'again', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      note.stops = _allButClose;
+      note.client.raise(_remoteChange);
+      await tester.pumpAndSettle();
+      await _outlastTheSnackBar(tester);
+
+      await tester.tap(find.byType(TextField).last);
+      await tester.pumpAndSettle();
+      expect(find.text(_coreStopped), findsOneWidget);
+      await _outlastTheSnackBar(tester);
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(_coreStopped), findsOneWidget);
+    });
+
+    testWidgets('a caret hold that meets it alone says nothing, and the '
+        'note still edits', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+
+      note.stops = (command) => command is Command_HoldCaret;
+      await _typeInTheBody(tester, 'milk!');
+
+      expect(find.byType(SnackBar), findsNothing);
+      check(_bodyField(tester).readOnly).isFalse();
+    });
+  });
+
   group('a note trashed on another device locks in place', () {
     testWidgets('the fields refuse input and let go of the focus', (
       tester,
@@ -1093,6 +1174,21 @@ const _cannotBeRead = 'This note could not be read, so it cannot be edited.';
 /// A refusal no read cures: a record that would not read.
 const _fault = Failure.internal(message: 'a record would not read');
 
+const _coreStopped =
+    'The app could not reach its own core, so this note cannot be edited.';
+const _coreStoppedActLost =
+    '$_coreStopped What you typed last could not be kept.';
+
+/// What every command answers once the actor's thread is gone.
+const _stopped = CoreUnavailable(
+  kind: CoreUnavailableKind.stopped,
+  message: 'the thread that owned the session is gone',
+);
+
+/// Every command but the way out's: a stopped core fails `CloseNote`
+/// too, and what leaving does then is `B153`'s, not these tests'.
+bool _allButClose(Command command) => command is! Command_CloseNote;
+
 /// Another device's edit landing on a note whose read the core now
 /// refuses as a fault, for ever as far as the screen can tell.
 Future<void> _lockElsewhere(WidgetTester tester, _Note note) async {
@@ -1357,7 +1453,19 @@ final class _Note {
   var trashWindowDays = 14;
   var refusesTrashWindow = false;
 
-  Reply _answer(Command command) => switch (command) {
+  /// Which commands meet a core whose actor has stopped, from when it
+  /// is set: each throws `CoreUnavailable(stopped)` where its reply
+  /// would be, as the bridge's typed calls meet it. Null answers all.
+  bool Function(Command command)? stops;
+
+  Reply _answer(Command command) {
+    if (stops case final which? when which(command)) {
+      throw _stopped;
+    }
+    return _answering(command);
+  }
+
+  Reply _answering(Command command) => switch (command) {
     Command_TrashWindow() =>
       refusesTrashWindow
           ? const Reply.refused(failure: Failure.internal(message: 'no'))

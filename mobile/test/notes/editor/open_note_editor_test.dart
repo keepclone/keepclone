@@ -1728,10 +1728,276 @@ void main() {
       await _leave(editor);
     });
   });
+
+  group('a core that stops answering after the draw locks the editor', () {
+    test('a keystroke whose edit meets it locks the editor, the keystroke '
+        'lost, and the next keystroke sends nothing', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering(_allButClose);
+
+      _types(editor, 'milk!', composing: const TextRange(start: 0, end: 5));
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.trouble).isA<CoreUnavailable>();
+      check(editor.refusedAnAct).isTrue();
+      check(editor.body.value.composing).equals(TextRange.empty);
+      final edits = core.client.commands.whereType<Command_Edit>().length;
+      _types(editor, 'milk!?');
+      await _settle();
+      check(
+        core.client.commands.whereType<Command_Edit>(),
+      ).length.equals(edits);
+      await _leave(editor);
+    });
+
+    test('a caret move whose edit meets it locks the editor, and nothing '
+        'the person wrote is said lost', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering((command) => command is Command_Edit);
+
+      _types(editor, 'milk', caret: 2);
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.refusedAnAct).isFalse();
+      await _leave(editor);
+    });
+
+    test("a reconcile whose read meets it locks the editor, and another "
+        "device's next edit asks no read", () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+      core.stopsAnswering((command) => command is Command_Note);
+
+      core.raiseRemoteChange();
+      await _settle();
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(core.readsSince(before)).equals(1);
+      check(editor.acceptsEdits).isFalse();
+      check(editor.trouble).isA<CoreUnavailable>();
+      check(editor.refusedAnAct).isFalse();
+      await _leave(editor);
+    });
+
+    test('a reconcile whose read is answered otherwise locks the editor '
+        'the same', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.answersReadsOtherwise = true;
+
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.trouble).isA<CoreAnsweredOtherwise>();
+      await _leave(editor);
+    });
+
+    test('a mark that meets it answers, locks the editor and is said '
+        'lost', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering((command) => command is Command_Edit);
+
+      await editor.toggleMark(Mark.bold);
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.refusedAnAct).isTrue();
+      await _leave(editor);
+    });
+
+    test('a checklist operation that meets it answers, locks the editor '
+        'and is said lost', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering((command) => command is Command_Edit);
+
+      await editor.appendItem();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.refusedAnAct).isTrue();
+      await _leave(editor);
+    });
+
+    test('an undo that meets it answers, locks the editor and is said '
+        'lost', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering((command) => command is Command_Undo);
+
+      await editor.undo();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.refusedAnAct).isTrue();
+      await _leave(editor);
+    });
+
+    test('a pin that meets it answers, locks the editor and is said '
+        'lost', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering((command) => command is Command_SetPinned);
+
+      await editor.setPinned(pinned: true);
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.refusedAnAct).isTrue();
+      await _leave(editor);
+    });
+
+    test('a repaint whose read meets it answers and locks the '
+        'editor', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering((command) => command is Command_Note);
+
+      await editor.refresh();
+
+      check(editor.acceptsEdits).isFalse();
+      await _leave(editor);
+    });
+
+    test("the more sheet's read that meets it answers no note and locks "
+        'the editor', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering((command) => command is Command_Note);
+
+      check(await editor.readAgain()).isNull();
+
+      check(editor.acceptsEdits).isFalse();
+      await _leave(editor);
+    });
+
+    test("the # picker's read that meets it answers no label and locks "
+        'the editor', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering((command) => command is Command_Labels);
+
+      check(await editor.labelsOnFile()).isEmpty();
+
+      check(editor.acceptsEdits).isFalse();
+      await _leave(editor);
+    });
+
+    test('a picture that went on is answered as on, though the read after '
+        'it met the stopped core', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering((command) => command is Command_Note);
+
+      check(await _attaches(editor)).isNull();
+
+      check(editor.acceptsEdits).isFalse();
+      await _leave(editor);
+    });
+
+    test('a caret hold that meets it while edits answer locks nothing, '
+        'and is logged once at warning', () async {
+      final warnings = _logged(Level.WARNING);
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering((command) => command is Command_HoldCaret);
+
+      _types(editor, 'milk!');
+      await _settle();
+      _types(editor, 'milk!?');
+      await _settle();
+
+      check(editor.acceptsEdits).isTrue();
+      check(editor.trouble).isNull();
+      check(warnings).length.equals(1);
+      check(_edits(core)).length.equals(2);
+      await _leave(editor);
+    });
+
+    test('the lock is logged once at severe, however many asks meet the '
+        'stopped core after it', () async {
+      final severe = _logged(Level.SEVERE);
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering(_allButClose);
+
+      _types(editor, 'milk!');
+      await _settle();
+      await editor.refresh();
+      await editor.readAgain();
+      await editor.labelsOnFile();
+
+      check(severe).length.equals(1);
+      check(severe.single.error).isA<CoreUnavailable>();
+      await _leave(editor);
+    });
+
+    test("the lock sends nothing more: another device's edit reads "
+        'nothing, and a colour writes nothing', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering(_allButClose);
+      _types(editor, 'milk!');
+      await _settle();
+      final before = core.client.commands.length;
+
+      core.raiseRemoteChange();
+      await _settle();
+      await editor.setColour('#FFF8B8');
+
+      check(core.client.commands.skip(before)).isEmpty();
+      await _leave(editor);
+    });
+
+    test('a first read that met it and a second that answers leave an '
+        'editor that takes edits', () async {
+      final core = _Core(body: 'milk');
+      core.stopsAnswering((command) => command is Command_Note);
+      final editor = OpenNoteEditor(core: core.client, noteId: _noteId);
+      await editor.open();
+      await _settle();
+      check(editor.isOpen).isFalse();
+
+      core.stops = null;
+      await editor.open();
+      await _settle();
+
+      check(editor.trouble).isNull();
+      check(editor.acceptsEdits).isTrue();
+      await _leave(editor);
+    });
+  });
 }
 
 /// A refusal no read cures: a record that would not read.
 const _fault = Failure.internal(message: 'a record would not read');
+
+/// What every command answers once the actor's thread is gone.
+const _stopped = CoreUnavailable(
+  kind: CoreUnavailableKind.stopped,
+  message: 'the thread that owned the session is gone',
+);
+
+/// Every command but the way out's: a stopped core fails `CloseNote`
+/// too, and what leaving does then is `B153`'s, not these tests'.
+bool _allButClose(Command command) => command is! Command_CloseNote;
+
+/// The editor's own log records at [level], from now until the test
+/// ends.
+List<LogRecord> _logged(Level level) {
+  final records = <LogRecord>[];
+  final listening = Logger.root.onRecord.listen((record) {
+    if (record.loggerName == 'OpenNoteEditor' && record.level == level) {
+      records.add(record);
+    }
+  });
+  addTearDown(listening.cancel);
+  return records;
+}
 
 // -------------------------------------------------------------------
 // What a test drives the editor with
@@ -1997,7 +2263,17 @@ final class _Core {
     failure: Failure.noteNotOpen(noteId: _noteId),
   );
 
+  /// Which commands meet a core whose actor has stopped, from when it
+  /// is set: each throws `CoreUnavailable(stopped)` where its reply
+  /// would be, as the bridge's typed calls meet it. Null answers all.
+  bool Function(Command command)? stops;
+
+  void stopsAnswering(bool Function(Command command) which) => stops = which;
+
   Reply _answer(Command command) {
+    if (stops case final which? when which(command)) {
+      throw _stopped;
+    }
     switch (command) {
       case Command_OpenNote() when _purged && goneAnswersLeft > 0:
         goneAnswersLeft -= 1;

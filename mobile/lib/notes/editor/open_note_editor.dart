@@ -189,14 +189,22 @@ class OpenNoteEditor extends ChangeNotifier {
   /// [_show] and by nothing else.
   Failure? _readRefusal;
 
-  /// Whether the core refused an operation that carried something the
-  /// person did, since the note was last drawn — anything but a caret
-  /// move. Only the sentences of a gone note and of an unreadable one
-  /// read it.
+  /// Whether an operation that carried something the person did was
+  /// refused, or met a core that did not answer, since the note was
+  /// last drawn — anything but a caret move. Only the sentences of a
+  /// gone note and of a locked one read it.
   var _refusedAnAct = false;
   var _canUndo = false;
   var _canRedo = false;
+
+  /// The first failure that was not a refusal, since the note was last
+  /// drawn or asked for. Set by [open] and [_inTrouble], cleared by
+  /// [_show] and by nothing else.
   Object? _trouble;
+
+  /// Whether a caret hold that met trouble has been logged. A hold
+  /// carries nothing written, so that is all it does.
+  var _loggedHoldTrouble = false;
 
   /// The note as the core last answered it, or null before it opens.
   Note? get note => _note;
@@ -218,7 +226,8 @@ class OpenNoteEditor extends ChangeNotifier {
 
   /// Whether something the person did since the note was last drawn —
   /// a character, a mark, a checklist move; not a caret move — was
-  /// refused. On a [gone] note that is what was lost with it.
+  /// refused, or met a core that did not answer. On a [gone] or locked
+  /// note that is what was lost with it.
   bool get refusedAnAct => _refusedAnAct;
 
   /// Why the core would not answer this editor's read of its note, when
@@ -232,11 +241,15 @@ class OpenNoteEditor extends ChangeNotifier {
   /// after the first draw nothing asks for one, so back is the way out.
   Failure? get readRefusal => _readRefusal;
 
-  /// Whether [readRefusal] holds the editor locked.
-  bool get unreadable => _readRefusal != null;
+  /// Whether the editor is locked in place, by either of its two
+  /// causes: a [readRefusal], or [trouble] — the core not answering, or
+  /// answering what the command cannot have. Neither is cured by asking
+  /// again, so both lock the same way; only a read that answers, which
+  /// [_show] draws, clears either.
+  bool get unreadable => _readRefusal != null || _trouble != null;
 
   /// Whether a keystroke is taken: the note has been read, is not in
-  /// the trash, is not gone and still reads. False before the first
+  /// the trash, is not gone and is not locked. False before the first
   /// read too, because a note opened from the trash must not take a
   /// character in the frames before the read says where it is.
   bool get acceptsEdits => isOpen && !_trashed && !_gone && !unreadable;
@@ -259,9 +272,13 @@ class OpenNoteEditor extends ChangeNotifier {
   bool get showsCheckboxes => _note?.showsCheckboxes ?? false;
 
   /// Something that is not a state to recover from: the core is not
-  /// there, or it answered a reply this command cannot have. The screen
-  /// draws it in place of the note when the first read fails; trouble
-  /// after the note is drawn is kept here and drawn nowhere yet.
+  /// there, or it answered a reply this command cannot have. Before the
+  /// first draw the screen says the note could not be opened, with Try
+  /// again. After it, any of the editor's own asks meeting it — a
+  /// keystroke, the reconcile's reads, a repaint, a button — locks the
+  /// editor as a [readRefusal] does ([unreadable]), and the screen says
+  /// why. A caret hold's and a picture's do not set it. Only [_show]
+  /// clears it.
   Object? get trouble => _trouble;
 
   /// What the field is showing, as the shell last accepted it.
@@ -630,9 +647,7 @@ class OpenNoteEditor extends ChangeNotifier {
             (edited) => _applied(edited, decidesCaret: decidesCaret),
             onError: (Object went) {
               _inFlight -= 1;
-              if (went is CoreRefused) {
-                _actRefused(operation);
-              }
+              _actRefused(operation);
               _afterFailure(went);
             },
           ),
@@ -640,7 +655,7 @@ class OpenNoteEditor extends ChangeNotifier {
   }
 
   /// Notes that an operation carrying something the person did was
-  /// refused. A caret move carries nothing they wrote.
+  /// refused, or not answered. A caret move carries nothing they wrote.
   void _actRefused(Operation operation) {
     if (operation is! Operation_CaretMoved) {
       _refusedAnAct = true;
@@ -703,7 +718,18 @@ class OpenNoteEditor extends ChangeNotifier {
       _holdRefused(went);
       return;
     }
-    _afterFailure(went);
+    _holdInTrouble(went);
+  }
+
+  /// A hold that met trouble is logged once, and locks nothing: it
+  /// carries nothing written, and a core that is gone fails the edit
+  /// sent just before it, which locks. Nothing is logged once locked.
+  void _holdInTrouble(Object went) {
+    if (_loggedHoldTrouble || unreadable) {
+      return;
+    }
+    _loggedHoldTrouble = true;
+    _logger.warning('the core did not hold the caret: $went');
   }
 
   /// A hold asks for a read only where a read cures its refusal.
@@ -800,9 +826,8 @@ class OpenNoteEditor extends ChangeNotifier {
       _show(note, caret: answered ?? caret, caretAnswered: answered != null);
     } on CoreRefused catch (refused) {
       _readRefused(refused, reopened: reason == ReconcileReason.notOpen);
-    } on Object catch (went) {
-      _trouble = went;
-      _notify();
+    } on Object catch (went, stackTrace) {
+      _inTrouble(went, stackTrace);
     } finally {
       _reconciling = false;
       // In the `finally` and not after the block: every early return
@@ -847,6 +872,7 @@ class OpenNoteEditor extends ChangeNotifier {
     _note = note;
     _trashed = note.trashedAt != null;
     _readRefusal = null;
+    _trouble = null;
     _refusedAnAct = false;
     _canUndo = note.canUndo;
     _canRedo = note.canRedo;
@@ -1030,8 +1056,7 @@ class OpenNoteEditor extends ChangeNotifier {
       _afterRefusal(went);
       return;
     }
-    _trouble = went;
-    _notify();
+    _inTrouble(went);
   }
 
   /// What a refused act — anything the person did — leads to: whatever
@@ -1101,10 +1126,33 @@ class OpenNoteEditor extends ChangeNotifier {
     if (_gone) {
       return;
     }
-    if (!unreadable) {
+    if (_readRefusal == null) {
       _logger.warning('the note could not be read: ${failure.runtimeType}');
     }
     _readRefusal = failure;
+    _lock();
+  }
+
+  /// Locks the editor on a core that did not answer one of its asks, or
+  /// answered what the command cannot have: neither is cured by asking
+  /// again. Logged once, at severe, through the error's `toString`,
+  /// which names cases and never note text. The first trouble is the
+  /// one kept.
+  void _inTrouble(Object went, [StackTrace? stackTrace]) {
+    if (_gone) {
+      return;
+    }
+    if (_trouble == null) {
+      _logger.severe('the core did not answer the editor', went, stackTrace);
+    }
+    _trouble ??= went;
+    _lock();
+  }
+
+  /// What either cause of [unreadable] leaves behind: no reconcile
+  /// owed, the fields as they stand with no region, and the screen
+  /// told.
+  void _lock() {
     _reconcile = null;
     if (isOpen && !_closed) {
       _putBack();
@@ -1530,11 +1578,15 @@ class OpenNoteEditor extends ChangeNotifier {
 
   /// The labels the account holds, for the `#` picker. Read when the
   /// picker first opens and not before: a note with no `#` in it costs
-  /// no round trip.
+  /// no round trip. None when the core refuses the read; none, and the
+  /// editor locked, when it does not answer.
   Future<List<Label>> labelsOnFile() async {
     try {
       return await _core.labels();
     } on CoreRefused {
+      return const [];
+    } on Object catch (went, stackTrace) {
+      _inTrouble(went, stackTrace);
       return const [];
     }
   }
@@ -1556,8 +1608,8 @@ class OpenNoteEditor extends ChangeNotifier {
   /// The note as the core has it now, drawing nothing from it: what
   /// the more sheet's heading reads, since a keystroke the core took as
   /// asked re-reads nothing and [note] can be older than the last edit.
-  /// Null when the core refuses the read; the caller falls back on
-  /// [note].
+  /// Null when the core refuses the read, and when it does not answer,
+  /// which locks the editor; the caller falls back on [note].
   Future<Note?> readAgain() async {
     if (_gone) {
       return null;
@@ -1566,6 +1618,9 @@ class OpenNoteEditor extends ChangeNotifier {
       return await _core.note(noteId);
     } on CoreRefused {
       return null;
+    } on Object catch (went, stackTrace) {
+      _inTrouble(went, stackTrace);
+      return null;
     }
   }
 
@@ -1573,6 +1628,7 @@ class OpenNoteEditor extends ChangeNotifier {
   ///
   /// What a mark, a heading or a label needs: the chrome and the runs
   /// move, the text does not, and the input method is not touched.
+  /// Throws nothing: a core that does not answer locks the editor.
   Future<void> refresh() async {
     if (_gone) {
       return;
@@ -1594,11 +1650,14 @@ class OpenNoteEditor extends ChangeNotifier {
       _notify();
     } on CoreRefused catch (refused) {
       _readRefused(refused, reopened: false);
+    } on Object catch (went, stackTrace) {
+      _inTrouble(went, stackTrace);
     }
   }
 
   /// One operation this screen asked for by name, awaited because
-  /// nothing is being typed while a button is pressed.
+  /// nothing is being typed while a button is pressed. Throws nothing:
+  /// a core that does not answer locks the editor, the act lost.
   Future<void> _operation(Operation operation, {int? view}) async {
     if (!acceptsEdits) {
       return;
@@ -1618,6 +1677,9 @@ class OpenNoteEditor extends ChangeNotifier {
     } on CoreRefused catch (refused) {
       _actRefused(operation);
       _afterRefusal(refused);
+    } on Object catch (went, stackTrace) {
+      _actRefused(operation);
+      _inTrouble(went, stackTrace);
     } finally {
       _inFlight -= 1;
     }
@@ -1732,6 +1794,9 @@ class OpenNoteEditor extends ChangeNotifier {
       _wants(ReconcileReason.automatic);
     } on CoreRefused catch (refused) {
       _afterRefusal(refused);
+    } on Object catch (went, stackTrace) {
+      _refusedAnAct = true;
+      _inTrouble(went, stackTrace);
     } finally {
       _inFlight -= 1;
     }
@@ -1740,10 +1805,12 @@ class OpenNoteEditor extends ChangeNotifier {
   }
 
   /// A write, then the note read again; a refusal is reconciled and
-  /// answered. A note that no longer reads is not written — a sheet
-  /// left open over the lock still sends — and answers why.
+  /// answered. A locked note is not written — a sheet left open over
+  /// the lock still sends — and answers its refusal, or null where the
+  /// core did not answer. Null is therefore "written, or locked
+  /// meanwhile": the lock says why. Throws nothing.
   Future<Failure?> _changed(Future<void> Function() asked) async {
-    if (_readRefusal case final refusal?) return refusal;
+    if (unreadable) return _readRefusal;
     try {
       await asked();
       await refresh();
@@ -1751,6 +1818,10 @@ class OpenNoteEditor extends ChangeNotifier {
     } on CoreRefused catch (refused) {
       _afterRefusal(refused);
       return refused.failure;
+    } on Object catch (went, stackTrace) {
+      _refusedAnAct = true;
+      _inTrouble(went, stackTrace);
+      return null;
     }
   }
 }

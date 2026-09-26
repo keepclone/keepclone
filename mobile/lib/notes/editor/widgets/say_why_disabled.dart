@@ -99,11 +99,12 @@ const _actLost = 'What you typed last could not be kept.';
 /// when the editor locks and again on a tap on the locked note or a
 /// greyed control. [refusal] is the core's reason, which picks the
 /// sentence: signing in again is something the person can do, a fault
-/// in the app is not. [actLost] adds that the last thing they did was
-/// not kept.
+/// in the app is not. It is null when the core did not answer at all,
+/// which is said as that. [actLost] adds that the last thing they did
+/// was not kept.
 void sayItCannotBeRead(
   BuildContext context, {
-  required Failure refusal,
+  required Failure? refusal,
   required bool actLost,
 }) {
   final sentence = _cannotBeReadSentence(refusal);
@@ -114,7 +115,10 @@ void sayItCannotBeRead(
     );
 }
 
-String _cannotBeReadSentence(Failure refusal) => switch (refusal) {
+String _cannotBeReadSentence(Failure? refusal) => switch (refusal) {
+  null =>
+    'The app could not reach its own core, so this note cannot be '
+        'edited.',
   Failure_NoAccount() || Failure_AccountNotOpen() || Failure_SignedOut() =>
     'This device is no longer signed in, so this note cannot be edited.',
   _ => 'This note could not be read, so it cannot be edited.',

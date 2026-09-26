@@ -270,8 +270,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     sayItWasDeletedForever(messenger, actLost: _editor.refusedAnAct);
   }
 
-  /// The core will no longer read the note — a fault, or the account
-  /// closed under it — so the editor locked where it stands. The
+  /// The core will no longer read the note — a fault, the account
+  /// closed under it, or the core not answering at all — so the editor
+  /// locked where it stands. The
   /// keyboard goes, the strip closes and the reason is said once; back
   /// is the way out. Before the first draw [_CouldNotOpen] says it
   /// instead, with its Try again.
@@ -305,12 +306,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _formatting = false;
   }
 
+  /// The lock's sentence, by its cause: the core's refusal when there
+  /// is one, the core not answering when there is not.
   void _sayItCannotBeRead() {
-    final refusal = _editor.readRefusal;
-    if (refusal != null) {
+    if (_editor.unreadable) {
       sayItCannotBeRead(
         context,
-        refusal: refusal,
+        refusal: _editor.readRefusal,
         actLost: _editor.refusedAnAct,
       );
     }
