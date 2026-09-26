@@ -8,9 +8,9 @@ Applies to everything under `core/`. General rules for the whole repo are
 in the root `CLAUDE.md`; settled decisions are in `doc/adr/` at the repo
 root. ADR-0038 is the shape — one core, a shell per platform — and
 ADR-0020 what the crypto crate implements. `doc/encryption.md` is the
-specification; the Dart client under `frontend/lib` is the reference
-implementation until the Flutter shell is re-plumbed, and the vectors
-under `crates/keepclone-crypto/vectors/` are how the two are held equal.
+specification, and the committed vectors under
+`crates/keepclone-crypto/vectors/` are the reference the crate is held
+to (`doc/architecture/crypto.md`).
 
 ## Commands
 

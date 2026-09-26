@@ -7,11 +7,17 @@ without a vendor in the loop.
 ## Layout
 
 ```
-frontend/   Flutter client (Android, web, Linux desktop). Working prototype.
-backend/    Sync server (Spring Boot + Kotlin + Postgres). Working v1.
-core/       Rust core both future shells consume (ADR-0038). Crypto and
-            SQLite proven on native and in a browser worker; no notes yet.
+mobile/     The client: a Flutter shell on Android over the core.
+core/       Rust core every shell consumes (ADR-0038): notes, sync, crypto
+            and SQLite, on native and in a browser worker.
+backend/    Sync server (Spring Boot + Kotlin + Postgres).
+frontend/   A frozen historic reference for the transition: not built,
+            not tested, removed when the maintainer chooses.
 ```
+
+`frontend/` is a Dart client over the same product, kept to be read for
+how it solved something: nothing outside it builds, tests or binds it,
+and its own `CLAUDE.md` says so at the top.
 
 ## Start here
 
@@ -40,8 +46,9 @@ core/       Rust core both future shells consume (ADR-0038). Crypto and
   and `roady roadmap next` for what to pick up
 - [`doc/toolbox.md`](doc/toolbox.md) — which command answers which question:
   every command this repository is run with, what it is for, and who for
-- [`frontend/README.md`](frontend/README.md) — build/run/test the client, and
-  [`frontend/doc/architecture.md`](frontend/doc/architecture.md) for how it's built
+- [`mobile/doc/architecture.md`](mobile/doc/architecture.md) — how the
+  shell is built and run, and [`mobile/CLAUDE.md`](mobile/CLAUDE.md) for
+  its commands
 - [`backend/README.md`](backend/README.md) — run the server, and
   [`backend/doc/architecture.md`](backend/doc/architecture.md) for how it's built
 - [`core/doc/architecture.md`](core/doc/architecture.md) — the Rust core:
@@ -49,9 +56,8 @@ core/       Rust core both future shells consume (ADR-0038). Crypto and
   on each target, and the one machine prerequisite its wasm build has;
   [`core/CLAUDE.md`](core/CLAUDE.md) for its commands
 - [`doc/architecture/deployment.md`](doc/architecture/deployment.md) — the
-  deployment itself: `docker compose up` at this root brings up the app, the
-  API and the database, and this is what the two of them are told about each
-  other
+  deployment itself: `docker compose up` at this root brings up the API and
+  the database, and this is what a browser's client will need from both
 
 ## Working in this repository
 
@@ -106,7 +112,7 @@ Without the tools beside you it says so and lets the commit through.
 The second guard needs no install line: `.claude/settings.json` is
 tracked, and it runs `cairn guard bash` before every Bash
 call an agent makes, refusing one that would run `fvm` outside
-`frontend/` or `flutter` or `dart` without it. Claude Code approves a
+`mobile/` or `flutter` or `dart` without it. Claude Code approves a
 project hook once per worktree — `/hooks` shows whether a session loaded
 it — and until then the guard is inert. What it refuses and what it
 cannot see is in

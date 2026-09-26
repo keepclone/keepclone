@@ -624,11 +624,10 @@ trap:
     - core/crates/keepclone-sync/src/transfer.rs
 ```
 
-The Dart client splits every copy into prepare-then-write, and
-[`frontend/doc/architecture/attachments.md`](../../frontend/doc/architecture/attachments.md)
-says why: its transactions are asynchronous, so a seal inside one makes
+The Dart client in `frontend/` splits every copy into prepare-then-write,
+because its transactions are asynchronous, so a seal inside one makes
 the database wait. **The core does the opposite**, and a reader coming
-from the reference implementation should know it is deliberate: the
+from that client should know it is deliberate: the
 core's storage is one synchronous connection, there is no second writer
 to starve, and splitting it would need a two-phase dance for no gain.
 

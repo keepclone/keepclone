@@ -34,4 +34,5 @@ work at all: a browser's preflight carries no token and no API version, so
 a policy placed after either would be refused before it could answer. What
 it allows is one origin, `keepclone.web.url`, and the methods and headers
 the client actually sends — `doc/architecture/deployment.md` is where the
-two images and their two variables are described.
+origin, its variable and the isolation pair a browser's page needs are
+described.

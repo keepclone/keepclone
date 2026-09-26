@@ -28,8 +28,9 @@ the sync model, the wire, the data model:
   the wire and is described once
 the core itself, and the bridge:
   core/doc/architecture.md, core/doc/architecture/bindings.md
-the client that is being replaced:
-  frontend/doc/architecture.md — a read-only reference until it goes
+the Dart client of the same product:
+  frontend/doc/architecture.md — a frozen reference, not built and not
+  tested; read it for how something was solved
 ```
 
 ## The shape today

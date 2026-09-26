@@ -1,86 +1,78 @@
-# Deployment: two images, two origins
+# Deployment: the API, and the origin a browser's client is served from
 
 A self-hosted install is one `docker compose up --build` at the repository
-root and two published ports: the app on `:9090` and the API on `:8080`.
-Two images, because the server never learns what a browser's files are
-([ADR-0037](../adr/0037-web-is-a-supported-target.md) r4) — and because a
-backend developer should not have to build a Flutter SDK to rebuild the
-server.
+root: Postgres and the backend, the API published on `:8080`. The app is
+the Android shell in `mobile/`, which is installed on the phone and
+reaches the API from there, so the stack serves no client. The browser's
+client is `F099`'s: until it is built, nothing listens on `:9090`, and
+`WEB_PORT` stays only because the backend's one allowed origin defaults
+from it.
 
 ```text
 CD  what one `docker compose up` brings up
 
   docker-compose.yml (root, name: keepclone)
     ├── db       postgres:17-alpine          (volume keepclone-db)
-    ├── backend  context backend/  ── ${BACKEND_PORT:-8080}:8080
-    │              KEEPCLONE_WEB_URL ─▶ the one origin CORS allows
-    └── web      context frontend/ ── ${WEB_PORT:-9090}:80
-                   KEEPCLONE_BACKEND_URL ─▶ /config.json ─▶ server field
+    └── backend  context backend/  ── ${BACKEND_PORT:-8080}:8080
+                   KEEPCLONE_WEB_URL ─▶ the one origin CORS allows,
+                     by default http://localhost:${WEB_PORT:-9090}
 ```
 
-The trust boundary does not move: the operator who holds the ciphertext is
-the operator who ships the code, whether that is one image or two
-([`doc/security.md`](../security.md)).
+The page a browser loads and the API it calls are two origins, and that
+holds once the browser's client has an image of its own beside the
+backend's, since the server never learns what a browser's files are
+([ADR-0038](../adr/0038-one-rust-core-and-a-shell-per-platform.md),
+keeping what [ADR-0037](../adr/0037-web-is-a-supported-target.md) r4
+settled). The trust boundary does not move: the operator who holds the
+ciphertext is the operator who ships the code, whether that is one image
+or two ([`doc/security.md`](../security.md)).
 
-## The two variables, and why there are two
+## The variable, and what it names
 
 | Variable | Read by | What it is |
 |---|---|---|
-| `KEEPCLONE_BACKEND_URL` | the **web** image, at start-up | Written into `config.json` beside the app; the client reads it once and prefills its server field |
 | `KEEPCLONE_WEB_URL` | the **backend**, as `keepclone.web.url` | The one origin its CORS policy allows. No wildcard |
 
-Both are addresses **a browser** uses, not addresses inside the Docker
-network: `http://backend:8080` is reachable from the web container and from
-nothing a user holds. They default to `localhost` on the two published
-ports, which is right for the machine running the stack and wrong for
-everything else — a phone, another machine on the LAN, a reverse proxy.
-`.env.example` at the repository root is where an operator sets them.
-
-Neither is compiled in. A `--dart-define` at build time would put one
-deployment's address inside the image and stop a self-hoster using the
-published one.
-
-`config.json` is rendered by a script the nginx image runs before it
-starts, from whatever the variable held; with the variable unset the file
-is still written, carrying an empty string. A client that cannot read it
-starts with an empty field, which is what a device build does anyway — the
-address is typed in, and the session keeps what was used.
+It is an address **a browser** uses, not one inside the Docker network.
+It defaults to `localhost` on `WEB_PORT`, which is right for the machine
+running the stack and wrong for everything else — another machine on the
+LAN, a reverse proxy. `.env.example` at the repository root is where an
+operator sets it. A phone never sends an `Origin`, so the Android shell
+is not governed by it at all.
 
 ## Which side sets which header
 
-Everything about *serving* the app is nginx's, in
-[`frontend/nginx.conf`](../../frontend/nginx.conf):
+Everything about *serving* the browser's client belongs to the image that
+serves it, which `F099` builds. What that image owes the core is one
+pair, and the pair is decided here rather than there:
 
 - `Cross-Origin-Opener-Policy: same-origin` and
   `Cross-Origin-Embedder-Policy: require-corp`. That pair is what makes the
-  page cross-origin isolated, and cross-origin isolation is what lets drift
-  open the **origin private file system** instead of falling back to
-  IndexedDB (ADR-0037 r3; the client's half is
-  [`frontend/doc/architecture/persistence.md`](../../frontend/doc/architecture/persistence.md)).
-  Who serves the page therefore decides where the database lives.
-- `Cache-Control: no-cache`, with the `Last-Modified` nginx sends anyway.
-  Nothing `flutter build web` emits carries a content hash in its name —
-  `main.dart.js` is `main.dart.js` in every build there will ever be — so a
-  long-lived cache would strand an open tab on old code. `no-cache` is not
-  `no-store`: storing is what makes the 304 possible, and `no-store` would
-  re-download the 4.5 MB client on every reload.
+  page cross-origin isolated. The core runs in a Web Worker over the origin
+  private file system, whose synchronous access handles are what its
+  SQLite opens (ADR-0038 r5;
+  [`core/doc/architecture/storage.md`](../../core/doc/architecture/storage.md)),
+  and the passphrase unlock runs in that worker so it never blocks the
+  page. Who serves the page therefore decides whether the core can open
+  its database at all.
+
+`core/bindings/wasm/check/check.mjs` sends the same two headers when it
+serves the core to a headless browser; the constants there and the list
+above are the one pair.
 
 Everything about *calling* the API is the backend's, in
 `config/SecurityConfig.kt`: one CORS policy, allowing `keepclone.web.url`
-and the four methods and three headers the client actually sends, with no
+and the four methods and three headers a client actually sends, with no
 credentials, since the token is one the client holds rather than a cookie a
-foreign page could ride.
-
-The build flag `--no-web-resources-cdn` belongs to the same story: without
-it the page fetches CanvasKit from `gstatic.com`, which a private network
-with no route out cannot reach and `require-corp` would refuse in any case.
+foreign page could ride. `backend/tool/smoke_test.py` checks that answer
+against `--web-url`, which needs nothing served on that origin.
 
 ## Cross-origin isolation does not refuse the API call
 
 ```yaml
 trap:
   binds:
-    - frontend/nginx.conf
+    - core/bindings/wasm/check/check.mjs
     - backend/src/main/kotlin/com/keepclone/backend/config/SecurityConfig.kt
 ```
 
@@ -99,35 +91,34 @@ which is the message to read the right way round the first time.
 
 ## Both proxy layouts work
 
-The two variables are all a reverse proxy needs, and there is no
-third layout baked into either image: nginx here serves files and proxies
-nothing.
+`KEEPCLONE_WEB_URL` and the server address a device is given are all a
+reverse proxy needs; nothing in the backend's image knows which layout
+it is behind.
 
-**Two subdomains.** `notes.example.com` to the web port,
-`api.example.com` to the backend port; set `KEEPCLONE_WEB_URL` and
-`KEEPCLONE_BACKEND_URL` to exactly those. The origins differ, so every
-call preflights and the backend's policy is what allows it.
+**Two subdomains.** `api.example.com` to the backend port, and the
+browser's client on `notes.example.com` once it exists; set
+`KEEPCLONE_WEB_URL` to the second. The origins differ, so every call a
+browser makes preflights and the backend's policy is what allows it. A
+phone is given `https://api.example.com`.
 
-**One domain, one prefix.** `example.com/` to the web port and
-`example.com/api/` to the backend port, the proxy stripping `/api` before
-forwarding. Then `KEEPCLONE_BACKEND_URL=https://example.com/api` and
+**One domain, one prefix.** `example.com/api/` to the backend port, the
+proxy stripping `/api` before forwarding, and the browser's client at
+`example.com/`. Then the server address is `https://example.com/api`, and
 `KEEPCLONE_WEB_URL` can be left out entirely: same origin, so nothing ever
-preflights. What this needs from the client is that a server URL's base
-path survives — `ApiClient` joins its paths onto it rather than resolving
-against it, because `Uri.resolve` of an absolute path replaces the base's
-path and would turn `https://example.com/api` into
-`https://example.com/sync/push`.
-
-There is no SPA fallback in the nginx config. There is no router
-([ADR-0009](../adr/0009-no-router-until-needed.md)), so a path the build
-does not carry is a 404; rewriting one to `index.html` is what to add when
-a router justifies it.
+preflights. What this needs from the client is that a server address's
+base path survives, and the core's does: every request is the address
+with the endpoint's path appended (`format!("{base_url}{path}")` in
+`keepclone-core/src/api.rs` and `keepclone-sync/src/http.rs`), never a
+URL resolved against it — which would turn `https://example.com/api` into
+`https://example.com/sync/push` — and enrolment trims a trailing `/`
+before it keeps the address.
 
 ## Running one beside the shared stack
 
 The compose project is machine-wide, so `docker compose up --build` from
 the root replaces the stack every other checkout is using. A stack of your
-own is a project name and two ports:
+own is a project name and two ports — both, because the allowed origin
+defaults from `WEB_PORT`:
 
 ```sh
 WEB_PORT=9091 BACKEND_PORT=8091 docker compose -p keepclone-mine up --build -d
@@ -135,7 +126,3 @@ cd backend && python3 tool/smoke_test.py \
     --base-url http://localhost:8091 --web-url http://localhost:9091
 docker compose -p keepclone-mine down -v
 ```
-
-The first build of the web image clones a Flutter SDK and takes minutes.
-That layer is keyed on `frontend/.fvmrc` alone, so a client edit rebuilds
-only what is below it.

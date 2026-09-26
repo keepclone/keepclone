@@ -105,7 +105,6 @@ review of F097
 Keep does not let you select the text of a trashed note. The current
 client keeps a selection range on a note it will not let you edit, so
 its text can be copied off the device: this app can have a conflict
-copy whose text is worth rescuing, which Keep never has
-([`editor-screen.md`](../frontend/doc/architecture/editor-screen.md),
-"The range stays, and this app differs from Google Keep there
-deliberately").
+copy whose text is worth rescuing, which Keep never has. The editor's
+fields turn read-only there, not unselectable
+([`editor.md`](../mobile/doc/architecture/editor.md)).

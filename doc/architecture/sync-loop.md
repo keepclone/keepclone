@@ -6,10 +6,10 @@ how the core's engine is built — its ports, its tables, its traps — is
 [`core/doc/architecture/sync.md`](../../core/doc/architecture/sync.md).
 
 **The engine described here is the core's**, `core/crates/keepclone-sync`
-([ADR-0038](../adr/0038-one-rust-core-and-a-shell-per-platform.md)). The
-Dart engine under `frontend/lib/sync/` speaks whole snapshots and does not
-sync against this wire; the Flutter shell is put onto the core by F100, and
-until then the Flutter client does not sync.
+([ADR-0038](../adr/0038-one-rust-core-and-a-shell-per-platform.md)); a
+shell drives it through the core's application API, and decides only
+when to ask for a pass
+([`mobile/doc/architecture/sync.md`](../../mobile/doc/architecture/sync.md)).
 
 ```
 SyncEngine::sync_pass()

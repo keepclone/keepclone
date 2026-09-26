@@ -33,18 +33,15 @@ how it's built.
       Keep, or 14 or 30 — before it is purged everywhere
 - [x] Offline-first: works fully with no server, survives app restart
 - [x] Local undo/redo, scoped to the current editing session
-- [ ] Sync in both directions: queued changes push, and remote changes
-      pull and are applied to local state. The core's engine does it for
-      the settings record
-      ([`core/doc/architecture/sync.md`](../core/doc/architecture/sync.md));
-      the app's Dart sync writes whole snapshots the server's wire does not
-      accept, so the app syncs again once its shell runs on the core (F100)
-- [ ] Concurrent edits merge rather than overwrite — every record is a
+- [x] Sync in both directions: queued changes push, and remote changes
+      pull and are applied to local state, a note open in the editor
+      included — the core's engine, driven by the shell's timer
+      ([`core/doc/architecture/sync.md`](../core/doc/architecture/sync.md))
+- [x] Concurrent edits merge rather than overwrite — every record is a
       CRDT document
       ([ADR-0040](adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)),
       and a device back past the horizon keeps its side as a copy
-      ([ADR-0027](adr/0027-fork-detection-and-resolution.md)); built in
-      the core for every record, and reaches the app with its shells
+      ([ADR-0027](adr/0027-fork-detection-and-resolution.md))
 - [x] End-to-end encryption, on for every account, with no switch and no
       per-note choice — see [`encryption.md`](encryption.md)
 - [x] A passphrase, and a recovery kit any signed-in device can show again
@@ -73,7 +70,7 @@ how it's built.
       one when it is dragged up or down. Hiding the boxes drops the ticks and
       the nesting for good, the way Keep does, and leaves every line where
       the sinking put it
-- [x] Android + Linux desktop verified
+- [x] Android, from `mobile/`, verified on a device
 
 ### Planned, not built yet
 - [ ] Live delivery (WebSocket/SSE + push wake-up); clients poll every 5s
@@ -84,11 +81,10 @@ how it's built.
       settings, and nothing shows them yet
 - [ ] Sharing and key rotation — specified in
       [`encryption.md`](encryption.md), deliberately unbuilt
-- [ ] Web: a supported target
-      ([ADR-0037](adr/0037-web-is-a-supported-target.md)), partly built.
-      It runs in a browser, keeps everything in the origin and holds a
-      closing tab while work is undelivered; the backend does not serve the
-      build yet, and the layout is still a phone's
+- [ ] Web: a DOM shell over the same core, in a browser worker, and the
+      desktop as that page installed
+      ([ADR-0038](adr/0038-one-rust-core-and-a-shell-per-platform.md));
+      `F099`
 - [ ] iOS (nice-to-have, not a priority)
 
 The whole backlog, ordered, is in [`roadmap/`](../../keepclone-roadmap/ROADMAP.md).
@@ -107,10 +103,9 @@ it: **sharing**, which the encryption design already specifies, and
 Lives in [`backend/`](../backend/README.md): self-hosted Spring Boot +
 Kotlin + Postgres, API-key auth, `docker compose up`. Intended to
 run inside a private WireGuard network rather than exposed publicly. It
-satisfies the client's `SyncTransport` contract
-(`lib/sync/domain/sync_transport.dart`) — `push` and `pull`, plus fetching
-named records and the two purges — which is what `HttpSyncTransport`
-implements against it.
+answers what the core's sync engine asks of it — `push` and `pull`, plus
+fetching named records and the two purges — through the engine's `Http`
+port (`core/crates/keepclone-sync`).
 
 The defining decision, explained in
 [`architecture.md`](architecture.md): the

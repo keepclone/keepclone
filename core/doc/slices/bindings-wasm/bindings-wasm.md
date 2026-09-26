@@ -6,8 +6,8 @@ src/lib.rs        wasm-bindgen over the facade; camelCase js_name;
 check/worker.js   the reference for how a vector file is driven through
                   a binding, and the storage steps in order
 check/index.html  spawns a worker, terminates it, spawns a fresh one
-check/check.mjs   serves pkg/, check/ and the vectors with the headers
-                  parsed from frontend/nginx.conf; launches the browser
+check/check.mjs   serves pkg/, check/ and the vectors with the cross-
+                  origin isolation pair; launches the browser
 pkg/              wasm-pack's output; ignored
 ```
 
@@ -29,9 +29,13 @@ it runs by hand, against Firefox and a Playwright-fetched Chromium, and
 Safari is recorded as not run — and it is not the shell: `worker.js`
 drives the binding the way a shell will, without being one.
 
-## The headers are parsed, never copied
+## The headers are the isolation pair, and nothing else
 
-`check.mjs` reads every `add_header` line from `frontend/nginx.conf` and
-sends exactly those. A copy would let the check pass with headers the
-deployment stopped sending; the done gate greps the script for the
-header values and expects nothing.
+`check.mjs` sends two constants, `ISOLATION_HEADERS`: the
+`Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` pair
+that makes a page cross-origin isolated, which the OPFS storage and the
+worker need. `doc/architecture/deployment.md` names the same pair for
+the image that will serve the browser's client; there is no such image
+until `F099`, so there is no configuration to read them from, and `F099`
+points the check at its image's once there is one. Nothing a web image
+sends for its own sake — a cache rule — belongs in the check.

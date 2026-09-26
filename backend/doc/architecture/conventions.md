@@ -6,7 +6,7 @@
   by the foojay resolver
   ([ADR-0010](../../../doc/adr/0010-toolchains-pinned-in-repo.md)). A
   contributor needs any JDK to launch Gradle; the build pins the real one —
-  the JVM counterpart to `fvm` in `frontend/`.
+  the JVM counterpart to `fvm` in `mobile/`.
 - **Flyway owns the schema.** Hibernate is set to `validate` and may never
   alter it. Migrations are immutable once merged; new ones go in
   `src/main/resources/db/migration/V<n>__<name>.sql`.

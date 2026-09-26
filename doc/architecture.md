@@ -16,14 +16,14 @@ That is the entire protocol. Everything below is a consequence.
 > this wire, proven live through the core's facade: notes, labels, device
 > names and settings converge across two devices, a fresh device finds the
 > account through the settings record, and a device back after the horizon
-> keeps its edit as a copy. No shell syncs through the core yet — the shells
-> are F099's and F100's — so the Flutter app does not sync today.
+> keeps its edit as a copy. The Android shell in `mobile/` syncs through
+> the core; the browser's shell is F099's and iOS is F037's.
 > [What is not built yet](architecture/scope-and-limits.md) lists what
 > remains.
 
 > **Direction, 2026-09-16.** The pages below describe what is built. Four
 > decisions redraw the client and every record's rows; the core stands with
-> the note document and the sync engine, and without a shell yet
+> the note document and the sync engine, and the Android shell over it
 > ([`core/doc/architecture.md`](../core/doc/architecture.md)):
 > one Rust core with a DOM shell and a Flutter shell
 > ([ADR-0038](adr/0038-one-rust-core-and-a-shell-per-platform.md)), a note
@@ -45,15 +45,15 @@ That is the entire protocol. Everything below is a consequence.
 | [The sync loop](architecture/sync-loop.md) | The order a pass does things in: pull before a checkpoint, when an edit is sealed, the exit flush, the quarantine, the outbox gate, a full account, echo suppression, the fork of a device behind the horizon, rejoining |
 | [Deletion](architecture/deletion.md) | Trashing, the retention window, the purge and its tombstone, and what happens to an edit made after the delete |
 | [History and retention](architecture/history.md) | Which rows survive a checkpoint's compaction, when a checkpoint is written, the ninety-day horizon a note keeps, when an edit is sealed, and the two purge endpoints |
-| [Deployment](architecture/deployment.md) | The two images one `docker compose up` brings up, the two URL variables they are told each other by, which side sets the isolation and cache headers, and the two reverse-proxy layouts |
-| [The slice registries](architecture/slices/README.md) | How each component is cut into slices, what a slice record says, and the C4 mapping the two registries share |
+| [Deployment](architecture/deployment.md) | What one `docker compose up` brings up, the one origin the API allows, the isolation pair a browser's client needs and why, and the two reverse-proxy layouts |
+| [The slice registries](architecture/slices/README.md) | How each component is cut into slices, what a slice record says, and the C4 mapping the three registries share |
 | [Scope and limits](architecture/scope-and-limits.md) | What a blind server costs, stated plainly, and everything that is designed but not built |
 | [The trap format](architecture/traps/schema.yml) | How a trap is written so that `cairn context <path>` finds it: a heading, a `binds:` block, and the prose |
 
 Component-local detail lives next to the code:
 
-- [`frontend/doc/architecture.md`](../frontend/doc/architecture.md) — Flutter
-  layering, the editor, state management
+- [`mobile/doc/architecture.md`](../mobile/doc/architecture.md) — the
+  Android shell: the seam to the core, the screens, the editor, the build
 - [`backend/doc/architecture.md`](../backend/doc/architecture.md) — Spring
   layering, persistence styles, deployment
 - [`core/doc/architecture.md`](../core/doc/architecture.md) — the Rust

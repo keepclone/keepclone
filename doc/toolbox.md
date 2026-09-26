@@ -44,104 +44,13 @@ here is still true but a reader:
 
 ## Is the code still good?
 
-`fvm` runs from inside a tree that pins Flutter — `frontend/` and
-`mobile/`, each with its own `.fvmrc` — and nowhere else, which is why
-each line below carries its own `cd`; the shortened form is what
+`fvm` runs from inside the tree that pins Flutter — `mobile/`, with its
+own `.fvmrc` — and nowhere else, which is why each line below carries
+its own `cd`; the shortened form is what
 `cairn guard bash` exists to refuse. These are the lines
 [`CLAUDE.md`](../CLAUDE.md) carries, and it carries them because they
 were got wrong twice
 ([P003](../../cairn/doc/principles/P003-repeated-violation-becomes-a-guard.md)).
-
-### `cd frontend && fvm flutter analyze`
-
-**Who** both · **Reference** [`frontend/CLAUDE.md`](../frontend/CLAUDE.md)
-
-Static analysis over the client, and a gate rather than an opinion: a
-change is not done while this is not clean. It catches the unused import,
-the dead null check and the deprecated call that no test will ever fail
-on.
-
-```sh
-cd frontend && fvm flutter analyze
-```
-
-### `cd frontend && fvm flutter test`
-
-**Who** both · **Reference**
-[`frontend/README.md`](../frontend/README.md#testing)
-
-Unit and widget tests, and the only gate on this page whose answer
-depends on nothing but the tree. It reaches no network and no container,
-so which containers a developer happens to have running cannot move this
-result.
-
-A green suite therefore does not mean the wire was checked. It never
-did.
-
-```sh
-cd frontend && fvm flutter test
-```
-
-### `cd frontend && fvm dart format .`
-
-**Who** both · **Reference** [`frontend/CLAUDE.md`](../frontend/CLAUDE.md)
-
-Formats the client. Run it before analyze and before proposing a commit,
-so the diff is about the change rather than about whitespace.
-
-```sh
-cd frontend && fvm dart format .
-```
-
-### `cd frontend && fvm dart run build_runner build`
-
-**Who** both · **Reference**
-[`frontend/README.md`](../frontend/README.md#code-generation)
-
-Regenerates `lib/_gen/` after any `@freezed` or Drift `@DriftDatabase`
-change. The analyzer errors that follow such an edit are usually codegen
-that has not run yet rather than code that is wrong, so this is the first
-thing to try when a freshly edited model does not compile.
-
-It is also the first thing to run in a worktree that has just been
-switched. `lib/_gen/` is gitignored and therefore per-worktree: a
-long-lived worktree carries whatever the last session there generated,
-so a branch cut from a newer `main` opens with analyzer errors about
-columns nothing in it touched. Regenerating is not a change — the output
-is ignored, so it crosses no boundary and enters no diff.
-
-```sh
-cd frontend && fvm dart run build_runner build
-```
-
-### `cd frontend && fvm flutter build web`
-
-**Who** both · **Reference**
-[`frontend/README.md`](../frontend/README.md#the-web-build)
-
-Compiles the client for a browser, which is a supported target
-([ADR-0037](adr/0037-web-is-a-supported-target.md)). It is the only line
-on this page that can see a `dart:io` import reaching the web half:
-`analyze` and `test` both run on the VM, where `dart:io` is simply there,
-so without this row a web-only compile break stays invisible until
-somebody opens a browser.
-
-**`--no-web-resources-cdn` is not optional here.** Without it the page
-fetches CanvasKit from `https://www.gstatic.com`, so a self-hosted
-install on a network with no internet never starts, and the image that
-serves the build sends `Cross-Origin-Embedder-Policy: require-corp`,
-which blocks a cross-origin fetch outright
-([ADR-0037](adr/0037-web-is-a-supported-target.md) r4). The flag emits
-`"useLocalCanvasKit":true` into `flutter_bootstrap.js` and a `canvaskit/`
-directory beside it, which is how to check a build has it.
-
-JavaScript, and no `--wasm`: that target was settled on the first web
-build. The cross-origin isolation a wasm build needs is served now, so
-what stands against it is the decision and no longer the headers.
-
-```sh
-cd frontend && fvm flutter build web --no-web-resources-cdn
-```
 
 ### `cd backend && ./gradlew test`
 
@@ -210,8 +119,8 @@ cd core && cargo clippy --all-targets -- -D warnings
 
 Unit tests over every crate, natively. The crypto crate's tests read the
 vector files under `core/crates/keepclone-crypto/vectors/`, so a green
-run says the Rust `aead-1` agrees with what the Dart client produced —
-the vectors are the contract between the two, not a fixture. It reaches
+run says the Rust `aead-1` agrees with the committed vectors — they are
+the reference, not a fixture, and nothing regenerates them. It reaches
 no network and no browser; the wasm half of the same suite is a check of
 its own. What is `#[ignore]`d is not part of it — the live sync tests and
 the fork's re-seal measurement — and each has a row of its own below.
@@ -356,31 +265,6 @@ cd core && cargo test --release -p keepclone-core \
     --test-threads=1
 ```
 
-### `cd frontend && CRYPTO_VECTORS_WRITE=1 fvm flutter test test/core/crypto_vectors_test.dart`
-
-**Who** both · **Reference**
-[`frontend/test/core/crypto_vectors_test.dart`](../frontend/test/core/crypto_vectors_test.dart)
-
-Regenerates the conformance vectors the Rust core is tested against,
-from the Dart client, which is the reference implementation of `aead-1`
-until the Flutter shell is re-plumbed
-([ADR-0038](adr/0038-one-rust-core-and-a-shell-per-platform.md) r7).
-Without the variable the same test **reads** the committed files and
-recomputes every output, which is what keeps the reference honest
-against a `package:cryptography` upgrade; with it the test **writes**
-them.
-
-**A rewrite is never a no-op diff.** The inputs are constants in the
-test, but a nonce, a salt and a keypair are drawn by Dart on each write,
-so every sealed entry changes. Regenerate only when the Dart reference
-changes, and say so in the log of the task that did it.
-
-```sh
-cd frontend && CRYPTO_VECTORS_WRITE=1 \
-    fvm flutter test test/core/crypto_vectors_test.dart
-cd frontend && fvm flutter test test/core/crypto_vectors_test.dart
-```
-
 ### `cd core && wasm-pack build bindings/wasm --release --target web`
 
 **Who** both · **Reference** [`core/CLAUDE.md`](../core/CLAUDE.md)
@@ -421,8 +305,10 @@ cd core && cargo clippy --target wasm32-unknown-unknown \
 [`core/bindings/wasm/check/check.mjs`](../core/bindings/wasm/check/check.mjs)
 
 The core in a real browser worker, headless: serves the wasm build, the
-check page and the vectors with the isolation headers **parsed from
-`frontend/nginx.conf`**, launches the browser on a throwaway profile,
+check page and the vectors with the cross-origin isolation pair
+(`ISOLATION_HEADERS` in the script, the two
+[`deployment.md`](architecture/deployment.md) names), launches the
+browser on a throwaway profile,
 and waits for the page to post one result. That result says whether the
 page was cross-origin isolated, which VFS SQLite opened on, that the
 database file, read back, went from empty to the schema version the
@@ -556,9 +442,9 @@ Regenerates both halves of the Flutter binding from
 `lib/src/rust/` in the Dart package. The config file beside the package
 says where each is; the command is run from the package because that
 is where the generator looks for it. Run after any edit to `api.rs`,
-and commit what it wrote — unlike `frontend/lib/_gen/`, the output is
-tracked, so `cargo test` needs no generator installed and the done gate
-can ask whether regenerating changes anything:
+and commit what it wrote — the output is tracked, so `cargo test` needs
+no generator installed and the done gate can ask whether regenerating
+changes anything:
 
 ```sh
 cd mobile/packages/keepclone_core && flutter_rust_bridge_codegen generate
@@ -894,18 +780,14 @@ adb logcat -d -s flutter:*
 
 **Who** both · **Reference** [`backend/README.md`](../backend/README.md#run-it)
 
-Postgres, the backend on `:8080` and the app on `:9090` — three services
-from one file at the repository root, schema migrated on startup
+Postgres and the backend on `:8080` — two services from one file at the
+repository root, schema migrated on startup
 ([`doc/architecture/deployment.md`](architecture/deployment.md)). That is
 the whole deployment, and it is also the precondition for every check
 below. Once per clone in the sense that matters: everything that talks to
-a server needs this first.
-
-`--build` builds the client too, in an image of its own, so the first
-build on a machine downloads a Flutter SDK and takes minutes; after that
-the layer is cached and a backend-only change does not re-run it. Bring up
-the backend alone with `docker compose up --build -d backend`, which never
-touches that image.
+a server needs this first. Nothing listens on `:9090`: the browser's
+client is F099's, and the app is the Android shell, which reaches the
+API from the device.
 
 **It is machine-wide.** The compose file fixes `name: keepclone`, so every
 worktree on this machine shares one stack and whichever session started it
@@ -916,8 +798,8 @@ instead.
 
 ```sh
 docker compose up --build -d
+docker compose ps --services       # db, backend
 curl localhost:8080/actuator/health
-curl -sI localhost:9090/
 ```
 
 ### `WEB_PORT=<port> BACKEND_PORT=<port> docker compose -p <project> up --build -d`
@@ -932,9 +814,9 @@ overrides that name — containers, network and database volume all separate —
 and both published ports are already variables, `${BACKEND_PORT:-8080}` and
 `${WEB_PORT:-9090}`.
 
-Move both, not one: the two URL variables default from the two ports, so a
-stack with only the backend moved would serve an app pointed at the shared
-stack's API and a backend allowing the shared stack's origin.
+Move both, not one: the backend's allowed origin defaults from
+`WEB_PORT`, so a stack with only the backend moved would allow the shared
+stack's origin, and the smoke test's `--web-url` would not match it.
 
 Reach for it when a check has to run against *this* branch's server, which
 is most often the smoke test below. Every check that talks to a server
@@ -959,11 +841,10 @@ It belongs to no task's done gate, because it needs a stack that no test
 task brings up — which is exactly why it is worth running by hand after a
 change to the wire.
 
-**It drives both images.** `--base-url` is the API and `--web-url` the
-app; the last two sections check what the web image serves — the isolation
-and cache headers, `config.json`, the wasm type — and that the API answers
-a browser's preflight from that origin and from no other. Point both at a
-stack of your own when it is not the shared one.
+`--base-url` is the API and `--web-url` the one origin it must allow:
+the last section checks that the API answers a browser's preflight from
+that origin and from no other, which needs nothing served there. Point
+both at a stack of your own when it is not the shared one.
 
 ```sh
 cd backend && python3 tool/smoke_test.py
@@ -1075,123 +956,40 @@ cd mobile && fvm flutter run -d emulator-5554 --debug --pid-file=/tmp/run.pid
 kill -USR2 $(cat /tmp/run.pid)
 ```
 
-### `cd frontend && python3 tool/golden_path_check.py`
+### `cd mobile && python3 tool/golden_path_check.py`
 
 **Who** maintainer, or an agent with a device attached · **Reference**
-[`frontend/README.md`](../frontend/README.md#testing)
+[`mobile/tool/golden_path_check.py`](../mobile/tool/golden_path_check.py)
 
 Drives the whole golden path on a connected device or emulator — enrol,
 create a note, edit it, format it, label it, trash it, and sync each of
 those — reading the screens through `adb` and the results out of the
-on-device database. It needs a device *and* a running backend. It is the
-only check that sees what a person sees, which is the class of defect the
-widget tests structurally cannot reach.
+core's own SQLite file on the device. It is the only check that sees
+what a person sees, which is the class of defect the widget tests
+structurally cannot reach, and the only one that reads what the phone
+wrote: a record sealed and delivered, the outbox drained, the cursor
+moved, and the walked note's entry in `note_index`.
+
+**What it needs.** A device *and* a running backend of the branch — a
+stack of your own, since enrolling creates an account. The core's
+library packed into `jniLibs/` first (the `cargo ndk` row above), since
+Gradle packs only what is there. A **debug** build, which the script
+makes itself unless `--skip-build`: `run-as` reads an app's private
+files only when it is debuggable, so a release build cannot be read at
+all. `sqlite3` is Python's; nothing else is installed.
+
+**It wipes the app's data on the device it runs on.** Its first step is
+`pm clear`, so a phone or emulator signed in to an account is signed out
+and empty afterwards, and has to join that account again.
+
+`--server-url` is the address as the *device* spells it: `10.0.2.2` is
+the emulator's route to the host, and a phone on the LAN needs the
+host's LAN address.
 
 ```sh
-cd frontend && python3 tool/golden_path_check.py
-```
-
-### `cd frontend && fvm flutter run -d chrome`
-
-**Who** both · **Reference**
-[`frontend/README.md`](../frontend/README.md#the-web-build)
-
-The app in a real browser, on a dev server. It is the counterpart of the
-on-device check above for the web target, and the only thing that sees
-what only a browser has: which storage drift landed on, whether the
-origin survives a reload, and how long the Argon2 unlock actually holds a
-frame. The build row proves the target compiles; this one proves it runs.
-
-**This is the dev loop, not the deployment.** `flutter run` serves the
-build from a dev server on a port of its own, which is an origin the
-backend's CORS policy does not name — it names one, `KEEPCLONE_WEB_URL`
-([ADR-0037](adr/0037-web-is-a-supported-target.md) r4). So a run that has
-to reach the server either starts the browser with its web security off —
-a by-hand flag that ships nothing — or is met by a stack brought up with
-`KEEPCLONE_WEB_URL` set to the dev server's own address. The app as a user
-gets it is served by the web image, and is
-[the row below](#the-app-in-a-browser-against-the-image-that-serves-it).
-A dev server is also not cross-origin isolated, so the storage drift lands
-on here is not the storage a served origin gets.
-`CHROME_EXECUTABLE` picks which browser answers to `-d chrome`.
-
-A debug run is the only one whose log lines are readable: `dart:developer`
-is an empty function on the web, so a release build writes nothing to the
-console and `--release` answers only what the browser itself can be asked —
-how long a frame was held, which storage the origin got.
-
-```sh
-cd frontend && fvm flutter run -d chrome
-cd frontend && fvm flutter run -d chrome \
-    --web-browser-flag=--disable-web-security
-cd frontend && fvm flutter run -d chrome --release \
-    --web-browser-flag=--disable-web-security
-```
-
-### The app in a browser, against the image that serves it
-
-**Who** both · **Reference**
-[`doc/architecture/deployment.md`](architecture/deployment.md)
-
-The deployment as a user meets it: the app on the web port, calling the
-API on the other one ([ADR-0037](adr/0037-web-is-a-supported-target.md)
-r4). It is the only check that sees what a served origin has and a dev
-server does not — that the page is cross-origin isolated, and therefore
-which storage drift lands on — and the only one that can watch a cold load
-and say what left the origin.
-
-**Nothing does**, measured on a cold load against this branch: every byte
-the app is made of comes from the origin, Roboto included — the family is
-bundled, and a family of that name in the asset manifest is what stops the
-engine fetching one
-([`frontend/doc/architecture/typography.md`](../frontend/doc/architecture/typography.md)).
-`--no-web-resources-cdn` governs CanvasKit itself and never covered the
-font, which is why bundling it was a separate change.
-
-**One request is still possible**, and it is the engine's glyph fallback:
-a code point no bundled face carries is fetched from `fonts.gstatic.com`
-when it is first drawn. That is emoji and non-Latin scripts, and also `→`
-and `☑`, which are outside Roboto. A note with only Latin text in it draws
-without asking anyone.
-
-**A reload is not a cold load.** The build registers a service worker, so
-a second visit to an origin already seen is answered from its cache: the
-page comes up as the previous build, down to the asset manifest, and the
-request log shows what that build asked for rather than what this one
-does. Load an origin the browser has never had — `127.0.0.1` or `[::1]`
-beside `localhost`, all three of which this stack answers on — and the
-log is the deployment's own.
-
-Most of what the image owes is answerable without a browser, and `curl`
-is what answers it: the isolation and cache headers, the `config.json` the
-entrypoint rendered, the wasm type, and the preflight pair the API replies
-to. Those are the lines below, and `tool/smoke_test.py --web-url` is the
-same set as a check that fails.
-
-What is left needs a browser and nothing automates it. Bring up
-[a stack of your own](#web_portport-backend_portport-docker-compose--p-project-up---build--d)
-with `--build`, open the web port, and check by hand: the app loads, the
-server field is already the API's address, enrolling and writing a note
-syncs, and the network panel shows the preflight and the call beside it on
-the API's origin. The two the console answers are
-`crossOriginIsolated` and which storage the database opened on — a release
-build logs nothing itself
-([the run row](#cd-frontend--fvm-flutter-run--d-chrome) says why), so ask
-the browser rather than the app.
-
-```sh
-WEB_PORT=9091 BACKEND_PORT=8091 \
-    docker compose -p keepclone-mine up --build -d
-curl -sI http://localhost:9091/ | grep -iE 'cross-origin|cache-control'
-curl -s  http://localhost:9091/config.json
-curl -sI http://localhost:9091/sqlite3.wasm | grep -i content-type
-curl -sI -X OPTIONS http://localhost:8091/sync/push \
-    -H 'Origin: http://localhost:9091' \
-    -H 'Access-Control-Request-Method: POST' \
-    -H 'Access-Control-Request-Headers: authorization,keepclone-api-version'
-"$CHROME_EXECUTABLE" http://localhost:9091/
-# in the console:
-#   crossOriginIsolated
-#   (await navigator.storage.getDirectory()) && 'opfs is reachable'
-docker compose -p keepclone-mine down -v
+cd mobile && python3 tool/golden_path_check.py
+cd mobile && python3 tool/golden_path_check.py \
+    --server-url http://10.0.2.2:8091
+cd mobile && python3 tool/golden_path_check.py --device <serial> \
+    --server-url http://<host LAN address>:8091 --skip-build
 ```

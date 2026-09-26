@@ -2,10 +2,10 @@
 //! Argon2id, HKDF-SHA256 and X25519, with the keyring they protect and the
 //! record ids derived from it.
 //!
-//! `doc/encryption.md` at the repository root is the specification. The
-//! Dart client is the reference implementation until the Flutter shell is
-//! re-plumbed (ADR-0038 r7), and `vectors/` holds what it produced; the
-//! tests in `tests/` are what keeps this crate equal to it. The record
+//! `doc/encryption.md` at the repository root is the specification.
+//! `vectors/` holds the reference outputs a second implementation of it
+//! computed, committed; the tests in `tests/` are what keeps this crate
+//! equal to them. The record
 //! envelope with its padding and the blob envelope are here; what a
 //! record's body holds, what an attachment's bytes are, and the wire both
 //! travel on, are the sync crate's.

@@ -3,9 +3,9 @@
 `keepclone-crypto` is `aead-1` — XChaCha20-Poly1305, Argon2id, HKDF-SHA256,
 X25519 — with the keyring those primitives protect and the record ids
 derived from it. [`doc/encryption.md`](../../../doc/encryption.md) is the
-specification; the Dart client is the reference implementation until the
-Flutter shell is re-plumbed (ADR-0038 r7), and the vectors under
-`crates/keepclone-crypto/vectors/` are how the two are held equal.
+specification, and the vectors under `crates/keepclone-crypto/vectors/`
+are the reference: produced by a second implementation of it, committed,
+and what every test and both bindings are held to.
 
 RustCrypto throughout: `chacha20poly1305`, `argon2`, `hkdf` + `sha2`,
 `x25519-dalek`; `zeroize` on every key. One implementation of each
@@ -57,9 +57,10 @@ not say which primitive moved.
 ## The vectors, and where they come from
 
 Six JSON files, binary fields base64url without padding as the wire has
-them, produced once by `frontend/test/core/crypto_vectors_test.dart` from
-the Dart crypto's public surface — no file under `frontend/lib` changed
-to write them.
+them, produced once by the Dart client's crypto test from that client's
+public surface, and committed. Nothing regenerates them: they are the
+reference, and a new vector comes from an independent computation
+([the crate's page](../slices/crypto/crypto.md) says how).
 
 | File | Dart source | Covers |
 |---|---|---|
@@ -70,23 +71,18 @@ to write them.
 | `keyring_wrap.json` | `KeyringVault.create`, `withPassphrase`, `unlock` | a keyring, its recovery code — and the code as a person types it, lower case, `O` for zero, `l` for one, spaces — a passphrase, and the `KeyMaterial` with both wraps, one at the settled cost and one at the cheap cost |
 | `record_ids.json` | `RecordIds` | id_key → settings record id |
 
-The Dart test has two modes over one set of inputs. Without
-`CRYPTO_VECTORS_WRITE` it **reads** the committed files, recomputes every
-deterministic output and opens every sealed one, so a
-`package:cryptography` upgrade that moved anything fails the client's own
-suite. With it, it **writes** them.
-
-**A rewrite is never a no-op diff.** Every input is a constant in the
-test, but a nonce, a salt and a keypair are drawn by Dart on each write.
-Regenerate only when the Dart reference changes, and say so in the log
-of the task that did it; the command is in `doc/toolbox.md`.
+**A rewrite would never be a no-op diff.** Every input is a constant,
+but a nonce, a salt and a keypair were drawn on the write, so any second
+write changes every sealed entry — which is one more reason the committed
+files are left as they are.
 
 Three consumers read the same files: `cargo test` (a test module per
 file, the settled-cost Argon2 entry in a test of its own so a failure
 names it and the suite stays under four seconds), the Dart package's
 test through the Flutter binding, and `worker.js` through the wasm
 binding in a browser. The record and blob envelopes have no vector here:
-they are wire formats, and this directory is written by the Dart suite.
+they are wire formats, and this directory holds only what the second
+implementation computed.
 
 `blob_envelope.rs` is the second of those two, beside `record_envelope`
 because `doc/encryption.md` specifies them together: a fresh content key
@@ -113,9 +109,10 @@ trap:
 under `flutter_test` and has no counterpart on Flutter web, so a wrap
 with a higher `p` is one the Dart client cannot open. RustCrypto's
 `argon2` has no such limit, and it would be easy to let a Rust writer
-draw a "better" cost. Do not: the Dart client is still a reader of every
-wrap, and the parameters live in the key material precisely so a
-measured device can change them later without invalidating one existing
-wrap. This crate reads `m`, `t` and `p` from the wrap it is handed,
-refuses nothing about `p`, and carries no default cost; the one place a
-cost is chosen is the caller that writes a wrap.
+draw a "better" cost. Do not: every client reads every wrap, so a cost
+one reader cannot run is a key it cannot open, and the parameters live
+in the key material precisely so a measured device can change them
+later without invalidating one existing wrap. This crate reads `m`, `t`
+and `p` from the wrap it is handed, refuses nothing about `p`, and
+carries no default cost; the one place a cost is chosen is the caller
+that writes a wrap.

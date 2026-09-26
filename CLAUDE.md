@@ -7,11 +7,12 @@ applyTo: "**"
 An offline-first, self-hosted notes app (a Google Keep alternative).
 
 ```
-mobile/     Flutter shell on Android, over the core (ADR-0038)
-frontend/   Flutter client (Android, web, Linux desktop) — the shell
-            being replaced; a read-only reference until it goes
+mobile/     The client: a Flutter shell on Android, over the core
+            (ADR-0038)
+core/       Rust core every shell consumes (ADR-0038)
 backend/    Sync server (Spring Boot + Kotlin + Postgres)
-core/       Rust core both shells will consume (ADR-0038)
+frontend/   A frozen historic reference for the transition: not built,
+            not tested, removed when the maintainer chooses
 ```
 
 The tools this repository is worked with are not in it. `cairn` reads its
@@ -21,8 +22,8 @@ sibling directory — `roady roadmap store` prints it. A checkout without
 any of them still builds, and the pre-commit hook says so rather than
 blocking.
 
-Stack-specific rules live in `mobile/CLAUDE.md`, `frontend/CLAUDE.md`,
-`backend/CLAUDE.md` and `core/CLAUDE.md`. Those load when you open files in those directories
+Stack-specific rules live in `mobile/CLAUDE.md`, `backend/CLAUDE.md`
+and `core/CLAUDE.md`. Those load when you open files in those directories
 — read the relevant one before working there rather than assuming this
 file is the whole story.
 
@@ -54,8 +55,8 @@ belongs on the client.
 - **the store** — the single backlog, and in its `instructions.md` the
   workflow it runs on. `roady roadmap store` says where it is;
   `roady roadmap status` says what is on it
-- `mobile/doc/architecture.md`, `frontend/doc/architecture.md`,
-  `backend/doc/architecture.md`, `core/doc/architecture.md` — how each
+- `mobile/doc/architecture.md`, `backend/doc/architecture.md`,
+  `core/doc/architecture.md` — how each
   component is built; each is an index into an `architecture/` folder
   beside it
 
@@ -75,10 +76,6 @@ cd mobile   && fvm dart format .
 cd mobile   && fvm flutter analyze   # must be clean before a change is done
 cd mobile   && fvm flutter test      # unit + widget tests; no core library
 cd mobile   && fvm flutter test tool/measure   # the real core, on the host
-cd frontend && fvm dart format .
-cd frontend && fvm dart run build_runner build
-cd frontend && fvm flutter analyze   # must be clean before a change is done
-cd frontend && fvm flutter test      # unit + widget tests
 cd core     && cargo fmt --check
 cd core     && cargo clippy --all-targets -- -D warnings   # must be clean
 cd core     && cargo test
@@ -95,12 +92,13 @@ way; cairn's own `doc/reference/guard.md` says what it refuses and what
 it does not.
 
 The full stack comes up from the repository root with
-`docker compose up --build -d` — the app on `:9090`, the API on `:8080` —
+`docker compose up --build -d` — Postgres and the API on `:8080`; nothing
+listens on `:9090` until the browser's client (F099) exists —
 and it is machine-wide: every worktree shares it, so rebuilding it replaces
 everybody's. `backend/README.md` says how to bring up one of your own
 instead. Three checks run by hand against a running stack and belong to
 no test task: `backend/tool/smoke_test.py` over HTTP,
-`frontend/tool/golden_path_check.py` on a connected device, and the core's
+`mobile/tool/golden_path_check.py` on a connected device, and the core's
 `live_sync` tests for the sync engine against the wire (`doc/toolbox.md`).
 
 ## Interaction
@@ -129,8 +127,8 @@ no test task: `backend/tool/smoke_test.py` over HTTP,
   cross-cutting dependencies (think DDD) and inside a slice by layering.
   Which slices there are, what each owns and the port every dependency
   goes through is data, not prose: `mobile/doc/slices/`,
-  `frontend/doc/slices/`, `backend/doc/slices/` and `core/doc/slices/`,
-  checked by `cairn arch check`.
+  `backend/doc/slices/` and `core/doc/slices/`, checked by
+  `cairn arch check`.
 - **Separation of concerns.** UI logic out of business logic, business logic
   out of storage.
 - **Meaningful names, no abbreviations.** One concept keeps one name across

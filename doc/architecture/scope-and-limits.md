@@ -22,17 +22,9 @@ it closes quietly.
 
 ## What is not built yet
 
-- **The app syncing through the core.** The core's engine syncs every
-  record — notes, labels, device names and settings — as deltas and
-  checkpoints, proven live through the facade
-  ([`core/doc/architecture/sync.md`](../../core/doc/architecture/sync.md));
-  the Dart client under `frontend/lib/sync/` writes whole snapshots, which
-  the server's wire does not accept, so the app does not sync until the
-  Flutter shell is re-plumbed onto the core (`F100`).
-- **Reviewing a copy.** The Dart client's screen compares the two sides and
-  keeps both or one; merging by hand is declined rather than missing. The
-  core makes a copy only at the horizon, and tells the shell with a notice
-  no screen shows yet.
+- **The browser's and iOS's shells.** The Android shell in `mobile/`
+  syncs through the core; a DOM shell over the same core is `F099`, and
+  the Flutter shell on iOS is `F037`.
 - **History and search in the UI.** A note's document keeps its history
   back to the horizon, but no screen surfaces version history or search.
   Search in particular needs a local index, since the server never sees

@@ -26,7 +26,7 @@ CD  what produces what
 ## What is pinned, and where
 
 ```yaml
-flutter:     mobile/.fvmrc — 3.41.9, the same pin frontend/ carries
+flutter:     mobile/.fvmrc — 3.41.9
 rust:        core/rust-toolchain.toml — 1.98.1 with
              aarch64-linux-android and x86_64-linux-android
 cargo-ndk:   4.1.2, installed outside the repository (doc/toolbox.md)

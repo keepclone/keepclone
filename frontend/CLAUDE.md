@@ -4,6 +4,13 @@ applyTo: "frontend/**"
 
 # Flutter client rules
 
+**This tree is a frozen historic reference for the transition: not
+built, not tested, removed when the maintainer chooses.** The client is
+`mobile/`, over the Rust core in `core/`. Read this tree for how
+something was solved; do not edit it, run its toolchain or import from
+it. Nothing outside it builds, tests, binds or reads it, and the rules
+below describe it as it stands, not how to work here.
+
 Applies to everything under `frontend/`. General rules for the whole repo are
 in the root `CLAUDE.md`; settled cross-cutting decisions are in `doc/adr/`
 at the repo root, and the sync model — which spans both sides of the wire —

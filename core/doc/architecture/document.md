@@ -4,11 +4,9 @@
 model ([ADR-0039](../../../doc/adr/0039-a-note-is-a-crdt-document-of-our-own.md)):
 the model, every editing operation Keep's editor needs, local undo, and
 the deltas and checkpoints a sync layer carries. **This page is the
-specification of the document and its operations.** It succeeds
-[`frontend/doc/architecture/editor.md`](../../../frontend/doc/architecture/editor.md)
-and [`editor-screen.md`](../../../frontend/doc/architecture/editor-screen.md)
-as that, wherever the two disagree with ADR-0039's model; they keep
-describing the Flutter tree that still runs AppFlowy.
+specification of the document and its operations**; what a shell's
+screen does over them is
+[`mobile/doc/architecture/editor.md`](../../../mobile/doc/architecture/editor.md).
 
 > **What is built.** The crate, its tests and the state-size measurement;
 > the facade edits a note through a session and the sync engine carries

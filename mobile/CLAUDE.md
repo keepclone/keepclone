@@ -18,9 +18,9 @@ and none is added "while we are here": a desktop runner is one
 `fvm flutter create --platforms=linux .` away and is ignored rather than
 tracked, and iOS comes with the task that owns it.
 
-**`frontend/` is a read-only reference.** It is the client this shell
-replaces, on the same product and the same wire. Read it for how
-something was solved; do not edit it, and do not import from it.
+**`frontend/` is a frozen reference: not built, not tested.** It is a
+Dart client of the same product, kept to be read for how something was
+solved; do not edit it, run its toolchain or import from it.
 
 ## Commands
 

@@ -18,7 +18,7 @@ bindings/flutter:   flutter_rust_bridge 2.13.0; crate-type cdylib +
 ## What is committed, and why
 
 Both generated halves — `frb_generated.rs` and the four Dart files — are
-tracked, unlike `frontend/lib/_gen/`. `cargo test` and the package's
+tracked. `cargo test` and the package's
 `fvm flutter test` then need no generator installed, and the pin lives
 in the generated headers where a mismatch is visible in a diff. The
 cost is a gate line: a task that touches `api.rs` proves regenerating
@@ -74,9 +74,10 @@ builds. `doc/toolbox.md` has a row for each line.
 ## The browser check
 
 `check.mjs` serves `pkg/`, `check/` and the vector files from a Node
-server on `127.0.0.1` with every `add_header` line **parsed from
-`frontend/nginx.conf`** — never copied, so the check and the deployment
-cannot drift apart — launches the browser headless on a throwaway
+server on `127.0.0.1` with the cross-origin isolation pair
+(`ISOLATION_HEADERS`, the two
+[`doc/architecture/deployment.md`](../../../doc/architecture/deployment.md)
+names) — launches the browser headless on a throwaway
 profile, waits for the page to POST one JSON result, prints it as YAML
 and exits 0 only when every field of its verdict passed. A timeout prints
 what arrived, so the output names the step that died.

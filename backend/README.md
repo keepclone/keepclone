@@ -8,30 +8,29 @@ See [`doc/architecture.md`](doc/architecture.md) for how it works and why.
 ## Run it
 
 The compose file is at the **repository root**, one directory up, because
-the deployment is two images: this server, and the web client beside it
-([ADR-0037](../doc/adr/0037-web-is-a-supported-target.md) r4).
+the deployment is more than this server: Postgres beside it, and the
+browser's client in an image of its own once `F099` builds it
+([ADR-0038](../doc/adr/0038-one-rust-core-and-a-shell-per-platform.md)).
 
 ```shell
 cd .. && docker compose up --build -d
 curl localhost:8080/actuator/health
 ```
 
-That is the whole deployment: Postgres, the backend on `:8080` and the app
-on `http://<this-host>:9090/` — open the second in a browser and it already
-offers the first as its server, because the web image was told where the
-API is. An Android or Linux build points at the API's URL.
+That is the whole deployment: Postgres and the backend on `:8080`. The
+Android app points at the API's URL; nothing listens on `:9090` until
+the browser's client exists.
 [`doc/architecture/deployment.md`](../doc/architecture/deployment.md) has
-both ports, both URL variables and the two reverse-proxy layouts.
+the ports, the one allowed origin and the two reverse-proxy layouts.
 
 **This image contains no client.** Its build context is `backend/` and
-nothing in it knows what a browser's files are; `docker compose up --build
--d backend` builds the server alone and never downloads a Flutter SDK.
+nothing in it knows what a browser's files are.
 
 **Before exposing it beyond your own network:** `cp .env.example .env` and
 set `POSTGRES_PASSWORD` there before the first `up` (it lives at the
 repository root, beside the compose file, and Postgres only reads the
-password while it initialises its volume), set both URL variables to the
-addresses a browser will actually use, put TLS in front of it, and consider
+password while it initialises its volume), set `KEEPCLONE_WEB_URL` to the
+origin a browser will actually use, put TLS in front of it, and consider
 disabling open registration — the defaults assume a private LAN or
 WireGuard subnet.
 
@@ -116,10 +115,9 @@ curl localhost:8091/actuator/health
 
 `-p` overrides the name in the file, so the containers, the network and the
 database volume are all separate; both ports are already what the file
-publishes on. Move both, not one: the two URL variables default from the
-two ports, so a stack with only the backend moved serves an app pointed at
-the shared stack's API. `--build` rebuilds the web image as well, which is
-cached unless `frontend/` changed. Everything that talks to a server takes
+publishes on. Move both, not one: the allowed origin defaults from
+`WEB_PORT`, so a stack with only the backend moved allows the shared
+stack's origin. Everything that talks to a server takes
 an address, so point the check at it — `smoke_test.py --base-url` and
 `--web-url`, and `golden_path_check.py --server-url`. Take it down with
 the same project name, and `-v` so its database goes with it:
@@ -167,9 +165,9 @@ management, account isolation and version negotiation — and the storage
 limit a fresh account is told of, plus both refusals on a stack started
 with `--storage-default-bytes` ([a stack of your own](#a-stack-of-your-own)).
 
-Its last two sections are about the other image: `--web-url` says where the
-app is served, and they check the headers, the `config.json` and the
-preflight pair that make a browser's calls to this API work at all.
+Its last section is about a browser: `--web-url` names the one origin
+the API must allow, and it checks the preflight pair that makes a
+browser's calls to this API work at all.
 Standard library only, so it also runs in CI.
 
 ## API

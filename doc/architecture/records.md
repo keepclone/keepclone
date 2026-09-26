@@ -11,9 +11,10 @@ pinned, archived, labels, `colour`, rank, `trashed_at`, `created_at`, whether
 its checkboxes show, and — for a note a device kept as a copy of another —
 `forked_from` and `copy_cause`) and its document content ([ADR-0011](../adr/0011-one-snapshot-per-note.md)).
 
-The client still separates Note from Document as a UI and state boundary —
-the notes list reads note state without touching document blobs, and
-`EditorSession` owns the document. **That split is local and does not exist
+The core still separates a note's state from its document as a boundary
+of its own — a notes list reads its cards from the note index rather
+than from each document, and the editor session owns the open document.
+**That split is local and does not exist
 on the wire.** Anyone tempted to "fix" the inconsistency should read
 ADR-0011 first; it is deliberate.
 
@@ -21,10 +22,6 @@ A note's rows are its CRDT document's changes, never the editor's
 operations: the core's document is what merges
 ([ADR-0039](../adr/0039-a-note-is-a-crdt-document-of-our-own.md),
 [ADR-0040](../adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
-The Dart client under `frontend/lib/` writes whole snapshots, and its
-AppFlowy transactions stay local, driving undo/redo and telling its
-repository *when* to queue; it does not sync against this wire until the
-Flutter shell is re-plumbed onto the core (`F100`).
 
 ## Everything is a record
 

@@ -352,8 +352,8 @@ this reason, and a shell that spawns a fresh worker installs again.
 
 ## What the browser check proved
 
-Both browsers, headless, served with the headers parsed from
-`frontend/nginx.conf`: `crossOriginIsolated: true` on the page and in
+Both browsers, headless, served with the cross-origin isolation pair:
+`crossOriginIsolated: true` on the page and in
 the worker, the VFS `opfs-sahpool`, migrated to `LATEST_VERSION`, and a counter row
 written by one worker read back at the old value plus one by a fresh
 worker after the first was terminated. Firefox 153.0.4 and Chromium
