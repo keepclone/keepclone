@@ -38,7 +38,9 @@ keepclone-core = { workspace = true }
 # The current-thread runtime the actor thread owns. `net` and `time` are
 # what `enable_all()` has to have to enable anything: a pass reaches the
 # network through `reqwest` and would panic on a runtime without them.
-tokio = { workspace = true, features = ["net", "time"] }
+# `sync` is the actor's inbox, which a transfer call posts its answer
+# into from beside the loop.
+tokio = { workspace = true, features = ["net", "time", "sync"] }
 
 # The one thing the core cannot do for itself on a phone: hand the TLS
 # verifier a JVM (ADR-0042). `rustls-platform-verifier` is the same

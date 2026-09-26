@@ -53,16 +53,18 @@ pub const LONGEST_WAIT_MILLIS: i64 = 4 * 60_000;
 /// How long a device waits before asking again for an address whose
 /// body stalled after the server answered.
 ///
-/// A stall costs the pass the picture's whole bound (2 minutes,
+/// A stall costs the call the picture's whole bound (2 minutes,
 /// `RequestBounds::picture`) before it gives up, and the next transfer
 /// is due 5 s after the last one started, so it is due at once. A wait
-/// shorter than the stall has the core held by that picture most of the
-/// time. Twice the picture bound caps the share at a third on the first
-/// repeat, and doubling the wait with each stall shrinks it after.
+/// shorter than the stall has that picture taking the transfer most of
+/// the time — and a drawing's download, which holds the core for its
+/// call, holding every command. Twice the picture bound caps the share
+/// at a third on the first repeat, and doubling the wait with each
+/// stall shrinks it after.
 pub const FIRST_STALL_WAIT_MILLIS: i64 = LONGEST_WAIT_MILLIS;
 
 /// The longest the wait after a stall grows to: an hour, when a
-/// stalling picture holds the core about 3% of the time.
+/// stalling picture takes about 3% of the time.
 pub const LONGEST_STALL_WAIT_MILLIS: i64 = 60 * 60_000;
 
 /// How long one transfer pass spends on blob calls before it ends and

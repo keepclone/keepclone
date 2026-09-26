@@ -23,9 +23,14 @@ use keepclone_crypto::blob_envelope::{open_blob, seal_blob};
 use keepclone_document::{
     AttachmentRef, Document, Edit, MetaKey, MetaValue, Note,
 };
-use keepclone_sync::{BlobState, Clock, Downloaded, Http, Undelivered};
+use keepclone_sync::{
+    Answer, BlobState, Clock, Downloaded, Http, Request, SyncError,
+    TransferStep, Undelivered,
+};
 
-use super::{Account, AccountError, NoteListing, TransferOutcome};
+use super::{
+    Account, AccountError, NoteListing, TransferMoved, TransferOutcome,
+};
 use crate::image::{MAX_PIXELS, MAX_PLAINTEXT_BYTES, sniff_media_type};
 
 /// What this device still owes the account, by address, as one plain
@@ -42,6 +47,20 @@ pub struct UndeliveredAttachments {
     /// Sealed here and refused by the account as past its per-blob
     /// ceiling (a 413).
     pub too_large: BTreeSet<String>,
+}
+
+/// One step of a transfer pass: what it committed, whatever it
+/// answered, and where the pass stands.
+pub struct TransferStepped {
+    pub moved: TransferMoved,
+    pub next: Result<TransferNext, AccountError>,
+}
+
+/// Where a transfer pass stands after a step that did not fail.
+pub enum TransferNext {
+    /// This request goes out next; it borrows nothing of the account.
+    Call(Request),
+    Ended(TransferOutcome),
 }
 
 /// A live note naming pictures the account refused as too large, and
@@ -216,6 +235,55 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(answered?.into())
     }
 
+    /// The first step of a transfer pass, as [`Account::transfer_pass`]
+    /// takes it: the free and its walk, and the first request or the
+    /// end. The request borrows nothing of the account; its answer goes
+    /// to [`Account::transfer_answer`].
+    ///
+    /// Each step marks the open notes naming what it moved, as the whole
+    /// pass does, so a note is reported once, by the step that moved it.
+    pub fn transfer_start(&mut self) -> TransferStepped {
+        let answered = self.engine.transfer_start();
+        self.stepped(keepclone_sync::TransferMoved::default(), answered)
+    }
+
+    /// The step a transfer call's answer takes, and the next request or
+    /// the end.
+    pub fn transfer_answer(&mut self, answer: Answer) -> TransferStepped {
+        let before = self.engine.last_transfer_moved();
+        let answered = self.engine.transfer_answer(answer);
+        self.stepped(before, answered)
+    }
+
+    /// Forgets the transfer pass in flight: what its steps committed
+    /// stays, the rest stays owed.
+    pub fn transfer_cancel(&mut self) {
+        self.engine.transfer_cancel();
+    }
+
+    /// What a step moved, the open notes naming it marked, and where the
+    /// pass stands.
+    fn stepped(
+        &mut self,
+        before: keepclone_sync::TransferMoved,
+        answered: Result<TransferStep, SyncError>,
+    ) -> TransferStepped {
+        let moved = moved_since(&before, self.engine.last_transfer_moved());
+        self.mark_open_notes_naming(&moved.uploaded);
+        self.mark_open_notes_naming(&moved.refused);
+        let next = match answered {
+            Ok(TransferStep::Call(request)) => Ok(TransferNext::Call(request)),
+            Ok(TransferStep::Ended(outcome)) => {
+                Ok(TransferNext::Ended(outcome.into()))
+            }
+            Err(error) => Err(error.into()),
+        };
+        TransferStepped {
+            moved: moved.into(),
+            next,
+        }
+    }
+
     /// Every open note naming one of `addresses` joins the notes a pass
     /// changed.
     fn mark_open_notes_naming(&mut self, addresses: &[String]) {
@@ -356,6 +424,24 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             width,
             height,
         })
+    }
+}
+
+/// What a pass moved after `before`: the engine's lists only grow while
+/// a pass runs, so what a step added is what follows the lengths it
+/// found.
+fn moved_since(
+    before: &keepclone_sync::TransferMoved,
+    after: keepclone_sync::TransferMoved,
+) -> keepclone_sync::TransferMoved {
+    let tail = |list: Vec<String>, from: usize| -> Vec<String> {
+        list.into_iter().skip(from).collect()
+    };
+    keepclone_sync::TransferMoved {
+        uploaded: tail(after.uploaded, before.uploaded.len()),
+        refused: tail(after.refused, before.refused.len()),
+        rejected: tail(after.rejected, before.rejected.len()),
+        downloaded: tail(after.downloaded, before.downloaded.len()),
     }
 }
 

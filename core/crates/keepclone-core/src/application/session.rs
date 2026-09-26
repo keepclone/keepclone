@@ -16,11 +16,11 @@ use std::mem;
 
 use keepclone_sync::{Clock, Http, NativeHttp};
 
-use super::Application;
 use super::messages::{
-    Command, CoreEvent, Failure, NoAccountCause, Phase, Reply,
+    Command, CoreEvent, Failure, NoAccountCause, PassEnded, Phase, Reply,
     ServerDescription,
 };
+use super::{Application, Arrival, Call};
 use crate::account::SystemClock;
 use crate::device::account_settings_id;
 use crate::enrolment::{
@@ -351,17 +351,18 @@ where
     /// removing an entry that is not there is not an error, so a
     /// sign-out run twice is a sign-out.
     async fn sign_out(&mut self) -> (Reply, Vec<CoreEvent>) {
-        let mut enrolment = match self.closed() {
-            Ok(enrolment) => enrolment,
+        let (mut enrolment, mut events) = match self.closing() {
+            Ok(closed) => closed,
             Err(failure) => return (refused(failure), Vec::new()),
         };
         let done = enrolment.sign_out().await;
         self.held = Held::Closed(enrolment);
         match done {
             Ok(()) => {
-                (Reply::Done, self.moved_to(Phase::NoAccount { cause: None }))
+                events.extend(self.moved_to(Phase::NoAccount { cause: None }));
+                (Reply::Done, events)
             }
-            Err(error) => (refused(enrolment_refusal(error)), Vec::new()),
+            Err(error) => (refused(enrolment_refusal(error)), events),
         }
     }
 
@@ -377,10 +378,38 @@ where
         };
         let (reply, mut events) =
             application.dispatch(command_id, command).await;
-        if says_signed_out(&reply) {
+        if says_signed_out(&reply) || ended_signed_out(&events) {
             events.extend(self.the_server_signed_this_device_out().await);
         }
         (reply, events)
+    }
+
+    /// The ticket of the call a transfer pass is waiting on; none while
+    /// no account is open or no pass is in flight. A binding holding a
+    /// call of another ticket holds a cancelled pass's, and drops it.
+    pub fn call_in_flight(&self) -> Option<u64> {
+        match &self.held {
+            Held::Open(application) => application.call_in_flight(),
+            _ => None,
+        }
+    }
+
+    /// A call's answer: the transfer pass's next step and what it
+    /// raised. An answer no pass is waiting on — its pass cancelled, its
+    /// account signed out — writes nothing and raises nothing.
+    ///
+    /// **A step that ends signed out is a refused command**, and does
+    /// here what [`Session::delegate`] does after one: the token entry
+    /// goes and the phase moves.
+    pub async fn arrived(&mut self, arrival: Arrival) -> Vec<CoreEvent> {
+        let Held::Open(application) = &mut self.held else {
+            return Vec::new();
+        };
+        let mut events = application.arrived(arrival);
+        if ended_signed_out(&events) {
+            events.extend(self.the_server_signed_this_device_out().await);
+        }
+        events
     }
 
     /// The server refuses this device's token.
@@ -395,11 +424,15 @@ where
         if self.secrets.remove(DEVICE_TOKEN_ENTRY).await.is_err() {
             return Vec::new();
         }
-        match self.closed() {
-            Ok(enrolment) => self.held = Held::Closed(enrolment),
+        let mut events = match self.closing() {
+            Ok((enrolment, cancelled)) => {
+                self.held = Held::Closed(enrolment);
+                cancelled
+            }
             Err(_) => return Vec::new(),
-        }
-        self.moved_to(left_by_the_servers_drop())
+        };
+        events.extend(self.moved_to(left_by_the_servers_drop()));
+        events
     }
 
     /// The lifecycle, whatever the session was holding: the open account
@@ -414,18 +447,55 @@ where
     /// close that fails hands the account back untouched rather than
     /// giving the database up.
     fn closed(&mut self) -> Result<Enrolment<H, S>, Failure> {
+        self.closing().map(|(enrolment, _)| enrolment)
+    }
+
+    /// [`Session::closed`], and the end of the transfer pass the account
+    /// was holding in flight.
+    ///
+    /// **The pass is cancelled only once the editors have closed**, so a
+    /// close that fails — and the refused command it answers — leaves
+    /// the pass in flight and raises nothing; and before the account is
+    /// let go of, so the cancel comes ahead of any clearing (`B033`) and
+    /// a call that outlives the account answers into nothing.
+    fn closing(
+        &mut self,
+    ) -> Result<(Enrolment<H, S>, Vec<CoreEvent>), Failure> {
         match mem::replace(&mut self.held, Held::Moving) {
-            Held::Closed(enrolment) => Ok(enrolment),
+            Held::Closed(enrolment) => Ok((enrolment, Vec::new())),
             Held::Open(mut application) => {
                 if let Err(error) = application.close_every_editor() {
                     self.held = Held::Open(application);
                     return Err(super::refusal(error));
                 }
+                let cancelled = application.cancel_transfer();
                 let storage = application.into_account().close();
-                Enrolment::new(storage, self.http.clone(), self.secrets.clone())
-                    .map_err(enrolment_refusal)
+                let enrolment = Enrolment::new(
+                    storage,
+                    self.http.clone(),
+                    self.secrets.clone(),
+                )
+                .map_err(enrolment_refusal)?;
+                Ok((enrolment, cancelled))
             }
             Held::Moving => Err(lost()),
+        }
+    }
+}
+
+impl<S, H, C> Session<S, H, C>
+where
+    S: SecureStore + Clone,
+    H: Http + Clone + 'static,
+    C: Clock + Clone + 'static,
+{
+    /// The call the open account's transfer pass is waiting to send,
+    /// once ([`Application::take_call`]). A binding asks after every
+    /// command and every answer it hands back.
+    pub fn take_call(&mut self) -> Option<Call> {
+        match &mut self.held {
+            Held::Open(application) => application.take_call(),
+            _ => None,
         }
     }
 }
@@ -454,13 +524,8 @@ fn left_by_the_servers_drop() -> Phase {
 }
 
 /// Whether the answer says the server has stopped accepting this
-/// device: a refusal on a call that carried the token, or either pass
-/// ending there.
-///
-/// **Both passes, because both carry the token.** A transfer pass
-/// answers its own reply rather than `PassFinished`, and a device the
-/// server has stopped accepting would otherwise go on asking for
-/// pictures with a token nothing honours.
+/// device: a refusal on a call that carried the token, or a record pass
+/// ending there. A transfer pass ends in an event ([`ended_signed_out`]).
 fn says_signed_out(reply: &Reply) -> bool {
     matches!(
         reply,
@@ -468,13 +533,33 @@ fn says_signed_out(reply: &Reply) -> bool {
             failure: Failure::SignedOut
         } | Reply::PassFinished {
             outcome: super::PassOutcome::SignedOut
-        } | Reply::TransferFinished {
-            transfer: super::Transfer {
-                outcome: super::PassOutcome::SignedOut,
-                ..
-            }
         }
     )
+}
+
+/// Whether a transfer pass ended signed out among these events.
+///
+/// **Both passes, because both carry the token.** A transfer answers
+/// `Accepted` and ends in a [`CoreEvent::PassFinished`], and a device
+/// the server has stopped accepting would otherwise go on asking for
+/// pictures with a token nothing honours.
+fn ended_signed_out(events: &[CoreEvent]) -> bool {
+    events.iter().any(|event| {
+        matches!(
+            event,
+            CoreEvent::PassFinished {
+                ended: PassEnded::Transfer {
+                    transfer: super::Transfer {
+                        outcome: super::PassOutcome::SignedOut,
+                        ..
+                    }
+                } | PassEnded::Refused {
+                    failure: Failure::SignedOut
+                },
+                ..
+            }
+        )
+    })
 }
 
 /// What the server said about itself, with the verdict derived here.

@@ -54,6 +54,12 @@ LifecycleEvent? lifecycleEventFor(AppLifecycleState state) => switch (state) {
 /// outbox. A pass asked for while one is in flight waits for it and then
 /// runs, because what was sealed while it waited is what it was asked to
 /// send.
+///
+/// **A transfer holds the guard for its call, not for its pictures.**
+/// The core answers it `Accepted` at once and keeps the pass in flight
+/// itself, one at a time, naming no transfer on the schedule until it
+/// ends; its end raises `StatusChanged`, and the schedule read after it
+/// is what arms the next one.
 class SyncClock {
   SyncClock({
     required this.core,

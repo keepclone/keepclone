@@ -1,5 +1,5 @@
-//! When a pass is due, what a lifecycle event does to that, the transfer
-//! pass, and the one event that says the answer moved.
+//! When a pass is due, what a lifecycle event does to that, and the one
+//! event that says the answer moved. The transfer pass is `transfer.rs`.
 //!
 //! **The core owns the rule and the shell owns the timer.** Nothing here
 //! holds a thread, a timer or a handle: every answer is arithmetic over
@@ -13,13 +13,11 @@ use keepclone_sync::{Clock, Http};
 
 use super::messages::{
     Activity, CoreEvent, LifecycleEvent, PassOutcome, Reply, Schedule, Status,
-    Transfer,
 };
 use super::status::{activity_of, attempt_failed, went_offline};
+use super::transfer::InFlight;
 use super::{Application, outcome_of, refusal};
-use crate::account::{
-    AccountError, AccountState, AccountStatus, UndeliveredAttachments,
-};
+use crate::account::{AccountError, AccountState, AccountStatus};
 
 /// The loop the schedule runs on: a pass is due this long after the last
 /// one of its kind.
@@ -55,6 +53,8 @@ pub(super) struct SyncState {
     /// The copies this shell has already been told about, so a notice
     /// the engine keeps until it is acknowledged is raised once.
     pub(super) told_of: BTreeSet<String>,
+    /// The transfer pass waiting at the network, if one is.
+    pub(super) transfer: Option<InFlight>,
 }
 
 impl SyncState {
@@ -68,6 +68,7 @@ impl SyncState {
             latched: None,
             stated: None,
             told_of: BTreeSet::new(),
+            transfer: None,
         }
     }
 
@@ -134,7 +135,13 @@ impl SyncState {
 
     /// What is showing now. Health is never latched — only this is — so
     /// a pass that pulled a page and then failed says `Blocked`.
+    ///
+    /// An upload out is `Uploading` for as long as it is out, before any
+    /// floor: ADR-0032 §4's activity while a non-empty batch goes out.
     pub(super) fn activity(&self, now: i64) -> Activity {
+        if self.transfer.as_ref().is_some_and(InFlight::uploading) {
+            return Activity::Uploading;
+        }
         self.latched
             .as_ref()
             .and_then(|latched| latched.standing(now))
@@ -250,9 +257,15 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let due = |last: Option<i64>| {
             runs.then(|| last.map_or(now, |at| at + INTERVAL_MILLIS))
         };
+        // One transfer in flight: while it is, none is due, and its end
+        // names the next one.
+        let next_transfer_at = match self.sync.transfer {
+            Some(_) => None,
+            None => due(self.sync.last_transfer_at),
+        };
         Ok(Schedule {
             next_pass_at: due(self.sync.last_pass_at),
-            next_transfer_at: due(self.sync.last_transfer_at),
+            next_transfer_at,
             next_status_change_at: self.next_status_change_at(reported)?,
         })
     }
@@ -297,8 +310,15 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         if event == LifecycleEvent::Background {
             self.sync.lifecycle = event;
         }
+        // A picture going up is cut off rather than left running behind
+        // a shell that is leaving: the flush sends the edits, which are
+        // what cannot wait, and the cancelled upload goes whole next
+        // time. Its end is raised after the flush's status, last.
+        let cancelled = self.cancel_transfer();
         let reply = self.flush().await;
-        (reply, self.pulled())
+        let mut events = self.pulled();
+        events.extend(cancelled);
+        (reply, events)
     }
 
     /// What a flush, or a pass refused after its pull, raises, in the
@@ -348,85 +368,6 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             .report(activity_of(moved.received, moved.sent), now);
     }
 
-    /// One transfer pass: the pictures owed in either direction.
-    ///
-    /// A refused transfer answers the refusal and raises what it moved
-    /// before it, as a refused pass raises what its pull landed: the
-    /// rows are committed either way. It enters no activity, which only
-    /// a finished pass earns. Either way its ending is recorded in its
-    /// own slot, as an attempt the status reads.
-    pub(super) async fn transfer(&mut self) -> (Reply, Vec<CoreEvent>) {
-        self.sync.last_transfer_at = Some(self.account.now_millis());
-        let undelivered = self.account.undelivered_attachments().ok();
-        let answered = self.account.transfer_pass().await;
-        let delivery_moved = self.delivery_moved(undelivered);
-        let moved = match answered {
-            Ok(moved) => moved,
-            Err(error) => {
-                self.sync.record_transfer_refusal(&error);
-                let failure = refusal(error);
-                let arrived = self.account.last_transfer_moved().downloaded;
-                let events = self.transferred(arrived, delivery_moved);
-                return (Reply::Refused { failure }, events);
-            }
-        };
-        let transfer = Transfer {
-            uploaded: count(moved.uploaded.len()),
-            downloaded: count(moved.downloaded.len()),
-            freed: count(moved.freed),
-            outcome: outcome_of(moved.ended),
-        };
-        self.sync
-            .record_transfer(transfer.outcome, !moved.rejected.is_empty());
-        let now = self.account.now_millis();
-        self.sync
-            .report(activity_of(transfer.downloaded, transfer.uploaded), now);
-        let events = self.transferred(moved.downloaded, delivery_moved);
-        (Reply::TransferFinished { transfer }, events)
-    }
-
-    /// Whether what this device owes the account is no longer what it
-    /// was before the transfer: `before` against a read taken now. A read
-    /// that failed either time answers yes, so the views are rebuilt
-    /// rather than left drawing a delivery that may have moved.
-    fn delivery_moved(
-        &mut self,
-        before: Option<UndeliveredAttachments>,
-    ) -> bool {
-        let after = self.account.undelivered_attachments().ok();
-        before.is_none() || after.is_none() || before != after
-    }
-
-    /// What a transfer pass raises, in the fixed order: the views whose
-    /// cards moved, the open notes whose pictures' delivery moved, the
-    /// pictures that arrived, and the status last.
-    ///
-    /// An upload or a refusal moves a card and an open note, because
-    /// each draws the picture's delivery. A download moves neither, so
-    /// it is said once, by hash, and only when something came.
-    ///
-    /// **The views are rebuilt only when `delivery_moved`.** A card's one
-    /// input a transfer can change is what this device still owes
-    /// (`cards.rs`): a transfer writes no note and no label. A rebuild
-    /// decodes every note the views list, so one per transfer that moved
-    /// nothing was a walk of the account every five seconds for no event.
-    fn transferred(
-        &mut self,
-        arrived: Vec<String>,
-        delivery_moved: bool,
-    ) -> Vec<CoreEvent> {
-        let mut events = Vec::new();
-        if delivery_moved {
-            events.extend(self.reproject(super::Origin::Remote));
-        }
-        events.extend(self.changed_notes(super::Origin::Remote));
-        if !arrived.is_empty() {
-            events.push(CoreEvent::AttachmentsArrived { hashes: arrived });
-        }
-        events.extend(self.restate());
-        events
-    }
-
     /// At most one [`CoreEvent::StatusChanged`], and only where the
     /// answer a shell would read back has actually moved.
     ///
@@ -452,13 +393,6 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         self.sync.stated = Some(stated);
         vec![CoreEvent::StatusChanged]
     }
-}
-
-/// A figure the engine counts in `usize` as the vocabulary carries it.
-/// Nothing here can plausibly exceed a `u32`, and a saturating answer is
-/// a count that is wrong rather than a panic in a shell.
-fn count(figure: usize) -> u32 {
-    u32::try_from(figure).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

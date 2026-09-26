@@ -42,6 +42,9 @@ pub enum NoteLayout {}
 pub enum ViewFilter {}
 
 #[frb(non_opaque)]
+pub enum PassEnded {}
+
+#[frb(non_opaque)]
 pub enum PassOutcome {}
 
 #[frb(non_opaque)]

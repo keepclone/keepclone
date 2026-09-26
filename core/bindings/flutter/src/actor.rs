@@ -11,14 +11,42 @@
 //! panics with "there is no reactor running"
 //! (`core/doc/architecture/sync.md`), and nothing above this module
 //! needs to know a runtime exists.
+//!
+//! **The loop waits at its inbox, never at the network.** A transfer
+//! pass answers `Accepted` and leaves a call behind; the loop spawns it
+//! on the same thread, beside itself, and serves the next envelope. The
+//! call owns a clone of the port and its request and nothing of the
+//! session, so the session stays a plain `&mut` of the loop's, and a
+//! borrow held across the wait does not compile. When the call comes
+//! back it posts its answer into the same inbox, behind whatever was
+//! queued before it, and the session takes the pass's next step there.
+//!
+//! ```text
+//! SD  a keystroke while a download is out
+//!
+//!  Dart        inbox / loop               session           call task
+//!   Transfer ->| dispatch --------------->| free; GET x      |
+//!   <- Accepted| spawn_local(call) --------------------------> GET x ..
+//!   Edit ----->| dispatch --------------->| merge (1 tx)     |
+//!   <- Edited  |                          |                  |
+//!              |<----------- Arrived { answer }, posted -----|
+//!              | arrived ---------------->| store (1 tx); end
+//!   <- events, PassFinished
+//! ```
 
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::future::Future;
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread;
 
 use keepclone_core::application::messages::{Command, CoreEvent, Reply};
+use keepclone_core::application::{Arrival, Call};
 use keepclone_core::{Session, Storage};
 use tokio::runtime::Runtime;
+use tokio::sync::mpsc::{
+    UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
+};
+use tokio::task::{JoinHandle, LocalSet};
 
 use crate::api::CoreUnavailable;
 use crate::secrets::{ShellSecrets, ShellStore};
@@ -33,12 +61,13 @@ pub(crate) trait EventSink: Send {
     fn push(&self, event: CoreEvent);
 }
 
-/// What reaches the thread's mailbox.
-enum Envelope {
+/// What reaches the thread's mailbox: `A` is what a transfer call's
+/// answer is, [`Arrival`] for the session.
+enum Envelope<A = Arrival> {
     Dispatch {
         command_id: u32,
         /// Boxed because a `Command` is several times the size of the
-        /// other variant and every message would otherwise be that wide.
+        /// other variants and every message would otherwise be that wide.
         command: Box<Command>,
         answer: Sender<Reply>,
     },
@@ -47,15 +76,25 @@ enum Envelope {
         store: Box<dyn ShellStore>,
         answer: Sender<()>,
     },
+    /// A transfer call's answer, posted by the call itself from this
+    /// thread.
+    Arrived(A),
 }
 
 /// The thread, and the one way to reach it.
 ///
 /// Cloning clones the mailbox's sender, so a caller can let go of the
 /// lock over the process's actor before it waits for an answer.
-#[derive(Clone)]
-pub(crate) struct Actor {
-    commands: Sender<Envelope>,
+pub(crate) struct Actor<A = Arrival> {
+    commands: UnboundedSender<Envelope<A>>,
+}
+
+impl<A> Clone for Actor<A> {
+    fn clone(&self) -> Self {
+        Self {
+            commands: self.commands.clone(),
+        }
+    }
 }
 
 impl Actor {
@@ -66,11 +105,14 @@ impl Actor {
         sink: Box<dyn EventSink>,
         store: Box<dyn ShellStore>,
     ) -> Result<Self, CoreUnavailable> {
-        let (commands, inbox) = mpsc::channel();
+        let (commands, inbox) = unbounded_channel();
+        let poster = commands.downgrade();
         let (opened, opening) = mpsc::channel();
         thread::Builder::new()
             .name("keepclone-core".to_owned())
-            .spawn(move || run(&inbox, database_path, sink, store, &opened))
+            .spawn(move || {
+                run(inbox, poster, database_path, sink, store, &opened);
+            })
             .map_err(CoreUnavailable::cannot_open)?;
         match opening.recv() {
             Ok(Ok(())) => Ok(Self { commands }),
@@ -78,7 +120,9 @@ impl Actor {
             Err(_) => Err(CoreUnavailable::stopped()),
         }
     }
+}
 
+impl<A> Actor<A> {
     pub(crate) fn dispatch(
         &self,
         command_id: u32,
@@ -110,7 +154,7 @@ impl Actor {
     /// A thread that panicked has dropped the inbox and every answer
     /// channel with it, so both halves of a call answer at once rather
     /// than waiting on something that will never come.
-    fn post(&self, envelope: Envelope) -> Result<(), CoreUnavailable> {
+    fn post(&self, envelope: Envelope<A>) -> Result<(), CoreUnavailable> {
         self.commands
             .send(envelope)
             .map_err(|_| CoreUnavailable::stopped())
@@ -166,7 +210,8 @@ fn actor_slot() -> MutexGuard<'static, Option<Actor>> {
 
 /// Everything below this line runs on the actor thread.
 fn run(
-    inbox: &Receiver<Envelope>,
+    inbox: UnboundedReceiver<Envelope>,
+    poster: WeakUnboundedSender<Envelope>,
     database_path: String,
     sink: Box<dyn EventSink>,
     store: Box<dyn ShellStore>,
@@ -190,7 +235,14 @@ fn run(
     if opened.send(Ok(())).is_err() {
         return;
     }
-    serve(inbox, &runtime, session, &secrets, sink);
+    let serving = Serving {
+        session,
+        secrets,
+        sink,
+        poster,
+        call: None,
+    };
+    serve(inbox, &runtime, serving);
 }
 
 /// The database, and the session over it. `Session::new` defaults the
@@ -210,22 +262,101 @@ fn open(
         .map_err(CoreUnavailable::cannot_open)
 }
 
-fn serve(
-    inbox: &Receiver<Envelope>,
+/// The loop, on a `LocalSet` over the thread's runtime: every await it
+/// makes — the inbox, a command's own — lets the transfer call spawned
+/// beside it make progress, so a call's bound runs while a record pass
+/// is held too.
+fn serve<S: Served>(
+    inbox: UnboundedReceiver<Envelope<S::Arrival>>,
     runtime: &Runtime,
-    mut session: Session<ShellSecrets>,
-    secrets: &ShellSecrets,
-    mut sink: Box<dyn EventSink>,
+    serving: Serving<S>,
 ) {
-    while let Ok(envelope) = inbox.recv() {
+    LocalSet::new().block_on(runtime, serving.run(inbox));
+}
+
+/// What the loop asks of the session. A trait so the loop can be proved
+/// over a stand-in whose call a test holds: the session's own transfer
+/// needs an open account, and that needs a server to enrol on.
+pub(crate) trait Served {
+    /// A transfer pass's call, `'static`: it holds nothing of this.
+    type Call: Future<Output = Self::Arrival> + 'static;
+    type Arrival: Send + 'static;
+
+    fn dispatch(
+        &mut self,
+        command_id: u32,
+        command: Command,
+    ) -> impl Future<Output = (Reply, Vec<CoreEvent>)>;
+
+    fn arrived(
+        &mut self,
+        arrival: Self::Arrival,
+    ) -> impl Future<Output = Vec<CoreEvent>>;
+
+    /// The call waiting to go out, and its ticket.
+    fn take_call(&mut self) -> Option<(u64, Self::Call)>;
+
+    /// The ticket of the call a pass waits on.
+    fn call_in_flight(&self) -> Option<u64>;
+}
+
+impl Served for Session<ShellSecrets> {
+    type Call = Call;
+    type Arrival = Arrival;
+
+    fn dispatch(
+        &mut self,
+        command_id: u32,
+        command: Command,
+    ) -> impl Future<Output = (Reply, Vec<CoreEvent>)> {
+        Session::dispatch(self, command_id, command)
+    }
+
+    fn arrived(
+        &mut self,
+        arrival: Arrival,
+    ) -> impl Future<Output = Vec<CoreEvent>> {
+        Session::arrived(self, arrival)
+    }
+
+    fn take_call(&mut self) -> Option<(u64, Call)> {
+        Session::take_call(self).map(|call| (call.ticket(), call))
+    }
+
+    fn call_in_flight(&self) -> Option<u64> {
+        Session::call_in_flight(self)
+    }
+}
+
+/// The loop's own state: the session, the sink, and the one transfer
+/// call it has spawned.
+struct Serving<S: Served> {
+    session: S,
+    secrets: ShellSecrets,
+    sink: Box<dyn EventSink>,
+    /// Weak, so the calls in flight do not keep the inbox open once
+    /// every handle on the actor is gone.
+    poster: WeakUnboundedSender<Envelope<S::Arrival>>,
+    /// The call out, by ticket, and the task sending it.
+    call: Option<(u64, JoinHandle<()>)>,
+}
+
+impl<S: Served> Serving<S> {
+    async fn run(mut self, mut inbox: UnboundedReceiver<Envelope<S::Arrival>>) {
+        while let Some(envelope) = inbox.recv().await {
+            self.serve(envelope).await;
+        }
+    }
+
+    async fn serve(&mut self, envelope: Envelope<S::Arrival>) {
         match envelope {
             Envelope::Resubscribe {
-                sink: live,
+                sink,
                 store,
                 answer,
             } => {
-                secrets.install(store);
-                sink = live;
+                self.secrets.install(store);
+                self.sink = sink;
                 let _ = answer.send(());
             }
             Envelope::Dispatch {
@@ -233,19 +364,56 @@ fn serve(
                 command,
                 answer,
             } => {
-                let dispatched = session.dispatch(command_id, *command);
-                let (reply, events) = runtime.block_on(dispatched);
+                let dispatched = self.session.dispatch(command_id, *command);
+                let (reply, events) = dispatched.await;
+                self.follow_the_call();
                 // The events first and the answer after, always. Dart
                 // mints the command id, so a shell recognises its own
                 // echo on the stream before the call it made has
                 // answered — two channels cannot be ordered against
                 // each other, and this is the order that needs no
                 // counting of commands in flight.
-                for event in events {
-                    sink.push(event);
-                }
+                self.push(events);
                 let _ = answer.send(reply);
             }
+            Envelope::Arrived(arrival) => {
+                let events = self.session.arrived(arrival).await;
+                self.follow_the_call();
+                self.push(events);
+            }
+        }
+    }
+
+    /// Spawns the call the session left waiting, if it left one, and
+    /// aborts the one it holds once the session waits on another or on
+    /// none: a cancelled pass's call is dropped, and with it the
+    /// request, so an upload goes whole again on a later pass.
+    fn follow_the_call(&mut self) {
+        if let Some((ticket, call)) = self.session.take_call() {
+            let poster = self.poster.clone();
+            let sending = tokio::task::spawn_local(async move {
+                let arrival = call.await;
+                if let Some(inbox) = poster.upgrade() {
+                    let _ = inbox.send(Envelope::Arrived(arrival));
+                }
+            });
+            if let Some((_, replaced)) = self.call.replace((ticket, sending)) {
+                replaced.abort();
+            }
+        }
+        let waited_on = self.session.call_in_flight();
+        let stale = self
+            .call
+            .as_ref()
+            .is_some_and(|(ticket, _)| Some(*ticket) != waited_on);
+        if stale && let Some((_, sending)) = self.call.take() {
+            sending.abort();
+        }
+    }
+
+    fn push(&self, events: Vec<CoreEvent>) {
+        for event in events {
+            self.sink.push(event);
         }
     }
 }
@@ -264,20 +432,331 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use std::collections::BTreeMap;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::mpsc::Receiver;
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
-    use keepclone_core::application::messages::{Failure, Phase};
+    use keepclone_core::application::messages::{
+        Failure, LifecycleEvent, Operation, PassEnded, PassOutcome, Phase,
+        Transfer,
+    };
     use keepclone_core::{
         ACCOUNT_SETTINGS_ID_KEY, DEVICE_TOKEN_ENTRY, KEYRING_ENTRY,
     };
+    use tokio::sync::oneshot;
 
     use super::*;
     use crate::api::{
         CoreUnavailableKind, ShellStoreError, StoreEntry, StoreWrite,
     };
     use crate::secrets::StoreCall;
+
+    // ---- the loop over a stand-in whose transfer call the test holds ----
+
+    /// **The load-bearing claim**: the loop serves a keystroke while a
+    /// transfer's call is out, and the pass's end reaches the sink only
+    /// once the call's answer is in. Serving each command to its end
+    /// before the next, as a loop that blocked on its dispatch did, the
+    /// keystroke waits for the pass and this fails.
+    #[test]
+    fn a_keystroke_is_answered_while_a_transfer_call_is_out() {
+        let holds = Holds::new();
+        let sink = Recorder::default();
+        let actor = serving_a_stand_in(&holds, &sink);
+        let transfer = Command::TransferPass;
+        let accepted = answered_within(&actor, 1, transfer, A_MOMENT);
+
+        let typed = answered_within(&actor, 2, a_keystroke(), A_MOMENT);
+
+        assert_eq!(accepted, Some(Reply::Accepted));
+        assert_eq!(typed, Some(Reply::Done));
+        assert!(sink.events().is_empty(), "the pass has not ended");
+        holds.release_the_call();
+        assert_eq!(sink.wait_for(1), vec![transfer_ended(1)]);
+    }
+
+    /// A call spawned beside the loop is polled while a command the loop
+    /// is serving waits on its own await, so its bound keeps running;
+    /// its answer is served after that command, in arrival order.
+    #[test]
+    fn a_transfer_call_runs_while_a_record_pass_waits() {
+        let holds = Holds::new();
+        let sink = Recorder::default();
+        let actor = serving_a_stand_in(&holds, &sink);
+        actor.dispatch(1, Command::TransferPass).unwrap();
+        let passing =
+            dispatched_in_the_background(&actor, 2, Command::SyncPass);
+        wait_until(&holds.pass_started);
+
+        holds.release_the_call();
+        wait_until(&holds.landed);
+        let answered_meanwhile = passing.try_recv().is_ok();
+        let ended_meanwhile = !sink.events().is_empty();
+        holds.release_the_pass();
+
+        assert!(!answered_meanwhile, "the record pass still held");
+        assert!(!ended_meanwhile, "the answer waits behind the pass");
+        let passed = passing.recv_timeout(A_WHILE).unwrap().unwrap();
+        assert!(matches!(passed, Reply::PassFinished { .. }), "{passed:?}");
+        assert_eq!(sink.wait_for(1), vec![transfer_ended(1)]);
+    }
+
+    /// A cancel drops the call: it is never polled again, so its answer
+    /// is never posted, and the pass ends once, cancelled.
+    #[test]
+    fn a_cancelled_transfers_call_is_dropped_and_never_answers() {
+        let holds = Holds::new();
+        let sink = Recorder::default();
+        let actor = serving_a_stand_in(&holds, &sink);
+        actor.dispatch(1, Command::TransferPass).unwrap();
+        let background = Command::Lifecycle {
+            event: LifecycleEvent::Background,
+        };
+
+        let left = actor.dispatch(2, background).unwrap();
+        holds.release_the_call();
+        thread::sleep(A_MOMENT);
+
+        assert_eq!(left, Reply::Done);
+        assert!(!holds.landed.load(Ordering::SeqCst), "the call ran on");
+        assert_eq!(
+            sink.events(),
+            vec![CoreEvent::PassFinished {
+                command_id: 1,
+                ended: PassEnded::Cancelled,
+            }]
+        );
+    }
+
+    fn a_keystroke() -> Command {
+        Command::Edit {
+            note_id: "a note".to_owned(),
+            operation: Operation::InsertText {
+                at: 0,
+                text: "a".to_owned(),
+            },
+            view: 0,
+        }
+    }
+
+    fn transfer_ended(command_id: u32) -> CoreEvent {
+        CoreEvent::PassFinished {
+            command_id,
+            ended: PassEnded::Transfer {
+                transfer: Transfer {
+                    uploaded: 1,
+                    downloaded: 0,
+                    freed: 0,
+                    outcome: PassOutcome::Completed,
+                },
+            },
+        }
+    }
+
+    /// What the test holds of the stand-in: the transfer's call and the
+    /// record pass each wait until released, and each says how far it
+    /// got.
+    struct Holds {
+        call: Mutex<Option<oneshot::Sender<()>>>,
+        pass: Mutex<Option<oneshot::Sender<()>>>,
+        waits: Mutex<Option<(oneshot::Receiver<()>, oneshot::Receiver<()>)>>,
+        landed: Arc<AtomicBool>,
+        pass_started: Arc<AtomicBool>,
+    }
+
+    impl Holds {
+        fn new() -> Self {
+            let (call, call_waits) = oneshot::channel();
+            let (pass, pass_waits) = oneshot::channel();
+            Self {
+                call: Mutex::new(Some(call)),
+                pass: Mutex::new(Some(pass)),
+                waits: Mutex::new(Some((call_waits, pass_waits))),
+                landed: Arc::default(),
+                pass_started: Arc::default(),
+            }
+        }
+
+        fn release_the_call(&self) {
+            if let Some(call) = self.call.lock().unwrap().take() {
+                let _ = call.send(());
+            }
+        }
+
+        fn release_the_pass(&self) {
+            if let Some(pass) = self.pass.lock().unwrap().take() {
+                let _ = pass.send(());
+            }
+        }
+    }
+
+    type StandInCall = Pin<Box<dyn Future<Output = u64>>>;
+
+    /// The one ticket the stand-in's call carries.
+    const TICKET: u64 = 7;
+
+    /// A session whose transfer pass parks on a call that waits for the
+    /// test, and whose record pass waits for it too; a lifecycle event
+    /// cancels the transfer, and every other command answers `Done`.
+    struct StandIn {
+        call_waits: Option<oneshot::Receiver<()>>,
+        pass_waits: Option<oneshot::Receiver<()>>,
+        landed: Arc<AtomicBool>,
+        pass_started: Arc<AtomicBool>,
+        /// The pass in flight: the ticket it waits on, its command id.
+        parked: Option<u32>,
+        waiting: Option<StandInCall>,
+    }
+
+    impl StandIn {
+        fn transfer(&mut self, command_id: u32) -> Reply {
+            if self.parked.is_some() {
+                return Reply::Accepted;
+            }
+            self.parked = Some(command_id);
+            let waits = self.call_waits.take();
+            let landed = self.landed.clone();
+            self.waiting = Some(Box::pin(async move {
+                if let Some(waits) = waits {
+                    let _ = waits.await;
+                }
+                landed.store(true, Ordering::SeqCst);
+                TICKET
+            }));
+            Reply::Accepted
+        }
+
+        async fn record_pass(&mut self) -> Reply {
+            self.pass_started.store(true, Ordering::SeqCst);
+            if let Some(waits) = self.pass_waits.take() {
+                let _ = waits.await;
+            }
+            Reply::PassFinished {
+                outcome: PassOutcome::Completed,
+            }
+        }
+
+        fn cancel(&mut self) -> Vec<CoreEvent> {
+            self.waiting = None;
+            self.parked
+                .take()
+                .map(|command_id| CoreEvent::PassFinished {
+                    command_id,
+                    ended: PassEnded::Cancelled,
+                })
+                .into_iter()
+                .collect()
+        }
+    }
+
+    impl Served for StandIn {
+        type Call = StandInCall;
+        type Arrival = u64;
+
+        async fn dispatch(
+            &mut self,
+            command_id: u32,
+            command: Command,
+        ) -> (Reply, Vec<CoreEvent>) {
+            match command {
+                Command::TransferPass => {
+                    (self.transfer(command_id), Vec::new())
+                }
+                Command::SyncPass => (self.record_pass().await, Vec::new()),
+                Command::Lifecycle { .. } => (Reply::Done, self.cancel()),
+                _ => (Reply::Done, Vec::new()),
+            }
+        }
+
+        fn arrived(
+            &mut self,
+            ticket: u64,
+        ) -> impl Future<Output = Vec<CoreEvent>> {
+            let ended = match self.parked {
+                Some(command_id) if ticket == TICKET => {
+                    self.parked = None;
+                    vec![transfer_ended(command_id)]
+                }
+                _ => Vec::new(),
+            };
+            async move { ended }
+        }
+
+        fn take_call(&mut self) -> Option<(u64, StandInCall)> {
+            self.waiting.take().map(|call| (TICKET, call))
+        }
+
+        fn call_in_flight(&self) -> Option<u64> {
+            self.parked.map(|_| TICKET)
+        }
+    }
+
+    /// The loop, on a thread of its own, over a stand-in holding what
+    /// `holds` releases.
+    fn serving_a_stand_in(holds: &Holds, sink: &Recorder) -> Actor<u64> {
+        let (commands, inbox) = unbounded_channel();
+        let poster = commands.downgrade();
+        let (call_waits, pass_waits) =
+            holds.waits.lock().unwrap().take().unwrap();
+        let landed = holds.landed.clone();
+        let pass_started = holds.pass_started.clone();
+        let sink: Box<dyn EventSink> = Box::new(sink.clone());
+        thread::spawn(move || {
+            let session = StandIn {
+                call_waits: Some(call_waits),
+                pass_waits: Some(pass_waits),
+                landed,
+                pass_started,
+                parked: None,
+                waiting: None,
+            };
+            let store = Box::new(FakeStore::holding_nothing());
+            let serving = Serving {
+                session,
+                secrets: ShellSecrets::new(store),
+                sink,
+                poster,
+                call: None,
+            };
+            serve(inbox, &runtime().unwrap(), serving);
+        });
+        Actor { commands }
+    }
+
+    fn dispatched_in_the_background(
+        actor: &Actor<u64>,
+        command_id: u32,
+        command: Command,
+    ) -> Receiver<Result<Reply, CoreUnavailable>> {
+        let commanding = actor.clone();
+        let (told, answered) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = told.send(commanding.dispatch(command_id, command));
+        });
+        answered
+    }
+
+    /// The answer, if it came within `within`: a loop that is not
+    /// serving answers nothing.
+    fn answered_within(
+        actor: &Actor<u64>,
+        command_id: u32,
+        command: Command,
+        within: Duration,
+    ) -> Option<Reply> {
+        let answered = dispatched_in_the_background(actor, command_id, command);
+        answered.recv_timeout(within).ok().and_then(Result::ok)
+    }
+
+    fn wait_until(flag: &AtomicBool) {
+        let started = Instant::now();
+        while !flag.load(Ordering::SeqCst) {
+            assert!(started.elapsed() < A_WHILE, "it never happened");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
 
     /// Both orders leave the same end state, so the assertion has to be
     /// made **while the event is still in the sink**: the command is
@@ -488,6 +967,16 @@ mod tests {
     impl Recorder {
         fn events(&self) -> Vec<CoreEvent> {
             self.events.lock().unwrap().clone()
+        }
+
+        /// The events, once there are `count` of them.
+        fn wait_for(&self, count: usize) -> Vec<CoreEvent> {
+            let started = Instant::now();
+            while self.events().len() < count {
+                assert!(started.elapsed() < A_WHILE, "{:?}", self.events());
+                thread::sleep(Duration::from_millis(5));
+            }
+            self.events()
         }
     }
 

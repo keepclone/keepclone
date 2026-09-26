@@ -33,7 +33,7 @@ use keepclone_document::{Clock, Document, LoroDocument, Session};
 use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
     CADENCE, DAY, Device, Shell, TwoDevices, block_on, body, open_view, pass,
-    send, titled_note, type_body,
+    send, titled_note, transfer, type_body,
 };
 
 const WINDOW: usize = 50;
@@ -650,15 +650,17 @@ fn edit_once(
     took
 }
 
+/// One pass, timed. A transfer pass is timed with every call it makes
+/// sent and answered: the work of the whole pass, the steps together.
 fn timed(shell: &mut Shell, command: Command) -> Duration {
     let started = Instant::now();
-    let reply = send(shell, command);
+    let reply = match command {
+        Command::TransferPass => transfer(shell).0,
+        other => send(shell, other),
+    };
     let took = started.elapsed();
     assert!(
-        matches!(
-            reply,
-            Reply::PassFinished { .. } | Reply::TransferFinished { .. }
-        ),
+        matches!(reply, Reply::PassFinished { .. } | Reply::Accepted),
         "{reply:?}"
     );
     took

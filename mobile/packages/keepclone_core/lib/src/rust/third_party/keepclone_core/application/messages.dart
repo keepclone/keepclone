@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'messages.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What every device on the account reads.
 class AccountSettings {
@@ -560,6 +560,12 @@ sealed class Command with _$Command {
   /// The pictures owed in either direction. Beside the record flush and
   /// never inside it (ADR-0014 §7), so a ten-megabyte upload does not
   /// hold up the edit typed meanwhile.
+  ///
+  /// Answered [`Reply::Accepted`] at once: the pass waits at the network
+  /// without holding the core, and its end is a
+  /// [`CoreEvent::PassFinished`] naming this command. One pass is in
+  /// flight at a time; a second sent meanwhile is answered `Accepted`
+  /// and does nothing more.
   const factory Command.transferPass() = Command_TransferPass;
 
   /// What is not being sent and what could not be applied, as rows a
@@ -719,8 +725,9 @@ sealed class CoreEvent with _$CoreEvent {
       CoreEvent_NoticeRaised;
 
   /// A transfer pass landed the bytes of these pictures on this
-  /// device. One per pass that downloaded something, naming exactly
-  /// what it landed, and none for a pass that downloaded nothing.
+  /// device. One per step of the pass that landed a picture, naming
+  /// exactly what it landed, so a tile turns as its own picture
+  /// arrives; none for a step that landed nothing.
   ///
   /// It names hashes and no note, because a tile is keyed on its hash
   /// and the same picture may be drawn on a card, in an editor and in
@@ -728,6 +735,16 @@ sealed class CoreEvent with _$CoreEvent {
   /// so nothing else is raised for it.
   const factory CoreEvent.attachmentsArrived({required List<String> hashes}) =
       CoreEvent_AttachmentsArrived;
+
+  /// The pass [`Command::TransferPass`] `command_id` started is over,
+  /// and how. Exactly one per accepted pass, a cancelled one included,
+  /// raised last, after the pass's status: a wake-up, not the truth.
+  /// A shell resolves on the status and the schedule it reads next,
+  /// and stores none of this.
+  const factory CoreEvent.passFinished({
+    required int commandId,
+    required PassEnded ended,
+  }) = CoreEvent_PassFinished;
 
   /// The account's labels are not what this event last said they were:
   /// one was created, renamed, trashed, restored, deleted forever or
@@ -1556,6 +1573,24 @@ sealed class Origin with _$Origin {
 }
 
 @freezed
+sealed class PassEnded with _$PassEnded {
+  const PassEnded._();
+
+  /// The transfer ran to its end: what it moved and how it stopped.
+  const factory PassEnded.transfer({required Transfer transfer}) =
+      PassEnded_Transfer;
+
+  /// It ended in an error; what its steps committed stays.
+  const factory PassEnded.refused({required Failure failure}) =
+      PassEnded_Refused;
+
+  /// The shell went to the background or away, or signed out, while a
+  /// call was out: what its steps committed stays, the rest is owed,
+  /// and the call's answer, if it comes, writes nothing.
+  const factory PassEnded.cancelled() = PassEnded_Cancelled;
+}
+
+@freezed
 sealed class PassOutcome with _$PassOutcome {
   const PassOutcome._();
 
@@ -1717,6 +1752,12 @@ sealed class Reply with _$Reply {
   const factory Reply.window({required List<Card> cards}) = Reply_Window;
   const factory Reply.noteCreated({required String noteId}) = Reply_NoteCreated;
   const factory Reply.done() = Reply_Done;
+
+  /// The command was taken, and its work goes on without holding the
+  /// core: [`Command::TransferPass`]'s only answer. How it ended comes
+  /// as a [`CoreEvent::PassFinished`], and the status read after it is
+  /// the truth.
+  const factory Reply.accepted() = Reply_Accepted;
   const factory Reply.passFinished({required PassOutcome outcome}) =
       Reply_PassFinished;
   const factory Reply.trashWindow({required int days}) = Reply_TrashWindow;
@@ -1773,8 +1814,6 @@ sealed class Reply with _$Reply {
   }) = Reply_ApiKeyMinted;
   const factory Reply.status({required Status status}) = Reply_Status;
   const factory Reply.schedule({required Schedule schedule}) = Reply_Schedule;
-  const factory Reply.transferFinished({required Transfer transfer}) =
-      Reply_TransferFinished;
   const factory Reply.heldRows({
     required List<HeldRow> held,
     required List<QuarantinedRow> quarantined,
@@ -1811,7 +1850,10 @@ class Schedule {
   final PlatformInt64? nextPassAt;
 
   /// The same, for [`Command::TransferPass`]. It has its own due time
-  /// because it runs beside the record flush and not inside it.
+  /// because it runs beside the record flush and not inside it. `None`
+  /// also while a transfer pass is in flight: its end names the next
+  /// one, and the status read after [`CoreEvent::PassFinished`] shows
+  /// it.
   final PlatformInt64? nextTransferAt;
 
   /// When the core's own answer changes with nothing happening: the

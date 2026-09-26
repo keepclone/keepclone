@@ -12,14 +12,16 @@ mod two_devices;
 use keepclone_core::application::{
     AccountState, Activity, Command, CoreEvent, Delivery, Failure, Health,
     LifecycleEvent, Loudness, Note, NoteWithPicturesTooLarge, Operation,
-    Origin, PassOutcome, Remedy, Reply, Severity, Status, ViewFilter, ViewSort,
+    Origin, PassEnded, PassOutcome, Remedy, Reply, Severity, Status,
+    ViewFilter, ViewSort,
 };
 use keepclone_core::{Application, SettingValue};
 use two_devices::{
     CADENCE, DAY, PNG_HEADER, Shell, TwoDevices, attach, block_on, cards,
     checkpoint_on, create_label, create_note, label_names, labels_events,
-    lifecycle, open_view, pass, schedule, send, send_as, status, status_events,
-    sync, titled_note, type_body,
+    lifecycle, open_view, pass, pass_ended, schedule, send, send_as, status,
+    status_events, sync, titled_note, transfer, transfer_as, transferred,
+    type_body,
 };
 
 /// The loop the schedule runs on, as `sync_scheduler.dart` ran it.
@@ -210,19 +212,29 @@ fn a_command_that_reads_raises_no_status_changed() {
     }
 }
 
+/// Accepted at once, and what it moved said by the event that ends it,
+/// naming the command: a pass with nothing to move ends in its first
+/// step, before the answer.
 #[test]
-fn a_transfer_pass_answers_what_it_moved() {
+fn a_transfer_pass_is_accepted_and_its_end_says_what_it_moved() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
 
-    let reply = send(&mut shell, Command::TransferPass);
+    let (reply, events) = send_as(&mut shell, 7, Command::TransferPass);
 
-    let Reply::TransferFinished { transfer } = reply else {
-        panic!("the transfer pass was refused: {reply:?}");
+    assert_eq!(reply, Reply::Accepted);
+    let Some(CoreEvent::PassFinished { command_id, ended }) = events.last()
+    else {
+        panic!("the pass's end is its last event: {events:?}");
+    };
+    assert_eq!(*command_id, 7);
+    let PassEnded::Transfer { transfer } = ended else {
+        panic!("the transfer did not run to its end: {ended:?}");
     };
     assert_eq!(transfer.uploaded, 0);
     assert_eq!(transfer.downloaded, 0);
     assert_eq!(transfer.outcome, PassOutcome::Completed);
+    assert!(shell.take_call().is_none(), "nothing is left to send");
 }
 
 /// The two passes keep their own due times: the transfer pass runs beside
@@ -668,7 +680,7 @@ fn a_picture_the_account_stored_reads_delivered_and_the_pass_says_so() {
     let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
     let (note_id, _) = an_open_note_with_a_picture(&mut shell);
 
-    let (_, events) = send_as(&mut shell, 2, Command::TransferPass);
+    let (_, events) = transfer_as(&mut shell, 2);
 
     assert_eq!(on_card(&mut shell, &view_id, &note_id), Delivery::Delivered);
     assert_eq!(in_note(&mut shell, &note_id), Delivery::Delivered);
@@ -705,7 +717,7 @@ fn a_picture_refused_as_too_large_reads_too_large_and_leaves_health_alone() {
     let (note_id, _) = an_open_note_with_a_picture(&mut shell);
     let before = status(&mut shell);
 
-    let (_, events) = send_as(&mut shell, 2, Command::TransferPass);
+    let (_, events) = transfer_as(&mut shell, 2);
 
     let after = status(&mut shell);
     assert_card_and_note_moved(&events, &view_id, &note_id);
@@ -769,7 +781,7 @@ fn the_too_large_list_counts_live_pictures_and_leaves_the_trash_out() {
     };
     assert_eq!(send(&mut shell, trash), Reply::Done);
 
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
 
     assert_eq!(
         status(&mut shell).notes_with_pictures_too_large,
@@ -791,7 +803,7 @@ fn the_too_large_count_leaves_a_delivered_picture_out() {
     let large = [PNG_HEADER, &[0; 2000]].concat();
     attach_bytes(&mut shell, &note_id, large);
 
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
 
     assert_eq!(
         status(&mut shell).notes_with_pictures_too_large,
@@ -841,7 +853,7 @@ fn a_transfer_that_uploads_a_notes_only_owed_picture_takes_it_off() {
     let (note_id, _) = an_open_note_with_a_picture(&mut shell);
     assert_eq!(owed(&mut shell), vec![note_id]);
 
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
 
     assert!(owed(&mut shell).is_empty());
 }
@@ -853,12 +865,12 @@ fn a_note_stays_listed_while_one_of_its_two_pictures_is_still_owed() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
     let (note_id, _) = an_open_note_with_a_picture(&mut shell);
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
 
     attach_bytes(&mut shell, &note_id, png_numbered(1));
 
     assert_eq!(owed(&mut shell), vec![note_id]);
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
     assert!(owed(&mut shell).is_empty());
 }
 
@@ -872,7 +884,7 @@ fn a_note_holding_only_a_picture_refused_as_too_large_is_not_owed() {
     let (note_id, _) = an_open_note_with_a_picture(&mut shell);
     assert_eq!(owed(&mut shell), vec![note_id.clone()]);
 
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
 
     let answer = status(&mut shell);
     assert!(answer.notes_with_pictures_owed.is_empty());
@@ -937,7 +949,7 @@ fn a_note_with_an_owed_and_a_too_large_picture_is_in_both_lists() {
         },
     );
     attach_bytes(&mut shell, &note_id, [PNG_HEADER, &[0; 2000]].concat());
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
 
     attach_bytes(&mut shell, &note_id, png_numbered(3));
 
@@ -1015,7 +1027,7 @@ fn a_transfer_on_a_full_account_leaves_the_owed_list_as_it_was() {
     sync(&mut shell);
     assert_eq!(status(&mut shell).account_state, AccountState::Full);
 
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
 
     assert_eq!(owed(&mut shell), vec![note_id]);
 }
@@ -1075,7 +1087,7 @@ fn a_picture_deleted_on_the_account_reads_delivered() {
     let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
     devices.server.delete_blob(&hash);
 
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
 
     assert_eq!(on_card(&mut shell, &view_id, &note_id), Delivery::Delivered);
     assert_eq!(in_note(&mut shell, &note_id), Delivery::Delivered);
@@ -1129,7 +1141,7 @@ fn a_note_held_open_is_counted_across_a_keystroke_a_pass_and_a_transfer() {
     devices.clock.advance(CADENCE * 2);
     sync(&mut shell);
     counted.push(status(&mut shell).attachments_not_on_device);
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
     counted.push(status(&mut shell).attachments_not_on_device);
     type_into(&mut shell, &note_id, "z");
     counted.push(status(&mut shell).attachments_not_on_device);
@@ -1137,8 +1149,9 @@ fn a_note_held_open_is_counted_across_a_keystroke_a_pass_and_a_transfer() {
     assert_eq!(counted, [1, 1, 1, 0, 0]);
 }
 
-/// One event per pass, naming what landed and nothing else, and in the
-/// fixed order: what moved first, the arrivals, the summary last.
+/// One arrival per step that landed a picture, naming it and nothing
+/// else, and each step in the fixed order: what moved first, the
+/// arrival, the step's status; the pass's end after all of them.
 #[test]
 fn a_pass_that_downloads_one_picture_raises_one_arrival_naming_it() {
     let devices = TwoDevices::new();
@@ -1152,7 +1165,7 @@ fn a_pass_that_downloads_one_picture_raises_one_arrival_naming_it() {
     sync(&mut shell);
     let (ours, _) = an_open_note_with_a_picture(&mut shell);
 
-    let (_, events) = send_as(&mut shell, 2, Command::TransferPass);
+    let (_, events) = transfer_as(&mut shell, 2);
 
     let arrived = CoreEvent::AttachmentsArrived {
         hashes: vec![arriving],
@@ -1166,12 +1179,18 @@ fn a_pass_that_downloads_one_picture_raises_one_arrival_naming_it() {
             if *note_id == ours)
     });
     let arrival = position(&events, |event| *event == arrived);
-    let summary =
-        position(&events, |event| matches!(event, CoreEvent::StatusChanged));
-    assert!(
-        view < note && note < arrival && arrival < summary,
-        "{events:?}"
-    );
+    let status_after = |from: usize| {
+        from + position(&events[from..], |event| {
+            matches!(event, CoreEvent::StatusChanged)
+        })
+    };
+    let ended = position(&events, |event| {
+        matches!(event, CoreEvent::PassFinished { .. })
+    });
+    assert!(view < note && note < status_after(note), "{events:?}");
+    assert!(status_after(note) < arrival, "{events:?}");
+    assert!(arrival < status_after(arrival), "{events:?}");
+    assert_eq!(ended, events.len() - 1, "{events:?}");
 }
 
 #[test]
@@ -1180,7 +1199,7 @@ fn a_pass_that_downloads_nothing_raises_no_arrival() {
     let mut shell = devices.shell();
     an_open_note_with_a_picture(&mut shell);
 
-    let (_, events) = send_as(&mut shell, 2, Command::TransferPass);
+    let (_, events) = transfer_as(&mut shell, 2);
 
     assert!(arrivals(&events).is_empty(), "{events:?}");
 }
@@ -1860,9 +1879,10 @@ fn a_transfer_refused_at_the_full_account(
     command_id: u32,
 ) -> (Reply, Vec<CoreEvent>) {
     devices.server.answer_storage_reads_with(Some(418));
-    let answered = send_as(shell, command_id, Command::TransferPass);
+    let answered = transfer_as(shell, command_id);
     devices.server.answer_storage_reads_with(None);
-    assert!(matches!(answered.0, Reply::Refused { .. }), "{answered:?}");
+    let ended = pass_ended(&answered.1);
+    assert!(matches!(ended, PassEnded::Refused { .. }), "{answered:?}");
     answered
 }
 
@@ -1893,8 +1913,10 @@ fn a_refused_transfer_announces_the_open_note_whose_picture_it_stored() {
             if *id == view_id)
     });
     let note = position(&events, |event| *event == stored_moved);
-    let summary =
-        position(&events, |event| matches!(event, CoreEvent::StatusChanged));
+    let summary = note
+        + position(&events[note..], |event| {
+            matches!(event, CoreEvent::StatusChanged)
+        });
     assert!(view < note && note < summary, "{events:?}");
     assert_eq!(in_note(&mut shell, &stored), Delivery::Delivered);
     assert_eq!(in_note(&mut shell, &waiting), Delivery::Owed);
@@ -1957,7 +1979,7 @@ fn a_refused_transfer_does_not_announce_what_the_one_before_it_moved() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
     an_open_note_with_a_picture(&mut shell);
-    send_as(&mut shell, 2, Command::TransferPass);
+    transfer_as(&mut shell, 2);
     an_open_note_holding(&mut shell, a_large_png());
     let no_room = devices.server.total_bytes();
     devices.server.set_limit_bytes(Some(no_room));
@@ -1968,10 +1990,11 @@ fn a_refused_transfer_does_not_announce_what_the_one_before_it_moved() {
     assert!(note_events(&events).is_empty(), "{events:?}");
 }
 
-/// The activity is what a finished pass earned: a refused transfer that
-/// stored a picture still enters none.
+/// The activity is each step's own (ADR-0032 §4): a refused transfer
+/// that stored a picture before the refusal showed the upload, for the
+/// floor, and the refusal is the pass's end, not an answer.
 #[test]
-fn a_refused_transfer_answers_the_refusal_and_enters_no_activity() {
+fn a_refused_transfer_keeps_the_activity_its_stored_upload_earned() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
     an_open_note_with_a_picture(&mut shell);
@@ -1983,7 +2006,9 @@ fn a_refused_transfer_answers_the_refusal_and_enters_no_activity() {
     let (reply, _) =
         a_transfer_refused_at_the_full_account(&devices, &mut shell, 2);
 
-    assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
+    assert_eq!(reply, Reply::Accepted);
+    assert_eq!(status(&mut shell).activity, Activity::Uploading);
+    devices.clock.advance(1_000);
     assert_eq!(status(&mut shell).activity, Activity::Idle);
 }
 
@@ -2008,16 +2033,13 @@ fn a_transfer_answered(
     status: u16,
 ) -> (Reply, Vec<CoreEvent>) {
     devices.server.answer_every_request_with(Some(status));
-    let answered = send_as(shell, 2, Command::TransferPass);
+    let answered = transfer_as(shell, 2);
     devices.server.answer_every_request_with(None);
     answered
 }
 
-fn transfer_outcome(reply: &Reply) -> PassOutcome {
-    match reply {
-        Reply::TransferFinished { transfer } => transfer.outcome,
-        other => panic!("the transfer was refused: {other:?}"),
-    }
+fn transfer_outcome(events: &[CoreEvent]) -> PassOutcome {
+    transferred(events).outcome
 }
 
 /// ADR-0032: the notes synced and the picture did not, so the status is
@@ -2028,13 +2050,15 @@ fn a_transfer_the_server_answers_unavailable_is_a_failed_attempt() {
     let mut shell = devices.shell();
     a_picture_owed_after_a_completed_pass(&devices, &mut shell);
 
-    let (reply, events) = a_transfer_answered(&devices, &mut shell, 503);
+    let (_, events) = a_transfer_answered(&devices, &mut shell, 503);
 
     assert_eq!(
-        transfer_outcome(&reply),
+        transfer_outcome(&events),
         PassOutcome::ServerUnavailable { status: 503 }
     );
-    assert_eq!(status_events(&events), 1, "{events:?}");
+    // One as the upload goes out and the schedule names no transfer, one
+    // as the pass ends in the failure.
+    assert_eq!(status_events(&events), 2, "{events:?}");
     assert_a_failed_attempt(&status(&mut shell));
 }
 
@@ -2050,7 +2074,7 @@ fn only_a_transfer_that_completes_clears_a_failed_transfer() {
 
     assert_eq!(sync(&mut shell), PassOutcome::Completed);
     let after_the_pass = status(&mut shell);
-    send_as(&mut shell, 3, Command::TransferPass);
+    transfer_as(&mut shell, 3);
     let after_the_transfer = status(&mut shell);
 
     assert_eq!(after_the_pass.health, Health::Blocked);
@@ -2066,9 +2090,9 @@ fn a_transfer_that_cannot_reach_the_server_reads_offline() {
     a_picture_owed_after_a_completed_pass(&devices, &mut shell);
     devices.server.set_unreachable(true);
 
-    let (reply, _) = send_as(&mut shell, 2, Command::TransferPass);
+    let (_, events) = transfer_as(&mut shell, 2);
 
-    assert_eq!(transfer_outcome(&reply), PassOutcome::Unreachable);
+    assert_eq!(transfer_outcome(&events), PassOutcome::Unreachable);
     let answer = status(&mut shell);
     assert!(answer.is_offline);
     assert!(answer.last_attempt_failed);
@@ -2104,9 +2128,9 @@ fn an_upload_refused_with_an_unread_status_is_a_failed_attempt() {
     let mut shell = devices.shell();
     let note_id = a_picture_owed_after_a_completed_pass(&devices, &mut shell);
 
-    let (reply, _) = a_transfer_answered(&devices, &mut shell, 400);
+    let (_, events) = a_transfer_answered(&devices, &mut shell, 400);
 
-    assert_eq!(transfer_outcome(&reply), PassOutcome::Completed);
+    assert_eq!(transfer_outcome(&events), PassOutcome::Completed);
     assert_eq!(in_note(&mut shell, &note_id), Delivery::Owed);
     assert_a_failed_attempt(&status(&mut shell));
 }
@@ -2122,9 +2146,9 @@ fn a_transfer_that_asks_nothing_leaves_the_device_offline() {
     devices.clock.advance(CADENCE);
     assert_eq!(sync(&mut shell), PassOutcome::Unreachable);
 
-    let (reply, _) = send_as(&mut shell, 2, Command::TransferPass);
+    let (_, events) = transfer_as(&mut shell, 2);
 
-    assert_eq!(transfer_outcome(&reply), PassOutcome::Completed);
+    assert_eq!(transfer_outcome(&events), PassOutcome::Completed);
     let answer = status(&mut shell);
     assert!(answer.is_offline);
     assert!(answer.last_attempt_failed);
@@ -2146,10 +2170,8 @@ fn rows_a_tick_decodes(
         send(shell, Command::SyncPass),
         Reply::PassFinished { .. }
     ));
-    assert!(matches!(
-        send(shell, Command::TransferPass),
-        Reply::TransferFinished { .. }
-    ));
+    let (_, events) = transfer(shell);
+    assert!(matches!(pass_ended(&events), PassEnded::Transfer { .. }));
     type_into(shell, note_id, "y");
     shell.note_rows_decoded() - before
 }
@@ -2185,7 +2207,7 @@ fn a_transfer_that_moves_no_picture_decodes_no_note_once_indexed() {
     sync(&mut shell);
     let before = shell.note_rows_decoded();
 
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
 
     assert_eq!(shell.note_rows_decoded() - before, 0);
 }

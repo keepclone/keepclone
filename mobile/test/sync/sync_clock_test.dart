@@ -78,6 +78,37 @@ void main() {
     });
   });
 
+  test('a transfer frees the clock at once, and the next is asked only '
+      'once a schedule read names one again', () {
+    return _run((timers, core, clock) async {
+      // The core answers the transfer `Accepted` and keeps the pass in
+      // flight, so the schedule read after it names none; the read that
+      // follows its end's `StatusChanged` names the next.
+      core.schedules = [
+        _in(timers, transfer: 1000),
+        _in(timers, pass: 2000),
+        const Schedule(),
+        _in(timers, transfer: 33000),
+        const Schedule(),
+      ];
+
+      await clock.reArm();
+      await timers.advance(const Duration(seconds: 1), _drain);
+      check(core.transfers).equals(1);
+      await timers.advance(const Duration(seconds: 1), _drain);
+      check(
+        core.passes,
+        because: 'the clock is free while the pictures move',
+      ).equals(1);
+      await timers.advance(const Duration(seconds: 30), _drain);
+      check(core.transfers, because: 'no schedule named another').equals(1);
+
+      await clock.reArm();
+      await timers.advance(const Duration(seconds: 1), _drain);
+      check(core.transfers).equals(2);
+    });
+  });
+
   test('the schedule is read again after every pass', () {
     return _run((timers, core, clock) async {
       core.schedules = [
@@ -371,14 +402,7 @@ final class _CountingCore {
 
   Reply _transfer() {
     transfers++;
-    return const Reply.transferFinished(
-      transfer: Transfer(
-        uploaded: 0,
-        downloaded: 0,
-        freed: 0,
-        outcome: PassOutcome.completed(),
-      ),
-    );
+    return const Reply.accepted();
   }
 
   Reply _schedule() {

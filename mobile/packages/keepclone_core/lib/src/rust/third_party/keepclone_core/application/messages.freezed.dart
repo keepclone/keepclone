@@ -4432,7 +4432,7 @@ extension CoreEventPatterns on CoreEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_ViewChanged value)?  viewChanged,TResult Function( CoreEvent_NoteChanged value)?  noteChanged,TResult Function( CoreEvent_StatusChanged value)?  statusChanged,TResult Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,TResult Function( CoreEvent_LabelsChanged value)?  labelsChanged,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_ViewChanged value)?  viewChanged,TResult Function( CoreEvent_NoteChanged value)?  noteChanged,TResult Function( CoreEvent_StatusChanged value)?  statusChanged,TResult Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,TResult Function( CoreEvent_PassFinished value)?  passFinished,TResult Function( CoreEvent_LabelsChanged value)?  labelsChanged,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
@@ -4441,7 +4441,8 @@ return noteChanged(_that);case CoreEvent_StatusChanged() when statusChanged != n
 return statusChanged(_that);case CoreEvent_PhaseChanged() when phaseChanged != null:
 return phaseChanged(_that);case CoreEvent_NoticeRaised() when noticeRaised != null:
 return noticeRaised(_that);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
-return attachmentsArrived(_that);case CoreEvent_LabelsChanged() when labelsChanged != null:
+return attachmentsArrived(_that);case CoreEvent_PassFinished() when passFinished != null:
+return passFinished(_that);case CoreEvent_LabelsChanged() when labelsChanged != null:
 return labelsChanged(_that);case _:
   return orElse();
 
@@ -4460,7 +4461,7 @@ return labelsChanged(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_ViewChanged value)  viewChanged,required TResult Function( CoreEvent_NoteChanged value)  noteChanged,required TResult Function( CoreEvent_StatusChanged value)  statusChanged,required TResult Function( CoreEvent_PhaseChanged value)  phaseChanged,required TResult Function( CoreEvent_NoticeRaised value)  noticeRaised,required TResult Function( CoreEvent_AttachmentsArrived value)  attachmentsArrived,required TResult Function( CoreEvent_LabelsChanged value)  labelsChanged,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_ViewChanged value)  viewChanged,required TResult Function( CoreEvent_NoteChanged value)  noteChanged,required TResult Function( CoreEvent_StatusChanged value)  statusChanged,required TResult Function( CoreEvent_PhaseChanged value)  phaseChanged,required TResult Function( CoreEvent_NoticeRaised value)  noticeRaised,required TResult Function( CoreEvent_AttachmentsArrived value)  attachmentsArrived,required TResult Function( CoreEvent_PassFinished value)  passFinished,required TResult Function( CoreEvent_LabelsChanged value)  labelsChanged,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged():
@@ -4469,7 +4470,8 @@ return noteChanged(_that);case CoreEvent_StatusChanged():
 return statusChanged(_that);case CoreEvent_PhaseChanged():
 return phaseChanged(_that);case CoreEvent_NoticeRaised():
 return noticeRaised(_that);case CoreEvent_AttachmentsArrived():
-return attachmentsArrived(_that);case CoreEvent_LabelsChanged():
+return attachmentsArrived(_that);case CoreEvent_PassFinished():
+return passFinished(_that);case CoreEvent_LabelsChanged():
 return labelsChanged(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
@@ -4484,7 +4486,7 @@ return labelsChanged(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_ViewChanged value)?  viewChanged,TResult? Function( CoreEvent_NoteChanged value)?  noteChanged,TResult? Function( CoreEvent_StatusChanged value)?  statusChanged,TResult? Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult? Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult? Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,TResult? Function( CoreEvent_LabelsChanged value)?  labelsChanged,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_ViewChanged value)?  viewChanged,TResult? Function( CoreEvent_NoteChanged value)?  noteChanged,TResult? Function( CoreEvent_StatusChanged value)?  statusChanged,TResult? Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult? Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult? Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,TResult? Function( CoreEvent_PassFinished value)?  passFinished,TResult? Function( CoreEvent_LabelsChanged value)?  labelsChanged,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
@@ -4493,7 +4495,8 @@ return noteChanged(_that);case CoreEvent_StatusChanged() when statusChanged != n
 return statusChanged(_that);case CoreEvent_PhaseChanged() when phaseChanged != null:
 return phaseChanged(_that);case CoreEvent_NoticeRaised() when noticeRaised != null:
 return noticeRaised(_that);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
-return attachmentsArrived(_that);case CoreEvent_LabelsChanged() when labelsChanged != null:
+return attachmentsArrived(_that);case CoreEvent_PassFinished() when passFinished != null:
+return passFinished(_that);case CoreEvent_LabelsChanged() when labelsChanged != null:
 return labelsChanged(_that);case _:
   return null;
 
@@ -4511,7 +4514,7 @@ return labelsChanged(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult Function( String noteId,  Origin origin)?  noteChanged,TResult Function()?  statusChanged,TResult Function( Phase phase)?  phaseChanged,TResult Function( Notice notice)?  noticeRaised,TResult Function( List<String> hashes)?  attachmentsArrived,TResult Function()?  labelsChanged,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult Function( String noteId,  Origin origin)?  noteChanged,TResult Function()?  statusChanged,TResult Function( Phase phase)?  phaseChanged,TResult Function( Notice notice)?  noticeRaised,TResult Function( List<String> hashes)?  attachmentsArrived,TResult Function( int commandId,  PassEnded ended)?  passFinished,TResult Function()?  labelsChanged,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
 return viewChanged(_that.viewId,_that.from,_that.to,_that.origin);case CoreEvent_NoteChanged() when noteChanged != null:
@@ -4519,7 +4522,8 @@ return noteChanged(_that.noteId,_that.origin);case CoreEvent_StatusChanged() whe
 return statusChanged();case CoreEvent_PhaseChanged() when phaseChanged != null:
 return phaseChanged(_that.phase);case CoreEvent_NoticeRaised() when noticeRaised != null:
 return noticeRaised(_that.notice);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
-return attachmentsArrived(_that.hashes);case CoreEvent_LabelsChanged() when labelsChanged != null:
+return attachmentsArrived(_that.hashes);case CoreEvent_PassFinished() when passFinished != null:
+return passFinished(_that.commandId,_that.ended);case CoreEvent_LabelsChanged() when labelsChanged != null:
 return labelsChanged();case _:
   return orElse();
 
@@ -4538,7 +4542,7 @@ return labelsChanged();case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String viewId,  int from,  int to,  Origin origin)  viewChanged,required TResult Function( String noteId,  Origin origin)  noteChanged,required TResult Function()  statusChanged,required TResult Function( Phase phase)  phaseChanged,required TResult Function( Notice notice)  noticeRaised,required TResult Function( List<String> hashes)  attachmentsArrived,required TResult Function()  labelsChanged,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String viewId,  int from,  int to,  Origin origin)  viewChanged,required TResult Function( String noteId,  Origin origin)  noteChanged,required TResult Function()  statusChanged,required TResult Function( Phase phase)  phaseChanged,required TResult Function( Notice notice)  noticeRaised,required TResult Function( List<String> hashes)  attachmentsArrived,required TResult Function( int commandId,  PassEnded ended)  passFinished,required TResult Function()  labelsChanged,}) {final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged():
 return viewChanged(_that.viewId,_that.from,_that.to,_that.origin);case CoreEvent_NoteChanged():
@@ -4546,7 +4550,8 @@ return noteChanged(_that.noteId,_that.origin);case CoreEvent_StatusChanged():
 return statusChanged();case CoreEvent_PhaseChanged():
 return phaseChanged(_that.phase);case CoreEvent_NoticeRaised():
 return noticeRaised(_that.notice);case CoreEvent_AttachmentsArrived():
-return attachmentsArrived(_that.hashes);case CoreEvent_LabelsChanged():
+return attachmentsArrived(_that.hashes);case CoreEvent_PassFinished():
+return passFinished(_that.commandId,_that.ended);case CoreEvent_LabelsChanged():
 return labelsChanged();}
 }
 /// A variant of `when` that fallback to returning `null`
@@ -4561,7 +4566,7 @@ return labelsChanged();}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult? Function( String noteId,  Origin origin)?  noteChanged,TResult? Function()?  statusChanged,TResult? Function( Phase phase)?  phaseChanged,TResult? Function( Notice notice)?  noticeRaised,TResult? Function( List<String> hashes)?  attachmentsArrived,TResult? Function()?  labelsChanged,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult? Function( String noteId,  Origin origin)?  noteChanged,TResult? Function()?  statusChanged,TResult? Function( Phase phase)?  phaseChanged,TResult? Function( Notice notice)?  noticeRaised,TResult? Function( List<String> hashes)?  attachmentsArrived,TResult? Function( int commandId,  PassEnded ended)?  passFinished,TResult? Function()?  labelsChanged,}) {final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
 return viewChanged(_that.viewId,_that.from,_that.to,_that.origin);case CoreEvent_NoteChanged() when noteChanged != null:
@@ -4569,7 +4574,8 @@ return noteChanged(_that.noteId,_that.origin);case CoreEvent_StatusChanged() whe
 return statusChanged();case CoreEvent_PhaseChanged() when phaseChanged != null:
 return phaseChanged(_that.phase);case CoreEvent_NoticeRaised() when noticeRaised != null:
 return noticeRaised(_that.notice);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
-return attachmentsArrived(_that.hashes);case CoreEvent_LabelsChanged() when labelsChanged != null:
+return attachmentsArrived(_that.hashes);case CoreEvent_PassFinished() when passFinished != null:
+return passFinished(_that.commandId,_that.ended);case CoreEvent_LabelsChanged() when labelsChanged != null:
 return labelsChanged();case _:
   return null;
 
@@ -4979,6 +4985,83 @@ as List<String>,
 }
 
 
+}
+
+/// @nodoc
+
+
+class CoreEvent_PassFinished extends CoreEvent {
+  const CoreEvent_PassFinished({required this.commandId, required this.ended}): super._();
+  
+
+ final  int commandId;
+ final  PassEnded ended;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_PassFinishedCopyWith<CoreEvent_PassFinished> get copyWith => _$CoreEvent_PassFinishedCopyWithImpl<CoreEvent_PassFinished>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_PassFinished&&(identical(other.commandId, commandId) || other.commandId == commandId)&&(identical(other.ended, ended) || other.ended == ended));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,commandId,ended);
+
+@override
+String toString() {
+  return 'CoreEvent.passFinished(commandId: $commandId, ended: $ended)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_PassFinishedCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_PassFinishedCopyWith(CoreEvent_PassFinished value, $Res Function(CoreEvent_PassFinished) _then) = _$CoreEvent_PassFinishedCopyWithImpl;
+@useResult
+$Res call({
+ int commandId, PassEnded ended
+});
+
+
+$PassEndedCopyWith<$Res> get ended;
+
+}
+/// @nodoc
+class _$CoreEvent_PassFinishedCopyWithImpl<$Res>
+    implements $CoreEvent_PassFinishedCopyWith<$Res> {
+  _$CoreEvent_PassFinishedCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_PassFinished _self;
+  final $Res Function(CoreEvent_PassFinished) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? commandId = null,Object? ended = null,}) {
+  return _then(CoreEvent_PassFinished(
+commandId: null == commandId ? _self.commandId : commandId // ignore: cast_nullable_to_non_nullable
+as int,ended: null == ended ? _self.ended : ended // ignore: cast_nullable_to_non_nullable
+as PassEnded,
+  ));
+}
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$PassEndedCopyWith<$Res> get ended {
+  
+  return $PassEndedCopyWith<$Res>(_self.ended, (value) {
+    return _then(_self.copyWith(ended: value));
+  });
+}
 }
 
 /// @nodoc
@@ -10023,6 +10106,345 @@ String toString() {
 
 
 /// @nodoc
+mixin _$PassEnded {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PassEnded);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'PassEnded()';
+}
+
+
+}
+
+/// @nodoc
+class $PassEndedCopyWith<$Res>  {
+$PassEndedCopyWith(PassEnded _, $Res Function(PassEnded) __);
+}
+
+
+/// Adds pattern-matching-related methods to [PassEnded].
+extension PassEndedPatterns on PassEnded {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PassEnded_Transfer value)?  transfer,TResult Function( PassEnded_Refused value)?  refused,TResult Function( PassEnded_Cancelled value)?  cancelled,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case PassEnded_Transfer() when transfer != null:
+return transfer(_that);case PassEnded_Refused() when refused != null:
+return refused(_that);case PassEnded_Cancelled() when cancelled != null:
+return cancelled(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PassEnded_Transfer value)  transfer,required TResult Function( PassEnded_Refused value)  refused,required TResult Function( PassEnded_Cancelled value)  cancelled,}){
+final _that = this;
+switch (_that) {
+case PassEnded_Transfer():
+return transfer(_that);case PassEnded_Refused():
+return refused(_that);case PassEnded_Cancelled():
+return cancelled(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PassEnded_Transfer value)?  transfer,TResult? Function( PassEnded_Refused value)?  refused,TResult? Function( PassEnded_Cancelled value)?  cancelled,}){
+final _that = this;
+switch (_that) {
+case PassEnded_Transfer() when transfer != null:
+return transfer(_that);case PassEnded_Refused() when refused != null:
+return refused(_that);case PassEnded_Cancelled() when cancelled != null:
+return cancelled(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( Transfer transfer)?  transfer,TResult Function( Failure failure)?  refused,TResult Function()?  cancelled,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case PassEnded_Transfer() when transfer != null:
+return transfer(_that.transfer);case PassEnded_Refused() when refused != null:
+return refused(_that.failure);case PassEnded_Cancelled() when cancelled != null:
+return cancelled();case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( Transfer transfer)  transfer,required TResult Function( Failure failure)  refused,required TResult Function()  cancelled,}) {final _that = this;
+switch (_that) {
+case PassEnded_Transfer():
+return transfer(_that.transfer);case PassEnded_Refused():
+return refused(_that.failure);case PassEnded_Cancelled():
+return cancelled();}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( Transfer transfer)?  transfer,TResult? Function( Failure failure)?  refused,TResult? Function()?  cancelled,}) {final _that = this;
+switch (_that) {
+case PassEnded_Transfer() when transfer != null:
+return transfer(_that.transfer);case PassEnded_Refused() when refused != null:
+return refused(_that.failure);case PassEnded_Cancelled() when cancelled != null:
+return cancelled();case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class PassEnded_Transfer extends PassEnded {
+  const PassEnded_Transfer({required this.transfer}): super._();
+  
+
+ final  Transfer transfer;
+
+/// Create a copy of PassEnded
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PassEnded_TransferCopyWith<PassEnded_Transfer> get copyWith => _$PassEnded_TransferCopyWithImpl<PassEnded_Transfer>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PassEnded_Transfer&&(identical(other.transfer, transfer) || other.transfer == transfer));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,transfer);
+
+@override
+String toString() {
+  return 'PassEnded.transfer(transfer: $transfer)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PassEnded_TransferCopyWith<$Res> implements $PassEndedCopyWith<$Res> {
+  factory $PassEnded_TransferCopyWith(PassEnded_Transfer value, $Res Function(PassEnded_Transfer) _then) = _$PassEnded_TransferCopyWithImpl;
+@useResult
+$Res call({
+ Transfer transfer
+});
+
+
+
+
+}
+/// @nodoc
+class _$PassEnded_TransferCopyWithImpl<$Res>
+    implements $PassEnded_TransferCopyWith<$Res> {
+  _$PassEnded_TransferCopyWithImpl(this._self, this._then);
+
+  final PassEnded_Transfer _self;
+  final $Res Function(PassEnded_Transfer) _then;
+
+/// Create a copy of PassEnded
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? transfer = null,}) {
+  return _then(PassEnded_Transfer(
+transfer: null == transfer ? _self.transfer : transfer // ignore: cast_nullable_to_non_nullable
+as Transfer,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PassEnded_Refused extends PassEnded {
+  const PassEnded_Refused({required this.failure}): super._();
+  
+
+ final  Failure failure;
+
+/// Create a copy of PassEnded
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PassEnded_RefusedCopyWith<PassEnded_Refused> get copyWith => _$PassEnded_RefusedCopyWithImpl<PassEnded_Refused>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PassEnded_Refused&&(identical(other.failure, failure) || other.failure == failure));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,failure);
+
+@override
+String toString() {
+  return 'PassEnded.refused(failure: $failure)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PassEnded_RefusedCopyWith<$Res> implements $PassEndedCopyWith<$Res> {
+  factory $PassEnded_RefusedCopyWith(PassEnded_Refused value, $Res Function(PassEnded_Refused) _then) = _$PassEnded_RefusedCopyWithImpl;
+@useResult
+$Res call({
+ Failure failure
+});
+
+
+$FailureCopyWith<$Res> get failure;
+
+}
+/// @nodoc
+class _$PassEnded_RefusedCopyWithImpl<$Res>
+    implements $PassEnded_RefusedCopyWith<$Res> {
+  _$PassEnded_RefusedCopyWithImpl(this._self, this._then);
+
+  final PassEnded_Refused _self;
+  final $Res Function(PassEnded_Refused) _then;
+
+/// Create a copy of PassEnded
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? failure = null,}) {
+  return _then(PassEnded_Refused(
+failure: null == failure ? _self.failure : failure // ignore: cast_nullable_to_non_nullable
+as Failure,
+  ));
+}
+
+/// Create a copy of PassEnded
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$FailureCopyWith<$Res> get failure {
+  
+  return $FailureCopyWith<$Res>(_self.failure, (value) {
+    return _then(_self.copyWith(failure: value));
+  });
+}
+}
+
+/// @nodoc
+
+
+class PassEnded_Cancelled extends PassEnded {
+  const PassEnded_Cancelled(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PassEnded_Cancelled);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'PassEnded.cancelled()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
 mixin _$PassOutcome {
 
 
@@ -10734,7 +11156,7 @@ extension ReplyPatterns on Reply {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Reply_Started value)?  started,TResult Function( Reply_ViewOpened value)?  viewOpened,TResult Function( Reply_ViewClosed value)?  viewClosed,TResult Function( Reply_Counted value)?  counted,TResult Function( Reply_Window value)?  window,TResult Function( Reply_NoteCreated value)?  noteCreated,TResult Function( Reply_Done value)?  done,TResult Function( Reply_PassFinished value)?  passFinished,TResult Function( Reply_TrashWindow value)?  trashWindow,TResult Function( Reply_Refused value)?  refused,TResult Function( Reply_NoteRead value)?  noteRead,TResult Function( Reply_Edited value)?  edited,TResult Function( Reply_CaretHeld value)?  caretHeld,TResult Function( Reply_CaretAt value)?  caretAt,TResult Function( Reply_Bytes value)?  bytes,TResult Function( Reply_Phase value)?  phase,TResult Function( Reply_ServerDescribed value)?  serverDescribed,TResult Function( Reply_AccountCreated value)?  accountCreated,TResult Function( Reply_Enrolled value)?  enrolled,TResult Function( Reply_Opened value)?  opened,TResult Function( Reply_Passphrase value)?  passphrase,TResult Function( Reply_KeysRestored value)?  keysRestored,TResult Function( Reply_RecoveryKit value)?  recoveryKit,TResult Function( Reply_ApiKeys value)?  apiKeys,TResult Function( Reply_ApiKeyMinted value)?  apiKeyMinted,TResult Function( Reply_Status value)?  status,TResult Function( Reply_Schedule value)?  schedule,TResult Function( Reply_TransferFinished value)?  transferFinished,TResult Function( Reply_HeldRows value)?  heldRows,TResult Function( Reply_Notices value)?  notices,TResult Function( Reply_Settings value)?  settings,TResult Function( Reply_TrashDueUnder value)?  trashDueUnder,TResult Function( Reply_Labels value)?  labels,TResult Function( Reply_LabelsCarried value)?  labelsCarried,TResult Function( Reply_LabelCreated value)?  labelCreated,TResult Function( Reply_Devices value)?  devices,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Reply_Started value)?  started,TResult Function( Reply_ViewOpened value)?  viewOpened,TResult Function( Reply_ViewClosed value)?  viewClosed,TResult Function( Reply_Counted value)?  counted,TResult Function( Reply_Window value)?  window,TResult Function( Reply_NoteCreated value)?  noteCreated,TResult Function( Reply_Done value)?  done,TResult Function( Reply_Accepted value)?  accepted,TResult Function( Reply_PassFinished value)?  passFinished,TResult Function( Reply_TrashWindow value)?  trashWindow,TResult Function( Reply_Refused value)?  refused,TResult Function( Reply_NoteRead value)?  noteRead,TResult Function( Reply_Edited value)?  edited,TResult Function( Reply_CaretHeld value)?  caretHeld,TResult Function( Reply_CaretAt value)?  caretAt,TResult Function( Reply_Bytes value)?  bytes,TResult Function( Reply_Phase value)?  phase,TResult Function( Reply_ServerDescribed value)?  serverDescribed,TResult Function( Reply_AccountCreated value)?  accountCreated,TResult Function( Reply_Enrolled value)?  enrolled,TResult Function( Reply_Opened value)?  opened,TResult Function( Reply_Passphrase value)?  passphrase,TResult Function( Reply_KeysRestored value)?  keysRestored,TResult Function( Reply_RecoveryKit value)?  recoveryKit,TResult Function( Reply_ApiKeys value)?  apiKeys,TResult Function( Reply_ApiKeyMinted value)?  apiKeyMinted,TResult Function( Reply_Status value)?  status,TResult Function( Reply_Schedule value)?  schedule,TResult Function( Reply_HeldRows value)?  heldRows,TResult Function( Reply_Notices value)?  notices,TResult Function( Reply_Settings value)?  settings,TResult Function( Reply_TrashDueUnder value)?  trashDueUnder,TResult Function( Reply_Labels value)?  labels,TResult Function( Reply_LabelsCarried value)?  labelsCarried,TResult Function( Reply_LabelCreated value)?  labelCreated,TResult Function( Reply_Devices value)?  devices,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case Reply_Started() when started != null:
@@ -10744,7 +11166,8 @@ return viewClosed(_that);case Reply_Counted() when counted != null:
 return counted(_that);case Reply_Window() when window != null:
 return window(_that);case Reply_NoteCreated() when noteCreated != null:
 return noteCreated(_that);case Reply_Done() when done != null:
-return done(_that);case Reply_PassFinished() when passFinished != null:
+return done(_that);case Reply_Accepted() when accepted != null:
+return accepted(_that);case Reply_PassFinished() when passFinished != null:
 return passFinished(_that);case Reply_TrashWindow() when trashWindow != null:
 return trashWindow(_that);case Reply_Refused() when refused != null:
 return refused(_that);case Reply_NoteRead() when noteRead != null:
@@ -10764,8 +11187,7 @@ return recoveryKit(_that);case Reply_ApiKeys() when apiKeys != null:
 return apiKeys(_that);case Reply_ApiKeyMinted() when apiKeyMinted != null:
 return apiKeyMinted(_that);case Reply_Status() when status != null:
 return status(_that);case Reply_Schedule() when schedule != null:
-return schedule(_that);case Reply_TransferFinished() when transferFinished != null:
-return transferFinished(_that);case Reply_HeldRows() when heldRows != null:
+return schedule(_that);case Reply_HeldRows() when heldRows != null:
 return heldRows(_that);case Reply_Notices() when notices != null:
 return notices(_that);case Reply_Settings() when settings != null:
 return settings(_that);case Reply_TrashDueUnder() when trashDueUnder != null:
@@ -10791,7 +11213,7 @@ return devices(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Reply_Started value)  started,required TResult Function( Reply_ViewOpened value)  viewOpened,required TResult Function( Reply_ViewClosed value)  viewClosed,required TResult Function( Reply_Counted value)  counted,required TResult Function( Reply_Window value)  window,required TResult Function( Reply_NoteCreated value)  noteCreated,required TResult Function( Reply_Done value)  done,required TResult Function( Reply_PassFinished value)  passFinished,required TResult Function( Reply_TrashWindow value)  trashWindow,required TResult Function( Reply_Refused value)  refused,required TResult Function( Reply_NoteRead value)  noteRead,required TResult Function( Reply_Edited value)  edited,required TResult Function( Reply_CaretHeld value)  caretHeld,required TResult Function( Reply_CaretAt value)  caretAt,required TResult Function( Reply_Bytes value)  bytes,required TResult Function( Reply_Phase value)  phase,required TResult Function( Reply_ServerDescribed value)  serverDescribed,required TResult Function( Reply_AccountCreated value)  accountCreated,required TResult Function( Reply_Enrolled value)  enrolled,required TResult Function( Reply_Opened value)  opened,required TResult Function( Reply_Passphrase value)  passphrase,required TResult Function( Reply_KeysRestored value)  keysRestored,required TResult Function( Reply_RecoveryKit value)  recoveryKit,required TResult Function( Reply_ApiKeys value)  apiKeys,required TResult Function( Reply_ApiKeyMinted value)  apiKeyMinted,required TResult Function( Reply_Status value)  status,required TResult Function( Reply_Schedule value)  schedule,required TResult Function( Reply_TransferFinished value)  transferFinished,required TResult Function( Reply_HeldRows value)  heldRows,required TResult Function( Reply_Notices value)  notices,required TResult Function( Reply_Settings value)  settings,required TResult Function( Reply_TrashDueUnder value)  trashDueUnder,required TResult Function( Reply_Labels value)  labels,required TResult Function( Reply_LabelsCarried value)  labelsCarried,required TResult Function( Reply_LabelCreated value)  labelCreated,required TResult Function( Reply_Devices value)  devices,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Reply_Started value)  started,required TResult Function( Reply_ViewOpened value)  viewOpened,required TResult Function( Reply_ViewClosed value)  viewClosed,required TResult Function( Reply_Counted value)  counted,required TResult Function( Reply_Window value)  window,required TResult Function( Reply_NoteCreated value)  noteCreated,required TResult Function( Reply_Done value)  done,required TResult Function( Reply_Accepted value)  accepted,required TResult Function( Reply_PassFinished value)  passFinished,required TResult Function( Reply_TrashWindow value)  trashWindow,required TResult Function( Reply_Refused value)  refused,required TResult Function( Reply_NoteRead value)  noteRead,required TResult Function( Reply_Edited value)  edited,required TResult Function( Reply_CaretHeld value)  caretHeld,required TResult Function( Reply_CaretAt value)  caretAt,required TResult Function( Reply_Bytes value)  bytes,required TResult Function( Reply_Phase value)  phase,required TResult Function( Reply_ServerDescribed value)  serverDescribed,required TResult Function( Reply_AccountCreated value)  accountCreated,required TResult Function( Reply_Enrolled value)  enrolled,required TResult Function( Reply_Opened value)  opened,required TResult Function( Reply_Passphrase value)  passphrase,required TResult Function( Reply_KeysRestored value)  keysRestored,required TResult Function( Reply_RecoveryKit value)  recoveryKit,required TResult Function( Reply_ApiKeys value)  apiKeys,required TResult Function( Reply_ApiKeyMinted value)  apiKeyMinted,required TResult Function( Reply_Status value)  status,required TResult Function( Reply_Schedule value)  schedule,required TResult Function( Reply_HeldRows value)  heldRows,required TResult Function( Reply_Notices value)  notices,required TResult Function( Reply_Settings value)  settings,required TResult Function( Reply_TrashDueUnder value)  trashDueUnder,required TResult Function( Reply_Labels value)  labels,required TResult Function( Reply_LabelsCarried value)  labelsCarried,required TResult Function( Reply_LabelCreated value)  labelCreated,required TResult Function( Reply_Devices value)  devices,}){
 final _that = this;
 switch (_that) {
 case Reply_Started():
@@ -10801,7 +11223,8 @@ return viewClosed(_that);case Reply_Counted():
 return counted(_that);case Reply_Window():
 return window(_that);case Reply_NoteCreated():
 return noteCreated(_that);case Reply_Done():
-return done(_that);case Reply_PassFinished():
+return done(_that);case Reply_Accepted():
+return accepted(_that);case Reply_PassFinished():
 return passFinished(_that);case Reply_TrashWindow():
 return trashWindow(_that);case Reply_Refused():
 return refused(_that);case Reply_NoteRead():
@@ -10821,8 +11244,7 @@ return recoveryKit(_that);case Reply_ApiKeys():
 return apiKeys(_that);case Reply_ApiKeyMinted():
 return apiKeyMinted(_that);case Reply_Status():
 return status(_that);case Reply_Schedule():
-return schedule(_that);case Reply_TransferFinished():
-return transferFinished(_that);case Reply_HeldRows():
+return schedule(_that);case Reply_HeldRows():
 return heldRows(_that);case Reply_Notices():
 return notices(_that);case Reply_Settings():
 return settings(_that);case Reply_TrashDueUnder():
@@ -10844,7 +11266,7 @@ return devices(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Reply_Started value)?  started,TResult? Function( Reply_ViewOpened value)?  viewOpened,TResult? Function( Reply_ViewClosed value)?  viewClosed,TResult? Function( Reply_Counted value)?  counted,TResult? Function( Reply_Window value)?  window,TResult? Function( Reply_NoteCreated value)?  noteCreated,TResult? Function( Reply_Done value)?  done,TResult? Function( Reply_PassFinished value)?  passFinished,TResult? Function( Reply_TrashWindow value)?  trashWindow,TResult? Function( Reply_Refused value)?  refused,TResult? Function( Reply_NoteRead value)?  noteRead,TResult? Function( Reply_Edited value)?  edited,TResult? Function( Reply_CaretHeld value)?  caretHeld,TResult? Function( Reply_CaretAt value)?  caretAt,TResult? Function( Reply_Bytes value)?  bytes,TResult? Function( Reply_Phase value)?  phase,TResult? Function( Reply_ServerDescribed value)?  serverDescribed,TResult? Function( Reply_AccountCreated value)?  accountCreated,TResult? Function( Reply_Enrolled value)?  enrolled,TResult? Function( Reply_Opened value)?  opened,TResult? Function( Reply_Passphrase value)?  passphrase,TResult? Function( Reply_KeysRestored value)?  keysRestored,TResult? Function( Reply_RecoveryKit value)?  recoveryKit,TResult? Function( Reply_ApiKeys value)?  apiKeys,TResult? Function( Reply_ApiKeyMinted value)?  apiKeyMinted,TResult? Function( Reply_Status value)?  status,TResult? Function( Reply_Schedule value)?  schedule,TResult? Function( Reply_TransferFinished value)?  transferFinished,TResult? Function( Reply_HeldRows value)?  heldRows,TResult? Function( Reply_Notices value)?  notices,TResult? Function( Reply_Settings value)?  settings,TResult? Function( Reply_TrashDueUnder value)?  trashDueUnder,TResult? Function( Reply_Labels value)?  labels,TResult? Function( Reply_LabelsCarried value)?  labelsCarried,TResult? Function( Reply_LabelCreated value)?  labelCreated,TResult? Function( Reply_Devices value)?  devices,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Reply_Started value)?  started,TResult? Function( Reply_ViewOpened value)?  viewOpened,TResult? Function( Reply_ViewClosed value)?  viewClosed,TResult? Function( Reply_Counted value)?  counted,TResult? Function( Reply_Window value)?  window,TResult? Function( Reply_NoteCreated value)?  noteCreated,TResult? Function( Reply_Done value)?  done,TResult? Function( Reply_Accepted value)?  accepted,TResult? Function( Reply_PassFinished value)?  passFinished,TResult? Function( Reply_TrashWindow value)?  trashWindow,TResult? Function( Reply_Refused value)?  refused,TResult? Function( Reply_NoteRead value)?  noteRead,TResult? Function( Reply_Edited value)?  edited,TResult? Function( Reply_CaretHeld value)?  caretHeld,TResult? Function( Reply_CaretAt value)?  caretAt,TResult? Function( Reply_Bytes value)?  bytes,TResult? Function( Reply_Phase value)?  phase,TResult? Function( Reply_ServerDescribed value)?  serverDescribed,TResult? Function( Reply_AccountCreated value)?  accountCreated,TResult? Function( Reply_Enrolled value)?  enrolled,TResult? Function( Reply_Opened value)?  opened,TResult? Function( Reply_Passphrase value)?  passphrase,TResult? Function( Reply_KeysRestored value)?  keysRestored,TResult? Function( Reply_RecoveryKit value)?  recoveryKit,TResult? Function( Reply_ApiKeys value)?  apiKeys,TResult? Function( Reply_ApiKeyMinted value)?  apiKeyMinted,TResult? Function( Reply_Status value)?  status,TResult? Function( Reply_Schedule value)?  schedule,TResult? Function( Reply_HeldRows value)?  heldRows,TResult? Function( Reply_Notices value)?  notices,TResult? Function( Reply_Settings value)?  settings,TResult? Function( Reply_TrashDueUnder value)?  trashDueUnder,TResult? Function( Reply_Labels value)?  labels,TResult? Function( Reply_LabelsCarried value)?  labelsCarried,TResult? Function( Reply_LabelCreated value)?  labelCreated,TResult? Function( Reply_Devices value)?  devices,}){
 final _that = this;
 switch (_that) {
 case Reply_Started() when started != null:
@@ -10854,7 +11276,8 @@ return viewClosed(_that);case Reply_Counted() when counted != null:
 return counted(_that);case Reply_Window() when window != null:
 return window(_that);case Reply_NoteCreated() when noteCreated != null:
 return noteCreated(_that);case Reply_Done() when done != null:
-return done(_that);case Reply_PassFinished() when passFinished != null:
+return done(_that);case Reply_Accepted() when accepted != null:
+return accepted(_that);case Reply_PassFinished() when passFinished != null:
 return passFinished(_that);case Reply_TrashWindow() when trashWindow != null:
 return trashWindow(_that);case Reply_Refused() when refused != null:
 return refused(_that);case Reply_NoteRead() when noteRead != null:
@@ -10874,8 +11297,7 @@ return recoveryKit(_that);case Reply_ApiKeys() when apiKeys != null:
 return apiKeys(_that);case Reply_ApiKeyMinted() when apiKeyMinted != null:
 return apiKeyMinted(_that);case Reply_Status() when status != null:
 return status(_that);case Reply_Schedule() when schedule != null:
-return schedule(_that);case Reply_TransferFinished() when transferFinished != null:
-return transferFinished(_that);case Reply_HeldRows() when heldRows != null:
+return schedule(_that);case Reply_HeldRows() when heldRows != null:
 return heldRows(_that);case Reply_Notices() when notices != null:
 return notices(_that);case Reply_Settings() when settings != null:
 return settings(_that);case Reply_TrashDueUnder() when trashDueUnder != null:
@@ -10900,7 +11322,7 @@ return devices(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  started,TResult Function( String viewId)?  viewOpened,TResult Function()?  viewClosed,TResult Function( int count,  int pinnedCount,  int archivedCount)?  counted,TResult Function( List<Card> cards)?  window,TResult Function( String noteId)?  noteCreated,TResult Function()?  done,TResult Function( PassOutcome outcome)?  passFinished,TResult Function( int days)?  trashWindow,TResult Function( Failure failure)?  refused,TResult Function( Note note)?  noteRead,TResult Function( bool changed,  bool automatic,  int? caret,  bool canUndo,  bool canRedo)?  edited,TResult Function( int anchorId)?  caretHeld,TResult Function( int at)?  caretAt,TResult Function( Uint8List bytes)?  bytes,TResult Function( Phase phase)?  phase,TResult Function( ServerDescription server)?  serverDescribed,TResult Function( String accountId,  SecretString apiKey)?  accountCreated,TResult Function( String accountId,  String deviceId)?  enrolled,TResult Function( PassOutcome bootstrap)?  opened,TResult Function( bool set_)?  passphrase,TResult Function( bool alreadyRestored)?  keysRestored,TResult Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)?  recoveryKit,TResult Function( List<ApiKey> keys)?  apiKeys,TResult Function( String keyId,  SecretString apiKey)?  apiKeyMinted,TResult Function( Status status)?  status,TResult Function( Schedule schedule)?  schedule,TResult Function( Transfer transfer)?  transferFinished,TResult Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)?  heldRows,TResult Function( List<Notice> notices)?  notices,TResult Function( Settings settings)?  settings,TResult Function( int count)?  trashDueUnder,TResult Function( List<Label> labels)?  labels,TResult Function( List<CarriedLabel> labels)?  labelsCarried,TResult Function( String labelId)?  labelCreated,TResult Function( List<Device> devices)?  devices,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  started,TResult Function( String viewId)?  viewOpened,TResult Function()?  viewClosed,TResult Function( int count,  int pinnedCount,  int archivedCount)?  counted,TResult Function( List<Card> cards)?  window,TResult Function( String noteId)?  noteCreated,TResult Function()?  done,TResult Function()?  accepted,TResult Function( PassOutcome outcome)?  passFinished,TResult Function( int days)?  trashWindow,TResult Function( Failure failure)?  refused,TResult Function( Note note)?  noteRead,TResult Function( bool changed,  bool automatic,  int? caret,  bool canUndo,  bool canRedo)?  edited,TResult Function( int anchorId)?  caretHeld,TResult Function( int at)?  caretAt,TResult Function( Uint8List bytes)?  bytes,TResult Function( Phase phase)?  phase,TResult Function( ServerDescription server)?  serverDescribed,TResult Function( String accountId,  SecretString apiKey)?  accountCreated,TResult Function( String accountId,  String deviceId)?  enrolled,TResult Function( PassOutcome bootstrap)?  opened,TResult Function( bool set_)?  passphrase,TResult Function( bool alreadyRestored)?  keysRestored,TResult Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)?  recoveryKit,TResult Function( List<ApiKey> keys)?  apiKeys,TResult Function( String keyId,  SecretString apiKey)?  apiKeyMinted,TResult Function( Status status)?  status,TResult Function( Schedule schedule)?  schedule,TResult Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)?  heldRows,TResult Function( List<Notice> notices)?  notices,TResult Function( Settings settings)?  settings,TResult Function( int count)?  trashDueUnder,TResult Function( List<Label> labels)?  labels,TResult Function( List<CarriedLabel> labels)?  labelsCarried,TResult Function( String labelId)?  labelCreated,TResult Function( List<Device> devices)?  devices,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case Reply_Started() when started != null:
 return started();case Reply_ViewOpened() when viewOpened != null:
@@ -10909,7 +11331,8 @@ return viewClosed();case Reply_Counted() when counted != null:
 return counted(_that.count,_that.pinnedCount,_that.archivedCount);case Reply_Window() when window != null:
 return window(_that.cards);case Reply_NoteCreated() when noteCreated != null:
 return noteCreated(_that.noteId);case Reply_Done() when done != null:
-return done();case Reply_PassFinished() when passFinished != null:
+return done();case Reply_Accepted() when accepted != null:
+return accepted();case Reply_PassFinished() when passFinished != null:
 return passFinished(_that.outcome);case Reply_TrashWindow() when trashWindow != null:
 return trashWindow(_that.days);case Reply_Refused() when refused != null:
 return refused(_that.failure);case Reply_NoteRead() when noteRead != null:
@@ -10929,8 +11352,7 @@ return recoveryKit(_that.serverUrl,_that.apiKey,_that.recoveryCode);case Reply_A
 return apiKeys(_that.keys);case Reply_ApiKeyMinted() when apiKeyMinted != null:
 return apiKeyMinted(_that.keyId,_that.apiKey);case Reply_Status() when status != null:
 return status(_that.status);case Reply_Schedule() when schedule != null:
-return schedule(_that.schedule);case Reply_TransferFinished() when transferFinished != null:
-return transferFinished(_that.transfer);case Reply_HeldRows() when heldRows != null:
+return schedule(_that.schedule);case Reply_HeldRows() when heldRows != null:
 return heldRows(_that.held,_that.quarantined);case Reply_Notices() when notices != null:
 return notices(_that.notices);case Reply_Settings() when settings != null:
 return settings(_that.settings);case Reply_TrashDueUnder() when trashDueUnder != null:
@@ -10956,7 +11378,7 @@ return devices(_that.devices);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  started,required TResult Function( String viewId)  viewOpened,required TResult Function()  viewClosed,required TResult Function( int count,  int pinnedCount,  int archivedCount)  counted,required TResult Function( List<Card> cards)  window,required TResult Function( String noteId)  noteCreated,required TResult Function()  done,required TResult Function( PassOutcome outcome)  passFinished,required TResult Function( int days)  trashWindow,required TResult Function( Failure failure)  refused,required TResult Function( Note note)  noteRead,required TResult Function( bool changed,  bool automatic,  int? caret,  bool canUndo,  bool canRedo)  edited,required TResult Function( int anchorId)  caretHeld,required TResult Function( int at)  caretAt,required TResult Function( Uint8List bytes)  bytes,required TResult Function( Phase phase)  phase,required TResult Function( ServerDescription server)  serverDescribed,required TResult Function( String accountId,  SecretString apiKey)  accountCreated,required TResult Function( String accountId,  String deviceId)  enrolled,required TResult Function( PassOutcome bootstrap)  opened,required TResult Function( bool set_)  passphrase,required TResult Function( bool alreadyRestored)  keysRestored,required TResult Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)  recoveryKit,required TResult Function( List<ApiKey> keys)  apiKeys,required TResult Function( String keyId,  SecretString apiKey)  apiKeyMinted,required TResult Function( Status status)  status,required TResult Function( Schedule schedule)  schedule,required TResult Function( Transfer transfer)  transferFinished,required TResult Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)  heldRows,required TResult Function( List<Notice> notices)  notices,required TResult Function( Settings settings)  settings,required TResult Function( int count)  trashDueUnder,required TResult Function( List<Label> labels)  labels,required TResult Function( List<CarriedLabel> labels)  labelsCarried,required TResult Function( String labelId)  labelCreated,required TResult Function( List<Device> devices)  devices,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  started,required TResult Function( String viewId)  viewOpened,required TResult Function()  viewClosed,required TResult Function( int count,  int pinnedCount,  int archivedCount)  counted,required TResult Function( List<Card> cards)  window,required TResult Function( String noteId)  noteCreated,required TResult Function()  done,required TResult Function()  accepted,required TResult Function( PassOutcome outcome)  passFinished,required TResult Function( int days)  trashWindow,required TResult Function( Failure failure)  refused,required TResult Function( Note note)  noteRead,required TResult Function( bool changed,  bool automatic,  int? caret,  bool canUndo,  bool canRedo)  edited,required TResult Function( int anchorId)  caretHeld,required TResult Function( int at)  caretAt,required TResult Function( Uint8List bytes)  bytes,required TResult Function( Phase phase)  phase,required TResult Function( ServerDescription server)  serverDescribed,required TResult Function( String accountId,  SecretString apiKey)  accountCreated,required TResult Function( String accountId,  String deviceId)  enrolled,required TResult Function( PassOutcome bootstrap)  opened,required TResult Function( bool set_)  passphrase,required TResult Function( bool alreadyRestored)  keysRestored,required TResult Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)  recoveryKit,required TResult Function( List<ApiKey> keys)  apiKeys,required TResult Function( String keyId,  SecretString apiKey)  apiKeyMinted,required TResult Function( Status status)  status,required TResult Function( Schedule schedule)  schedule,required TResult Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)  heldRows,required TResult Function( List<Notice> notices)  notices,required TResult Function( Settings settings)  settings,required TResult Function( int count)  trashDueUnder,required TResult Function( List<Label> labels)  labels,required TResult Function( List<CarriedLabel> labels)  labelsCarried,required TResult Function( String labelId)  labelCreated,required TResult Function( List<Device> devices)  devices,}) {final _that = this;
 switch (_that) {
 case Reply_Started():
 return started();case Reply_ViewOpened():
@@ -10965,7 +11387,8 @@ return viewClosed();case Reply_Counted():
 return counted(_that.count,_that.pinnedCount,_that.archivedCount);case Reply_Window():
 return window(_that.cards);case Reply_NoteCreated():
 return noteCreated(_that.noteId);case Reply_Done():
-return done();case Reply_PassFinished():
+return done();case Reply_Accepted():
+return accepted();case Reply_PassFinished():
 return passFinished(_that.outcome);case Reply_TrashWindow():
 return trashWindow(_that.days);case Reply_Refused():
 return refused(_that.failure);case Reply_NoteRead():
@@ -10985,8 +11408,7 @@ return recoveryKit(_that.serverUrl,_that.apiKey,_that.recoveryCode);case Reply_A
 return apiKeys(_that.keys);case Reply_ApiKeyMinted():
 return apiKeyMinted(_that.keyId,_that.apiKey);case Reply_Status():
 return status(_that.status);case Reply_Schedule():
-return schedule(_that.schedule);case Reply_TransferFinished():
-return transferFinished(_that.transfer);case Reply_HeldRows():
+return schedule(_that.schedule);case Reply_HeldRows():
 return heldRows(_that.held,_that.quarantined);case Reply_Notices():
 return notices(_that.notices);case Reply_Settings():
 return settings(_that.settings);case Reply_TrashDueUnder():
@@ -11008,7 +11430,7 @@ return devices(_that.devices);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  started,TResult? Function( String viewId)?  viewOpened,TResult? Function()?  viewClosed,TResult? Function( int count,  int pinnedCount,  int archivedCount)?  counted,TResult? Function( List<Card> cards)?  window,TResult? Function( String noteId)?  noteCreated,TResult? Function()?  done,TResult? Function( PassOutcome outcome)?  passFinished,TResult? Function( int days)?  trashWindow,TResult? Function( Failure failure)?  refused,TResult? Function( Note note)?  noteRead,TResult? Function( bool changed,  bool automatic,  int? caret,  bool canUndo,  bool canRedo)?  edited,TResult? Function( int anchorId)?  caretHeld,TResult? Function( int at)?  caretAt,TResult? Function( Uint8List bytes)?  bytes,TResult? Function( Phase phase)?  phase,TResult? Function( ServerDescription server)?  serverDescribed,TResult? Function( String accountId,  SecretString apiKey)?  accountCreated,TResult? Function( String accountId,  String deviceId)?  enrolled,TResult? Function( PassOutcome bootstrap)?  opened,TResult? Function( bool set_)?  passphrase,TResult? Function( bool alreadyRestored)?  keysRestored,TResult? Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)?  recoveryKit,TResult? Function( List<ApiKey> keys)?  apiKeys,TResult? Function( String keyId,  SecretString apiKey)?  apiKeyMinted,TResult? Function( Status status)?  status,TResult? Function( Schedule schedule)?  schedule,TResult? Function( Transfer transfer)?  transferFinished,TResult? Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)?  heldRows,TResult? Function( List<Notice> notices)?  notices,TResult? Function( Settings settings)?  settings,TResult? Function( int count)?  trashDueUnder,TResult? Function( List<Label> labels)?  labels,TResult? Function( List<CarriedLabel> labels)?  labelsCarried,TResult? Function( String labelId)?  labelCreated,TResult? Function( List<Device> devices)?  devices,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  started,TResult? Function( String viewId)?  viewOpened,TResult? Function()?  viewClosed,TResult? Function( int count,  int pinnedCount,  int archivedCount)?  counted,TResult? Function( List<Card> cards)?  window,TResult? Function( String noteId)?  noteCreated,TResult? Function()?  done,TResult? Function()?  accepted,TResult? Function( PassOutcome outcome)?  passFinished,TResult? Function( int days)?  trashWindow,TResult? Function( Failure failure)?  refused,TResult? Function( Note note)?  noteRead,TResult? Function( bool changed,  bool automatic,  int? caret,  bool canUndo,  bool canRedo)?  edited,TResult? Function( int anchorId)?  caretHeld,TResult? Function( int at)?  caretAt,TResult? Function( Uint8List bytes)?  bytes,TResult? Function( Phase phase)?  phase,TResult? Function( ServerDescription server)?  serverDescribed,TResult? Function( String accountId,  SecretString apiKey)?  accountCreated,TResult? Function( String accountId,  String deviceId)?  enrolled,TResult? Function( PassOutcome bootstrap)?  opened,TResult? Function( bool set_)?  passphrase,TResult? Function( bool alreadyRestored)?  keysRestored,TResult? Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)?  recoveryKit,TResult? Function( List<ApiKey> keys)?  apiKeys,TResult? Function( String keyId,  SecretString apiKey)?  apiKeyMinted,TResult? Function( Status status)?  status,TResult? Function( Schedule schedule)?  schedule,TResult? Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)?  heldRows,TResult? Function( List<Notice> notices)?  notices,TResult? Function( Settings settings)?  settings,TResult? Function( int count)?  trashDueUnder,TResult? Function( List<Label> labels)?  labels,TResult? Function( List<CarriedLabel> labels)?  labelsCarried,TResult? Function( String labelId)?  labelCreated,TResult? Function( List<Device> devices)?  devices,}) {final _that = this;
 switch (_that) {
 case Reply_Started() when started != null:
 return started();case Reply_ViewOpened() when viewOpened != null:
@@ -11017,7 +11439,8 @@ return viewClosed();case Reply_Counted() when counted != null:
 return counted(_that.count,_that.pinnedCount,_that.archivedCount);case Reply_Window() when window != null:
 return window(_that.cards);case Reply_NoteCreated() when noteCreated != null:
 return noteCreated(_that.noteId);case Reply_Done() when done != null:
-return done();case Reply_PassFinished() when passFinished != null:
+return done();case Reply_Accepted() when accepted != null:
+return accepted();case Reply_PassFinished() when passFinished != null:
 return passFinished(_that.outcome);case Reply_TrashWindow() when trashWindow != null:
 return trashWindow(_that.days);case Reply_Refused() when refused != null:
 return refused(_that.failure);case Reply_NoteRead() when noteRead != null:
@@ -11037,8 +11460,7 @@ return recoveryKit(_that.serverUrl,_that.apiKey,_that.recoveryCode);case Reply_A
 return apiKeys(_that.keys);case Reply_ApiKeyMinted() when apiKeyMinted != null:
 return apiKeyMinted(_that.keyId,_that.apiKey);case Reply_Status() when status != null:
 return status(_that.status);case Reply_Schedule() when schedule != null:
-return schedule(_that.schedule);case Reply_TransferFinished() when transferFinished != null:
-return transferFinished(_that.transfer);case Reply_HeldRows() when heldRows != null:
+return schedule(_that.schedule);case Reply_HeldRows() when heldRows != null:
 return heldRows(_that.held,_that.quarantined);case Reply_Notices() when notices != null:
 return notices(_that.notices);case Reply_Settings() when settings != null:
 return settings(_that.settings);case Reply_TrashDueUnder() when trashDueUnder != null:
@@ -11418,6 +11840,38 @@ int get hashCode => runtimeType.hashCode;
 @override
 String toString() {
   return 'Reply.done()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class Reply_Accepted extends Reply {
+  const Reply_Accepted(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Reply_Accepted);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'Reply.accepted()';
 }
 
 
@@ -12800,72 +13254,6 @@ class _$Reply_ScheduleCopyWithImpl<$Res>
   return _then(Reply_Schedule(
 schedule: null == schedule ? _self.schedule : schedule // ignore: cast_nullable_to_non_nullable
 as Schedule,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class Reply_TransferFinished extends Reply {
-  const Reply_TransferFinished({required this.transfer}): super._();
-  
-
- final  Transfer transfer;
-
-/// Create a copy of Reply
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$Reply_TransferFinishedCopyWith<Reply_TransferFinished> get copyWith => _$Reply_TransferFinishedCopyWithImpl<Reply_TransferFinished>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Reply_TransferFinished&&(identical(other.transfer, transfer) || other.transfer == transfer));
-}
-
-
-@override
-int get hashCode => Object.hash(runtimeType,transfer);
-
-@override
-String toString() {
-  return 'Reply.transferFinished(transfer: $transfer)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $Reply_TransferFinishedCopyWith<$Res> implements $ReplyCopyWith<$Res> {
-  factory $Reply_TransferFinishedCopyWith(Reply_TransferFinished value, $Res Function(Reply_TransferFinished) _then) = _$Reply_TransferFinishedCopyWithImpl;
-@useResult
-$Res call({
- Transfer transfer
-});
-
-
-
-
-}
-/// @nodoc
-class _$Reply_TransferFinishedCopyWithImpl<$Res>
-    implements $Reply_TransferFinishedCopyWith<$Res> {
-  _$Reply_TransferFinishedCopyWithImpl(this._self, this._then);
-
-  final Reply_TransferFinished _self;
-  final $Res Function(Reply_TransferFinished) _then;
-
-/// Create a copy of Reply
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? transfer = null,}) {
-  return _then(Reply_TransferFinished(
-transfer: null == transfer ? _self.transfer : transfer // ignore: cast_nullable_to_non_nullable
-as Transfer,
   ));
 }
 

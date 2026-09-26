@@ -18,13 +18,14 @@ mod support;
 use fake_server::FakeServer;
 use keepclone_core::application::{
     Command, CoreEvent, Failure, LifecycleEvent, NoteLayout, Operation,
-    PassOutcome, Reply, Transfer, ViewFilter, ViewSort,
+    PassEnded, PassOutcome, Reply, Transfer, ViewFilter, ViewSort,
 };
 use keepclone_core::{
     Application, DEVICE_TOKEN_ENTRY, Enrolment, KEYRING_ENTRY, NoAccountCause,
     Phase, SecretString, SecureStore, Session, Storage,
 };
 use keepclone_crypto::vault;
+use keepclone_storage::rusqlite::Connection;
 use keepclone_sync::{Http, Request, Response, Unreachable};
 use support::{FakeSecureStore, ManualClock, block_on, temporary_location};
 
@@ -804,7 +805,7 @@ fn a_drop_to_no_account_reads_on_the_wire_with_its_cause() {
 
 /// A note carrying a picture this device has sealed and the account
 /// does not hold, which is what a transfer pass has to upload.
-fn a_note_with_a_picture(shell: &mut Shell) {
+fn a_note_with_a_picture(shell: &mut Shell) -> String {
     let note_id = match send(shell, Command::CreateNote) {
         Reply::NoteCreated { note_id } => note_id,
         other => panic!("{other:?}"),
@@ -818,7 +819,7 @@ fn a_note_with_a_picture(shell: &mut Shell) {
     let reply = send(
         shell,
         Command::Edit {
-            note_id,
+            note_id: note_id.clone(),
             operation: Operation::AttachPicture {
                 // The eight bytes a PNG opens with: enough for the
                 // sniff, because nothing in the core decodes a picture.
@@ -831,6 +832,7 @@ fn a_note_with_a_picture(shell: &mut Shell) {
         },
     );
     assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
+    note_id
 }
 
 /// A transfer pass carries the token too, so it reaches the same place
@@ -846,25 +848,129 @@ fn a_transfer_pass_that_ends_signed_out_reaches_the_same_place() {
     a_note_with_a_picture(&mut shell);
 
     server.answer_every_request_with(Some(401));
-    let (reply, events) = send_watched(&mut shell, Command::TransferPass);
+    let (reply, mut events) = send_watched(&mut shell, Command::TransferPass);
+    let call = shell.take_call().unwrap();
+    events.extend(block_on(shell.arrived(block_on(call))));
 
+    assert_eq!(reply, Reply::Accepted);
+    let ended = events.iter().find_map(|event| match event {
+        CoreEvent::PassFinished { ended, .. } => Some(ended.clone()),
+        _ => None,
+    });
     assert!(
         matches!(
-            reply,
-            Reply::TransferFinished {
+            ended,
+            Some(PassEnded::Transfer {
                 transfer: Transfer {
                     outcome: PassOutcome::SignedOut,
                     ..
                 }
-            }
+            })
         ),
-        "{reply:?}"
+        "{events:?}"
     );
     assert!(
         events.contains(&CoreEvent::PhaseChanged { phase: SIGNED_OUT }),
         "{events:?}"
     );
     assert_eq!(phase_of(&mut shell), SIGNED_OUT);
+}
+
+/// A sign-out while a picture goes up cancels the pass: its end is said
+/// before the phase moves, and the call's late answer finds no account
+/// to write into.
+#[test]
+fn a_sign_out_while_a_picture_goes_up_cancels_the_pass() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    a_note_with_a_picture(&mut shell);
+    let (accepted, _) = block_on(shell.dispatch(2, Command::TransferPass));
+    let call = shell.take_call().unwrap();
+
+    let (reply, events) = send_watched(&mut shell, Command::SignOut);
+    let late = block_on(shell.arrived(block_on(call)));
+
+    assert_eq!(accepted, Reply::Accepted);
+    assert_eq!(reply, Reply::Done);
+    assert_eq!(
+        events,
+        vec![
+            CoreEvent::PassFinished {
+                command_id: 2,
+                ended: PassEnded::Cancelled,
+            },
+            CoreEvent::PhaseChanged { phase: NO_ACCOUNT },
+        ]
+    );
+    assert!(late.is_empty(), "{late:?}");
+    assert_eq!(shell.call_in_flight(), None);
+    assert!(!device.still_bound());
+}
+
+/// The trigger that refuses every write of one note's row, which is how
+/// an editor that will not seal is arranged: closing it brings its edit
+/// due, and that write is refused.
+const REFUSING: &str = "refuses_the_note";
+
+fn refuse_writes_of(device: &Device, note_id: &str) {
+    let quoted = note_id.replace('\'', "''");
+    let connection = Connection::open(&device.location).unwrap();
+    connection
+        .execute_batch(&format!(
+            "CREATE TRIGGER {REFUSING} BEFORE UPDATE ON sync_records \
+             WHEN new.record_id = '{quoted}' \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        ))
+        .unwrap();
+}
+
+fn stop_refusing_writes(device: &Device) {
+    let connection = Connection::open(&device.location).unwrap();
+    connection
+        .execute_batch(&format!("DROP TRIGGER {REFUSING}"))
+        .unwrap();
+}
+
+/// A sign-out refused because an editor would not seal writes nothing,
+/// the transfer in flight included: the pass is cancelled only once the
+/// account is really let go of, so the next sign-out is what ends it.
+#[test]
+fn a_refused_sign_out_leaves_the_transfer_in_flight() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let note_id = a_note_with_a_picture(&mut shell);
+    block_on(shell.dispatch(2, Command::TransferPass));
+    let call = shell.take_call().unwrap();
+    let ticket = call.ticket();
+    refuse_writes_of(&device, &note_id);
+
+    let (refused, refused_events) = send_watched(&mut shell, Command::SignOut);
+    let still_out = shell.call_in_flight();
+    stop_refusing_writes(&device);
+    let (signed_out, events) = send_watched(&mut shell, Command::SignOut);
+    let late = block_on(shell.arrived(block_on(call)));
+
+    assert!(matches!(refused, Reply::Refused { .. }), "{refused:?}");
+    assert!(refused_events.is_empty(), "{refused_events:?}");
+    assert_eq!(still_out, Some(ticket));
+    assert_eq!(signed_out, Reply::Done);
+    assert_eq!(
+        events,
+        vec![
+            CoreEvent::PassFinished {
+                command_id: 2,
+                ended: PassEnded::Cancelled,
+            },
+            CoreEvent::PhaseChanged { phase: NO_ACCOUNT },
+        ]
+    );
+    assert!(late.is_empty(), "{late:?}");
 }
 
 /// A shell that restarted over an open account has to learn where the

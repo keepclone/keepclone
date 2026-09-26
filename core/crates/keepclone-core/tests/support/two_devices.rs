@@ -23,7 +23,8 @@ use std::task::{Context, Poll, Waker};
 use keepclone_core::account_api::PassOutcome;
 use keepclone_core::application::{
     Card, Command, CoreEvent, Device as ListedDevice, Label, LifecycleEvent,
-    Reply, Schedule, Settings, Status, ViewFilter, ViewSort,
+    PassEnded, Reply, Schedule, Settings, Status, Transfer, ViewFilter,
+    ViewSort,
 };
 use keepclone_core::{
     Account, Application, AttachmentRef, Clock, MetaKey, MetaValue,
@@ -152,6 +153,55 @@ pub fn send_as(
     command: Command,
 ) -> (Reply, Vec<CoreEvent>) {
     block_on(shell.dispatch(command_id, command))
+}
+
+/// A transfer pass driven to its end the way a binding drives it: the
+/// command answered, then each call sent and its answer handed back
+/// until the pass is over. The answer, and every event in the order it
+/// was raised, the pass's end last.
+pub fn transfer(shell: &mut Shell) -> (Reply, Vec<CoreEvent>) {
+    transfer_as(shell, 1)
+}
+
+/// [`transfer`], under the command id a shell would have given it.
+pub fn transfer_as(
+    shell: &mut Shell,
+    command_id: u32,
+) -> (Reply, Vec<CoreEvent>) {
+    let (reply, mut events) = send_as(shell, command_id, Command::TransferPass);
+    events.extend(answer_every_call(shell));
+    (reply, events)
+}
+
+/// Every call the transfer pass in flight makes, sent and answered in
+/// turn until it has ended; the events its steps raised.
+pub fn answer_every_call(shell: &mut Shell) -> Vec<CoreEvent> {
+    let mut events = Vec::new();
+    while let Some(call) = shell.take_call() {
+        let arrival = block_on(call);
+        events.extend(shell.arrived(arrival));
+    }
+    events
+}
+
+/// How the transfer pass among `events` ended; panics where none did.
+pub fn pass_ended(events: &[CoreEvent]) -> PassEnded {
+    events
+        .iter()
+        .find_map(|event| match event {
+            CoreEvent::PassFinished { ended, .. } => Some(ended.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no pass ended among {events:?}"))
+}
+
+/// What the transfer pass among `events` moved; panics where it did not
+/// run to its end.
+pub fn transferred(events: &[CoreEvent]) -> Transfer {
+    match pass_ended(events) {
+        PassEnded::Transfer { transfer } => transfer,
+        other => panic!("the transfer did not run to its end: {other:?}"),
+    }
 }
 
 /// Opens a view and answers its id; panics on a refusal, which is never

@@ -1,0 +1,523 @@
+//! The transfer pass parked at the network, through the application: a
+//! command dispatched while each of its calls is out is answered, and the
+//! pass then ends as one no command interrupted; one pass in flight; a
+//! cancel on the way to the background; and what a command that writes
+//! a note between two steps leaves.
+//!
+//! A call here is held by not polling it: the fake server answers the
+//! moment a call is polled, so a call not yet polled is one whose answer
+//! has not come back.
+#![allow(clippy::unwrap_used)]
+
+#[path = "support/two_devices.rs"]
+mod two_devices;
+
+use keepclone_core::application::{
+    Activity, Call, Command, CoreEvent, LifecycleEvent, Note, Operation,
+    PassEnded, PassOutcome, Reply,
+};
+use two_devices::{
+    CADENCE, PNG_HEADER, Shell, TwoDevices, answer_every_call, attach,
+    block_on, create_note, lifecycle, pass, pass_ended, schedule, send,
+    send_as, status, sync, titled_note, transfer, transferred,
+};
+
+/// The loop the schedule runs on.
+const INTERVAL: i64 = 5_000;
+
+/// A note left open, holding one picture whose bytes are `bytes`; answers
+/// the note and the picture's hash.
+fn an_open_note_holding(shell: &mut Shell, bytes: Vec<u8>) -> (String, String) {
+    let note_id = create_note(shell);
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(shell, open), Reply::Done);
+    let attach_one = Command::Edit {
+        note_id: note_id.clone(),
+        operation: Operation::AttachPicture {
+            bytes,
+            width: 10,
+            height: 10,
+            mime: "image/png".to_owned(),
+        },
+        view: 0,
+    };
+    let reply = send(shell, attach_one);
+    assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
+    let hash = note_of(shell, &note_id).attachments[0].hash.clone();
+    (note_id, hash)
+}
+
+fn an_open_note_with_a_picture(shell: &mut Shell) -> (String, String) {
+    an_open_note_holding(shell, PNG_HEADER.to_vec())
+}
+
+fn note_of(shell: &mut Shell, note_id: &str) -> Note {
+    let read = Command::Note {
+        note_id: note_id.to_owned(),
+    };
+    match send(shell, read) {
+        Reply::NoteRead { note } => note,
+        other => panic!("the note was refused: {other:?}"),
+    }
+}
+
+/// A keystroke into an open note, answered as `Edited`.
+fn type_into(shell: &mut Shell, note_id: &str, text: &str) -> Reply {
+    let view = note_of(shell, note_id).view;
+    let typed = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation: Operation::InsertText {
+            at: 0,
+            text: text.to_owned(),
+        },
+        view,
+    };
+    send_as(shell, 90, typed).0
+}
+
+/// A transfer pass whose first request is out and held.
+fn a_transfer_with_its_call_out(shell: &mut Shell, command_id: u32) -> Call {
+    let (reply, _) = send_as(shell, command_id, Command::TransferPass);
+    assert_eq!(reply, Reply::Accepted);
+    shell.take_call().unwrap()
+}
+
+fn pass_ends(events: &[CoreEvent]) -> usize {
+    events
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::PassFinished { .. }))
+        .count()
+}
+
+// ---- a command while a call is out ---------------------------------
+
+/// What one run of a transfer pass left: its events, how it ended, the
+/// addresses the account stores, the notes still owing a picture — each
+/// id relabelled in the order it first appears, since two accounts mint
+/// different ones — and the answer to the keystroke typed while the
+/// held call was out.
+struct Ran {
+    left: Vec<String>,
+    typed: Option<Reply>,
+}
+
+/// `events`, `stored` and `owed` as one list of lines, every id named by
+/// the order it first appeared in.
+fn relabelled(
+    events: &[CoreEvent],
+    stored: &[String],
+    owed: &[String],
+) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut label = |id: &str| {
+        let at = seen.iter().position(|known| known == id);
+        let at = at.unwrap_or_else(|| {
+            seen.push(id.to_owned());
+            seen.len() - 1
+        });
+        format!("id{at}")
+    };
+    let mut lines = Vec::new();
+    for event in events {
+        lines.push(match event {
+            CoreEvent::NoteChanged { note_id, origin } => {
+                format!("NoteChanged {} {origin:?}", label(note_id))
+            }
+            CoreEvent::AttachmentsArrived { hashes } => {
+                let named: Vec<String> =
+                    hashes.iter().map(|hash| label(hash)).collect();
+                format!("AttachmentsArrived {named:?}")
+            }
+            other => format!("{other:?}"),
+        });
+    }
+    lines.extend(stored.iter().map(|hash| format!("stored {}", label(hash))));
+    lines.extend(owed.iter().map(|note| format!("owed {}", label(note))));
+    lines
+}
+
+/// Runs a transfer pass, and while its `held`th call is out — sent and
+/// not answered — types into `note_id`. With `held` none, nothing is
+/// typed: the pass no command interrupted.
+fn a_pass_holding(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+    note_id: &str,
+    held: Option<usize>,
+) -> Ran {
+    let (reply, mut events) = send_as(shell, 2, Command::TransferPass);
+    assert_eq!(reply, Reply::Accepted);
+    let mut typed = None;
+    let mut index = 0;
+    while let Some(call) = shell.take_call() {
+        if held == Some(index) {
+            typed = Some(type_into(shell, note_id, "typed meanwhile "));
+        }
+        events.extend(shell.arrived(block_on(call)));
+        index += 1;
+    }
+    let stored = devices.server.stored_blobs();
+    let owed = status(shell).notes_with_pictures_owed;
+    Ran {
+        left: relabelled(&events, &stored, &owed),
+        typed,
+    }
+}
+
+fn edited(ran: &Ran) -> bool {
+    matches!(ran.typed, Some(Reply::Edited { .. }))
+}
+
+/// The same arrangement twice, on two accounts: one pass run through, and
+/// one with a keystroke answered while its `held`th call was out. The
+/// second has to leave what the first left.
+fn held_against_unheld(
+    arrange: impl Fn(&TwoDevices, &mut Shell) -> String,
+    held: usize,
+) {
+    let unheld_devices = TwoDevices::new();
+    let mut unheld_shell = unheld_devices.shell();
+    let typing = arrange(&unheld_devices, &mut unheld_shell);
+    let unheld =
+        a_pass_holding(&unheld_devices, &mut unheld_shell, &typing, None);
+    let held_devices = TwoDevices::new();
+    let mut held_shell = held_devices.shell();
+    let typing = arrange(&held_devices, &mut held_shell);
+
+    let ran =
+        a_pass_holding(&held_devices, &mut held_shell, &typing, Some(held));
+
+    assert!(edited(&ran), "{:?}", ran.typed);
+    assert_eq!(unheld.typed, None);
+    assert_eq!(
+        ran.left, unheld.left,
+        "the held pass left what the unheld one left"
+    );
+}
+
+#[test]
+fn a_keystroke_is_answered_while_an_upload_is_out() {
+    held_against_unheld(|_, shell| an_open_note_with_a_picture(shell).0, 0);
+}
+
+/// Another device's picture, pulled here and not yet downloaded, and a
+/// note of this device's own open to type into.
+fn a_picture_to_download(devices: &TwoDevices, shell: &mut Shell) -> String {
+    let mut there = devices.device();
+    let theirs = titled_note(&mut there, "a holiday");
+    attach(&mut there, &theirs, 10, 10);
+    pass(&mut there);
+    block_on(there.transfer_pass()).unwrap();
+    sync(shell);
+    let note_id = create_note(shell);
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(shell, open), Reply::Done);
+    note_id
+}
+
+#[test]
+fn a_keystroke_is_answered_while_a_download_is_out() {
+    held_against_unheld(a_picture_to_download, 0);
+}
+
+/// A picture the account refuses with a 507: the storage read after it
+/// is the pass's second call.
+fn a_picture_the_full_account_refuses(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> String {
+    let (note_id, _) = an_open_note_with_a_picture(shell);
+    devices
+        .server
+        .set_limit_bytes(Some(devices.server.total_bytes()));
+    note_id
+}
+
+#[test]
+fn a_keystroke_is_answered_while_the_storage_read_after_a_507_is_out() {
+    held_against_unheld(a_picture_the_full_account_refuses, 1);
+}
+
+// ---- one pass in flight --------------------------------------------
+
+/// A second pass sent while the first waits on its call sends nothing
+/// and says nothing of its own; the first ends once, under its own id.
+#[test]
+fn a_second_transfer_while_one_is_out_is_accepted_and_does_nothing() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    an_open_note_with_a_picture(&mut shell);
+    let call = a_transfer_with_its_call_out(&mut shell, 2);
+    let asked = devices.server.blob_requests().len();
+
+    let (reply, events) = send_as(&mut shell, 3, Command::TransferPass);
+
+    assert_eq!(reply, Reply::Accepted);
+    assert!(events.is_empty(), "{events:?}");
+    assert!(shell.take_call().is_none(), "the second sent nothing");
+    assert_eq!(devices.server.blob_requests().len(), asked);
+    let mut ended = shell.arrived(block_on(call));
+    ended.extend(answer_every_call(&mut shell));
+    assert_eq!(pass_ends(&ended), 1, "{ended:?}");
+    let Some(CoreEvent::PassFinished { command_id, .. }) = ended.last() else {
+        panic!("the pass ended last: {ended:?}");
+    };
+    assert_eq!(*command_id, 2);
+}
+
+#[test]
+fn the_schedule_names_no_transfer_while_one_is_out_and_one_after_it() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    an_open_note_with_a_picture(&mut shell);
+    let started = devices.clock.millis();
+    let call = a_transfer_with_its_call_out(&mut shell, 2);
+
+    let during = schedule(&mut shell).next_transfer_at;
+    shell.arrived(block_on(call));
+    let after = schedule(&mut shell).next_transfer_at;
+
+    assert_eq!(during, None);
+    assert_eq!(after, Some(started + INTERVAL));
+}
+
+/// ADR-0032 §4: the activity is what is moving while it moves. An upload
+/// out is `Uploading` for as long as it is out; stored, it is held for
+/// the floor.
+#[test]
+fn an_upload_out_reads_uploading_while_it_is_out() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    an_open_note_with_a_picture(&mut shell);
+    let call = a_transfer_with_its_call_out(&mut shell, 2);
+    devices.clock.advance(10_000);
+
+    let while_out = status(&mut shell).activity;
+    let events = shell.arrived(block_on(call));
+    let when_stored = status(&mut shell).activity;
+    devices.clock.advance(1_000);
+    let after_the_floor = status(&mut shell).activity;
+
+    assert_eq!(while_out, Activity::Uploading);
+    assert_eq!(when_stored, Activity::Uploading);
+    assert_eq!(after_the_floor, Activity::Idle);
+    assert!(
+        matches!(events.last(), Some(CoreEvent::PassFinished { .. })),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_picture_that_lands_reads_downloading() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    a_picture_to_download(&devices, &mut shell);
+
+    transfer(&mut shell);
+
+    assert_eq!(status(&mut shell).activity, Activity::Downloading);
+}
+
+// ---- a cancel on the way out ---------------------------------------
+
+/// Two pictures: the first stored by the pass, the second's upload out
+/// when the shell leaves. What the first step stored stays, the second
+/// is owed, the flush sends the notes, and the late answer writes
+/// nothing.
+fn leaving_cancels_the_transfer(event: LifecycleEvent) {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let (first, first_hash) = an_open_note_with_a_picture(&mut shell);
+    devices.clock.advance(1_000);
+    let (second, _) =
+        an_open_note_holding(&mut shell, [PNG_HEADER, &[2]].concat());
+    let first_call = a_transfer_with_its_call_out(&mut shell, 2);
+    shell.arrived(block_on(first_call));
+    let second_call = shell.take_call().unwrap();
+
+    let (reply, events) = lifecycle(&mut shell, event);
+
+    assert!(matches!(reply, Reply::PassFinished { .. }), "{reply:?}");
+    assert_eq!(
+        events.last(),
+        Some(&CoreEvent::PassFinished {
+            command_id: 2,
+            ended: PassEnded::Cancelled,
+        }),
+        "{events:?}"
+    );
+    assert_eq!(shell.call_in_flight(), None);
+    assert!(devices.server.blob(&first_hash).is_some());
+    assert!(!devices.server.rows_of(&first).is_empty(), "the flush ran");
+    assert_eq!(
+        status(&mut shell).notes_with_pictures_owed,
+        vec![second.clone()]
+    );
+    let late = shell.arrived(block_on(second_call));
+    assert!(late.is_empty(), "{late:?}");
+    assert_eq!(status(&mut shell).notes_with_pictures_owed, vec![second]);
+}
+
+#[test]
+fn going_to_the_background_cancels_a_transfer_and_keeps_what_it_did() {
+    leaving_cancels_the_transfer(LifecycleEvent::Background);
+}
+
+#[test]
+fn going_away_cancels_a_transfer_and_keeps_what_it_did() {
+    leaving_cancels_the_transfer(LifecycleEvent::GoingAway);
+}
+
+/// A cancel is neither a success nor a failure: the status says what
+/// the transfer before it said.
+#[test]
+fn a_cancelled_transfer_leaves_the_last_attempt_as_it_was() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    an_open_note_with_a_picture(&mut shell);
+    devices.server.set_unreachable(true);
+    transfer(&mut shell);
+    devices.server.set_unreachable(false);
+    let before = status(&mut shell);
+    let _call = a_transfer_with_its_call_out(&mut shell, 3);
+
+    lifecycle(&mut shell, LifecycleEvent::GoingAway);
+
+    let after = status(&mut shell);
+    assert!(before.last_attempt_failed);
+    assert_eq!(after.last_attempt_failed, before.last_attempt_failed);
+}
+
+/// The answer to a cancelled pass's call, arriving while the next pass
+/// waits on a call of its own, is not that call's answer: taken for it,
+/// the account's 201 for X would confirm Y, a picture it never stored.
+#[test]
+fn a_cancelled_passs_late_answer_is_not_taken_for_the_next_passs() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let (first, x) = an_open_note_with_a_picture(&mut shell);
+    devices.clock.advance(1_000);
+    let (second, y) =
+        an_open_note_holding(&mut shell, [PNG_HEADER, &[2]].concat());
+    let cancelled_call = a_transfer_with_its_call_out(&mut shell, 2);
+    lifecycle(&mut shell, LifecycleEvent::Background);
+    // X goes off its note, so the next pass's first upload is Y.
+    let view = note_of(&mut shell, &first).view;
+    let remove = Command::Edit {
+        note_id: first,
+        operation: Operation::RemoveAttachment { hash: x.clone() },
+        view,
+    };
+    assert!(matches!(send(&mut shell, remove), Reply::Edited { .. }));
+    let next_call = a_transfer_with_its_call_out(&mut shell, 3);
+    assert_ne!(next_call.ticket(), cancelled_call.ticket());
+
+    let late = shell.arrived(block_on(cancelled_call));
+
+    assert!(late.is_empty(), "{late:?}");
+    assert!(devices.server.blob(&x).is_some(), "X's upload did land");
+    assert!(devices.server.blob(&y).is_none());
+    assert_eq!(status(&mut shell).notes_with_pictures_owed, vec![second]);
+    let ended = shell.arrived(block_on(next_call));
+    assert_eq!(pass_ends(&ended), 1, "{ended:?}");
+    let Some(CoreEvent::PassFinished { command_id, .. }) = ended.last() else {
+        panic!("the next pass ended last: {ended:?}");
+    };
+    assert_eq!(*command_id, 3);
+    assert_eq!(transferred(&ended).uploaded, 1);
+    assert!(devices.server.blob(&y).is_some());
+    assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
+}
+
+// ---- a command that writes a note between two steps ----------------
+
+/// The note is deleted forever while its picture's upload is out, and a
+/// record pass sends the delete before the upload's answer is back: the
+/// upload is answered 410, and the account holds the marker and no
+/// bytes, with nothing owed either way.
+#[test]
+fn a_note_deleted_forever_while_its_picture_goes_up_converges() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
+    let call = a_transfer_with_its_call_out(&mut shell, 2);
+
+    let close = Command::CloseNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, close), Reply::Done);
+    let trash = Command::Trash {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, trash), Reply::Done);
+    assert_eq!(
+        send(&mut shell, Command::DeleteForever { note_id }),
+        Reply::Done
+    );
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    let events = shell.arrived(block_on(call));
+    devices.clock.advance(INTERVAL);
+    sync(&mut shell);
+    transfer(&mut shell);
+
+    assert!(
+        matches!(pass_ended(&events), PassEnded::Transfer { .. }),
+        "{events:?}"
+    );
+    assert!(devices.server.blob_is_deleted(&hash));
+    assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
+}
+
+/// The picture is taken off its note while its upload is out, and the
+/// upload lands first: the account stores it, and the next record pass
+/// sends the delete the removal queued.
+#[test]
+fn a_picture_removed_while_it_goes_up_is_deleted_after_it_lands() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
+    let call = a_transfer_with_its_call_out(&mut shell, 2);
+
+    let view = note_of(&mut shell, &note_id).view;
+    let remove = Command::Edit {
+        note_id: note_id.clone(),
+        operation: Operation::RemoveAttachment { hash: hash.clone() },
+        view,
+    };
+    let removed = send(&mut shell, remove);
+    shell.arrived(block_on(call));
+    let stored_before_the_pass = devices.server.blob(&hash).is_some();
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+
+    assert!(matches!(removed, Reply::Edited { .. }), "{removed:?}");
+    assert!(stored_before_the_pass);
+    assert!(devices.server.blob_is_deleted(&hash));
+    assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
+}
+
+/// A record pass between two steps runs to its end and answers; the
+/// transfer's answer is taken after it, and both land.
+#[test]
+fn a_record_pass_between_two_steps_runs_and_the_transfer_lands_after_it() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
+    let call = a_transfer_with_its_call_out(&mut shell, 2);
+    type_into(&mut shell, &note_id, "typed while it went up ");
+
+    devices.clock.advance(CADENCE);
+    let outcome = sync(&mut shell);
+    let events = shell.arrived(block_on(call));
+
+    assert_eq!(outcome, PassOutcome::Completed);
+    assert_eq!(transferred(&events).uploaded, 1);
+    assert!(devices.server.blob(&hash).is_some());
+    assert!(!devices.server.rows_of(&note_id).is_empty());
+    assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
+}

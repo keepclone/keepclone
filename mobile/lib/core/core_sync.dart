@@ -16,13 +16,21 @@ extension CoreSync on CoreClient {
     },
   );
 
-  Future<Transfer> transferPass() => reading(
-    const Command.transferPass(),
-    (reply) => switch (reply) {
-      Reply_TransferFinished(:final transfer) => transfer,
-      _ => null,
-    },
-  );
+  /// Starts a transfer pass, and is answered at once: the pictures move
+  /// while the core serves every other command. How the pass ended is a
+  /// `PassFinished` event, and nothing here waits for it or keeps it —
+  /// the pass's end moves the schedule, and the read that follows the
+  /// `StatusChanged` it raises is what names the next one. Asked while a
+  /// pass is in flight, it is answered the same and does nothing.
+  Future<void> transferPass() async {
+    await reading(
+      const Command.transferPass(),
+      (reply) => switch (reply) {
+        Reply_Accepted() => reply,
+        _ => null,
+      },
+    );
+  }
 
   /// Both axes of ADR-0032, already classified — a shell switches on
   /// the severity, the loudness and the remedy and never derives them.

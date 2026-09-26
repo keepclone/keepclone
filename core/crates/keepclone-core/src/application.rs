@@ -13,8 +13,10 @@
 //! notes      the note commands, mapped onto the facade
 //! editor     the editor session: the note a screen edits, every
 //!            operation it runs, undo and the carets it holds
-//! sync       when a pass is due, the lifecycle a shell feeds it, the
-//!            transfer pass, and the event that says the answer moved
+//! sync       when a pass is due, the lifecycle a shell feeds it, and
+//!            the event that says the answer moved
+//! transfer   the transfer pass parked at the network: its steps, the
+//!            call a binding sends, one pass in flight, and a cancel
 //! status     the two axes of ADR-0032, its ladder and its remedies
 //! rows       what is held, what is quarantined, and the copies a fork
 //!            kept
@@ -59,6 +61,8 @@ mod status;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod sync;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod transfer;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod view_log;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod views;
@@ -69,12 +73,15 @@ pub use messages::{
     Device, DeviceSettings, Failure, Heading, Health, HeldRow, HoldReason,
     Label, LabelCoverage, LifecycleEvent, Line, Loudness, Mark, NoAccountCause,
     Note, NoteLayout, NoteWithPicturesTooLarge, Notice, NoticeCause, Operation,
-    Origin, PassOutcome, Phase, PreviewLine, PreviewRun, QuarantinedRow,
-    RecordKind, Remedy, Reply, RowKind, Schedule, ServerDescription, Settings,
-    Severity, Span, Status, Transfer, ViewFilter, ViewSort,
+    Origin, PassEnded, PassOutcome, Phase, PreviewLine, PreviewRun,
+    QuarantinedRow, RecordKind, Remedy, Reply, RowKind, Schedule,
+    ServerDescription, Settings, Severity, Span, Status, Transfer, ViewFilter,
+    ViewSort,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use session::Session;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub use transfer::{Arrival, Call};
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use std::collections::{BTreeMap, BTreeSet};
@@ -156,7 +163,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 return (self.attachment_bytes(&hash).await, Vec::new());
             }
             other if lifecycle::owns(&other) => self.lifecycle(other).await,
-            Command::TransferPass => return self.transfer().await,
+            Command::TransferPass => return self.transfer(command_id),
             Command::Lifecycle { event } => {
                 return self.shell_lifecycle(event).await;
             }

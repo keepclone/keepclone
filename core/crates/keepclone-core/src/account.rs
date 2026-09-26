@@ -33,7 +33,7 @@ use keepclone_sync::{
     Clock, Http, NativeHttp, RecordType, SyncConfig, SyncEngine, SyncError,
 };
 
-pub use attachments::UndeliveredAttachments;
+pub use attachments::{TransferNext, TransferStepped, UndeliveredAttachments};
 pub use devices::{ApiKeyListing, DeviceListing, MintedApiKey};
 pub use keys::RecoveryKit;
 pub use labels::ForkNotice;
@@ -422,6 +422,12 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// millis, so a second's resolution would lose the activity floor.
     pub(crate) fn now_millis(&self) -> i64 {
         self.clock.now_millis()
+    }
+
+    /// The port the engine sends through, for a transfer call sent from
+    /// outside the account over a clone of it.
+    pub(crate) fn http(&self) -> &H {
+        self.engine.http()
     }
 
     /// Stores the settings record. The edit is sealed once the cadence

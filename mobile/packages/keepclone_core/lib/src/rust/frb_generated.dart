@@ -1564,6 +1564,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PassEnded dco_decode_box_autoadd_pass_ended(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_pass_ended(raw);
+  }
+
+  @protected
   PassOutcome dco_decode_box_autoadd_pass_outcome(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_pass_outcome(raw);
@@ -1985,6 +1991,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           hashes: dco_decode_list_String(raw[1]),
         );
       case 6:
+        return CoreEvent_PassFinished(
+          commandId: dco_decode_u_32(raw[1]),
+          ended: dco_decode_box_autoadd_pass_ended(raw[2]),
+        );
+      case 7:
         return CoreEvent_LabelsChanged();
       default:
         throw Exception("unreachable");
@@ -2697,6 +2708,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PassEnded dco_decode_pass_ended(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return PassEnded_Transfer(
+          transfer: dco_decode_box_autoadd_transfer(raw[1]),
+        );
+      case 1:
+        return PassEnded_Refused(
+          failure: dco_decode_box_autoadd_failure(raw[1]),
+        );
+      case 2:
+        return PassEnded_Cancelled();
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
   PassOutcome dco_decode_pass_outcome(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
@@ -2810,16 +2840,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 6:
         return Reply_Done();
       case 7:
+        return Reply_Accepted();
+      case 8:
         return Reply_PassFinished(
           outcome: dco_decode_box_autoadd_pass_outcome(raw[1]),
         );
-      case 8:
-        return Reply_TrashWindow(days: dco_decode_u_32(raw[1]));
       case 9:
-        return Reply_Refused(failure: dco_decode_box_autoadd_failure(raw[1]));
+        return Reply_TrashWindow(days: dco_decode_u_32(raw[1]));
       case 10:
-        return Reply_NoteRead(note: dco_decode_box_autoadd_note(raw[1]));
+        return Reply_Refused(failure: dco_decode_box_autoadd_failure(raw[1]));
       case 11:
+        return Reply_NoteRead(note: dco_decode_box_autoadd_note(raw[1]));
+      case 12:
         return Reply_Edited(
           changed: dco_decode_bool(raw[1]),
           automatic: dco_decode_bool(raw[2]),
@@ -2827,19 +2859,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           canUndo: dco_decode_bool(raw[4]),
           canRedo: dco_decode_bool(raw[5]),
         );
-      case 12:
-        return Reply_CaretHeld(anchorId: dco_decode_u_32(raw[1]));
       case 13:
-        return Reply_CaretAt(at: dco_decode_u_32(raw[1]));
+        return Reply_CaretHeld(anchorId: dco_decode_u_32(raw[1]));
       case 14:
-        return Reply_Bytes(bytes: dco_decode_list_prim_u_8_strict(raw[1]));
+        return Reply_CaretAt(at: dco_decode_u_32(raw[1]));
       case 15:
-        return Reply_Phase(phase: dco_decode_box_autoadd_phase(raw[1]));
+        return Reply_Bytes(bytes: dco_decode_list_prim_u_8_strict(raw[1]));
       case 16:
+        return Reply_Phase(phase: dco_decode_box_autoadd_phase(raw[1]));
+      case 17:
         return Reply_ServerDescribed(
           server: dco_decode_box_autoadd_server_description(raw[1]),
         );
-      case 17:
+      case 18:
         return Reply_AccountCreated(
           accountId: dco_decode_String(raw[1]),
           apiKey:
@@ -2847,20 +2879,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
                 raw[2],
               ),
         );
-      case 18:
+      case 19:
         return Reply_Enrolled(
           accountId: dco_decode_String(raw[1]),
           deviceId: dco_decode_String(raw[2]),
         );
-      case 19:
+      case 20:
         return Reply_Opened(
           bootstrap: dco_decode_box_autoadd_pass_outcome(raw[1]),
         );
-      case 20:
-        return Reply_Passphrase(set_: dco_decode_bool(raw[1]));
       case 21:
-        return Reply_KeysRestored(alreadyRestored: dco_decode_bool(raw[1]));
+        return Reply_Passphrase(set_: dco_decode_bool(raw[1]));
       case 22:
+        return Reply_KeysRestored(alreadyRestored: dco_decode_bool(raw[1]));
+      case 23:
         return Reply_RecoveryKit(
           serverUrl: dco_decode_String(raw[1]),
           apiKey:
@@ -2872,9 +2904,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
                 raw[3],
               ),
         );
-      case 23:
-        return Reply_ApiKeys(keys: dco_decode_list_api_key(raw[1]));
       case 24:
+        return Reply_ApiKeys(keys: dco_decode_list_api_key(raw[1]));
+      case 25:
         return Reply_ApiKeyMinted(
           keyId: dco_decode_String(raw[1]),
           apiKey:
@@ -2882,15 +2914,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
                 raw[2],
               ),
         );
-      case 25:
-        return Reply_Status(status: dco_decode_box_autoadd_status(raw[1]));
       case 26:
+        return Reply_Status(status: dco_decode_box_autoadd_status(raw[1]));
+      case 27:
         return Reply_Schedule(
           schedule: dco_decode_box_autoadd_schedule(raw[1]),
-        );
-      case 27:
-        return Reply_TransferFinished(
-          transfer: dco_decode_box_autoadd_transfer(raw[1]),
         );
       case 28:
         return Reply_HeldRows(
@@ -3344,6 +3372,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Origin sse_decode_box_autoadd_origin(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_origin(deserializer));
+  }
+
+  @protected
+  PassEnded sse_decode_box_autoadd_pass_ended(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_pass_ended(deserializer));
   }
 
   @protected
@@ -3818,6 +3852,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_hashes = sse_decode_list_String(deserializer);
         return CoreEvent_AttachmentsArrived(hashes: var_hashes);
       case 6:
+        var var_commandId = sse_decode_u_32(deserializer);
+        var var_ended = sse_decode_box_autoadd_pass_ended(deserializer);
+        return CoreEvent_PassFinished(
+          commandId: var_commandId,
+          ended: var_ended,
+        );
+      case 7:
         return CoreEvent_LabelsChanged();
       default:
         throw UnimplementedError('');
@@ -4730,6 +4771,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PassEnded sse_decode_pass_ended(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_transfer = sse_decode_box_autoadd_transfer(deserializer);
+        return PassEnded_Transfer(transfer: var_transfer);
+      case 1:
+        var var_failure = sse_decode_box_autoadd_failure(deserializer);
+        return PassEnded_Refused(failure: var_failure);
+      case 2:
+        return PassEnded_Cancelled();
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
   PassOutcome sse_decode_pass_outcome(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -4863,18 +4923,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 6:
         return Reply_Done();
       case 7:
+        return Reply_Accepted();
+      case 8:
         var var_outcome = sse_decode_box_autoadd_pass_outcome(deserializer);
         return Reply_PassFinished(outcome: var_outcome);
-      case 8:
+      case 9:
         var var_days = sse_decode_u_32(deserializer);
         return Reply_TrashWindow(days: var_days);
-      case 9:
+      case 10:
         var var_failure = sse_decode_box_autoadd_failure(deserializer);
         return Reply_Refused(failure: var_failure);
-      case 10:
+      case 11:
         var var_note = sse_decode_box_autoadd_note(deserializer);
         return Reply_NoteRead(note: var_note);
-      case 11:
+      case 12:
         var var_changed = sse_decode_bool(deserializer);
         var var_automatic = sse_decode_bool(deserializer);
         var var_caret = sse_decode_opt_box_autoadd_u_32(deserializer);
@@ -4887,24 +4949,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           canUndo: var_canUndo,
           canRedo: var_canRedo,
         );
-      case 12:
+      case 13:
         var var_anchorId = sse_decode_u_32(deserializer);
         return Reply_CaretHeld(anchorId: var_anchorId);
-      case 13:
+      case 14:
         var var_at = sse_decode_u_32(deserializer);
         return Reply_CaretAt(at: var_at);
-      case 14:
+      case 15:
         var var_bytes = sse_decode_list_prim_u_8_strict(deserializer);
         return Reply_Bytes(bytes: var_bytes);
-      case 15:
+      case 16:
         var var_phase = sse_decode_box_autoadd_phase(deserializer);
         return Reply_Phase(phase: var_phase);
-      case 16:
+      case 17:
         var var_server = sse_decode_box_autoadd_server_description(
           deserializer,
         );
         return Reply_ServerDescribed(server: var_server);
-      case 17:
+      case 18:
         var var_accountId = sse_decode_String(deserializer);
         var var_apiKey =
             sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
@@ -4914,20 +4976,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           accountId: var_accountId,
           apiKey: var_apiKey,
         );
-      case 18:
+      case 19:
         var var_accountId = sse_decode_String(deserializer);
         var var_deviceId = sse_decode_String(deserializer);
         return Reply_Enrolled(accountId: var_accountId, deviceId: var_deviceId);
-      case 19:
+      case 20:
         var var_bootstrap = sse_decode_box_autoadd_pass_outcome(deserializer);
         return Reply_Opened(bootstrap: var_bootstrap);
-      case 20:
+      case 21:
         var var_set_ = sse_decode_bool(deserializer);
         return Reply_Passphrase(set_: var_set_);
-      case 21:
+      case 22:
         var var_alreadyRestored = sse_decode_bool(deserializer);
         return Reply_KeysRestored(alreadyRestored: var_alreadyRestored);
-      case 22:
+      case 23:
         var var_serverUrl = sse_decode_String(deserializer);
         var var_apiKey =
             sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
@@ -4942,25 +5004,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           apiKey: var_apiKey,
           recoveryCode: var_recoveryCode,
         );
-      case 23:
+      case 24:
         var var_keys = sse_decode_list_api_key(deserializer);
         return Reply_ApiKeys(keys: var_keys);
-      case 24:
+      case 25:
         var var_keyId = sse_decode_String(deserializer);
         var var_apiKey =
             sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
               deserializer,
             );
         return Reply_ApiKeyMinted(keyId: var_keyId, apiKey: var_apiKey);
-      case 25:
+      case 26:
         var var_status = sse_decode_box_autoadd_status(deserializer);
         return Reply_Status(status: var_status);
-      case 26:
+      case 27:
         var var_schedule = sse_decode_box_autoadd_schedule(deserializer);
         return Reply_Schedule(schedule: var_schedule);
-      case 27:
-        var var_transfer = sse_decode_box_autoadd_transfer(deserializer);
-        return Reply_TransferFinished(transfer: var_transfer);
       case 28:
         var var_held = sse_decode_list_held_row(deserializer);
         var var_quarantined = sse_decode_list_quarantined_row(deserializer);
@@ -5511,6 +5570,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_pass_ended(
+    PassEnded self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_pass_ended(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_pass_outcome(
     PassOutcome self,
     SseSerializer serializer,
@@ -5970,8 +6038,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case CoreEvent_AttachmentsArrived(hashes: final hashes):
         sse_encode_i_32(5, serializer);
         sse_encode_list_String(hashes, serializer);
-      case CoreEvent_LabelsChanged():
+      case CoreEvent_PassFinished(
+        commandId: final commandId,
+        ended: final ended,
+      ):
         sse_encode_i_32(6, serializer);
+        sse_encode_u_32(commandId, serializer);
+        sse_encode_box_autoadd_pass_ended(ended, serializer);
+      case CoreEvent_LabelsChanged():
+        sse_encode_i_32(7, serializer);
     }
   }
 
@@ -6797,6 +6872,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_pass_ended(PassEnded self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case PassEnded_Transfer(transfer: final transfer):
+        sse_encode_i_32(0, serializer);
+        sse_encode_box_autoadd_transfer(transfer, serializer);
+      case PassEnded_Refused(failure: final failure):
+        sse_encode_i_32(1, serializer);
+        sse_encode_box_autoadd_failure(failure, serializer);
+      case PassEnded_Cancelled():
+        sse_encode_i_32(2, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_pass_outcome(PassOutcome self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     switch (self) {
@@ -6899,17 +6989,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(noteId, serializer);
       case Reply_Done():
         sse_encode_i_32(6, serializer);
-      case Reply_PassFinished(outcome: final outcome):
+      case Reply_Accepted():
         sse_encode_i_32(7, serializer);
+      case Reply_PassFinished(outcome: final outcome):
+        sse_encode_i_32(8, serializer);
         sse_encode_box_autoadd_pass_outcome(outcome, serializer);
       case Reply_TrashWindow(days: final days):
-        sse_encode_i_32(8, serializer);
+        sse_encode_i_32(9, serializer);
         sse_encode_u_32(days, serializer);
       case Reply_Refused(failure: final failure):
-        sse_encode_i_32(9, serializer);
+        sse_encode_i_32(10, serializer);
         sse_encode_box_autoadd_failure(failure, serializer);
       case Reply_NoteRead(note: final note):
-        sse_encode_i_32(10, serializer);
+        sse_encode_i_32(11, serializer);
         sse_encode_box_autoadd_note(note, serializer);
       case Reply_Edited(
         changed: final changed,
@@ -6918,56 +7010,56 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         canUndo: final canUndo,
         canRedo: final canRedo,
       ):
-        sse_encode_i_32(11, serializer);
+        sse_encode_i_32(12, serializer);
         sse_encode_bool(changed, serializer);
         sse_encode_bool(automatic, serializer);
         sse_encode_opt_box_autoadd_u_32(caret, serializer);
         sse_encode_bool(canUndo, serializer);
         sse_encode_bool(canRedo, serializer);
       case Reply_CaretHeld(anchorId: final anchorId):
-        sse_encode_i_32(12, serializer);
+        sse_encode_i_32(13, serializer);
         sse_encode_u_32(anchorId, serializer);
       case Reply_CaretAt(at: final at):
-        sse_encode_i_32(13, serializer);
+        sse_encode_i_32(14, serializer);
         sse_encode_u_32(at, serializer);
       case Reply_Bytes(bytes: final bytes):
-        sse_encode_i_32(14, serializer);
+        sse_encode_i_32(15, serializer);
         sse_encode_list_prim_u_8_strict(bytes, serializer);
       case Reply_Phase(phase: final phase):
-        sse_encode_i_32(15, serializer);
+        sse_encode_i_32(16, serializer);
         sse_encode_box_autoadd_phase(phase, serializer);
       case Reply_ServerDescribed(server: final server):
-        sse_encode_i_32(16, serializer);
+        sse_encode_i_32(17, serializer);
         sse_encode_box_autoadd_server_description(server, serializer);
       case Reply_AccountCreated(
         accountId: final accountId,
         apiKey: final apiKey,
       ):
-        sse_encode_i_32(17, serializer);
+        sse_encode_i_32(18, serializer);
         sse_encode_String(accountId, serializer);
         sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
           apiKey,
           serializer,
         );
       case Reply_Enrolled(accountId: final accountId, deviceId: final deviceId):
-        sse_encode_i_32(18, serializer);
+        sse_encode_i_32(19, serializer);
         sse_encode_String(accountId, serializer);
         sse_encode_String(deviceId, serializer);
       case Reply_Opened(bootstrap: final bootstrap):
-        sse_encode_i_32(19, serializer);
+        sse_encode_i_32(20, serializer);
         sse_encode_box_autoadd_pass_outcome(bootstrap, serializer);
       case Reply_Passphrase(set_: final set_):
-        sse_encode_i_32(20, serializer);
+        sse_encode_i_32(21, serializer);
         sse_encode_bool(set_, serializer);
       case Reply_KeysRestored(alreadyRestored: final alreadyRestored):
-        sse_encode_i_32(21, serializer);
+        sse_encode_i_32(22, serializer);
         sse_encode_bool(alreadyRestored, serializer);
       case Reply_RecoveryKit(
         serverUrl: final serverUrl,
         apiKey: final apiKey,
         recoveryCode: final recoveryCode,
       ):
-        sse_encode_i_32(22, serializer);
+        sse_encode_i_32(23, serializer);
         sse_encode_String(serverUrl, serializer);
         sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
           apiKey,
@@ -6978,24 +7070,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           serializer,
         );
       case Reply_ApiKeys(keys: final keys):
-        sse_encode_i_32(23, serializer);
+        sse_encode_i_32(24, serializer);
         sse_encode_list_api_key(keys, serializer);
       case Reply_ApiKeyMinted(keyId: final keyId, apiKey: final apiKey):
-        sse_encode_i_32(24, serializer);
+        sse_encode_i_32(25, serializer);
         sse_encode_String(keyId, serializer);
         sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
           apiKey,
           serializer,
         );
       case Reply_Status(status: final status):
-        sse_encode_i_32(25, serializer);
+        sse_encode_i_32(26, serializer);
         sse_encode_box_autoadd_status(status, serializer);
       case Reply_Schedule(schedule: final schedule):
-        sse_encode_i_32(26, serializer);
-        sse_encode_box_autoadd_schedule(schedule, serializer);
-      case Reply_TransferFinished(transfer: final transfer):
         sse_encode_i_32(27, serializer);
-        sse_encode_box_autoadd_transfer(transfer, serializer);
+        sse_encode_box_autoadd_schedule(schedule, serializer);
       case Reply_HeldRows(held: final held, quarantined: final quarantined):
         sse_encode_i_32(28, serializer);
         sse_encode_list_held_row(held, serializer);

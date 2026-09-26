@@ -15,7 +15,7 @@ use keepclone_core::{Application, MetaKey, MetaValue, NoteOperation};
 use two_devices::{
     CADENCE, Device, Shell, TwoDevices, a_note_behind_the_horizon, attach,
     open_view, operate, pass, send, send_as, set_meta, sync, titled_note,
-    type_body,
+    transfer, type_body,
 };
 
 /// A note forked on the device behind, the copy it kept, and the device
@@ -70,7 +70,7 @@ fn a_note_and_its_copy() -> Pair {
     let note_picture = attach(&mut behind, &note_id, 2, 2).hash;
     let mut shell = Application::new(behind);
     sync(&mut shell);
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
     Pair {
         devices,
         ahead,
@@ -273,7 +273,7 @@ fn the_copys_pictures_move_and_only_the_notes_own_is_deleted() {
 
     keep(&mut shell, &copy_id);
     sync(&mut shell);
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
 
     assert_eq!(hashes(&read_closed(&mut shell, &note_id)), copy_pictures);
     for hash in &copy_pictures {

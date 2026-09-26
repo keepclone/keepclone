@@ -142,6 +142,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Origin dco_decode_box_autoadd_origin(dynamic raw);
 
   @protected
+  PassEnded dco_decode_box_autoadd_pass_ended(dynamic raw);
+
+  @protected
   PassOutcome dco_decode_box_autoadd_pass_outcome(dynamic raw);
 
   @protected
@@ -393,6 +396,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Origin dco_decode_origin(dynamic raw);
 
   @protected
+  PassEnded dco_decode_pass_ended(dynamic raw);
+
+  @protected
   PassOutcome dco_decode_pass_outcome(dynamic raw);
 
   @protected
@@ -566,6 +572,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Origin sse_decode_box_autoadd_origin(SseDeserializer deserializer);
+
+  @protected
+  PassEnded sse_decode_box_autoadd_pass_ended(SseDeserializer deserializer);
 
   @protected
   PassOutcome sse_decode_box_autoadd_pass_outcome(SseDeserializer deserializer);
@@ -847,6 +856,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Origin sse_decode_origin(SseDeserializer deserializer);
 
   @protected
+  PassEnded sse_decode_pass_ended(SseDeserializer deserializer);
+
+  @protected
   PassOutcome sse_decode_pass_outcome(SseDeserializer deserializer);
 
   @protected
@@ -1060,6 +1072,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_origin(Origin self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_pass_ended(
+    PassEnded self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_pass_outcome(
@@ -1412,6 +1430,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_origin(Origin self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pass_ended(PassEnded self, SseSerializer serializer);
 
   @protected
   void sse_encode_pass_outcome(PassOutcome self, SseSerializer serializer);

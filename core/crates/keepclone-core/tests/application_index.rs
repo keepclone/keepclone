@@ -14,7 +14,7 @@ mod two_devices;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use keepclone_core::application::{
-    Card, Command, Operation, Reply, ViewFilter, ViewSort,
+    Card, Command, Operation, PassEnded, Reply, ViewFilter, ViewSort,
 };
 use keepclone_core::{Application, MetaKey, MetaValue};
 use keepclone_crypto::blob_envelope::is_address;
@@ -23,7 +23,8 @@ use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
     CADENCE, DAY, Device, PNG_HEADER, Shell, TwoDevices,
     a_note_behind_the_horizon, attach, cards, create_label, create_note,
-    open_view, pass, send, set_meta, status, sync, titled_note, type_body,
+    open_view, pass, pass_ended, send, set_meta, status, sync, titled_note,
+    transfer, type_body,
 };
 
 /// The loop the schedule runs on.
@@ -140,11 +141,9 @@ fn tick(devices: &TwoDevices, shell: &mut Shell) {
     devices.clock.advance(INTERVAL);
     let pass = send(shell, Command::SyncPass);
     assert!(matches!(pass, Reply::PassFinished { .. }), "{pass:?}");
-    let transfer = send(shell, Command::TransferPass);
-    assert!(
-        matches!(transfer, Reply::TransferFinished { .. }),
-        "{transfer:?}"
-    );
+    let (_, events) = transfer(shell);
+    let ended = pass_ended(&events);
+    assert!(matches!(ended, PassEnded::Transfer { .. }), "{ended:?}");
 }
 
 fn card<'a>(cards: &'a [Card], note_id: &str) -> Option<&'a Card> {

@@ -13,7 +13,7 @@ use keepclone_core::application::{
 use keepclone_core::{Application, NoteOperation, SettingValue};
 use two_devices::{
     CADENCE, Device, PNG_HEADER, Shell, TwoDevices, block_on, open_view, pass,
-    send, send_as,
+    send, send_as, transfer,
 };
 
 /// A note created, titled and left **open** — which is what a note a
@@ -1309,13 +1309,13 @@ fn the_bytes_of_a_deleted_picture_are_deleted_after_an_undo() {
     let account = TwoDevices::new();
     let mut shell = account.shell();
     let (note_id, hash) = a_note_with_a_picture(&mut shell, "uploaded");
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
     assert!(account.server.blob(&hash).is_some(), "never uploaded");
 
     remove_picture(&mut shell, &note_id, &hash);
     undo(&mut shell, &note_id);
     send(&mut shell, Command::SyncPass);
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
     let asked =
         send(&mut shell, Command::AttachmentBytes { hash: hash.clone() });
 
@@ -1384,7 +1384,7 @@ fn a_picture_attached_and_undone_is_still_uploaded() {
     let hash = read(&mut shell, &note_id).attachments[0].hash.clone();
 
     undo(&mut shell, &note_id);
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
     let asked =
         send(&mut shell, Command::AttachmentBytes { hash: hash.clone() });
 
@@ -1402,10 +1402,10 @@ fn every_picture_a_note_names_after_undo_and_redo_is_on_the_account() {
     edited(&mut shell, &note_id, attach_picture(png("never dangles")));
 
     undo(&mut shell, &note_id);
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
     redo(&mut shell, &note_id);
     send(&mut shell, Command::SyncPass);
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
     let named = read(&mut shell, &note_id).attachments;
 
     assert_eq!(named.len(), 1);
@@ -1424,11 +1424,11 @@ fn an_uploaded_picture_outlives_an_undo() {
     let note_id = opened(&mut shell);
     edited(&mut shell, &note_id, attach_picture(png("uploaded first")));
     let hash = read(&mut shell, &note_id).attachments[0].hash.clone();
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
 
     undo(&mut shell, &note_id);
     send(&mut shell, Command::SyncPass);
-    send(&mut shell, Command::TransferPass);
+    transfer(&mut shell);
     let named = read(&mut shell, &note_id).attachments;
 
     assert_eq!(named.len(), 1, "the undo took the picture off");
