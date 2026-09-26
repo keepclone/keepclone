@@ -8,6 +8,11 @@
 //! the process's life, and a [`Command::Start`] is the one thing that
 //! drops them all.
 //!
+//! **A session's views outlive it only as numbers never issued again.**
+//! Closing a note, a `Start` and a fork reset each retire every view the
+//! note's log issued, and the next log starts past them all, so a screen
+//! still drawing the note from before is refused whatever it names.
+//!
 //! **Every offset is a count of Unicode scalar values** from the start
 //! of the body, `\n`s included — the unit the document counts in. The
 //! mapping from a platform's UTF-16 offsets stays in the shell, which is
@@ -50,8 +55,63 @@ pub(super) struct Editors {
     next_anchor: u32,
     /// What each open note has absorbed that the shell has not drawn.
     /// It goes with the session: `close_note` drops one and
-    /// `close_every_editor` drops them all.
+    /// `close_every_editor` drops them all, each through
+    /// [`Editors::retire`].
     logs: BTreeMap<String, ViewLog>,
+    /// The view every log made from here on starts at: one past the
+    /// highest any dropped log reached, 0 until one is dropped.
+    ///
+    /// **No view number is issued twice for a note in a process.** Two
+    /// notes may both answer 0 on their first open; a view only ever
+    /// names its own note's log, so that is no clash. The core cannot
+    /// tell a note opened afresh from one opened again under a screen
+    /// still drawing it — `OpenNote` names a note and nothing else, and
+    /// one client drives every screen — so the number an operation names
+    /// is the only thing that tells an old draw from a new one. A log
+    /// starting again at 0 would take a shell that had only typed since
+    /// its read, view 0, for current, and write its keystroke unrebased
+    /// into text that moved while the note was closed or reset; a log
+    /// starting anywhere below the floor would, once it counted up to
+    /// the old number, do the same for any view. One number serves every
+    /// note: raised past every note's dropped views, it is past each
+    /// one's.
+    ///
+    /// A new [`Application`] — the session lifecycle's sign-out or the
+    /// server's drop — starts it at 0 again; no editor outlives that.
+    floor: u32,
+}
+
+impl Editors {
+    /// Drops the note's log, if it has one, and raises the floor past
+    /// every view it issued, so none of them holds again.
+    fn retire(&mut self, note_id: &str) {
+        if let Some(log) = self.logs.remove(note_id) {
+            self.floor = self.floor.max(log.view().saturating_add(1));
+        }
+    }
+
+    /// Drops every log, as [`Editors::retire`] does one.
+    fn retire_all(&mut self) {
+        let note_ids: Vec<String> = self.logs.keys().cloned().collect();
+        for note_id in note_ids {
+            self.retire(&note_id);
+        }
+    }
+
+    /// Retires the note's log and makes a new one at the floor, for a
+    /// session over a document no view drawn so far was counted against.
+    fn renew(&mut self, note_id: &str) {
+        self.retire(note_id);
+        self.log(note_id);
+    }
+
+    /// The note's log, made at the floor if it has none.
+    fn log(&mut self, note_id: &str) -> &mut ViewLog {
+        let floor = self.floor;
+        self.logs
+            .entry(note_id.to_owned())
+            .or_insert_with(|| ViewLog::starting_at(floor))
+    }
 }
 
 /// One caret the core is holding, and the note it belongs to.
@@ -65,14 +125,16 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// undo stack and anchors and all: there is no reference count, so
     /// one [`super::Command::CloseNote`] closes it and a second screen
     /// holding the note opens it again.
+    ///
+    /// A note it opens starts its views at the floor ([`Editors`]), so
+    /// every view drawn before the note was last closed is refused
+    /// whatever its number, and the second screen reads the note again.
     pub(super) fn open_note(&mut self, note_id: &str) -> Reply {
         let held = self.account.holds_note_open(note_id);
         match self.account.open_note(note_id) {
             Ok(()) => {
                 if !held {
-                    self.editors
-                        .logs
-                        .insert(note_id.to_owned(), ViewLog::default());
+                    self.editors.renew(note_id);
                 }
                 Reply::Done
             }
@@ -82,10 +144,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 
     /// Closes the session and drops every caret it was holding, so a
     /// closed editor leaks no anchor. The note itself is untouched:
-    /// every operation was written as it was made.
+    /// every operation was written as it was made. Every view it issued
+    /// is retired, so none holds after the note is opened again.
     pub(super) fn close_note(&mut self, note_id: &str) -> Reply {
         self.editors.held.retain(|_, held| held.note_id != note_id);
-        self.editors.logs.remove(note_id);
+        self.editors.retire(note_id);
         match self.account.close_note(note_id) {
             Ok(()) => Reply::Done,
             Err(error) => refused(error, note_id),
@@ -96,10 +159,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// view does: a restarted shell knows none of their ids.
     ///
     /// Closing seals, so nothing written is lost; what goes is the undo
-    /// stack and the held carets.
+    /// stack and the held carets. Every view is retired and the floor
+    /// survives, so no number drawn before is issued again.
     pub(super) fn close_every_editor(&mut self) -> Result<(), AccountError> {
         self.editors.held.clear();
-        self.editors.logs.clear();
+        self.editors.retire_all();
         self.account.close_open_notes()
     }
 
@@ -364,11 +428,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// text under an offset already in flight.
     fn absorb_unseen(&mut self, note_id: &str) -> Result<(), AccountError> {
         let changes = self.account.take_text_changes(note_id)?;
-        self.editors
-            .logs
-            .entry(note_id.to_owned())
-            .or_default()
-            .absorb(changes);
+        self.editors.log(note_id).absorb(changes);
         Ok(())
     }
 
@@ -376,11 +436,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ///
     /// The session holds a document opened afresh, so the numbers the
     /// shell drew against the one that is gone name nothing. The note's
-    /// log restarts in place ([`ViewLog::restart`]) with its count
-    /// running on, so every operation carrying one of those numbers —
-    /// 0 included — is `ViewOutOfDate`, and the shell reads the note
-    /// again, which the `NoteChanged` raised beside this already tells
-    /// it to do.
+    /// log is retired and made again at the floor ([`Editors`]), as a
+    /// close and a reopen would make it, so every operation carrying one
+    /// of those numbers — 0 included — is `ViewOutOfDate`, and the shell
+    /// reads the note again, which the `NoteChanged` raised beside this
+    /// already tells it to do.
     ///
     /// **It has to run before any operation is served against the
     /// reopened session**, today in the command that reopened it: one
@@ -388,12 +448,12 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// into the new document unrebased.
     pub(super) fn forget_reset_views(&mut self) {
         for note_id in self.account.take_reset_open_notes() {
-            self.log_of(&note_id).restart();
+            self.editors.renew(&note_id);
         }
     }
 
     fn log_of(&mut self, note_id: &str) -> &mut ViewLog {
-        self.editors.logs.entry(note_id.to_owned()).or_default()
+        self.editors.log(note_id)
     }
 
     /// The operation with its offsets read in the document, and the tie

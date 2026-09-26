@@ -97,6 +97,20 @@ impl Window {
         )
     }
 
+    /// The note closed and opened again while the shell goes on drawing
+    /// it, as a copy review's late `CloseNote` leaves an editor.
+    fn closed(&mut self) {
+        let note_id = self.note_id.clone();
+        let closed = send(&mut self.shell, Command::CloseNote { note_id });
+        assert_eq!(closed, Reply::Done);
+    }
+
+    fn opened(&mut self) {
+        let note_id = self.note_id.clone();
+        let opened = send(&mut self.shell, Command::OpenNote { note_id });
+        assert_eq!(opened, Reply::Done);
+    }
+
     fn hold_caret(&mut self, at: u32, view: u32) -> Reply {
         let note_id = self.note_id.clone();
         send(&mut self.shell, Command::HoldCaret { note_id, at, view })
@@ -858,6 +872,109 @@ fn a_view_the_shell_has_already_drawn_past_is_not_answered_again() {
     assert!(!window.body().contains('Z'), "nothing was written");
 }
 
+// ---- a note closed and opened again ------------------------------------
+
+/// A shell still drawing a note whose session was closed under it and
+/// opened again names the view it drew — 0, when it has only typed since
+/// opening the note. The reopened log must not take that for current, or
+/// the keystroke lands unrebased in text a pass moved while the note was
+/// closed.
+#[test]
+fn a_keystroke_drawn_before_a_reopen_is_refused() {
+    let mut window = Window::showing("Oat milk");
+    assert_eq!(window.view(), 0, "a first open with nothing unseen");
+    window.closed();
+    window.lands([insert(0, "oat ")]);
+    window.opened();
+
+    let typed = window.edit(0, typing(8, "!"));
+
+    assert!(
+        matches!(refusal(&typed), Failure::ViewOutOfDate { .. }),
+        "the reopen left view 0 answerable: {typed:?}"
+    );
+    assert_eq!(window.body(), "oat Oat milk", "nothing was written");
+}
+
+/// The same for a backspace, which would otherwise take the other
+/// device's space rather than the character drawn before the caret.
+#[test]
+fn a_backspace_drawn_before_a_reopen_is_refused() {
+    let mut window = Window::showing("Oat milk");
+    assert_eq!(window.view(), 0, "a first open with nothing unseen");
+    window.closed();
+    window.lands([insert(0, "oat ")]);
+    window.opened();
+
+    let deleted = window.edit(0, Operation::Backspace { caret: 8 });
+
+    assert!(
+        matches!(refusal(&deleted), Failure::ViewOutOfDate { .. }),
+        "the reopen left view 0 answerable: {deleted:?}"
+    );
+    assert_eq!(window.body(), "oat Oat milk", "nothing was written");
+}
+
+/// A `Start` closes every session as a `CloseNote` closes one, and a
+/// shell that opens the note again after it may still be drawing what
+/// it drew before: that view is spent too.
+#[test]
+fn a_keystroke_drawn_before_a_start_and_a_reopen_is_refused() {
+    let mut window = Window::showing("Oat milk");
+    assert_eq!(window.view(), 0, "a first open with nothing unseen");
+    assert_eq!(send(&mut window.shell, Command::Start), Reply::Started);
+    window.lands([insert(0, "oat ")]);
+    window.opened();
+
+    let typed = window.edit(0, typing(8, "!"));
+
+    assert!(
+        matches!(refusal(&typed), Failure::ViewOutOfDate { .. }),
+        "the Start left view 0 answerable: {typed:?}"
+    );
+    assert_eq!(window.body(), "oat Oat milk", "nothing was written");
+}
+
+/// Not only 0: a view drawn above it names nothing once the note was
+/// closed, even after the reopened session has absorbed as many changes
+/// as it took to reach that number the first time.
+#[test]
+fn a_view_drawn_before_a_reopen_is_refused_whatever_its_number() {
+    let mut window = Window::showing("Oat milk");
+    window.lands([insert(0, "oat ")]);
+    let drawn = window.view();
+    window.closed();
+    window.opened();
+    window.lands([insert(0, "x")]);
+
+    let typed = window.edit(drawn, typing(12, "!"));
+
+    assert!(
+        matches!(refusal(&typed), Failure::ViewOutOfDate { .. }),
+        "the reopen issued view {drawn} again: {typed:?}"
+    );
+    assert_eq!(window.body(), "xoat Oat milk", "nothing was written");
+}
+
+/// A read after the reopen answers a number no view before the close
+/// carried, and what the shell types against it lands where it was typed.
+#[test]
+fn a_read_after_a_reopen_answers_a_view_the_next_keystroke_lands_under() {
+    let mut window = Window::showing("Oat milk");
+    window.lands([insert(0, "oat ")]);
+    let drawn = window.view();
+    window.closed();
+    window.lands([insert(0, "x")]);
+    window.opened();
+
+    let read = window.view();
+    let typed = window.edit(read, typing(13, "!"));
+
+    assert!(read > drawn, "the read reuses view {read}, drawn before");
+    assert!(matches!(typed, Reply::Edited { .. }), "{typed:?}");
+    assert_eq!(window.body(), "xoat Oat milk!");
+}
+
 /// A fork that resets an open note opens a session over a document this
 /// device never drew, so every number counted against the one it lost
 /// names nothing, and the count runs on past all of them.
@@ -973,21 +1090,25 @@ fn a_window_a_fork_will_reset(account: &TwoDevices) -> (Window, u32) {
     (window, drawn)
 }
 
-/// The same, with the note closed and opened again after the import,
-/// so the view the shell draws is 0.
+/// The same, with the note written by the other device and pulled
+/// before the shell first opens it, so the view the shell draws is 0.
 fn a_window_drawn_at_zero_a_fork_will_reset(account: &TwoDevices) -> Window {
-    let mut window = Window::over(account, "Oat milk");
-    window.lands([insert(0, "oat ")]);
-    let note_id = window.note_id.clone();
-    let closed = send(
-        &mut window.shell,
-        Command::CloseNote {
-            note_id: note_id.clone(),
-        },
-    );
-    let opened = send(&mut window.shell, Command::OpenNote { note_id });
-    assert_eq!((closed, opened), (Reply::Done, Reply::Done));
-    assert_eq!(window.view(), 0, "the shell draws view 0");
+    let mut other = account.device();
+    let note_id = other.create_note().unwrap();
+    other.close_note(&note_id).unwrap();
+    operate(&mut other, &note_id, [insert(0, "Oat milk")]);
+    pass(&mut other);
+    operate(&mut other, &note_id, [insert(0, "oat ")]);
+    pass(&mut other);
+    let mut shell = account.shell();
+    sync(&mut shell);
+    let mut window = Window {
+        shell,
+        other,
+        note_id,
+    };
+    window.opened();
+    assert_eq!(window.view(), 0, "a first open draws view 0");
     runs_past_the_horizon(&mut window, account);
     window
 }

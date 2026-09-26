@@ -65,6 +65,12 @@ pub(super) enum Anchoring {
 /// `oldest + i` to `oldest + i + 1`, so the entries after a named view
 /// are exactly what an operation computed against it has to pass
 /// through.
+///
+/// A log starts at the view it is given, with nothing kept: the facade
+/// hands it one past every view a log it dropped for any note had
+/// reached (`Editors`' floor), so no number is issued twice for a note
+/// in a process and a view drawn before a close or a reset never holds
+/// again.
 #[derive(Default)]
 pub(super) struct ViewLog {
     view: u32,
@@ -72,6 +78,14 @@ pub(super) struct ViewLog {
 }
 
 impl ViewLog {
+    /// A log with nothing unseen, whose first view is `view`.
+    pub(super) fn starting_at(view: u32) -> Self {
+        Self {
+            view,
+            entries: VecDeque::new(),
+        }
+    }
+
     /// The count the core holds: what a [`Note`] answers and what an
     /// operation has to name to take no refusal.
     ///
@@ -123,23 +137,6 @@ impl ViewLog {
         while self.oldest() < view && !self.entries.is_empty() {
             self.entries.pop_front();
         }
-    }
-
-    /// Retires every view issued so far, for a document that replaced
-    /// the one they were counted against.
-    ///
-    /// **The count runs on rather than starting again.** No transform
-    /// relates an offset in the document that is gone to one in its
-    /// replacement, so nothing is kept, and the view moves one past the
-    /// highest ever issued: every earlier view then fails
-    /// [`ViewLog::holds`], whatever its number, while a read after the
-    /// restart names one that holds. Started again at 0, the log would
-    /// take a shell that had only typed since opening the note — view 0
-    /// — for current, and write its keystrokes unrebased into text it
-    /// never drew.
-    pub(super) fn restart(&mut self) {
-        self.entries.clear();
-        self.view += 1;
     }
 
     /// Transforms every kept entry of `field` against `delta`, an

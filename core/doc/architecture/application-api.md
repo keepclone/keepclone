@@ -734,6 +734,17 @@ session it has.** There is no reference count under it: one `CloseNote`
 closes the session, and a second screen still holding the note gets
 `NoteNotOpen` and opens it again.
 
+**A note closed and opened again answers a view past every one drawn
+before the close.** The core cannot tell that second screen's reopen
+from a fresh one — `OpenNote` names a note and nothing else — and the
+screen goes on sending keystrokes against the view it drew, 0 when it
+has only typed since its read. A reopened log counting from 0 would take
+that for current and write the keystroke unrebased into text a pass
+moved while the note was closed. So every view drawn before a close, a
+`Start` or a fork reset is `ViewOutOfDate`, whatever its number, and
+the read the shell makes on that refusal hands over one that holds
+("An offset is counted in the view the operation names" below).
+
 ### Offsets are Unicode scalar values, and the shell converts
 
 Every `at`, `end`, `line` and `gap` counts Unicode scalar values from
@@ -803,12 +814,21 @@ too, and the read that follows repaints the field, so everything typed
 between the first refusal and that read is gone. Nothing wrong is
 written.
 
-**A fork reset retires every view drawn before it, and the count runs
-on.** Nothing relates an offset in the document a reset replaced to one
-in the pulled version, so the log keeps no entry and moves one past the
-highest view it issued while the note stayed open. Every earlier view
-is `ViewOutOfDate`, 0 included — the number a shell holds when it has only typed since opening
-the note, and which a log starting again would take for current.
+**A view number is never issued twice for a note in a process.** A
+close, a `Start` and a fork reset each drop the note's log, and the
+core keeps one floor for every note: one past the highest view any
+dropped log reached. Two notes may share a number, since a view only
+names its own note's log. Every log the core makes starts at the
+floor, with nothing kept — nothing relates an offset in a document a
+reset replaced, or one a pass moved while the note was closed, to the
+text the log now counts. Every view
+drawn before is `ViewOutOfDate`, 0 included — the number a shell holds
+when it has only typed since its read, and which a log starting again
+would take for current — and so is any higher one, which a log starting
+below it would reach again by counting. A note's first open in a process
+still answers 0: the floor is 0 until a log is dropped. A new
+application, after a sign-out, starts it at 0 again, and no editor
+outlives that.
 
 **A delete drawn around an insertion the shell had not seen keeps it.**
 The range becomes several spans — the person's own text on either side —
