@@ -412,9 +412,10 @@ that applied, so it leaves `newest_min_write` to that row: an older
 row's generation would otherwise open or shut the gate's
 `needs-a-newer-writer` hold against the newest one. A row that waited
 in the quarantine first (a key epoch not held yet) waits here once
-released, and does not hold its checkpoint behind it. One refused now (`BehindCheckpoint`: written
-behind the checkpoint's horizon) is held in the quarantine with that
-error type, as it would have been had it come after. A fork or a
+released, and does not hold its checkpoint behind it. One the retry
+refuses (`BehindCheckpoint`: written behind the checkpoint's horizon)
+is held in the quarantine with that error type, as it would have been
+had it come after. A fork or a
 rebuild drops the record's waiting rows with its other rows, and the
 refetch brings them again.
 

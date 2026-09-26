@@ -10,7 +10,7 @@ built_note: >-
   checkpoint policy, the horizon and its fork, and the cut a write that
   removes a name makes, are, in the core
 decided: 2026-09-16
-revised: [2026-09-17, 2026-09-21]
+revised: [2026-09-17, 2026-09-21, 2026-09-26]
 rationale:
   - id: r1
     kind: logical
@@ -60,8 +60,9 @@ rationale:
   - id: r7
     kind: logical
     claim: >-
-      A delta whose dependency has not arrived waits in the document for
-      it; one that never can be applied is quarantined (ADR-0024).
+      A delta whose dependency has not arrived waits on the device,
+      beside its record, and is imported again when the record takes a
+      row; one that never can be applied is quarantined (ADR-0024).
       Neither stalls the loop.
   - id: r9
     kind: preference
@@ -222,8 +223,9 @@ The outbox still holds what this device owes, and the five-second cadence
 and the exit hold still decide when a row is written. What the row carries
 is a delta exported from the document since the version last pushed, or a
 checkpoint when the policy says so. On pull, a delta is imported into the
-document; if it depends on one that has not arrived, the document keeps
-it until it does. A concurrent push is never refused, so the gate's
+document; if it depends on one that has not arrived, the device keeps
+it beside the document and imports it again when a row of the record
+applies. A concurrent push is never refused, so the gate's
 stale-parent reason has nothing to hold for notes.
 
 The one case that does not merge is a device behind the horizon. The
@@ -362,6 +364,22 @@ may read, and on [ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md),
 without whose document there is nothing to export a delta from.
 
 ## Revisions
+
+- **2026-09-26** — Where a waiting delta waits (r7, re-derived). A
+  document keeps a waiting import only while it is in memory: what a
+  device stores is the document's snapshot of what applied, which
+  leaves a waiting import out, so "waits in the document" does not hold
+  for a record read from its stored row. And a delta does wait in the
+  ordinary course: one another device pushed between a writer's pull and
+  its checkpoint survives below the checkpoint (r12), and every device
+  that has not read it yet reads it before the history it depends on.
+  So the delta waits beside its record, sealed, in the transaction that
+  moved the cursor past it, and is imported again whenever a row of the
+  record applies; a record of which nothing has applied stores no
+  document. It is not a quarantine hold and freezes nothing, but a
+  device does not checkpoint or compact a record while a delta of it
+  waits. The mechanism is in
+  [`core/doc/architecture/sync.md`](../../core/doc/architecture/sync.md).
 
 - **2026-09-21** — What "may not stay readable" reaches, on the device
   (task `T024`). The cut takes the name out of the record's history and
