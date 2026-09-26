@@ -90,6 +90,43 @@ fn a_local_commit_and_an_import_are_reported_in_apply_order() {
     assert_eq!(deltas, [vec![Insert(1)], vec![Retain(1), Insert(1)]]);
 }
 
+/// An import is one event however many commits its bytes carry: Loro
+/// applies the whole of it as one diff, old version to new. So a pull
+/// of any size is one change per text, and the bound on unseen changes
+/// above this crate counts imports, not the other device's keystrokes.
+#[test]
+fn an_import_of_many_commits_reports_one_change_per_text() {
+    let (mut watching, mut other) = watched(&"0123456789".repeat(8));
+    other.watch_text_changes();
+    for at in (10..80).rev() {
+        other.insert_text(at, "x").unwrap();
+        other.commit();
+        other.insert_title(0, "t").unwrap();
+        other.commit();
+    }
+    assert_eq!(other.take_text_changes().len(), 140, "one per commit");
+
+    carry(&other, &mut watching);
+
+    let changes = watching.take_text_changes();
+    let fields: Vec<TextField> = changes.iter().map(|c| c.field).collect();
+    assert_eq!(fields, [TextField::Body, TextField::Title]);
+    for change in &changes {
+        assert_eq!(inserted(change), 70, "every commit's, in one change");
+    }
+}
+
+fn inserted(change: &TextChange) -> usize {
+    change
+        .delta
+        .iter()
+        .map(|edit| match edit {
+            Insert(length) => *length,
+            _ => 0,
+        })
+        .sum()
+}
+
 #[test]
 fn a_change_that_only_marks_moves_no_offset_and_is_not_reported() {
     let (mut watching, mut other) = watched("Oat milk");

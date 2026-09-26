@@ -588,7 +588,9 @@ fn a_view_from_the_future_is_refused() {
 }
 
 /// Rows 18 and 23: the memory bound is real and says so rather than
-/// rebasing from a log it has dropped.
+/// rebasing from a log it has dropped. It takes 65 passes to reach, each
+/// landing text with no read between them: 65 changes in one pass are
+/// one import and move the view by one (the test after this one).
 #[test]
 fn a_view_the_log_no_longer_reaches_is_refused_with_what_is_held() {
     let mut window = Window::showing("Oat milk");
@@ -605,6 +607,32 @@ fn a_view_the_log_no_longer_reaches_is_refused_with_what_is_held() {
         "{refused:?}"
     );
     assert!(!window.body().contains('!'), "nothing was written");
+}
+
+/// The bound counts imports, not remote changes: a pass carrying more
+/// of the other device's edits than the log keeps moves the view by
+/// one, and a keystroke drawn before it still lands where it was typed.
+#[test]
+fn one_pass_of_more_changes_than_the_log_keeps_moves_the_view_by_one() {
+    let digits = "0123456789".repeat(8);
+    let mut window = Window::showing(&digits);
+    let drawn = window.view();
+    let note_id = window.note_id.clone();
+    for at in (10..80).rev() {
+        operate(&mut window.other, &note_id, [insert(at, "x")]);
+    }
+    pass(&mut window.other);
+    sync(&mut window.shell);
+    assert_eq!(window.view(), drawn + 1, "one import, one change");
+
+    let edited = window.edit(drawn, typing(80, "!"));
+
+    assert!(matches!(edited, Reply::Edited { .. }), "{edited:?}");
+    let landed: String = digits[10..]
+        .chars()
+        .map(|digit| format!("x{digit}"))
+        .collect();
+    assert_eq!(window.body(), format!("{}{landed}!", &digits[..10]));
 }
 
 // ---- rows 20, 22: the anchor and the automatic edit --------------------
