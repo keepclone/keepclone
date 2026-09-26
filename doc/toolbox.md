@@ -308,7 +308,7 @@ cd core && cargo test --release -p keepclone-sync \
 What one keystroke costs as its note stays open, driven the way the
 phone drives the core: a notes list open, the note open, and per
 keystroke an `Edit`, a `Note` read and a `HoldCaret`, 1,650 of them,
-each figure the median of 50 keystrokes. Five measurements: nine arms
+each figure the median of 50 keystrokes. Eight measurements: nine arms
 through the application (twenty other notes or none, a pass or a
 reopen every 400 keystrokes, a shallow start with and without the
 reopen, insert and delete pairs, no caret hold, no list open); the same
@@ -321,7 +321,15 @@ and the sync tick while typing — a `SyncPass` and a `TransferPass`
 every 33 keystrokes, with one other note or twenty, on a file and in
 memory, the difference between those two being the WAL checkpoint —
 which prints the passes, the first keystroke after them and the note
-rows they decode, ticks 1-5 against 44-48. They print rather than
+rows they decode, ticks 1-5 against 44-48; the same tick and a steady
+keystroke with 1, 20 and 100 closed notes, with the note rows each
+decodes; a view at 1,000 and 10,000 notes, with and without a picture
+owed — the first `OpenView` (which fills the note index), the second,
+a `Status`, a `SetPinned` on a closed note and a steady `Edit`, five
+each
+([`application-api.md`](../core/doc/architecture/application-api.md#what-a-reprojection-costs));
+and one note merged from 300 pulled rows beside the same text typed
+here, its first view and its second. They print rather than
 assert, so they are `#[ignore]`d. So is one guard, a note reopened
 every 400 keystrokes costing at most 1.3 times one never closed, which
 takes 30-40 s in a debug build and asserts when this row runs it. The
@@ -331,9 +339,9 @@ after a keystroke and the tick, which run in every `cargo test`.
 Release and `--test-threads=1`, for the reasons the row above gives;
 the host is shared, so read a cell with a ±30% band and the slope over
 the whole session rather than one cell. Run it when the status path,
-the kept copy, the sync pass, the transfer, the document encoding or
-how a note is opened changes, and put the numbers where the page above
-keeps them.
+the kept copy, the note index, the sync pass, the transfer, the document
+encoding or how a note is opened changes, and put the numbers where the
+page above keeps them.
 
 ```sh
 cd core && cargo test --release -p keepclone-core \

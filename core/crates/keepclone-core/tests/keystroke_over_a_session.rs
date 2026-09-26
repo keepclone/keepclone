@@ -3,9 +3,11 @@
 //! keystroke an `Edit`, the `Note` read its `NoteChanged` asks for, and a
 //! `HoldCaret`.
 //!
-//! The five measurements — the keystroke, the account's edit alone, the
-//! store's merge on Loro, a reopened session on Loro, and the sync tick
-//! while typing — print rather than assert, so they are ignored;
+//! The measurements — the keystroke, the account's edit alone, the
+//! store's merge on Loro, a reopened session on Loro, the sync tick
+//! while typing, the keystroke and the tick as closed notes grow, a view
+//! over 1,000 and 10,000 notes, and a note merged from many pulled rows
+//! — print rather than assert, so they are ignored;
 //! `doc/toolbox.md` says how to run them. So is the guard on a note
 //! closed and opened again, which is too slow for a debug build. Two
 //! tests are not, both on a device holding the one note: the

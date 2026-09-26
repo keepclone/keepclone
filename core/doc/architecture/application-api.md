@@ -517,16 +517,33 @@ positions its cards left behind — `from` may be inside the new cards and
 ## What a reprojection costs
 
 **A projection reads every note the device holds and builds a card for
-each one the filter admits**, once per open view per command or pass. It
-is a walk of the account, and it shows as a sync pass taking visibly
-longer as notes are added.
+each one the filter admits**, once per open view per command or pass.
+It reads the closed notes from the note index and the open one from
+its session, so a projection decodes no row that has not changed since
+it was last read (`sync.md`, "The tables"; `storage.md`, "A derived
+table is invalidated by the database, never by its writers"). The index
+sits under `Account::notes()`, so `project` and everything on this page
+are handed the same `Note` a decode would give them.
 
-Accepted for the baseline: the spikes measured it with a handful of
-notes and it was not the cost. An index over the registers a filter and
-an order read — pinned, archived, `trashed_at`, rank, the stamps — is
-where it stops being acceptable, and **task `T027` is the follow-up that
-places one.** It would sit between `Account::notes()` and `project`, so
-nothing on this page's surface changes when it lands.
+What is left is a walk: every note's entry is read and parsed, and every
+admitted note becomes a card, per view, per command. At 1,000 notes that
+is a few milliseconds a view; at 10,000 it is the whole of a keystroke's
+cost (below). A projection that rebuilds only the cards a write touched
+is where that goes next, and nothing on this page's surface changes when
+it does.
+
+```yaml
+Notes view, two views open, release, host, ms (median of 5; decodes):
+                        N = 1,000       N = 10,000
+  first OpenView        140-152 (1000)  1506-1617 (10000)  # fills the index
+  second OpenView       3.3-4.0 (0)     44-48 (0)
+  SetPinned, closed     10.6-10.9 (4)   115-157 (4)
+  steady Edit, open     9.0-10.5 (0)    114-151 (0)
+```
+
+The first view after an empty index — a new file, a sign-in, cleared
+account data — decodes every note once and writes its entry; every
+later one decodes only what was written since.
 
 ## A list command on an open note is an undo step
 
@@ -1080,8 +1097,9 @@ note names lives only in its document.
   the blob table whether anything is owed (`owes_uploads`) and decodes no
   note when nothing is; otherwise it walks `Account::notes()`, which
   reads an open note from its session rather than its row, for the
-  reason the trap below gives. While a picture waits, that is a second walk beside
-  `not_on_device`'s, a constant `T040` owns.
+  reason the trap below gives. While a picture waits, that is a second
+  walk beside `not_on_device`'s, over the same index: 2.6 ms of a
+  status at 1,000 notes, 40 ms at 10,000, each note's entry parsed.
 - **Off every axis.** Health, severity, loudness, the remedy and
   `queued` do not read it; `has_undelivered_work` already says a
   picture is owed, and says it as a bool.
@@ -1124,7 +1142,8 @@ after 1,600 keystrokes, while the row grew 7%.
 
 So `blobs::not_on_device` reads the note the engine's kept copy
 describes from that copy (`sync.md`, "An open record's document is kept
-decoded between keystrokes") and decodes every other row. It reads the
+decoded between keystrokes") and every other note from the note index,
+which holds the addresses it names (`storage.md`). It reads the
 copy in place: it never takes it, keeps it or decodes into it, because
 a count must not change what the next keystroke finds. The copy is used
 only while the row is byte for byte what it was decoded from, so a pull
@@ -1142,11 +1161,10 @@ one 200-line note, release, median Edit around keystroke N:
 and the guard, which fails when the count after the 1,600th keystroke
 costs more than twice the count after the first. It times the count and
 not the whole keystroke: in a debug build the store's export alone
-doubles a keystroke over the session. What the account's size adds is a
-different term: every other note is still decoded twice a keystroke,
-once here and once for the notes list's reprojection, about 4.5 ms a
-keystroke with 20 notes. That constant is T040's (the status) and T027's
-(the projection).
+doubles a keystroke over the session. What the account's size adds is
+not a decode: every other note is read from the note index, once here
+and once for each open view's reprojection ("What a reprojection
+costs").
 
 ### A tick reads the open note from the kept copy
 
@@ -1233,22 +1251,18 @@ memory, the one note alone) and the release measurement
 (`doc/toolbox.md`):
 
 ```yaml
-N = 20 closed notes and the 200-line note open, release, ms,
+the 200-line note open, release, ms, on a file,
 median of ticks 1-5 -> ticks 44-48 (a shared, loaded host: +-30%):
-  on a file:  SyncPass 13.3 -> 14.4, TransferPass 4.0 -> 4.6,
-              first Edit 1.6x a steady one, the stall 20.9 -> 22.7
-  in memory:  the stall 10.2 -> 11.4, first Edit 1.0x a steady one
-note rows a tick and the keystroke after it decode: 6N
-  (the pass's reprojection and count, the transfer's walk and count,
-  the keystroke's reprojection and count)
+  N = 1:    SyncPass 10.0 -> 12.3, TransferPass 0.2, the stall 13.9 -> 16.0
+  N = 20:   SyncPass  9.3 -> 10.3, TransferPass 0.3, the stall 13.0 -> 14.1
+  N = 100:  SyncPass 11.2 -> 11.7, TransferPass 0.4, the stall 15.3 -> 15.7
+  first Edit after a tick: 4-6x a steady one, whatever N
+note rows a tick and the keystroke after it decode: 0
 ```
 
-What is left is two terms that are not this page's. The difference
-between the two arms is the pass's `wal_checkpoint(TRUNCATE)` and the
-log restart the first write after it pays (`storage.md`; T055). The 6N
-closed-note decodes are the same two walks a keystroke pays, and only
-an answer to "what does this note hold" that does not decode an
-unchanged row removes them (T027).
+What is left is not this page's: the first Edit after a tick pays the
+log restart that follows the pass's `wal_checkpoint(TRUNCATE)`
+(`storage.md`; T055), the same at one note as at a hundred.
 
 ### The activity is reported after the pass, not during it
 
