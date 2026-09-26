@@ -378,7 +378,7 @@ Whether the way out was the back gesture, the trash, a delete forever,
 a restore or a note found gone from the account, the session is closed
 once.
 
-## A new note's pictures are read before it is closed, after the one in flight answers
+## A new note's pictures are read before it is closed, after the pick answers
 
 ```yaml
 trap:
@@ -400,8 +400,9 @@ else is a note.
 
 The words are read off the fields first, and a note whose fields hold
 words is kept without a read; **the pictures are read off the core,
-after the picture operation in flight has answered, and before
-`CloseNote`**, and that read's title and body are asked again,
+after the pick being brought in and every picture operation in flight
+have answered (the next section), and before `CloseNote`**, and that
+read's title and body are asked again,
 trimmed. The fields can show only whitespace while the core holds a
 character — a refused delete whose reconcile the leave stopped, or
 another device's text not yet drawn — and such a note is kept. The
@@ -430,13 +431,15 @@ a read sent after CloseNote:
   so the editor's fakes refuse a read once CloseNote was sent.
 ```
 
-So `leave()`, for a new note with no words only, marks the screen as
-finishing (no new picture is sent, nothing is drawn), waits for the
-future `_picture` leaves while it is in flight, reads the note with the
-session still open, and only then sends `CloseNote` — through the
-once-only flag of the section above, so a `dispose` landing during the
-wait does not suppress it. Every other leave sends `CloseNote` at once
-and nothing else, as it always did.
+So `leave()`, for a new note with no words, marks the screen as
+finishing (nothing is drawn, and no picture is sent but a held pick's),
+waits for the held pick and for the future `_picture` leaves while it
+is in flight, reads the note with the session still open, and only
+then sends `CloseNote` — through the once-only flag of the section
+above, so a `dispose` landing during the wait does not suppress it. A
+note with words, or one not made here, waits for a held pick the same
+way and then sends `CloseNote` and nothing else; with no pick held it
+sends `CloseNote` at once.
 
 A read that brings no note keeps it: nothing says the note is empty. A
 refusal — the note purged elsewhere, or the session dropped by a
@@ -447,6 +450,83 @@ is logged by its case and the note kept, rather than thrown out of the
 The pop waits with it: back during an attach holds the route until the
 attach, one read and `CloseNote` have answered — the same kind of wait
 as the `CloseNote` it already awaits.
+
+## Back waits for the pick the person made
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/open_note_editor.dart
+    - mobile/lib/notes/editor/note_pictures.dart
+    - mobile/lib/notes/editor/note_editor_screen.dart
+```
+
+**A pick of several pictures is not one operation.** `image_picker`
+resizes and re-encodes every picture after the system picker has
+closed, and only then answers with the whole list; the pictures are
+then attached one after another, each awaited. Back pressed in either
+window — the editor on screen and apparently idle, or between two
+attaches — would, left alone, close the session under the pick: every
+picture not yet sent would meet a closed editor, and the sentence
+about them would go with the screen.
+
+So `addPictures` holds the way out for the whole pick, from the ask to
+its sentence (`OpenNoteEditor.holdLeaveFor`), and `leave()` with a pick
+held marks the screen finishing and waits for it before taking its
+usual path. The pictures of that pick still go on while the screen is
+finishing; nothing is drawn meanwhile.
+
+**A held way out must not look live.** The route stays up, so without
+more the fields would still take a keystroke that `_bodyReported`
+drops once the screen is finishing, and the bars would still send a
+colour or a label that is never drawn, or a Delete that closes the
+session under the rest of the pick. So `leave()` says `finishing` the
+moment it begins, and the screen takes nothing more: the keyboard goes,
+the fields and rows turn read-only, the formatting strip closes, the
+bars' controls and the more sheet are not offered, and a tap on a
+picture opens no viewer (a route pushed then is the one the way out
+would pop).
+
+Back while the system picker is up goes to the picker, which cancels
+with nothing attached. That Keep attaches a pick that has returned in
+full before the editor is left is as reported, not verified here.
+
+```text
+SD  back during a pick of three, note with words
+
+person  screen      addPictures          OpenNoteEditor          core
+  | Add image ──▶  holdLeaveFor(pick) ─▶ picks = {pick}; bar
+  |               messenger taken
+  |                ◀── [p1, p2, p3]
+  |                    attach p1 ──────▶ Edit ──────────────────▶
+  | back ──▶ _leave ──────────────────▶ leave(): finishing,
+  |                                     waits for picks
+  |                    attach p2, p3 ──▶ Edit, Edit ────────────▶
+  |                    sentence, if any, via the messenger
+  |                    hold ends ───────▶ CloseNote ────────────▶
+  |          ◀── pop                    bar gone
+```
+
+What follows from it:
+
+- **A bar under the app bar shows while a pick is held**
+  (`bringingPicturesIn`), so neither the resize nor a held back reads as
+  a frozen screen.
+- **No pick starts once the way out has begun**: `holdLeaveFor` answers
+  false and nothing is asked of the picker.
+- **The sentence goes through the messenger taken before the pick**, so
+  it lands on whatever screen is up when the pick answers. A second back
+  pops at once (`leave()` answers a second call false); the pick then
+  finishes behind the pop and its sentence is said over the list.
+- **A picture the note stopped taking is not a fault.** The note was
+  trashed, found gone or its session closed while the pick was out:
+  `attachPicture` throws `NoteTakesNoPictures` without sending, and
+  `attachPictures` neither counts it nor logs it — the trash or gone
+  sentence is the one the person needs, and a picture sentence would
+  replace it.
+- **A gone note waits for no pick**: it is closed at once, as ever.
+- A picker that never answers holds the session open until it does; a
+  second back still pops.
 
 ## `Command.start` closes every editor session
 

@@ -51,7 +51,20 @@ answered with one sentence (`attach_pictures.dart`): the reason is named
 only when every refusal was the same one — "too large to attach" for
 either cap, "in a format this app cannot show" for the decoder or the
 core reading no picture — and otherwise *"n pictures could not be
-attached."* One refusal never costs the others.
+attached."* One refusal never costs the others. A picture the note no
+longer takes — trashed, gone or closed while the pick was out — is the
+attach's one expected throw, `NoteTakesNoPictures`: not counted, not
+said and not logged, because the sentence that ended the note is the
+one to keep.
+
+**A pick holds the editor's way out until it has answered in full**,
+and a bar under the app bar shows while it does: `image_picker`'s
+resize after the system picker closes can take seconds, and back
+pressed then, or between two attaches, waits for every picture to go
+on before the route pops. The sentence about what did not go on is
+said through the messenger taken before the pick, so it lands on
+whatever screen is up by then. The editor's page says why
+([Back waits for the pick the person made](editor.md#back-waits-for-the-pick-the-person-made)).
 
 An attach is no undo step: the core writes it outside undo, because
 until the picture is uploaded its bytes are the only copy and an undo
