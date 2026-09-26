@@ -421,13 +421,15 @@ The core in a real browser worker, headless: serves the wasm build, the
 check page and the vectors with the isolation headers **parsed from
 `frontend/nginx.conf`**, launches the browser on a throwaway profile,
 and waits for the page to post one result. That result says whether the
-page was cross-origin isolated, which VFS SQLite opened on, that
-migration reached its version, that a row written by one worker was
-read back by a fresh one after the first was terminated, that every
-vector file passed through the wasm binding, and how long the
-settled-cost unlock took inside the worker. It prints the result as
-YAML and exits 0 only when every field passed; a timeout prints what
-arrived and exits 1, so the output names the step that died.
+page was cross-origin isolated, which VFS SQLite opened on, that the
+database file, read back, went from empty to the schema version the
+build knows and a fresh worker found it there, that a row written by
+one worker was read back by a fresh one after the first was
+terminated, that every vector file passed through the wasm binding, and
+how long the settled-cost unlock took inside the worker. It prints the
+result as YAML and exits 0 only when every field passed; a timeout
+prints what arrived and exits 1, so the output names the step that
+died.
 
 It needs the wasm build above to have run. Firefox is the system one;
 Chromium is the build Playwright fetches (the row below), found under

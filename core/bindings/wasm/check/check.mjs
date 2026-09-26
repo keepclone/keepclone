@@ -27,8 +27,6 @@ const PKG = path.join(HERE, '..', 'pkg');
 const VECTORS = path.join(REPO, 'core', 'crates', 'keepclone-crypto', 'vectors');
 const NGINX_CONF = path.join(REPO, 'frontend', 'nginx.conf');
 const TIMEOUT_MS = 240_000;
-// keepclone-storage's LATEST_VERSION: a migration step moves both.
-const SCHEMA_VERSION = 7;
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -151,6 +149,21 @@ function launch(options, url, profile) {
   };
 }
 
+// migrate() answers the build's latest version, not what the file
+// reached, so the proof is the file read back: empty before the first
+// worker migrated, at that answer after, and already there when a fresh
+// worker opened it — the migration persisted on OPFS. No number is held
+// here, so no migration step can leave the check behind.
+function migratedToLatest(first, second) {
+  const latest = first.migratedTo;
+  return Number.isInteger(latest) && latest > 0
+    && first.schemaVersionBefore === 0
+    && first.schemaVersionAfter === latest
+    && second.schemaVersionBefore === latest
+    && second.migratedTo === latest
+    && second.schemaVersionAfter === latest;
+}
+
 function judge(result) {
   const first = result.first?.report ?? {};
   const second = result.second?.report ?? {};
@@ -160,7 +173,7 @@ function judge(result) {
     workerIsolated: first.crossOriginIsolated === true && second.crossOriginIsolated === true,
     bothWorkersFinished: result.first?.ok === true && result.second?.ok === true,
     onOpfsVfs: typeof first.vfs === 'string' && first.vfs.includes('opfs'),
-    migratedToLatest: first.migratedTo === SCHEMA_VERSION && second.migratedTo === SCHEMA_VERSION,
+    migratedToLatest: migratedToLatest(first, second),
     rowSurvivedWorkerReload: second.counterBefore !== null && second.counterBefore === first.counterAfter,
     everyVectorFilePassed: vectorFiles.length === 6 && vectorFiles.every((v) => v === 'passed'),
     unlockTimed: Number.isFinite(first.unlockMs),

@@ -84,7 +84,8 @@ what arrived, so the output names the step that died.
 `index.html` spawns a module worker in `full` mode, terminates it, spawns
 a fresh one in `storage` mode and combines the two reports. `worker.js`
 is the reference for driving a vector file through a binding: init,
-`openStorage` on OPFS, migrate, bump a counter row, time a hundred
+`openStorage` on OPFS, migrate with the file's `schemaVersion()` read
+on either side, bump a counter row, time a hundred
 committed writes, then each vector file through the wasm module — the
 aad-mismatch entry expected to refuse, the wrong secret expected to be
 `WrongSecret` and nothing more — and `performance.now()` around the
@@ -96,13 +97,16 @@ verdict:                    # what exit 0 means
   workerIsolated: true        and inside the worker
   bothWorkersFinished: true
   onOpfsVfs: true             vfs: "opfs-sahpool"
-  migratedToLatest: true     migratedTo: 5, the storage crate's
-                              LATEST_VERSION, pinned in check.mjs
+  migratedToLatest: true      the file, read back with schemaVersion():
+                              0 before the first worker's migrate(), at
+                              migrate()'s answer after it, and already
+                              there when the second worker opens it
   rowSurvivedWorkerReload: true   counterBefore: 1, counterAfter: 2
                                   in the second worker
   everyVectorFilePassed: true
   unlockTimed: true           unlockMs at m=65536 t=2 p=1
   writeTimed: true            write.medianMs over 100 metaSet calls
+  logEmptied: true            checkpoint() emptied the write-ahead log
 ```
 
 **Two of those are timings the verdict only checks were taken**, since a
@@ -111,6 +115,14 @@ for the wrong reason. The write is one row in one committed
 transaction, which is what an editor operation writes, so it is the
 browser's half of what a keystroke waits for
 ([`storage.md`](storage.md#what-a-keystroke-waits-for)).
+
+**The check holds no schema version of its own.** `migrate()` answers
+the storage crate's `LATEST_VERSION` whatever the file reached, so
+comparing it with a number in the check proves only that someone moved
+the number with the last migration step. Reading the file's
+`user_version` around it proves the claim instead: a fresh origin store
+reaches the version this build knows, on OPFS, and keeps it across a
+worker reload.
 
 Playwright is not the driver — stock Firefox cannot be driven by it, and
 `firefox --headless <url>` plus `chrome --headless=new <url>` need none.

@@ -84,8 +84,14 @@ async function runStorage() {
   step('open');
   const storage = await core.openStorage(DATABASE);
   report.vfs = core.Storage.vfsName();
+  // The file's own version on either side of migrate(), whose answer is
+  // the build's latest version whatever the file reached: the check
+  // judges the file, and holds no version of its own to fall behind.
+  step('schema version');
+  report.schemaVersionBefore = storage.schemaVersion();
   step('migrate');
   report.migratedTo = storage.migrate();
+  report.schemaVersionAfter = storage.schemaVersion();
   step('counter');
   const before = storage.metaGet('counter');
   report.counterBefore = before === undefined ? null : Number(before);
