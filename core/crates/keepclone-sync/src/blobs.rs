@@ -289,6 +289,28 @@ pub fn undelivered(db: &Connection) -> Result<Undelivered, SyncError> {
     Ok(undelivered)
 }
 
+/// The addresses the account answered deleted that this device holds no
+/// bytes for, in one read: the pictures no card and no editor draws
+/// (ADR-0014, "What a device draws").
+///
+/// A deleted address whose bytes are here is not among them: the device
+/// that attached the picture, or one that downloaded it, draws it until
+/// the edit that removed it arrives.
+pub fn deleted_not_held(
+    db: &Connection,
+) -> Result<BTreeSet<String>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT address FROM blobs WHERE state = ?1 AND NOT EXISTS \
+         (SELECT 1 FROM blob_contents \
+          WHERE blob_contents.address = blobs.address)",
+    )?;
+    let rows = statement
+        .query_map(params![BlobState::DeletedOnAccount.name()], |row| {
+            row.get(0)
+        })?;
+    Ok(rows.collect::<Result<BTreeSet<String>, _>>()?)
+}
+
 /// Whether the account has refused any picture this device still owes
 /// it. A probe of the blob table alone, so a caller can skip a walk of
 /// every note when the answer is no.

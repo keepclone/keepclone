@@ -551,7 +551,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let trashed_after = self.trash_window_start();
         // Once per projection, never once per picture: every card's
         // pictures are answered against the same read.
-        let undelivered = self.account.undelivered_attachments()?;
+        let pictures = self.account.attachment_standing()?;
         let mut placed = Vec::new();
         for listing in &listings {
             let standing = Standing::of(&listing.note);
@@ -572,7 +572,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 &standing,
                 names,
                 &bounds,
-                &undelivered,
+                &pictures,
             );
             placed.push((key, card));
         }

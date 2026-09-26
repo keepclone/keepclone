@@ -123,17 +123,19 @@ void main() {
       check(tester.getSize(find.byType(AttachmentTile))).equals(_box);
     });
 
-    testWidgets('a picture deleted on the account draws the broken glyph', (
-      tester,
-    ) async {
+    // The core leaves such a picture out of the list; this is the moment
+    // between the load's answer and the list that no longer names it.
+    testWidgets('a picture deleted on the account keeps the box flat, with '
+        'no glyph', (tester) async {
       final core = PictureCore()
         ..refusals['t9'] = const Failure.blobDeleted(hash: 't9');
 
       await pumpUnderSource(tester, core, _tile(picture('t9')));
 
+      expect(find.byIcon(Icons.broken_image_outlined), findsNothing);
       expect(
         find.bySemanticsLabel('This image cannot be displayed'),
-        findsOneWidget,
+        findsNothing,
       );
       check(tester.getSize(find.byType(AttachmentTile))).equals(_box);
     });

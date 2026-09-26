@@ -34,10 +34,10 @@ mod storage;
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use account::{
-    Account, AccountError, AccountStatus, ApiKeyListing, DeletedForever,
-    DeviceListing, ForkNotice, KeptCopy, LabelPurge, MintedApiKey, NoteListing,
-    NoteMove, NoteOperation, PassMoved, RecoveryKit, ServerConfig,
-    SettingValue, SystemClock, TransferMoved, TransferOutcome,
+    Account, AccountError, AccountStatus, ApiKeyListing, AttachmentStanding,
+    DeletedForever, DeviceListing, ForkNotice, KeptCopy, LabelPurge,
+    MintedApiKey, NoteListing, NoteMove, NoteOperation, PassMoved, RecoveryKit,
+    ServerConfig, SettingValue, SystemClock, TransferMoved, TransferOutcome,
     UndeliveredAttachments,
 };
 

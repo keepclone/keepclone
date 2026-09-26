@@ -887,6 +887,16 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.storage.transaction(blobs::undelivered)
     }
 
+    /// The addresses the account answered deleted that this device holds
+    /// no bytes for, in one read of the blob table: what a card and the
+    /// editor leave out. Read afresh on every call, as the rows persist
+    /// across a restart and the free takes a row once no note names it.
+    pub fn deleted_blobs_not_held(
+        &mut self,
+    ) -> Result<BTreeSet<String>, SyncError> {
+        self.storage.transaction(blobs::deleted_not_held)
+    }
+
     /// Whether the account has refused any picture this device still
     /// owes it. It reads the blob table and no note.
     pub fn holds_refused_blobs(&mut self) -> Result<bool, SyncError> {

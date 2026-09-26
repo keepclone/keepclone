@@ -27,7 +27,7 @@ use keepclone_sync::{Answer, Clock, Http, Request};
 use super::devices::device;
 use super::editor::bytes_reply;
 use super::messages::{Command, CoreEvent, Failure, Reply};
-use super::{Application, refusal};
+use super::{Application, Origin, refusal};
 use crate::account::{AccountError, BytesStart};
 
 static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
@@ -256,10 +256,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             .iter()
             .find(|(_, parked)| parked.ticket == arrival.ticket)
             .map(|(id, _)| *id);
-        if let Some(parked) = parked {
-            self.command_arrived(parked, arrival.answer);
+        match parked {
+            Some(parked) => self.command_arrived(parked, arrival.answer),
+            None => Vec::new(),
         }
-        Vec::new()
     }
 
     /// The replies of parked commands whose calls came back, by the id
@@ -295,10 +295,18 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         parked
     }
 
-    fn command_arrived(&mut self, parked: u64, answer: Answer) {
+    /// A parked command's answer, its reply kept for
+    /// [`Application::take_answers`]; the events it raised, which only a
+    /// picture's download answered deleted raises.
+    fn command_arrived(
+        &mut self,
+        parked: u64,
+        answer: Answer,
+    ) -> Vec<CoreEvent> {
         let Some(entry) = self.parked.remove(&parked) else {
-            return;
+            return Vec::new();
         };
+        let mut events = Vec::new();
         let reply = match entry.waiting {
             Waiting::Devices => self.devices_reply(answer),
             Waiting::DeviceList { device_row_id } => {
@@ -306,7 +314,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                     Ok(request) => {
                         let waiting = Waiting::Revocation { device_row_id };
                         self.repark(parked, request, waiting);
-                        return;
+                        return events;
                     }
                     Err(failure) => Reply::Refused { failure },
                 }
@@ -315,12 +323,28 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 let revoked = self.account.revoke_answered(answer);
                 revoked_reply(&device_row_id, revoked)
             }
-            Waiting::Bytes { address, sent_at } => bytes_reply(
-                self.account
-                    .attachment_bytes_answered(&address, sent_at, answer),
-            ),
+            Waiting::Bytes { address, sent_at } => {
+                let answered = self
+                    .account
+                    .attachment_bytes_answered(&address, sent_at, answer);
+                if matches!(answered, Err(AccountError::BlobDeleted { .. })) {
+                    events = self.deletion_learnt();
+                }
+                bytes_reply(answered)
+            }
         };
         self.answers.push((parked, reply));
+        events
+    }
+
+    /// A drawing's download answered deleted: this device learnt it
+    /// there, and nowhere else would say so until a transfer pass asked.
+    /// The cards naming the picture leave it out and the open note naming
+    /// it is reported, as a pass learning it reports them.
+    fn deletion_learnt(&mut self) -> Vec<CoreEvent> {
+        let mut events = self.reproject(Origin::Remote);
+        events.extend(self.changed_notes(Origin::Remote));
+        events
     }
 
     /// A command's second call, under a new ticket and the same id.

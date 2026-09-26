@@ -49,6 +49,19 @@ pub struct UndeliveredAttachments {
     pub too_large: BTreeSet<String>,
 }
 
+/// What a note's pictures are answered against on a card and in the
+/// editor, read once for the whole answer and never once per picture.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AttachmentStanding {
+    /// What this device still owes the account: each picture's delivery.
+    pub undelivered: UndeliveredAttachments,
+    /// Addresses the account answered deleted that this device holds no
+    /// bytes for: drawn nowhere, no tile and no glyph (ADR-0014, "What a
+    /// device draws"). The note's own list still names them until the
+    /// edit that removed them arrives, and every write keeps it whole.
+    pub deleted: BTreeSet<String>,
+}
+
 /// One step of a transfer pass: what it committed, whatever it
 /// answered, and where the pass stands.
 pub struct TransferStepped {
@@ -224,6 +237,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// What the download sent at `sent_at` came back with, stored and
     /// opened, in transactions that read the rows again: a command or a
     /// pass may have run while it was out.
+    ///
+    /// **An answer that the bytes are deleted marks every open note
+    /// naming them as changed**, as a transfer pass learning it does: the
+    /// editor leaves the picture out from then on.
     pub fn attachment_bytes_answered(
         &mut self,
         address: &str,
@@ -232,6 +249,9 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     ) -> Result<Vec<u8>, AccountError> {
         let downloaded =
             self.engine.download_answer(address, sent_at, answer)?;
+        if matches!(downloaded, Downloaded::Deleted) {
+            self.mark_open_notes_naming(&[address.to_owned()]);
+        }
         self.opened(address, downloaded)
     }
 
@@ -285,10 +305,12 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Beside [`Account::sync_pass`] and never inside it (ADR-0014 §7).
     /// When it is due is the shell's to decide; this runs one.
     ///
-    /// **An open note naming a picture the account stored or refused is
-    /// written down as changed**, for [`Account::take_changed_open_notes`]
-    /// to report: its pictures' delivery moved, so the note an editor
-    /// draws did too. A download moves no note's answer and marks none.
+    /// **An open note naming a picture the account stored, refused or
+    /// answered deleted is written down as changed**, for
+    /// [`Account::take_changed_open_notes`] to report: its pictures'
+    /// delivery moved, or one of them is no longer drawn, so the note an
+    /// editor draws did too. A download moves no note's answer and marks
+    /// none.
     ///
     /// **The marks come from what the pass committed, however it
     /// answered.** A pass that ends in an error — a storage read after a
@@ -301,8 +323,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     ) -> Result<TransferOutcome, AccountError> {
         let answered = self.engine.transfer_pass().await;
         let moved = self.engine.last_transfer_moved();
-        self.mark_open_notes_naming(&moved.uploaded);
-        self.mark_open_notes_naming(&moved.refused);
+        self.mark_open_notes_moved(&moved);
         Ok(answered?.into())
     }
 
@@ -340,8 +361,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         answered: Result<TransferStep, SyncError>,
     ) -> TransferStepped {
         let moved = moved_since(&before, self.engine.last_transfer_moved());
-        self.mark_open_notes_naming(&moved.uploaded);
-        self.mark_open_notes_naming(&moved.refused);
+        self.mark_open_notes_moved(&moved);
         let next = match answered {
             Ok(TransferStep::Call(request)) => Ok(TransferNext::Call(request)),
             Ok(TransferStep::Ended(outcome)) => {
@@ -353,6 +373,14 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             moved: moved.into(),
             next,
         }
+    }
+
+    /// Every open note naming a picture whose answer `moved` changed:
+    /// stored, refused or deleted on the account.
+    fn mark_open_notes_moved(&mut self, moved: &keepclone_sync::TransferMoved) {
+        self.mark_open_notes_naming(&moved.uploaded);
+        self.mark_open_notes_naming(&moved.refused);
+        self.mark_open_notes_naming(&moved.deleted);
     }
 
     /// Every open note naming one of `addresses` joins the notes a pass
@@ -379,6 +407,18 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         &mut self,
     ) -> Result<UndeliveredAttachments, AccountError> {
         Ok(self.engine.undelivered_blobs()?.into())
+    }
+
+    /// What a card and the editor answer every picture against, as of
+    /// this call: two reads of the blob table, whatever the number of
+    /// pictures asked about.
+    pub fn attachment_standing(
+        &mut self,
+    ) -> Result<AttachmentStanding, AccountError> {
+        Ok(AttachmentStanding {
+            undelivered: self.undelivered_attachments()?,
+            deleted: self.engine.deleted_blobs_not_held()?,
+        })
     }
 
     /// The live notes naming a picture the account refused as too large,
@@ -513,6 +553,7 @@ fn moved_since(
         refused: tail(after.refused, before.refused.len()),
         rejected: tail(after.rejected, before.rejected.len()),
         downloaded: tail(after.downloaded, before.downloaded.len()),
+        deleted: tail(after.deleted, before.deleted.len()),
     }
 }
 

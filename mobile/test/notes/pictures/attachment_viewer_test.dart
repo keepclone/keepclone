@@ -18,10 +18,16 @@ final class _Note {
 
   Future<void> remove(CardAttachment picture) async {
     removed.add(picture.hash);
+    leaveOut(picture.hash);
+  }
+
+  /// The note read again without [hash], as the core answers it once it
+  /// learnt the account deleted that picture: nobody here removed it.
+  void leaveOut(String hash) {
     _redraw(() {
       pictures = [
         for (final each in pictures)
-          if (each.hash != picture.hash) each,
+          if (each.hash != hash) each,
       ];
     });
   }
@@ -191,6 +197,57 @@ void main() {
 
       expect(find.byType(AttachmentViewer), findsNothing);
       expect(find.text('the note'), findsOneWidget);
+    });
+  });
+
+  group('a picture the account deleted', () {
+    testWidgets('a page whose load answers it deleted says no sentence', (
+      tester,
+    ) async {
+      final core = PictureCore()
+        ..refusals['d1'] = const Failure.blobDeleted(hash: 'd1');
+
+      await pumpUnderSource(tester, core, _Note([picture('d1')]).viewer(at: 0));
+
+      expect(find.text('This image cannot be displayed.'), findsNothing);
+      expect(find.byIcon(Icons.broken_image_outlined), findsNothing);
+    });
+
+    testWidgets('a page whose bytes are not the picture named still says '
+        'so', (tester) async {
+      final core = PictureCore()
+        ..refusals['d2'] = const Failure.blobAddressMismatch(
+          expected: 'd2',
+          actual: 'other',
+        );
+
+      await pumpUnderSource(tester, core, _Note([picture('d2')]).viewer(at: 0));
+
+      expect(find.text('This image cannot be displayed.'), findsOneWidget);
+    });
+
+    testWidgets('the list coming back without the picture on screen shows '
+        'the one in its place, counting one fewer', (tester) async {
+      final note = _Note([picture('d3'), picture('d4'), picture('d5')]);
+      await _open(tester, note, at: 1);
+
+      note.leaveOut('d4');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Image 2 of 2'), findsOneWidget);
+      expect(find.byKey(const ValueKey('d5')), findsOneWidget);
+      check(note.removed).isEmpty();
+    });
+
+    testWidgets('the list coming back without its only picture closes the '
+        'viewer', (tester) async {
+      final note = _Note([picture('d6')]);
+      await _open(tester, note);
+
+      note.leaveOut('d6');
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AttachmentViewer), findsNothing);
     });
   });
 

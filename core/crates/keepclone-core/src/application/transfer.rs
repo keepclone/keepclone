@@ -23,7 +23,7 @@ use super::messages::{CoreEvent, PassEnded, Reply, Transfer};
 use super::status::activity_of;
 use super::{Application, Origin, outcome_of, refusal};
 use crate::account::{
-    TransferNext, TransferOutcome, TransferStepped, UndeliveredAttachments,
+    AttachmentStanding, TransferNext, TransferOutcome, TransferStepped,
 };
 
 /// The transfer pass in flight, between two of its steps.
@@ -60,7 +60,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             return (Reply::Accepted, Vec::new());
         }
         self.sync.last_transfer_at = Some(self.account.now_millis());
-        let before = self.account.undelivered_attachments().ok();
+        let before = self.account.attachment_standing().ok();
         let stepped = self.account.transfer_start();
         (
             Reply::Accepted,
@@ -77,7 +77,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let Some(in_flight) = self.sync.transfer.take() else {
             return Vec::new();
         };
-        let before = self.account.undelivered_attachments().ok();
+        let before = self.account.attachment_standing().ok();
         let stepped = self.account.transfer_answer(answer);
         self.after_step(in_flight.command_id, before, stepped)
     }
@@ -116,10 +116,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     fn after_step(
         &mut self,
         command_id: u32,
-        before: Option<UndeliveredAttachments>,
+        before: Option<AttachmentStanding>,
         stepped: TransferStepped,
     ) -> Vec<CoreEvent> {
-        let delivery_moved = self.delivery_moved(before);
+        let pictures_moved = self.pictures_moved(before);
         let moved = stepped.moved;
         let now = self.account.now_millis();
         let (downloaded, uploaded) =
@@ -137,7 +137,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 Some(PassEnded::Refused { failure })
             }
         };
-        let mut events = self.transferred(moved.downloaded, delivery_moved);
+        let mut events = self.transferred(moved.downloaded, pictures_moved);
         if let Some(ended) = ended {
             events.push(CoreEvent::PassFinished { command_id, ended });
         }
@@ -167,38 +167,39 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         PassEnded::Transfer { transfer }
     }
 
-    /// Whether what this device owes the account is no longer what it
-    /// was before the step: `before` against a read taken now. A read
-    /// that failed either time answers yes, so the views are rebuilt
-    /// rather than left drawing a delivery that may have moved.
-    fn delivery_moved(
-        &mut self,
-        before: Option<UndeliveredAttachments>,
-    ) -> bool {
-        let after = self.account.undelivered_attachments().ok();
+    /// Whether what a card answers its pictures against is no longer
+    /// what it was before the step: `before` against a read taken now.
+    /// That is what this device owes the account, and which pictures the
+    /// account deleted that it holds no bytes for. A read that failed
+    /// either time answers yes, so the views are rebuilt rather than left
+    /// drawing a picture that may have moved.
+    fn pictures_moved(&mut self, before: Option<AttachmentStanding>) -> bool {
+        let after = self.account.attachment_standing().ok();
         before.is_none() || after.is_none() || before != after
     }
 
     /// What a step raises, in the fixed order: the views whose cards
-    /// moved, the open notes whose pictures' delivery moved, the
-    /// pictures that arrived, and the status last.
+    /// moved, the open notes whose pictures moved, the pictures that
+    /// arrived, and the status last.
     ///
-    /// An upload or a refusal moves a card and an open note, because
-    /// each draws the picture's delivery. A download moves neither, so
-    /// it is said once, by hash, and only when something came.
+    /// An upload, a refusal or a deletion learnt moves a card and an
+    /// open note, because each draws the picture's delivery or leaves
+    /// the picture out. A download moves neither, so it is said once, by
+    /// hash, and only when something came.
     ///
-    /// **The views are rebuilt only when `delivery_moved`.** A card's one
-    /// input a transfer can change is what this device still owes
-    /// (`cards.rs`): a transfer writes no note and no label. A rebuild
-    /// decodes every note the views list, so one per step that moved
-    /// nothing would be a walk of the account for no event.
+    /// **The views are rebuilt only when `pictures_moved`.** A card's
+    /// inputs a transfer can change are what this device still owes and
+    /// which pictures the account deleted (`cards.rs`): a transfer writes
+    /// no note and no label. A rebuild decodes every note the views list,
+    /// so one per step that moved nothing would be a walk of the account
+    /// for no event.
     fn transferred(
         &mut self,
         arrived: Vec<String>,
-        delivery_moved: bool,
+        pictures_moved: bool,
     ) -> Vec<CoreEvent> {
         let mut events = Vec::new();
-        if delivery_moved {
+        if pictures_moved {
             events.extend(self.reproject(Origin::Remote));
         }
         events.extend(self.changed_notes(Origin::Remote));

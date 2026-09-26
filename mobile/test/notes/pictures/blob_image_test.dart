@@ -13,15 +13,39 @@ List<LogRecord> _recorded() {
 }
 
 void main() {
-  test('a picture that will never be shown is logged as severe', () {
+  test('bytes that are not the picture named are logged as severe', () {
     final records = _recorded();
 
-    reportBroken(const CoreRefused(Failure.blobDeleted(hash: 'p1')));
+    reportBroken(
+      const CoreRefused(
+        Failure.blobAddressMismatch(expected: 'p1', actual: 'p2'),
+      ),
+    );
 
     final record = records.single;
     check(record.loggerName).equals('BlobImage');
     check(record.level).equals(Level.SEVERE);
-    check(record.message).equals('CoreRefused(Failure.blobDeleted(hash: p1))');
+    check(record.message).equals(
+      'CoreRefused(Failure.blobAddressMismatch(expected: p1, actual: p2))',
+    );
+  });
+
+  test('a picture deleted on the account logs nothing', () {
+    final records = _recorded();
+
+    reportBroken(const CoreRefused(Failure.blobDeleted(hash: 'p1')));
+
+    check(records).isEmpty();
+  });
+
+  test('only bytes that are not the picture named draw broken', () {
+    const deleted = CoreRefused(Failure.blobDeleted(hash: 'p1'));
+    const mismatched = CoreRefused(
+      Failure.blobAddressMismatch(expected: 'p1', actual: 'p2'),
+    );
+
+    check(drawsBroken(deleted)).isFalse();
+    check(drawsBroken(mismatched)).isTrue();
   });
 
   test('a picture that may still arrive logs nothing', () {

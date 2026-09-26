@@ -137,7 +137,19 @@ as after** and `NoteCardMetrics` never hears about a download.
 | the bytes | the picture, `BoxFit.cover` |
 | nothing yet, in flight | a flat `surfaceContainerHighest` box — never a spinner |
 | `blobNotYetStored`, `pictureUnreadable`, offline, anything else | the same box |
-| `blobDeleted`, `blobAddressMismatch` | `Icons.broken_image_outlined`, "This image cannot be displayed", logged severe |
+| `blobDeleted` | the same box, logged nothing; the core drops the picture from the list |
+| `blobAddressMismatch` | `Icons.broken_image_outlined`, "This image cannot be displayed", logged severe |
+
+**A picture the account deleted is not drawn at all** (ADR-0014, "What
+a device draws"). On a device holding no bytes for it, the core leaves
+it out of `Card.attachments` and the editor's `Note.attachments` once it
+knows, and the card and the note move with a `ViewChanged` and a
+`NoteChanged` — so the collage is packed from the shorter list and the
+card's predicted height stays exact, and the viewer steps to the picture
+in its place. The shell draws what it is handed; a `blobDeleted` load is
+only the moment before the list drops the picture, and draws the box.
+A device that holds the bytes draws the picture until the edit that
+removed it arrives.
 
 A tile with no `PictureSource` above it — a card pumped on its own —
 draws the box and nothing else. On a card a tile answers no tap: a tap
@@ -217,9 +229,9 @@ editor that is the reconcile as `B070` left it: it waits for every sent
 operation to be answered, drops a read the typing overtook, and draws
 the note — writing no field, because neither text nor caret moved — so
 the mark goes in the first gap between keystrokes, with the keyboard's
-composing word untouched. `F125`'s accepted gap: an upload answered 410
-moves the card to `delivered` and marks no open note, so an open editor
-keeps the mark until the edit that removed the picture arrives.
+composing word untouched. An upload answered 410 moves the card to
+`delivered` and reports the open note changed, so an open editor loses
+the mark with it.
 
 ### A pushed route is not under `SyncRunning`
 

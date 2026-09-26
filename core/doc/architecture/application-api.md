@@ -348,7 +348,14 @@ One read of this device's pending rows per projection and per `Note`
 answer, never one per attachment: an address among them is `Owed`, or
 `TooLarge` when the account refused it with a 413, and any other
 address is `Delivered` — the account holds it, a device removed it, or
-another device sealed it, and in each case this device owes nothing.
+another device sealed it, and in each case this device owes nothing. A
+picture a device removed that this one holds no bytes for is not on
+the card or the note at all once this device has learnt the removal —
+a transfer's download answered 410, or a drawing's fetch answered
+deleted — and until then it is drawn as any other picture. An upload
+answered 410 is learnt the same way, but the device that uploads holds
+the bytes, so it keeps drawing the picture until the edit arrives
+([`attachments.md`](attachments.md#a-picture-the-account-deleted-is-drawn-nowhere)).
 Because nothing is cached, a mark the retry clears reads `Owed` on the
 very next answer. There is no "waiting for room": a shell joins `Owed`
 with `Status.account_state` being `Full`, as the marker slot joins the
@@ -669,7 +676,8 @@ attach is an Operation and remove is too:
   an operation a shell could run with an arbitrary string would put an
   address on a note with no bytes behind it
 AttachmentBytes is a command and not an Operation:
-  it reads, may download, and changes nothing
+  it reads, may download, and changes no note; a download answered
+  deleted moves the cards and the open note that name the picture
 Undo and Redo are commands and not Operations:
   they are session-level, and an Operation is what a keystroke maps to
 ```
@@ -1320,12 +1328,13 @@ devices wrote holds the same version under other bytes in the session
 and in the copy. A byte compare would decode such a note three times on
 every tick, for as long as it stayed open.
 
-**A transfer step that left every picture's delivery as it was
-rebuilds no view.** A card's one input a transfer can move is what this
-device still owes (`cards.rs`, `delivery_of`), so each step of the
-transfer (`application/transfer.rs`) reads `undelivered_attachments`
-before and after and reprojects only when they differ, or when either
-read failed. The pass's reprojection,
+**A transfer step that left every picture's answer as it was rebuilds
+no view.** A card's inputs a transfer can move are what this device
+still owes and which pictures the account deleted that it holds no
+bytes for (`cards.rs`, `attachments_of`), so each step of the transfer
+(`application/transfer.rs`) reads `attachment_standing` before and
+after and reprojects only when they differ, or when either read
+failed. The pass's reprojection,
 its restate, its labels and its notices stay unconditional: a pass
 repairs account records, compacts, and moves the clock the trash view
 ages by, and "the pass changed nothing" has no single source.

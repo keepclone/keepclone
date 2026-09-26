@@ -202,8 +202,9 @@ remove_attachment(note_id, address) -> Edit:
 transfer_pass() -> TransferOutcome:
   the pass beside sync_pass. It names the addresses it uploaded, the
   ones a 413 refused, the ones rejected with a status no blob answer
-  reads, and the ones it downloaded, and marks every open note naming
-  an uploaded or refused address as changed — on either answer: a pass
+  reads, the ones it downloaded and the ones the account answered
+  deleted, and marks every open note naming an uploaded, refused or
+  deleted address as changed — on either answer: a pass
   that ends in an error has committed what it moved before it, and
   those notes are marked all the same. A rejected address marks no
   note, since its delivery did not move; it fails the attempt the
@@ -222,6 +223,10 @@ attachments_not_on_device() -> usize:
 undelivered_attachments() -> UndeliveredAttachments:
   the addresses this device still owes the account, and those the
   account refused as too large: one read of the pending rows
+attachment_standing() -> AttachmentStanding:
+  what a card and the editor answer every picture against: the above,
+  and the addresses the account deleted that this device holds no
+  bytes for, which neither draws (below)
 notes_with_refused_attachments() -> Vec<RefusedPictures>:
   the live notes naming a refused picture, each with how many of its
   pictures that is; a trashed note is left out. No note is decoded
@@ -247,9 +252,7 @@ None of it touches health: the note synced, so ADR-0032
 has the picture, its viewer and the sync screen say it
 (`application-api.md`, "The card" and "The status"). An upload the
 account answers deleted (410) moves the picture from `Owed` to
-`Delivered` and its card with it, but marks no open note, so an editor
-holding that note hears nothing until the edit that removed the
-picture arrives on the next pass and raises `NoteChanged` of its own.
+`Delivered`, its card with it, and marks the open note naming it.
 
 Every refusal is a variant carrying its numbers, so a binding turns it
 into a kind and a sentence: `AttachmentTooLarge`, `PictureTooManyPixels`,
@@ -263,6 +266,74 @@ from. The application API's `Operation::AttachPicture` and
 `RemoveAttachment` route to these two methods rather than through
 `edit_note` (`application-api.md`), which is what keeps that property
 while still making an attachment an edit of the note.
+
+## A picture the account deleted is drawn nowhere
+
+ADR-0014's table ("What a device draws") says a picture the account
+answered deleted draws no tile. **The core leaves it out**:
+`attachments_of` (`application/cards.rs`), the one function the card
+and the editor's note are both answered through, drops every address
+that is `deleted_on_account` and has no bytes on this device, so a
+shell packs its collage from the shorter list and predicts the card's
+height from it, with no glyph and no "removed" mark. A device that
+holds the bytes — the one that attached the picture, or one that
+downloaded it — keeps drawing it until the edit that removed it
+arrives, as the table's first row says.
+
+The state is the persisted row, so a restarted device leaves the
+picture out from its first answer and asks the account nothing. It is
+learnt three ways, and each moves what draws it in the answer that
+learnt it: a transfer pass's download or an upload answered 410 (the
+step's `deleted`, which marks the open notes naming it; the views are
+rebuilt because what they answer against moved), and a drawing's
+`AttachmentBytes` answered deleted, which rebuilds the views and
+reports the open note naming it from the call's arrival. A shell could
+not do this itself: on a phone the full copy downloads every picture,
+so a deletion is learnt by a pass nothing on screen asked, and a tile
+that failed once never asks again.
+
+### The list a card draws is not the note's list
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/cards.rs
+    - core/crates/keepclone-core/src/application/editor.rs
+    - mobile/lib/notes/editor/open_note_editor.dart
+```
+
+`Card.attachments` and the editor's `Note.attachments` are what is
+drawn, and on a device that learnt a deletion they are shorter than the
+note's own entries. **Nothing may build a write, a copy, a free or an
+upload from them**: a list read back from what the editor drew and
+written to the note would take the deleted entry off — a removal this
+device never made, a delete queued for an address the account has
+already let go, and a version pushed to every other device saying the
+person removed the picture here. Every write reads the document's own
+`attachments`, which keeps the entry until the edit that removed it
+arrives from the device that did. The shell's own commands name a
+picture by its hash (`RemoveAttachment`), never by a list, and
+`an_edit_after_a_picture_deleted_on_the_account_keeps_its_entry`
+(`tests/application_sync.rs`) pins that a write after the deletion was
+learnt still names every entry the record named, and
+`a_picture_deleted_on_the_account_leaves_the_card_and_the_note` that
+learning it writes nothing: the other device still reads every entry
+after this one's next pass.
+
+**One shell reader decides a write from the drawn list.**
+`OpenNoteEditor._readHoldsNothing`, in the editor slice's
+`open_note_editor.dart`, reads the note on leaving a note just created
+here, and trashes it when `Note.attachments` is empty and the title and
+body are blank. A picture left out makes that list empty for a note
+whose record still names it. It was weighed and is benign today: the
+check runs only for a note this device created in this editor session,
+so the only way to reach it is another device adding a picture to that
+new note and then removing it — and the edit that removed it empties
+the note's record anyway, so the trash is what the note would come to
+once the edit arrives. A shell never sees the note's own entries, so a
+reader that widens that check to notes it did not just create, or that
+decides anything else from the drawn list, needs the core to answer
+the question from the record instead.
 
 ## The transfer runs beside the flush, and the deletes do not
 

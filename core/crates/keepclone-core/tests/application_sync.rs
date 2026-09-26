@@ -17,11 +17,11 @@ use keepclone_core::application::{
 };
 use keepclone_core::{Application, SettingValue};
 use two_devices::{
-    CADENCE, DAY, PNG_HEADER, Shell, TwoDevices, attach, block_on, cards,
-    checkpoint_on, create_label, create_note, label_names, labels_events,
-    lifecycle, open_view, pass, pass_ended, record_outcome, schedule, send,
-    send_as, status, status_events, sync, sync_as, titled_note, transfer,
-    transfer_as, transferred, type_body,
+    CADENCE, DAY, PNG_HEADER, Shell, TwoDevices, a_database_file, attach,
+    block_on, cards, checkpoint_on, create_label, create_note, label_names,
+    labels_events, lifecycle, open_view, pass, pass_ended, record_outcome,
+    schedule, send, send_as, status, status_events, sync, sync_as, titled_note,
+    transfer, transfer_as, transferred, type_body,
 };
 
 /// The loop the schedule runs on, as `sync_scheduler.dart` ran it.
@@ -1110,6 +1110,208 @@ fn a_picture_another_device_added_reads_delivered_before_it_is_here() {
 
     assert_eq!(status(&mut shell).attachments_not_on_device, 1);
     assert_eq!(on_card(&mut shell, &view_id, &note_id), Delivery::Delivered);
+}
+
+// ---- a picture the account deleted (ADR-0014, "What a device draws") ---
+
+/// A note with three pictures on the account, written on `there`, whose
+/// last picture the account then deletes: another device removed it,
+/// and the edit that did has not arrived. Answers the note and the
+/// three addresses, the deleted one last.
+fn a_note_whose_third_picture_the_account_deleted(
+    devices: &TwoDevices,
+    there: &mut two_devices::Device,
+) -> (String, Vec<String>) {
+    let note_id = titled_note(there, "a holiday");
+    let hashes: Vec<String> = (0..3)
+        .map(|_| attach(there, &note_id, 10, 10).hash)
+        .collect();
+    pass(there);
+    block_on(there.transfer_pass()).unwrap();
+    devices.server.delete_blob(&hashes[2]);
+    (note_id, hashes)
+}
+
+/// The addresses the note's card draws, in its order.
+fn drawn_on_card(
+    shell: &mut Shell,
+    view_id: &str,
+    note_id: &str,
+) -> Vec<String> {
+    let drawn = cards(shell, view_id);
+    let card = drawn.iter().find(|card| card.id == note_id).unwrap();
+    card.attachments
+        .iter()
+        .map(|picture| picture.hash.clone())
+        .collect()
+}
+
+/// The addresses the editor draws for the note, in its order.
+fn drawn_in_note(shell: &mut Shell, note_id: &str) -> Vec<String> {
+    let note = note_of(shell, note_id);
+    note.attachments
+        .iter()
+        .map(|picture| picture.hash.clone())
+        .collect()
+}
+
+fn open_note(shell: &mut Shell, note_id: &str) {
+    let open = Command::OpenNote {
+        note_id: note_id.to_owned(),
+    };
+    assert_eq!(send(shell, open), Reply::Done);
+}
+
+/// A device that never held the bytes learns the deletion from its own
+/// download, and draws the two others only: no tile, no glyph. It
+/// removes nothing: its next pass leaves every entry on the record.
+#[test]
+fn a_picture_deleted_on_the_account_leaves_the_card_and_the_note() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let (note_id, hashes) =
+        a_note_whose_third_picture_the_account_deleted(&devices, &mut there);
+    let mut shell = devices.shell();
+    let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    sync(&mut shell);
+    open_note(&mut shell, &note_id);
+
+    transfer(&mut shell);
+
+    assert_eq!(drawn_on_card(&mut shell, &view_id, &note_id), hashes[..2]);
+    assert_eq!(drawn_in_note(&mut shell, &note_id), hashes[..2]);
+    devices.clock.advance(CADENCE * 2);
+    sync(&mut shell);
+    pass(&mut there);
+    assert_eq!(named_on(&mut there, &note_id), hashes);
+}
+
+/// The deletion is remembered, so a restarted device leaves the picture
+/// out from its first answer and asks the account nothing to do so.
+#[test]
+fn a_picture_deleted_on_the_account_stays_out_after_a_restart() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let (note_id, hashes) =
+        a_note_whose_third_picture_the_account_deleted(&devices, &mut there);
+    let location = a_database_file();
+    let mut shell = Application::new(devices.device_at(&location));
+    sync(&mut shell);
+    transfer(&mut shell);
+    drop(shell);
+    let asked_before = devices.server.blob_requests().len();
+
+    let mut shell = Application::new(devices.device_at(&location));
+    let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    open_note(&mut shell, &note_id);
+
+    assert_eq!(drawn_on_card(&mut shell, &view_id, &note_id), hashes[..2]);
+    assert_eq!(drawn_in_note(&mut shell, &note_id), hashes[..2]);
+    assert_eq!(devices.server.blob_requests().len(), asked_before);
+}
+
+/// ADR-0014's first row: a device holding the bytes draws the picture
+/// until the edit that removed it arrives. Its upload answered 410 still
+/// says so to an open editor, since the picture's delivery moved.
+#[test]
+fn a_picture_deleted_on_the_account_whose_bytes_are_here_is_still_drawn() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
+    devices.server.delete_blob(&hash);
+
+    let (_, events) = transfer_as(&mut shell, 2);
+
+    let named = std::slice::from_ref(&hash);
+    assert_eq!(drawn_on_card(&mut shell, &view_id, &note_id), named);
+    assert_eq!(drawn_in_note(&mut shell, &note_id), named);
+    assert_card_and_note_moved(&events, &view_id, &note_id);
+}
+
+/// Learning the deletion in a transfer pass moves the card and the open
+/// note in the step that learnt it, as an upload does.
+#[test]
+fn a_transfer_that_learns_a_picture_deleted_on_the_account_says_so() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let (note_id, _) =
+        a_note_whose_third_picture_the_account_deleted(&devices, &mut there);
+    let mut shell = devices.shell();
+    let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    sync(&mut shell);
+    open_note(&mut shell, &note_id);
+
+    let (_, events) = transfer_as(&mut shell, 2);
+
+    assert_card_and_note_moved(&events, &view_id, &note_id);
+}
+
+/// A drawing that asks for the bytes and hears they are deleted moves
+/// the card and the open note with its answer, before any pass runs.
+#[test]
+fn a_drawing_that_learns_a_picture_deleted_on_the_account_says_so() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let (note_id, hashes) =
+        a_note_whose_third_picture_the_account_deleted(&devices, &mut there);
+    let mut shell = devices.shell();
+    let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    sync(&mut shell);
+    open_note(&mut shell, &note_id);
+    let asked = Command::AttachmentBytes {
+        hash: hashes[2].clone(),
+    };
+
+    let (reply, events) = send_as(&mut shell, 2, asked);
+
+    assert!(
+        matches!(
+            reply,
+            Reply::Refused {
+                failure: Failure::BlobDeleted { .. }
+            }
+        ),
+        "{reply:?}"
+    );
+    assert_card_and_note_moved(&events, &view_id, &note_id);
+    assert_eq!(drawn_on_card(&mut shell, &view_id, &note_id), hashes[..2]);
+}
+
+/// The list the card and the editor draw is not the note's: a write
+/// after the deletion was learnt keeps every entry the record named, so
+/// no device reads a removal nobody made.
+#[test]
+fn an_edit_after_a_picture_deleted_on_the_account_keeps_its_entry() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let (note_id, hashes) =
+        a_note_whose_third_picture_the_account_deleted(&devices, &mut there);
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    // Open before the transfer learns the deletion, so a write made on
+    // learning it, to the open note, would be one this test sees.
+    open_note(&mut shell, &note_id);
+    transfer(&mut shell);
+
+    type_into(&mut shell, &note_id, "x");
+    devices.clock.advance(CADENCE * 2);
+    sync(&mut shell);
+    pass(&mut there);
+
+    assert_eq!(named_on(&mut there, &note_id), hashes);
+}
+
+/// The addresses the note's own record names on `device`, in its order:
+/// what every device reads, rather than what one of them draws.
+fn named_on(device: &mut two_devices::Device, note_id: &str) -> Vec<String> {
+    device
+        .note(note_id)
+        .unwrap()
+        .attachments
+        .iter()
+        .map(|entry| entry.hash.clone())
+        .collect()
 }
 
 /// The note held open is counted from the copy its keystrokes keep, so

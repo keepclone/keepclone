@@ -35,7 +35,8 @@ use keepclone_sync::{
 };
 
 pub use attachments::{
-    BytesStart, TransferNext, TransferStepped, UndeliveredAttachments,
+    AttachmentStanding, BytesStart, TransferNext, TransferStepped,
+    UndeliveredAttachments,
 };
 pub use copies::KeptCopy;
 pub use devices::{ApiKeyListing, DeviceListing, MintedApiKey};

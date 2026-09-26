@@ -590,6 +590,12 @@ fn edit(device: &mut Device, note_id: &str, operation: NoteOperation) {
     device.edit_note(note_id, operation).unwrap();
 }
 
+/// A database file of its own for one device, which a test reopens
+/// through [`TwoDevices::device_at`] as a restarted app would.
+pub fn a_database_file() -> String {
+    peer_location()
+}
+
 static NEXT_PEER_FILE: AtomicU32 = AtomicU32::new(0);
 
 /// A database file for one device on a pinned peer, cleared of whatever

@@ -6,7 +6,7 @@ use keepclone_document::{AttachmentRef, MetaKey, Note};
 use super::messages::{Card, CardAttachment, Delivery};
 use super::preview::{PreviewBounds, preview_of};
 use super::views::{Standing, text};
-use crate::account::UndeliveredAttachments;
+use crate::account::{AttachmentStanding, UndeliveredAttachments};
 
 /// The card for a note, with the label names the strip draws already
 /// resolved and ordered, and its standing already read.
@@ -20,7 +20,7 @@ pub(super) fn card_of(
     standing: &Standing,
     labels: Vec<String>,
     bounds: &PreviewBounds,
-    undelivered: &UndeliveredAttachments,
+    pictures: &AttachmentStanding,
 ) -> Card {
     Card {
         id: id.to_owned(),
@@ -31,7 +31,7 @@ pub(super) fn card_of(
         colour: text(note, MetaKey::Colour).map(str::to_owned),
         labels,
         shows_checkboxes: note.shows_checkboxes(),
-        attachments: attachments_of(&note.attachments, undelivered),
+        attachments: attachments_of(&note.attachments, pictures),
     }
 }
 
@@ -41,21 +41,29 @@ pub(super) fn card_of(
 /// **Whether each is a drawable picture is the core's answer**, not a
 /// prefix test each shell re-invents: two shells that disagreed about it
 /// would pack two different collages for one note. Its delivery is
-/// answered against `undelivered`, which the caller reads once for the
+/// answered against `pictures`, which the caller reads once for the
 /// whole answer and never once per attachment.
+///
+/// **A picture the account deleted that this device holds no bytes for
+/// is left out** (ADR-0014, "What a device draws"): no tile, no glyph,
+/// and the collage packed as if the note did not name it. The list this
+/// answers is what is drawn, never the note's own — see
+/// `core/doc/architecture/attachments.md`, "The list a card draws is not
+/// the note's list".
 pub(super) fn attachments_of(
     attachments: &[AttachmentRef],
-    undelivered: &UndeliveredAttachments,
+    pictures: &AttachmentStanding,
 ) -> Vec<CardAttachment> {
     attachments
         .iter()
+        .filter(|attachment| !pictures.deleted.contains(&attachment.hash))
         .map(|attachment| CardAttachment {
             hash: attachment.hash.clone(),
             mime: attachment.mime.clone(),
             is_image: is_image(&attachment.mime),
             width: attachment.width,
             height: attachment.height,
-            delivery: delivery_of(&attachment.hash, undelivered),
+            delivery: delivery_of(&attachment.hash, &pictures.undelivered),
         })
         .collect()
 }

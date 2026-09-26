@@ -69,21 +69,21 @@ class BlobImage extends ImageProvider<String> {
 /// placeholder. Both fill exactly the box the picture would have.
 ///
 /// ```yaml
-/// placeholder:  [in flight, BlobNotYetStored, PictureUnreadable,
-///                offline, and every other failure]
-/// broken glyph: [BlobDeleted, BlobAddressMismatch]
+/// placeholder:  [in flight, BlobNotYetStored, BlobDeleted,
+///                PictureUnreadable, offline, and every other failure]
+/// broken glyph: [BlobAddressMismatch]
 /// ```
 ///
 /// `BlobNotYetStored` is on the hopeful side because a note reaches the
 /// account before its bytes, and the arrival event makes the tile ask
-/// again. The two on the other side are answers that no waiting
-/// changes: the account keeps a deletion marker, or the bytes handed
-/// back are not the ones the note named.
+/// again. `BlobDeleted` draws no tile at all (ADR-0014, "What a device
+/// draws"): the core leaves the picture out of the card and the note
+/// once it knows, and the placeholder only covers the moment between
+/// this answer and the list that no longer names it. The glyph is for
+/// bytes handed back that are not the ones the note named — a server or
+/// a build being wrong, which no waiting changes.
 bool drawsBroken(Object error) => switch (error) {
-  CoreRefused(
-    failure: Failure_BlobDeleted() || Failure_BlobAddressMismatch(),
-  ) =>
-    true,
+  CoreRefused(failure: Failure_BlobAddressMismatch()) => true,
   _ => false,
 };
 

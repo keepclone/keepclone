@@ -160,9 +160,11 @@ class _Placeholder extends StatelessWidget {
   }
 }
 
-/// Bytes that will never draw: deleted on the account, or not the bytes
-/// the address names. A glyph rather than a gap, because the note still
-/// names the picture.
+/// Bytes that will never draw because they are not the bytes the address
+/// names. A glyph rather than a gap, because the note still names the
+/// picture and something is wrong that the person did not do. A picture
+/// the account deleted draws no glyph: the core leaves it out of the
+/// list (ADR-0014, "What a device draws").
 class _Broken extends StatelessWidget {
   const _Broken({required this.size});
 

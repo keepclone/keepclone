@@ -150,6 +150,9 @@ pub struct TransferMoved {
     pub rejected: Vec<String>,
     /// The pass landed these on this device, in the order they came.
     pub downloaded: Vec<String>,
+    /// The account answered these deleted, to an upload or a download:
+    /// a note naming one no longer draws it, or draws it delivered.
+    pub deleted: Vec<String>,
 }
 
 /// How a drawing's download starts.
@@ -663,6 +666,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 self.storage.transaction(|db| {
                     blobs::remember_deleted(db, address, sent_at)
                 })?;
+                self.transfer_moved.deleted.push(address.to_owned());
             }
             // The bytes this build sealed do not hash to the address it
             // computed, or the account answered something an upload has
@@ -690,6 +694,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         match self.downloaded(address, sent_at, answer)? {
             Downloaded::Bytes(_) => {
                 self.transfer_moved.downloaded.push(address.to_owned());
+            }
+            Downloaded::Deleted => {
+                self.transfer_moved.deleted.push(address.to_owned());
             }
             Downloaded::Ended(ended) => {
                 return Ok(self.transfer_ended(plan.freed, ended));

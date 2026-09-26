@@ -288,9 +288,11 @@ class _Waiting extends StatelessWidget {
   Widget build(BuildContext context) => const ColoredBox(color: Colors.black);
 }
 
-/// Bytes that will never draw. A sentence here, where there is room for
-/// one: a person who opened a picture is owed being told it is not
-/// coming.
+/// Bytes that will never draw, because they are not the picture the
+/// address names. A sentence here, where there is room for one: a person
+/// who opened a picture is owed being told it is not coming. A picture
+/// the account deleted says nothing: the core leaves it out of the list,
+/// and the viewer steps to the one in its place.
 class _Broken extends StatelessWidget {
   const _Broken();
 

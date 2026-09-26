@@ -41,7 +41,7 @@ use super::view_log::{
 use super::views::{Standing, text};
 use super::{Application, refusal};
 use crate::account::{
-    AccountError, NoteHistory, NoteOperation, UndeliveredAttachments,
+    AccountError, AttachmentStanding, NoteHistory, NoteOperation,
 };
 
 /// What the editor's commands hold between them.
@@ -184,8 +184,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Ok(note) => note,
             Err(error) => return refused(error, note_id),
         };
-        let undelivered = match self.account.undelivered_attachments() {
-            Ok(undelivered) => undelivered,
+        let pictures = match self.account.attachment_standing() {
+            Ok(pictures) => pictures,
             Err(error) => return refused(error, note_id),
         };
         let labels = match self.label_names(&stored.labels) {
@@ -194,7 +194,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         };
         let view = self.log_of(note_id).view();
         Reply::NoteRead {
-            note: note_of(&stored, labels, history, view, &undelivered),
+            note: note_of(&stored, labels, history, view, &pictures),
         }
     }
 
@@ -764,7 +764,7 @@ fn note_of(
     labels: Vec<String>,
     history: NoteHistory,
     view: u32,
-    undelivered: &UndeliveredAttachments,
+    pictures: &AttachmentStanding,
 ) -> Note {
     let standing = Standing::of(note);
     let checklist = checklist_of(note);
@@ -773,7 +773,7 @@ fn note_of(
         title: note.title.clone(),
         lines: lines_of(&note.lines),
         labels,
-        attachments: attachments_of(&note.attachments, undelivered),
+        attachments: attachments_of(&note.attachments, pictures),
         shows_checkboxes: note.shows_checkboxes(),
         unchecked_rows: rows_of(&checklist.unchecked),
         checked_rows: rows_of(&checklist.checked),

@@ -3,7 +3,9 @@ import 'package:flutter/material.dart' hide Card;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/notes/editor/note_editor_screen.dart';
+import 'package:keepclone/notes/list/layout/note_card_metrics.dart';
 import 'package:keepclone/notes/list/notes_list_screen.dart';
+import 'package:keepclone/notes/list/widgets/note_card.dart';
 import 'package:keepclone/notes/pictures/attachment_tile.dart';
 import 'package:keepclone/sync/sync_presence.dart';
 import 'package:keepclone/sync/sync_running.dart';
@@ -17,14 +19,21 @@ const _screen = Size(400, 700);
 /// A core with one note holding one picture: the list's view of it as
 /// a card, the editor's as a note, and the account's state.
 final class _Account {
-  _Account({required this.delivery, this.accountState = AccountState.ok});
+  _Account({
+    required this.delivery,
+    this.accountState = AccountState.ok,
+    this.hashes = const ['p1'],
+  });
 
   Delivery delivery;
   AccountState accountState;
 
+  /// The pictures the core hands the card, in order.
+  List<String> hashes;
+
   CardAttachment get _picture => pictureOf('p1', delivery: delivery);
 
-  Card get _card => Card(
+  Card get card => Card(
     id: 'note-1',
     title: 'Holiday',
     preview: const CardPreview(lines: [], tickedCount: 0, truncated: false),
@@ -32,7 +41,9 @@ final class _Account {
     archived: false,
     labels: const [],
     showsCheckboxes: false,
-    attachments: [_picture],
+    attachments: [
+      for (final hash in hashes) pictureOf(hash, delivery: delivery),
+    ],
   );
 
   late final core = FakeCoreClient(
@@ -56,7 +67,7 @@ final class _Account {
         pinnedCount: 0,
         archivedCount: 0,
       ),
-      Command_ViewWindow() => Reply.window(cards: [_card]),
+      Command_ViewWindow() => Reply.window(cards: [card]),
       Command_Note() => Reply.noteRead(
         note: noteSaying('', title: 'Holiday', attachments: [_picture]),
       ),
@@ -126,6 +137,35 @@ void main() {
 
     expect(find.bySemanticsLabel('Not uploaded yet'), findsNothing);
     check(tester.getSize(find.byType(AttachmentTile))).equals(before);
+  });
+
+  testWidgets('a card handed one picture fewer draws the others only, at '
+      'the height the metrics predict', (tester) async {
+    final account = _Account(
+      delivery: Delivery.delivered,
+      hashes: const ['p1', 'p2', 'p3'],
+    );
+    await _pump(tester, account);
+    expect(find.byType(AttachmentTile), findsNWidgets(3));
+
+    account.hashes = const ['p1', 'p2'];
+    account.core.raise(
+      const CoreEvent.viewChanged(
+        viewId: 'view-1',
+        from: 0,
+        to: 1,
+        origin: Origin.remote(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AttachmentTile), findsNWidgets(2));
+    final drawn = tester.getSize(find.byType(NoteCard));
+    final metrics = NoteCardMetrics.of(
+      tester.element(find.byType(NoteCard)),
+      columnWidth: drawn.width,
+    );
+    check(drawn.height).equals(metrics.heightOf(account.card));
   });
 
   testWidgets('the waiting mark reaches the editor the list pushes', (
