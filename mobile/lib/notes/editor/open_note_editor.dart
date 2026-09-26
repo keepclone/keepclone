@@ -275,10 +275,12 @@ class OpenNoteEditor extends ChangeNotifier {
   /// there, or it answered a reply this command cannot have. Before the
   /// first draw the screen says the note could not be opened, with Try
   /// again. After it, any of the editor's own asks meeting it — a
-  /// keystroke, the reconcile's reads, a repaint, a button — locks the
-  /// editor as a [readRefusal] does ([unreadable]), and the screen says
-  /// why. A caret hold's and a picture's do not set it. Only [_show]
-  /// clears it.
+  /// keystroke, the reconcile's reads, a repaint, a button, a picture's
+  /// operation and the read after it — locks the editor as a
+  /// [readRefusal] does ([unreadable]), and the screen says why. A
+  /// caret hold sets it only on `CoreUnavailable`, which no later
+  /// command survives; anything else a hold meets is logged once. Only
+  /// [_show] clears it.
   Object? get trouble => _trouble;
 
   /// What the field is showing, as the shell last accepted it.
@@ -574,11 +576,16 @@ class OpenNoteEditor extends ChangeNotifier {
     }
   }
 
-  /// Every field as the note holds it, with no composing region: what
-  /// the lock leaves behind. A note that takes no edit has no word for
-  /// the keyboard to finish. The framework clears a region when its
-  /// field loses the focus, but that is the screen's move to make, and
-  /// the lock does not wait on it.
+  /// Every field as the shell last accepted it, with no composing
+  /// region: what the lock leaves behind. **The fields keep what they
+  /// show**, a character the core never took included, and are not
+  /// written back from the note: a locked note still allows selection,
+  /// so what was lost stays visible to be copied out, and writing the
+  /// note over it would destroy the only copy. A value that crossed
+  /// the lock on its way in goes. A note that takes no edit has no
+  /// word for the keyboard to finish. The framework clears a region
+  /// when its field loses the focus, but that is the screen's move to
+  /// make, and the lock does not wait on it.
   void _putBack() {
     if (showsCheckboxes) {
       rows.all.forEach(_putBackRow);
@@ -589,8 +596,8 @@ class OpenNoteEditor extends ChangeNotifier {
   }
 
   /// A value the platform reported while the note takes no edit: it
-  /// is not sent, and the field goes back to what the note holds, its
-  /// region cleared. The fields are read-only by then, so this is the
+  /// is not sent, and the field goes back to what the shell last
+  /// accepted, its region cleared. The fields are read-only by then, so this is the
   /// value that crossed the lock on its way in.
   void _putBackBody() {
     if (body.text == _shown && !body.isComposing) {
@@ -721,10 +728,16 @@ class OpenNoteEditor extends ChangeNotifier {
     _holdInTrouble(went);
   }
 
-  /// A hold that met trouble is logged once, and locks nothing: it
-  /// carries nothing written, and a core that is gone fails the edit
-  /// sent just before it, which locks. Nothing is logged once locked.
+  /// A hold that met a core that is not there locks, as any ask does:
+  /// `CoreUnavailable` is for the rest of the process, and an editor
+  /// left editable would send the next keystroke into it and lose it.
+  /// Anything else a hold meets is logged once and locks nothing: the
+  /// hold carries nothing written. Nothing is logged once locked.
   void _holdInTrouble(Object went) {
+    if (went is CoreUnavailable) {
+      _inTrouble(went);
+      return;
+    }
     if (_loggedHoldTrouble || unreadable) {
       return;
     }
@@ -1706,7 +1719,8 @@ class OpenNoteEditor extends ChangeNotifier {
   /// takes no edits — trashed, gone or locked while the pick was out —
   /// or whose session has closed, and on a screen finishing with no
   /// pick held. A screen finishing while [holdLeaveFor] holds a pick
-  /// still takes that pick's pictures.
+  /// still takes that pick's pictures. Rethrows what a core that did
+  /// not answer threw, once the editor has locked on it.
   Future<Failure?> attachPicture({
     required Uint8List bytes,
     required int width,
@@ -1753,6 +1767,11 @@ class OpenNoteEditor extends ChangeNotifier {
         _actRefused(operation);
         _afterRefusal(refused);
       }
+    } on Object catch (went, stackTrace) {
+      // Locked as any ask is, and still thrown: the pick says what
+      // did not go on, per picture, after the lock has said why.
+      _inTrouble(went, stackTrace);
+      rethrow;
     } finally {
       _inFlight -= 1;
       _picturesInFlight.remove(answered.future);

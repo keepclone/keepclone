@@ -105,6 +105,11 @@ final class _Note {
   /// What a `RemoveAttachment` throws instead of answering.
   Object? removeThrows;
 
+  /// What every `AttachPicture` throws instead of answering, from when
+  /// it is set: `CoreUnavailable` for a core whose actor has stopped,
+  /// as the bridge's typed calls meet it.
+  Object? attachThrows;
+
   int get reads => client.commands.whereType<Command_Note>().length;
 
   List<Operation> get operations => [
@@ -150,6 +155,7 @@ final class _Note {
   Reply _edit(Operation operation) {
     switch (operation) {
       case Operation_AttachPicture(:final width, :final height):
+        if (attachThrows case final thrown?) throw thrown;
         _attachesTaken += 1;
         final refused =
             refusesAttach ??
@@ -473,6 +479,37 @@ void main() {
       await _add(tester, 'Add image');
 
       expect(find.text('That picture is too large to attach.'), findsOneWidget);
+    });
+
+    testWidgets('a picture that meets a stopped core locks the note: the '
+        "picture's sentence is said last, and a tap says the lock's", (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk')
+        ..attachThrows = const CoreUnavailable(
+          kind: CoreUnavailableKind.stopped,
+          message: 'the thread that owned the session is gone',
+        );
+      await _pump(tester, note, picker: _Picker(gallery: _three));
+
+      await _add(tester, 'Add image');
+
+      expect(find.text('That picture could not be attached.'), findsOneWidget);
+      check(
+        tester.widgetList<TextField>(find.byType(TextField)).last.readOnly,
+      ).isTrue();
+      check(_attaches(note)).length.equals(1);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(TextField).last);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'The app could not reach its own core, so this note cannot be '
+          'edited.',
+        ),
+        findsOneWidget,
+      );
     });
   });
 
@@ -980,8 +1017,10 @@ void main() {
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
 
-      final record = records.single;
-      check(record.loggerName).equals('NotePictures');
+      // The editor's lock logs the same failure once under its own name.
+      final record = records
+          .where((each) => each.loggerName == 'NotePictures')
+          .single;
       check(record.level).equals(Level.SEVERE);
       check(record.message).equals('could not delete a picture');
       check(record.error).identicalTo(thrown);

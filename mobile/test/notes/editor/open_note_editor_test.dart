@@ -1899,12 +1899,50 @@ void main() {
       await _leave(editor);
     });
 
-    test('a caret hold that meets it while edits answer locks nothing, '
-        'and is logged once at warning', () async {
-      final warnings = _logged(Level.WARNING);
+    test('a caret hold that meets it first locks the editor, and the next '
+        'keystroke sends nothing', () async {
       final core = _Core(body: 'milk');
       final editor = await _opened(core);
       core.stopsAnswering((command) => command is Command_HoldCaret);
+
+      _types(editor, 'milk', caret: 2);
+      await _settle();
+      final edits = core.client.commands.whereType<Command_Edit>().length;
+      _types(editor, 'mi!lk', caret: 3);
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.trouble).isA<CoreUnavailable>();
+      check(editor.refusedAnAct).isFalse();
+      check(
+        core.client.commands.whereType<Command_Edit>(),
+      ).length.equals(edits);
+      await _leave(editor);
+    });
+
+    test('a picture whose attach meets it locks the editor, and the pick '
+        'is still told', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering(
+        (command) =>
+            command is Command_Edit &&
+            command.operation is Operation_AttachPicture,
+      );
+
+      await check(_attaches(editor)).throws<CoreUnavailable>();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.trouble).isA<CoreUnavailable>();
+      await _leave(editor);
+    });
+
+    test('a caret hold answered otherwise while edits answer locks '
+        'nothing, and is logged once at warning', () async {
+      final warnings = _logged(Level.WARNING);
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.answersHoldsOtherwise = true;
 
       _types(editor, 'milk!');
       await _settle();
@@ -2144,6 +2182,10 @@ final class _Core {
   /// have, from when it is set.
   var answersReadsOtherwise = false;
 
+  /// Whether every `HoldCaret` is answered with a reply no hold can
+  /// have, from when it is set.
+  var answersHoldsOtherwise = false;
+
   /// Whether a session holds the note. The core answers no read of a
   /// note no session holds, and neither does this.
   var _held = false;
@@ -2334,6 +2376,9 @@ final class _Core {
       case Command_HoldCaret():
         if (_refusedHold() case final refused?) {
           return refused;
+        }
+        if (answersHoldsOtherwise) {
+          return const Reply.done();
         }
         holds += 1;
         return Reply.caretHeld(anchorId: holds);

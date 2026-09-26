@@ -431,16 +431,16 @@ void main() {
       expect(find.text(_coreStopped), findsOneWidget);
     });
 
-    testWidgets('a caret hold that meets it alone says nothing, and the '
-        'note still edits', (tester) async {
+    testWidgets('a caret hold that meets it first says so, with nothing '
+        'lost, and the note takes no more', (tester) async {
       final note = _Note(body: 'milk');
       await _pump(tester, note);
 
       note.stops = (command) => command is Command_HoldCaret;
       await _typeInTheBody(tester, 'milk!');
 
-      expect(find.byType(SnackBar), findsNothing);
-      check(_bodyField(tester).readOnly).isFalse();
+      expect(find.text(_coreStopped), findsOneWidget);
+      check(_bodyField(tester).readOnly).isTrue();
     });
   });
 

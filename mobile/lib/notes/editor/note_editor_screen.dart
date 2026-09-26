@@ -514,8 +514,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// Whether the first read failed, or was refused. The fields refuse
   /// input until a read answers, so without a word here they would sit
   /// empty and locked with nothing said.
-  bool get _couldNotOpen =>
-      !_editor.isOpen && (_editor.trouble != null || _editor.unreadable);
+  bool get _couldNotOpen => !_editor.isOpen && _editor.unreadable;
 
   /// What a greyed control answers a tap with: the trash's sentence on
   /// a trashed note, the lock's on one the core no longer reads,
