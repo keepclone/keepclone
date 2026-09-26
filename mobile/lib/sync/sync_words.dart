@@ -248,12 +248,17 @@ String refusalSentenceFor(Failure failure) => switch (failure) {
 /// What is said when the core itself could not be reached.
 const String coreIsGone = 'The app could not reach its own core. Try again.';
 
+/// Rows first, then the flag: an edit no pass has sealed yet, and a
+/// picture not uploaded yet, are in no row, and rows alone would call
+/// the account synced over them (ADR-0032's 2026-09-26 revision). The
+/// flag has no count, so neither does its sentence.
 String _healthySentence(Status status) => switch (status.activity) {
   Activity.downloading => 'Downloading new data from the server',
   Activity.uploading => 'Uploading your changes to the server',
   Activity.idle when status.queued == 1 => '1 change waiting to be sent',
   Activity.idle when status.queued > 1 =>
     '${status.queued} changes waiting to be sent',
+  Activity.idle when status.hasUndeliveredWork => 'Changes waiting to be sent',
   Activity.idle =>
     status.lastSyncedAt == null
         ? 'Nothing is waiting to sync'

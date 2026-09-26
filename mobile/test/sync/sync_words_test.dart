@@ -86,6 +86,47 @@ void main() {
     });
   });
 
+  group('work owed that no row holds, online and idle', () {
+    // The core sets the flag with no row queued for an edit no pass has
+    // sealed yet, and for a picture not uploaded yet (ADR-0032's
+    // 2026-09-26 revision).
+    test('an edit not sealed yet says changes are waiting, with no '
+        'number', () {
+      final status = aStatus(
+        lastSyncedAt: _agoMinutes(1),
+        hasUndeliveredWork: true,
+      );
+
+      check(sentenceFor(status, _now)).equals('Changes waiting to be sent');
+    });
+
+    test('a picture owed says changes are waiting', () {
+      final status = aStatus(
+        lastSyncedAt: _agoMinutes(1),
+        notesWithPicturesOwed: const ['note-1'],
+      );
+
+      check(sentenceFor(status, _now)).equals('Changes waiting to be sent');
+    });
+
+    test('a device that never synced says changes are waiting, not that '
+        'nothing is', () {
+      final status = aStatus(hasUndeliveredWork: true);
+
+      check(sentenceFor(status, _now)).equals('Changes waiting to be sent');
+    });
+
+    test('an activity is still named over it', () {
+      for (final (activity, sentence) in [
+        (Activity.downloading, 'Downloading new data from the server'),
+        (Activity.uploading, 'Uploading your changes to the server'),
+      ]) {
+        final status = aStatus(activity: activity, hasUndeliveredWork: true);
+        check(sentenceFor(status, _now), because: '$activity').equals(sentence);
+      }
+    });
+  });
+
   test('a broken status that is still downloading says it is broken', () {
     // The core's one-second floor may hold an activity after a pass has
     // already failed. Health is rendered first so the floor can delay

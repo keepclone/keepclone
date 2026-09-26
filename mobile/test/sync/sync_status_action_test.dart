@@ -43,6 +43,44 @@ void main() {
       check(_icon(tester).icon).equals(Icons.cloud_upload_outlined);
     });
 
+    testWidgets('an edit not sealed yet shows the arrow, with no number', (
+      tester,
+    ) async {
+      await _pump(tester, aStatus(lastSyncedAt: 1, hasUndeliveredWork: true));
+
+      check(_icon(tester).icon).equals(Icons.cloud_upload_outlined);
+      check(tester.widget<Badge>(find.byType(Badge)).isLabelVisible).isFalse();
+    });
+
+    testWidgets('a picture owed shows the arrow', (tester) async {
+      await _pump(
+        tester,
+        aStatus(lastSyncedAt: 1, notesWithPicturesOwed: const ['note-1']),
+      );
+
+      check(_icon(tester).icon).equals(Icons.cloud_upload_outlined);
+    });
+
+    testWidgets('the arrow over work owed stands still, and uploading '
+        'pulses', (tester) async {
+      await _pump(tester, aStatus(lastSyncedAt: 1, hasUndeliveredWork: true));
+      await tester.pump(const Duration(milliseconds: 450));
+      check(_icon(tester).icon).equals(Icons.cloud_upload_outlined);
+      check(_opacity(tester)).equals(1);
+
+      await _pump(tester, aStatus(lastSyncedAt: 1, queued: 2));
+      await tester.pump(const Duration(milliseconds: 450));
+      check(_icon(tester).icon).equals(Icons.cloud_upload_outlined);
+      check(
+        _opacity(tester),
+        because: 'queued rows wait, they do not move',
+      ).equals(1);
+
+      await _pump(tester, aStatus(activity: Activity.uploading));
+      await tester.pump(const Duration(milliseconds: 450));
+      check(_opacity(tester)).isLessThan(1);
+    });
+
     testWidgets('a blocked device shows the crossed-out cloud', (tester) async {
       await _pump(tester, aStatus(health: Health.blocked, isOffline: true));
 
@@ -127,6 +165,18 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('work owed that no row holds is said on the tooltip and the '
+      'semantics value', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _pump(tester, aStatus(lastSyncedAt: 1, hasUndeliveredWork: true));
+
+    check(_semantics(tester).value).equals('Changes waiting to be sent');
+    check(
+      tester.widget<IconButton>(find.byType(IconButton)).tooltip,
+    ).equals('Changes waiting to be sent');
+    semantics.dispose();
+  });
+
   testWidgets('it opens the sync screen', (tester) async {
     await _pump(tester, aStatus(lastSyncedAt: 1));
 
@@ -177,6 +227,19 @@ Future<void> _pump(WidgetTester tester, Status? status) async {
 }
 
 Icon _icon(WidgetTester tester) => tester.widget<Icon>(find.byType(Icon));
+
+/// How far the pulse has faded the icon: 1 is standing still.
+double _opacity(WidgetTester tester) => tester
+    .widget<FadeTransition>(
+      find
+          .ancestor(
+            of: find.byType(Icon),
+            matching: find.byType(FadeTransition),
+          )
+          .first,
+    )
+    .opacity
+    .value;
 
 /// The annotation this widget writes, found by the stable name a lookup
 /// can ask for. An `IconButton` builds annotations of its own, so the

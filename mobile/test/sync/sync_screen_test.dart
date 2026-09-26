@@ -87,6 +87,22 @@ void main() {
     });
   });
 
+  testWidgets('online, an edit not sealed yet is waiting in the headline '
+      'and in the line under it alike', (tester) async {
+    // Up to a cadence after typing, the core answers healthy and idle
+    // with no row queued and the account still owed the edit.
+    final world = _World(
+      status: aStatus(lastSyncedAt: 1, hasUndeliveredWork: true),
+    );
+
+    await world.pump(tester);
+
+    final headline = tester.getTopLeft(find.text(_headlineWaiting)).dy;
+    final line = tester.getTopLeft(find.text(_changesWaiting)).dy;
+    check(headline).isLessThan(line);
+    expect(find.text('Everything is synced'), findsNothing);
+  });
+
   testWidgets('a full account is told what it costs and what is waiting', (
     tester,
   ) async {
@@ -570,6 +586,8 @@ void main() {
 const _picturesWaiting = 'Pictures waiting to go out';
 
 const _changesWaiting = 'Changes made here have not reached the server yet.';
+
+const _headlineWaiting = 'Changes waiting to be sent';
 
 const _nothingIsSetAside =
     'No record is held, and none arrived that could not be read.';

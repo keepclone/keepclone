@@ -390,6 +390,7 @@ trap:
   binds:
     - mobile/lib/sync/sync_words.dart
     - mobile/lib/sync/sync_screen.dart
+    - mobile/lib/sync/widgets/sync_status_action.dart
 ```
 
 `Status.queued` counts outbox rows, and an edit becomes a row only when
@@ -422,15 +423,24 @@ the flag is a bool, the core counts no unsealed edits, and `ADR-0032`'s
 owed pictures too: every note listed under *Pictures waiting to go out*
 is an upload the flag already owes.
 
-**The headline, the tooltip, the glyph and the badge read `queued`**,
-as `ADR-0032` records: its table gives a healthy, idle device with
-nothing queued "Everything is synced" under the cloud with a check, and
-its 2026-09-16 revision feeds the flag to the exit question alone, so
-the icon settles over a picture that has not gone up. Online and idle
-with an edit not sealed yet, or a picture owed, the pair therefore
-reads "Everything is synced" over "Changes made here have not reached
-the server yet." Whether the headline and tooltip should read the flag
-too is `ADR-0032`'s rule to change, and is held for the maintainer.
+**The headline, the tooltip and the glyph read the rows first and the
+flag after them**, as the line does (`ADR-0032`'s 2026-09-26
+revision). Healthy and idle:
+
+```yaml
+queued n:                "n change(s) waiting to be sent", the cloud
+                         with an up arrow
+queued 0, the flag set:  "Changes waiting to be sent", the same arrow
+otherwise:               "Everything is synced" (or "Nothing is
+                         waiting to sync" before the first sync), the
+                         cloud with a check
+```
+
+The glyph reads the flag alone, since the core sets it whenever a row
+is queued: two predicates for one fact is how a glyph and its line
+drift. The arrow stands still while idle; the pulse is the activity's.
+A picture owed keeps the arrow too, until it is up. **The badge reads
+`queued` alone**: it is a count, and the flag has none to give.
 Offline the pair agrees: the headline says the changes are saved on
 this device.
 
@@ -462,10 +472,12 @@ without the person; an owed picture moves on its own. Among the set-aside
 cards it would ask for an act nobody needs to take, and "nothing is set
 aside" would read wrong beside it.
 
-**Not in the headline, the badge or the tooltip.** `ADR-0032`'s
-2026-09-16 revision keeps a picture on its way off every axis, and the
-core gives no count to say: a number of pictures would republish the
-status once per picture a pass sends. A card says no number either.
+**In the headline, the tooltip and the glyph as a fact, never as a
+number.** Through the flag, a picture on its way keeps them on
+"Changes waiting to be sent" and the up arrow (`ADR-0032`'s 2026-09-26
+revision). It is not on the badge, which counts rows, and the core
+gives no count to say: a number of pictures would republish the status
+once per picture a pass sends. A card says no number either.
 
 The list comes from the status on every build, as the too-large notes
 do, so an upload or a picture deleted in the editor takes its card

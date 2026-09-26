@@ -6,7 +6,7 @@ area: client
 status: accepted
 built: full
 decided: 2026-08-19
-revised: [2026-09-14, 2026-09-16, 2026-09-24]
+revised: [2026-09-14, 2026-09-16, 2026-09-24, 2026-09-26]
 rationale:
   - id: r1
     kind: logical
@@ -111,6 +111,17 @@ alternatives:
       The status is republished on outcomes, so a stored duration is stale
       between them — and a duration refreshed to stay true would rebuild
       the notes grid behind the app bar once a second.
+  - name: The headline and the glyph on queued rows alone
+    rejected_because: >-
+      An edit is a row only once a pass seals it, so for up to a cadence
+      after typing, and offline while the app stays in front, rows alone
+      call the account up to date over work it does not have — the
+      claimed delivery this record exists to remove.
+  - name: A count of the edits not sealed yet
+    rejected_because: >-
+      The core counts none, and a number moving with each note's first
+      edit would republish a status compared by value (section 7).
+      Whether anything waits is the fact the person reads.
 depends_on: [ADR-0024, ADR-0028]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0032
@@ -171,8 +182,8 @@ cut between blocked and broken is the one `SyncRemedy` already drew between
 cost almost nothing to add.
 
 Queued work is not a health question. Three changes waiting on a working
-connection are `healthy`; what says they are waiting is the activity and
-the count on the badge.
+connection are `healthy`; what says they are waiting is the glyph and the
+sentence, and the count on the badge where rows are queued.
 
 **2. How loud to be is a third value, derived from the first two and from
 time.**
@@ -248,12 +259,16 @@ make every surface rebuild on somebody else's timer.
 
 | Health | Activity | Glyph | Sentence |
 | --- | --- | --- | --- |
-| healthy | idle, nothing queued | cloud with a check | Everything is synced |
+| healthy | idle, nothing owed | cloud with a check | Everything is synced |
 | healthy | idle, changes queued | cloud with an up arrow | *n* change(s) waiting to be sent |
+| healthy | idle, no row queued, work owed | cloud with an up arrow | Changes waiting to be sent |
 | healthy | downloading | cloud with a down arrow, pulsing | Downloading new data from the server |
 | healthy | uploading | cloud with an up arrow, pulsing | Uploading your changes to the server |
 | blocked | any | crossed-out cloud | Offline …, the last sync failed …, not synced since … |
 | broken | any | sync-problem | update the app, free space, report it, or try again |
+
+Work owed is `has_undelivered_work`: an edit no pass has sealed yet, or
+a picture not uploaded yet.
 
 Colour is never the only carrier: every cell's sentence is on the tooltip
 and on the button's semantics value, beside the stable name `Sync status`
@@ -280,6 +295,10 @@ loudness ladder above decides only the colour.
   schedules, is the defect §2 exists to prevent one layer up. The account
   screen still reads the pending count in its sign-out dialog, which is not
   a report of sync but the price of signing out.
+- **A picture on its way keeps the icon off the check.** An owed
+  picture is work the account does not have, so the arrow stands until
+  it is up — longer on a slow link. The sync screen lists it under
+  *Pictures waiting to go out*, so the icon and that section agree.
 
 ## To change
 
@@ -380,6 +399,37 @@ running attempt is indistinguishable from a finished one.
   large is its tile's to say, and permanent, so a status failing over it
   would offer a sync that moves nothing; and a full account is its own
   broken state.
+
+- **2026-09-26** — The headline, the tooltip and the glyph read the
+  undelivered flag too (task `U018`).
+
+  An edit becomes a row only when a pass seals it, so for up to a
+  cadence after typing, and offline for as long as the app stays in
+  front, `queued` is 0 while the edit is on this device alone. Read
+  from rows, the healthy idle cell said "Everything is synced" under
+  the check over it — the delivery r2 says the icon must never claim —
+  while the sync screen's outbound line, reading the core's
+  `has_undelivered_work`, said beneath it that changes made here had
+  not reached the server.
+
+  So with no row queued and the flag set, the healthy idle cell is the
+  cloud with an up arrow and "Changes waiting to be sent", on the glyph,
+  the tooltip, the semantics value and the headline alike. The flag
+  feeds those and the exit question; it still feeds nothing of health,
+  of the ladder in §2 or of the badge, which goes on counting rows.
+
+  The 2026-09-16 entry kept the flag off every surface for two reasons,
+  and neither reaches this. It was about a picture's bytes, not an edit;
+  and it refused a count, which would republish a status compared by
+  value once per picture. The flag is already a bool on the status and
+  already republished when it moves, so reading it republishes nothing,
+  and no number is said.
+
+  **What it reverses.** The flag cannot tell an edit from a picture, so
+  a picture on its way keeps the icon off the check, where the
+  2026-09-16 entry, and the first 2026-09-14 entry before it, let it
+  settle. A picture refused as too large is not owed and still lets it
+  settle, as that entry decided.
 
 ## Relations
 

@@ -77,11 +77,14 @@ class SyncStatusAction extends StatelessWidget {
       Health.blocked => Icons.cloud_off_outlined,
       Health.healthy => switch (status.activity) {
         Activity.downloading => Icons.cloud_download_outlined,
-        // Queued and going out share the arrow: both say the same true
+        // Waiting and going out share the arrow: both say the same true
         // thing, and the pulse and the sentence separate "now" from
-        // "shortly".
+        // "shortly". Waiting is the flag, not the rows: an edit no pass
+        // has sealed yet and a picture not uploaded yet are in no row,
+        // and the core sets the flag whenever a row is queued.
         Activity.uploading => Icons.cloud_upload_outlined,
-        Activity.idle when status.queued > 0 => Icons.cloud_upload_outlined,
+        Activity.idle when status.hasUndeliveredWork =>
+          Icons.cloud_upload_outlined,
         Activity.idle => Icons.cloud_done_outlined,
       },
     };
