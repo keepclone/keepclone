@@ -40,10 +40,11 @@ rationale:
   - id: r5
     kind: logical
     claim: >-
-      Triggers cannot be trusted for correctness, because a killed
-      process fires none of them. The schedule is written down in the
-      same transaction as the change it describes, so whatever survives
-      in the dirty set is what the last process owed and never delivered.
+      App-lifecycle triggers cannot be trusted for correctness, because a
+      killed process fires none of them. The schedule is written down in
+      the same transaction as the change it describes, so whatever
+      survives in the dirty set is what the last process owed and never
+      delivered.
 alternatives:
   - name: Server-side supersession compaction
     rejected_because: >-
