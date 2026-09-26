@@ -449,6 +449,7 @@ void main() {
       lastSyncedAt: 1,
       accountState: accountState,
       notesWithPicturesOwed: owed,
+      hasUndeliveredWork: owed.isNotEmpty,
     );
 
     testWidgets('each is named by its id head, says it is not uploaded '

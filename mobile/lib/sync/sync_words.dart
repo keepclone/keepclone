@@ -69,23 +69,19 @@ String lastSyncedFor(Status status, DateTime now) {
 /// reach the server seals nothing: offline, the text typed into a note
 /// is in no row. [Status.hasUndeliveredWork] is the core's answer to
 /// "has something made here not reached the account", edits and
-/// pictures alike, and it gives no count, so none is said for them.
+/// pictures alike, and it is a fact rather than a count (ADR-0032's
+/// 2026-09-16 revision), so no number is said for them.
 ///
 /// **A picture owed makes it speak too.** It is a change made here that
-/// has not gone out, and the flag cannot tell it from an edit; the notes
-/// holding it are listed below, under [picturesWaitingHeading]. The list
-/// is read beside the flag so the sentence never rests on two fields
-/// agreeing.
+/// has not gone out, and the flag carries it: every note listed under
+/// [picturesWaitingHeading] below is a picture the flag already owes.
 String outboundImpact(Status status) => switch (status.queued) {
-  0 when _owesUnqueuedWork(status) =>
+  0 when status.hasUndeliveredWork =>
     'Changes made here have not reached the server yet.',
   0 => 'Nothing is waiting to go out.',
   1 => '1 change made here has not reached the server yet.',
   final count => '$count changes made here have not reached the server yet.',
 };
-
-bool _owesUnqueuedWork(Status status) =>
-    status.hasUndeliveredWork || status.notesWithPicturesOwed.isNotEmpty;
 
 /// The heading over the notes holding a picture this device has not
 /// uploaded yet. The summary's own phrase, continued: these move on

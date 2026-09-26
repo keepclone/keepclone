@@ -141,9 +141,11 @@ void main() {
       ).equals('Changes made here have not reached the server yet.');
     });
 
-    test('a picture still owed is said to be waiting too, whatever the '
-        'flag beside it says', () {
-      final status = aStatus(notesWithPicturesOwed: const ['note-1']);
+    test('a picture owed is said to be waiting', () {
+      final status = aStatus(
+        hasUndeliveredWork: true,
+        notesWithPicturesOwed: const ['note-1'],
+      );
 
       check(
         outboundImpact(status),

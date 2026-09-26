@@ -340,9 +340,9 @@ fn the_last_sync_moves_only_when_a_pull_drained() {
 
 /// Offline, an edit typed into an open note stays out of every row: a
 /// pass seals after its pull, and one that cannot reach the server ends
-/// there. The flag still says the account is owed it, and the sync
-/// screen's outbound line reads the flag for that (mobile's
-/// `sync_words.dart`), since `queued` alone would say nothing waits.
+/// there. The flag still says the account is owed it, and the shell's
+/// sync screen reads the flag for that, since `queued` alone would say
+/// nothing waits.
 #[test]
 fn an_edit_typed_offline_is_in_no_row_and_is_still_owed() {
     let devices = TwoDevices::new();

@@ -5,6 +5,11 @@ import 'package:keepclone/core/core_bindings.dart';
 ///
 /// The defaults are the healthy, idle, nothing-queued cell: the one a
 /// device with nothing wrong is in.
+///
+/// [hasUndeliveredWork] follows the rows and the owed pictures unless a
+/// test sets it, as the core's does: a status with either and the flag
+/// clear is one the core never answers. Set, with neither, it is an
+/// edit no pass has sealed yet.
 Status aStatus({
   Activity activity = Activity.idle,
   Health health = Health.healthy,
@@ -19,7 +24,7 @@ Status aStatus({
   List<String> notesWaitingForRoom = const [],
   List<NoteWithPicturesTooLarge> notesWithPicturesTooLarge = const [],
   List<String> notesWithPicturesOwed = const [],
-  bool hasUndeliveredWork = false,
+  bool? hasUndeliveredWork,
   int? lastSyncedAt,
   bool isStale = false,
   bool isStuck = false,
@@ -40,7 +45,8 @@ Status aStatus({
   notesWaitingForRoom: notesWaitingForRoom,
   notesWithPicturesTooLarge: notesWithPicturesTooLarge,
   notesWithPicturesOwed: notesWithPicturesOwed,
-  hasUndeliveredWork: hasUndeliveredWork,
+  hasUndeliveredWork:
+      hasUndeliveredWork ?? (queued > 0 || notesWithPicturesOwed.isNotEmpty),
   lastSyncedAt: lastSyncedAt,
   isStale: isStale,
   isStuck: isStuck,
