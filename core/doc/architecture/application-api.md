@@ -959,6 +959,8 @@ transfer ends:                               failed   offline
   Completed, a 413 / a 507 / a download
     404, 410 or bad hash                     no       no
   Completed, nothing rejected                no       no
+  Completed at its budget, pictures still
+    owed                                     no       no
 ```
 
 **Either, and not the newer**, for two reasons. A record pass that

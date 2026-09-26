@@ -45,7 +45,10 @@ where a pass acts on them — a pointer to adopt, a cadence, a copy's
 request and returns whatever status came back, `Unreachable` only when
 nothing did; `Clock` is milliseconds. Both are generic parameters, so a
 test runs the engine against `FakeServer` with no runtime, and a shell
-brings its adapter — `reqwest` natively, `fetch` in a browser.
+brings its adapter — `reqwest` natively, `fetch` in a browser. The
+request says which of its phases carries a picture, and the adapter
+bounds each phase by the figures beside the port (`RequestBounds`),
+because only the adapter sees where the headers end.
 
 **The tables are this crate's, the migration is not.** Their SQL is steps
 0002 and 0003 of `keepclone-storage`'s list, so one `user_version` orders

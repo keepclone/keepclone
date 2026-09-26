@@ -231,7 +231,10 @@ records `upgrade_required` with the app version, and no pass runs until
 the version changes; 401 records `signed_out` until `set_token`; 429 and
 5xx end the pass with everything queued; 400, 409, 413 or 422 on a push
 hold the batch `refused-whole-request`; anything else is
-`SyncError::UnexpectedStatus`. `Unreachable` ends the pass as offline.
+`SyncError::UnexpectedStatus`. `Unreachable` ends the pass as offline:
+no route, a refused connection, a body cut off, or a request bound
+that expired
+([below](#every-request-is-bounded-by-phase-or-a-silent-server-holds-the-core)).
 Only 426 and 401 are classified for every caller; the rest belongs to
 the endpoint, because a blob reads four of those statuses differently
 ([`attachments.md`](attachments.md#a-507-is-not-a-5xx)).
@@ -875,12 +878,77 @@ trap:
 `NativeHttp` is `reqwest` (rustls, no default features beyond it), and
 `reqwest` drives its connections on tokio's reactor: awaiting
 `Account::sync_pass` outside a tokio runtime panics with "there is no
-reactor running". The engine itself needs no runtime — its tests poll the
+reactor running". The runtime needs its timer as well, because each
+phase of a request is bounded by `tokio::time::timeout`: one built
+without `enable_time` (or `enable_all`) panics at the first request
+with "A Tokio 1.x context was found, but timers are disabled". The
+phone's actor and `#[tokio::test]` enable both; a native shell or an
+example that builds its own runtime has to. The engine itself needs no
+runtime — its tests poll the
 future by hand against `FakeServer` — so the requirement is the adapter's
 and every native shell's. The live tests use `#[tokio::test]`. What
 `reqwest` buys is HTTP/1.1 and TLS without writing either; what it costs
 is tokio, hyper and `ring` in every native build, the Flutter binding's
 included.
+
+## Every request is bounded by phase, or a silent server holds the core
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/http/native.rs
+    - core/crates/keepclone-sync/src/ports.rs
+```
+
+Neither `reqwest` nor `fetch` has a timeout by default. Without one a
+dead route waits out the OS's connect give-up (about 30 s on the host),
+and a server that accepts the connection and never answers holds the
+request for as long as it likes (75 s and more, measured before the
+bounds). A sync pass holds the core across its requests, so today that
+is every command the person sends frozen behind it; once a pass waits
+at the network while commands are served
+([ADR-0038](../../../doc/adr/0038-one-rust-core-and-a-shell-per-platform.md),
+"One writer, and what it serialises"), it is the one-pass guard held
+for ever and a status that goes on saying a pass is out. So every
+adapter bounds every phase of every request:
+
+```yaml
+connect:  10 s   on the client, so a route that swallows the connection
+                 fails in 10 s even under an upload's long headers phase
+headers:  10 s   sending to the status: connect, TLS, the request, the
+                 server thinking. Nothing in it grows with the answer
+body:     20 s   once the headers are in; a large pull page is slow, not
+                 broken
+picture:  2 min  instead, on the phase that carries a picture: the
+                 headers phase of a blob PUT (its bytes go out before the
+                 status can come back), the body phase of a blob GET
+```
+
+**By phase, not one total per request** (`RequestBuilder::timeout`): a
+single figure cannot tell a silent server from an upload still sending,
+so either a silent server holds for two minutes or a 10 MiB picture on
+a phone link is cut. **The adapter enforces them, not the engine**,
+because only the adapter sees where the headers end. The figures live
+once, in `RequestBounds::default()` beside the port, and the request
+says which phase carries a picture (`Request::carries`), since a blob
+`GET` and a record `GET` look the same without reading the path. The
+browser's adapter reads the same two: `fetch()` resolving ends the
+headers phase, the `arrayBuffer()` read is the body, and an
+`AbortController` is the timer.
+
+**An expired bound is `Unreachable` and keeps nothing.** The pass ends
+offline, as it does for no route (below). The request is dropped and
+its connection closed; an upload's row stays pending and the whole
+picture goes again, and the backend refuses bytes that do not hash to
+their address, so a cut `PUT` stores nothing partial. `Unreachable`
+says which side of the headers it failed on: `AfterHeaders` is a server
+that answered, which is why a download whose body stalled puts its
+address off ([`attachments.md`](attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)).
+
+The figures are the old client's (`api_timeouts.dart`), themselves
+chosen without measurement: 2 minutes is 10 MiB at about 85 kB/s, and a
+picture on a slower link never finishes inside it. The connect bound is
+new here; the old client's `package:http` could not split it off.
 
 ## `rustls-no-provider` panics while a client is *built*
 

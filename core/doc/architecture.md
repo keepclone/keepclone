@@ -68,8 +68,8 @@ CD  the workspace                                 (dashed: generated)
 | [Storage on two targets](architecture/storage.md) | One `rusqlite` on both, where the file lives on each, the OPFS pool VFS and why it exists only in a worker, the migration list, the two build-time facts a wasm build fails on, and the fallback that was not taken |
 | [The note document](architecture/document.md) | The specification of a note and every edit on it: the model as built, how it sits in Loro and why, each operation and its rule, undo, what two devices converge to and the anomalies accepted, the sync surface, and the decisions taken with it |
 | [The account's lifecycle](architecture/account.md) | Everything between a server address and an open account: where the four things a device holds live, the ladder an enrolment climbs and every branch of it, what a rejoin keeps and a move clears, how a sign-out differs from a revocation, why the passphrase changes no key, the three phases a session puts in front of the ladder, the device list the server keeps no names in, and the live run |
-| [A note's pictures](architecture/attachments.md) | How an attachment is carried: the blob envelope's offsets, the three SQLite tables and why the bytes are rows, the `Image` port and the two caps, the facade's commands, the transfer pass against the deletes that are not in it, a horizon copy's re-seal and what it costs, and the live tests |
-| [The sync engine](architecture/sync.md) | `keepclone-sync`: the sealed body and its header, the tables, the pass and the exit flush, the checkpoint rule, the horizon and local compaction, the fork a device behind it makes, bootstrap and the account records' pointers, a full account, how a status is classified, the native adapter and its runtime, and the live tests |
+| [A note's pictures](architecture/attachments.md) | How an attachment is carried: the blob envelope's offsets, the three SQLite tables and why the bytes are rows, the `Image` port and the two caps, the facade's commands, the transfer pass against the deletes that are not in it and the budget that ends it, a horizon copy's re-seal and what it costs, and the live tests |
+| [The sync engine](architecture/sync.md) | `keepclone-sync`: the sealed body and its header, the tables, the pass and the exit flush, the checkpoint rule, the horizon and local compaction, the fork a device behind it makes, bootstrap and the account records' pointers, a full account, how a status is classified, the native adapter, its runtime and the bounds on each request, and the live tests |
 | [The document playground](architecture/playground.md) | Two sessions of the note document in a page and a headless driver for the maintainer's scenarios: how to build, serve and drive it, what it does not prove, and why it is a workspace member |
 | [The application API](architecture/application-api.md) | What a shell says to the core and what comes back: the one command vocabulary and its refusals, what a `Start` drops and what it re-announces, the card a list draws and sizes without a body, the four filters and orders, the trash window, the projection — one event per open view per command or pass, its range computed by diffing cards — the editor session with the pass that seals an open note, the sync surface (when a pass is due, the status on its two axes with its ladder and remedies, the rows that are held or quarantined, the copies a fork kept and the one command that writes a copy's content onto its note, and typed settings, labels and devices), and the session in front of it all: three phases a shell routes on, what each refuses, and why a secret is a type here too |
 | [The two bindings](architecture/bindings.md) | `wasm-bindgen` and `flutter_rust_bridge` over one facade, what is committed and why, how each is built and checked, the browser check and what it proves, and the version pins that have to agree |
@@ -133,8 +133,10 @@ heading that states the claim and carrying the paths it is about:
 `getrandom` and the C compiler on [`storage.md`](architecture/storage.md),
 the generator's demands on [`bindings.md`](architecture/bindings.md),
 a checkpoint without a pull, the behind-checkpoint retry, local bytes
-and the adapter's runtime on [`sync.md`](architecture/sync.md),
-the two caps, a 507 that is not a 5xx, the free's read and the re-seal
+and the adapter's runtime and request bounds on
+[`sync.md`](architecture/sync.md),
+the two caps, a 507 that is not a 5xx, a `Completed` transfer that
+leaves pictures owed, the free's read and the re-seal
 inside the pull's transaction on
 [`attachments.md`](architecture/attachments.md),
 the device list's two ids and the wasm build that proves the port on

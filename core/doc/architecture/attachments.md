@@ -304,7 +304,11 @@ What each answer to an upload does:
                   status no blob answer reads (a proxy's 403): refused
                   again on every pass, so the transfer is a failed attempt
                   (ADR-0032, 2026-09-24)
-unreachable / 5xx / 429: the row stays pending, the pass ends
+unreachable / 5xx / 429: the row stays pending, the pass ends. A bound
+                  that expired is unreachable, and so is a status whose
+                  body never came: whether the account took the bytes is
+                  unknown, so the whole picture goes again, answered 200
+                  if it had
 ```
 
 And to a download: bytes that hash are kept, **whether or not a key here
@@ -312,7 +316,25 @@ opens them** — an epoch this device has not been given yet arrives later,
 and the picture is then drawn without a second download. Bytes that do
 not hash are kept nowhere and the address is refused for the rest of the
 process. A 404 is "not yet" and starts a wait that doubles from two
-seconds to four minutes; a 410 is remembered as deleted.
+seconds to four minutes; a 410 is remembered as deleted. **A body that
+stalled after its headers** (`Unreachable::AfterHeaders`) ends the pass
+as unreachable and starts the same wait, counted from when the call gave
+up: the server answered, so the failure is about that picture, and
+without the wait a picture too slow for its bound is asked for first on
+every pass while nothing behind it comes down. No headers at all is
+about the route, and puts nothing off.
+
+**A pass ends at its budget.** It holds the core, so after each blob
+call it checks the time on the engine's clock since it started, and
+once `TRANSFER_BUDGET_MILLIS` (2 s) is spent it ends `Completed` and
+leaves the rest to the next pass, in the same order: uploads first,
+since they are the only copy. The check comes after the call, so every
+pass makes at least one whatever it costs; a command behind a transfer
+waits at most the budget and one request. Time rather than a count,
+because one picture per pass starves everything behind an upload the
+account refuses on every pass, and rather than bytes, which miss the
+link's speed. The schedule is unchanged: the next pass is due 5 s after
+this one started.
 
 `keeps_every_attachment` is the one switch: true where storage is the
 disk's, false in a browser, which downloads only what something asked to
@@ -343,6 +365,30 @@ The two classifiers exist for the same reason. For a record, a 404 or a
 410 is a server nothing here recognises. For a blob they are opposite
 instructions to a device: an address never stored may still receive its
 bytes, and a deleted one never will.
+
+### A transfer that ends `Completed` may leave pictures owed
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/transfer.rs
+```
+
+`Completed` says nothing failed, not that nothing is left: a pass that
+spent its budget ends `Completed` with uploads still pending and
+downloads not made. What is still owed is read from the rows, never
+from the outcome — `notes_with_pictures_owed`, `has_undelivered_work`
+and `attachments_not_on_device` in the status, `owes_uploads` and
+`undelivered_blobs` on the engine. A caller that took a `Completed`
+transfer as "the pictures are through" would draw pictures as
+delivered that are still on this device only.
+
+The budget is on the engine's `Clock`, so a test whose fake advances
+the clock inside a pass (`FakeServer::on_each_blob_call`) ends a
+transfer early; the engine's other tests advance it only between
+passes and move nothing. 2 s is chosen, not measured, and is sized for
+a pass that holds the core; once the pass waits at the network while
+commands are served, the budget no longer holds anyone and can grow.
 
 ### An entry's hash is the one string on a record that becomes a URL
 
