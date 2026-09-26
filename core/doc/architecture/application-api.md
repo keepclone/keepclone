@@ -1098,8 +1098,20 @@ note names lives only in its document.
   note when nothing is; otherwise it walks `Account::notes()`, which
   reads an open note from its session rather than its row, for the
   reason the trap below gives. While a picture waits, that is a second
-  walk beside `not_on_device`'s, over the same index: 2.6 ms of a
-  status at 1,000 notes, 40 ms at 10,000, each note's entry parsed.
+  walk beside `not_on_device`'s, over the same index, each note's entry
+  parsed once more. What it adds is the difference between the two
+  columns below, 2.6 ms at 1,000 notes and 40 ms at 10,000.
+
+  ```yaml
+  Command::Status, two views open, release, host, ms, median of 5,
+  no note decoded in any cell:
+                       nothing owed    one picture owed
+    N = 1,000          0.86            3.4
+    N = 10,000         15.3            55.3
+  taken by: what_a_view_costs_at_scale in keystroke_over_a_session.rs,
+    the notes built below the facade (doc/toolbox.md, the
+    keystroke_over_a_session row)
+  ```
 - **Off every axis.** Health, severity, loudness, the remedy and
   `queued` do not read it; `has_undelivered_work` already says a
   picture is owed, and says it as a bool.

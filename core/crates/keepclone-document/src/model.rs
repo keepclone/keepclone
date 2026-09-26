@@ -712,8 +712,11 @@ pub type Timestamp = i64;
 /// The whole note, read at once.
 ///
 /// Serialisable because the sync crate keeps it, as read, in a
-/// device-local index beside the note's row; a change to its shape
-/// empties that index (`core/doc/architecture/storage.md`).
+/// device-local index beside the note's row. A change to its shape needs
+/// a migration step that empties that index: nothing empties it on its
+/// own, and an added `Option` or defaulted field parses from an old
+/// entry, silently, as `None` (`core/doc/architecture/storage.md`, "A
+/// derived table is invalidated by the database, never by its writers").
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
     pub title: String,

@@ -214,11 +214,10 @@ and the drop of the `sync_records` flag that table stands for, and 0007
 the index of what each note says (`note_index`,
 `note_index_addresses`) with the three triggers that empty it
 ([below](#a-derived-table-is-invalidated-by-the-database-never-by-its-writers));
-0006 is
-the first step to use `DROP COLUMN`, which needs SQLite 3.35 at run time
-(the host's bundled build and `sqlite-wasm-rs`'s 3.53.0 both carry it);
-their SQL is here so one `user_version` orders every
-step, and what their columns mean is `keepclone-sync`'s
+0006 is the first step to use `DROP COLUMN`, which needs SQLite 3.35 at
+run time (the host's bundled build and `sqlite-wasm-rs`'s 3.53.0 both
+carry it); their SQL is here so one `user_version` orders every step,
+and what their columns mean is `keepclone-sync`'s
 ([`sync.md`](sync.md),
 [`attachments.md`](attachments.md#the-bytes-live-in-sqlite-on-both-targets)).
 A blob's bytes are a row rather than a file beside the database, so that
@@ -236,6 +235,7 @@ trap:
     - core/crates/keepclone-storage/src/migrations.rs
     - core/crates/keepclone-sync/src/note_index.rs
     - core/crates/keepclone-sync/src/store.rs
+    - core/crates/keepclone-document/src/model.rs
 ```
 
 `note_index` holds, per closed note, the whole `Note` its row reads as
@@ -264,6 +264,19 @@ entry whose JSON does not parse is a miss. So a write costs one later
 decode, and an empty index — a sign-in, a cleared account, the step
 arriving on an existing file — one walk that decodes every note once.
 
+**A fill the file refuses fails no read.** The decode is the answer
+and the entry only spares the next reader one, so a phone whose disk
+is full (`SQLITE_FULL`) still lists its notes, counts its pictures and
+runs its transfer. A fill is written inside a savepoint and rolled back
+to before it when a statement is refused; a walk that only reads —
+the listing, the picture count, the transfer's walk — runs through
+`note_index::walked`, which reads again without filling when its
+transaction fails on the storage, the commit included, where a full
+disk usually refuses. Either way the entry stays unwritten and the next
+reader tries again. A walk inside a writer's transaction fills the same
+way, and a commit refused there fails the writer, whose own write is
+what the disk refused.
+
 **The note a shell holds open is never read from it or written into
 it.** Its session answers the account and the engine's kept copy the
 walks; its row is rewritten by every keystroke, so an entry would cost
@@ -276,7 +289,9 @@ a state its row does not (a session may hold a reset the row lacks), and
 a `Note` whose shape changes is read from an old entry as the new shape
 — serde reads a missing `Option` field as `None` and says nothing.
 There is no format stamp: a change to `Note`'s shape adds a migration
-step that empties both tables, and one walk refills them.
+step that empties both tables, and one walk refills them. Nothing
+empties them on its own, and an added `Option` or defaulted field is
+the dangerous case, because an old entry parses.
 
 **It lives in the same file as `sync_records`**, a step of this list and
 never a side file, so the cover SQLCipher gives the file when it is
