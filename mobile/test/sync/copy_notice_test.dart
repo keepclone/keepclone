@@ -130,10 +130,39 @@ void main() {
       expect(find.text(copyReviewLead(NoticeCause.horizon)), findsNothing);
       expect(find.text(copyAloneExplanation), findsOneWidget);
       expect(find.text('only mine'), findsOneWidget);
-      expect(find.text(keepBothLabel), findsOneWidget);
+      expect(find.text(acknowledgeCopyAloneLabel), findsOneWidget);
+      expect(
+        find.text(keepBothLabel),
+        reason: 'there is one note, so there is no "both" to keep',
+        findsNothing,
+      );
       expect(
         find.text(keepTheCopyLabel),
         reason: 'the note it would be written onto is gone',
+        findsNothing,
+      );
+    });
+
+    testWidgets('its one button ends the notice and nothing else, and '
+        'leaves without a word', (tester) async {
+      final world = _World(
+        notices: const [_deletedElsewhere],
+        notes: {'copy-1': aNote(body: 'only mine')},
+      );
+      await world.pumpList(tester);
+      await tester.tap(find.text(reviewLabel));
+      await tester.pumpAndSettle();
+
+      await world.choose(tester, acknowledgeCopyAloneLabel);
+
+      check(
+        world.core.commands,
+      ).contains(const Command.acknowledgeNotice(copyId: 'copy-1'));
+      world.checkNothingElseWritten();
+      expect(find.byType(CopyReviewScreen), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(
+        find.text(copyNoticeSentence(NoticeCause.deletedElsewhere)),
         findsNothing,
       );
     });
@@ -226,23 +255,24 @@ void main() {
 
       expect(find.text('only mine'), findsOneWidget);
       expect(find.text(copyAloneExplanation), findsOneWidget);
-      expect(find.text(keepBothLabel), findsOneWidget);
+      expect(find.text(acknowledgeCopyAloneLabel), findsOneWidget);
+      expect(find.text(keepBothLabel), findsNothing);
       expect(find.text(keepTheNoteLabel), findsNothing);
       expect(find.text(keepTheCopyLabel), findsNothing);
     });
 
-    testWidgets('where the copy stands alone, Keep both promises no second '
-        'note', (tester) async {
+    testWidgets('where the copy stands alone, its one button promises no '
+        'second note', (tester) async {
       final world = _World(notes: {'copy-1': aNote(body: 'only mine')});
 
       await world.pumpReview(tester);
 
-      expect(find.text(keepBothAloneExplanation), findsOneWidget);
+      expect(find.text(acknowledgeCopyAloneExplanation), findsOneWidget);
       expect(find.text(keepBothExplanation), findsNothing);
     });
 
-    testWidgets('a note in the trash leaves the copy and Keep both only, '
-        'and says the note is in the trash', (tester) async {
+    testWidgets('a note in the trash leaves the copy and its one button '
+        'only, and says the note is in the trash', (tester) async {
       final world = _World(
         notes: {
           'copy-1': aNote(body: 'only mine'),
@@ -260,14 +290,40 @@ void main() {
         reason: 'the note is one tap away, in the trash',
         findsNothing,
       );
-      expect(find.text(keepBothLabel), findsOneWidget);
-      expect(find.text(keepBothAloneExplanation), findsOneWidget);
+      expect(find.text(acknowledgeCopyAloneLabel), findsOneWidget);
+      expect(find.text(acknowledgeCopyAloneExplanation), findsOneWidget);
+      expect(
+        find.text(keepBothLabel),
+        reason: 'one note is on screen, whatever the trash holds',
+        findsNothing,
+      );
       expect(find.text(keepTheNoteLabel), findsNothing);
       expect(
         find.text(keepTheCopyLabel),
         reason: 'writing onto a note in the trash leaves it there',
         findsNothing,
       );
+    });
+
+    testWidgets('beside a note in the trash, its one button ends the notice '
+        'and leaves the note where it is', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {
+          'copy-1': aNote(body: 'only mine'),
+          'note-1': aNote(body: 'theirs', trashedAt: 1700000000),
+        },
+      );
+      await world.pumpReview(tester);
+
+      await world.choose(tester, acknowledgeCopyAloneLabel);
+
+      check(
+        world.core.commands,
+      ).contains(const Command.acknowledgeNotice(copyId: 'copy-1'));
+      world.checkNothingElseWritten();
+      expect(find.byType(CopyReviewScreen), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     testWidgets('a live note beside a live copy offers the comparison and '
@@ -283,7 +339,9 @@ void main() {
 
       expect(find.text('mine'), findsOneWidget);
       expect(find.text('theirs'), findsOneWidget);
+      expect(find.text(keepBothLabel), findsOneWidget);
       expect(find.text(keepBothExplanation), findsOneWidget);
+      expect(find.text(acknowledgeCopyAloneLabel), findsNothing);
       expect(find.text(keepTheCopyLabel), findsOneWidget);
       expect(find.text(keepTheCopyExplanation), findsOneWidget);
       expect(find.text(keepTheNoteLabel), findsOneWidget);
@@ -323,7 +381,24 @@ void main() {
 
       expect(find.text(keepTheNoteLabel), findsNothing);
       expect(find.text(keepTheCopyLabel), findsNothing);
+      expect(find.text(keepBothLabel), findsNothing);
+      expect(find.text(acknowledgeCopyAloneLabel), findsOneWidget);
       expect(find.text(copyOfTrashedNoteExplanation), findsOneWidget);
+    });
+
+    testWidgets('a note deleted for good on another device while the review '
+        'is open leaves the copy and its one button', (tester) async {
+      final world = _World(notes: {'copy-1': aNote(), 'note-1': aNote()});
+      await world.pumpReview(tester);
+      expect(find.text(keepBothLabel), findsOneWidget);
+
+      world.notes.remove('note-1');
+      await world.changeElsewhere(tester, 'copy-1', aNote());
+
+      expect(find.text(copyAloneExplanation), findsOneWidget);
+      expect(find.text(acknowledgeCopyAloneLabel), findsOneWidget);
+      expect(find.text(keepBothLabel), findsNothing);
+      expect(find.text(keepTheNoteLabel), findsNothing);
     });
 
     testWidgets('a copy trashed on another device while the review is open '
@@ -445,6 +520,7 @@ void main() {
         reason: 'an acknowledgement cannot be taken back',
         findsNothing,
       );
+      expect(find.text(acknowledgeCopyAloneLabel), findsNothing);
       for (final text in tester.widgetList<Text>(find.byType(Text))) {
         check(text.data ?? '').not((it) => it.contains(_poison));
       }
@@ -543,6 +619,7 @@ void main() {
       final note = tester.getTopLeft(find.text(keepTheNoteLabel)).dy;
       check(both).isLessThan(copy);
       check(copy).isLessThan(note);
+      expect(find.text(acknowledgeCopyAloneLabel), findsNothing);
     });
 
     testWidgets('Keep the copy sends the one command that writes, for the '
@@ -768,6 +845,7 @@ void main() {
       expect(find.byType(CopyReviewScreen), findsOneWidget);
       expect(find.text(copyOfTrashedNoteExplanation), findsOneWidget);
       expect(find.text(keepTheCopyLabel), findsNothing);
+      expect(find.text(acknowledgeCopyAloneLabel), findsOneWidget);
       expect(find.byType(SnackBar), findsNothing);
     });
 
@@ -786,6 +864,7 @@ void main() {
       expect(find.byType(CopyReviewScreen), findsOneWidget);
       expect(find.text(copyAloneExplanation), findsOneWidget);
       expect(find.text(keepTheCopyLabel), findsNothing);
+      expect(find.text(acknowledgeCopyAloneLabel), findsOneWidget);
       expect(find.byType(SnackBar), findsNothing);
     });
 
@@ -911,6 +990,14 @@ final class _World {
   }
 
   int get opens => core.commands.whereType<Command_OpenNote>().length;
+
+  /// No command that writes a note went: only the acknowledgement did.
+  void checkNothingElseWritten() {
+    check(core.commands.whereType<Command_Trash>()).isEmpty();
+    check(core.commands.whereType<Command_KeepCopyContent>()).isEmpty();
+    check(core.commands.whereType<Command_Restore>()).isEmpty();
+    check(core.commands.whereType<Command_DeleteForever>()).isEmpty();
+  }
 
   /// Refused for a copy no notice names, as the core refuses it: an
   /// acknowledgement the fake took for a notice that was never raised

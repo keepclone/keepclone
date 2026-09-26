@@ -138,10 +138,18 @@ const String keepTheCopyExplanation =
 const String keepTheNoteExplanation =
     'The copy goes to the trash, and the note stays as it is.';
 
-/// What *Keep both* does where the copy stands alone: there is one note
-/// on screen, so a sentence about two separate notes would describe
-/// something the reader cannot see.
-const String keepBothAloneExplanation =
+/// The one way out where the copy stands alone, its note gone or in the
+/// trash, and what it does.
+///
+/// **Not *Keep both*.** There is one note on screen, so "both" would
+/// name a note the reader cannot see. The command is the same
+/// acknowledgement, which keeps the copy as the ordinary note it
+/// already is and stops the banner; the label only acknowledges what
+/// the screen has just said, as the client this shell replaces did on
+/// the same screen. Not *Keep the copy* either: on this screen that
+/// names writing the copy onto the note, the opposite effect.
+const String acknowledgeCopyAloneLabel = 'Got it';
+const String acknowledgeCopyAloneExplanation =
     'The copy stays as a note of its own, and the banner stops coming '
     'back.';
 

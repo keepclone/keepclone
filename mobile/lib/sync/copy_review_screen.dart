@@ -37,7 +37,10 @@ const _padding = EdgeInsets.all(16);
 /// the notice in one write. The note is never trashed and no Dart
 /// composes one note onto the other: the note carries every other
 /// device's edits and the account's history, so the copy is always what
-/// goes, and its undo is the trash's restore of the copy.
+/// goes, and its undo is the trash's restore of the copy. Where the copy
+/// stands alone, its note gone or in the trash, none of the three is
+/// drawn: its one way out is the acknowledgement alone, under a label
+/// that names no second note.
 ///
 /// **It reads both notes itself.** `Command.Note` is asked of an open
 /// note, so this opens both, reads both, and closes on the way out —
@@ -203,6 +206,7 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
       cause: widget.notice.cause,
       copy: copy,
       account: _account,
+      onAcknowledge: _acting ? null : _acknowledge,
       onKeepBoth: _acting ? null : _keepBoth,
       onKeepTheCopy: _acting ? null : _keepTheCopy,
       onKeepTheNote: _acting ? null : _deleteTheCopy,
@@ -210,7 +214,9 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   }
 
   /// Every way out ends the notice; this is the one that ends nothing
-  /// else, which is all that is left once the copy has gone.
+  /// else, which is all that is left once the copy has gone, and all
+  /// there is to do where the copy stands alone. Nothing is said after
+  /// it: the screen said what it does before it was pressed.
   Future<void> _acknowledge() => _finish(() async {
     await widget.presence.acknowledge(widget.notice.copyId);
   });
@@ -355,14 +361,16 @@ Note? _comparedOf(Note? account) {
 
 /// The copy, the note where it is there to compare, and the ways out.
 ///
-/// Every outcome that acts on the two notes together is offered only
-/// where [_compared] is not null, so none of them stands beside a note
-/// in the trash.
+/// The three outcomes are offered only where [_compared] is not null, so
+/// none of them stands beside a note in the trash or names a note that
+/// is not on screen. Where the copy stands alone the one way out is
+/// [onAcknowledge], which keeps the copy as the note it already is.
 class _Review extends StatelessWidget {
   const _Review({
     required this.cause,
     required this.copy,
     required this.account,
+    required this.onAcknowledge,
     required this.onKeepBoth,
     required this.onKeepTheCopy,
     required this.onKeepTheNote,
@@ -371,6 +379,7 @@ class _Review extends StatelessWidget {
   final NoticeCause cause;
   final Note copy;
   final Note? account;
+  final Future<void> Function()? onAcknowledge;
   final Future<void> Function()? onKeepBoth;
   final Future<void> Function()? onKeepTheCopy;
   final Future<void> Function()? onKeepTheNote;
@@ -409,15 +418,20 @@ class _Review extends StatelessWidget {
             sideBySide: constraints.maxWidth >= _sideBySideFrom,
           ),
           const SizedBox(height: _gap),
-          _Outcome(
-            label: keepBothLabel,
-            explanation: compared == null
-                ? keepBothAloneExplanation
-                : keepBothExplanation,
-            filled: true,
-            onChosen: onKeepBoth,
-          ),
-          if (compared != null) ...[
+          if (compared == null)
+            _Outcome(
+              label: acknowledgeCopyAloneLabel,
+              explanation: acknowledgeCopyAloneExplanation,
+              filled: true,
+              onChosen: onAcknowledge,
+            )
+          else ...[
+            _Outcome(
+              label: keepBothLabel,
+              explanation: keepBothExplanation,
+              filled: true,
+              onChosen: onKeepBoth,
+            ),
             const SizedBox(height: _gap),
             _Outcome(
               label: keepTheCopyLabel,
