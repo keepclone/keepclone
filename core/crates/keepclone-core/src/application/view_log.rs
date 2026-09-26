@@ -27,12 +27,17 @@ const KEPT: usize = 64;
 
 /// Which text a position holds on to when characters land exactly on it.
 ///
-/// A position that *opens* — an insertion point, the start of a range —
-/// holds on to the text that followed it, so typing lands where the
-/// person pointed. One that *closes* — the end of a range, a backspace's
-/// caret — holds on to the text before it, so text nobody saw is never
-/// deleted. A held caret is neither: it is tied the anchor's way
-/// (`Application::held_offset`).
+/// A *typed* insertion and a held caret are tied the caret's way
+/// (`Application::caret_tie`): before text another device put exactly
+/// there, so the character lands where the caret is drawn and stays on
+/// the word being typed — except on a line's start in the document,
+/// which keeps to the text after it. A return holds on to the text that
+/// followed it, so what the other device appended stays on its line and
+/// the new row is empty, as a return at the end of a Keep list item
+/// makes a new item after it. The start of a range and a forward
+/// delete's caret hold forward too, and the end of a range and a
+/// backspace's caret backward: either way text nobody saw is never
+/// deleted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Anchoring {
     Forward,
@@ -107,24 +112,35 @@ impl ViewLog {
 
     /// Transforms every kept entry of `field` against `delta`, an
     /// operation counted in the coordinates of the view it named and now
-    /// applied.
+    /// applied, with `tie` the anchoring its insertion point was mapped
+    /// with ([`rebase_operation`]).
     ///
     /// Jupiter's other half: without it a second operation named against
     /// the same view would pass through an entry that no longer
     /// describes the text it is being read against, and the shell's own
     /// in-flight work would be counted twice.
-    pub(super) fn rebase(&mut self, field: TextField, delta: &[TextEdit]) {
+    pub(super) fn rebase(
+        &mut self,
+        field: TextField,
+        delta: &[TextEdit],
+        tie: Anchoring,
+    ) {
+        // **Both calls give the tie to the same side, the one the
+        // mapping gave it to.** They are the two halves of one
+        // transform, and a tie the two answer differently is a pair that
+        // does not compose: the operation would be carried to the next
+        // entry one insertion off, and that entry read against a
+        // position nothing stands at. Forward put the operation after
+        // the entry's text, so the entry goes first; Backward put it
+        // before, so the operation does.
+        let (entry_side, operation_side) = match tie {
+            Anchoring::Forward => (First::Left, First::Right),
+            Anchoring::Backward => (First::Right, First::Left),
+        };
         let mut operation = delta.to_vec();
         for entry in self.entries.iter_mut().filter(|e| e.field == field) {
-            // **The entry wins the tie in both calls.** They are the two
-            // halves of one transform, and a tie the two answer
-            // differently is a pair that does not compose: the operation
-            // would be carried to the next entry one insertion too early,
-            // and that entry read against a position nothing stands at.
-            // The entry going first is the same rule
-            // [`Anchoring::Forward`] states from the other side.
-            let rebased = transform(&entry.delta, &operation, First::Left);
-            operation = transform(&operation, &entry.delta, First::Right);
+            let rebased = transform(&entry.delta, &operation, entry_side);
+            operation = transform(&operation, &entry.delta, operation_side);
             entry.delta = rebased;
         }
     }
@@ -208,7 +224,12 @@ fn map_offset(delta: &[TextEdit], at: usize, anchoring: Anchoring) -> usize {
 }
 
 /// The operation with its offsets read in the document rather than in
-/// the view it named.
+/// the view it named, and the tie its insertion point was mapped with,
+/// for [`ViewLog::rebase`] to transform the kept entries by.
+///
+/// `typed` is the tie of a typed insertion, which the caller decides
+/// because it needs the document ([`Anchoring`]); a return and every
+/// other position keep their own.
 ///
 /// **An operation indexed by a line or a gap is refused** (D1): the core
 /// holds no copy of the text the shell drew, so a line number computed
@@ -219,15 +240,17 @@ pub(super) fn rebase_operation(
     log: &ViewLog,
     view: u32,
     operation: NoteOperation,
-) -> Result<NoteOperation, ViewIsStale> {
+    typed: Anchoring,
+) -> Result<(NoteOperation, Anchoring), ViewIsStale> {
     use NoteOperation as Op;
     let body =
         |at, anchoring| log.map_offset(view, TextField::Body, at, anchoring);
     let title =
         |at, anchoring| log.map_offset(view, TextField::Title, at, anchoring);
-    Ok(match operation {
+    let tie = tie_of(&operation, typed);
+    let rebased = match operation {
         Op::InsertText { at, text } => Op::InsertText {
-            at: body(at, Anchoring::Forward),
+            at: body(at, tie),
             text,
         },
         Op::DeleteText { spans } => Op::DeleteText {
@@ -241,9 +264,7 @@ pub(super) fn rebase_operation(
         Op::DeleteForward { caret } => Op::DeleteForward {
             caret: body(caret, Anchoring::Forward),
         },
-        Op::SplitLine { at } => Op::SplitLine {
-            at: body(at, Anchoring::Forward),
-        },
+        Op::SplitLine { at } => Op::SplitLine { at: body(at, tie) },
         Op::ToggleMark { range, mark } => Op::ToggleMark {
             range: over(range, &body),
             mark,
@@ -252,7 +273,7 @@ pub(super) fn rebase_operation(
             range: over(range, &body),
         },
         Op::TitleInsert { at, text } => Op::TitleInsert {
-            at: title(at, Anchoring::Forward),
+            at: title(at, tie),
             text,
         },
         Op::TitleDelete { spans } => Op::TitleDelete {
@@ -268,7 +289,21 @@ pub(super) fn rebase_operation(
         | Op::Drag { .. }
         | Op::DeleteLine { .. } => return Err(ViewIsStale),
         positionless => positionless,
-    })
+    };
+    Ok((rebased, tie))
+}
+
+/// The tie an operation's insertion point is mapped with: `typed` for
+/// the two that type text, forward for the rest. A return is forward so
+/// that the other device's text stays on its line ([`Anchoring`]); for
+/// an operation that inserts nothing the answer moves nothing, since
+/// only an insertion meeting an insertion is a tie.
+fn tie_of(operation: &NoteOperation, typed: Anchoring) -> Anchoring {
+    match operation {
+        NoteOperation::InsertText { .. }
+        | NoteOperation::TitleInsert { .. } => typed,
+        _ => Anchoring::Forward,
+    }
 }
 
 /// A view the log cannot read the operation against.
@@ -610,10 +645,10 @@ mod tests {
         assert_eq!(rebased, [Insert(2)]);
     }
 
-    /// Both inserting at one position: the entry's text goes first, the
-    /// rule the forward anchoring states from the other side — and it is
-    /// the entry's whichever way round the pair is asked, which is what
-    /// makes the two halves compose.
+    /// Both inserting at one position, the entry's text first — what a
+    /// return's forward tie asks for — and the entry's whichever way
+    /// round the pair is asked, which is what makes the two halves
+    /// compose.
     #[test]
     fn two_insertions_at_one_position_put_the_entrys_text_first() {
         let entry = [Retain(2), Insert(1)];
@@ -624,6 +659,40 @@ mod tests {
 
         assert_eq!(rebased, [Retain(2), Insert(1)]);
         assert_eq!(carried, [Retain(3), Insert(4)]);
+    }
+
+    /// The same pair with the operation's text first — what a typed
+    /// character's backward tie asks for — agreed on by both halves.
+    #[test]
+    fn two_insertions_at_one_position_can_put_the_operations_text_first() {
+        let entry = [Retain(2), Insert(1)];
+        let operation = [Retain(2), Insert(4)];
+
+        let rebased = transform(&entry, &operation, First::Right);
+        let carried = transform(&operation, &entry, First::Left);
+
+        assert_eq!(rebased, [Retain(6), Insert(1)]);
+        assert_eq!(carried, [Retain(2), Insert(4)]);
+    }
+
+    /// The log's own rebase gives the tie to the side the mapping gave
+    /// it to: after a backward operation, the entry stands past the
+    /// operation's text.
+    #[test]
+    fn a_backward_rebase_moves_the_entry_past_the_operations_text() {
+        let mut log = ViewLog::default();
+        log.absorb([TextChange {
+            field: TextField::Body,
+            delta: vec![Retain(2), Insert(1)],
+        }]);
+
+        log.rebase(
+            TextField::Body,
+            &[Retain(2), Insert(4)],
+            Anchoring::Backward,
+        );
+
+        assert_eq!(log.entries[0].delta, [Retain(6), Insert(1)]);
     }
 
     #[test]

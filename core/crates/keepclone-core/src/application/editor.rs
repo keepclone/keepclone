@@ -156,14 +156,17 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         // kept entries against, and in the document, to hold what it did
         // to what it said.
         let in_view = editing.written();
-        let editing = match self.rebased(note_id, view, editing) {
-            Ok(editing) => editing,
-            Err(()) => return self.view_out_of_date(note_id, view),
+        let (editing, tie) = match self.rebased(note_id, view, editing) {
+            Ok(rebased) => rebased,
+            Err(NotRebased::ViewIsStale) => {
+                return self.view_out_of_date(note_id, view);
+            }
+            Err(NotRebased::Account(error)) => return refused(error, note_id),
         };
         let in_document = editing.written();
         let edited = self.run(note_id, editing);
         if edited.is_ok() {
-            self.account_for(note_id, view, in_view, in_document);
+            self.account_for(note_id, view, in_view, in_document, tie);
         }
         self.edited(note_id, edited)
     }
@@ -252,17 +255,34 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     /// Where a caret the shell placed against `view` stands in the
-    /// document, tied the way the anchor ties it: text that landed
-    /// exactly at the caret, unseen, stays after it, as it would had it
-    /// arrived after the hold — except where the caret would then be a
-    /// line's start, which keeps to the text after it
-    /// ([`keepclone_document::Document::anchor`]).
+    /// document, tied the caret's way ([`Self::caret_tie`]).
     fn held_offset(
         &mut self,
         note_id: &str,
         at: usize,
         view: u32,
     ) -> Result<usize, AccountError> {
+        let tie = self.caret_tie(note_id, at, view)?;
+        Ok(self
+            .log_of(note_id)
+            .map_offset(view, TextField::Body, at, tie))
+    }
+
+    /// Which way a body position the shell placed against `view` ties
+    /// with text that landed exactly on it, unseen: before that text, as
+    /// the anchor keeps a caret had the text arrived after the hold —
+    /// except where that is a line's start in the document, which keeps
+    /// to the text after it ([`keepclone_document::Document::anchor`]).
+    ///
+    /// The held caret and a typed character both take it, so the
+    /// character lands where the caret is drawn. It reads the document
+    /// as it stands before the operation runs.
+    fn caret_tie(
+        &mut self,
+        note_id: &str,
+        at: usize,
+        view: u32,
+    ) -> Result<Anchoring, AccountError> {
         let log = self.log_of(note_id);
         let body = TextField::Body;
         let before = log.map_offset(view, body, at, Anchoring::Backward);
@@ -270,9 +290,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         if before != after
             && self.account.note_starts_a_line(note_id, before)?
         {
-            return Ok(after);
+            return Ok(Anchoring::Forward);
         }
-        Ok(before)
+        Ok(Anchoring::Backward)
     }
 
     /// Where the held caret is now.
@@ -369,28 +389,55 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         self.editors.logs.entry(note_id.to_owned()).or_default()
     }
 
-    /// The operation with its offsets read in the document. An
-    /// operation naming the view the core holds takes no transform at
-    /// all, which is what the keystroke path ordinarily costs.
+    /// The operation with its offsets read in the document, and the tie
+    /// its insertion point was mapped with. An operation naming the view
+    /// the core holds takes no transform at all and reads no document,
+    /// which is what the keystroke path ordinarily costs; its tie moves
+    /// nothing, since no entry is kept past that view.
     fn rebased(
         &mut self,
         note_id: &str,
         view: u32,
         editing: Editing,
-    ) -> Result<Editing, ()> {
-        let log = self.log_of(note_id);
-        match editing {
-            Editing::Document(operation) if !log.is_current(view) => {
-                rebase_operation(log, view, operation)
-                    .map(Editing::Document)
-                    .map_err(|_| ())
+    ) -> Result<(Editing, Anchoring), NotRebased> {
+        let operation = match editing {
+            Editing::Document(operation)
+                if !self.log_of(note_id).is_current(view) =>
+            {
+                operation
             }
-            editing => Ok(editing),
+            editing => return Ok((editing, Anchoring::Forward)),
+        };
+        let typed = self
+            .typed_tie(note_id, view, &operation)
+            .map_err(NotRebased::Account)?;
+        rebase_operation(self.log_of(note_id), view, operation, typed)
+            .map(|(operation, tie)| (Editing::Document(operation), tie))
+            .map_err(|_| NotRebased::ViewIsStale)
+    }
+
+    /// The tie of text typed against `view`: the caret's, so it lands
+    /// where the caret is drawn. The title has no line start, so text
+    /// typed there always goes before what another device put at it; an
+    /// operation that types nothing does not ask the document.
+    fn typed_tie(
+        &mut self,
+        note_id: &str,
+        view: u32,
+        operation: &NoteOperation,
+    ) -> Result<Anchoring, AccountError> {
+        match operation {
+            NoteOperation::InsertText { at, .. } => {
+                self.caret_tie(note_id, *at, view)
+            }
+            _ => Ok(Anchoring::Backward),
         }
     }
 
     /// What the operation left behind: its own effect against the kept
-    /// entries, and everything it wrote beyond that as unseen.
+    /// entries, and everything it wrote beyond that as unseen. `tie` is
+    /// the side its insertion point was mapped to, which the entries
+    /// are transformed by.
     ///
     /// **The document is the judge.** What it reported is compared with
     /// what the rebased offsets said, and an operation that wrote
@@ -403,6 +450,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         view: u32,
         in_view: Written,
         in_document: Written,
+        tie: Anchoring,
     ) -> Option<()> {
         let changes = self.account.take_text_changes(note_id).ok()?;
         let as_asked = in_document.matches(changes.first());
@@ -410,7 +458,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         log.forget_before(view);
         match (as_asked, in_view.named) {
             (true, Some((field, delta))) => {
-                log.rebase(field, &delta);
+                log.rebase(field, &delta, tie);
                 // D3: an Edit's own automatic commits are changes the
                 // shell did not make, and close the second source of the
                 // anomaly by the same mechanism.
@@ -523,6 +571,16 @@ impl Editing {
             _ => None,
         }
     }
+}
+
+/// Why an operation could not be read in the document.
+enum NotRebased {
+    /// The log cannot read it against the view it named.
+    ViewIsStale,
+    /// The document the tie is decided against could not be read. It
+    /// is the account's refusal, not a stale view: re-reading the note
+    /// would not answer it.
+    Account(AccountError),
 }
 
 /// What an operation said it would write, to hold the document to.

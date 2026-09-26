@@ -216,18 +216,19 @@ fn an_insertion_further_on_moves_nothing() {
     assert_eq!(window.body(), "ZOat milk!");
 }
 
-/// Row 3: the tie-break (V3). An opening position holds on to the text
-/// that followed it, so the typing lands where the person pointed —
-/// right before "milk", not inside the other device's word.
+/// Row 3: the tie-break. A character typed where the other device put
+/// text the shell had not drawn lands where its caret is drawn — right
+/// after the person's own "Oat ", before the other device's word, and
+/// never inside it.
 #[test]
-fn an_opening_position_holds_on_to_the_text_that_followed_it() {
+fn a_character_lands_before_the_text_the_other_device_put_at_it() {
     let mut window = Window::showing("Oat milk");
     let drawn = window.view();
 
     window.lands([insert(4, "oat ")]);
     window.edit(drawn, typing(4, "X"));
 
-    assert_eq!(window.body(), "Oat oat Xmilk");
+    assert_eq!(window.body(), "Oat Xoat milk");
 }
 
 /// Row 4: a closing position holds on backwards, so text nobody saw is
@@ -764,7 +765,7 @@ fn a_second_operation_lands_after_the_first_through_two_unseen_changes() {
 
     // The field holds "aWYb": W was typed before Y, and the document
     // has to read the same once the other device's text is struck out.
-    assert_eq!(window.body(), "aXWY");
+    assert_eq!(window.body(), "aWYX");
 }
 
 /// The same shape with a closing position: a delete whose end sits
@@ -796,7 +797,7 @@ fn a_delete_beginning_where_the_other_device_inserted_keeps_that_text() {
     window.edit(drawn, Operation::DeleteText { at: 1, end: 2 });
     window.edit(drawn, typing(1, "W"));
 
-    assert_eq!(window.body(), "aXXWc");
+    assert_eq!(window.body(), "aWXXc");
 }
 
 // ---- what the log drops, and why --------------------------------------
@@ -917,11 +918,12 @@ fn assert_the_old_view_is_spent(window: &mut Window, drawn: u32) {
 ///
 /// **The claim is the whole document**, not just the local half: a
 /// model says where every character belongs — a local insertion goes
-/// immediately before the local character it was typed in front of, so
-/// anything the other device put there stands first; a local deletion
-/// takes the local characters of its range and nothing else — and the
-/// document has to read exactly that. Seeded, so a failure is a case
-/// and not a mood.
+/// immediately after the local character it was typed behind, so
+/// anything the other device put there stands after it, except at the
+/// note's start, a line's start, where it goes immediately before the
+/// first local character; a local deletion takes the local characters
+/// of its range and nothing else — and the document has to read exactly
+/// that. Seeded, so a failure is a case and not a mood.
 #[test]
 fn every_character_ends_up_where_the_two_devices_put_it() {
     for seed in [1_u64, 2, 3, 7, 20_260_921] {
@@ -1028,9 +1030,9 @@ fn runs_of_theirs(model: &[Written]) -> Vec<Range<usize>> {
     runs
 }
 
-/// The model position a local insertion at a random offset would take:
-/// immediately before that many local characters. Chosen for the other
-/// device too, so the two land at one place and the tie is exercised.
+/// Where the other device inserts: immediately before a random local
+/// character, and the offset of that character in the shell's view,
+/// which the person then types at — one offset, two devices, the tie.
 fn where_a_local_insertion_would_land(
     model: &[Written],
     random: &mut Random,
@@ -1088,7 +1090,11 @@ fn locally(
     *typed += 1;
     let reply = window.edit(drawn, typing(at as u32, &character.to_string()));
     assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
-    model.insert(ours[at], (character, false));
+    let landed = match at {
+        0 => ours[0],
+        at => ours[at - 1] + 1,
+    };
+    model.insert(landed, (character, false));
 }
 
 /// A seeded generator, so a failing run is a case to read and not a mood.
@@ -1197,4 +1203,330 @@ fn a_return_at_an_items_end_leaves_the_items_new_text_on_it() {
     window.edit(drawn, typing(5, "y"));
 
     assert_eq!(window.body(), "MilkQ\ny\nNext");
+}
+
+// ---- an insertion at the offset of a remote insert it had not seen -----
+
+/// Two devices holding one note open, each a shell with a view log of
+/// its own, on pinned peers: `HERE` and `THERE` index them.
+struct Pair {
+    shells: [Shell; 2],
+    note_id: String,
+}
+
+const HERE: usize = 0;
+const THERE: usize = 1;
+
+/// The two peers, both ways round: an answer both orders give is the
+/// transform's, not a peer tie-break that happened to agree.
+const PEER_ORDERS: [(u64, u64); 2] = [(1, 2), (2, 1)];
+
+impl Pair {
+    /// `text` in the body, drawn on both devices.
+    fn showing(text: &str, (here, there): (u64, u64)) -> Self {
+        let account = TwoDevices::new();
+        let mut here = account.shell_on_peer(here);
+        let there = account.shell_on_peer(there);
+        let note_id = create_note(&mut here);
+        let mut pair = Self {
+            shells: [here, there],
+            note_id,
+        };
+        pair.open(HERE);
+        pair.typed(HERE, typing(0, text));
+        pair.sync(HERE);
+        pair.sync(THERE);
+        pair.open(THERE);
+        pair
+    }
+
+    fn open(&mut self, side: usize) {
+        let note_id = self.note_id.clone();
+        let opened =
+            send(&mut self.shells[side], Command::OpenNote { note_id });
+        assert_eq!(opened, Reply::Done);
+    }
+
+    fn sync(&mut self, side: usize) {
+        sync(&mut self.shells[side]);
+    }
+
+    fn note(&mut self, side: usize) -> Note {
+        let note_id = self.note_id.clone();
+        match send(&mut self.shells[side], Command::Note { note_id }) {
+            Reply::NoteRead { note } => note,
+            other => panic!("the note was not read: {other:?}"),
+        }
+    }
+
+    fn view(&mut self, side: usize) -> u32 {
+        self.note(side).view
+    }
+
+    fn body(&mut self, side: usize) -> String {
+        body_of(&self.note(side))
+    }
+
+    fn typed(&mut self, side: usize, operation: Operation) -> Reply {
+        let view = self.view(side);
+        self.edit(side, view, operation)
+    }
+
+    fn edit(&mut self, side: usize, view: u32, operation: Operation) -> Reply {
+        let note_id = self.note_id.clone();
+        let command = Command::Edit {
+            note_id,
+            operation,
+            view,
+        };
+        send(&mut self.shells[side], command)
+    }
+
+    /// What `side` typed against the view it holds, pushed, and landed
+    /// on the other side by a pass that side's shell has not drawn.
+    fn lands_from(&mut self, side: usize, operation: Operation) {
+        self.typed(side, operation);
+        self.sync(side);
+        self.sync(1 - side);
+    }
+
+    /// Both sides passed, each way, so each holds what the other wrote.
+    fn converged(&mut self) {
+        self.sync(HERE);
+        self.sync(THERE);
+        self.sync(HERE);
+    }
+
+    fn caret_held_at(&mut self, side: usize, at: u32, view: u32) -> Reply {
+        let note_id = self.note_id.clone();
+        let shell = &mut self.shells[side];
+        let hold = Command::HoldCaret {
+            note_id: note_id.clone(),
+            at,
+            view,
+        };
+        let Reply::CaretHeld { anchor_id } = send(shell, hold) else {
+            panic!("the caret was not held")
+        };
+        send(shell, Command::ResolveCaret { note_id, anchor_id })
+    }
+}
+
+/// The peers the pair is pinned to are real: two inserts at one place
+/// that neither device had seen are ordered by them, and swapping the
+/// peers swaps the order. Without it, "both peer orders" below would be
+/// one order run twice.
+#[test]
+fn inserts_neither_device_had_seen_are_ordered_by_the_peers() {
+    let mut texts = Vec::new();
+    for peers in PEER_ORDERS {
+        let mut pair = Pair::showing("Wond", peers);
+        pair.typed(HERE, typing(4, "e"));
+        pair.typed(THERE, typing(4, "X"));
+        pair.converged();
+        texts.push(pair.body(HERE));
+    }
+
+    assert_ne!(texts[0], texts[1]);
+}
+
+/// The window B094 left: a character typed against a view older than a
+/// remote insert at the caret. The caret is drawn before the remote
+/// text, and the character lands where the caret is drawn, so the word
+/// being typed is not split by the other device's text.
+#[test]
+fn a_character_typed_before_a_remote_insert_is_drawn_stays_on_its_word() {
+    for peers in PEER_ORDERS {
+        let mut pair = Pair::showing("Wond", peers);
+        let drawn = pair.view(HERE);
+        pair.lands_from(THERE, typing(4, "REMOTE"));
+
+        pair.edit(HERE, drawn, typing(4, "e"));
+
+        assert_eq!(pair.body(HERE), "WondeREMOTE", "peers {peers:?}");
+        let caret = pair.caret_held_at(HERE, 5, drawn);
+        assert_eq!(caret, Reply::CaretAt { at: 5 }, "peers {peers:?}");
+        pair.converged();
+        assert_eq!(pair.body(THERE), "WondeREMOTE", "peers {peers:?}");
+    }
+}
+
+/// The same race seen from the other device: it had absorbed this
+/// device's character, not drawn it, and types at the same offset. The
+/// device that places second keeps its text at its caret, and both read
+/// what it placed.
+#[test]
+fn the_device_that_places_second_keeps_its_text_at_its_caret() {
+    for peers in PEER_ORDERS {
+        let mut pair = Pair::showing("Wond", peers);
+        let drawn = pair.view(THERE);
+        pair.lands_from(HERE, typing(4, "e"));
+
+        pair.edit(THERE, drawn, typing(4, "REMOTE"));
+        pair.converged();
+
+        assert_eq!(pair.body(THERE), "WondREMOTEe", "peers {peers:?}");
+        assert_eq!(pair.body(HERE), "WondREMOTEe", "peers {peers:?}");
+    }
+}
+
+/// A return is not a character on the word: the other device's text
+/// stays on its line and the new row is empty, as a return at the end
+/// of a Keep list item makes a new item after it.
+#[test]
+fn a_return_before_a_remote_insert_is_drawn_leaves_the_insert_on_its_line() {
+    for peers in PEER_ORDERS {
+        let mut pair = Pair::showing("Wond", peers);
+        let drawn = pair.view(HERE);
+        pair.lands_from(THERE, typing(4, "REMOTE"));
+
+        let edited = pair.edit(HERE, drawn, Operation::SplitLine { at: 4 });
+
+        assert!(
+            matches!(
+                edited,
+                Reply::Edited {
+                    caret: Some(11),
+                    ..
+                }
+            ),
+            "peers {peers:?}: {edited:?}"
+        );
+        assert_eq!(pair.body(HERE), "WondREMOTE\n", "peers {peers:?}");
+        pair.converged();
+        assert_eq!(pair.body(THERE), "WondREMOTE\n", "peers {peers:?}");
+    }
+}
+
+/// The same on a checklist: what the other device appended to the item
+/// stays on the item, and the row the return opened is empty.
+#[test]
+fn a_return_at_an_items_end_leaves_what_the_other_device_appended_on_it() {
+    for peers in PEER_ORDERS {
+        let mut pair = Pair::showing("milk", peers);
+        pair.lands_from(HERE, Operation::ShowCheckboxes);
+        let drawn = pair.view(HERE);
+        pair.lands_from(THERE, typing(4, " 2L"));
+
+        pair.edit(HERE, drawn, Operation::SplitLine { at: 4 });
+
+        let note = pair.note(HERE);
+        assert_eq!(body_of(&note), "milk 2L\n", "peers {peers:?}");
+        assert_eq!(note.unchecked_rows.len(), 2, "peers {peers:?}");
+        pair.converged();
+        assert_eq!(pair.body(THERE), "milk 2L\n", "peers {peers:?}");
+    }
+}
+
+/// B094's D1 for a keystroke: on a row's start the caret is drawn after
+/// a line the other device put there, so the keystroke lands on the
+/// caret's own row and not on the other device's.
+#[test]
+fn a_character_typed_on_a_row_start_lands_on_its_row() {
+    let mut window = Window::showing("milk\ntea");
+    let drawn = window.view();
+    window.lands([insert(5, "oats\n")]);
+
+    window.edit(drawn, typing(5, "x"));
+
+    assert_eq!(window.body(), "milk\noats\nxtea");
+}
+
+#[test]
+fn a_character_typed_in_the_title_lands_before_a_remote_insert_at_it() {
+    let mut window = Window::of("", "Shop");
+    let drawn = window.view();
+    window.lands([NoteOperation::TitleInsert {
+        at: 4,
+        text: "XX".to_owned(),
+    }]);
+
+    window.edit(
+        drawn,
+        Operation::TitleInsert {
+            at: 4,
+            text: "!".to_owned(),
+        },
+    );
+
+    assert_eq!(window.note().title, "Shop!XX");
+}
+
+/// The title is one line with no line start to keep to: its start ties
+/// as any other place in it does.
+#[test]
+fn the_titles_start_ties_as_the_rest_of_it() {
+    let mut window = Window::of("", "Shop");
+    let drawn = window.view();
+    window.lands([NoteOperation::TitleInsert {
+        at: 0,
+        text: "The ".to_owned(),
+    }]);
+
+    window.edit(
+        drawn,
+        Operation::TitleInsert {
+            at: 0,
+            text: "!".to_owned(),
+        },
+    );
+
+    assert_eq!(window.note().title, "!The Shop");
+}
+
+/// Two characters typed one after the other against one older view, at
+/// a remote insert: the second is read against the text the first left,
+/// so the entry has to have moved past the first the way the first was
+/// placed — before the remote text.
+#[test]
+fn a_second_character_follows_the_first_before_a_remote_insert() {
+    let mut window = Window::showing("ab");
+    let drawn = window.view();
+    window.lands([insert(1, "XX")]);
+
+    window.edit(drawn, typing(1, "Y"));
+    window.edit(drawn, typing(2, "W"));
+
+    assert_eq!(window.body(), "aYWXXb");
+}
+
+/// The same through two entries, the second deleting what the first
+/// inserted: the operation carried from one entry to the next has to
+/// have been placed the way the first entry was moved, or the second
+/// entry is read against a position nothing stands at.
+#[test]
+fn a_second_character_follows_the_first_through_an_insert_and_its_delete() {
+    let mut window = Window::showing("ab");
+    let drawn = window.view();
+    window.lands([insert(1, "XX")]);
+    window.lands([remove(1, 3)]);
+
+    window.edit(drawn, typing(1, "Y"));
+    window.edit(drawn, typing(2, "W"));
+
+    assert_eq!(window.body(), "aYWb");
+}
+
+/// A forward delete never takes a character nobody saw: at a remote
+/// insert it takes the `\n` the person was looking at.
+#[test]
+fn a_forward_delete_at_a_remote_insert_takes_the_character_that_was_drawn() {
+    let mut window = Window::showing("Wond\nx");
+    let drawn = window.view();
+    window.lands([insert(4, "REMOTE")]);
+
+    window.edit(drawn, Operation::DeleteForward { caret: 4 });
+
+    assert_eq!(window.body(), "WondREMOTEx");
+}
+
+#[test]
+fn a_backspace_at_a_remote_insert_takes_the_character_that_was_drawn() {
+    let mut window = Window::showing("Wond");
+    let drawn = window.view();
+    window.lands([insert(4, "REMOTE")]);
+
+    window.edit(drawn, Operation::Backspace { caret: 4 });
+
+    assert_eq!(window.body(), "WonREMOTE");
 }
