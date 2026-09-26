@@ -23,6 +23,21 @@ use crate::account::NoteOperation;
 /// How many unseen changes one open note keeps. Past it the oldest goes
 /// and anything naming it is refused, which is a memory bound that says
 /// so rather than rebasing from a log it dropped.
+///
+/// **An entry is one per import or commit per text, not one per remote
+/// change.** Loro applies an import as one diff however many commits its
+/// bytes carry, and a pass imports into an open note once, so a pass
+/// adds at most three: the body, the title and a repair the session
+/// writes on its own. Reaching the bound takes at least 22 passes that
+/// each moved this note's text with the shell drawing none of them —
+/// near two minutes of foreground passes, and 65 passes when only the
+/// body moves — while a shell reads the note again in the first gap
+/// between keystrokes.
+///
+/// A refusal costs more than the keystroke refused: every operation
+/// after it names the same view and is refused too, and the read that
+/// follows repaints the field, so everything typed from the first
+/// refusal to that read is gone. Nothing wrong is written.
 const KEPT: usize = 64;
 
 /// Which text a position holds on to when characters land exactly on it.

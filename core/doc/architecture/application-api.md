@@ -772,6 +772,20 @@ goes, and an operation naming it is `ViewOutOfDate` with `held` saying
 what the core is at — a memory bound that says so rather than rebasing
 from a log it has dropped.
 
+**The bound counts imports, not remote changes.** Loro applies an
+import as one diff however many commits its bytes carry, and a pass
+imports into an open note once, so a pull of any size is one change per
+text, and a pass adds at most three: the body, the title and a repair
+the session writes on its own. Reaching 64 takes at least 22 passes
+that each moved the note's text with the shell drawing none of them —
+near two minutes of passes at the five-second cadence, and 65 passes
+when only the body moves — while a shell reads the note again in the
+first gap between keystrokes. What a refusal costs is more than one
+keystroke: every `Edit` after it names the same view and is refused
+too, and the read that follows repaints the field, so everything typed
+between the first refusal and that read is gone. Nothing wrong is
+written.
+
 **A fork reset retires every view drawn before it, and the count runs
 on.** Nothing relates an offset in the document a reset replaced to one
 in the pulled version, so the log keeps no entry and moves one past the
