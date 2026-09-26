@@ -158,6 +158,12 @@ const MIGRATIONS: &[&str] = &[
         DELETE FROM note_index WHERE record_id = old.record_id; \
         DELETE FROM note_index_addresses WHERE record_id = old.record_id; \
     END",
+    // 0008: a note a rejoin owes a verdict on (keepclone-sync's store.rs
+    // says what the column means): the account had it when this device
+    // was signed out, and the log read again from the start has not named
+    // it yet.
+    "ALTER TABLE sync_records \
+        ADD COLUMN awaiting_reread INTEGER NOT NULL DEFAULT 0",
 ];
 
 /// The version a freshly migrated file carries.

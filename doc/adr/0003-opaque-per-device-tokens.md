@@ -6,7 +6,7 @@ area: auth
 status: accepted
 built: full
 decided: 2026-07-30
-revised: [2026-08-12]
+revised: [2026-08-12, 2026-09-26]
 rationale:
   - id: r1
     kind: logical
@@ -200,3 +200,23 @@ re-authenticates and bootstraps fresh.
   nothing until one of those reads reaches the end, which is the same
   reasoning one step further: an edit released on a partial reading could
   resurrect a note the device cannot yet see is gone.
+
+- **2026-09-26** — **The mark is per note, and the re-read resumes.** The
+  rejoin marks every note the account had, in the transaction that puts
+  the position back to zero, and each page of the re-read clears the mark
+  of every record it names in the transaction that applies the page and
+  saves the position. The reason the 2026-08-12 entry gives for starting
+  over — a read resumed halfway would call what it had not reached
+  deleted — does not arise: what a read has not reached is still marked,
+  whether it stopped after one page or was never cut off, and the verdict
+  is reached only on a read that drained, over the marks still standing.
+  So a resumed read is as whole as an unbroken one, and starting over
+  would buy nothing and cost liveness: an account too large to read in
+  one sitting over a poor connection would never finish, and nothing the
+  device owes would be pushed meanwhile. What stands of the 2026-08-12
+  entry is that every rejoining device re-reads the log, that the mark
+  is durable and outlives a flush and a restart, that the verdict waits
+  for a read that reached the end, and that nothing is pushed while any
+  note carries it
+  ([ADR-0013](0013-deletion-via-tombstone-and-purge.md);
+  `core/doc/architecture/sync.md`, "A rejoin finds a purge by absence").

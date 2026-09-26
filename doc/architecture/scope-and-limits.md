@@ -33,9 +33,6 @@ it closes quietly.
   keeps both or one; merging by hand is declined rather than missing. The
   core makes a copy only at the horizon, and tells the shell with a notice
   no screen shows yet.
-- **Reconciling a signed-out device.** ADR-0003 and ADR-0013 specify what a
-  client must do when it re-logs-in holding stale edits; the core's engine
-  does not do it ([`sync-loop.md`](sync-loop.md)).
 - **History and search in the UI.** A note's document keeps its history
   back to the horizon, but no screen surfaces version history or search.
   Search in particular needs a local index, since the server never sees

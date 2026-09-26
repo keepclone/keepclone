@@ -70,7 +70,9 @@ binds:
   - core/crates/keepclone-core/src/application/**
   - core/crates/keepclone-sync/src/apply.rs
   - core/crates/keepclone-sync/src/fork.rs
+  - core/crates/keepclone-sync/src/pass.rs
   - core/crates/keepclone-sync/src/push.rs
+  - core/crates/keepclone-sync/src/rejoin.rs
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
   - doc/architecture/deletion.md
 detail:

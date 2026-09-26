@@ -85,7 +85,7 @@ open, whose header is malformed, whose `type` it does not know, or whose
 
 ## The tables
 
-Steps 0002 to 0007 of `keepclone-storage`'s migration list;
+Steps 0002 to 0008 of `keepclone-storage`'s migration list;
 `src/store.rs` says what every column means, `src/blobs.rs` the
 blob tables' and `src/note_index.rs` the index's.
 
@@ -96,7 +96,9 @@ sync_records:    one row per record: its type, its document as local
                  stored), has_checkpoint, due_at, tombstoned,
                  newest_min_write; checkpoint_bytes and deltas_bytes
                  (what the checkpoint rule compares), created_here,
-                 compact_due, refetch_due, cut_due
+                 compact_due, refetch_due, cut_due; awaiting_reread, a
+                 note a rejoin owes a verdict on (step 0008;
+                 [below](#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains))
 sync_outbox:     sealed rows in the order they were sealed: kind,
                  envelope, the version they export through, the
                  pulled_through_seq a checkpoint carries, cuts_history,
@@ -173,7 +175,9 @@ SD  sync_pass
                       a row whose import waits on history not read yet is
                       kept waiting beside its record's document, and a
                       record's waiting rows are imported again whenever a
-                      row of it applies
+                      row of it applies; every row but a tombstone clears
+                      its record's rejoin mark, and a pull that drains
+                      ends each note still marked as a tombstone would
  5 refetch            records:fetch every note a fork reset
  6 account records    adopt and republish; a purged id repaired; one
                       active label per name
@@ -189,7 +193,8 @@ SD  sync_pass
  9 gate               frozen-by-quarantine | needs-a-newer-writer;
                       rejected-permanently stays until retry_rejected or a
                       later edit supersedes it
-10 push               one batch in outbox order; stored rows retired,
+10 push               nothing while a note awaits a rejoin's re-read;
+                      otherwise one batch in outbox order; stored rows retired,
                       refused records held; account_full,
                       pulled_through_seq_behind_checkpoint and
                       record_deleted keep rows queued, the last two
@@ -840,6 +845,74 @@ nothing ends it while the tombstone lives, so its rows are held
 flush without a pull does none of this: the rows wait, queued, and the
 next pass pulls before it pushes.
 
+## A rejoin finds a purge by absence, and only once the re-read drains
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/rejoin.rs
+    - core/crates/keepclone-sync/src/pass.rs
+    - core/crates/keepclone-sync/src/push.rs
+    - core/crates/keepclone-sync/src/store.rs
+```
+
+A device the server signed out holds no cursor there, so a tombstone
+above its position is collected once every device still enrolled has
+passed it. Enrolling again rejoins (`rejoin.rs`): the cursor goes to 0
+and the log is read again. The note the collected tombstone named is in
+no row of that re-read, so no tombstone arm ever runs for it, and the
+server, holding nothing of the id any more, stores a push under it as a
+new record — an owed edit sent under the old id brings the deleted note
+back on every device (ADR-0013). Absence is the only evidence, and it
+is evidence only of a read that reached the end.
+
+```text
+SD  a rejoin after a purge whose tombstone was collected
+
+rejoin (one transaction)
+  cursor 0, last_pull_at none, signed_out forgotten
+  awaiting_reread = 1 on every note with delivered_version, not deleted
+pull, page by page (one transaction each)
+  every row but a tombstone: awaiting_reread = 0 on its record, BEFORE
+  apply_pulled - applied, echoed, held or waiting, the log named it
+  cursor saved; a page cut off leaves the rest marked, and the next
+  pass resumes from the cursor
+empty page (drained; not the rail, not a cut-off read)
+  settle_the_reread (one transaction): each note still marked goes
+  through apply_tombstone - a copy of an owed edit unless in this
+  device's trash, the picture deletes, forget_record - and counts as
+  received
+push
+  returns at once while any note is marked
+```
+
+**The mark is cleared before the row is applied, whatever the import
+comes to.** A row held in the quarantine or waiting on its history still
+proves the account has the note; clearing only on an applied row would
+forget a live note whose row this build cannot read. **The verdict is
+reached only on an empty page**: the rail (a page that did not move the
+cursor) and a read cut off part-way have not seen what they did not
+reach. **The push guard is the whole push, not a hold**: it is a wait of
+a pass, not a row that could not be sent, and a hold would be reported.
+**Only notes, and only stored ones**: an account record is never judged
+by absence (ADR-0013's 2026-08-12 entry, ADR-0027 §3), and a note made
+here or a copy a fork made has no `delivered_version` and is this
+device's to send. **The mark lives in its own column**, written and read
+only by the four `store.rs` functions that name it: `RecordRow` does not
+carry it, so `save_record`'s upsert neither sets nor clears it, and
+`forget_record` takes it with the row — which is also why a tombstone the
+re-read still delivers ends the note once: the tombstone forgets it, mark
+and all, before the drain looks.
+
+A note whose ack was lost before the sign-out has no `delivered_version`
+though the server stored it, so it is not marked and pushes. A re-read
+that names none of the stored notes ends every one of them: forgotten,
+or a copy where this device owes an edit and the note is not in its
+trash. The log cannot tell an account whose notes were all purged from
+a server that lost the account's rows, and the second is the one
+[`doc/recovery.md`](../../../doc/recovery.md) warns of: a rejoin takes
+the log it reads as the truth.
+
 ## A write that removes a name cuts its record's history
 
 `purge_label`, `rename_label` and `rename_device` go through
@@ -1098,8 +1171,9 @@ trait.
 
 `core/crates/keepclone-core/tests/live_sync.rs` (the settings record: the
 wire's own cases), `live_convergence.rs` (every record as a document:
-the convergence table, labels, device names, bootstrap, the horizon, and
-an exit flush refused `record_deleted` coming back as a copy)
+the convergence table, labels, device names, bootstrap, the horizon, an
+exit flush refused `record_deleted` coming back as a copy, and a rejoin
+after a purge whose tombstone was collected)
 and `live_attachments.rs` (the blob store's three calls), over the
 shared `tests/live_support/`. Every test is `#[ignore]`, reads
 `KEEPCLONE_SERVER_URL` and fails when it is unset or the server does not
@@ -1107,6 +1181,30 @@ answer. Each creates an account (`POST /accounts`), enrols its devices
 (`POST /auth/enrol`) and generates a keyring locally; nothing uploads key
 material. Run them against a stack of your own (`backend/README.md`),
 never the shared one: `doc/toolbox.md` has the row.
+
+**The collected purge needs the backend's maintenance to run while the
+test waits**, and by default it runs at 04:00. The property is
+`keepclone.sync.maintenance-cron`, and the container reads it as
+`KEEPCLONE_SYNC_MAINTENANCECRON`; the compose file does not pass it, so a
+stack of your own gets it from a second compose file of your own beside
+the command, never an edit of the checked-in one:
+
+```yaml
+# maintenance.yml, anywhere outside the repository
+services:
+  backend:
+    environment:
+      KEEPCLONE_SYNC_MAINTENANCECRON: "*/2 * * * * *"
+```
+
+```sh
+WEB_PORT=9091 BACKEND_PORT=8091 docker compose -p keepclone-mine \
+    -f docker-compose.yml -f maintenance.yml up --build -d backend
+```
+
+The backend's log then says `collected N delivered tombstone(s)` every
+time it collects, which is how to tell the variable took: the test waits
+a minute for its two tombstones to go and fails if they do not.
 
 A replayed push is produced without a fault injector: the device's
 database is copied while it owes a sealed row, and both copies send it

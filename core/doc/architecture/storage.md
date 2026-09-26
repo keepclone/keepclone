@@ -210,10 +210,13 @@ four tables (`sync_records`, `sync_outbox`, `sync_quarantine`,
 columns a cut needs (`sync_records.cut_due`, `sync_outbox.cuts_history`),
 0005 a note's pictures (`blobs`, `blob_contents`, `blob_deletes`),
 0006 the pulled rows waiting on history not read yet (`sync_waiting`)
-and the drop of the `sync_records` flag that table stands for, and 0007
+and the drop of the `sync_records` flag that table stands for, 0007
 the index of what each note says (`note_index`,
 `note_index_addresses`) with the three triggers that empty it
-([below](#a-derived-table-is-invalidated-by-the-database-never-by-its-writers));
+([below](#a-derived-table-is-invalidated-by-the-database-never-by-its-writers)),
+and 0008 the mark a rejoin sets on each note the account had
+(`sync_records.awaiting_reread`,
+[`sync.md`](sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains));
 0006 is the first step to use `DROP COLUMN`, which needs SQLite 3.35 at
 run time (the host's bundled build and `sqlite-wasm-rs`'s 3.53.0 both
 carry it); their SQL is here so one `user_version` orders every step,

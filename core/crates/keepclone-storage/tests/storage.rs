@@ -446,6 +446,7 @@ fn a_file_at_step_six_gains_the_note_index_and_keeps_its_rows() {
              DROP TRIGGER note_index_forget_inserted; \
              DROP TRIGGER note_index_forget_rewritten; \
              DROP TRIGGER note_index_forget_deleted; \
+             ALTER TABLE sync_records DROP COLUMN awaiting_reread; \
              PRAGMA user_version = 6;",
         );
     }
@@ -453,7 +454,6 @@ fn a_file_at_step_six_gains_the_note_index_and_keeps_its_rows() {
 
     assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
 
-    assert_eq!(LATEST_VERSION, 7);
     assert_eq!(
         storage.get("device_name").unwrap().as_deref(),
         Some("the laptop")
@@ -462,6 +462,40 @@ fn a_file_at_step_six_gains_the_note_index_and_keeps_its_rows() {
     run(&mut storage, "UPDATE sync_records SET document = x'02'");
     assert_eq!(row_count(&mut storage, "note_index"), 0);
     assert_eq!(row_count(&mut storage, "note_index_addresses"), 0);
+    let _ = std::fs::remove_file(&location);
+}
+
+/// The rejoin's mark (migration 0008) comes to a file the step before
+/// left with every record unmarked, and setting it is a write of flags
+/// only: the note's index entry stays.
+#[test]
+fn a_file_at_step_seven_gains_the_rejoin_mark_on_no_record() {
+    let location = temporary_location();
+    {
+        let mut storage = Storage::open(&location).unwrap();
+        storage.migrate().unwrap();
+        storage.set("device_name", "the laptop").unwrap();
+        run(
+            &mut storage,
+            "ALTER TABLE sync_records DROP COLUMN awaiting_reread; \
+             PRAGMA user_version = 7;",
+        );
+        a_note_and_its_entry(&mut storage);
+    }
+    let mut storage = Storage::open(&location).unwrap();
+
+    assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
+
+    assert_eq!(LATEST_VERSION, 8);
+    let marked = "sync_records WHERE awaiting_reread = 1";
+    assert_eq!(row_count(&mut storage, marked), 0);
+    run(&mut storage, "UPDATE sync_records SET awaiting_reread = 1");
+    assert_eq!(row_count(&mut storage, marked), 1);
+    assert_eq!(row_count(&mut storage, "note_index"), 1);
+    assert_eq!(
+        storage.get("device_name").unwrap().as_deref(),
+        Some("the laptop")
+    );
     let _ = std::fs::remove_file(&location);
 }
 

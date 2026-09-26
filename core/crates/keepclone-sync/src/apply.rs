@@ -229,7 +229,12 @@ impl Reader<'_> {
     /// owes of a note is kept as a note of its own first, while the
     /// stored document still holds it: the picture deletes and the
     /// forget below take everything of the note (`fork.rs`).
-    fn apply_tombstone(
+    ///
+    /// Reached by a tombstone row, and by a rejoin's drained re-read for
+    /// each note it never named: the tombstone the log no longer holds
+    /// (`pass.rs`). Answers whether the record was held here and not
+    /// deleted here, which is what counts it as received.
+    pub(crate) fn apply_tombstone(
         &self,
         db: &Connection,
         record_id: &str,

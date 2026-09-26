@@ -7,15 +7,28 @@ use crate::status::AccountState;
 use crate::store;
 
 /// Puts this device back on the account these tables already hold: the
-/// pull position goes to the start of the log, and a signed-out state —
+/// pull position goes to the start of the log, a signed-out state —
 /// recorded when the server refused the token this device used to have —
-/// is forgotten.
+/// is forgotten, and every note the account had is marked as awaiting
+/// the log read again. One transaction, so a rejoin is all of that or
+/// none of it.
 ///
-/// **Nothing stored is touched.** The records stay, the outbox stays, and
-/// what this device edited while it was away is still owed. Reading the
-/// log again from zero is what closes the gap, because the engine merges
-/// a row it has already applied into the same state (ADR-0040) — so
-/// there is no reconciler here and no list of what to compare.
+/// **The records stay, the outbox stays**, and what this device edited
+/// while it was away is still owed. Reading the log again from zero
+/// closes most of the gap, because the engine merges a row it has
+/// already applied into the same state (ADR-0040). What it cannot close
+/// is a note the account deleted for good while this device was away:
+/// the tombstone that said so may have been collected, since a
+/// signed-out device holds no cursor that keeps it, and then no row of
+/// the re-read names the note at all (ADR-0013).
+///
+/// So the verdict is by absence, and it is the pull's. Each page clears
+/// the mark of every record it names; the pull that drains the log ends
+/// each note still marked as a tombstone would, keeping an edit this
+/// device owes of it as a note of its own; and nothing is pushed while a
+/// note is marked, so an owed edit never reaches the server under an id
+/// the account deleted (`pass.rs`, `push.rs`). The marks are rows, so a
+/// re-read cut off part-way resumes from the saved cursor like any pull.
 ///
 /// It runs without an engine, before the account is opened, which is why
 /// it takes the database rather than a `SyncEngine`.
@@ -28,6 +41,7 @@ pub fn rejoin(storage: &mut Storage) -> Result<(), SyncError> {
             cursor.account_state = AccountState::Ok;
             cursor.state_app_version = None;
         }
-        store::save_cursor(db, &cursor)
+        store::save_cursor(db, &cursor)?;
+        store::await_reread(db)
     })
 }

@@ -52,14 +52,17 @@ it affected: what it would be asking about is a choice this decision has
 already made either way, and a modal in front of someone who has just signed
 back in would leave the edits in limbo until they answered. The core's
 engine does this when a note's tombstone arrives while the device owes an
-edit of it, unless the note is in this device's trash; finding a purge by
-absence on a rejoin is the Dart client's rejoin pass and not yet the
-core's ([`sync-loop.md`](sync-loop.md)). An edit pushed after the purge,
+edit of it, unless the note is in this device's trash, and when a rejoin's
+re-read of the log drains without naming a note the account had
+([`sync-loop.md`](sync-loop.md)). An edit pushed after the purge,
 before the device pulled it, is refused `record_deleted` while the
 tombstone lives, so it stays owed and comes back the same way
-([`wire-contract.md`](wire-contract.md)); only once the tombstone is
-collected does a push reach the server unrefused, which is the case this
-paragraph began with.
+([`wire-contract.md`](wire-contract.md)). Once the tombstone is collected
+a push under the id would reach the server unrefused, which is the case
+this paragraph began with; but a tombstone is collected only past every
+enrolled device's cursor, so the device still owing that edit is one that
+was signed out, and a rejoined device pushes nothing until its re-read
+has found the purge.
 
 ## A nearby timestamp is not the timestamp
 

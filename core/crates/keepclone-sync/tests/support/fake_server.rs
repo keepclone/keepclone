@@ -16,7 +16,11 @@
 //! `record_deleted` on every row, after the shape and before the position
 //! and the room, as the backend orders it. A purge can be made to land
 //! just before the next push is answered: another device deleting the
-//! note between this device's pull and its push.
+//! note between this device's pull and its push. The tombstones can be
+//! collected, as the backend's maintenance collects them once every
+//! device still on the account has pulled past them: nothing of the id
+//! is left, and a push under it is stored as a new record. A pull can be
+//! answered without moving the cursor, the rail a client stops on.
 //!
 //! The blob store is the same three calls the backend answers: a `PUT`
 //! to the address the client names, refused when the bytes hash to
@@ -109,6 +113,8 @@ struct State {
     /// A record another device deletes for good just before the next
     /// push is answered.
     purge_before_next_push: Option<String>,
+    /// The next pull answers its page with the cursor it was sent.
+    next_pull_stays: bool,
     refused_records: HashMap<String, String>,
     requests: Vec<(Method, String)>,
     refusals: Vec<String>,
@@ -376,6 +382,19 @@ impl FakeServer {
         self.0.borrow_mut().purge_before_next_push = Some(record_id.to_owned());
     }
 
+    /// Every tombstone the log holds goes, as the backend's maintenance
+    /// drops one every device still enrolled has pulled past: a device
+    /// signed out meanwhile holds no cursor that keeps it.
+    pub fn collect_tombstones(&self) {
+        self.0.borrow_mut().log.retain(|row| !row.deleted);
+    }
+
+    /// The next pull answers its rows with the cursor it was sent rather
+    /// than one past them: the rail a pull stops on.
+    pub fn answer_next_pull_without_moving(&self) {
+        self.0.borrow_mut().next_pull_stays = true;
+    }
+
     /// Every push of `record_id` is refused with `reason`.
     pub fn refuse_record(&self, record_id: &str, reason: &str) {
         let mut state = self.0.borrow_mut();
@@ -565,7 +584,10 @@ impl State {
     ) -> Response {
         match (method, path) {
             (Method::Post, "/sync/push") => self.push(body),
-            (Method::Post, "/sync/pull") => self.pull(body),
+            (Method::Post, "/sync/pull") => {
+                let stays = std::mem::take(&mut self.next_pull_stays);
+                self.pull(body, stays)
+            }
             (Method::Post, "/sync/records:fetch") => self.fetch(body),
             (Method::Get, "/account/storage") => self.storage(),
             (Method::Delete, path) if path.starts_with("/sync/records/") => {
@@ -1117,7 +1139,7 @@ impl State {
             || self.newest_checkpoint(&row.record_id) == Some(row.seq)
     }
 
-    fn pull(&self, body: &Value) -> Response {
+    fn pull(&self, body: &Value, stays: bool) -> Response {
         let cursor: i64 = body["cursor"]["value"]
             .as_str()
             .and_then(|value| value.parse().ok())
@@ -1129,7 +1151,9 @@ impl State {
             .take(self.page_size)
             .collect();
         let last_delivered = page.last().map_or(cursor, |row| row.seq);
-        let next = if page.len() == self.page_size {
+        let next = if stays {
+            cursor
+        } else if page.len() == self.page_size {
             last_delivered
         } else {
             last_delivered.max(self.last_seq)

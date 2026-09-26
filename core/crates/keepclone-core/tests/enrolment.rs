@@ -523,6 +523,62 @@ fn what_a_device_owed_before_it_signed_in_again_still_reaches_the_server() {
     );
 }
 
+/// A note of `text`, closed, so the next pass sends it.
+fn written(
+    account: &mut Account<FakeServer, ManualClock>,
+    text: &str,
+) -> String {
+    let note_id = account.create_note().unwrap();
+    let text = text.to_owned();
+    let insert = NoteOperation::InsertText { at: 0, text };
+    account.edit_note(&note_id, insert).unwrap();
+    account.close_record(&note_id).unwrap();
+    note_id
+}
+
+/// The tombstone that would have told this device is gone by the time it
+/// comes back, so the re-read's silence about the note is the only word
+/// of the delete (ADR-0013).
+#[test]
+fn enrolling_again_leaves_off_a_note_the_account_purged_meanwhile() {
+    let server = FakeServer::new();
+    let laptop = Device::new(&server);
+    let phone = Device::new(&server);
+    let key = server.mint_api_key();
+    let clock = ManualClock::new();
+    let (purged, kept) = block_on(async {
+        let mut enrolment = laptop.enrolment();
+        enrolment.enrol(SERVER, &key, None).await.unwrap();
+        let opened = enrolment.open_account(APP_VERSION, clock.clone());
+        let mut account = opened.await.unwrap().account;
+        let purged = written(&mut account, "purged elsewhere");
+        let kept = written(&mut account, "kept");
+        account.sync_pass().await.unwrap();
+        (purged, kept)
+    });
+    let code = laptop.stored_keyring().unwrap().recovery_code.clone();
+    block_on(async {
+        let mut enrolment = phone.enrolment();
+        enrolment.enrol(SERVER, &key, Some(&code)).await.unwrap();
+        let opened = enrolment.open_account(APP_VERSION, clock.clone());
+        let mut account = opened.await.unwrap().account;
+        account.delete_record(&purged).unwrap();
+        account.sync_pass().await.unwrap();
+    });
+    server.collect_tombstones();
+
+    let notes = block_on(async {
+        let mut enrolment = laptop.enrolment();
+        enrolment.enrol(SERVER, &key, Some(&code)).await.unwrap();
+        let opened = enrolment.open_account(APP_VERSION, clock.clone());
+        opened.await.unwrap().account.notes().unwrap()
+    });
+
+    let ids: Vec<&str> = notes.iter().map(|note| note.id.as_str()).collect();
+    assert_eq!(ids, vec![kept.as_str()]);
+    assert!(server.rows_of(&purged).is_empty());
+}
+
 #[test]
 fn a_first_enrolment_keeps_the_id_it_introduced_itself_with() {
     let server = FakeServer::new();

@@ -6,7 +6,9 @@
 //! 3 send deletes             a record deleted here is purged there
 //! 4 pull to drain            page by page, each page's effects and the
 //!                            cursor in one transaction; a note behind the
-//!                            horizon forks
+//!                            horizon forks; once drained, a note a
+//!                            rejoin's re-read never named ends as a
+//!                            tombstone ends it
 //! 5 fetch forked notes       every row the server holds of a reset note
 //! 6 keep account records     republish a labels or devices record the
 //!                            settings do not point at; collapse labels
@@ -255,9 +257,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 .and_then(|value| value.parse::<i64>().ok())
                 .ok_or(SyncError::UnreadableResponse)?;
             self.apply_page(&page, next)?;
+            if page.snapshots.is_empty() {
+                self.settle_the_reread()?;
+                break;
+            }
             // A page that does not move the cursor would be asked for
             // forever; the server advances it even past an empty page.
-            if page.snapshots.is_empty() || next <= cursor {
+            if next <= cursor {
                 break;
             }
         }
@@ -294,6 +300,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// [`SyncEngine::take_received_records`]. Only rows applied here are
     /// recorded: a row held in the quarantine and imported later by
     /// `retry_quarantine` counts nowhere.
+    ///
+    /// Every row that is not a tombstone clears its record's rejoin mark
+    /// first, whatever its import then comes to — applied, an echo, held
+    /// in the quarantine, waiting on history: the log named the record,
+    /// so the account still has it (`rejoin.rs`).
     fn apply_page(
         &mut self,
         page: &PullResponse,
@@ -314,6 +325,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             let mut rows: u32 = 0;
             let mut records = BTreeSet::new();
             for row in &page.snapshots {
+                if !row.deleted {
+                    store::named_by_reread(db, &row.record_id)?;
+                }
                 if reader.apply_pulled(db, row, own_sequences, resets)? {
                     rows = rows.saturating_add(1);
                     records.insert(row.record_id.clone());
@@ -327,6 +341,40 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.pass_moved.received =
             self.pass_moved.received.saturating_add(rows);
         self.received_records.extend(records);
+        Ok(())
+    }
+
+    /// The log has been read to its end: a note a rejoin marked and no
+    /// row named since is one the account deleted for good while this
+    /// device was away, its tombstone collected. Each ends as that
+    /// tombstone would have ended it, and counts as it would have.
+    ///
+    /// One transaction, and only on a drained pull: a read cut off
+    /// part-way has not seen what it did not reach, and a process
+    /// ending here leaves the marks for the next pull that drains.
+    fn settle_the_reread(&mut self) -> Result<(), SyncError> {
+        let reader = Reader {
+            keyring: &self.keyring,
+            app_version: &self.config.app_version,
+            now_millis: self.clock.now_millis(),
+            settings_id: &self.settings_id,
+            peer: self.peer,
+            note_rows: &self.note_rows,
+            open_records: &self.open_records,
+        };
+        let ended = self.storage.transaction(|db| {
+            let mut ended = BTreeSet::new();
+            for record_id in store::unnamed_by_reread(db)? {
+                if reader.apply_tombstone(db, &record_id)? {
+                    ended.insert(record_id);
+                }
+            }
+            Ok::<_, SyncError>(ended)
+        })?;
+        let count = u32::try_from(ended.len()).unwrap_or(u32::MAX);
+        self.pass_moved.received =
+            self.pass_moved.received.saturating_add(count);
+        self.received_records.extend(ended);
         Ok(())
     }
 

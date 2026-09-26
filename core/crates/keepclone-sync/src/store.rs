@@ -1,6 +1,6 @@
 //! The sync tables, read and written inside a transaction the caller
-//! holds. The schema is migrations 0002 to 0006 in `keepclone-storage`;
-//! what every column means is here.
+//! holds. The schema is migrations 0002 to 0006 and 0008 in
+//! `keepclone-storage`; what every column means is here.
 //!
 //! ```yaml
 //! sync_records:    one row per record this device holds: its document
@@ -12,8 +12,10 @@
 //!                  padded size of the newest checkpoint this device
 //!                  knows of and of the deltas it pushed since; whether
 //!                  this device created the record; a note owing a
-//!                  compaction or a fetch of its rows; and an account
-//!                  record owing a cut
+//!                  compaction or a fetch of its rows; an account
+//!                  record owing a cut; and a note awaiting the log
+//!                  read again after a rejoin (awaiting_reread, written
+//!                  and read only by the four functions that name it)
 //! sync_outbox:     rows sealed and not yet stored, in position order;
 //!                  queued, or held with a reason; a checkpoint that
 //!                  cuts its record's history says so
@@ -34,6 +36,7 @@
 use keepclone_storage::rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::SyncError;
+use crate::header::RecordType;
 use crate::status::{AccountState, HoldReason};
 use crate::wire::{RowKind, StorageFigure};
 
@@ -218,6 +221,58 @@ pub fn records_to_refetch(db: &Connection) -> Result<Vec<String>, SyncError> {
     )?;
     let rows = statement.query_map([], |row| row.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Marks every note the account had when this device was signed out as
+/// awaiting the log read again from the start: stored there
+/// (`delivered_version` set by an import or an ack), and not deleted
+/// here. A note made here and never stored, or a copy a fork made, has
+/// no `delivered_version` and is this device's own to send.
+///
+/// Notes only: for an account record an absence is not a deletion to
+/// act on (ADR-0013's 2026-08-12 entry, ADR-0027 §3).
+pub fn await_reread(db: &Connection) -> Result<(), SyncError> {
+    db.execute(
+        "UPDATE sync_records SET awaiting_reread = 1 WHERE type = ?1 \
+         AND delivered_version IS NOT NULL AND tombstoned = 0",
+        params![RecordType::Note.wire_name()],
+    )?;
+    Ok(())
+}
+
+/// The log named the record: whatever became of the row, the account
+/// still has it.
+pub fn named_by_reread(
+    db: &Connection,
+    record_id: &str,
+) -> Result<(), SyncError> {
+    db.execute(
+        "UPDATE sync_records SET awaiting_reread = 0 \
+         WHERE record_id = ?1 AND awaiting_reread = 1",
+        params![record_id],
+    )?;
+    Ok(())
+}
+
+/// The notes still awaiting the re-read, in id order: once it has
+/// drained, the ones the account deleted while this device was away.
+pub fn unnamed_by_reread(db: &Connection) -> Result<Vec<String>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT record_id FROM sync_records WHERE awaiting_reread = 1 \
+         AND tombstoned = 0 ORDER BY record_id",
+    )?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Whether any note still awaits the re-read.
+pub fn awaits_reread(db: &Connection) -> Result<bool, SyncError> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sync_records \
+             WHERE awaiting_reread = 1 AND tombstoned = 0)",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 /// Whether this device holds any record at all.

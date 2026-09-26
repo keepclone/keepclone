@@ -204,10 +204,11 @@ strand every record the winner has already sealed.
 database carries.
 
 ```yaml
-same account:      the tables stay. The pull position goes back to zero
-                   and a signed-out state is forgotten
-                   (`keepclone_sync::rejoin`), so the log is read again
-                   from the start.
+same account:      the tables stay. The pull position goes back to zero,
+                   a signed-out state is forgotten and every note the
+                   account had is marked (`keepclone_sync::rejoin`), so
+                   the log is read again from the start and what it
+                   never names is found deleted.
 another account:   `clear_account_data` drops every table, `meta` with
                    them, and builds the schema again. Nothing is put
                    back, the device id included.
@@ -227,11 +228,17 @@ and the account it joined hold no id in common from then on. A shell
 that offers a sign-out before a second account is what keeps even the
 first one apart.
 
-**There is no reconciler, deliberately.** A row the device has already
-applied merges into the same state (ADR-0040), and the engine's horizon,
-fork and tombstone machinery already answers a device coming back. What
-this code does is put the cursor back; anything the engine then gets
-wrong is a defect in the engine, not a gap here.
+**The rejoin marks; the engine's pull settles.** A row the device has
+already applied merges into the same state (ADR-0040), and the horizon,
+fork and tombstone machinery answers every record the re-read names.
+What it cannot answer is a note the account deleted for good while the
+device was away, whose tombstone was collected meanwhile: no row names
+it. So the rejoin marks every note the account had, in the transaction
+that puts the cursor back; each page clears the marks of what it names;
+the pull that drains ends each note still marked as its tombstone would
+have, an owed edit kept as a copy; and nothing is pushed until then
+([`sync.md`](sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains)).
+`bind` makes one call and knows none of it.
 
 ## A sign-out is not a revocation
 
@@ -257,8 +264,9 @@ one the user can revoke, and the name they gave it stays with it, since
 the device that comes back is a new row with no name.
 
 Re-enrolling after a revocation is the rejoin above: the same account,
-the same tables, the cursor back to zero — the database was never
-cleared, so the id is the one the account already lists.
+the same tables, the cursor back to zero and every stored note marked
+for the re-read — the database was never cleared, so the id is the one
+the account already lists.
 
 ## The passphrase changes no key
 

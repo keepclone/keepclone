@@ -2,12 +2,14 @@
 //! a real server: the rows of the convergence table
 //! (`doc/design-notes/2026-09-16-one-core-thin-shells.md`), labels and
 //! device names, a fresh device's bootstrap, a device back from behind
-//! the horizon, and an edit sent after another device deleted its note
-//! for good.
+//! the horizon, an edit sent after another device deleted its note for
+//! good, and a device enrolling again after a purge whose tombstone the
+//! backend collected while it was away.
 //!
 //! Every test is `#[ignore]`d, because each needs a backend: bring up a
-//! stack of your own as `backend/README.md` says, never the shared one,
-//! and run
+//! stack of your own as `backend/README.md` says, never the shared one —
+//! running its maintenance every few seconds for the collected purge
+//! (`core/doc/architecture/sync.md`, "The live tests") — and run
 //!
 //! ```text
 //! cd core && KEEPCLONE_SERVER_URL=http://localhost:8102 \
@@ -747,4 +749,102 @@ async fn an_edit_from_elsewhere_lands_in_a_note_this_device_still_holds() {
 
     assert_eq!(text_of(&mut pair.laptop, &id), "oat milk today");
     assert_eq!(text_of(&mut pair.phone, &id), "oat milk today");
+}
+
+// ---- a device back after a purge whose tombstone was collected --------
+
+/// How long the backend's maintenance is given to collect a tombstone.
+/// The stack has to run it every few seconds for this to be enough
+/// (`core/doc/architecture/sync.md`, "The live tests").
+const COLLECTION_WAIT_SECONDS: u64 = 60;
+
+/// Every device on the account but the one asking is revoked: none of
+/// them holds a cursor that keeps a tombstone once the maintenance has
+/// dropped the cursors of devices that are gone.
+async fn revoke_all_but(device: &mut Device) {
+    let listed = device.devices().await.unwrap();
+    for row in listed.iter().filter(|row| !row.current) {
+        assert!(device.revoke_device(&row.id).await.unwrap());
+    }
+}
+
+/// Waits until the account's log holds no row of `record_ids`: the
+/// maintenance collected their tombstones.
+async fn collected(reader: &live_support::LiveDevice, record_ids: &[&str]) {
+    for _ in 0..COLLECTION_WAIT_SECONDS {
+        let log = reader.log().await;
+        let left = log
+            .iter()
+            .any(|row| record_ids.iter().any(|id| row["record_id"] == *id));
+        if !left {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    panic!("no tombstone collected in {COLLECTION_WAIT_SECONDS} s");
+}
+
+/// The laptop is revoked; while it is away the phone deletes two notes
+/// for good and the backend collects both tombstones. Enrolling again,
+/// the laptop re-reads a log that no longer mentions either: the one it
+/// owed nothing of is gone, the one it had typed into comes back as a
+/// note of its own, and nothing reaches the account under either id.
+#[tokio::test]
+#[ignore = "needs a backend: KEEPCLONE_SERVER_URL, maintenance every few s"]
+async fn a_rejoin_after_a_collected_purge_forgets_it_and_keeps_the_edit() {
+    let live = LiveAccount::create().await;
+    let laptop_clock = TestClock::at(DAY_ZERO);
+    let phone_clock = TestClock::at(DAY_ZERO);
+    let laptop_device = live.enrol("laptop").await;
+    let phone_device = live.enrol("phone").await;
+    let mut laptop = laptop_device.open_on(&laptop_clock);
+    let mut phone = phone_device.open_on(&phone_clock);
+    let gone = written_note(&mut laptop, &["gone"]);
+    let edited = written_note(&mut laptop, &["list"]);
+    let kept = written_note(&mut laptop, &["kept"]);
+    pass(&mut laptop).await;
+    pass(&mut phone).await;
+
+    revoke_all_but(&mut phone).await;
+    in_note(&mut laptop, &edited, |laptop| {
+        type_text(laptop, &edited, 4, " bread")
+    });
+    laptop_clock.advance(CADENCE);
+    let refused = laptop.sync_pass().await.unwrap();
+    assert_eq!(refused, PassOutcome::SignedOut);
+    drop(laptop);
+    phone.delete_record(&gone).unwrap();
+    phone.delete_record(&edited).unwrap();
+    for _ in 0..2 {
+        phone_clock.advance(CADENCE);
+        pass(&mut phone).await;
+    }
+    collected(&phone_device, &[&gone, &edited]).await;
+
+    let rejoined = live.enrol_again(&laptop_device).await;
+    let mut laptop = rejoined.open_on(&laptop_clock);
+    laptop_clock.advance(CADENCE);
+    pass(&mut laptop).await;
+    laptop_clock.advance(CADENCE);
+    pass(&mut laptop).await;
+
+    let held = laptop.note_ids().unwrap();
+    assert!(held.contains(&kept), "{held:?}");
+    assert!(!held.contains(&gone), "the purged note came back");
+    assert!(!held.contains(&edited), "the edited note came back");
+    let notices = laptop.fork_notices().unwrap();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(
+        (notices[0].note_id.as_str(), notices[0].cause.as_str()),
+        (edited.as_str(), "deleted_elsewhere")
+    );
+    let copy_id = notices[0].copy_id.clone();
+    assert_eq!(text_of(&mut laptop, &copy_id), "list bread");
+    let log = phone_device.log().await;
+    let revived: Vec<&Value> = log
+        .iter()
+        .filter(|row| row["record_id"] == gone || row["record_id"] == edited)
+        .collect();
+    assert!(revived.is_empty(), "stored under a purged id: {revived:?}");
+    assert!(log.iter().any(|row| row["record_id"] == copy_id));
 }

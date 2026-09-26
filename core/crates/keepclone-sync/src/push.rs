@@ -28,10 +28,19 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// sealed. On a full account, and only once a storage read is due and
     /// shows no room, what goes is each waiting record folded into one
     /// checkpoint — when this sync has pulled, since a checkpoint needs it.
+    ///
+    /// **Nothing goes while a rejoin's re-read is unsettled.** A note it
+    /// has not named yet may be one the account deleted for good, and
+    /// the server, holding nothing of that id any more, would store an
+    /// edit of it as a note (ADR-0013; `rejoin.rs`). A pull that drains
+    /// settles it; one that stops short, on the rail, leaves it here.
     pub(crate) async fn push(
         &mut self,
         checkpoints: Checkpoints,
     ) -> Result<Step, SyncError> {
+        if self.storage.transaction(store::awaits_reread)? {
+            return Ok(ControlFlow::Continue(()));
+        }
         let only_checkpoints = match self.room().await? {
             Room::Some => false,
             Room::NoneAndReadNotDue => return Ok(ControlFlow::Continue(())),

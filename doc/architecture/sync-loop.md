@@ -229,7 +229,7 @@ person here put it there or saw it there, and an edit that is only a
 trashing is dropped with it. The core's trap
 ([`sync.md`](../../core/doc/architecture/sync.md#a-tombstone-forgets-an-owed-edit-unless-the-copy-comes-first))
 has the sequence. A device that finds a purge by absence, after a
-rejoin, is the next section's and is not built.
+rejoin, is the next section's.
 
 ## A device that rejoins starts the log over
 
@@ -238,11 +238,18 @@ rejoin, is the next section's and is not built.
 account the local database is already bound to means the device was signed
 out, and while it was gone the server dropped its cursor, so tombstones
 above its position may be collected and no later pull would mention the
-records they deleted. The core does not build this: the forgotten
-position, the re-read and the reconciliation of what it did not mention
-([ADR-0013](../adr/0013-deletion-via-tombstone-and-purge.md)) are
-specified by the Dart client's `frontend/lib/sync/` and are not in the
-core's engine.
+records they deleted. So the rejoin puts the position back to zero and
+marks every note the account had, in one transaction; each page of the
+re-read clears the mark of every record it names, whatever became of the
+row; and the pull that drains the log ends each note still marked as its
+tombstone would have, keeping an owed edit as a note of its own
+([ADR-0013](../adr/0013-deletion-via-tombstone-and-purge.md)). Nothing is
+pushed while a note is marked, so an owed edit never reaches the server
+under an id the account deleted. A re-read cut off part-way resumes from
+its saved position like any pull; only an account's notes are judged, and
+only those the account stored. The core's trap
+([`sync.md`](../../core/doc/architecture/sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains))
+has the sequence.
 
 ## The loop runs in the foreground only
 

@@ -132,6 +132,28 @@ impl LiveAccount {
             secrets,
         }
     }
+
+    /// The same device enrolled into this account again, over the
+    /// database and secret store it kept: a device the server signed
+    /// out, coming back. Its tables are rejoined, not cleared.
+    pub async fn enrol_again(&self, device: &LiveDevice) -> LiveDevice {
+        device
+            .enrolment()
+            .enrol(&self.url, &self.api_key, Some(&self.recovery_code))
+            .await
+            .expect("the server enrols the device again");
+        let token = device
+            .secrets
+            .peek(DEVICE_TOKEN_ENTRY)
+            .expect("the enrolment stored the new token");
+        LiveDevice {
+            url: self.url.clone(),
+            token,
+            keyring_json: self.keyring_json.clone(),
+            location: device.location.clone(),
+            secrets: device.secrets.clone(),
+        }
+    }
 }
 
 /// One device: a database file, and the account opened over it on demand,
