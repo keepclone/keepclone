@@ -1090,6 +1090,7 @@ void main() {
       check(note.client.commands.whereType<Command_Trash>()).isEmpty();
       expect(find.text('Delete note?'), findsNothing);
       expect(find.byType(NoteEditorScreen), findsOneWidget);
+      expect(find.text(_trashNotice), findsNothing);
     });
 
     testWidgets('a tap outside the question trashes nothing and keeps the '
@@ -1104,6 +1105,7 @@ void main() {
       check(note.client.commands.whereType<Command_Trash>()).isEmpty();
       expect(find.text('Delete note?'), findsNothing);
       expect(find.byType(NoteEditorScreen), findsOneWidget);
+      expect(find.text(_trashNotice), findsNothing);
     });
 
     testWidgets('a window that cannot be read asks nothing, trashes nothing '
@@ -1120,6 +1122,7 @@ void main() {
       );
       check(note.client.commands.whereType<Command_Trash>()).isEmpty();
       expect(find.byType(NoteEditorScreen), findsOneWidget);
+      expect(find.text(_trashNotice), findsNothing);
     });
 
     testWidgets('a note trashed elsewhere while it asks is not trashed '
@@ -1135,6 +1138,7 @@ void main() {
       check(note.client.commands.whereType<Command_Trash>()).isEmpty();
       expect(find.byType(NoteEditorScreen), findsOneWidget);
       check(_bodyField(tester).readOnly).isTrue();
+      expect(find.text(_trashNotice), findsNothing);
     });
 
     testWidgets("a trashed note's sheet offers Restore and Delete forever, "
@@ -1149,6 +1153,151 @@ void main() {
 
       expect(find.text('Delete forever?'), findsOneWidget);
       expect(find.text('Delete note?'), findsNothing);
+    });
+  });
+
+  group('the screen beneath says the trash, and offers Undo', () {
+    testWidgets('Delete in the question closes the editor, and the screen '
+        'beneath says the note moved to trash, with Undo', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+
+      await _trashFromTheEditor(tester);
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text('write a note'), findsOneWidget);
+      expect(find.text(_trashNotice), findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, 'Undo'), findsOneWidget);
+    });
+
+    testWidgets('Undo sends one Restore naming the note, after its Trash, '
+        'and the notice goes', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _trashFromTheEditor(tester);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      final commands = note.client.commands;
+      final restores = commands.whereType<Command_Restore>();
+      check(restores.map((restore) => restore.noteId)).deepEquals([_noteId]);
+      check(commands.indexOf(restores.single)).isGreaterThan(
+        commands.indexOf(commands.whereType<Command_Trash>().single),
+      );
+      expect(find.text(_trashNotice), findsNothing);
+    });
+
+    testWidgets('Undo on a note deleted forever meanwhile says so', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _trashFromTheEditor(tester);
+
+      note.deletedForever();
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('This note was deleted forever.'), findsOneWidget);
+      expect(find.text(_trashNotice), findsNothing);
+    });
+
+    testWidgets('Undo the core refuses otherwise says the note could not be '
+        'restored', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _trashFromTheEditor(tester);
+
+      note.refusesRestore = _fault;
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('That note could not be restored. Try again.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Undo the core does not answer says the core could not be '
+        'reached', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _trashFromTheEditor(tester);
+
+      note.stops = (command) => command is Command_Restore;
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('The app could not reach its own core. Try again.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('back pressed while the Trash is out closes the editor '
+        'once, and the notice still shows over the screen beneath', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      final gate = _Gate(note.client)..holdsTrash = true;
+      await _pumpPushed(tester, note, core: gate);
+      await _trashFromTheEditor(tester);
+      check(note.client.commands.whereType<Command_Trash>()).length.equals(1);
+
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      gate.release();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text('write a note'), findsOneWidget);
+      expect(find.text(_trashNotice), findsOneWidget);
+    });
+
+    testWidgets('a Trash the core refuses is followed by no notice', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk')..refusesTrash = _fault;
+      await _pumpPushed(tester, note);
+
+      await _trashFromTheEditor(tester);
+
+      check(note.client.commands.whereType<Command_Trash>()).length.equals(1);
+      expect(find.text(_trashNotice), findsNothing);
+      expect(find.text('Undo'), findsNothing);
+    });
+
+    testWidgets('the notice replaces a snackbar already up', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _deleteFromTheMoreSheet(tester);
+      _messenger(tester).showSnackBar(
+        const SnackBar(
+          content: Text('an earlier word'),
+          duration: Duration(minutes: 1),
+        ),
+      );
+
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('an earlier word'), findsNothing);
+      expect(find.text(_trashNotice), findsOneWidget);
+    });
+
+    testWidgets('the notice goes by itself with nothing pressed', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _trashFromTheEditor(tester);
+      expect(find.text(_trashNotice), findsOneWidget);
+
+      await _outlastTheSnackBar(tester);
+
+      expect(find.text(_trashNotice), findsNothing);
+      check(note.client.commands.whereType<Command_Restore>()).isEmpty();
     });
   });
 
@@ -1296,10 +1445,14 @@ ScaffoldMessengerState _messenger(WidgetTester tester) =>
 
 /// The editor on a route of its own, so backing out has somewhere to go
 /// and the snackbar has somewhere to land.
-Future<void> _pumpPushed(WidgetTester tester, _Note note) async {
+Future<void> _pumpPushed(
+  WidgetTester tester,
+  _Note note, {
+  CoreClient? core,
+}) async {
   await tester.pumpWidget(
     MaterialApp(
-      home: _Host(core: note.client, noteId: _noteId),
+      home: _Host(core: core ?? note.client, noteId: _noteId),
     ),
   );
   await tester.tap(find.text('write a note'));
@@ -1354,6 +1507,16 @@ Future<void> _deleteFromTheMoreSheet(WidgetTester tester) async {
   await tester.tap(find.widgetWithText(ListTile, 'Delete'));
   await tester.pumpAndSettle();
 }
+
+/// The more sheet's Delete, and Delete in the question it asks.
+Future<void> _trashFromTheEditor(WidgetTester tester) async {
+  await _deleteFromTheMoreSheet(tester);
+  await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+  await tester.pumpAndSettle();
+}
+
+/// What the screen beneath says once the editor has trashed the note.
+const _trashNotice = 'Note moved to trash';
 
 /// The list's sentence for one note, word for word.
 String _trashSentence(int days) =>
@@ -1453,6 +1616,18 @@ final class _Note {
   var trashWindowDays = 14;
   var refusesTrashWindow = false;
 
+  /// What `Trash` and `Restore` are refused with, from when it is set.
+  Failure? refusesTrash;
+  Failure? refusesRestore;
+
+  /// The note deleted for good meanwhile, on another device: `Trash`
+  /// and `Restore` are refused as the core refuses a note it no longer
+  /// holds.
+  void deletedForever() {
+    refusesTrash = const Failure.noSuchNote(noteId: _noteId);
+    refusesRestore = const Failure.noSuchNote(noteId: _noteId);
+  }
+
   /// Which commands meet a core whose actor has stopped, from when it
   /// is set: each throws `CoreUnavailable(stopped)` where its reply
   /// would be, as the bridge's typed calls meet it. Null answers all.
@@ -1471,7 +1646,14 @@ final class _Note {
           ? const Reply.refused(failure: Failure.internal(message: 'no'))
           : Reply.trashWindow(days: trashWindowDays),
     Command_Note() => _read(),
-    Command_Restore() => _restored(),
+    Command_Trash() => switch (refusesTrash) {
+      final refusal? => Reply.refused(failure: refusal),
+      null => const Reply.done(),
+    },
+    Command_Restore() => switch (refusesRestore) {
+      final refusal? => Reply.refused(failure: refusal),
+      null => _restored(),
+    },
     Command_Edit() => _edited(),
     Command_HoldCaret() => const Reply.caretHeld(anchorId: 1),
     Command_ResolveCaret() => _resolved(),
@@ -1576,17 +1758,25 @@ final class _Note {
   }
 }
 
-/// The shared fake with its reads of the note held back, so a test can
-/// look at the frames before the first one answers.
+/// The shared fake with its reads of the note, or its `Trash`, held
+/// back, so a test can look at the frames before the answer lands.
 final class _Gate implements CoreClient {
   _Gate(this.inner);
 
   final FakeCoreClient inner;
   var holdsReads = false;
+  var holdsTrash = false;
   final _gates = <Completer<void>>[];
+
+  bool _holds(Command command) => switch (command) {
+    Command_Note() => holdsReads,
+    Command_Trash() => holdsTrash,
+    _ => false,
+  };
 
   void release() {
     holdsReads = false;
+    holdsTrash = false;
     for (final gate in _gates) {
       gate.complete();
     }
@@ -1599,7 +1789,7 @@ final class _Gate implements CoreClient {
   @override
   Sent send(Command command) {
     final sent = inner.send(command);
-    if (command is! Command_Note || !holdsReads) {
+    if (!_holds(command)) {
       return sent;
     }
     final gate = Completer<void>();

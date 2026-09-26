@@ -3,10 +3,10 @@
 device or emulator through adb.
 
 It walks the golden path in the order a new user meets it -- enrol, create,
-edit, format, label, restart, sync, delete, trash, sync -- against a real
-server, and it is the only check that exercises the shell as shipped over
-the real core. Everything else stubs out the device, the core or the
-network.
+edit, format, label, restart, sync, delete, undo, delete, trash, sync --
+against a real server, and it is the only check that exercises the shell
+as shipped over the real core. Everything else stubs out the device, the
+core or the network.
 
 **Two kinds of assertion, deliberately kept apart.** The screens are read
 from the accessibility tree (uiautomator dumps), because that is what the
@@ -109,6 +109,10 @@ DELETE = "Delete"
 # Its own action is called "Delete" too, but the sheet is gone by the time
 # it is up, so the second tap needs only something to wait for.
 TRASH_QUESTION = "Delete note?"
+# What the screen beneath says once the editor has trashed the note, and
+# the action beside it.
+TRASH_NOTICE = "Note moved to trash"
+UNDO = "Undo"
 OPEN_DRAWER = "Open navigation menu"
 TRASH = "Trash"
 BACK = "Back"
@@ -903,9 +907,39 @@ def leave_sync_screen(device: Device) -> None:
 
 
 def step_delete(device: Device) -> None:
-    """Opens the note and moves it to the trash from the more sheet,
-    through the question the editor asks first."""
-    step("Opening the note again")
+    """Moves the note to the trash from the editor's more sheet, through
+    the question the editor asks first; takes that back once with the
+    notice's Undo, and sees the note return to the list; then trashes it
+    again, which is what the steps after this one read."""
+    _open_the_note(device, "Opening the note again")
+    tree = _delete_from_the_editor(device)
+
+    step("Taking it back with the notice's Undo")
+    # Tapped from the tree that saw the notice: the notice is up for
+    # seconds, and a second dump could outlast it.
+    device.tap(*center(find_labelled(tree, UNDO)))
+    tree = wait_for_ui(
+        device,
+        lambda t: TITLE_TEXT in visible_text(t)
+        and TRASH_NOTICE not in visible_text(t),
+        timeout=12.0,
+    )
+    require(
+        TITLE_TEXT in visible_text(tree)
+        and TRASH_NOTICE not in visible_text(tree),
+        "the note did not come back to the list after Undo, or the notice "
+        "stayed up",
+        device,
+        "undo_did_not_restore",
+    )
+    ok("Undo put the note back on the list")
+
+    _open_the_note(device, "Opening the note once more")
+    _delete_from_the_editor(device)
+
+
+def _open_the_note(device: Device, what: str) -> None:
+    step(what)
     tree = require_visible(
         device, TITLE_TEXT, "the note is not on the list to reopen",
         timeout=12.0,
@@ -922,6 +956,10 @@ def step_delete(device: Device) -> None:
         "editor_never_reopened",
     )
 
+
+def _delete_from_the_editor(device: Device) -> ET.ElementTree:
+    """More, Delete, and Delete in the question; answers the tree that
+    shows the notice with its Undo, the note off the list beneath it."""
     step("Deleting it to the trash")
     device.hide_keyboard()
     tap_control_until(
@@ -938,18 +976,30 @@ def step_delete(device: Device) -> None:
         timeout=12.0,
     )
     tap_labelled(device, DELETE)
+    # Dumps back to back: the notice is up for about four seconds, and a
+    # dump on a loaded host can take most of that.
     tree = wait_for_ui(
-        device,
-        lambda t: not editor_is_open(t) and TITLE_TEXT not in visible_text(t),
-        timeout=12.0,
+        device, _trashed_with_notice, timeout=12.0, interval=0.0
     )
     require(
-        not editor_is_open(tree) and TITLE_TEXT not in visible_text(tree),
-        "the editor did not close, or the deleted note is still on the list",
+        _trashed_with_notice(tree),
+        f"the editor did not close, the deleted note is still on the list, "
+        f"or there is no {TRASH_NOTICE!r} notice with {UNDO!r}",
         device,
-        "still_on_list",
+        "no_trash_notice",
     )
-    ok("the note was moved to the trash and left the notes list")
+    ok("the note left the notes list, and the list offers Undo")
+    return tree
+
+
+def _trashed_with_notice(tree: ET.ElementTree) -> bool:
+    text = visible_text(tree)
+    return (
+        not editor_is_open(tree)
+        and TITLE_TEXT not in text
+        and TRASH_NOTICE in text
+        and find_labelled(tree, UNDO) is not None
+    )
 
 
 def step_trash(device: Device) -> None:

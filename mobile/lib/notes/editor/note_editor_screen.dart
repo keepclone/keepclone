@@ -8,6 +8,7 @@ import 'package:keepclone/core/core_bindings.dart'
         Failure_LabelNameEmpty,
         Failure_LabelNameInUse,
         Failure_NoSuchLabel,
+        Failure_NoSuchNote,
         Failure_SignedOut,
         Label;
 import 'package:keepclone/core/core_client.dart';
@@ -796,11 +797,28 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// and leaves only on a yes. A note trashed elsewhere while it asks
   /// is not sent again and keeps the editor: the lock has said so,
   /// with Restore.
+  ///
+  /// A trash the core took is followed by the notice and its Undo, over
+  /// whatever pushed the editor: the list, or the sync screen. The
+  /// question stays before it because the note leaves every device and
+  /// the Undo is gone in seconds. A gone close has said its own
+  /// sentence, and a refused trash is offered nothing to undo.
+  ///
+  /// The messenger, the navigator and the route are taken first: after
+  /// a pop this context reaches none of them. The route is popped only
+  /// while it is still the current one — back pressed while the `Trash`
+  /// is out has popped it already, and the route stays mounted through
+  /// its exit, so a second pop would take the screen beneath with it.
+  /// Whoever popped, the person is beneath with the note trashed, so
+  /// the notice follows either way.
   Future<void> _trash() async {
     if (_editor.unreadable) {
       _sayItCannotBeRead();
       return;
     }
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
     final int windowDays;
     try {
       windowDays = await widget.core.trashWindow();
@@ -815,11 +833,63 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       windowDays: windowDays,
     );
     if (!going || !_editable) return;
-    await _editor.trashIt();
-    // As in [_leave]: a gone close may have popped this route already.
-    if (mounted && !_closingGone) {
-      Navigator.of(context).pop();
+    final taken = await _editor.trashIt();
+    if (_closingGone) return;
+    if (route != null && route.isCurrent) {
+      navigator.pop();
     }
+    if (taken) {
+      _sayMovedToTrash(messenger, core: widget.core, noteId: widget.noteId);
+    }
+  }
+
+  /// Built from the core and the id alone: the Undo is pressed after
+  /// this screen has gone, and must not reach back into its state.
+  /// `persist: false`, as the list's own, because a snackbar carrying
+  /// an action persists by default.
+  static void _sayMovedToTrash(
+    ScaffoldMessengerState messenger, {
+    required CoreClient core,
+    required String noteId,
+  }) {
+    messenger
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          persist: false,
+          content: const Text('Note moved to trash'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () => unawaited(_undoTheTrash(messenger, core, noteId)),
+          ),
+        ),
+      );
+  }
+
+  /// The Undo is a `Restore`, which reaches every device like any
+  /// other; the closed session is not reopened for it. Only what went
+  /// wrong is said: a restored note is back on the screen beneath.
+  static Future<void> _undoTheTrash(
+    ScaffoldMessengerState messenger,
+    CoreClient core,
+    String noteId,
+  ) async {
+    final String sentence;
+    try {
+      await core.restore(noteId);
+      return;
+    } on CoreRefused catch (refused) {
+      if (refused.failure is Failure_NoSuchNote) {
+        sayItWasDeletedForever(messenger, actLost: false);
+        return;
+      }
+      sentence = 'That note could not be restored. Try again.';
+    } on Object {
+      sentence = _coreIsGone;
+    }
+    messenger
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(sentence)));
   }
 
   Future<void> _confirmDeleteForever() async {

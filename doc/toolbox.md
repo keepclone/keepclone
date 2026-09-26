@@ -962,7 +962,8 @@ kill -USR2 $(cat /tmp/run.pid)
 [`mobile/tool/golden_path_check.py`](../mobile/tool/golden_path_check.py)
 
 Drives the whole golden path on a connected device or emulator — enrol,
-create a note, edit it, format it, label it, trash it, and sync each of
+create a note, edit it, format it, label it, trash it (undoing that
+once from the notice before trashing it again), and sync each of
 those — reading the screens through `adb` and the results out of the
 core's own SQLite file on the device. It is the only check that sees
 what a person sees, which is the class of defect the widget tests

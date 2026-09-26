@@ -465,12 +465,15 @@ class OpenNoteEditor extends ChangeNotifier {
     await _asked(() => _core.closeNote(noteId));
   }
 
-  Future<void> _asked(Future<void> Function() call) async {
+  /// Sends [call], and answers whether the core took it.
+  Future<bool> _asked(Future<void> Function() call) async {
     try {
       await call();
+      return true;
     } on CoreRefused {
       // The session or the note is already in the state this was
       // taking it to.
+      return false;
     }
   }
 
@@ -1604,18 +1607,22 @@ class OpenNoteEditor extends ChangeNotifier {
     }
   }
 
-  /// Puts the note in the trash. The screen pops after it, so nothing
-  /// is re-read.
-  Future<void> trashIt() => _leaving(() => _core.trash(noteId));
+  /// Puts the note in the trash, and answers whether the core took it:
+  /// false when it refused, which is what the screen's undo offer
+  /// follows. The screen pops after it, so nothing is re-read. A core
+  /// that does not answer throws.
+  Future<bool> trashIt() => _leaving(() => _core.trash(noteId));
 
-  Future<void> deleteForever() => _leaving(() => _core.deleteForever(noteId));
+  Future<void> deleteForever() async {
+    await _leaving(() => _core.deleteForever(noteId));
+  }
 
-  Future<void> _leaving(Future<void> Function() asked) async {
+  Future<bool> _leaving(Future<void> Function() asked) async {
     // The screen pops after this and its `leave` must not discard as
     // well, so the way out is taken here rather than left to it.
     _left = true;
     await _closeSession();
-    await _asked(asked);
+    return _asked(asked);
   }
 
   /// The note as the core has it now, drawing nothing from it: what

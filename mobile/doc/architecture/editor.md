@@ -661,7 +661,8 @@ animation. A `NoSuchNote` for the reopen queued ahead of their
 a second pop from them would take the list with it — a black screen
 with nowhere for the sentence to land. So `_leave`, `_trash` and
 `_confirmDeleteForever` read the screen's closing flag, not only
-`mounted`, before they pop.
+`mounted`, before they pop. `_trash` also pops only while its route is
+the current one, because back can pop it while the `Trash` is out.
 
 The editor learns nothing of a copy: where the pass kept
 one, its `NoticeRaised` is `SyncRunning`'s, which runs while the editor
@@ -828,13 +829,43 @@ clock when the sheet opens and not redrawn while it is up.
 A live note's Delete asks the list's question before anything is sent:
 "Delete note?", and that the note leaves every device after the
 account's window, the number `TrashWindow` answers. Delete there trashes
-and leaves; Cancel, or a tap outside, stays. Keep asks nothing and
-offers Undo on the list afterwards; this shell asks, because the note
-leaves every device at once and nothing offers an Undo once the editor
-has left. It is one function, `confirmTrashNotes`, so the editor and the
-list's batch trash say the same words; it lives in the editor because
-the list already reaches the editor and the editor never reaches the
-list.
+and leaves; Cancel, or a tap outside, stays. It is one function,
+`confirmTrashNotes`, so the editor and the list's batch trash say the
+same words; it lives in the editor because the list already reaches the
+editor and the editor never reaches the list.
+
+**Then the screen beneath says "Note moved to trash", with Undo**, as
+Keep's list does after its editor's Delete. Keep asks nothing first;
+this shell still asks, because the note leaves every device at once and
+a snackbar's Undo is gone in seconds, and the list's batch trash asks
+too — the two trashes agree. The editor says the notice itself, over
+the messenger it took before the pop, so it lands on whatever pushed it:
+the list, or the sync screen's "Open note". The Undo is a `Restore` on
+the note's id, built from the core and the id alone — the session is
+closed and the screen disposed by the time it is pressed — and it
+reaches every device like any restore.
+
+```yaml
+Undo:                       Restore; a restored note is back where it
+                            was, and nothing more is said
+Undo on a note deleted forever meanwhile:
+                            NoSuchNote; "This note was deleted forever."
+Undo refused otherwise:     "That note could not be restored. Try
+                            again."
+Undo with no answer:        the editor's "The app could not reach its
+                            own core. Try again."
+a Trash the core refused:   the editor leaves, and offers nothing to
+                            undo
+a gone close popped first:  its own "This note was deleted forever.",
+                            and no notice
+back pressed while the Trash is out:
+                            back pops the editor; the trash pops
+                            nothing more, since its route is no longer
+                            the current one, and the notice follows
+                            the taken trash all the same
+dismissal:                  the list's rules — it replaces whatever is
+                            up, persist: false so it goes by itself
+```
 
 ```yaml
 the window cannot be read:  nothing asked, nothing sent; the list's
