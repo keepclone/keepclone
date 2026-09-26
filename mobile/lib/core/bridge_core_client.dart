@@ -15,8 +15,8 @@ import 'secure_store_adapter.dart';
 /// once the previous one's reply has completed, with a value or an
 /// error; the three commands answered by a call of their own go beside
 /// the lane ([send]). frb
-/// runs each `dispatch` on its own pool worker and two of them race to
-/// the actor's mailbox, and their replies race back
+/// runs each `dispatch` as a task of its own on its async runtime and
+/// two of them race to the actor's mailbox, and their replies race back
 /// (`core/doc/architecture/bindings.md`, "Two `dispatch` calls are not
 /// ordered by frb"); the editor sends every keystroke unawaited and
 /// counts the next one's offsets as if the last had landed. Waiting for

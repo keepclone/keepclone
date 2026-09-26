@@ -51,6 +51,7 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{
     UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
 };
+use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, LocalSet};
 
 use crate::api::CoreUnavailable;
@@ -74,7 +75,8 @@ enum Envelope<A = Arrival> {
         /// Boxed because a `Command` is several times the size of the
         /// other variants and every message would otherwise be that wide.
         command: Box<Command>,
-        answer: Sender<Reply>,
+        /// A oneshot, which the dispatch awaits rather than blocks on.
+        answer: oneshot::Sender<Reply>,
     },
     Resubscribe {
         sink: Box<dyn EventSink>,
@@ -127,18 +129,23 @@ impl Actor {
 }
 
 impl<A> Actor<A> {
-    pub(crate) fn dispatch(
+    /// Posts the command and awaits its answer. **The wait holds no
+    /// thread**: a command parked on its call answers when the network
+    /// does, and until then it is a future on frb's async runtime, not a
+    /// worker blocked on a channel — so however many are parked, the
+    /// runtime is free for the next command.
+    pub(crate) async fn dispatch(
         &self,
         command_id: u32,
         command: Command,
     ) -> Result<Reply, CoreUnavailable> {
-        let (answer, reply) = mpsc::channel();
+        let (answer, reply) = oneshot::channel();
         self.post(Envelope::Dispatch {
             command_id,
             command: Box::new(command),
             answer,
         })?;
-        reply.recv().map_err(|_| CoreUnavailable::stopped())
+        reply.await.map_err(|_| CoreUnavailable::stopped())
     }
 
     pub(crate) fn resubscribe(
@@ -195,14 +202,18 @@ pub(crate) fn start(
 }
 
 /// One command, its answer, and its events already on the sink.
-pub(crate) fn dispatch(
+///
+/// The slot's guard is a temporary of the first statement, so it is
+/// dropped before the await: the future has to be `Send` for frb's
+/// runtime, and a `std` guard held across the wait would not be.
+pub(crate) async fn dispatch(
     command_id: u32,
     command: Command,
 ) -> Result<Reply, CoreUnavailable> {
     let actor = actor_slot()
         .clone()
         .ok_or_else(CoreUnavailable::not_started)?;
-    actor.dispatch(command_id, command)
+    actor.dispatch(command_id, command).await
 }
 
 fn actor_slot() -> MutexGuard<'static, Option<Actor>> {
@@ -349,7 +360,7 @@ struct Serving<S: Served> {
     calls: BTreeMap<u64, JoinHandle<()>>,
     /// The reply channel of each parked command, by the id its `Later`
     /// named.
-    replies: BTreeMap<u64, Sender<Reply>>,
+    replies: BTreeMap<u64, oneshot::Sender<Reply>>,
 }
 
 impl<S: Served> Serving<S> {
@@ -483,7 +494,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use std::pin::Pin;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
     use std::sync::mpsc::Receiver;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -495,7 +506,6 @@ mod tests {
     use keepclone_core::{
         ACCOUNT_SETTINGS_ID_KEY, DEVICE_TOKEN_ENTRY, KEYRING_ENTRY,
     };
-    use tokio::sync::oneshot;
 
     use super::*;
     use crate::api::{
@@ -569,7 +579,7 @@ mod tests {
         let sink = Recorder::default();
         let actor = serving_a_stand_in(&holds, &sink);
         let listing = dispatched_in_the_background(&actor, 1, Command::Devices);
-        wait_until(&holds.parked);
+        assert_eq!(holds.parked_within(1), 1, "the list parked");
 
         let typed = answered_within(&actor, 2, a_keystroke());
         let listed_meanwhile = listing.try_recv().is_ok();
@@ -579,6 +589,45 @@ mod tests {
         assert!(!listed_meanwhile, "the list waits for its call");
         let listed = listing.recv_timeout(A_WHILE).unwrap().unwrap();
         assert_eq!(listed, Reply::Devices { devices: vec![] });
+    }
+
+    /// **A parked command holds no thread while it waits.** More
+    /// downloads are parked than the executor running the dispatches has
+    /// threads, as a screen of tiles parks more than a phone has cores;
+    /// a keystroke dispatched after them on the same executor is answered
+    /// while none of them has been, and each is answered with its own
+    /// bytes once its call comes back. A dispatch that blocked its thread
+    /// until its reply left none for the keystroke, and this fails.
+    #[test]
+    fn a_keystroke_is_answered_while_more_downloads_park_than_threads() {
+        let holds = Holds::new();
+        let sink = Recorder::default();
+        let actor = serving_a_stand_in(&holds, &sink);
+        let executor = Executor::of(EXECUTOR_THREADS);
+        let downloads: Vec<_> = (0..DOWNLOADS)
+            .map(|n| {
+                executor.dispatch(&actor, 10 + u32::from(n), a_download(n))
+            })
+            .collect();
+        let parked = holds.parked_within(usize::from(DOWNLOADS));
+
+        let typed = executor.dispatch(&actor, 20, a_keystroke());
+        let typed = typed.recv_timeout(A_WHILE).ok().and_then(Result::ok);
+        let answered_meanwhile = downloads
+            .iter()
+            .filter(|download| download.try_recv().is_ok())
+            .count();
+        for n in 0..DOWNLOADS {
+            holds.release(Held::Download(n));
+        }
+
+        assert_eq!(typed, Some(Reply::Done), "the keystroke waited");
+        assert_eq!(parked, usize::from(DOWNLOADS));
+        assert_eq!(answered_meanwhile, 0, "a download waits for its call");
+        for (n, download) in (0..DOWNLOADS).zip(&downloads) {
+            let bytes = download.recv_timeout(A_WHILE).unwrap().unwrap();
+            assert_eq!(bytes, Reply::Bytes { bytes: vec![n] });
+        }
     }
 
     /// A cancel drops the call: it is never polled again, so its answer
@@ -619,6 +668,14 @@ mod tests {
         }
     }
 
+    /// A picture's bytes; the stand-in reads its hash as the download's
+    /// index and answers with that index as the bytes.
+    fn a_download(n: u8) -> Command {
+        Command::AttachmentBytes {
+            hash: n.to_string(),
+        }
+    }
+
     fn record_ended(command_id: u32) -> CoreEvent {
         CoreEvent::PassFinished {
             command_id,
@@ -642,36 +699,50 @@ mod tests {
         }
     }
 
-    /// The three calls the stand-in makes, each held until the test
-    /// releases it; the ticket each carries is its index.
+    /// The calls the stand-in makes, each held until the test releases
+    /// it; the ticket each carries is its index.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Held {
         Transfer,
         Record,
         Devices,
+        /// A picture's download, by its index below [`DOWNLOADS`].
+        Download(u8),
     }
 
-    const EVERY_HELD: [Held; 3] = [Held::Transfer, Held::Record, Held::Devices];
+    /// More than [`EXECUTOR_THREADS`], and so more parked commands than
+    /// the executor dispatching them has threads.
+    const DOWNLOADS: u8 = 4;
+    const EXECUTOR_THREADS: usize = 2;
+    const EVERY_HELD: usize = 3 + DOWNLOADS as usize;
 
     impl Held {
         fn ticket(self) -> u64 {
-            self as u64
+            match self {
+                Held::Transfer => 0,
+                Held::Record => 1,
+                Held::Devices => 2,
+                Held::Download(n) => 3 + u64::from(n),
+            }
+        }
+
+        fn is_a_pass(self) -> bool {
+            matches!(self, Held::Transfer | Held::Record)
         }
     }
 
-    /// What the test holds of the stand-in: one release per call, and
-    /// whether each call's answer landed.
+    /// What the test holds of the stand-in: one release per call,
+    /// whether each call's answer landed, and how many commands parked.
     struct Holds {
         releases: Mutex<Vec<Option<oneshot::Sender<()>>>>,
         waits: Mutex<Option<Vec<oneshot::Receiver<()>>>>,
-        landed: Arc<[AtomicBool; 3]>,
-        parked: Arc<AtomicBool>,
+        landed: Arc<[AtomicBool; EVERY_HELD]>,
+        parked: Arc<AtomicUsize>,
     }
 
     impl Holds {
         fn new() -> Self {
-            let (releases, waits) = EVERY_HELD
-                .iter()
+            let (releases, waits) = (0..EVERY_HELD)
                 .map(|_| oneshot::channel())
                 .map(|(release, wait)| (Some(release), wait))
                 .unzip();
@@ -694,18 +765,31 @@ mod tests {
             let index = usize::try_from(held.ticket()).unwrap();
             self.landed[index].load(Ordering::SeqCst)
         }
+
+        /// How many commands had parked once `count` had, or once
+        /// [`A_WHILE`] was up: a count short of it is for the test to
+        /// assert, after it has released what it holds.
+        fn parked_within(&self, count: usize) -> usize {
+            let started = Instant::now();
+            while self.parked.load(Ordering::SeqCst) < count
+                && started.elapsed() < A_WHILE
+            {
+                thread::sleep(Duration::from_millis(5));
+            }
+            self.parked.load(Ordering::SeqCst)
+        }
     }
 
     type StandInCall = Pin<Box<dyn Future<Output = u64>>>;
 
     /// A session whose record pass and transfer each park on a call that
-    /// waits for the test, whose device list is parked the same way, and
-    /// whose lifecycle event cancels both passes; every other command
-    /// answers `Done`.
+    /// waits for the test, whose device list and downloads are parked the
+    /// same way, and whose lifecycle event cancels both passes; every
+    /// other command answers `Done`.
     struct StandIn {
         waits: Vec<Option<oneshot::Receiver<()>>>,
-        landed: Arc<[AtomicBool; 3]>,
-        parked: Arc<AtomicBool>,
+        landed: Arc<[AtomicBool; EVERY_HELD]>,
+        parked: Arc<AtomicUsize>,
         /// Each call in flight, and the command it answers for.
         in_flight: BTreeMap<u64, u32>,
         waiting: Vec<(u64, StandInCall)>,
@@ -732,12 +816,22 @@ mod tests {
                     ticket
                 }),
             ));
-            match held {
-                Held::Devices => {
-                    self.parked.store(true, Ordering::SeqCst);
-                    Answering::Later { parked: ticket }
-                }
-                _ => Answering::now(Reply::Accepted),
+            if held.is_a_pass() {
+                return Answering::now(Reply::Accepted);
+            }
+            self.parked.fetch_add(1, Ordering::SeqCst);
+            Answering::Later { parked: ticket }
+        }
+
+        /// A parked command's reply: the device list, or a download's
+        /// bytes, which are its index.
+        fn reply_to(ticket: u64) -> Reply {
+            if ticket == Held::Devices.ticket() {
+                return Reply::Devices { devices: vec![] };
+            }
+            let index = ticket - Held::Download(0).ticket();
+            Reply::Bytes {
+                bytes: vec![u8::try_from(index).unwrap()],
             }
         }
 
@@ -752,8 +846,8 @@ mod tests {
                     });
                 }
             }
-            self.waiting
-                .retain(|(ticket, _)| *ticket == Held::Devices.ticket());
+            let passes = [Held::Transfer.ticket(), Held::Record.ticket()];
+            self.waiting.retain(|(ticket, _)| !passes.contains(ticket));
             cancelled
         }
     }
@@ -777,6 +871,10 @@ mod tests {
                 Command::Devices => {
                     (self.park(Held::Devices, command_id), Vec::new())
                 }
+                Command::AttachmentBytes { hash } => {
+                    let download = Held::Download(hash.parse().unwrap());
+                    (self.park(download, command_id), Vec::new())
+                }
                 Command::Lifecycle { .. } => {
                     (Answering::now(Reply::Done), self.cancel())
                 }
@@ -796,8 +894,7 @@ mod tests {
                     vec![record_ended(command_id)]
                 }
                 Some(_) => {
-                    let devices = Reply::Devices { devices: vec![] };
-                    self.answers.push((ticket, devices));
+                    self.answers.push((ticket, Self::reply_to(ticket)));
                     Vec::new()
                 }
                 None => Vec::new(),
@@ -852,9 +949,17 @@ mod tests {
         let commanding = actor.clone();
         let (told, answered) = mpsc::channel();
         thread::spawn(move || {
-            let _ = told.send(commanding.dispatch(command_id, command));
+            let dispatching = commanding.dispatch(command_id, command);
+            let _ = told.send(awaited(dispatching));
         });
         answered
+    }
+
+    /// A dispatch driven to its answer on the calling thread.
+    fn awaited(
+        dispatching: impl Future<Output = Result<Reply, CoreUnavailable>>,
+    ) -> Result<Reply, CoreUnavailable> {
+        runtime().unwrap().block_on(dispatching)
     }
 
     /// The answer, if it came within [`A_WHILE`]: a loop that is not
@@ -880,11 +985,46 @@ mod tests {
             .expect("the actor answered within the bound")
     }
 
-    fn wait_until(flag: &AtomicBool) {
-        let started = Instant::now();
-        while !flag.load(Ordering::SeqCst) {
-            assert!(started.elapsed() < A_WHILE, "it never happened");
-            thread::sleep(Duration::from_millis(5));
+    /// A multi-thread tokio runtime of a few workers, standing in for the
+    /// one frb runs `dispatch` on (`core/doc/architecture/bindings.md`).
+    /// It is shut down without waiting for its tasks: one still blocked
+    /// on its thread when an assertion fails would otherwise hold the
+    /// test at its end rather than let it fail.
+    struct Executor(Option<Runtime>);
+
+    impl Executor {
+        fn of(threads: usize) -> Self {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(threads)
+                .build()
+                .unwrap();
+            Self(Some(runtime))
+        }
+
+        /// The command, dispatched as a task on this runtime; its answer
+        /// arrives on the receiver.
+        fn dispatch<A: Send + 'static>(
+            &self,
+            actor: &Actor<A>,
+            command_id: u32,
+            command: Command,
+        ) -> Receiver<Result<Reply, CoreUnavailable>> {
+            let commanding = actor.clone();
+            let (told, answered) = mpsc::channel();
+            let runtime = self.0.as_ref().unwrap();
+            runtime.spawn(async move {
+                let answer = commanding.dispatch(command_id, command).await;
+                let _ = told.send(answer);
+            });
+            answered
+        }
+    }
+
+    impl Drop for Executor {
+        fn drop(&mut self) {
+            if let Some(runtime) = self.0.take() {
+                runtime.shutdown_background();
+            }
         }
     }
 
@@ -1030,7 +1170,7 @@ mod tests {
 
     #[test]
     fn a_command_before_the_first_start_is_core_unavailable() {
-        let answered = super::dispatch(1, Command::Phase);
+        let answered = awaited(super::dispatch(1, Command::Phase));
 
         assert_eq!(kind_of(answered), CoreUnavailableKind::NotStarted);
     }

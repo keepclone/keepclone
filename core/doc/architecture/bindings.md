@@ -463,10 +463,13 @@ reaches `reqwest` panics on a thread the shell cannot see, which
 presents as a command that never answers.
 
 **The loop waits at its inbox, never at the network.** The mailbox is a
-tokio unbounded channel (`sync`), whose `send` is synchronous, so frb's
-pool threads post into it without a runtime of their own. The loop
-runs on a `LocalSet` over the runtime: it awaits the next envelope,
-awaits the session's `serve`, pushes the events and answers. A
+tokio unbounded channel (`sync`), whose `send` is synchronous, so a
+`dispatch` on frb's async runtime and a `start` on frb's thread pool
+both post into it without the actor's runtime. A dispatch then awaits
+its answer on a tokio oneshot, which crosses from the actor's
+current-thread runtime to frb's multi-thread one as any channel does.
+The loop runs on a `LocalSet` over the runtime: it awaits the next
+envelope, awaits the session's `serve`, pushes the events and answers. A
 `SyncPass` or a `TransferPass` answers `Accepted` and leaves a call
 behind (`Session::take_call`); a `Devices`, a `RevokeDevice` or an
 `AttachmentBytes` that has to download answers `Later`, parked on its
@@ -502,11 +505,11 @@ the call posts through a weak sender:
 ```
 
 `serve` is generic over what it serves (`Served`): the session in the
-app, and in `actor.rs`'s own tests a stand-in whose pass call and
-parked device list the test holds, because the session's passes need
-an open account and that needs a server to enrol on. The session's own
-held-call tests are the core's (`tests/application_record.rs`,
-`tests/application_transfer.rs`).
+app, and in `actor.rs`'s own tests a stand-in whose pass calls, parked
+device list and parked downloads the test holds, because the session's
+passes need an open account and that needs a server to enrol on. The
+session's own held-call tests are the core's
+(`tests/application_record.rs`, `tests/application_transfer.rs`).
 
 ## Two `dispatch` calls are not ordered by frb
 
@@ -519,31 +522,33 @@ trap:
 
 The actor serves one envelope at a time, but it serves them in the
 order they reached its mailbox, and frb does not keep the order they
-were sent in. Three layers, read in frb 2.13.0 and `threadpool` 1.8.1:
+were sent in. `dispatch` is a `pub async fn`, generated as
+`wrap_async`. Three layers, read in frb 2.13.0 and tokio:
 
 ```yaml
-1 Dart to the pool, ordered:
-  every step from the generated call to the job entering the pool's
-  queue runs synchronously on the calling isolate
-  (flutter_rust_bridge src/handler/implementation/executor.rs:52-83,
-  execute_normal -> thread_pool.execute; threadpool src/lib.rs:427-435).
-2 the pool to the mailbox, not ordered:
-  frb_generated_default_handler!() is a SimpleThreadPool of
-  num_cpus workers (flutter_rust_bridge src/thread_pool/io.rs:7-8,
-  threadpool src/lib.rs:687-691), and a worker drops the queue's lock
-  before it runs the job (threadpool src/lib.rs:751-769), so jobs k and
-  k+1 run at once and either can reach actor.rs's post first.
+1 Dart to the runtime, ordered:
+  every step from the generated call to the task being spawned runs
+  synchronously on the calling isolate
+  (flutter_rust_bridge src/handler/implementation/handler.rs:114-133,
+  wrap_async -> executor.rs:104-137, execute_async ->
+  async_runtime.spawn).
+2 the runtime to the mailbox, not ordered:
+  frb_generated_default_handler!()'s async runtime is
+  SimpleAsyncRuntime, a tokio multi-thread Runtime::new()
+  (flutter_rust_bridge src/rust_async/io.rs:17-23), one worker per
+  core. A task spawned from outside it enters the shared injection
+  queue and any idle worker polls it, so tasks k and k+1 are polled at
+  once and either can reach actor.rs's post first: spawn order is not
+  poll order.
 3 the mailbox to the reply, faithful to layer 2:
   the mailbox's channel delivers in the order the sends happened, and
   each reply goes back on its own call's port from whichever worker
-  ran it (executor.rs:66-78), so replies race the same way.
+  polled it to its end, so replies race the same way.
 ```
 
-Without an order kept above the bindings, a burst of unawaited edits
-on the host shows layer 3 — a reply completing ahead of one sent
-before it — in about one run in three, and no pair applied out of
-order in six thousand edits. The reading is the proof; a race that
-is not seen is not one that is closed.
+Without an order kept above the bindings, two unawaited edits can be
+applied in either order and answered in either order. The reading is
+the proof; a race that is not seen is not one that is closed.
 
 **The Flutter shell orders them, in `BridgeCoreClient`**: it hands the
 bindings a command only once the previous one's reply has completed,
@@ -560,7 +565,7 @@ no such queue — its worker serves its mailbox in `onmessage` order
 (`doc/design-notes/2026-09-20-the-same-slice-through-a-worker.md`).
 
 **A command waiting behind another lives as long as the isolate, not
-the process.** One handed to frb is a job in the pool and is served
+the process.** One handed to frb is a task on its runtime and is served
 while the process lives; one still queued in `BridgeCoreClient` is Dart
 memory and goes with the isolate. On Android 11 and below, back at the
 root finishes the activity and its engine while the process and the
@@ -570,24 +575,32 @@ lifecycle sends are queued behind whatever command was still being
 answered and are lost with the isolate if it outlives it. The editor's
 own edits are not among them — its leave awaits `CloseNote`'s answer.
 Neither pass holds the lane: each is answered `Accepted` at once, so
-nothing queues behind a pull page or an upload. A one-worker frb
-handler inside the binding would keep the order and the process
-lifetime both.
+nothing queues behind a pull page or an upload. A handler inside the
+binding that spawned every `dispatch` on one thread in order would
+keep the order and the process lifetime both; a one-worker thread pool
+would not, since `dispatch` is not a pool job.
 
-**A parked command holds one of frb's pool workers until the network
-answers.** `dispatch` is a synchronous frb function that blocks its
-worker on the reply channel, and the pool has `num_cpus` workers, so
-as many parked commands as the phone has cores, all waiting on a slow
-server, leave no worker for the lane's next command until one
-answers. A screen of tiles whose pictures are not on this device can
-ask for more than that; the lane then waits for the first download to
-answer, which is what every command did behind a download sent in the
-lane.
+**A parked command holds no thread while it waits.** `dispatch` is
+`async`: it posts its envelope and awaits the oneshot the loop answers
+on, so a command the core parks on its call is a future on frb's
+runtime until the network answers, not a worker blocked on a channel.
+A screen of tiles whose pictures are not on this device parks as many
+downloads as it draws, more than the phone has cores, and the lane's
+next command is still polled at once and answered as soon as the
+actor has served it, except while `start()` holds the actor's slot
+across a re-subscribe, when a dispatch blocks a runtime worker on that
+lock instead of a pool worker (T052). `actor.rs`'s
+`a_keystroke_is_answered_while_more_downloads_park_than_threads` is
+the check: four downloads parked on a two-worker runtime, and a
+keystroke answered while none of them has been. Nothing here limits
+how many downloads are out at once, as nothing did in the Dart client
+the shell replaces; a limit, if one is needed, belongs in the core.
 
-**It does not order `start()`.** `start` is a pool job of its own
-(`frb_generated.rs`, `wrap_normal`), outside the queue, so on a
-re-subscribe the first `Command.start` can reach the actor before it
-and raise into the sink being dropped.
+**It does not order `start()`.** `start` is a job on frb's thread pool
+(`frb_generated.rs`, `wrap_normal`), outside the queue and apart from
+the runtime `dispatch` runs on, so on a re-subscribe the first
+`Command.start` can reach the actor before it and raise into the sink
+being dropped.
 
 ## `start()` is idempotent, and a hot restart is what makes it so
 

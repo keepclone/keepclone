@@ -49,6 +49,12 @@ Stream<CoreEvent> start({
 /// The shell mints `command_id`, so an event carrying
 /// `Origin::Local { command_id }` is recognisable as this call's own
 /// echo before this call has answered.
+///
+/// `async`, so frb runs it on its async runtime rather than on a worker
+/// of its thread pool: a command the core parks on its call — a device
+/// list, a revocation, a picture's bytes — waits as a future and holds
+/// no thread, however many are parked
+/// (`core/doc/architecture/bindings.md`).
 Future<Reply> dispatch({required int commandId, required Command command}) =>
     RustLib.instance.api.crateApiDispatch(
       commandId: commandId,

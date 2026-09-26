@@ -69,11 +69,17 @@ pub fn start(
 /// The shell mints `command_id`, so an event carrying
 /// `Origin::Local { command_id }` is recognisable as this call's own
 /// echo before this call has answered.
-pub fn dispatch(
+///
+/// `async`, so frb runs it on its async runtime rather than on a worker
+/// of its thread pool: a command the core parks on its call — a device
+/// list, a revocation, a picture's bytes — waits as a future and holds
+/// no thread, however many are parked
+/// (`core/doc/architecture/bindings.md`).
+pub async fn dispatch(
     command_id: u32,
     command: Command,
 ) -> Result<Reply, CoreUnavailable> {
-    actor::dispatch(command_id, command)
+    actor::dispatch(command_id, command).await
 }
 
 impl EventSink for StreamSink<CoreEvent> {
