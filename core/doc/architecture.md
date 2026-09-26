@@ -136,8 +136,8 @@ a checkpoint without a pull, the behind-checkpoint retry, local bytes
 and the adapter's runtime and request bounds on
 [`sync.md`](architecture/sync.md),
 the two caps, a 507 that is not a 5xx, a `Completed` transfer that
-leaves pictures owed, the free's read and the re-seal
-inside the pull's transaction on
+leaves pictures owed, a stalled download's put-off, the free's read
+and the re-seal inside the pull's transaction on
 [`attachments.md`](architecture/attachments.md),
 the device list's two ids and the wasm build that proves the port on
 [`account.md`](architecture/account.md),

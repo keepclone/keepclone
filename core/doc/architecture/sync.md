@@ -903,18 +903,18 @@ trap:
 Neither `reqwest` nor `fetch` has a timeout by default. Without one a
 dead route waits out the OS's connect give-up (about 30 s on the host),
 and a server that accepts the connection and never answers holds the
-request for as long as it likes (75 s and more, measured before the
-bounds). A sync pass holds the core across its requests, so today that
-is every command the person sends frozen behind it; once a pass waits
-at the network while commands are served
+request for as long as it likes. A pass that holds the core across its
+requests freezes every command behind it; a pass that waits at the
+network while commands are served
 ([ADR-0038](../../../doc/adr/0038-one-rust-core-and-a-shell-per-platform.md),
-"One writer, and what it serialises"), it is the one-pass guard held
-for ever and a status that goes on saying a pass is out. So every
-adapter bounds every phase of every request:
+"One writer, and what it serialises") holds the one-pass guard for
+ever, and the status goes on saying a pass is out. So every adapter
+bounds every phase of every request:
 
 ```yaml
-connect:  10 s   on the client, so a route that swallows the connection
-                 fails in 10 s even under an upload's long headers phase
+connect:  10 s   on the client, so a new connection to a route that
+                 swallows it fails in 10 s even under an upload's long
+                 headers phase
 headers:  10 s   sending to the status: connect, TLS, the request, the
                  server thinking. Nothing in it grows with the answer
 body:     20 s   once the headers are in; a large pull page is slow, not
@@ -945,10 +945,17 @@ says which side of the headers it failed on: `AfterHeaders` is a server
 that answered, which is why a download whose body stalled puts its
 address off ([`attachments.md`](attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)).
 
+**The connect bound covers a new connection only.** `reqwest` keeps an
+idle connection pooled for 90 s and sends the next request to the same
+server on it. One that died with a network change (Wi-Fi to mobile, a
+VPN dropping) has no connect phase to bound, so an upload sent on it
+waits out the full picture bound before it is `Unreachable`.
+
 The figures are the old client's (`api_timeouts.dart`), themselves
 chosen without measurement: 2 minutes is 10 MiB at about 85 kB/s, and a
-picture on a slower link never finishes inside it. The connect bound is
-new here; the old client's `package:http` could not split it off.
+picture on a slower link never finishes inside it. The browser cannot
+bound the connection apart from the headers: `fetch` exposes neither,
+so an upload there to a dead route waits the full picture bound.
 
 ## `rustls-no-provider` panics while a client is *built*
 

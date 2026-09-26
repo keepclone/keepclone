@@ -318,11 +318,10 @@ not hash are kept nowhere and the address is refused for the rest of the
 process. A 404 is "not yet" and starts a wait that doubles from two
 seconds to four minutes; a 410 is remembered as deleted. **A body that
 stalled after its headers** (`Unreachable::AfterHeaders`) ends the pass
-as unreachable and starts the same wait, counted from when the call gave
-up: the server answered, so the failure is about that picture, and
-without the wait a picture too slow for its bound is asked for first on
-every pass while nothing behind it comes down. No headers at all is
-about the route, and puts nothing off.
+as unreachable and puts that address off for a wait of its own, four
+minutes doubling to an hour, in which neither a pass nor a drawing asks
+for it ([below](#a-stalled-downloads-put-off-has-to-outlast-the-stall)).
+No headers at all is about the route, and puts nothing off.
 
 **A pass ends at its budget.** It holds the core, so after each blob
 call it checks the time on the engine's clock since it started, and
@@ -333,8 +332,7 @@ pass makes at least one whatever it costs; a command behind a transfer
 waits at most the budget and one request. Time rather than a count,
 because one picture per pass starves everything behind an upload the
 account refuses on every pass, and rather than bytes, which miss the
-link's speed. The schedule is unchanged: the next pass is due 5 s after
-this one started.
+link's speed. The next pass is due 5 s after this one started.
 
 `keeps_every_attachment` is the one switch: true where storage is the
 disk's, false in a browser, which downloads only what something asked to
@@ -387,8 +385,47 @@ The budget is on the engine's `Clock`, so a test whose fake advances
 the clock inside a pass (`FakeServer::on_each_blob_call`) ends a
 transfer early; the engine's other tests advance it only between
 passes and move nothing. 2 s is chosen, not measured, and is sized for
-a pass that holds the core; once the pass waits at the network while
-commands are served, the budget no longer holds anyone and can grow.
+a pass that holds the core; a pass that waits at the network while
+commands are served holds no one with its budget, which can then grow.
+
+### A stalled download's put-off has to outlast the stall
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/transfer.rs
+```
+
+A download whose body stalls costs the pass the picture's whole bound,
+2 minutes, before it gives up, and the next transfer is due 5 s after
+the last one *started*: it is due the moment the stalled pass ends. A
+put-off shorter than the stall is over before the next pass, and the
+core is held by that one picture most of the time, in 2-minute chunks.
+So a stall has its own wait, apart from a 404's: it starts at
+`FIRST_STALL_WAIT_MILLIS`, four minutes, which is at least twice the
+picture bound, so the picture holds the core at most a third of the
+time on its first repeat; each further stall doubles the wait, up to
+an hour (`LONGEST_STALL_WAIT_MILLIS`), about 3% of the time.
+
+Three things keep it honest, each with a test in `tests/attachments.rs`:
+
+```yaml
+counted_after_the_call: the wait runs from the clock read once the call
+                        gave up, never the one read before it was sent;
+                        a stall has spent its bound by then
+not_wanted:             the address is kept in `stalled_blobs`, not in
+                        `wanted_blobs`, so a stall never moves it to the
+                        head of the download queue
+drawings_too:           `download_blob` inside the wait answers the
+                        stall's unreachable without a request; a drawing
+                        asks each time it is drawn
+```
+
+A sync the person asks for ends the wait but keeps its length, so a
+picture that stalls again is put off for longer than last time. The
+wait lives in memory on the engine, as a 404's does: a restarted app
+asks for the picture again at once, one fresh attempt, and a stall
+then starts the four minutes over.
 
 ### An entry's hash is the one string on a record that becomes a URL
 
