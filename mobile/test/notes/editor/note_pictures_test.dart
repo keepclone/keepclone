@@ -488,6 +488,39 @@ void main() {
       check(_trashes(note)).equals(1);
       expect(find.text('Empty note discarded'), findsOneWidget);
     });
+
+    testWidgets('one given only spaces and a newline is discarded, and says '
+        'so', (tester) async {
+      final note = _Note(body: '');
+      await _pumpMade(tester, note);
+      await tester.enterText(find.byType(TextField).last, '  \n ');
+      await tester.pumpAndSettle();
+
+      await _backOut(tester);
+
+      check(_trashes(note)).equals(1);
+      expect(find.text('Empty note discarded'), findsOneWidget);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+    });
+
+    testWidgets('one given spaces and a picture is kept, and says '
+        'nothing', (tester) async {
+      final note = _Note(body: '');
+      await _pumpMade(
+        tester,
+        note,
+        picker: _Picker(gallery: [_picked(40, 30)]),
+      );
+      await tester.enterText(find.byType(TextField).last, '  \n ');
+      await tester.pumpAndSettle();
+      await _add(tester, 'Add image');
+
+      await _backOut(tester);
+
+      check(_trashes(note)).equals(0);
+      expect(find.text('Empty note discarded'), findsNothing);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+    });
   });
 
   group('what goes to the log', () {

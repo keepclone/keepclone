@@ -75,8 +75,9 @@ class OpenNoteEditor extends ChangeNotifier {
   final String noteId;
 
   /// Whether the screen that pushed this editor made the note. A note
-  /// made here and left holding nothing is discarded, as Keep does; a
-  /// note that already existed and was emptied is an edit and is kept.
+  /// made here and left holding nothing, or only whitespace, is
+  /// discarded, as Keep does; a note that already existed and was
+  /// emptied is an edit and is kept.
   final bool justCreated;
 
   final body = NoteBodyController();
@@ -291,10 +292,10 @@ class OpenNoteEditor extends ChangeNotifier {
   /// Closes the session, and says whether the note was discarded.
   ///
   /// A note this screen created and left holding no title, no body and
-  /// no picture is discarded; anything else is kept (`ADR-0034`: a
-  /// picture is content). Leaving is the only thing that ends a
-  /// session — a shell that never closes a note keeps it, its undo
-  /// stack and its carets for the process's life.
+  /// no picture is discarded, whitespace counting as nothing; anything
+  /// else is kept (`ADR-0034`: a picture is content). Leaving is the
+  /// only thing that ends a session — a shell that never closes a note
+  /// keeps it, its undo stack and its carets for the process's life.
   ///
   /// `CloseNote` is sent by this exactly once, whatever `dispose` sets
   /// meanwhile: the screen's `dispose` calls this and cannot wait for
@@ -311,7 +312,7 @@ class OpenNoteEditor extends ChangeNotifier {
       return false;
     }
     _closed = true;
-    final empty = await _holdsNoPicture();
+    final empty = await _readHoldsNothing();
     await _closeSession();
     if (!empty) {
       return false;
@@ -320,12 +321,23 @@ class OpenNoteEditor extends ChangeNotifier {
     return true;
   }
 
-  /// Whether the fields show neither a title nor a body.
-  bool get _holdsNoWords => _shown.isEmpty && _shownTitle.isEmpty;
+  /// Whether the fields show neither a title nor a body, whitespace
+  /// aside: a note of spaces and newlines is one the user would say
+  /// they never wrote, as the old client and Keep judge it. A
+  /// checklist's rows are counted the same way, their boxes being no
+  /// text; a list marker is text (`ADR-0039`) and is a word. The text
+  /// is only judged here, never trimmed.
+  bool get _holdsNoWords => _shown.trim().isEmpty && _shownTitle.trim().isEmpty;
 
-  /// Whether the note holds no picture, read from the core once the
-  /// picture operations in flight have answered, and before the
-  /// session is closed.
+  /// Whether the note holds no picture and no word, read from the core
+  /// once the picture operations in flight have answered, and before
+  /// the session is closed.
+  ///
+  /// **The words are asked again of the read**, trimmed as
+  /// [_holdsNoWords] trims the fields: the fields can show whitespace
+  /// while the core holds a character — a refused delete whose
+  /// reconcile the leave stopped, or another device's text not yet
+  /// drawn — and a note the core holds words in is not discarded.
   ///
   /// **Not [attachments]:** a picture is drawn by the refresh after its
   /// attach answers, and that refresh draws nothing once the screen is
@@ -340,10 +352,13 @@ class OpenNoteEditor extends ChangeNotifier {
   /// refusal — the note purged elsewhere, or its session dropped by a
   /// restart — says nothing more. Anything else is logged by its case
   /// rather than thrown out of a leave the screen's pop is waiting on.
-  Future<bool> _holdsNoPicture() async {
+  Future<bool> _readHoldsNothing() async {
     await Future.wait(_picturesInFlight.toList());
     try {
-      return (await _core.note(noteId)).attachments.isEmpty;
+      final note = await _core.note(noteId);
+      return note.attachments.isEmpty &&
+          note.title.trim().isEmpty &&
+          bodyTextOf(note).trim().isEmpty;
     } on CoreRefused {
       return false;
     } on Object catch (went, stackTrace) {

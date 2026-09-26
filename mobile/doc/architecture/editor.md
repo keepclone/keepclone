@@ -388,15 +388,25 @@ trap:
 
 A note this screen made is discarded on the way out — trashed, with
 "Empty note discarded" — only when it holds no title, no body and no
-picture. A picture is content (`ADR-0034`, `doc/architecture/records.md`),
-whatever its delivery: an owed or a refused-for-space entry keeps the
-note as a delivered one does. Keep does the same: a note made from the
-image entry and holding nothing else is a note.
+picture. Whitespace is no word, in the title or the body, checklist
+rows included (a row's box is an attribute, not text): a note of
+spaces and newlines is discarded as an empty one is, as the old client
+and Keep do. A list marker is text on the line and keeps the note; the
+text is judged, never trimmed. A picture is content (`ADR-0034`,
+`doc/architecture/records.md`), whatever its delivery: an owed or a
+refused-for-space entry keeps the note as a delivered one does. Keep
+does the same: a note made from the image entry and holding nothing
+else is a note.
 
-The words are read off the fields; **the pictures are read off the
-core, after the picture operation in flight has answered, and before
-`CloseNote`.** The nearer sources, and a later one, each fail or lean
-on something else:
+The words are read off the fields first, and a note whose fields hold
+words is kept without a read; **the pictures are read off the core,
+after the picture operation in flight has answered, and before
+`CloseNote`**, and that read's title and body are asked again,
+trimmed. The fields can show only whitespace while the core holds a
+character — a refused delete whose reconcile the leave stopped, or
+another device's text not yet drawn — and such a note is kept. The
+nearer sources for the pictures, and a later one, each fail or lean on
+something else:
 
 ```yaml
 the last draw (attachments):

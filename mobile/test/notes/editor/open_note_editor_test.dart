@@ -1037,6 +1037,87 @@ void main() {
     editor.dispose();
   });
 
+  group('whitespace is no word on the way out', () {
+    test('a new note whose body is only whitespace is discarded', () async {
+      final core = _Core(body: ' \n\n\t\u00a0 ');
+      final editor = await _made(core);
+
+      check(await editor.leave()).isTrue();
+      check(core.client.commands.whereType<Command_Trash>().length).equals(1);
+      editor.dispose();
+    });
+
+    test('a new note whose title is only spaces is discarded', () async {
+      final core = _Core()..title = '   ';
+      final editor = await _made(core);
+
+      check(await editor.leave()).isTrue();
+      check(core.client.commands.whereType<Command_Trash>().length).equals(1);
+      editor.dispose();
+    });
+
+    for (final (title, body) in [('', ' \n a \n'), ('  a ', '\n ')]) {
+      test('one visible character among whitespace keeps a new note, '
+          'with only CloseNote sent (title "$title")', () async {
+        final core = _Core(body: body)..title = title;
+        final editor = await _made(core);
+        final before = core.client.commands.length;
+
+        check(await editor.leave()).isFalse();
+        check(_leavingSent(core, before).map(_kind)).deepEquals(['CloseNote']);
+        editor.dispose();
+      });
+    }
+
+    test('a list marker alone is a character, and keeps a new note', () async {
+      final core = _Core(body: '• ');
+      final editor = await _made(core);
+      final before = core.client.commands.length;
+
+      check(await editor.leave()).isFalse();
+      check(_leavingSent(core, before).map(_kind)).deepEquals(['CloseNote']);
+      editor.dispose();
+    });
+
+    test('a note this screen did not make, holding only whitespace, is '
+        'closed and kept', () async {
+      final core = _Core(body: ' \n ')..title = ' ';
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      check(await editor.leave()).isFalse();
+      check(_leavingSent(core, before).map(_kind)).deepEquals(['CloseNote']);
+      editor.dispose();
+    });
+
+    for (final (title, body) in [(' ', ' \na '), (' a', ' \n ')]) {
+      test('a new note whose fields show whitespace while the core holds a '
+          'character is kept (title "$title")', () async {
+        final core = _Core(body: ' \n ')..title = ' ';
+        final editor = await _made(core);
+        core
+          ..title = title
+          ..body = body;
+
+        check(await editor.leave()).isFalse();
+        check(core.client.commands.whereType<Command_Trash>()).isEmpty();
+        check(_closes(core)).equals(1);
+        editor.dispose();
+      });
+    }
+
+    test('a new note of whitespace holding a picture is kept', () async {
+      final core = _Core(body: ' \n ');
+      final editor = await _made(core);
+      await _attaches(editor);
+
+      check(await editor.leave()).isFalse();
+      check(core.client.commands.whereType<Command_Trash>()).isEmpty();
+      check(_closes(core)).equals(1);
+      editor.dispose();
+    });
+  });
+
   group('a picture keeps a new note on the way out', () {
     for (final delivery in [Delivery.owed, Delivery.tooLarge]) {
       test('a picture not delivered (${delivery.name}) keeps it', () async {

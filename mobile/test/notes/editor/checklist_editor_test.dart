@@ -376,6 +376,29 @@ void main() {
       await _leave(editor);
     });
   });
+
+  test('a new checklist whose rows are empty or spaces, one ticked, is '
+      'discarded on the way out', () async {
+    final core = _Core(
+      checklistOf(
+        [lineSaying(''), lineSaying('  '), lineSaying(' ', checked: true)],
+        unchecked: [rowOf(0), rowOf(1)],
+        checked: [rowOf(2)],
+      ),
+    );
+    final editor = OpenNoteEditor(
+      core: core.seam,
+      noteId: _noteId,
+      justCreated: true,
+    );
+    await editor.open();
+    await _settle();
+
+    check(await editor.leave()).isTrue();
+    check(core.client.commands.whereType<Command_Trash>().length).equals(1);
+    check(core.closes).equals(1);
+    editor.dispose();
+  });
 }
 
 // -------------------------------------------------------------------
