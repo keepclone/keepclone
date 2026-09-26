@@ -126,8 +126,8 @@ or until the user's retry releases it.
 
 **A record frozen outbound writes no checkpoint either.** The server lets
 go of the deltas a checkpoint says it holds, and a row held on either side
-is not in it. The same holds while a pulled change waits inside the
-record's document for one it depends on.
+is not in it. The same holds while a pulled change waits beside the
+record for one it depends on.
 
 **Held depth and reasons are readable state**: the engine's status names
 each held and quarantined row — record, `seq`, type when known, kind,

@@ -352,9 +352,9 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
 
     /// A checkpoint when this sync has pulled and the record owes a cut,
     /// or the log holds none of it and none is queued, or the policy
-    /// asks — never while a row of the record is held or waits inside its
-    /// document, since the server lets go of the deltas the checkpoint
-    /// says it holds, and those rows are not in it. A record owing a cut
+    /// asks — never while a row of the record is held or waiting beside
+    /// it, since the server lets go of the deltas the checkpoint says it
+    /// holds, and those rows are not in it. A record owing a cut
     /// therefore keeps owing it until nothing of it is frozen.
     fn kind_for(
         &self,

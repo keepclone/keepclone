@@ -429,6 +429,63 @@ forbids is a checkpoint of the record and a compaction, since this
 device's state lacks it while the cursor is past it ("A checkpoint is
 sealed only in a sync that pulled").
 
+## A local edit's import never waits, and is refused if it does
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/engine.rs
+    - core/crates/keepclone-core/src/account/notes.rs
+```
+
+`merge_edit` imports the edited document's updates since the stored
+row's version. Such an export carries every change the row lacks along
+with what those changes stand on, with one exception: a *shallow*
+document leaves out what is before its root (Loro clamps the span to
+its `shallow_since_vv`). A dependency that is in the row but before the
+row's own root is refused (`BehindCheckpoint`), not left waiting. So a
+local import waits only when the edited document is shallow at a root
+whose history the row lacks.
+
+No caller hands the engine such a document, because every edited
+document descends from the row it is merged into:
+
+- **An open note's session** was opened from the row, or created here,
+  and the row's version does not shrink while it is open: compaction
+  skips an open note, and pulls, fetches and releases only add. The one
+  shrink is a fork reset, and `refresh_after` reopens the session from
+  the reset row in the same command, before a keystroke can merge. A
+  refresh that fails keeps the reset for the next one, and until then
+  the window is open.
+- **A note no session holds, an account record, and the engine's own
+  repairs** each decode the row, edit it and merge it in one call or
+  one transaction.
+
+That is a contract on the callers, which `merge_edit` cannot see:
+`write_note` takes any document, and anything that runs a refresh later
+than the pass that reset the note — parking the record pass, refreshing
+an open note in its page's step — widens the window between the reset
+and the reopen.
+
+A waiting part of a local edit has nowhere to go. `sync_waiting` holds
+sealed rows keyed by the `seq` a pull brought them at, and a local edit
+has neither; what it waits for is behind the edit's own root, which no
+pull brings, so it would wait for good. Stored anyway, the row would
+lack the edit (or its waiting part), and a checkpoint sealed from it
+would claim a state without it. So `merge_edit` reads `pending` before
+`applied` and refuses the write with `DocumentError::Refused`: the
+write's transaction rolls back, the row and its `due_at` stay as they
+were, and the caller keeps its document
+(`a_local_edit_that_would_wait_on_history_the_row_lacks_is_refused`,
+`a_local_edit_that_would_apply_in_part_stores_none_of_it`). After it,
+`!applied` means that nothing applied and nothing waits.
+
+The refresh of an open note imports the row's updates into the session
+and reads only `applied`, by the same argument with the two documents
+swapped: the session descends from the row. A waiting answer there
+would leave the view behind the row and lose nothing from it, so it is
+left unguarded rather than refused on every tick.
+
 ## A note keeps history back to the horizon, and no further
 
 `HORIZON_MILLIS` (`src/pass.rs`) is ninety days, a constant: not an
