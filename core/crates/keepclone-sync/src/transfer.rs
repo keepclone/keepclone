@@ -13,23 +13,31 @@
 //!           updated note's next
 //! ```
 //!
+//! **The pass is steps, and the network is between them.** A step is a
+//! plain call that runs its transactions and answers the next request or
+//! the end; the request borrows nothing of the engine, so whoever holds
+//! the engine sends it and serves other commands while it is out, and
+//! hands its answer to the next step ([`SyncEngine::transfer_answer`]).
+//! [`SyncEngine::transfer_pass`] is the same steps driven in one call.
+//!
 //! The deletes are not here. They are an act, and they go out in
 //! `sync_pass` before the pull and the push (§5), because on a full
 //! account the room a delete frees has to be free before the edit's
 //! version asks for it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
+use std::mem;
 use std::ops::ControlFlow;
 
 use keepclone_crypto::blob_envelope::{address as address_of, is_address};
 
 use crate::SyncError;
-use crate::blobs::{self, BlobState, NotesNaming};
+use crate::blobs::{self, BlobState};
 use crate::engine::{CheckpointPolicy, SyncEngine};
-use crate::http::BlobExchange;
+use crate::http::{Answer, BlobExchange};
 use crate::note_index::{self, Walker};
 use crate::pass::Step;
-use crate::ports::{Clock, Http, Method};
+use crate::ports::{Clock, Http, Method, Request};
 use crate::status::{AccountState, PassOutcome};
 use crate::store;
 use crate::wire::blob_path;
@@ -60,12 +68,17 @@ pub const LONGEST_STALL_WAIT_MILLIS: i64 = 60 * 60_000;
 /// How long one transfer pass spends on blob calls before it ends and
 /// leaves the rest owed to the next one.
 ///
-/// Short, because the pass holds the core and every command waits
-/// behind it: a command waits at most this and one request. Time on the
-/// engine's clock from the pass's start, checked after each call, so
-/// every pass makes at least one whatever it costs. Chosen, not
-/// measured.
-pub const TRANSFER_BUDGET_MILLIS: i64 = 2_000;
+/// A pass waits at the network without holding the core, so its length
+/// keeps no command waiting. What it does hold is the one transfer in
+/// flight: a picture attached while a long run of downloads is under
+/// way — a first sync — is the only copy there is, and goes up only in
+/// the next pass, which starts with the uploads. This bounds that wait,
+/// and how stale the pass's plan grows (the free's walk, the queue's
+/// order); one pass per 30 s is also one walk of every closed note per
+/// 30 s rather than one per picture. Time on the engine's clock from
+/// the pass's start, checked after each call, so every pass makes at
+/// least one whatever it costs. Chosen, not measured.
+pub const TRANSFER_BUDGET_MILLIS: i64 = 30_000;
 
 /// An address a drawing is waiting on: when to ask again, and the wait
 /// that earned.
@@ -135,9 +148,63 @@ pub struct TransferMoved {
     pub downloaded: Vec<String>,
 }
 
+/// Where a transfer pass stands after one of its steps.
+pub enum TransferStep {
+    /// This request goes out next. It borrows nothing of the engine, and
+    /// its answer is the next step's ([`SyncEngine::transfer_answer`]).
+    Call(Request),
+    /// The pass is over.
+    Ended(TransferOutcome),
+}
+
+/// A transfer pass between two of its steps: what it still means to do,
+/// and the one call it has out.
+///
+/// On the engine and not in a stack frame, because between two steps
+/// whoever holds the engine serves other commands: nothing of the pass
+/// may be borrowed across the wait, so what it would have kept in
+/// locals is kept here.
+pub(crate) struct TransferPlan {
+    /// When the pass started, on the engine's clock: what the budget
+    /// counts from.
+    started: i64,
+    /// Rows the free let go of in the first step.
+    freed: usize,
+    /// Pending addresses a note named at the free, oldest first, not
+    /// yet sent.
+    uploads: VecDeque<String>,
+    /// Every address the notes named at the free, the most recently
+    /// updated note's first; taken when the downloads start.
+    by_recency: Vec<String>,
+    /// The downloads still to ask for, once the uploads are done.
+    downloads: Option<VecDeque<String>>,
+    /// The call out.
+    out: Option<Out>,
+}
+
+/// The call a parked transfer pass is waiting on.
+enum Out {
+    /// A `PUT`, sent at `sent_at` on the engine's clock: what a 410 is
+    /// remembered at, as when the pass held the core across the call.
+    Upload { address: String, sent_at: i64 },
+    /// The storage read a 507 asks for (ADR-0035).
+    StorageRead,
+    /// A `GET`, sent at `sent_at`: what a wait is counted from.
+    Download { address: String, sent_at: i64 },
+}
+
+/// What an upload's answer asks for next.
+enum AfterUpload {
+    Continue,
+    /// A 507: the account's storage is read before anything else.
+    ReadStorage,
+    Ended(PassOutcome),
+}
+
 impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
-    /// One transfer pass. A caller runs it beside [`SyncEngine::sync_pass`];
-    /// when it is due is the shell's to decide.
+    /// One transfer pass, its steps driven here, each request sent
+    /// through the engine's own port. A caller runs it beside
+    /// [`SyncEngine::sync_pass`]; when it is due is the shell's to decide.
     ///
     /// What it moved is also [`SyncEngine::last_transfer_moved`], on
     /// either answer: an error ends the pass, and takes back nothing it
@@ -145,39 +212,37 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     pub async fn transfer_pass(
         &mut self,
     ) -> Result<TransferOutcome, SyncError> {
-        self.transfer_moved = TransferMoved::default();
-        let (freed, ended) = self.transfer_steps().await?;
-        let moved = self.transfer_moved.clone();
-        Ok(TransferOutcome {
-            uploaded: moved.uploaded,
-            refused: moved.refused,
-            rejected: moved.rejected,
-            downloaded: moved.downloaded,
-            freed,
-            ended,
-        })
+        let mut step = self.transfer_start()?;
+        loop {
+            let request = match step {
+                TransferStep::Ended(outcome) => return Ok(outcome),
+                TransferStep::Call(request) => request,
+            };
+            let answer = self.http.send(request).await;
+            step = self.transfer_answer(answer)?;
+        }
     }
 
-    /// What the transfer pass that ran last moved. Cleared as a pass
-    /// starts, so one that ended before asking the server anything
-    /// answers nothing.
-    pub fn last_transfer_moved(&self) -> TransferMoved {
-        self.transfer_moved.clone()
-    }
-
-    /// The free, the uploads and the downloads: how many rows the free
-    /// let go of, and what stopped the pass.
+    /// The first step of a transfer pass: the free and its walk, the
+    /// owed rows read, and the first request, or the end.
     ///
     /// **The notes are read once**, by the free inside its own
     /// transaction; the uploads and the download order answer from that
-    /// walk. Nothing between them writes a note, and a walk reads every
-    /// closed note from the device's index and the open one from the
-    /// kept copy.
-    async fn transfer_steps(
-        &mut self,
-    ) -> Result<(usize, PassOutcome), SyncError> {
+    /// walk, which reads every closed note from the device's index and
+    /// the open one from the kept copy. A command or a record pass may
+    /// write a note between two steps, so the plan can be one free old:
+    /// at worst that is one call per address, each answered on a row
+    /// read in the step that sends it — an address a note dropped is
+    /// answered 410 once its delete has gone, or stored and freed by the
+    /// next free.
+    ///
+    /// A pass already in flight is forgotten: its answer, when it comes,
+    /// finds nothing to step.
+    pub fn transfer_start(&mut self) -> Result<TransferStep, SyncError> {
+        self.transfer = None;
+        self.transfer_moved = TransferMoved::default();
         if let Some(stopped) = self.stopped()? {
-            return Ok((0, stopped));
+            return Ok(self.transfer_ended(0, stopped));
         }
         let started = self.clock.now_millis();
         let walker = Walker {
@@ -189,12 +254,62 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         };
         let freed =
             note_index::walked(&mut self.storage, walker, blobs::free_unnamed)?;
-        let named = freed.notes.named();
-        if let Some(ended) = self.upload_owed(&named, started).await? {
-            return Ok((freed.count, ended));
+        let uploads = self.owed_uploads(&freed.notes.named())?;
+        let plan = TransferPlan {
+            started,
+            freed: freed.count,
+            uploads,
+            by_recency: freed.notes.by_note_recency(),
+            downloads: None,
+            out: None,
+        };
+        self.next_call(plan)
+    }
+
+    /// The step a call's answer takes: what the answer does to the rows,
+    /// each in its own transaction, and the next request or the end.
+    ///
+    /// Every write here re-reads what it changes in its own transaction:
+    /// the call may have been out while anything else ran. An answer
+    /// with no pass waiting for it is
+    /// [`SyncError::NoTransferInFlight`], and changes nothing.
+    pub fn transfer_answer(
+        &mut self,
+        answer: Answer,
+    ) -> Result<TransferStep, SyncError> {
+        let mut plan =
+            self.transfer.take().ok_or(SyncError::NoTransferInFlight)?;
+        match plan.out.take().ok_or(SyncError::NoTransferInFlight)? {
+            Out::Upload { address, sent_at } => {
+                self.upload_step(plan, &address, sent_at, answer)
+            }
+            Out::StorageRead => {
+                self.storage_answered(answer)?;
+                self.after_upload(plan)
+            }
+            Out::Download { address, sent_at } => {
+                self.download_step(plan, &address, sent_at, answer)
+            }
         }
-        let ended = self.download_missing(&freed.notes, started).await?;
-        Ok((freed.count, ended.unwrap_or(PassOutcome::Completed)))
+    }
+
+    /// Forgets the pass in flight. What its steps committed stays, what
+    /// it had not reached stays owed, and its call's answer, when it
+    /// comes, finds nothing to step.
+    pub fn transfer_cancel(&mut self) {
+        self.transfer = None;
+    }
+
+    /// Whether a transfer pass has a call out.
+    pub fn transfer_in_flight(&self) -> bool {
+        self.transfer.is_some()
+    }
+
+    /// What the transfer pass that ran last moved. Cleared as a pass
+    /// starts, so one that ended before asking the server anything
+    /// answers nothing.
+    pub fn last_transfer_moved(&self) -> TransferMoved {
+        self.transfer_moved.clone()
     }
 
     /// Whether the pass that started at `started` has spent
@@ -202,6 +317,118 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// nothing failed, and what is still owed is read from the rows.
     fn spent_budget(&self, started: i64) -> bool {
         self.clock.now_millis() - started >= TRANSFER_BUDGET_MILLIS
+    }
+
+    /// Every blob a note names that the account has not answered for,
+    /// oldest first; none while the account is full.
+    ///
+    /// A pending blob no record names is not sent: an address on no note
+    /// is bytes the account would hold for nobody. It stays pending all
+    /// the same — the bytes are the only copy there is.
+    fn owed_uploads(
+        &mut self,
+        named: &BTreeSet<String>,
+    ) -> Result<VecDeque<String>, SyncError> {
+        if self.account_state()? == AccountState::Full {
+            return Ok(VecDeque::new());
+        }
+        Ok(self
+            .storage
+            .transaction(blobs::pending)?
+            .into_iter()
+            .map(|row| row.address)
+            .filter(|address| named.contains(address))
+            .collect())
+    }
+
+    /// The pass's next call, or its end: the next owed upload whose bytes
+    /// are still held, then the next download owed.
+    fn next_call(
+        &mut self,
+        mut plan: TransferPlan,
+    ) -> Result<TransferStep, SyncError> {
+        let sent_at = self.clock.now_millis();
+        if let Some((address, bytes)) = self.next_upload(&mut plan.uploads)? {
+            let request =
+                self.blob_request(Method::Put, &blob_path(&address)?, bytes);
+            plan.out = Some(Out::Upload { address, sent_at });
+            return Ok(self.park(plan, request));
+        }
+        let Some(address) = self.next_download(&mut plan)? else {
+            return Ok(self.transfer_ended(plan.freed, PassOutcome::Completed));
+        };
+        let path = blob_path(&address)?;
+        let request = self.blob_request(Method::Get, &path, Vec::new());
+        plan.out = Some(Out::Download { address, sent_at });
+        Ok(self.park(plan, request))
+    }
+
+    fn park(&mut self, plan: TransferPlan, request: Request) -> TransferStep {
+        self.transfer = Some(plan);
+        TransferStep::Call(request)
+    }
+
+    /// The next owed address whose bytes this device still holds, and
+    /// the bytes, read in the step that sends them.
+    fn next_upload(
+        &mut self,
+        uploads: &mut VecDeque<String>,
+    ) -> Result<Option<(String, Vec<u8>)>, SyncError> {
+        while let Some(address) = uploads.pop_front() {
+            let held = self
+                .storage
+                .transaction(|db| blobs::bytes_of(db, &address))?;
+            if let Some(bytes) = held {
+                return Ok(Some((address, bytes)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The next picture the notes name that this device holds no bytes
+    /// for.
+    ///
+    /// None before this session's pull has reached the end of the log
+    /// (ADR-0014 §8): a note that is about to be deleted, or whose
+    /// picture another device has already removed, would otherwise be
+    /// downloaded on the way past.
+    fn next_download(
+        &mut self,
+        plan: &mut TransferPlan,
+    ) -> Result<Option<String>, SyncError> {
+        if plan.downloads.is_none() {
+            if !self.pulled_to_end {
+                return Ok(None);
+            }
+            let order = mem::take(&mut plan.by_recency);
+            plan.downloads = Some(self.download_queue(order).into());
+        }
+        let Some(downloads) = plan.downloads.as_mut() else {
+            return Ok(None);
+        };
+        while let Some(address) = downloads.pop_front() {
+            if self.owes_download(&address)? {
+                return Ok(Some(address));
+            }
+        }
+        Ok(None)
+    }
+
+    fn transfer_ended(
+        &mut self,
+        freed: usize,
+        ended: PassOutcome,
+    ) -> TransferStep {
+        self.transfer = None;
+        let moved = self.transfer_moved.clone();
+        TransferStep::Ended(TransferOutcome {
+            uploaded: moved.uploaded,
+            refused: moved.refused,
+            rejected: moved.rejected,
+            downloaded: moved.downloaded,
+            freed,
+            ended,
+        })
     }
 
     /// The deletes this device owes, first in `sync_pass` (ADR-0014 §5).
@@ -263,7 +490,10 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             ask_again_at: now,
             waited_millis: 0,
         });
-        self.fetch_blob(address).await
+        let path = blob_path(address)?;
+        let request = self.blob_request(Method::Get, &path, Vec::new());
+        let answer = self.http.send(request).await;
+        self.downloaded(address, now, answer)
     }
 
     /// The user asked for a sync: every picture the account refused as
@@ -285,70 +515,73 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.storage.transaction(blobs::clear_too_large_marks)
     }
 
-    /// Every blob a note names that the account has not answered for,
-    /// oldest first.
-    ///
-    /// A pending blob no record names is not sent: an address on no note
-    /// is bytes the account would hold for nobody. It stays pending all
-    /// the same — the bytes are the only copy there is.
-    ///
-    /// Ends `Completed` once the pass's budget is spent, with the rest
-    /// still pending and the downloads left for a later pass.
-    async fn upload_owed(
+    /// An upload's answer, and whatever it asks for next.
+    fn upload_step(
         &mut self,
-        named: &BTreeSet<String>,
-        started: i64,
-    ) -> Result<Option<PassOutcome>, SyncError> {
-        if self.account_state()? == AccountState::Full {
-            return Ok(None);
+        mut plan: TransferPlan,
+        address: &str,
+        sent_at: i64,
+        answer: Answer,
+    ) -> Result<TransferStep, SyncError> {
+        let exchange = self.blob_answer(answer)?;
+        match self.record_upload(address, sent_at, exchange)? {
+            AfterUpload::Ended(ended) => {
+                Ok(self.transfer_ended(plan.freed, ended))
+            }
+            AfterUpload::ReadStorage => {
+                let request = self.storage_request();
+                plan.out = Some(Out::StorageRead);
+                Ok(self.park(plan, request))
+            }
+            AfterUpload::Continue => self.after_upload(plan),
         }
-        for row in self.storage.transaction(blobs::pending)? {
-            if !named.contains(&row.address) {
-                continue;
-            }
-            let address = row.address;
-            let held = self
-                .storage
-                .transaction(|db| blobs::bytes_of(db, &address))?;
-            let Some(bytes) = held else { continue };
-            if let Some(ended) = self.upload(&address, bytes).await? {
-                return Ok(Some(ended));
-            }
-            if self.spent_budget(started) {
-                return Ok(Some(PassOutcome::Completed));
-            }
-            if self.account_state()? == AccountState::Full {
-                break;
-            }
-        }
-        Ok(None)
     }
 
-    /// One `PUT`, and what its answer does to the row.
-    async fn upload(
+    /// After an upload and the storage read its answer asked for: the
+    /// budget, then whether the account still takes bytes. Ends
+    /// `Completed` once the budget is spent, the rest still pending and
+    /// the downloads left for a later pass.
+    fn after_upload(
+        &mut self,
+        mut plan: TransferPlan,
+    ) -> Result<TransferStep, SyncError> {
+        if self.spent_budget(plan.started) {
+            let freed = plan.freed;
+            return Ok(self.transfer_ended(freed, PassOutcome::Completed));
+        }
+        if self.account_state()? == AccountState::Full {
+            plan.uploads.clear();
+        }
+        self.next_call(plan)
+    }
+
+    /// What a `PUT`'s answer does to the row.
+    fn record_upload(
         &mut self,
         address: &str,
-        bytes: Vec<u8>,
-    ) -> Result<Option<PassOutcome>, SyncError> {
-        let now = self.clock.now_millis();
-        let path = blob_path(address)?;
-        match self.blob_exchange(Method::Put, &path, bytes).await? {
+        sent_at: i64,
+        exchange: BlobExchange,
+    ) -> Result<AfterUpload, SyncError> {
+        match exchange {
             // 200 and 201 alike: the account holds these bytes, whether
             // or not this call is what put them there.
             BlobExchange::Answered(_) => {
                 self.storage.transaction(|db| blobs::confirm(db, address))?;
                 self.transfer_moved.uploaded.push(address.to_owned());
             }
-            BlobExchange::Ended(ended) => return Ok(Some(ended)),
+            BlobExchange::Ended(ended) => return Ok(AfterUpload::Ended(ended)),
             // The status came and the rest did not: whether the account
             // stored the bytes is unknown, so the row stays pending and
             // the next pass sends them again, answered 200 if it did.
             BlobExchange::BodyLost => {
-                return Ok(Some(PassOutcome::Unreachable));
+                return Ok(AfterUpload::Ended(PassOutcome::Unreachable));
             }
             // The row stays pending and the account becomes full: the
             // same bytes are taken the moment there is room.
-            BlobExchange::AccountFull => self.record_account_full().await?,
+            BlobExchange::AccountFull => {
+                self.mark_account_full()?;
+                return Ok(AfterUpload::ReadStorage);
+            }
             // Marked, not dropped: no pass sends it again on its own,
             // and a sync the user asks for clears the mark.
             BlobExchange::TooLarge => {
@@ -361,7 +594,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             // arrives, when the free takes them (ADR-0014 §6).
             BlobExchange::Deleted => {
                 self.storage.transaction(|db| {
-                    blobs::remember_deleted(db, address, now)
+                    blobs::remember_deleted(db, address, sent_at)
                 })?;
             }
             // The bytes this build sealed do not hash to the address it
@@ -374,46 +607,38 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             }
             BlobExchange::NotYetStored => {}
         }
-        Ok(None)
+        Ok(AfterUpload::Continue)
     }
 
-    /// The pictures the notes name that this device holds no bytes for.
-    ///
-    /// Not before this session's pull has reached the end of the log
-    /// (ADR-0014 §8): a note that is about to be deleted, or whose
-    /// picture another device has already removed, would otherwise be
-    /// downloaded on the way past.
-    ///
-    /// Ends `Completed` once the pass's budget is spent, the rest left
-    /// for a later pass in the same order.
-    async fn download_missing(
+    /// A download's answer in a pass, and the pass's next call. Ends
+    /// `Completed` once the budget is spent, the rest left for a later
+    /// pass in the same order.
+    fn download_step(
         &mut self,
-        notes: &NotesNaming,
-        started: i64,
-    ) -> Result<Option<PassOutcome>, SyncError> {
-        if !self.pulled_to_end {
-            return Ok(None);
+        plan: TransferPlan,
+        address: &str,
+        sent_at: i64,
+        answer: Answer,
+    ) -> Result<TransferStep, SyncError> {
+        match self.downloaded(address, sent_at, answer)? {
+            Downloaded::Bytes(_) => {
+                self.transfer_moved.downloaded.push(address.to_owned());
+            }
+            Downloaded::Ended(ended) => {
+                return Ok(self.transfer_ended(plan.freed, ended));
+            }
+            _ => {}
         }
-        for address in self.download_queue(notes.by_note_recency()) {
-            if !self.owes_download(&address)? {
-                continue;
-            }
-            match self.fetch_blob(&address).await? {
-                Downloaded::Bytes(_) => {
-                    self.transfer_moved.downloaded.push(address);
-                }
-                Downloaded::Ended(ended) => return Ok(Some(ended)),
-                _ => {}
-            }
-            if self.spent_budget(started) {
-                return Ok(Some(PassOutcome::Completed));
-            }
+        if self.spent_budget(plan.started) {
+            let freed = plan.freed;
+            return Ok(self.transfer_ended(freed, PassOutcome::Completed));
         }
-        Ok(None)
+        self.next_call(plan)
     }
 
-    /// What a drawing is waiting on first, and then — on a device that
-    /// keeps every picture — everything else the notes name.
+    /// What the notes name, in the order they are fetched: what a
+    /// drawing is waiting on first, and then — on a device that keeps
+    /// every picture — everything else the notes name.
     ///
     /// A browser's storage is bounded, so it keeps only what something
     /// asked to draw (ADR-0014 r13).
@@ -448,58 +673,56 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         Ok(!held)
     }
 
-    /// One `GET`, the address checked against the bytes that came back,
-    /// and what each answer leaves behind.
+    /// What a `GET` sent at `sent_at` came back with: the address
+    /// checked against the bytes, and what each answer leaves behind.
     ///
     /// **The check is a hash of the ciphertext, before any key is
     /// tried.** Bytes that hash are kept whether or not a key here opens
     /// them: an epoch this device has not been given yet arrives later,
     /// and the picture is then drawn without a second download.
-    async fn fetch_blob(
+    fn downloaded(
         &mut self,
         address: &str,
+        sent_at: i64,
+        answer: Answer,
     ) -> Result<Downloaded, SyncError> {
-        let now = self.clock.now_millis();
-        let path = blob_path(address)?;
-        Ok(
-            match self.blob_exchange(Method::Get, &path, Vec::new()).await? {
-                BlobExchange::Answered(bytes) => {
-                    let actual = address_of(&bytes);
-                    if actual != address {
-                        self.refused_blobs.insert(address.to_owned());
-                        return Ok(Downloaded::AddressMismatch { actual });
-                    }
-                    self.storage.transaction(|db| {
-                        blobs::store_downloaded(db, address, &bytes, now)
-                    })?;
-                    self.wanted_blobs.remove(address);
-                    self.stalled_blobs.remove(address);
-                    Downloaded::Bytes(bytes)
+        Ok(match self.blob_answer(answer)? {
+            BlobExchange::Answered(bytes) => {
+                let actual = address_of(&bytes);
+                if actual != address {
+                    self.refused_blobs.insert(address.to_owned());
+                    return Ok(Downloaded::AddressMismatch { actual });
                 }
-                BlobExchange::Deleted => {
-                    self.storage.transaction(|db| {
-                        blobs::remember_deleted(db, address, now)
-                    })?;
-                    self.wanted_blobs.remove(address);
-                    self.stalled_blobs.remove(address);
-                    Downloaded::Deleted
-                }
-                BlobExchange::Ended(ended) => Downloaded::Ended(ended),
-                // The server answered and the bytes stalled: the failure
-                // is about this address, so it is put off and the next
-                // pass starts on another.
-                BlobExchange::BodyLost => {
-                    self.put_off_stalled(address);
-                    Downloaded::Ended(PassOutcome::Unreachable)
-                }
-                // 404, and every other refusal a download has no meaning
-                // for: the bytes may still be on their way.
-                _ => {
-                    self.wait_longer(address, now);
-                    Downloaded::NotYetStored
-                }
-            },
-        )
+                self.storage.transaction(|db| {
+                    blobs::store_downloaded(db, address, &bytes, sent_at)
+                })?;
+                self.wanted_blobs.remove(address);
+                self.stalled_blobs.remove(address);
+                Downloaded::Bytes(bytes)
+            }
+            BlobExchange::Deleted => {
+                self.storage.transaction(|db| {
+                    blobs::remember_deleted(db, address, sent_at)
+                })?;
+                self.wanted_blobs.remove(address);
+                self.stalled_blobs.remove(address);
+                Downloaded::Deleted
+            }
+            BlobExchange::Ended(ended) => Downloaded::Ended(ended),
+            // The server answered and the bytes stalled: the failure
+            // is about this address, so it is put off and the next
+            // pass starts on another.
+            BlobExchange::BodyLost => {
+                self.put_off_stalled(address);
+                Downloaded::Ended(PassOutcome::Unreachable)
+            }
+            // 404, and every other refusal a download has no meaning
+            // for: the bytes may still be on their way.
+            _ => {
+                self.wait_longer(address, sent_at);
+                Downloaded::NotYetStored
+            }
+        })
     }
 
     /// The next wait for an address the account has nothing at yet:
@@ -553,16 +776,15 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             .is_some_and(|wait| wait.ask_again_at > now)
     }
 
-    /// A 507 on an upload: the account's state, not this blob's, so the
-    /// figure is read at once as the baseline a later read is judged
+    /// A 507 on an upload: the account's state, not this blob's, and the
+    /// figure is read next as the baseline a later read is judged
     /// against (ADR-0035).
-    async fn record_account_full(&mut self) -> Result<(), SyncError> {
+    fn mark_account_full(&mut self) -> Result<(), SyncError> {
         self.storage.transaction(|db| {
             let mut cursor = store::cursor(db)?;
             cursor.account_state = AccountState::Full;
             cursor.baseline = None;
             store::save_cursor(db, &cursor)
-        })?;
-        self.read_storage().await
+        })
     }
 }

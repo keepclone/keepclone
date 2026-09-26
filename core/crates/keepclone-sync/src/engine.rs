@@ -26,7 +26,7 @@ use crate::status::{
     QuarantineDetail, SyncStatus,
 };
 use crate::store::{self, RecordRow};
-use crate::transfer::{TransferMoved, Wait};
+use crate::transfer::{TransferMoved, TransferPlan, Wait};
 use crate::wire::RowKind;
 
 /// Where the server is, who this device is to it, and how long an edit
@@ -369,8 +369,8 @@ impl<'a> Kept<'a> {
 /// when storage was last read, when a pass last completed, the records a
 /// shell has open, the notes a fork reset since the shell last asked,
 /// whether the log has been read to its end in this session, the
-/// addresses a drawing is waiting on, and the addresses whose bytes
-/// arrived and did not hash.
+/// addresses a drawing is waiting on, the addresses whose bytes
+/// arrived and did not hash, and a transfer pass waiting on a call.
 pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     pub(crate) storage: Storage,
     pub(crate) keyring: Keyring,
@@ -409,6 +409,8 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     /// What the transfer pass that ran last moved, cleared as each one
     /// starts.
     pub(crate) transfer_moved: TransferMoved,
+    /// The transfer pass waiting on a call, between two of its steps.
+    pub(crate) transfer: Option<TransferPlan>,
 }
 
 impl<H: Http, C: Clock> SyncEngine<H, C> {
@@ -454,6 +456,7 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             refused_blobs: BTreeSet::new(),
             pass_moved: PassMoved::default(),
             transfer_moved: TransferMoved::default(),
+            transfer: None,
         };
         engine.forget_stale_upgrade()?;
         Ok(engine)
@@ -489,6 +492,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             refused_blobs: self.refused_blobs,
             pass_moved: self.pass_moved,
             transfer_moved: self.transfer_moved,
+            transfer: self.transfer,
         }
     }
 

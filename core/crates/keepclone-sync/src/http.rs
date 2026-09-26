@@ -96,6 +96,11 @@ impl ContentType {
     }
 }
 
+/// What the port answered one request: the whole response, or why none
+/// came. A step of the transfer is handed this after the call it asked
+/// for came back, however long that took and whatever ran meanwhile.
+pub type Answer = Result<Response, Unreachable>;
+
 impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     pub(crate) async fn exchange(
         &mut self,
@@ -103,14 +108,27 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         path: &str,
         body: Vec<u8>,
     ) -> Result<Exchange, SyncError> {
-        let request = self.request(
-            method,
-            path,
-            body,
-            ContentType::Json,
-            Carries::Nothing,
-        );
-        let response = match self.send(request).await? {
+        let request = self.record_request(method, path, body);
+        let answer = self.http.send(request).await;
+        self.record_answer(answer)
+    }
+
+    /// A record or account call, as [`SyncEngine::exchange`] sends it.
+    pub(crate) fn record_request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Vec<u8>,
+    ) -> Request {
+        self.request(method, path, body, ContentType::Json, Carries::Nothing)
+    }
+
+    /// What the answer to a record call means for the pass.
+    pub(crate) fn record_answer(
+        &mut self,
+        answer: Answer,
+    ) -> Result<Exchange, SyncError> {
+        let response = match self.stop_or_response(answer)? {
             ControlFlow::Break(Stop::Ended(ended)) => {
                 return Ok(Exchange::Ended(ended));
             }
@@ -138,14 +156,33 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         path: &str,
         body: Vec<u8>,
     ) -> Result<BlobExchange, SyncError> {
+        let request = self.blob_request(method, path, body);
+        let answer = self.http.send(request).await;
+        self.blob_answer(answer)
+    }
+
+    /// A call against a blob's address, saying which of its phases
+    /// carries the picture.
+    pub(crate) fn blob_request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Vec<u8>,
+    ) -> Request {
         let carries = match method {
             Method::Put => Carries::Upload,
             Method::Get => Carries::Download,
             Method::Post | Method::Delete => Carries::Nothing,
         };
-        let request =
-            self.request(method, path, body, ContentType::OctetStream, carries);
-        let response = match self.send(request).await? {
+        self.request(method, path, body, ContentType::OctetStream, carries)
+    }
+
+    /// What the answer to a blob call means, as ADR-0014 reads it.
+    pub(crate) fn blob_answer(
+        &mut self,
+        answer: Answer,
+    ) -> Result<BlobExchange, SyncError> {
+        let response = match self.stop_or_response(answer)? {
             ControlFlow::Break(Stop::Ended(ended)) => {
                 return Ok(BlobExchange::Ended(ended));
             }
@@ -171,18 +208,18 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         })
     }
 
-    /// Sends, and takes out the two statuses that are the account's own
-    /// state rather than an answer about what was asked for: they are
-    /// recorded here, so every caller records them the same way.
+    /// Takes out the two statuses that are the account's own state
+    /// rather than an answer about what was asked for: they are recorded
+    /// here, so every caller records them the same way.
     ///
     /// The rest is left to the classifier, because the ranges overlap:
     /// 507 sits inside the 5xx a record call reads as "the server is
     /// not answering right now".
-    async fn send(
+    fn stop_or_response(
         &mut self,
-        request: Request,
+        answer: Answer,
     ) -> Result<ControlFlow<Stop, Response>, SyncError> {
-        let response = match self.http.send(request).await {
+        let response = match answer {
             Ok(response) => response,
             Err(Unreachable::BeforeHeaders) => {
                 let ended = Stop::Ended(PassOutcome::Unreachable);

@@ -16,7 +16,8 @@
 //! blobs    a note's pictures on this device: the tables and their rules
 //! note_index  what each note says, filled by readers, emptied by the
 //!          database: every walk of the notes reads it
-//! transfer the free, the uploads and the downloads, beside the flush
+//! transfer the free, the uploads and the downloads, beside the flush,
+//!          as steps with the network between them
 //! header   what is sealed: a header, then the document's bytes
 //! records  a record's document, by its type
 //! store    the sync tables
@@ -63,6 +64,7 @@ pub use engine::{
 pub use error::SyncError;
 pub use fork::{DELETED_ELSEWHERE_CAUSE, HORIZON_CAUSE};
 pub use header::{GENERATION, RecordType};
+pub use http::Answer;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use http::native::NativeHttp;
 pub use note_index::HeldNote;
@@ -79,6 +81,6 @@ pub use status::{
 pub use transfer::{
     Downloaded, FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS,
     LONGEST_STALL_WAIT_MILLIS, LONGEST_WAIT_MILLIS, TRANSFER_BUDGET_MILLIS,
-    TransferMoved, TransferOutcome,
+    TransferMoved, TransferOutcome, TransferStep,
 };
 pub use wire::RowKind;

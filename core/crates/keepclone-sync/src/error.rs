@@ -45,6 +45,10 @@ pub enum SyncError {
     /// A success whose body is not the JSON the wire contract describes.
     #[error("the server's answer is not the shape this build reads")]
     UnreadableResponse,
+    /// A transfer step was handed an answer and no pass is waiting on a
+    /// call: a caller that stepped a pass it had cancelled or ended.
+    #[error("no transfer pass is waiting on a call")]
+    NoTransferInFlight,
 }
 
 impl From<keepclone_storage::rusqlite::Error> for SyncError {

@@ -6,9 +6,9 @@ use std::ops::ControlFlow;
 use crate::SyncError;
 use crate::apply::retire;
 use crate::engine::{CheckpointPolicy, SyncEngine};
-use crate::http::Exchange;
+use crate::http::{Answer, Exchange};
 use crate::pass::{Step, from_json, to_json};
-use crate::ports::{Clock, Http, Method};
+use crate::ports::{Clock, Http, Method, Request};
 use crate::seal::Checkpoints;
 use crate::status::{AccountState, HoldReason, PassOutcome, error_types};
 use crate::store::{self, OutboxRow};
@@ -248,9 +248,25 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// refusal is the baseline, a later one with room ends the full
     /// state. A read that does not come back changes nothing.
     pub(crate) async fn read_storage(&mut self) -> Result<(), SyncError> {
+        let request = self.storage_request();
+        let answer = self.http.send(request).await;
+        self.storage_answered(answer)
+    }
+
+    /// The storage read's request, and the time it is counted from.
+    pub(crate) fn storage_request(&mut self) -> Request {
         self.last_storage_read = Some(self.clock.now_millis());
-        let answer = self.exchange(Method::Get, STORAGE_PATH, Vec::new());
-        let Exchange::Answered(answer) = answer.await? else {
+        self.record_request(Method::Get, STORAGE_PATH, Vec::new())
+    }
+
+    /// Judges what the storage read came back with, in a transaction
+    /// that reads the cursor again: the call may have been out while
+    /// anything else ran.
+    pub(crate) fn storage_answered(
+        &mut self,
+        answer: Answer,
+    ) -> Result<(), SyncError> {
+        let Exchange::Answered(answer) = self.record_answer(answer)? else {
             return Ok(());
         };
         let Ok(figure) = serde_json::from_slice::<StorageFigure>(&answer)

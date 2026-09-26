@@ -30,13 +30,36 @@ const SHORT: RequestBounds = RequestBounds {
     headers: Duration::from_millis(300),
     body: Duration::from_millis(300),
     picture: Duration::from_secs(5),
+    slowest_upload_bytes_per_second: 16 * 1024 * 1024,
 };
+
+/// The picture's bound short and the upload floor low, scaled down from
+/// the real figures, so [`UPLOAD`] is waited for longer than the fixed
+/// bound: [`GROWN`].
+const GROWING: RequestBounds = RequestBounds {
+    picture: Duration::from_millis(300),
+    slowest_upload_bytes_per_second: 128 * 1024,
+    ..SHORT
+};
+
+/// An upload's body in the growing tests.
+const UPLOAD: usize = 256 * 1024;
+
+/// What [`GROWING`] waits for [`UPLOAD`]: its bytes at the floor rate.
+const GROWN: Duration = Duration::from_secs(2);
 
 /// Sends within [`GIVE_UP`], and says how long it took.
 async fn timed_send(
     request: Request,
 ) -> (Result<keepclone_sync::Response, Unreachable>, Duration) {
-    let http = NativeHttp::with_bounds(SHORT);
+    timed_send_within(SHORT, request).await
+}
+
+async fn timed_send_within(
+    bounds: RequestBounds,
+    request: Request,
+) -> (Result<keepclone_sync::Response, Unreachable>, Duration) {
+    let http = NativeHttp::with_bounds(bounds);
     let started = Instant::now();
     let answer = tokio::time::timeout(GIVE_UP, http.send(request))
         .await
@@ -142,6 +165,64 @@ async fn an_upload_still_sending_is_not_cut_by_the_headers_bound() {
 
     assert_eq!(upload.unwrap().status, 201);
     assert_eq!(short, Err(Unreachable::BeforeHeaders));
+}
+
+/// Takes the upload after longer than the fixed picture bound and
+/// sooner than the grown one: a link slower than the bound allows and
+/// faster than the floor.
+async fn take_the_upload_late(mut socket: TcpStream) {
+    tokio::time::sleep(GROWING.picture * 3).await;
+    read_request(&mut socket).await;
+    let answer = b"HTTP/1.1 201 Created\r\ncontent-length: 0\r\n\r\n";
+    socket.write_all(answer).await.unwrap();
+    tokio::time::sleep(GIVE_UP).await;
+}
+
+#[tokio::test]
+async fn an_upload_slower_than_the_fixed_bound_and_above_the_floor_finishes() {
+    let url = server(take_the_upload_late).await;
+    let fixed = RequestBounds {
+        slowest_upload_bytes_per_second: 0,
+        ..GROWING
+    };
+    let upload =
+        || request(&url, Method::Put, vec![7u8; UPLOAD], Carries::Upload);
+
+    let (grown, _) = timed_send_within(GROWING, upload()).await;
+    let (not_grown, _) = timed_send_within(fixed, upload()).await;
+
+    assert_eq!(grown.unwrap().status, 201);
+    assert_eq!(not_grown, Err(Unreachable::BeforeHeaders));
+}
+
+#[tokio::test]
+async fn an_upload_slower_than_the_floor_is_unreachable_within_the_grown_bound()
+{
+    let url = server(never_answer).await;
+
+    let (answer, took) = timed_send_within(
+        GROWING,
+        request(&url, Method::Put, vec![7u8; UPLOAD], Carries::Upload),
+    )
+    .await;
+
+    assert_eq!(answer, Err(Unreachable::BeforeHeaders));
+    assert!(took >= GROWN, "took {took:?}");
+    assert!(took < GROWN + Duration::from_secs(2), "took {took:?}");
+}
+
+#[test]
+fn an_uploads_headers_bound_is_its_bytes_at_the_floor_or_the_picture_bound() {
+    let bounds = RequestBounds::default();
+
+    let small = bounds.headers_for(Carries::Upload, 100 * 1024);
+    let large = bounds.headers_for(Carries::Upload, 10 * 1024 * 1024);
+    let download = bounds.headers_for(Carries::Download, 10 * 1024 * 1024);
+
+    assert_eq!(small, bounds.picture);
+    assert_eq!(large, Duration::from_secs(640));
+    assert_eq!(download, bounds.headers);
+    assert_eq!(GROWING.headers_for(Carries::Upload, UPLOAD), GROWN);
 }
 
 #[tokio::test]

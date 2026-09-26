@@ -55,7 +55,8 @@ impl NativeHttp {
         &self,
         request: Request,
     ) -> Result<Response, Unreachable> {
-        let headers = self.bounds.headers_for(request.carries);
+        let headers =
+            self.bounds.headers_for(request.carries, request.body.len());
         let body = self.bounds.body_for(request.carries);
         let answer = bounded(headers, self.builder(request).send())
             .await

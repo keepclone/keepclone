@@ -67,31 +67,62 @@ pub struct RequestBounds {
     /// Reading the body once the headers are in: a large pull page on a
     /// slow link is slow, not broken.
     pub body: Duration,
-    /// The phase [`Carries`] names: 10 MiB at about 85 kB/s.
+    /// The phase [`Carries`] names: 10 MiB at about 85 kB/s. The floor
+    /// for an upload, whose bound grows past it with its bytes.
     pub picture: Duration,
+    /// The slowest link an upload is still waited for on, in bytes a
+    /// second: an upload's headers phase is at least its body at this
+    /// rate. A picture on a link slower than the fixed bound allows
+    /// would otherwise be the oldest owed one on every pass, spend the
+    /// bound each time and go up never, with every picture behind it.
+    pub slowest_upload_bytes_per_second: u64,
 }
 
 impl Default for RequestBounds {
     /// The old client's figures (`api_timeouts.dart`), taken without a
     /// measurement of their own, and a connect bound equal to the
-    /// headers one.
+    /// headers one. The upload floor is chosen, not measured: 16 KiB/s,
+    /// so 10 MiB is waited for about 11 minutes, which costs a person
+    /// nothing while the pass waits without holding the core.
     fn default() -> Self {
         Self {
             connect: Duration::from_secs(10),
             headers: Duration::from_secs(10),
             body: Duration::from_secs(20),
             picture: Duration::from_secs(120),
+            slowest_upload_bytes_per_second: 16 * 1024,
         }
     }
 }
 
 impl RequestBounds {
     /// How long the status and headers may take for this request.
-    pub fn headers_for(&self, carries: Carries) -> Duration {
+    ///
+    /// An upload sends every byte of `body_length` inside this phase, so
+    /// its bound is the larger of [`RequestBounds::picture`] and the
+    /// body at [`RequestBounds::slowest_upload_bytes_per_second`].
+    pub fn headers_for(
+        &self,
+        carries: Carries,
+        body_length: usize,
+    ) -> Duration {
         match carries {
-            Carries::Upload => self.picture,
+            Carries::Upload => {
+                self.picture.max(self.upload_at_floor(body_length))
+            }
             Carries::Nothing | Carries::Download => self.headers,
         }
+    }
+
+    /// How long `body_length` bytes take at the slowest upload rate. A
+    /// rate of zero grows nothing, and leaves the fixed bound.
+    fn upload_at_floor(&self, body_length: usize) -> Duration {
+        let bytes = u64::try_from(body_length).unwrap_or(u64::MAX);
+        let millis = bytes
+            .saturating_mul(1_000)
+            .checked_div(self.slowest_upload_bytes_per_second)
+            .unwrap_or(0);
+        Duration::from_millis(millis)
     }
 
     /// How long the body may take once the headers are in.
