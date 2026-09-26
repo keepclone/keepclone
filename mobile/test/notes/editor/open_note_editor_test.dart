@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/editor/open_note_editor.dart';
+import 'package:keepclone/notes/pictures/attach_pictures.dart';
 import 'package:logging/logging.dart';
 
 import '../../support/fake_core_client.dart';
@@ -1241,6 +1242,103 @@ void main() {
       await _settle();
 
       check(_closes(core)).equals(1);
+    });
+  });
+
+  group('leaving waits for a pick the screen holds', () {
+    test('no CloseNote is sent until the pick has answered, and its '
+        'pictures sent meanwhile reach the core, with no read', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final pick = Completer<void>();
+      check(editor.holdLeaveFor(pick.future)).isTrue();
+      final before = core.client.commands.length;
+
+      final leaving = editor.leave();
+      await _settle();
+      check(_leavingSent(core, before)).isEmpty();
+      check(await _attaches(editor)).isNull();
+      check(await _attaches(editor)).isNull();
+      pick.complete();
+
+      check(await leaving).isFalse();
+      check(
+        _leavingSent(core, before).map(_kind),
+      ).deepEquals(['Edit', 'Edit', 'CloseNote']);
+      check(core.attachments).length.equals(2);
+      editor.dispose();
+    });
+
+    test('a new note with no words is read after the pick, and kept with '
+        'what it brought', () async {
+      final core = _Core();
+      final editor = await _made(core);
+      final pick = Completer<void>();
+      editor.holdLeaveFor(pick.future);
+
+      final leaving = editor.leave();
+      await _settle();
+      await _attaches(editor);
+      pick.complete();
+
+      check(await leaving).isFalse();
+      check(core.client.commands.whereType<Command_Trash>()).isEmpty();
+      check(_closes(core)).equals(1);
+      editor.dispose();
+    });
+
+    test('a pick is held while it is out, and said to be', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      var told = 0;
+      editor.addListener(() => told += 1);
+      final pick = Completer<void>();
+
+      editor.holdLeaveFor(pick.future);
+      check(editor.bringingPicturesIn).isTrue();
+      pick.complete();
+      await _settle();
+
+      check(editor.bringingPicturesIn).isFalse();
+      check(told).isGreaterOrEqual(2);
+      await _leave(editor);
+    });
+
+    test('no pick is held once the way out has begun', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+
+      await editor.leave();
+
+      check(editor.holdLeaveFor(Completer<void>().future)).isFalse();
+      check(editor.bringingPicturesIn).isFalse();
+      editor.dispose();
+    });
+
+    test('a picture after CloseNote is one the note does not take, never '
+        'a StateError', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      await editor.leave();
+
+      await check(_attaches(editor)).throws<NoteTakesNoPictures>();
+      check(core.client.commands.whereType<Command_Edit>()).isEmpty();
+      editor.dispose();
+    });
+
+    test('a note gone from the account is closed at once, whatever pick '
+        'is held', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      editor.holdLeaveFor(Completer<void>().future);
+      core.purge();
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(await editor.leave()).isFalse();
+
+      check(_closes(core)).equals(1);
+      editor.dispose();
     });
   });
 

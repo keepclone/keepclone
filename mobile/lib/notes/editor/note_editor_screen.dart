@@ -542,6 +542,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             onDisabledTap: _onDisabledTap,
           ),
         ],
+        bottom: _editor.bringingPicturesIn ? const _BringingPicturesIn() : null,
       ),
       body: _couldNotOpen
           ? _CouldNotOpen(onRetry: _open)
@@ -816,6 +817,26 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       }
     }
   }
+}
+
+/// The bar under the app bar while a pick is being brought in: the
+/// resize `image_picker` runs after the system picker has closed, the
+/// attaches, and back held until they have answered. Without it both
+/// read as a frozen screen. Its colours are the scheme's.
+class _BringingPicturesIn extends StatelessWidget
+    implements PreferredSizeWidget {
+  const _BringingPicturesIn();
+
+  static const _height = 4.0;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(_height);
+
+  @override
+  Widget build(BuildContext context) => const LinearProgressIndicator(
+    minHeight: _height,
+    semanticsLabel: 'Adding pictures',
+  );
 }
 
 /// A first read that failed, in place of the note, and the one thing to

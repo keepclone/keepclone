@@ -139,6 +139,25 @@ void main() {
     check(said).equals('That picture could not be attached.');
   });
 
+  test('a picture the note does not take is neither counted nor logged, '
+      'and the next is still tried', () async {
+    final records = <LogRecord>[];
+    final listening = Logger.root.onRecord.listen(records.add);
+    addTearDown(listening.cancel);
+    final tried = <int>[];
+    Future<Failure?> attach(PickedPicture picture) async {
+      tried.add(picture.bytes.single);
+      if (picture.bytes.single == 1) throw const NoteTakesNoPictures();
+      return null;
+    }
+
+    final said = await attachPictures([_picture(1), _picture(2)], attach);
+
+    check(tried).deepEquals([1, 2]);
+    check(said).isNull();
+    check(records).isEmpty();
+  });
+
   test(
     'an attach that throws is logged as severe, with what it threw',
     () async {

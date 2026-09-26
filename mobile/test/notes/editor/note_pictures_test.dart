@@ -1,9 +1,12 @@
+import 'dart:async';
+import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart' hide Card;
+import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/editor/note_editor_screen.dart';
 import 'package:keepclone/notes/editor/note_title_field.dart';
 import 'package:keepclone/notes/pictures/attachment_grid.dart';
@@ -34,6 +37,7 @@ final class _Picker implements PicturePicker {
     this.photo,
     this.declines = false,
     this.breaks,
+    this.holdsItsAnswer = false,
   });
 
   final List<Picked> gallery;
@@ -43,8 +47,16 @@ final class _Picker implements PicturePicker {
   /// What the gallery throws, for a device that fails to open it.
   final Object? breaks;
 
+  /// Whether the gallery answers only once [answer] is called: the
+  /// system picker has closed and `image_picker` is still resizing.
+  final bool holdsItsAnswer;
+  final _answered = Completer<void>();
+
+  void answer() => _answered.complete();
+
   @override
   Future<List<Picked>> pickFromGallery() async {
+    if (holdsItsAnswer) await _answered.future;
     if (declines) throw const PickingDeclined();
     if (breaks case final thrown?) throw thrown;
     return gallery;
@@ -66,10 +78,10 @@ final class _Note {
     this.trashedAt,
     this.accountState = AccountState.ok,
   }) : pictures = [...pictures] {
-    client = FakeCoreClient(answering: _answer);
+    client = _InOrder(FakeCoreClient(answering: _answer));
   }
 
-  late final FakeCoreClient client;
+  late final _InOrder client;
   String body;
   List<CardAttachment> pictures;
   int? trashedAt;
@@ -77,6 +89,18 @@ final class _Note {
 
   /// What the next `AttachPicture` is refused with, once.
   Failure? refusesAttach;
+
+  /// What every `AttachPicture` is refused with, from when it is set.
+  Failure? refusesEveryAttach;
+
+  /// What the `AttachPicture` of each number is refused with, counting
+  /// from 1 in the order the core takes them.
+  final refusesAttachNumbered = <int, Failure>{};
+  var _attachesTaken = 0;
+
+  /// Holds the next `AttachPicture` at its turn until the answer is
+  /// completed; everything sent after it waits behind it.
+  Completer<void> holdsTheNextAttach() => client.holdTheNextAttach();
 
   /// What a `RemoveAttachment` throws instead of answering.
   Object? removeThrows;
@@ -101,6 +125,9 @@ final class _Note {
     Command_Note() => Reply.noteRead(
       note: noteSaying(body, attachments: pictures, trashedAt: trashedAt),
     ),
+    Command_Edit() when !_held => const Reply.refused(
+      failure: Failure.noteNotOpen(noteId: _noteId),
+    ),
     Command_Edit(:final operation) => _edit(operation),
     Command_HoldCaret() => const Reply.caretHeld(anchorId: 1),
     Command_ResolveCaret() => const Reply.refused(
@@ -123,7 +150,11 @@ final class _Note {
   Reply _edit(Operation operation) {
     switch (operation) {
       case Operation_AttachPicture(:final width, :final height):
-        final refused = refusesAttach;
+        _attachesTaken += 1;
+        final refused =
+            refusesAttach ??
+            refusesAttachNumbered[_attachesTaken] ??
+            refusesEveryAttach;
         if (refused != null) {
           refusesAttach = null;
           return Reply.refused(failure: refused);
@@ -155,6 +186,52 @@ final class _Note {
   }
 }
 
+/// The shared fake behind the bridge's order: a command is handed on
+/// only once the one before it has answered, as `BridgeCoreClient`
+/// does, so the note answers each as it stands when that command's
+/// turn comes and not when it was sent. A decorator here rather than a
+/// mode on the shared fake, as `open_note_editor_test`'s `_Holding` is.
+final class _InOrder implements CoreClient {
+  _InOrder(this._inner);
+
+  final FakeCoreClient _inner;
+  var _sent = 0;
+  Future<void> _turn = Future.value();
+  final _heldAttaches = Queue<Completer<void>>();
+
+  /// Every command handed to the core, in the order it took them.
+  List<Command> get commands => _inner.commands;
+
+  void raise(CoreEvent event) => _inner.raise(event);
+
+  Future<void> close() => _inner.close();
+
+  Completer<void> holdTheNextAttach() {
+    final held = Completer<void>();
+    _heldAttaches.add(held);
+    return held;
+  }
+
+  @override
+  Stream<CoreEvent> get events => _inner.events;
+
+  @override
+  Sent send(Command command) {
+    final reply = _turn.then((_) => _handOn(command));
+    _turn = reply.then<void>((_) {}, onError: (Object _) {});
+    return Sent(++_sent, reply);
+  }
+
+  Future<Reply> _handOn(Command command) async {
+    if (command case Command_Edit(
+      operation: Operation_AttachPicture(),
+    ) when _heldAttaches.isNotEmpty) {
+      await _heldAttaches.removeFirst().future;
+    }
+    return _inner.send(command).reply;
+  }
+}
+
 Future<void> _pump(
   WidgetTester tester,
   _Note note, {
@@ -182,6 +259,15 @@ Future<void> _pumpMade(
   WidgetTester tester,
   _Note note, {
   PicturePicker? picker,
+}) => _pumpOver(tester, note, picker: picker, justCreated: true);
+
+/// The editor pushed over a host whose screen says "make a note", so
+/// backing out pops to something and a sentence has somewhere to land.
+Future<void> _pumpOver(
+  WidgetTester tester,
+  _Note note, {
+  PicturePicker? picker,
+  bool justCreated = false,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -194,7 +280,7 @@ Future<void> _pumpMade(
                   core: note.client,
                   noteId: _noteId,
                   picker: picker ?? _Picker(),
-                  justCreated: true,
+                  justCreated: justCreated,
                 ),
               ),
             ),
@@ -224,6 +310,66 @@ Future<void> _add(WidgetTester tester, String row) async {
   await tester.tap(find.text(row));
   await tester.pumpAndSettle();
 }
+
+/// Frames enough for a sheet, a route or a snackbar to finish moving:
+/// the first frame after a start only stamps its animation's clock.
+/// Not `pumpAndSettle`: the bar a pick shows animates for as long as
+/// the pick is out, and would never settle.
+Future<void> _frames(WidgetTester tester) async {
+  await tester.pump();
+  for (var frame = 0; frame < 3; frame++) {
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+}
+
+/// Add image, with the pick left out for the test to answer.
+Future<void> _startAddingImages(WidgetTester tester) async {
+  await tester.tap(find.bySemanticsLabel('Add'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Add image'));
+  await _frames(tester);
+}
+
+Future<void> _pressBack(WidgetTester tester) async {
+  await tester.pageBack();
+  await _frames(tester);
+}
+
+List<Command_Edit> _attaches(_Note note) => [
+  for (final command in note.client.commands.whereType<Command_Edit>())
+    if (command.operation is Operation_AttachPicture) command,
+];
+
+/// Whether `CloseNote` reached the core after the last attach did.
+bool _closedAfterTheAttaches(_Note note) {
+  final commands = note.client.commands;
+  final close = commands.indexWhere((each) => each is Command_CloseNote);
+  final lastAttach = commands.lastIndexWhere(
+    (each) => each is Command_Edit && each.operation is Operation_AttachPicture,
+  );
+  return close > lastAttach;
+}
+
+List<LogRecord> _recorded() {
+  final records = <LogRecord>[];
+  final listening = Logger.root.onRecord.listen(records.add);
+  addTearDown(listening.cancel);
+  return records;
+}
+
+Iterable<LogRecord> _severe(List<LogRecord> records) =>
+    records.where((record) => record.level >= Level.SEVERE);
+
+const _tooLarge = Failure.pictureTooLarge(
+  sizeBytes: 20000000,
+  limitBytes: 10000000,
+);
+
+List<PickedPicture> get _three => [
+  _picked(40, 30),
+  _picked(30, 40),
+  _picked(20, 20),
+];
 
 void main() {
   group('bringing a picture in', () {
@@ -520,6 +666,231 @@ void main() {
       check(_trashes(note)).equals(0);
       expect(find.text('Empty note discarded'), findsNothing);
       expect(find.byType(NoteEditorScreen), findsNothing);
+    });
+  });
+
+  group('back while a pick is out waits for the pick', () {
+    testWidgets('back with the first of three attaches held keeps the route '
+        'until all three answered, then pops, saying nothing', (tester) async {
+      final records = _recorded();
+      final note = _Note();
+      await _pumpOver(tester, note, picker: _Picker(gallery: _three));
+      final held = note.holdsTheNextAttach();
+      await _startAddingImages(tester);
+
+      await _pressBack(tester);
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      check(note.pictures).length.equals(3);
+      check(_attaches(note)).length.equals(3);
+      check(_closedAfterTheAttaches(note)).isTrue();
+      expect(find.byType(SnackBar), findsNothing);
+      check(_severe(records)).isEmpty();
+    });
+
+    testWidgets('back while the picker has not answered waits for its '
+        'three, then pops', (tester) async {
+      final records = _recorded();
+      final note = _Note();
+      final picker = _Picker(gallery: _three, holdsItsAnswer: true);
+      await _pumpOver(tester, note, picker: picker);
+      await _startAddingImages(tester);
+
+      await _pressBack(tester);
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+      check(note.client.commands.whereType<Command_CloseNote>()).isEmpty();
+      picker.answer();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      check(note.pictures).length.equals(3);
+      check(_closedAfterTheAttaches(note)).isTrue();
+      expect(find.byType(SnackBar), findsNothing);
+      check(_severe(records)).isEmpty();
+    });
+
+    testWidgets('back, then the second of three refused too large: said '
+        'over the screen underneath once the route has popped', (tester) async {
+      final note = _Note();
+      await _pumpOver(tester, note, picker: _Picker(gallery: _three));
+      final held = note.holdsTheNextAttach();
+      await _startAddingImages(tester);
+
+      await _pressBack(tester);
+      note.refusesAttachNumbered[2] = _tooLarge;
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text('make a note'), findsOneWidget);
+      expect(find.text('That picture is too large to attach.'), findsOneWidget);
+      check(note.pictures).length.equals(2);
+    });
+
+    testWidgets('an attach sent before back and refused after it is said '
+        'over the screen underneath', (tester) async {
+      final note = _Note();
+      await _pumpOver(tester, note, picker: _Picker(gallery: [_picked(4, 3)]));
+      final held = note.holdsTheNextAttach();
+      await _startAddingImages(tester);
+      check(_attaches(note)).isEmpty();
+
+      await _pressBack(tester);
+      note.refusesAttach = _tooLarge;
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text('That picture is too large to attach.'), findsOneWidget);
+    });
+
+    testWidgets('an attach refused after a second back popped at once is '
+        'still said over the screen underneath', (tester) async {
+      final note = _Note();
+      await _pumpOver(tester, note, picker: _Picker(gallery: [_picked(4, 3)]));
+      final held = note.holdsTheNextAttach();
+      await _startAddingImages(tester);
+
+      await _pressBack(tester);
+      await _pressBack(tester);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      note.refusesAttach = _tooLarge;
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('That picture is too large to attach.'), findsOneWidget);
+    });
+
+    testWidgets('an attach sent before back and answered after it is on the '
+        'note, closed after it, and nothing is said', (tester) async {
+      final note = _Note();
+      await _pumpOver(tester, note, picker: _Picker(gallery: [_picked(4, 3)]));
+      final held = note.holdsTheNextAttach();
+      await _startAddingImages(tester);
+
+      await _pressBack(tester);
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      check(note.pictures).length.equals(1);
+      check(_closedAfterTheAttaches(note)).isTrue();
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('the second back pops at once, and the pick finishes behind '
+        'it', (tester) async {
+      final records = _recorded();
+      final note = _Note();
+      await _pumpOver(tester, note, picker: _Picker(gallery: _three));
+      final held = note.holdsTheNextAttach();
+      await _startAddingImages(tester);
+
+      await _pressBack(tester);
+      await _pressBack(tester);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      held.complete();
+      await tester.pumpAndSettle();
+
+      check(note.pictures).length.equals(3);
+      check(_closedAfterTheAttaches(note)).isTrue();
+      check(
+        note.client.commands.whereType<Command_CloseNote>(),
+      ).length.equals(1);
+      check(_severe(records)).isEmpty();
+    });
+
+    testWidgets('a picker that never answers holds the session open, and a '
+        'second back still pops', (tester) async {
+      final note = _Note();
+      final picker = _Picker(gallery: _three, holdsItsAnswer: true);
+      await _pumpOver(tester, note, picker: picker);
+      await _startAddingImages(tester);
+
+      await _pressBack(tester);
+      await _pressBack(tester);
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      check(note.client.commands.whereType<Command_CloseNote>()).isEmpty();
+    });
+
+    testWidgets('a new note with no words, back mid-pick, is kept with its '
+        'three pictures', (tester) async {
+      final note = _Note(body: '');
+      await _pumpMade(tester, note, picker: _Picker(gallery: _three));
+      final held = note.holdsTheNextAttach();
+      await _startAddingImages(tester);
+
+      await _pressBack(tester);
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      check(note.pictures).length.equals(3);
+      check(_trashes(note)).equals(0);
+      expect(find.text('Empty note discarded'), findsNothing);
+    });
+
+    testWidgets('a new note with no words whose three pictures were all '
+        'refused is discarded, and says so', (tester) async {
+      final note = _Note(body: '')..refusesEveryAttach = _tooLarge;
+      await _pumpMade(tester, note, picker: _Picker(gallery: _three));
+      final held = note.holdsTheNextAttach();
+      await _startAddingImages(tester);
+
+      await _pressBack(tester);
+      held.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('3 pictures are too large to attach.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      check(_trashes(note)).equals(1);
+      expect(find.text('Empty note discarded'), findsOneWidget);
+    });
+
+    testWidgets('the bar shows while a pick is out, and is gone once it has '
+        'answered', (tester) async {
+      final note = _Note();
+      final picker = _Picker(gallery: _three, holdsItsAnswer: true);
+      await _pumpOver(tester, note, picker: picker);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+
+      await _startAddingImages(tester);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      picker.answer();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      check(note.pictures).length.equals(3);
+    });
+
+    testWidgets('a note trashed elsewhere while a pick is out takes none of '
+        'it, and nothing about the pictures replaces the trash sentence', (
+      tester,
+    ) async {
+      final records = _recorded();
+      final note = _Note();
+      final picker = _Picker(gallery: _three, holdsItsAnswer: true);
+      await _pumpOver(tester, note, picker: picker);
+      await _startAddingImages(tester);
+
+      note.trashedAt = 1;
+      note.client.raise(
+        const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
+      );
+      await _frames(tester);
+      expect(find.text('This note was moved to Trash.'), findsOneWidget);
+      picker.answer();
+      await _frames(tester);
+
+      check(_attaches(note)).isEmpty();
+      expect(find.text('This note was moved to Trash.'), findsOneWidget);
+      expect(find.textContaining('could not be attached'), findsNothing);
+      check(_severe(records)).isEmpty();
     });
   });
 

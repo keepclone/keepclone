@@ -19,6 +19,20 @@ enum PictureRefusal {
   couldNotAttach,
 }
 
+/// What an attach throws for a picture the note no longer takes: it
+/// was trashed, found gone or closed while the pick was out.
+///
+/// Nothing was refused and nothing went on. Whatever ended the note
+/// says so in its own sentence, which a sentence about the pictures
+/// would replace, so such a picture is not counted, not said and not
+/// logged as a fault.
+final class NoteTakesNoPictures implements Exception {
+  const NoteTakesNoPictures();
+
+  @override
+  String toString() => 'NoteTakesNoPictures';
+}
+
 /// Puts every picture of a pick on the note, and answers what to say
 /// about the ones that did not go on — null when they all did.
 ///
@@ -30,7 +44,10 @@ enum PictureRefusal {
 ///
 /// [attach] answers the core's refusal, or null for a picture that
 /// went on. It holds no rule: which refusal means what is read off the
-/// core's typed [Failure] and nothing is re-derived here.
+/// core's typed [Failure] and nothing is re-derived here. Its one
+/// expected throw is [NoteTakesNoPictures]; anything else it throws is
+/// a fault, logged severe and said as a picture that could not be
+/// attached.
 Future<String?> attachPictures(
   List<Picked> pictures,
   Future<Failure?> Function(PickedPicture picture) attach,
@@ -43,6 +60,8 @@ Future<String?> attachPictures(
   return refused.isEmpty ? null : whatDidNotGoOn(refused);
 }
 
+/// Why [picture] did not go on, or null when there is nothing to say
+/// about it: it went on, or the note no longer takes pictures.
 Future<PictureRefusal?> _attachOne(
   Picked picture,
   Future<Failure?> Function(PickedPicture picture) attach,
@@ -51,6 +70,8 @@ Future<PictureRefusal?> _attachOne(
   try {
     final failure = await attach(picture);
     return failure == null ? null : refusalFor(failure);
+  } on NoteTakesNoPictures {
+    return null;
   } on Object catch (error, stackTrace) {
     _logger.severe('could not attach a picture', error, stackTrace);
     return PictureRefusal.couldNotAttach;

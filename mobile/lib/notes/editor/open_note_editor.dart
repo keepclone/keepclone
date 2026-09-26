@@ -9,6 +9,7 @@ import 'package:keepclone/core/core_editor.dart';
 import 'package:keepclone/core/core_notes.dart';
 import 'package:logging/logging.dart';
 
+import '../pictures/attach_pictures.dart';
 import 'checklist_fields.dart';
 import 'input/body_operations.dart';
 import 'input/composing_region.dart';
@@ -123,6 +124,10 @@ class OpenNoteEditor extends ChangeNotifier {
   /// for them before it reads what the note holds.
   final _picturesInFlight = <Future<void>>{};
 
+  /// The picks the screen is bringing in, each held by [holdLeaveFor]
+  /// from the ask to its last answer. Leaving waits for them.
+  final _picks = <Future<void>>{};
+
   ReconcileReason? _reconcile;
   var _reconciling = false;
 
@@ -155,8 +160,9 @@ class OpenNoteEditor extends ChangeNotifier {
 
   var _writingTitle = false;
 
-  /// Whether the screen is finishing: nothing is drawn and no picture
-  /// is sent. Not whether the session is closed — [_sessionClosed].
+  /// Whether the screen is finishing: nothing is drawn, and no picture
+  /// is sent but those of a held pick. Not whether the session is
+  /// closed — [_sessionClosed].
   var _closed = false;
 
   /// Whether `CloseNote` has been sent. Only [_closeSession] sets it.
@@ -289,6 +295,32 @@ class OpenNoteEditor extends ChangeNotifier {
     }
   }
 
+  /// Whether a pick is being brought in: asked for, decoded, or having
+  /// its pictures attached. The screen shows a bar while it is.
+  bool get bringingPicturesIn => _picks.isNotEmpty;
+
+  /// Holds the way out for [pick], which completes once the pick has
+  /// answered in full — every picture attached or refused, and what
+  /// did not go on said. [leave] waits for it before closing.
+  ///
+  /// Answers false and holds nothing once the way out has begun, or
+  /// while the note takes no edits: no pick is started then. [pick]
+  /// is expected to complete, never to fail.
+  bool holdLeaveFor(Future<void> pick) {
+    if (_left || _closed || !acceptsEdits) {
+      return false;
+    }
+    _picks.add(pick);
+    _notify();
+    unawaited(pick.whenComplete(() => _released(pick)));
+    return true;
+  }
+
+  void _released(Future<void> pick) {
+    _picks.remove(pick);
+    _notify();
+  }
+
   /// Closes the session, and says whether the note was discarded.
   ///
   /// A note this screen created and left holding no title, no body and
@@ -299,14 +331,21 @@ class OpenNoteEditor extends ChangeNotifier {
   ///
   /// `CloseNote` is sent by this exactly once, whatever `dispose` sets
   /// meanwhile: the screen's `dispose` calls this and cannot wait for
-  /// it. A new note with no words is read before it is closed, since
-  /// the core answers no read of a note no session holds. A [gone] note
-  /// is closed and nothing more: there is nothing left to discard.
+  /// it. **A pick held by [holdLeaveFor] is waited for first**: the
+  /// screen is finishing — nothing drawn, no keystroke taken — while
+  /// the pick's pictures still go on. A new note with no words is read
+  /// before it is closed, since the core answers no read of a note no
+  /// session holds. A [gone] note is closed and nothing more, pick or
+  /// no pick: there is nothing left to discard.
   Future<bool> leave() async {
     if (_left) {
       return false;
     }
     _left = true;
+    if (!_gone && _picks.isNotEmpty) {
+      _closed = true;
+      await _picksAnswered();
+    }
     if (_gone || !justCreated || !_holdsNoWords) {
       await _closeSession();
       return false;
@@ -328,6 +367,15 @@ class OpenNoteEditor extends ChangeNotifier {
   /// text; a list marker is text (`ADR-0039`) and is a word. The text
   /// is only judged here, never trimmed.
   bool get _holdsNoWords => _shown.trim().isEmpty && _shownTitle.trim().isEmpty;
+
+  /// Until every held pick and every picture operation has answered.
+  /// Asked again after each wait: a pick's next picture is sent only
+  /// once the one before it has answered.
+  Future<void> _picksAnswered() async {
+    while (_picks.isNotEmpty || _picturesInFlight.isNotEmpty) {
+      await Future.wait([..._picks, ..._picturesInFlight]);
+    }
+  }
 
   /// Whether the note holds no picture and no word, read from the core
   /// once the picture operations in flight have answered, and before
@@ -1583,9 +1631,11 @@ class OpenNoteEditor extends ChangeNotifier {
   /// decoder measured. Answers the core's refusal, or null once it is
   /// on.
   ///
-  /// Throws [StateError] on a note that takes no edits or has been left
-  /// — trashed, or closed, while the picker was open — since nothing
-  /// was refused and nothing went on.
+  /// Throws [NoteTakesNoPictures], sending nothing, on a note that
+  /// takes no edits — trashed, gone or locked while the pick was out —
+  /// or whose session has closed, and on a screen finishing with no
+  /// pick held. A screen finishing while [holdLeaveFor] holds a pick
+  /// still takes that pick's pictures.
   Future<Failure?> attachPicture({
     required Uint8List bytes,
     required int width,
@@ -1612,8 +1662,8 @@ class OpenNoteEditor extends ChangeNotifier {
   /// would be a round trip that can rewrite a field for nothing. The
   /// session's own refusals still reconcile, as everywhere else.
   Future<Failure?> _picture(Operation operation) async {
-    if (!acceptsEdits || _closed) {
-      throw StateError('the note takes no edits');
+    if (!_takesPictures) {
+      throw const NoteTakesNoPictures();
     }
     _inFlight += 1;
     _lastSentCaretMove = false;
@@ -1641,9 +1691,16 @@ class OpenNoteEditor extends ChangeNotifier {
     // now, whether the picture went on or not.
     _reconcileWhenReady();
     if (refusal != null) return refusal;
-    await refresh();
+    // A finishing screen draws nothing, so the read would be for no one.
+    if (!_closed) await refresh();
     return null;
   }
+
+  /// Whether a picture operation is sent. The session has to be open
+  /// and the note editable; a finishing screen takes only the pictures
+  /// of a pick its way out is waiting for.
+  bool get _takesPictures =>
+      acceptsEdits && !_sessionClosed && (!_closed || _picks.isNotEmpty);
 
   static bool _wroteNothing(Failure failure) => switch (failure) {
     Failure_PictureTooLarge() ||

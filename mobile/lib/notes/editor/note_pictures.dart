@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:logging/logging.dart';
 
@@ -106,11 +108,13 @@ Future<void> _remove(
     refused = await editor.removeAttachment(picture.hash);
   } on Object catch (error, stackTrace) {
     _logger.severe('could not delete a picture', error, stackTrace);
-    if (context.mounted) _say(context, 'That picture could not be deleted.');
+    if (context.mounted) {
+      _say(ScaffoldMessenger.of(context), 'That picture could not be deleted.');
+    }
     return;
   }
   if (refused != null && context.mounted) {
-    _say(context, 'That picture could not be deleted.');
+    _say(ScaffoldMessenger.of(context), 'That picture could not be deleted.');
   }
 }
 
@@ -121,9 +125,39 @@ Future<void> _remove(
 /// differently: the device refusing its camera is one sentence about the
 /// pick; a picture the core will not take is a sentence about that
 /// picture, and the ones beside it still land. Coming back with nothing
-/// is neither and says nothing.
+/// is neither and says nothing, and so is a picture the note stopped
+/// taking while the pick was out ([NoteTakesNoPictures]).
+///
+/// **The editor's way out waits for the whole pick** — the ask, the
+/// decode, every attach and the sentence — through
+/// [OpenNoteEditor.holdLeaveFor], so back pressed mid-pick puts every
+/// picture on the note before the route pops. No pick starts once the
+/// way out has begun. The sentence goes through the messenger taken
+/// before the first await, which reaches whatever screen is up by
+/// then: the editor, or the one underneath after a second back.
 Future<void> addPictures(
   BuildContext context, {
+  required OpenNoteEditor editor,
+  required PicturePicker picker,
+  required bool fromTheCamera,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final brought = Completer<void>();
+  if (!editor.holdLeaveFor(brought.future)) return;
+  try {
+    await _bringIn(
+      messenger,
+      editor: editor,
+      picker: picker,
+      fromTheCamera: fromTheCamera,
+    );
+  } finally {
+    brought.complete();
+  }
+}
+
+Future<void> _bringIn(
+  ScaffoldMessengerState messenger, {
   required OpenNoteEditor editor,
   required PicturePicker picker,
   required bool fromTheCamera,
@@ -134,9 +168,8 @@ Future<void> addPictures(
         ? [?await picker.takePhoto()]
         : await picker.pickFromGallery();
   } on PickingDeclined {
-    if (!context.mounted) return;
     _say(
-      context,
+      messenger,
       fromTheCamera
           ? 'Camera access was declined.'
           : 'Access to your pictures was declined.',
@@ -144,9 +177,8 @@ Future<void> addPictures(
     return;
   } on Object catch (error, stackTrace) {
     _logger.severe('could not ask for a picture', error, stackTrace);
-    if (!context.mounted) return;
     _say(
-      context,
+      messenger,
       fromTheCamera
           ? 'The camera could not be opened.'
           : 'Your pictures could not be opened.',
@@ -162,13 +194,11 @@ Future<void> addPictures(
       mime: picture.mime,
     ),
   );
-  if (refusal != null && context.mounted) _say(context, refusal);
+  if (refusal != null) _say(messenger, refusal);
 }
 
-/// A pick outlives the frame that opened it — the person can leave the
-/// note while the camera is up — so every caller checks first.
-void _say(BuildContext context, String sentence) {
-  ScaffoldMessenger.of(context)
+void _say(ScaffoldMessengerState messenger, String sentence) {
+  messenger
     ..removeCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(sentence)));
 }
