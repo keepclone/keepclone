@@ -4,7 +4,9 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
+use keepclone_storage::rusqlite::Connection;
 use keepclone_storage::{Checkpoint, LATEST_VERSION, Storage, StorageError};
 
 static NEXT_FILE: AtomicU32 = AtomicU32::new(0);
@@ -515,6 +517,52 @@ fn clearing_the_account_data_leaves_the_index_and_its_triggers() {
     run(&mut storage, "DELETE FROM sync_records");
     assert_eq!(row_count(&mut storage, "note_index"), 0);
     assert_eq!(row_count(&mut storage, "note_index_addresses"), 0);
+}
+
+/// **A transaction holds the write lock from its first statement**, so a
+/// check a closure reads is still true when the same closure writes:
+/// while it has only read, a second connection on the file cannot write,
+/// and once it has committed that connection can. A deferred transaction
+/// would take the lock only at its first write, and under a write-ahead
+/// log a reader blocks no writer, so the second connection's write
+/// would land between the read and the write.
+#[test]
+fn a_transaction_that_has_only_read_keeps_every_other_writer_out() {
+    let location = temporary_location();
+    let mut storage = Storage::open(&location).unwrap();
+    storage.migrate().unwrap();
+    storage.set("stamp", "read").unwrap();
+    let other = Connection::open(&location).unwrap();
+    other.busy_timeout(Duration::ZERO).unwrap();
+    let write = |connection: &Connection| {
+        connection.execute(
+            "INSERT INTO meta (key, value) VALUES ('other', 'written') \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [],
+        )
+    };
+
+    let while_open = storage
+        .transaction(|db| {
+            let stamp: String = db.query_row(
+                "SELECT value FROM meta WHERE key = 'stamp'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(stamp, "read");
+            Ok::<_, StorageError>(write(&other))
+        })
+        .unwrap();
+    let after = write(&other);
+
+    assert!(
+        while_open.is_err(),
+        "the other connection wrote: {while_open:?}"
+    );
+    assert!(after.is_ok(), "{after:?}");
+    drop(other);
+    drop(storage);
+    remove(&location);
 }
 
 #[test]

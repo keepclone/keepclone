@@ -37,10 +37,13 @@ use keepclone_sync::{
 pub use attachments::{
     BytesStart, TransferNext, TransferStepped, UndeliveredAttachments,
 };
+pub use copies::KeptCopy;
 pub use devices::{ApiKeyListing, DeviceListing, MintedApiKey};
 pub use keys::RecoveryKit;
-pub use labels::ForkNotice;
-pub use notes::{NoteHistory, NoteListing, NoteOperation};
+pub use labels::{ForkNotice, LabelPurge};
+pub use notes::{
+    DeletedForever, NoteHistory, NoteListing, NoteMove, NoteOperation,
+};
 
 use crate::storage::{Storage, StorageError};
 

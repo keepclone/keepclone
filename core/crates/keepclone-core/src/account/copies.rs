@@ -13,9 +13,10 @@
 use std::collections::BTreeMap;
 
 use keepclone_document::{
-    Document, DocumentError, LoroDocument, MetaValue, Note, Session, Timestamp,
+    Document, DocumentError, Labels, LoroDocument, MapRecord, MetaKey,
+    MetaValue, Note, Session, Settings, Timestamp,
 };
-use keepclone_sync::{Clock, Http};
+use keepclone_sync::{CheckedWrite, Clock, Http};
 
 use super::{Account, AccountError};
 
@@ -28,10 +29,22 @@ enum Written {
     Stored(LoroDocument),
 }
 
+/// What keeping a copy's content found in the transaction it wrote in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeptCopy {
+    /// The note the notice names now reads as the copy.
+    Kept { note_id: String },
+    /// No notice names this copy: it has been answered.
+    NoSuchNotice,
+    /// The note or the copy is not on this device.
+    NoSuchNote { note_id: String },
+    /// The note or the copy stands in the trash.
+    InTrash { note_id: String },
+}
+
 impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
-    /// Makes `note_id` read as `copy_id` and puts the copy in the trash
-    /// with no picture, in one storage transaction that also ends the
-    /// copy's notice (ADR-0014 §4 and §5).
+    /// Makes the note the copy's notice names read as `copy_id`, and puts
+    /// the copy in the trash with no picture (ADR-0014 §4 and §5).
     ///
     /// ```text
     /// moves   title, body, pinned, archived, colour, whether checkboxes
@@ -43,30 +56,107 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// deleted each picture only the note had, once no note names it
     /// ```
     ///
+    /// **The notice, both notes, the copy's content and every write are
+    /// one transaction** ([`SyncEngine::checked_write`]), which also ends
+    /// the notice: a note a pull deleted or trashed is read so and
+    /// refused, never written on a stale read. The refusals come in the
+    /// order [`KeptCopy`] lists them, the note before the copy, and none
+    /// writes. The rows are what the transaction holds: a note open in an
+    /// editor is written in its session inside the closure, a rollback
+    /// does not undo that, and it lands with the note's next write, as
+    /// after any failed write to an open note.
+    ///
     /// **Every write is outside undo**, on either note: the pictures'
     /// bytes go with it, so no undo may bring an entry back, and the
     /// write was made on the review and not in either editor. Nothing is
-    /// sealed or downloaded. Which refusals come first is the caller's:
-    /// this reads both notes as they stand, and a note that is not there
-    /// answers [`AccountError::NoSuchNote`].
+    /// sealed or downloaded.
+    ///
+    /// [`SyncEngine::checked_write`]: keepclone_sync::SyncEngine::checked_write
     pub fn keep_copy_content(
         &mut self,
-        note_id: &str,
         copy_id: &str,
-    ) -> Result<(), AccountError> {
-        let source = self.content_to_keep(copy_id)?;
-        let dropped = self.pictures_only_the_note_has(note_id, &source)?;
+    ) -> Result<KeptCopy, AccountError> {
         let now = self.seconds();
-        let note = self.write_either(note_id, now, |session| {
-            session.write_content(&source).map(drop)
+        let open_notes = &mut self.open_notes;
+        self.engine.checked_write(|checked| {
+            let Some(note_id) = noticed_note(checked, copy_id)? else {
+                return Ok(KeptCopy::NoSuchNotice);
+            };
+            for named in [note_id.as_str(), copy_id] {
+                if let Some(refused) = unwritable(checked, named)? {
+                    return Ok(refused);
+                }
+            }
+            let keeping = Keeping {
+                note_id: &note_id,
+                copy_id,
+                now,
+            };
+            keeping.write(checked, open_notes)?;
+            Ok(KeptCopy::Kept { note_id })
+        })
+    }
+}
+
+/// The note the notice for `copy_id` names; `None` when no notice does.
+fn noticed_note(
+    checked: &CheckedWrite<'_>,
+    copy_id: &str,
+) -> Result<Option<String>, AccountError> {
+    Ok(checked
+        .notices()?
+        .into_iter()
+        .find(|notice| notice.copy_id == copy_id)
+        .map(|notice| notice.note_id))
+}
+
+/// The refusal for a note a write may not land on: not held here, or in
+/// the trash, read off its row in the transaction.
+fn unwritable(
+    checked: &CheckedWrite<'_>,
+    note_id: &str,
+) -> Result<Option<KeptCopy>, AccountError> {
+    let note_id = note_id.to_owned();
+    Ok(match checked.note_meta(&note_id, MetaKey::TrashedAt)? {
+        None => Some(KeptCopy::NoSuchNote { note_id }),
+        Some(Some(MetaValue::Integer(_))) => {
+            Some(KeptCopy::InTrash { note_id })
+        }
+        Some(_) => None,
+    })
+}
+
+/// A keep decided: which note reads as which copy, and when.
+struct Keeping<'a> {
+    note_id: &'a str,
+    copy_id: &'a str,
+    now: Timestamp,
+}
+
+impl Keeping<'_> {
+    fn write(
+        &self,
+        checked: &mut CheckedWrite<'_>,
+        open_notes: &mut BTreeMap<String, NoteSession>,
+    ) -> Result<(), AccountError> {
+        let source = self.content_to_keep(checked)?;
+        let dropped = self.pictures_only_the_note_has(checked, &source)?;
+        let now = self.now;
+        let note = write_either(checked, open_notes, self.note_id, now, |s| {
+            s.write_content(&source).map(drop)
         })?;
-        let copy = self.write_either(copy_id, now, |session| {
-            give_up_pictures(session, now)
+        let copy = write_either(checked, open_notes, self.copy_id, now, |s| {
+            give_up_pictures(s, now)
         })?;
-        let open_notes = &self.open_notes;
-        self.engine.write_copy_onto_note(
-            (note_id, written_document(open_notes, note_id, &note)?),
-            (copy_id, written_document(open_notes, copy_id, &copy)?),
+        checked.write_copy_onto_note(
+            (
+                self.note_id,
+                written_document(open_notes, self.note_id, &note)?,
+            ),
+            (
+                self.copy_id,
+                written_document(open_notes, self.copy_id, &copy)?,
+            ),
             &dropped,
         )?;
         Ok(())
@@ -75,9 +165,14 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// The copy as the note is to read: its labels less every id this
     /// device knows ends at a purge, which a write here would put on a
     /// note no pull takes it off again ([`Account::set_note_label`]).
-    fn content_to_keep(&mut self, copy_id: &str) -> Result<Note, AccountError> {
-        let mut source = self.note(copy_id)?;
-        let purged = self.labels_snapshot()?.purged_among(&source.labels);
+    fn content_to_keep(
+        &self,
+        checked: &CheckedWrite<'_>,
+    ) -> Result<Note, AccountError> {
+        let mut source = checked
+            .note(self.copy_id)?
+            .ok_or(AccountError::NoSuchNote)?;
+        let purged = labels_of(checked)?.purged_among(&source.labels);
         source.labels.retain(|id| !purged.contains(id));
         Ok(source)
     }
@@ -85,41 +180,60 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// The addresses the note shows and the copy does not: what goes
     /// nowhere once the note reads as the copy (ADR-0014 §5).
     fn pictures_only_the_note_has(
-        &mut self,
-        note_id: &str,
+        &self,
+        checked: &CheckedWrite<'_>,
         source: &Note,
     ) -> Result<Vec<String>, AccountError> {
         let kept =
             |hash: &str| source.attachments.iter().any(|a| a.hash == hash);
-        Ok(self
-            .note(note_id)?
+        let note = checked
+            .note(self.note_id)?
+            .ok_or(AccountError::NoSuchNote)?;
+        Ok(note
             .attachments
             .into_iter()
             .map(|entry| entry.hash)
             .filter(|hash| !kept(hash))
             .collect())
     }
+}
 
-    /// Runs `write` on the note through its open session, or on a
-    /// session over the stored note that is dropped once written: either
-    /// way the same commits, outside undo, and stamped `now`.
-    fn write_either(
-        &mut self,
-        note_id: &str,
-        now: Timestamp,
-        write: impl FnOnce(&mut NoteSession) -> Result<(), DocumentError>,
-    ) -> Result<Written, AccountError> {
-        if let Some(session) = self.open_notes.get_mut(note_id) {
-            session.stamp_commits_at(now);
-            write(session)?;
-            return Ok(Written::Open);
-        }
-        let mut stored = self.stored_note(note_id)?;
-        stored.stamp_commits_at(now);
-        let mut session = Session::new(stored, Box::new(NoClock));
-        write(&mut session)?;
-        Ok(Written::Stored(session.into_document()))
+/// The labels record's entries, as the transaction reads them; empty
+/// when the settings point at none.
+fn labels_of(checked: &CheckedWrite<'_>) -> Result<Labels, AccountError> {
+    let peer = checked.peer();
+    let settings_id = checked.settings_id().to_owned();
+    let settings = checked
+        .map(&settings_id)?
+        .unwrap_or_else(|| MapRecord::new(peer));
+    let record = match Settings::over(settings).labels_record_id() {
+        Some(labels_id) => checked.map(&labels_id)?,
+        None => None,
+    };
+    Ok(Labels::over(record.unwrap_or_else(|| MapRecord::new(peer))))
+}
+
+/// Runs `write` on the note through its open session, or on a session
+/// over its row read in the transaction, dropped once written: either
+/// way the same commits, outside undo, and stamped `now`.
+fn write_either(
+    checked: &CheckedWrite<'_>,
+    open_notes: &mut BTreeMap<String, NoteSession>,
+    note_id: &str,
+    now: Timestamp,
+    write: impl FnOnce(&mut NoteSession) -> Result<(), DocumentError>,
+) -> Result<Written, AccountError> {
+    if let Some(session) = open_notes.get_mut(note_id) {
+        session.stamp_commits_at(now);
+        write(session)?;
+        return Ok(Written::Open);
     }
+    let mut stored =
+        checked.document(note_id)?.ok_or(AccountError::NoSuchNote)?;
+    stored.stamp_commits_at(now);
+    let mut session = Session::new(stored, Box::new(NoClock));
+    write(&mut session)?;
+    Ok(Written::Stored(session.into_document()))
 }
 
 /// The document a write left: the stored one it was made on, or the one

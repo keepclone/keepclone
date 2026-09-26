@@ -10,9 +10,8 @@ use keepclone_sync::{Clock, Http};
 
 use super::editor::note_id_of;
 use super::messages::{Command, Failure, Reply};
-use super::views::Standing;
 use super::{Application, refusal};
-use crate::account::{Account, AccountError};
+use crate::account::{Account, AccountError, DeletedForever, NoteMove};
 
 pub(super) const SECONDS_A_DAY: i64 = 24 * 60 * 60;
 
@@ -68,10 +67,14 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ///
     /// **A read that fails decides nothing**: the command runs and
     /// answers its own refusal, so a note this device does not hold is
-    /// `NoSuchNote`. The read and the write after it need no shared
-    /// transaction, on [`Self::delete_forever`]'s argument, and the read
-    /// is the open session's document, so a trash a pass has pulled into it
-    /// is already there.
+    /// `NoSuchNote`. The read is the open session's document, which every
+    /// step of a pass brings up to what it stored, so a trash a pass has
+    /// pulled is already there.
+    ///
+    /// **It is what Keep shows, not an invariant**, so it is read apart
+    /// from the write: Keep offers no edit in the trash. An edit that
+    /// meets a trash it did not see — here or on another device — merges
+    /// into the note, as any two concurrent writes of it do (ADR-0013).
     pub(super) fn refused_in_the_trash(
         &mut self,
         command: &Command,
@@ -85,7 +88,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         Some(Reply::Refused { failure })
     }
 
-    /// Whether the note's trash stamp is set, read as [`Standing::of`]
+    /// Whether the note's trash stamp is set, read as `Standing::of`
     /// reads it: an integer is a stamp. One register, not the whole
     /// note, because this runs before every keystroke.
     fn stands_in_the_trash(&mut self, note_id: &str) -> bool {
@@ -111,66 +114,42 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// "a neighbour moved away" by comparing the id with the note it
     /// moved. Nothing is written.
     ///
-    /// **The probe after the refusal needs no shared transaction**, on
-    /// [`Self::delete_forever`]'s argument: one command runs at a time
-    /// and a pull happens only inside a sync pass, so what would not
-    /// read in the move still does not read here.
+    /// **The refusal is read in the transaction that would have written
+    /// the move** ([`Account::move_note`]), with the ranks and the order:
+    /// the id it names is the one missing in that same state.
     pub(super) fn move_note(
         &mut self,
         note_id: &str,
         previous: Option<&str>,
         next: Option<&str>,
     ) -> Reply {
-        let written = self.account.move_note(note_id, previous, next);
-        if written.as_ref().is_err_and(is_missing) {
-            let missing = self.first_missing(note_id, [previous, next]);
-            return done(written, &missing);
+        match self.account.move_note(note_id, previous, next) {
+            Ok(NoteMove::Done) => Reply::Done,
+            Ok(NoteMove::Missing { note_id }) => Reply::Refused {
+                failure: Failure::NoSuchNote { note_id },
+            },
+            Err(error) => refused(error, note_id),
         }
-        done(written, note_id)
-    }
-
-    /// The first of the notes a move named that is not there, the moved
-    /// note first; the moved note when none of them is missing.
-    ///
-    /// **A read failing for another reason names nothing**: a note that
-    /// will not decode is there, and naming it missing would send the
-    /// shell after a card that is still on screen.
-    fn first_missing(
-        &mut self,
-        note_id: &str,
-        neighbours: [Option<&str>; 2],
-    ) -> String {
-        let mut named =
-            std::iter::once(note_id).chain(neighbours.into_iter().flatten());
-        let missing = named.find(|named_id| {
-            self.account.note(named_id).as_ref().is_err_and(is_missing)
-        });
-        missing.unwrap_or(note_id).to_owned()
     }
 
     /// Takes the note off this device and out of the account, if it is
-    /// in the trash when the command runs; the next pass carries the
-    /// deletion. A note outside the trash is refused with
+    /// in the trash as the transaction that deletes it reads it
+    /// ([`Account::delete_forever`]); the next pass carries the deletion.
+    /// A note outside the trash is refused with
     /// [`Failure::NoteNotInTrash`] and a note this device does not hold
     /// with [`Failure::NoSuchNote`]; neither writes anything.
-    ///
-    /// **The read and the tombstone need no shared transaction.** One
-    /// command runs at a time and a pull happens only inside a sync
-    /// pass, and nothing between the two awaits, so no restore can land
-    /// after the stamp is read and before the note is gone. A restore
-    /// this device has not pulled yet is ADR-0013's to answer: an edit
-    /// reaching a purged note comes back as a copy.
     pub(super) fn delete_forever(&mut self, note_id: &str) -> Reply {
-        let note = match self.account.note(note_id) {
-            Ok(note) => note,
+        let failure = match self.account.delete_forever(note_id) {
+            Ok(DeletedForever::Deleted) => return Reply::Done,
+            Ok(DeletedForever::NotInTrash) => Failure::NoteNotInTrash {
+                note_id: note_id.to_owned(),
+            },
+            Ok(DeletedForever::NoSuchNote) => Failure::NoSuchNote {
+                note_id: note_id.to_owned(),
+            },
             Err(error) => return refused(error, note_id),
         };
-        if Standing::of(&note).trashed_at.is_none() {
-            let note_id = note_id.to_owned();
-            let failure = Failure::NoteNotInTrash { note_id };
-            return Reply::Refused { failure };
-        }
-        done(self.account.delete_record(note_id), note_id)
+        Reply::Refused { failure }
     }
 
     /// How long the trash keeps a note, in days.
@@ -199,15 +178,6 @@ fn done(written: Result<(), AccountError>, note_id: &str) -> Reply {
         Ok(()) => Reply::Done,
         Err(error) => refused(error, note_id),
     }
-}
-
-/// Whether the facade's error says the note is not there: never held on
-/// this device, or deleted for good.
-fn is_missing(error: &AccountError) -> bool {
-    matches!(
-        error,
-        AccountError::NoSuchNote | AccountError::RecordDeleted
-    )
 }
 
 /// The facade's error as a refusal, with the one that names a note

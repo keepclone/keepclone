@@ -3,7 +3,7 @@
 //! Every operation's result is stored at once; the engine seals it after
 //! the cadence, or when the note closes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use keepclone_document::{
@@ -11,7 +11,7 @@ use keepclone_document::{
     MetaKey, MetaValue, Note, RankError, Session, TextChange, Timestamp,
     editor, rank_between,
 };
-use keepclone_sync::{Clock, Http, new_random_id};
+use keepclone_sync::{CheckedWrite, Clock, Edited, Http, new_random_id};
 
 use super::{Account, AccountError};
 
@@ -716,7 +716,99 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// it is re-ranked with the moved one, since nothing sorts between
     /// equal ranks; otherwise, `previous` the last of its twins included,
     /// only the moved note is written.
+    ///
+    /// **The three notes, their ranks, the order and every row the move
+    /// writes are one transaction** ([`SyncEngine::checked_write`]): what
+    /// the move reads is what it writes against, and a fault midway
+    /// stores no row. A twin open in an editor is ranked in its session
+    /// inside the closure; a rollback does not undo that, so the rank
+    /// lands with the note's next write, as after any failed write to an
+    /// open note. A note named here that this device does not hold
+    /// is the answer — the moved note first, then `previous`, then
+    /// `next` — read in that same transaction, and nothing is written.
+    ///
+    /// [`SyncEngine::checked_write`]: keepclone_sync::SyncEngine::checked_write
     pub fn move_note(
+        &mut self,
+        note_id: &str,
+        previous: Option<&str>,
+        next: Option<&str>,
+    ) -> Result<NoteMove, AccountError> {
+        let now = self.seconds();
+        let open_notes = &mut self.open_notes;
+        self.engine.checked_write(|checked| {
+            let named = std::iter::once(note_id).chain(previous).chain(next);
+            for named in named {
+                if !checked.holds_note(named)? {
+                    let note_id = named.to_owned();
+                    return Ok(NoteMove::Missing { note_id });
+                }
+            }
+            let mut placing = Placing {
+                checked,
+                open_notes,
+                now,
+            };
+            placing.move_between(note_id, previous, next)?;
+            Ok(NoteMove::Done)
+        })
+    }
+
+    /// Deletes the note for good, if it stands in the trash as its row
+    /// reads in the transaction that writes the tombstone
+    /// ([`SyncEngine::checked_write`]): no restore lands between the
+    /// stamp read and the delete. A restore this device has not pulled
+    /// yet is ADR-0013's to answer: an edit reaching a purged note comes
+    /// back as a copy.
+    ///
+    /// [`SyncEngine::checked_write`]: keepclone_sync::SyncEngine::checked_write
+    pub fn delete_forever(
+        &mut self,
+        note_id: &str,
+    ) -> Result<DeletedForever, AccountError> {
+        self.engine.checked_write(|checked| {
+            let Some(stamp) = checked.note_meta(note_id, MetaKey::TrashedAt)?
+            else {
+                return Ok(DeletedForever::NoSuchNote);
+            };
+            if !matches!(stamp, Some(MetaValue::Integer(_))) {
+                return Ok(DeletedForever::NotInTrash);
+            }
+            checked.delete_record(note_id)?;
+            Ok(DeletedForever::Deleted)
+        })
+    }
+}
+
+/// Where a move landed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoteMove {
+    Done,
+    /// The first note the move named that this device does not hold:
+    /// the moved note, else `previous`, else `next`.
+    Missing {
+        note_id: String,
+    },
+}
+
+/// What a delete-forever found in the transaction it wrote in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeletedForever {
+    Deleted,
+    NotInTrash,
+    NoSuchNote,
+}
+
+/// A move's reads and writes, over the one transaction that holds them
+/// all, and the sessions a write goes through.
+struct Placing<'a, 'b> {
+    checked: &'a mut CheckedWrite<'b>,
+    open_notes: &'a mut BTreeMap<String, Session<LoroDocument>>,
+    now: Timestamp,
+}
+
+impl Placing<'_, '_> {
+    fn move_between(
         &mut self,
         note_id: &str,
         previous: Option<&str>,
@@ -745,7 +837,6 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         previous: &str,
         rank: &str,
     ) -> Result<(), AccountError> {
-        self.note(note_id)?;
         let order = self.manual_order(note_id)?;
         let following = order.iter().find(|(placed, id)| {
             (placed.as_str(), id.as_str()) > (rank, previous)
@@ -770,12 +861,12 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         moved_id: &str,
     ) -> Result<Vec<(String, String)>, AccountError> {
         let mut order = Vec::new();
-        for listing in self.notes()? {
-            if listing.id == moved_id {
+        for (id, note) in self.checked.notes()? {
+            if id == moved_id {
                 continue;
             }
-            if let Some(rank) = rank_in(&listing.note) {
-                order.push((rank, listing.id));
+            if let Some(rank) = rank_in(&note) {
+                order.push((rank, id));
             }
         }
         order.sort();
@@ -814,27 +905,19 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         self.write_spread(note_id, tie, placed.into_iter().zip(ranks))
     }
 
-    /// Writes a spread tie: the twins first, the moved note last.
-    ///
-    /// **The order keeps the twins in theirs if a write fails midway.**
-    /// Those spread below the tie go from the first up, those above it
-    /// from the last down, so a twin still holding the tie sorts after
-    /// every one written below it and before every one written above.
-    /// The move itself lands with the last write, or not at all.
+    /// Writes a spread tie: every twin whose rank changed, and the moved
+    /// note. One transaction holds them all, so the move lands whole or
+    /// not at all.
     fn write_spread<'a>(
         &mut self,
         note_id: &str,
         tie: &str,
         spread: impl Iterator<Item = (&'a str, String)>,
     ) -> Result<(), AccountError> {
-        let (moved, twins): (Vec<_>, Vec<_>) =
-            spread.partition(|(id, _)| *id == note_id);
-        let (below, above): (Vec<_>, Vec<_>) =
-            twins.into_iter().partition(|(_, rank)| rank.as_str() < tie);
-        let twins = below.into_iter().chain(above.into_iter().rev());
-        let changed = twins.filter(|(_, rank)| rank != tie);
-        for (id, rank) in changed.chain(moved) {
-            self.write_rank(id, rank)?;
+        for (id, rank) in spread {
+            if id == note_id || rank != tie {
+                self.write_rank(id, rank)?;
+            }
         }
         Ok(())
     }
@@ -849,16 +932,38 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         self.write_rank(note_id, rank)
     }
 
+    /// The rank written through the note's open session when it has one,
+    /// as [`Account::set_note_meta`] writes a register, and on the row
+    /// read in this transaction otherwise.
     fn write_rank(
         &mut self,
         note_id: &str,
         rank: String,
     ) -> Result<(), AccountError> {
-        self.set_note_meta(note_id, MetaKey::Rank, Some(MetaValue::Text(rank)))
+        let write = NoteWrite::Meta {
+            key: MetaKey::Rank,
+            value: Some(MetaValue::Text(rank)),
+        };
+        if let Some(session) = self.open_notes.get_mut(note_id) {
+            session.stamp_commits_at(self.now);
+            write.on_session(session)?;
+            let edits = [(note_id, Edited::Note(session.document()))];
+            return Ok(self.checked.write_records(&edits, &[])?);
+        }
+        let mut note = self
+            .checked
+            .document(note_id)?
+            .ok_or(AccountError::NoSuchNote)?;
+        note.stamp_commits_at(self.now);
+        if write.on_stored(&mut note)?.changed {
+            let edits = [(note_id, Edited::Note(&note))];
+            self.checked.write_records(&edits, &[])?;
+        }
+        Ok(())
     }
 
-    /// The rank the named note carries, `None` for no neighbour and for
-    /// a neighbour nobody has placed yet.
+    /// The rank the named note carries as its row reads, `None` for no
+    /// neighbour and for a neighbour nobody has placed yet.
     fn rank_of(
         &mut self,
         note_id: Option<&str>,
@@ -866,10 +971,15 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         let Some(note_id) = note_id else {
             return Ok(None);
         };
-        let note = self.note(note_id)?;
+        let note = self
+            .checked
+            .note(note_id)?
+            .ok_or(AccountError::NoSuchNote)?;
         Ok(rank_in(&note))
     }
+}
 
+impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Writes through the open session when the note is open, and on the
     /// stored note otherwise.
     ///

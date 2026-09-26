@@ -12,8 +12,8 @@ mod unreadable_note;
 
 use keepclone_core::account_api::PassOutcome;
 use keepclone_core::{
-    Account, AccountError, Heading, LabelEntry, NoteOperation, ServerConfig,
-    Storage,
+    Account, AccountError, Heading, LabelEntry, LabelPurge, NoteOperation,
+    ServerConfig, Storage,
 };
 use keepclone_crypto::keyring::Keyring;
 use support::{AlwaysCheckpoint, DAY, Device, FakeServer, ManualClock};
@@ -192,7 +192,8 @@ fn purging_a_label_takes_it_off_every_note_carrying_it() {
     let id = work.clone();
     edit(&mut laptop, &open, NoteOperation::AddLabel { id });
 
-    laptop.purge_label(&work).unwrap();
+    laptop.trash_label(&work).unwrap();
+    assert_eq!(laptop.purge_label(&work).unwrap(), LabelPurge::Done);
     laptop.close_note(&open).unwrap();
     assert_eq!(
         laptop.labels().unwrap().get(&work),
@@ -251,7 +252,8 @@ fn purging_a_merged_label_takes_its_alias_off_a_stored_note() {
     };
     let note_id = closed_note(&mut laptop, "milk", &[&alias]);
 
-    laptop.purge_label(&survivor).unwrap();
+    laptop.trash_label(&survivor).unwrap();
+    assert_eq!(laptop.purge_label(&survivor).unwrap(), LabelPurge::Done);
 
     let carried = laptop.note(&note_id).unwrap().labels;
     assert!(carried.is_empty(), "the note still carries {carried:?}");
@@ -279,7 +281,8 @@ fn a_label_the_shell_deletes_for_good_leaves_no_row_carrying_its_name() {
     pass(&mut phone);
     assert!(a_row_carries(&fixture, "Schulden"));
 
-    laptop.purge_label(&debts).unwrap();
+    laptop.trash_label(&debts).unwrap();
+    assert_eq!(laptop.purge_label(&debts).unwrap(), LabelPurge::Done);
     fixture.clock.advance(support::CADENCE);
     pass(&mut laptop);
     pass(&mut phone);

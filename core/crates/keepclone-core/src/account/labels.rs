@@ -6,9 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use keepclone_document::{
     Devices, Document, LabelEntry, Labels, LoroDocument, MapRecord, Session,
-    Settings, editor,
+    Settings, Timestamp, editor,
 };
-use keepclone_sync::{Clock, Edited, Http, RecordType, new_random_id};
+use keepclone_sync::{
+    CheckedWrite, Clock, Edited, Http, RecordType, new_random_id,
+};
 
 use super::{Account, AccountError};
 
@@ -121,28 +123,50 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         })
     }
 
-    /// Purges a label, and takes it and its aliases off every note that
-    /// carries them, open ones included, in one write. The label's name
-    /// is gone from the entry, so the write cuts the labels record's
+    /// Purges a label from the label trash, and takes it and its aliases
+    /// off every note that carries them, open ones included. The label's
+    /// name is gone from the entry, so the write cuts the labels record's
     /// history and the name is in no row the account keeps. On an open
     /// note the ids come off as no undo step
     /// ([`keepclone_document::Session::strip_labels`]):
     /// no undo in its editor brings a purged id back.
-    pub fn purge_label(&mut self, label_id: &str) -> Result<(), AccountError> {
+    ///
+    /// **The label's state, the labels record, the notes and every write
+    /// are one transaction** ([`SyncEngine::checked_write`]): a label a
+    /// pull restored is read restored and refused, never purged on a
+    /// stale read. A label resolving to anything but a trashed one is
+    /// [`LabelPurge::NotInTrash`], and one resolving to nothing — one already
+    /// purged included — [`LabelPurge::NoSuchLabel`]; neither writes.
+    /// The rows are what the transaction holds: an open note's ids come
+    /// off in its session inside the closure, a rollback does not put
+    /// them back, and the strip lands with the note's next write, as
+    /// after any failed write to an open note.
+    ///
+    /// [`SyncEngine::checked_write`]: keepclone_sync::SyncEngine::checked_write
+    pub fn purge_label(
+        &mut self,
+        label_id: &str,
+    ) -> Result<LabelPurge, AccountError> {
         let now = self.seconds();
-        let (Some(labels_id), mut labels) = self.labels_view()? else {
-            return Ok(());
-        };
-        let carried = labels.purge(label_id, now)?;
-        let note_ids = self.engine.record_ids(RecordType::Note)?;
-        let stripped = self.strip_notes(&note_ids, |_| carried.clone())?;
-        let mut edits =
-            vec![(labels_id.as_str(), Edited::Labels(labels.record()))];
-        edits.extend(note_edits(&stripped, &self.open_notes));
-        let cutting = [labels_id.as_str()];
-        Ok(self
-            .engine
-            .write_records_removing_a_name(&edits, &cutting)?)
+        let open_notes = &mut self.open_notes;
+        self.engine.checked_write(|checked| {
+            let (labels_id, mut labels) = labels_in(checked)?;
+            match (labels.resolve(label_id), labels_id) {
+                (Some((_, LabelEntry::Trashed { .. })), Some(labels_id)) => {
+                    let carried = labels.purge(label_id, now)?;
+                    let purging = Purging {
+                        labels_id: &labels_id,
+                        labels: &labels,
+                        carried: &carried,
+                        now,
+                    };
+                    purging.write(checked, open_notes)?;
+                    Ok(LabelPurge::Done)
+                }
+                (Some(_), _) => Ok(LabelPurge::NotInTrash),
+                (None, _) => Ok(LabelPurge::NoSuchLabel),
+            }
+        })
     }
 
     /// Every id the labels record says a note may no longer carry: each
@@ -191,8 +215,18 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         let read = u64::try_from(note_ids.len()).unwrap_or(u64::MAX);
         self.notes_read_after_pulls =
             self.notes_read_after_pulls.saturating_add(read);
-        let stripped = self
-            .strip_notes(&note_ids, |carried| labels.purged_among(carried))?;
+        let now = self.seconds();
+        let engine = &mut self.engine;
+        let stripped = strip_notes(
+            &mut self.open_notes,
+            &note_ids,
+            now,
+            |carried| labels.purged_among(carried),
+            |note_id| match engine.read_note(note_id)? {
+                Some(note) => Ok(Some(note)),
+                None => Err(AccountError::NoSuchNote),
+            },
+        )?;
         self.changed_open_notes
             .extend(stripped.open.iter().cloned());
         let edits = note_edits(&stripped, &self.open_notes);
@@ -224,36 +258,6 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             .into_iter()
             .filter(|note_id| record_ids.contains(note_id))
             .collect())
-    }
-
-    /// Takes `strip(the ids a note carries)` off each note named, not yet
-    /// stored: a stored note on its own copy, an open one through its
-    /// session outside undo. A note it takes nothing off is not in the
-    /// answer.
-    fn strip_notes(
-        &mut self,
-        note_ids: &[String],
-        strip: impl Fn(&BTreeSet<String>) -> BTreeSet<String>,
-    ) -> Result<Stripped, AccountError> {
-        let now = self.seconds();
-        let mut stripped = Stripped::default();
-        for note_id in note_ids {
-            if let Some(session) = self.open_notes.get_mut(note_id) {
-                session.stamp_commits_at(now);
-                let ids = strip(&session.document().labels());
-                if session.strip_labels(&ids)? {
-                    stripped.open.insert(note_id.clone());
-                }
-                continue;
-            }
-            let mut note = self.stored_note(note_id)?;
-            note.stamp_commits_at(now);
-            let ids = strip(&note.labels());
-            if editor::remove_labels(&mut note, &ids)?.changed {
-                stripped.stored.push((note_id.clone(), note));
-            }
-        }
-        Ok(stripped)
     }
 
     /// Every device's name, by device id.
@@ -370,6 +374,103 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             .read_map(record_id)?
             .unwrap_or_else(|| MapRecord::new(peer)))
     }
+}
+
+/// What a purge found in the transaction it wrote in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelPurge {
+    Done,
+    /// The label resolves to one that is not in the label trash.
+    NotInTrash,
+    /// The label resolves to nothing, one already purged included.
+    NoSuchLabel,
+}
+
+/// The labels record's id, when the settings point at one, and its
+/// entries, as the transaction reads them.
+fn labels_in(
+    checked: &CheckedWrite<'_>,
+) -> Result<(Option<String>, Labels), AccountError> {
+    let settings_id = checked.settings_id().to_owned();
+    let settings = checked
+        .map(&settings_id)?
+        .unwrap_or_else(|| MapRecord::new(checked.peer()));
+    let Some(labels_id) = Settings::over(settings).labels_record_id() else {
+        let empty = MapRecord::new(checked.peer());
+        return Ok((None, Labels::over(empty)));
+    };
+    let record = checked
+        .map(&labels_id)?
+        .unwrap_or_else(|| MapRecord::new(checked.peer()));
+    Ok((Some(labels_id), Labels::over(record)))
+}
+
+/// A purge decided: the labels record with the entry purged, and the ids
+/// that come off every note.
+struct Purging<'a> {
+    labels_id: &'a str,
+    labels: &'a Labels,
+    carried: &'a BTreeSet<String>,
+    now: Timestamp,
+}
+
+impl Purging<'_> {
+    /// The ids off every note, open ones through their sessions, and the
+    /// labels record, in the transaction the purge was decided in.
+    fn write(
+        &self,
+        checked: &mut CheckedWrite<'_>,
+        open_notes: &mut BTreeMap<String, Session<LoroDocument>>,
+    ) -> Result<(), AccountError> {
+        let note_ids = checked.record_ids(RecordType::Note)?;
+        let stripped = {
+            let reading = &*checked;
+            strip_notes(
+                open_notes,
+                &note_ids,
+                self.now,
+                |_| self.carried.clone(),
+                |note_id| Ok(reading.document(note_id)?),
+            )?
+        };
+        let mut edits =
+            vec![(self.labels_id, Edited::Labels(self.labels.record()))];
+        edits.extend(note_edits(&stripped, open_notes));
+        Ok(checked.write_records(&edits, &[self.labels_id])?)
+    }
+}
+
+/// Takes `strip(the ids a note carries)` off each note named, not yet
+/// stored: a stored note on its own copy, read by `stored`, an open one
+/// through its session outside undo. A note it takes nothing off is not
+/// in the answer, and one `stored` answers none of is passed over.
+fn strip_notes(
+    open_notes: &mut BTreeMap<String, Session<LoroDocument>>,
+    note_ids: &[String],
+    now: Timestamp,
+    strip: impl Fn(&BTreeSet<String>) -> BTreeSet<String>,
+    mut stored: impl FnMut(&str) -> Result<Option<LoroDocument>, AccountError>,
+) -> Result<Stripped, AccountError> {
+    let mut stripped = Stripped::default();
+    for note_id in note_ids {
+        if let Some(session) = open_notes.get_mut(note_id) {
+            session.stamp_commits_at(now);
+            let ids = strip(&session.document().labels());
+            if session.strip_labels(&ids)? {
+                stripped.open.insert(note_id.clone());
+            }
+            continue;
+        }
+        let Some(mut note) = stored(note_id)? else {
+            continue;
+        };
+        note.stamp_commits_at(now);
+        let ids = strip(&note.labels());
+        if editor::remove_labels(&mut note, &ids)?.changed {
+            stripped.stored.push((note_id.clone(), note));
+        }
+    }
+    Ok(stripped)
 }
 
 /// The notes a strip changed: stored ones as their new documents, open

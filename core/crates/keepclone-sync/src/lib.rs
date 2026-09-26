@@ -15,6 +15,7 @@
 //! compact  a note's local history cut back to the horizon
 //! apply    a pulled row applied or held; the quarantine retried
 //! blobs    a note's pictures on this device: the tables and their rules
+//! checked  a command's check and the writes it decides, one transaction
 //! note_index  what each note says, filled by readers, emptied by the
 //!          database: every walk of the notes reads it
 //! transfer the free, the uploads and the downloads, beside the flush,
@@ -35,6 +36,7 @@ mod account_records;
 mod apply;
 mod blobs;
 mod change_id;
+mod checked;
 mod compact;
 mod engine;
 mod error;
@@ -58,6 +60,7 @@ pub mod wire;
 
 pub use blobs::{BlobState, Undelivered};
 pub use change_id::new_random_id;
+pub use checked::CheckedWrite;
 pub use engine::{
     CheckpointPolicy, CheckpointQuestion, Edited, SyncConfig, SyncEngine,
     TailAsLargeAsCheckpoint,

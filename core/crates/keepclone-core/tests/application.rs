@@ -13,8 +13,8 @@ use keepclone_core::application::{
     ViewFilter, ViewSort,
 };
 use keepclone_core::{
-    Heading as LineHeading, Mark, MetaKey, MetaValue, NoteOperation,
-    SettingValue,
+    Heading as LineHeading, LabelPurge, Mark, MetaKey, MetaValue,
+    NoteOperation, SettingValue,
 };
 use two_devices::{
     CADENCE, Device, Shell, TwoDevices, add_label, attach, body, cards,
@@ -632,7 +632,8 @@ fn a_label_that_is_trashed_purged_or_unknown_contributes_no_chip() {
     }
     add_label(&mut device, &note, "a-label-this-device-never-heard-of");
     device.trash_label(&home).unwrap();
-    device.purge_label(&old).unwrap();
+    device.trash_label(&old).unwrap();
+    assert_eq!(device.purge_label(&old).unwrap(), LabelPurge::Done);
     let mut shell = keepclone_core::Application::new(device);
 
     let view_id = notes_view(&mut shell);

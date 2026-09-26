@@ -22,7 +22,7 @@ use native as backend;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 use web as backend;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 pub use migrations::LATEST_VERSION;
 /// Re-exported so a crate writing its own tables names the one `rusqlite`
@@ -110,9 +110,21 @@ impl Storage {
     }
 
     /// Runs `work` on the connection inside one transaction: committed
-    /// when it returns `Ok`, rolled back when it returns `Err` or panics. What a crate other than
-    /// this one writes, it writes through here, so its effects land
-    /// together or not at all.
+    /// when it returns `Ok`, rolled back when it returns `Err` or
+    /// panics. What a crate other than this one writes, it writes through
+    /// here, so its effects land together or not at all.
+    ///
+    /// **It opens `BEGIN IMMEDIATE`**, so the write lock is held from the
+    /// first statement and not from the first write: a check `work`
+    /// reads is still true when `work` writes, whoever else holds the
+    /// file. A deferred transaction takes the lock only at its first
+    /// write, and under a write-ahead log a reader blocks no writer, so
+    /// another writer's commit could land between the read and the
+    /// write. The core opens one connection and serialises its own
+    /// transactions, so the lock costs it nothing; what it buys is that
+    /// a guarantee read in the transaction that writes stands on the
+    /// database and not on how the caller happens to schedule
+    /// (ADR-0038, "One writer, and what it serialises").
     pub fn transaction<T, E>(
         &mut self,
         work: impl FnOnce(&Connection) -> Result<T, E>,
@@ -120,8 +132,10 @@ impl Storage {
     where
         E: From<StorageError>,
     {
-        let transaction =
-            self.connection.transaction().map_err(StorageError::from)?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(StorageError::from)?;
         let value = work(&transaction)?;
         transaction.commit().map_err(StorageError::from)?;
         Ok(value)

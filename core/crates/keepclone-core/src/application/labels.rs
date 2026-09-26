@@ -21,7 +21,7 @@ use super::messages::{
 };
 use super::name_order::compare_names;
 use super::{Application, active_carried, refusal, resolve_all};
-use crate::account::{Account, AccountError};
+use crate::account::{Account, AccountError, LabelPurge};
 
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// The labels a screen lists, in the order a reader expects.
@@ -179,25 +179,20 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// it, and its name leaves the labels record's history, so no row the
     /// account keeps still spells it (ADR-0018, B037).
     ///
-    /// Only from the label trash, as it stands when the command runs: a
-    /// label resolving to anything but a trashed one — never trashed, or
-    /// restored since, here or on a device whose restore was pulled — is
-    /// refused with [`Failure::LabelNotInTrash`] and nothing is written.
-    /// An alias answers for the label it resolves to, and an id resolving
-    /// to nothing, one already purged included, is `NoSuchLabel`.
-    ///
-    /// **The read and the purge need no shared transaction**, on
-    /// `delete_forever`'s argument: one command at a time, a pull only
-    /// inside a sync pass, and nothing between the two awaits.
+    /// Only from the label trash, as the transaction that would purge it
+    /// reads it ([`Account::purge_label`]): a label resolving to anything
+    /// but a trashed one — never trashed, or restored since, here or on a
+    /// device whose restore was pulled — is refused with
+    /// [`Failure::LabelNotInTrash`] and nothing is written. An alias
+    /// answers for the label it resolves to, and an id resolving to
+    /// nothing, one already purged included, is `NoSuchLabel`.
     pub(super) fn purge_label(&mut self, label_id: &str) -> Reply {
-        let failure = match self.account.resolve_label(label_id) {
-            Ok(Some((_, LabelEntry::Trashed { .. }))) => {
-                return done(self.account.purge_label(label_id));
-            }
-            Ok(Some(_)) => Failure::LabelNotInTrash {
+        let failure = match self.account.purge_label(label_id) {
+            Ok(LabelPurge::Done) => return Reply::Done,
+            Ok(LabelPurge::NotInTrash) => Failure::LabelNotInTrash {
                 label_id: label_id.to_owned(),
             },
-            Ok(None) => Failure::NoSuchLabel {
+            Ok(LabelPurge::NoSuchLabel) => Failure::NoSuchLabel {
                 label_id: label_id.to_owned(),
             },
             Err(error) => refusal(error),

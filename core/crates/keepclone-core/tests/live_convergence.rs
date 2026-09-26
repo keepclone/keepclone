@@ -23,7 +23,9 @@
 mod live_support;
 
 use keepclone_core::account_api::PassOutcome;
-use keepclone_core::{Account, LabelEntry, MetaKey, MetaValue, NoteOperation};
+use keepclone_core::{
+    Account, LabelEntry, LabelPurge, MetaKey, MetaValue, NoteOperation,
+};
 use keepclone_sync::NativeHttp;
 use live_support::{LiveAccount, TestClock, UNREACHABLE_URL};
 use serde_json::Value;
@@ -484,7 +486,8 @@ async fn a_label_deleted_for_good_leaves_no_copy_of_its_name() {
     );
     let _ = offline.close();
 
-    laptop.purge_label(&taxes).unwrap();
+    laptop.trash_label(&taxes).unwrap();
+    assert_eq!(laptop.purge_label(&taxes).unwrap(), LabelPurge::Done);
     laptop_clock.advance(CADENCE);
     pass(&mut laptop).await;
     let mut phone = phone_device.open_on(&phone_clock);

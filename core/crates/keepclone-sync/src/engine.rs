@@ -16,6 +16,7 @@ use keepclone_storage::rusqlite::Connection;
 use crate::SyncError;
 use crate::apply::Reader;
 use crate::blobs::{self, BlobState, Undelivered};
+use crate::checked::Writing;
 use crate::header::RecordType;
 use crate::note_index::{self, HeldNote, Walker};
 use crate::pass::RecordPlan;
@@ -652,28 +653,24 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         edits: &[(&str, Edited<'_>)],
         removing_a_name: &[&str],
     ) -> Result<(), SyncError> {
-        let now = self.clock.now_millis();
-        let default_cadence = self.config.cadence_millis;
-        let settings_id = self.settings_id.clone();
-        let peer = self.peer;
-        let open = &self.open_records;
-        let kept = &mut self.kept;
-        let rows = &self.note_rows;
-        self.storage.transaction(|db| {
-            let cadence =
-                cadence_millis(db, peer, &settings_id, default_cadence)?;
-            for (record_id, edited) in edits {
-                let held = open.contains(*record_id);
-                let kept = Kept::editing(&mut *kept, held);
-                let due = now + cadence;
-                let changed =
-                    merge_edit(db, peer, rows, record_id, edited, due, kept)?;
-                if changed && removing_a_name.contains(record_id) {
-                    store::mark_cut_due(db, record_id)?;
-                }
-            }
-            Ok(())
-        })
+        let (storage, mut writing) = self.split();
+        storage.transaction(|db| writing.records(db, edits, removing_a_name))
+    }
+
+    /// The storage, and what a write of records needs of the rest of the
+    /// engine, borrowed apart so the write runs in a transaction the
+    /// storage opens.
+    pub(crate) fn split(&mut self) -> (&mut Storage, Writing<'_>) {
+        let writing = Writing {
+            peer: self.peer,
+            rows: &self.note_rows,
+            open: &self.open_records,
+            kept: &mut self.kept,
+            settings_id: &self.settings_id,
+            default_cadence: self.config.cadence_millis,
+            now: self.clock.now_millis(),
+        };
+        (&mut self.storage, writing)
     }
 
     /// A shell opened the record: until [`SyncEngine::close`], its local
@@ -746,23 +743,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// and the next pass asks the server to purge it. A note leaving the
     /// device owes the delete of every blob it names (ADR-0014 §5).
     pub fn delete_record(&mut self, record_id: &str) -> Result<(), SyncError> {
-        let walker = Walker {
-            peer: self.peer,
-            rows: &self.note_rows,
-            open: &self.open_records,
-            kept: Some(&self.kept),
-            fills: true,
-        };
-        self.storage.transaction(|db| {
-            let Some(mut record) = store::record(db, record_id)? else {
-                return Ok(());
-            };
-            blobs::queue_deletes_of_note(db, walker, record_id)?;
-            store::forget_record(db, record_id)?;
-            record.tombstoned = true;
-            record.due_at = None;
-            store::save_record(db, &record)
-        })
+        let (storage, writing) = self.split();
+        storage.transaction(|db| writing.tombstone(db, record_id))
     }
 
     /// Stores an edit of a note and the blob it names, in one transaction:
@@ -855,38 +837,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         copy: (&str, &LoroDocument),
         dropped: &[String],
     ) -> Result<(), SyncError> {
-        let now = self.clock.now_millis();
-        let default_cadence = self.config.cadence_millis;
-        let settings_id = self.settings_id.clone();
-        let peer = self.peer;
-        let open = &self.open_records;
-        let kept = &mut self.kept;
-        let rows = &self.note_rows;
-        self.storage.transaction(|db| {
-            let cadence =
-                cadence_millis(db, peer, &settings_id, default_cadence)?;
-            for (record_id, edited) in [note, copy] {
-                let held = open.contains(record_id);
-                let kept = Kept::editing(&mut *kept, held);
-                let edited = Edited::Note(edited);
-                let due = now + cadence;
-                merge_edit(db, peer, rows, record_id, &edited, due, kept)?;
-            }
-            let walker = Walker {
-                peer,
-                rows,
-                open,
-                kept: Some(&*kept),
-                fills: true,
-            };
-            let named = blobs::addresses_notes_name(db, walker)?;
-            for address in dropped {
-                if is_address(address) && !named.contains(address) {
-                    blobs::queue_delete(db, address)?;
-                }
-            }
-            store::remove_notice(db, copy.0)
-        })
+        let (storage, mut writing) = self.split();
+        storage
+            .transaction(|db| writing.copy_onto_note(db, note, copy, dropped))
     }
 
     /// The bytes this device holds at `address`, still sealed. Opening
@@ -1293,7 +1246,7 @@ fn decoded(
 
 /// How long an edit waits: the account's chosen cadence when the settings
 /// record holds one, the host's otherwise.
-fn cadence_millis(
+pub(crate) fn cadence_millis(
     db: &Connection,
     peer: u64,
     settings_id: &str,
