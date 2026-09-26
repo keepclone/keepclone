@@ -1330,8 +1330,9 @@ fn inserts_neither_device_had_seen_are_ordered_by_the_peers() {
     assert_ne!(texts[0], texts[1]);
 }
 
-/// The window B094 left: a character typed against a view older than a
-/// remote insert at the caret. The caret is drawn before the remote
+/// The window between the pass that lands a remote insert at the caret
+/// and the reconcile that draws it: a character typed then is computed
+/// against a view older than the insert. The caret is drawn before the remote
 /// text, and the character lands where the caret is drawn, so the word
 /// being typed is not split by the other device's text.
 #[test]

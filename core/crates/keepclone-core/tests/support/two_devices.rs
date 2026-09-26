@@ -517,7 +517,13 @@ fn peer_location() -> String {
     // The write-ahead log and its index are files beside the database,
     // and a stale one would be read as this database's own.
     for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        let file = format!("{}{suffix}", path.display());
+        match std::fs::remove_file(&file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                panic!("a stale {file} could not be removed: {error}")
+            }
+            _ => {}
+        }
     }
     path.to_str().unwrap_or_default().to_owned()
 }

@@ -695,6 +695,35 @@ mod tests {
         assert_eq!(log.entries[0].delta, [Retain(6), Insert(1)]);
     }
 
+    /// The operation carried past the first entry is what the second is
+    /// read against, so it has to stand where the tie put it — before
+    /// the first entry's text. Carried to after it, the second entry,
+    /// which deletes that text, would be read one insertion off and
+    /// take the operation's character instead.
+    #[test]
+    fn a_backward_rebase_carries_the_operation_to_the_next_entry_before_it() {
+        let mut log = ViewLog::default();
+        log.absorb([
+            TextChange {
+                field: TextField::Body,
+                delta: vec![Retain(1), Insert(2)],
+            },
+            TextChange {
+                field: TextField::Body,
+                delta: vec![Retain(1), Delete(2)],
+            },
+        ]);
+
+        log.rebase(
+            TextField::Body,
+            &[Retain(1), Insert(1)],
+            Anchoring::Backward,
+        );
+
+        assert_eq!(log.entries[0].delta, [Retain(2), Insert(2)]);
+        assert_eq!(log.entries[1].delta, [Retain(2), Delete(2)]);
+    }
+
     #[test]
     fn an_entry_is_not_deleted_twice() {
         let rebased = transform(
