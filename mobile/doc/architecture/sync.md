@@ -383,6 +383,57 @@ here is not under `SyncRunning` either. It takes it as `core`'s
 nothing of this slice. The notes list underneath is not paused while it
 is open, as it is under an editor the list pushed.
 
+## An edit typed offline is in no row
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/sync/sync_words.dart
+    - mobile/lib/sync/sync_screen.dart
+```
+
+`Status.queued` counts outbox rows, and an edit becomes a row only when
+a pass seals it. A pass seals after its pull, so one that cannot reach
+the server stops before sealing anything: offline, in the foreground,
+the text typed into a note is in no row, open or closed, and `queued`
+stays 0. Only the flush on leaving the foreground seals as it fails.
+Online the same gap lasts until the next pass: a note typed into and
+closed is in no row for up to the five-second cadence. A picture owed
+is in no row at all. A line that read `queued` alone would say
+"Nothing is waiting to go out." over any of these.
+
+So the sync screen's outbound line reads the rows first and
+`Status.has_undelivered_work` after them — the core's answer to "has
+something made here not reached the account", unsealed edits and owed
+pictures alike, pinned after an unreachable pass in the core's
+`application_sync.rs`:
+
+```yaml
+queued n:                "n change(s) made here have not reached the
+                         server yet."
+queued 0, the flag set:  "Changes made here have not reached the
+                         server yet."
+otherwise:               "Nothing is waiting to go out."
+```
+
+The line is always drawn. **No number is said for what no row holds**:
+the flag is a bool, the core counts no unsealed edits, and `ADR-0032`'s
+2026-09-16 revision prefers a fact to a count. The flag carries the
+owed pictures too: every note listed under *Pictures waiting to go out*
+is an upload the flag already owes.
+
+**The headline, the tooltip, the glyph and the badge read `queued`**,
+as `ADR-0032` records: its table gives a healthy, idle device with
+nothing queued "Everything is synced" under the cloud with a check, and
+its 2026-09-16 revision feeds the flag to the exit question alone, so
+the icon settles over a picture that has not gone up. Online and idle
+with an edit not sealed yet, or a picture owed, the pair therefore
+reads "Everything is synced" over "Changes made here have not reached
+the server yet." Whether the headline and tooltip should read the flag
+too is `ADR-0032`'s rule to change, and is held for the maintainer.
+Offline the pair agrees: the headline says the changes are saved on
+this device.
+
 ## A picture not uploaded yet has a section of its own
 
 While a picture made here waits to go up, its tile says "Not uploaded
@@ -400,10 +451,10 @@ line:     "Not uploaded yet.", and "Not uploaded yet, waiting for
           picture they were told of
 action:   "Open note", the editor pushed as the too-large card pushes
           it; no retry, since the picture goes up on its own
-summary:  "Nothing is waiting to go out." only when no row is queued
-          and no note is listed; with rows queued it counts them as
-          before; with none and a note listed it says nothing, because
-          the section right below says it
+summary:  with rows queued, their count; with none and a note listed,
+          "Changes made here have not reached the server yet." above
+          the section, as for an edit not sealed yet (above);
+          "Nothing is waiting to go out." only when nothing is owed
 ```
 
 **Not in *What is set aside*.** That section is what does not move
