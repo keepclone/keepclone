@@ -17,6 +17,7 @@ mod fake_server;
 use std::cell::Cell;
 use std::pin::pin;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll, Waker};
 
 use keepclone_core::account_api::PassOutcome;
@@ -89,6 +90,25 @@ impl TwoDevices {
     /// Another device, with the application API already over it.
     pub fn shell(&self) -> Shell {
         Application::new(self.device())
+    }
+
+    /// Another device, with the application API over it, writing as
+    /// `peer`: where two devices insert at one place neither had seen,
+    /// the peers decide whose text goes first, so a test that claims an
+    /// answer is not a peer tie-break runs with them both ways round.
+    ///
+    /// The peer is the `meta` row the engine reads on opening, written
+    /// first into a database file of the device's own.
+    pub fn shell_on_peer(&self, peer: u64) -> Shell {
+        let settings_id = self.device().settings_id().to_owned();
+        let location = peer_location();
+        let mut storage = Storage::open(&location).unwrap();
+        storage.migrate().unwrap();
+        storage
+            .meta_set("peer_id", &format!("{settings_id} {peer}"))
+            .unwrap();
+        storage.close().unwrap();
+        Application::new(self.device_at(&location))
     }
 
     /// A device of the account whose keyring holds a second, newer
@@ -482,6 +502,24 @@ fn on_open(
 
 fn edit(device: &mut Device, note_id: &str, operation: NoteOperation) {
     device.edit_note(note_id, operation).unwrap();
+}
+
+static NEXT_PEER_FILE: AtomicU32 = AtomicU32::new(0);
+
+/// A database file for one device on a pinned peer, cleared of whatever
+/// an earlier run left under the same name.
+fn peer_location() -> String {
+    let number = NEXT_PEER_FILE.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!(
+        "keepclone-core-peer-{}-{number}.sqlite",
+        std::process::id()
+    ));
+    // The write-ahead log and its index are files beside the database,
+    // and a stale one would be read as this database's own.
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+    path.to_str().unwrap_or_default().to_owned()
 }
 
 /// Runs a future to completion on this thread. Nothing a test hands in
