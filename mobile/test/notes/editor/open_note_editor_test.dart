@@ -1326,6 +1326,38 @@ void main() {
       editor.dispose();
     });
 
+    test('a picture asked for while a new note is read on the way out, '
+        'with no pick held, is not taken', () async {
+      final core = _Core();
+      final editor = await _made(core);
+      core.withholds((command) => command is Command_Note);
+      final leaving = editor.leave();
+      await _settle();
+
+      await check(_attaches(editor)).throws<NoteTakesNoPictures>();
+      core.releaseWhatIsHeld();
+
+      check(await leaving).isTrue();
+      check(core.client.commands.whereType<Command_Edit>()).isEmpty();
+      editor.dispose();
+    });
+
+    test('the way out is said the moment it begins', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final pick = Completer<void>();
+      editor.holdLeaveFor(pick.future);
+      var toldFinishing = false;
+      editor.addListener(() => toldFinishing = editor.finishing);
+
+      final leaving = editor.leave();
+
+      check(toldFinishing).isTrue();
+      pick.complete();
+      await leaving;
+      editor.dispose();
+    });
+
     test('a note gone from the account is closed at once, whatever pick '
         'is held', () async {
       final core = _Core(body: 'milk');

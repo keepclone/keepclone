@@ -299,6 +299,13 @@ class OpenNoteEditor extends ChangeNotifier {
   /// its pictures attached. The screen shows a bar while it is.
   bool get bringingPicturesIn => _picks.isNotEmpty;
 
+  /// Whether the way out has begun — back, or the trash or a delete
+  /// forever from this screen. From then on the screen takes nothing
+  /// more from the person: a keystroke, a colour or a label sent now
+  /// would never be drawn, and one refused would never be said. It
+  /// stays true while [leave] waits for a held pick.
+  bool get finishing => _left;
+
   /// Holds the way out for [pick], which completes once the pick has
   /// answered in full — every picture attached or refused, and what
   /// did not go on said. [leave] waits for it before closing.
@@ -331,9 +338,10 @@ class OpenNoteEditor extends ChangeNotifier {
   ///
   /// `CloseNote` is sent by this exactly once, whatever `dispose` sets
   /// meanwhile: the screen's `dispose` calls this and cannot wait for
-  /// it. **A pick held by [holdLeaveFor] is waited for first**: the
-  /// screen is finishing — nothing drawn, no keystroke taken — while
-  /// the pick's pictures still go on. A new note with no words is read
+  /// it. It sets [finishing] and says so, so the screen locks its
+  /// fields and controls at once. **A pick held by [holdLeaveFor] is
+  /// waited for first**: nothing is drawn meanwhile, and nothing is
+  /// sent but the pick's own pictures. A new note with no words is read
   /// before it is closed, since the core answers no read of a note no
   /// session holds. A [gone] note is closed and nothing more, pick or
   /// no pick: there is nothing left to discard.
@@ -342,6 +350,7 @@ class OpenNoteEditor extends ChangeNotifier {
       return false;
     }
     _left = true;
+    _notify();
     if (!_gone && _picks.isNotEmpty) {
       _closed = true;
       await _picksAnswered();

@@ -803,6 +803,54 @@ void main() {
       check(_severe(records)).isEmpty();
     });
 
+    testWidgets('text typed after back while a pick is held is neither '
+        'shown nor sent', (tester) async {
+      final note = _Note();
+      await _pumpOver(tester, note, picker: _Picker(gallery: _three));
+      final held = note.holdsTheNextAttach();
+      await _startAddingImages(tester);
+      await tester.showKeyboard(find.byType(TextField).last);
+      await _frames(tester);
+
+      await _pressBack(tester);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'milk and eggs',
+          selection: TextSelection.collapsed(offset: 13),
+        ),
+      );
+      await _frames(tester);
+
+      final body = tester.widget<TextField>(find.byType(TextField).last);
+      check(body.controller!.text).equals('milk');
+      check(body.readOnly).isTrue();
+      held.complete();
+      await tester.pumpAndSettle();
+      check(
+        note.operations.where((each) => each is! Operation_AttachPicture),
+      ).isEmpty();
+      expect(find.byType(NoteEditorScreen), findsNothing);
+    });
+
+    testWidgets('the more sheet is not offered while back waits for a pick, '
+        'so nothing is deleted and nothing said', (tester) async {
+      final note = _Note();
+      final picker = _Picker(gallery: _three, holdsItsAnswer: true);
+      await _pumpOver(tester, note, picker: picker);
+      await _startAddingImages(tester);
+
+      await _pressBack(tester);
+      await tester.tap(find.bySemanticsLabel('More'));
+      await _frames(tester);
+
+      expect(find.text('Delete'), findsNothing);
+      picker.answer();
+      await tester.pumpAndSettle();
+      check(note.client.commands.whereType<Command_Trash>()).isEmpty();
+      check(note.pictures).length.equals(3);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
     testWidgets('a picker that never answers holds the session open, and a '
         'second back still pops', (tester) async {
       final note = _Note();

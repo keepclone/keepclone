@@ -116,6 +116,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// since it landed.
   var _saidUnreadable = false;
 
+  /// Whether the fields have been let go of for the way out.
+  var _leftTheFields = false;
+
   @override
   void initState() {
     super.initState();
@@ -127,7 +130,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _editor
       ..addListener(_followTheTrash)
       ..addListener(_closeOnceGone)
-      ..addListener(_followTheLock);
+      ..addListener(_followTheLock)
+      ..addListener(_followTheWayOut);
     _titleFocus.addListener(_titleFocusChanged);
     _bodyFocus.addListener(_redraw);
     _rowsFocus.addListener(_redraw);
@@ -148,7 +152,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   void dispose() {
     // `leave` ends the session with exactly one CloseNote whatever
     // `_editor.dispose` sets — for a new note with no words, after it
-    // has read the note — so nothing here has to wait for it.
+    // has read the note — so nothing here has to wait for it. The way
+    // out's listener goes first: this context reaches no focus scope.
+    _editor.removeListener(_followTheWayOut);
     unawaited(_editor.leave());
     _titleFocus.dispose();
     _bodyFocus.dispose();
@@ -281,6 +287,22 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     FocusScope.of(context).unfocus();
     _formatting = false;
     _sayItCannotBeRead();
+  }
+
+  /// Whether the person can change anything here: the note takes edits
+  /// and the way out has not begun. Back held by a pick keeps the route
+  /// up, but what it would take now would never be drawn or said.
+  bool get _editable => _editor.acceptsEdits && !_editor.finishing;
+
+  /// The way out began — back, held while a pick finishes. The keyboard
+  /// goes and the strip closes, once; the fields lock with the rebuild.
+  void _followTheWayOut() {
+    if (!_editor.finishing || _leftTheFields || !mounted) {
+      return;
+    }
+    _leftTheFields = true;
+    FocusScope.of(context).unfocus();
+    _formatting = false;
   }
 
   void _sayItCannotBeRead() {
@@ -508,7 +530,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// room for is the controls'. Default is null, and every role stays
   /// the scheme's.
   Widget _scaffold(BuildContext context) {
-    final editing = _editor.acceptsEdits;
+    final editing = _editable;
     final colours = Theme.of(context).colorScheme;
     final fill = NotePalette.surfaceOf(_editor.colour, colours.brightness);
     final control = fill == null
@@ -553,7 +575,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
 
   Widget _note(BuildContext context, {required Color? fill}) {
     final hashtag = _hashtag;
-    final readOnly = !_editor.acceptsEdits;
+    final readOnly = !_editable;
     final note = SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -638,6 +660,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         child: note,
       );
     }
+    if (_editor.finishing) {
+      return note;
+    }
     return RaiseKeyboardOnTap(
       focusNode: _editor.showsCheckboxes ? _rowsFocus : _bodyFocus,
       child: note,
@@ -657,6 +682,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// The source is built from what this screen holds, never looked up:
   /// the one it mounts is below this context, not above it.
   void _openPicture(int index) {
+    // A route pushed now would be the one the way out pops.
+    if (_editor.finishing) return;
     FocusScope.of(context).unfocus();
     unawaited(
       openPictureViewer(
@@ -724,7 +751,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   );
 
   Widget _strip(Color? control) {
-    if (_formatting && _editor.acceptsEdits) {
+    if (_formatting && _editable) {
       return MarkupToolbar(
         heading: _editor.headingUnderCaret,
         onHeading: (heading) => unawaited(_editor.setHeading(heading)),
@@ -738,7 +765,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       canUndo: _editor.canUndo,
       canRedo: _editor.canRedo,
       canFormat: _caretInBody,
-      readOnly: !_editor.acceptsEdits,
+      readOnly: !_editable,
+      finishing: _editor.finishing,
       trashed: _editor.trashed,
       readStamps: _readStamps,
       now: widget.now ?? DateTime.now,
@@ -785,7 +813,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       count: 1,
       windowDays: windowDays,
     );
-    if (!going || !_editor.acceptsEdits) return;
+    if (!going || !_editable) return;
     await _editor.trashIt();
     // As in [_leave]: a gone close may have popped this route already.
     if (mounted && !_closingGone) {

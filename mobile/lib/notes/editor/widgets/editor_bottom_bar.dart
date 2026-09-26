@@ -20,6 +20,7 @@ class EditorBottomBar extends StatelessWidget {
     required this.canFormat,
     required this.readOnly,
     required this.trashed,
+    this.finishing = false,
     required this.readStamps,
     required this.now,
     required this.showsCheckboxes,
@@ -50,8 +51,13 @@ class EditorBottomBar extends StatelessWidget {
   final bool canFormat;
 
   /// Whether the writing controls are greyed: the note is in the trash,
-  /// or has not been read yet.
+  /// has not been read yet, or is being left.
   final bool readOnly;
+
+  /// Whether the screen is on its way out, back held while a pick
+  /// finishes: the more sheet is not offered either, since its Delete,
+  /// Restore and Labels would act on a note the screen has let go of.
+  final bool finishing;
 
   /// Whether the note is in the trash, which makes the more sheet the
   /// trash's: Restore and Delete forever.
@@ -148,7 +154,7 @@ class EditorBottomBar extends StatelessWidget {
           icon: Icons.more_vert,
           name: 'More',
           surface: controlSurface,
-          onPressed: () => _openMoreSheet(context),
+          onPressed: finishing ? null : () => _openMoreSheet(context),
           onDisabledTap: null,
         ),
       ],
