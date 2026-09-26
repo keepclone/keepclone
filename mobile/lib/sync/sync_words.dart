@@ -56,24 +56,36 @@ String lastSyncedFor(Status status, DateTime now) {
   return 'Last synced ${relativeTime(last, now)}';
 }
 
-/// What this device still owes the account in rows, or null while the
-/// rows are all out and a picture is not.
+/// What this device still owes the account: its rows counted, else
+/// whether anything at all is owed.
 ///
 /// Half of the impact, and correct on its own: "nothing is waiting to go
 /// out" beside "this device may not be showing the latest" is a real
 /// pair of sentences, and one number for both directions would hide
 /// which of them is happening.
 ///
-/// **"Nothing is waiting" needs the pictures out too.** A note with a
-/// picture not uploaded yet is listed right below the summary, under
-/// [picturesWaitingHeading], so with no row queued this says nothing
-/// rather than saying it twice or saying it wrong.
-String? outboundImpact(Status status) => switch (status.queued) {
-  0 when status.notesWithPicturesOwed.isNotEmpty => null,
+/// **Rows are not all that is owed.** An edit becomes a row only when a
+/// pass seals it, and a pass seals after its pull, so one that cannot
+/// reach the server seals nothing: offline, the text typed into a note
+/// is in no row. [Status.hasUndeliveredWork] is the core's answer to
+/// "has something made here not reached the account", edits and
+/// pictures alike, and it gives no count, so none is said for them.
+///
+/// **A picture owed makes it speak too.** It is a change made here that
+/// has not gone out, and the flag cannot tell it from an edit; the notes
+/// holding it are listed below, under [picturesWaitingHeading]. The list
+/// is read beside the flag so the sentence never rests on two fields
+/// agreeing.
+String outboundImpact(Status status) => switch (status.queued) {
+  0 when _owesUnqueuedWork(status) =>
+    'Changes made here have not reached the server yet.',
   0 => 'Nothing is waiting to go out.',
   1 => '1 change made here has not reached the server yet.',
   final count => '$count changes made here have not reached the server yet.',
 };
+
+bool _owesUnqueuedWork(Status status) =>
+    status.hasUndeliveredWork || status.notesWithPicturesOwed.isNotEmpty;
 
 /// The heading over the notes holding a picture this device has not
 /// uploaded yet. The summary's own phrase, continued: these move on

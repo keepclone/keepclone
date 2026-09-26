@@ -128,11 +128,41 @@ void main() {
       ).equals('3 changes made here have not reached the server yet.');
     });
 
-    test('nothing is said to be waiting while a picture is still owed, '
-        'which its own section says', () {
+    test('an edit no pass has sealed yet is said to be waiting, with no '
+        'number', () {
+      final status = aStatus(
+        health: Health.blocked,
+        isOffline: true,
+        hasUndeliveredWork: true,
+      );
+
+      check(
+        outboundImpact(status),
+      ).equals('Changes made here have not reached the server yet.');
+    });
+
+    test('a picture still owed is said to be waiting too, whatever the '
+        'flag beside it says', () {
       final status = aStatus(notesWithPicturesOwed: const ['note-1']);
 
-      check(outboundImpact(status)).isNull();
+      check(
+        outboundImpact(status),
+      ).equals('Changes made here have not reached the server yet.');
+    });
+
+    test('nothing is said to be waiting only while nothing is', () {
+      final status = aStatus(health: Health.blocked, isOffline: true);
+
+      check(outboundImpact(status)).equals('Nothing is waiting to go out.');
+    });
+
+    test('queued rows are counted whether or not work is owed beside '
+        'them', () {
+      final status = aStatus(queued: 1, hasUndeliveredWork: true);
+
+      check(
+        outboundImpact(status),
+      ).equals('1 change made here has not reached the server yet.');
     });
 
     test('queued rows are counted whether or not a picture is owed', () {

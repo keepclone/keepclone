@@ -117,7 +117,6 @@ class _Summary extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final now = DateTime.now();
-    final outbound = outboundImpact(status);
     final inbound = inboundImpact(status, now);
     final waiting = notesWaitingForRoom(status);
     final pictures = picturesNotOnDevice(status.attachmentsNotOnDevice);
@@ -133,7 +132,8 @@ class _Summary extends StatelessWidget {
         const SizedBox(height: 4),
         Text(lastSyncedFor(status, now), style: theme.textTheme.bodySmall),
         const SizedBox(height: 16),
-        if (outbound != null) ...[Text(outbound), const SizedBox(height: 8)],
+        Text(outboundImpact(status)),
+        const SizedBox(height: 8),
         if (inbound != null) ...[Text(inbound), const SizedBox(height: 8)],
         if (pictures != null) ...[Text(pictures), const SizedBox(height: 8)],
         Row(

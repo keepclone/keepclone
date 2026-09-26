@@ -41,6 +41,52 @@ void main() {
     expect(find.textContaining('Nothing has come in since'), findsOneWidget);
   });
 
+  group('an edit typed offline, which no pass has sealed yet', () {
+    // What the core answers after a pass that could not reach the
+    // server: the edit is in no row, and the account is still owed it
+    // (pinned in the core's application_sync.rs).
+    Status typedOffline({List<String> owed = const []}) => aStatus(
+      health: Health.blocked,
+      isOffline: true,
+      lastSyncedAt: 1,
+      hasUndeliveredWork: true,
+      notesWithPicturesOwed: owed,
+    );
+
+    testWidgets('is said to be waiting, and nothing is not', (tester) async {
+      final world = _World(status: typedOffline());
+
+      await world.pump(tester);
+
+      expect(find.text(_changesWaiting), findsOneWidget);
+      expect(find.text('Nothing is waiting to go out.'), findsNothing);
+    });
+
+    testWidgets('is said to be waiting above the pictures owed beside it', (
+      tester,
+    ) async {
+      final world = _World(status: typedOffline(owed: const ['note-1']));
+
+      await world.pump(tester);
+
+      final line = tester.getTopLeft(find.text(_changesWaiting)).dy;
+      final heading = tester.getTopLeft(find.text(_picturesWaiting)).dy;
+      check(line).isLessThan(heading);
+      expect(find.text('Nothing is waiting to go out.'), findsNothing);
+    });
+
+    testWidgets('leaves the headline where it was', (tester) async {
+      final world = _World(status: typedOffline());
+
+      await world.pump(tester);
+
+      expect(
+        find.text('Offline. Your changes are saved on this device.'),
+        findsOneWidget,
+      );
+    });
+  });
+
   testWidgets('a full account is told what it costs and what is waiting', (
     tester,
   ) async {
@@ -406,7 +452,7 @@ void main() {
     );
 
     testWidgets('each is named by its id head, says it is not uploaded '
-        'yet, and nothing is said to be waiting', (tester) async {
+        'yet, and the summary says changes are waiting', (tester) async {
       final world = _World(status: offline(owed: const ['1a2b3c4d5e']));
 
       await world.pump(tester);
@@ -415,6 +461,7 @@ void main() {
       expect(find.text('Note · 1a2b3c4d'), findsOneWidget);
       expect(find.text('Not uploaded yet.'), findsOneWidget);
       expect(find.text('Open note'), findsOneWidget);
+      expect(find.text(_changesWaiting), findsOneWidget);
       expect(find.text('Nothing is waiting to go out.'), findsNothing);
     });
 
@@ -520,6 +567,8 @@ void main() {
 }
 
 const _picturesWaiting = 'Pictures waiting to go out';
+
+const _changesWaiting = 'Changes made here have not reached the server yet.';
 
 const _nothingIsSetAside =
     'No record is held, and none arrived that could not be read.';
