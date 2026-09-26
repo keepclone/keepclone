@@ -483,14 +483,26 @@ final class _Core {
     const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
   );
 
+  /// Whether a session holds the note. The core answers no read of a
+  /// note no session holds, and neither does this.
+  var _held = false;
+
   Reply _answer(Command command) {
     switch (command) {
+      case Command_OpenNote():
+        _held = true;
+        return const Reply.done();
+      case Command_Note() when !_held:
+        return const Reply.refused(
+          failure: Failure.noteNotOpen(noteId: _noteId),
+        );
       case Command_Note():
         reads += 1;
         _opened ??= note;
         return Reply.noteRead(note: holdsTheRead ? _opened! : note);
       case Command_CloseNote():
         closes += 1;
+        _held = false;
         return const Reply.done();
       case Command_Edit(:final operation):
         final refusal = _refusal;
