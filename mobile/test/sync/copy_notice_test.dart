@@ -912,7 +912,13 @@ final class _World {
 
   int get opens => core.commands.whereType<Command_OpenNote>().length;
 
+  /// Refused for a copy no notice names, as the core refuses it: an
+  /// acknowledgement the fake took for a notice that was never raised
+  /// would pass a test the core fails.
   Reply _acknowledge(String copyId) {
+    if (!notices.any((notice) => notice.copyId == copyId)) {
+      return Reply.refused(failure: Failure.noSuchNotice(copyId: copyId));
+    }
     notices = [
       for (final notice in notices)
         if (notice.copyId != copyId) notice,
@@ -922,6 +928,7 @@ final class _World {
 
   /// The copy's content is the note's now, the copy is in the trash and
   /// the notice has ended — of which only the notice is read back here.
+  /// Refused, as [_acknowledge] is, for a copy no notice names.
   Reply _keepCopy(String copyId) {
     final refusal = refusingKeepCopy;
     if (refusal != null) return Reply.refused(failure: refusal);
