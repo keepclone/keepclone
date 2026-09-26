@@ -1,8 +1,8 @@
-# Self-hosted deployment: `docker compose up --build` and the app is on
-# :9090, the API on :8080. Two images, because the server never learns what
-# a browser's files are (`doc/adr/0037-web-is-a-supported-target.md` r4);
-# `doc/architecture/deployment.md` is the whole story, including what to set
-# for a deployment that is not this machine.
+# Self-hosted deployment: `docker compose up --build` and the API is on
+# :8080. One image beside Postgres: the app is the Android shell in mobile/,
+# and the browser's client (F099) is not built yet, so nothing listens on
+# :9090. `doc/architecture/deployment.md` is the whole story, including what
+# to set for a deployment that is not this machine.
 #
 # The defaults below are meant for a private network (a home LAN or a
 # WireGuard subnet), which is the deployment target this project is designed
@@ -40,9 +40,10 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-keepclone}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-keepclone}
       # The one origin a browser may call this API from. It defaults to
-      # where the web service below is published on this machine, which is
-      # right for a laptop and wrong for everything else -- a deployment
-      # reachable by anything but its own host sets both URLs by hand.
+      # WEB_PORT on this machine, where the browser's client is served once
+      # it exists, which is right for a laptop and wrong for everything
+      # else -- a deployment reachable by anything but its own host sets it
+      # by hand.
       KEEPCLONE_WEB_URL: ${KEEPCLONE_WEB_URL:-http://localhost:${WEB_PORT:-9090}}
       # The most one account may store when nothing bounds it in particular
       # (keepclone.account.storage.default-bytes). Written without a value on
@@ -58,26 +59,6 @@ services:
       timeout: 5s
       retries: 12
       start_period: 40s
-    restart: unless-stopped
-
-  web:
-    build:
-      context: frontend
-    environment:
-      # Written into the config.json served beside the app, which the client
-      # reads once at start-up to prefill its server field. The mirror of
-      # KEEPCLONE_WEB_URL above, and wrong in the same way off this machine:
-      # it is the address the *browser* uses, not one inside the network.
-      KEEPCLONE_BACKEND_URL: ${KEEPCLONE_BACKEND_URL:-http://localhost:${BACKEND_PORT:-8080}}
-    ports:
-      - "${WEB_PORT:-9090}:80"
-    healthcheck:
-      # 127.0.0.1, not localhost: in the container localhost resolves to the
-      # IPv6 loopback first and nginx listens on IPv4, so the name is refused
-      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1/ || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
     restart: unless-stopped
 
 volumes:

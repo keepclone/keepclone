@@ -23,7 +23,6 @@ architecture:
 # call that names no package.
 toolchain:
   pins:
-    - frontend
     - mobile
 
 # Which tool holds the work records, and where it keeps them. cairn

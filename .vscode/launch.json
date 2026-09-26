@@ -1,53 +1,27 @@
 {
     // The SDK these run against is pinned in settings.json
-    // (dart.flutterSdkPath), not taken from PATH.
+    // (dart.flutterSdkPath), not taken from PATH. The shell is Android
+    // only, and the core's library has to be packed into the APK first
+    // (the cargo ndk row in doc/toolbox.md).
     //
-    // Syncing needs the backend: cd backend && docker compose up -d
+    // Syncing needs a backend: backend/README.md says how to bring one up.
     "version": "0.2.0",
     "configurations": [
         {
-            // Prompts for a device; the configs below skip the prompt.
+            // Prompts for a device; the config below skips the prompt.
             "name": "keepclone (pick device)",
-            "cwd": "frontend",
+            "cwd": "mobile",
             "request": "launch",
             "type": "dart"
         },
         {
-            "name": "keepclone (Linux desktop)",
-            "cwd": "frontend",
-            "request": "launch",
-            "type": "dart",
-            "deviceId": "linux"
-        },
-        {
-            "name": "keepclone (Chrome)",
-            "cwd": "frontend",
-            "request": "launch",
-            "type": "dart",
-            "deviceId": "chrome"
-        },
-        {
-            // The emulator reaches the host at 10.0.2.2, so sign in with
+            // The emulator reaches the host at 10.0.2.2, so connect to
             // http://10.0.2.2:8080 rather than localhost.
             "name": "keepclone (Android emulator)",
-            "cwd": "frontend",
+            "cwd": "mobile",
             "request": "launch",
             "type": "dart",
             "deviceId": "android"
-        },
-        {
-            "name": "keepclone (profile mode)",
-            "cwd": "frontend",
-            "request": "launch",
-            "type": "dart",
-            "flutterMode": "profile"
-        },
-        {
-            "name": "keepclone (release mode)",
-            "cwd": "frontend",
-            "request": "launch",
-            "type": "dart",
-            "flutterMode": "release"
         }
     ]
 }

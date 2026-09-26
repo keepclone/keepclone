@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """End-to-end smoke test for the keepclone sync backend, driven over HTTP the
-same way the Flutter client drives it.
+same way the core drives it.
 
 Exercises the whole loop against a running server: register an account -> log
 in two devices -> adopt the account by storing its wrapped key material,
@@ -24,9 +24,6 @@ deleted -> confirm a fresh account is told the limit this stack
 holds it to, and, on a stack started with a default, that a push and an
 upload one byte past it are refused -> confirm a second
 account sees none of it and that unauthenticated calls are rejected ->
-confirm the app is served on its own port, out of that origin alone and
-cross-origin isolated, revalidated rather than cached, told where its API
-is, and that a path the build does not carry is not answered with it ->
 confirm the API answers a browser's preflight from the app's origin and
 from nowhere else.
 
@@ -39,10 +36,11 @@ Usage:
                                [--web-url http://localhost:9090]
                                [--storage-default-bytes N]
 
---base-url is the API and --web-url the app: two images on two ports, which
-is what one `docker compose up` at the repository root brings up
-(doc/architecture/deployment.md). --web-url is also the origin the API is
-expected to allow, since that is what KEEPCLONE_WEB_URL names.
+--base-url is the API, which is what one `docker compose up` at the
+repository root brings up (doc/architecture/deployment.md). --web-url is the
+origin the API must allow, since that is what KEEPCLONE_WEB_URL names; the
+browser's client is served there once F099 builds it, and nothing needs to
+listen there for this check.
 
 --storage-default-bytes names the default the stack was started with
 (KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES). This script cannot reach the
@@ -65,7 +63,7 @@ import urllib.request
 import uuid
 
 # The client-server contract this script speaks, declared on every request the
-# way the Flutter client declares it (doc/adr/0029-api-version-negotiation.md).
+# way the core declares it (doc/adr/0029-api-version-negotiation.md).
 API_VERSION = 1
 API_VERSION_HEADER = "Keepclone-Api-Version"
 
@@ -120,21 +118,6 @@ class Api:
             method=method,
         )
         return self.send(request, token)
-
-    def fetch(self, path: str) -> tuple[int, dict[str, str], str]:
-        """A browser's fetch: no token, no version header, and the response
-        headers, which is where the cache and isolation rules are.
-
-        Deliberately not `get`: everything else here is a client that has
-        declared its contract, and the point of these calls is that a page
-        load declares nothing (doc/adr/0037-web-is-a-supported-target.md).
-        """
-        request = urllib.request.Request(self.base_url + path, method="GET")
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                return response.status, lower_keys(response.headers), decode(response.read())
-        except urllib.error.HTTPError as error:
-            return error.code, lower_keys(error.headers), decode(error.read())
 
     def preflight(
         self, path: str, origin: str, method: str, headers: str | None = None
@@ -229,11 +212,6 @@ def lower_keys(headers: object) -> dict[str, str]:
     return {name.lower(): value for name, value in headers.items()}
 
 
-def decode(body: bytes) -> str:
-    """A served file as text. Never parsed -- only looked in."""
-    return body.decode("utf-8", "replace")
-
-
 def push_payload(
     record_id: str,
     change_id: str,
@@ -287,7 +265,7 @@ def delete(api: Api, path: str, token: str) -> tuple[int, dict | None]:
     return api.request("DELETE", path, None, token)
 
 
-def run(api: Api, web: Api, storage_default_bytes: int | None) -> Checks:
+def run(api: Api, web_url: str, storage_default_bytes: int | None) -> Checks:
     check = Checks()
 
     print("1. account and devices")
@@ -1092,111 +1070,20 @@ def run(api: Api, web: Api, storage_default_bytes: int | None) -> Checks:
         f"status={status}",
     )
 
-    check_web_client(web, check)
-    check_cross_origin(api, web.base_url, check)
+    check_cross_origin(api, web_url, check)
     return check
-
-
-def check_web_client(web: Api, check: Checks) -> None:
-    """The app itself, fetched the way a browser fetches it: no token and no
-    version header (doc/adr/0037-web-is-a-supported-target.md r4).
-
-    Against the web image on its own port, which is where the app is: the
-    backend serves none of this and answers 404 for all of it.
-    """
-    print("12. the web client")
-    status, headers, page = web.fetch("/")
-    check(
-        "the app is served at the root of the web port",
-        status == 200 and "flutter_bootstrap.js" in page,
-        f"status={status}",
-    )
-
-    status, _, bootstrap = web.fetch("/flutter_bootstrap.js")
-    check(
-        "the files the page names are served too",
-        status == 200,
-        f"status={status}",
-    )
-    # The whole app has to come out of this origin: a self-hosted install on
-    # a private network has no way to reach a CDN, and require-corp below
-    # would refuse the fetch in any case. What settles it is the build flag
-    # --no-web-resources-cdn, which writes this key into the inline build
-    # config -- not the absence of the CDN address, which the loader carries
-    # either way as the branch it does not take.
-    local_canvaskit = '"useLocalCanvasKit":true' in bootstrap
-    check(
-        "a cold load leaves the origin for nothing",
-        local_canvaskit,
-        f"useLocalCanvasKit={local_canvaskit}",
-    )
-    status, _, _ = web.fetch("/canvaskit/canvaskit.js")
-    check("canvaskit is served from here", status == 200, f"status={status}")
-
-    # Where the client's database comes from. nginx answering
-    # application/octet-stream for it is the failure this catches: drift
-    # compiles nothing, opens cleanly and answers nothing.
-    status, wasm_headers, _ = web.fetch("/sqlite3.wasm")
-    wasm_type = wasm_headers.get("content-type", "")
-    check(
-        "the sqlite build is served as wasm",
-        status == 200 and wasm_type.startswith("application/wasm"),
-        f"status={status} content-type={wasm_type!r}",
-    )
-
-    # No output of `flutter build web` carries a content hash, so a cached
-    # copy can only be told from a new one by asking. no-store instead would
-    # re-download megabytes of main.dart.js on every reload.
-    cache = headers.get("cache-control", "")
-    check(
-        "a redeploy reaches an open tab on a reload",
-        "no-cache" in cache and "no-store" not in cache,
-        f"cache-control={cache!r}",
-    )
-
-    # What lets drift open the origin private file system rather than
-    # IndexedDB (ADR-0037 r3).
-    check(
-        "the page is cross-origin isolated",
-        headers.get("cross-origin-opener-policy") == "same-origin"
-        and headers.get("cross-origin-embedder-policy") == "require-corp",
-        f"coop={headers.get('cross-origin-opener-policy')!r} "
-        f"coep={headers.get('cross-origin-embedder-policy')!r}",
-    )
-
-    # There is no router and no deep link
-    # (doc/adr/0009-no-router-until-needed.md), so nothing rewrites a path
-    # the build does not carry into the app.
-    status, _, body = web.fetch("/notes/some-note-id")
-    check(
-        "an unknown path is not answered with the app",
-        status != 200 and "flutter_bootstrap.js" not in body,
-        f"status={status}",
-    )
-
-    # The one thing the image cannot know at build time, written by its
-    # entrypoint from KEEPCLONE_BACKEND_URL. The client reads it once at
-    # start-up to prefill its server field.
-    status, _, config = web.fetch("/config.json")
-    try:
-        backend_url = json.loads(config).get("backend_url")
-    except ValueError:
-        backend_url = None
-    check(
-        "the app is told where its API is",
-        status == 200 and isinstance(backend_url, str) and backend_url != "",
-        f"status={status} config={config!r}",
-    )
 
 
 def check_cross_origin(api: Api, web_url: str, check: Checks) -> None:
     """Whether a browser holding the app may call this API at all.
 
-    Two origins now (doc/architecture/deployment.md), so every call the
-    client makes is preceded by a preflight, and the one origin the API
-    allows is what KEEPCLONE_WEB_URL was set to -- which is --web-url here.
+    The page and the API are two origins (doc/architecture/deployment.md),
+    so every call a browser's client makes is preceded by a preflight, and
+    the one origin the API allows is what KEEPCLONE_WEB_URL was set to --
+    which is --web-url here. Nothing needs to be served there for the
+    answer to be checked: the API gives it.
     """
-    print("13. cross-origin calls from the app")
+    print("12. cross-origin calls from the app's origin")
     status, headers = api.preflight(
         "/sync/push",
         origin=web_url,
@@ -1300,7 +1187,7 @@ def main() -> int:
     parser.add_argument(
         "--web-url",
         default="http://localhost:9090",
-        help="where the app is served, and the origin the API must allow",
+        help="the origin the API must allow",
     )
     parser.add_argument("--timeout", type=float, default=15.0, help="per-request timeout, seconds")
     parser.add_argument(
@@ -1316,12 +1203,11 @@ def main() -> int:
     args = parser.parse_args()
 
     api = Api(args.base_url, args.timeout)
-    web = Api(args.web_url, args.timeout)
     if not args.no_wait and not api.wait_until_healthy():
         print(f"backend at {args.base_url} never became healthy", file=sys.stderr)
         return 1
 
-    check = run(api, web, args.storage_default_bytes)
+    check = run(api, args.web_url, args.storage_default_bytes)
     print()
     print(f"{check.passed}/{check.passed + check.failed} checks passed")
     return 0 if check.failed == 0 else 1

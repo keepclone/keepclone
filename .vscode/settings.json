@@ -1,9 +1,9 @@
 {
   // Point the Dart/Flutter extension at the fvm-pinned SDK instead of
   // whatever Flutter is on PATH. Without this, VS Code uses the system Dart
-  // and pub fails with "requires SDK version ^3.8.0, version solving failed"
-  // because frontend/ needs the Dart that ships with Flutter 3.32.0.
-  "dart.flutterSdkPath": "frontend/.fvm/flutter_sdk",
+  // and pub fails with "version solving failed" because mobile/ needs the
+  // Dart that ships with the Flutter its .fvmrc pins.
+  "dart.flutterSdkPath": "mobile/.fvm/flutter_sdk",
 
   // The symlinked SDK is a full Flutter checkout; indexing it makes search
   // and file watching slow and noisy.

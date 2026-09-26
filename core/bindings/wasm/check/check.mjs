@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // The core in a real browser worker, headless. Serves the wasm build, the
-// check page and the vectors with the headers the web image sends —
-// parsed from frontend/nginx.conf, never copied, so the check and the
-// deployment cannot drift apart — launches the browser on a throwaway
-// profile, waits for the page to post its result, prints it as YAML and
-// exits 0 only when every field passed. Two of its numbers are timings
-// the verdict only checks it took at all: what the settled-cost unlock
-// costs in the worker, and what one committed write on OPFS costs, which
-// is what a keystroke waits for (core/doc/architecture/storage.md).
+// check page and the vectors with the cross-origin isolation pair a page
+// hosting the core needs (ISOLATION_HEADERS below) — launches the browser
+// on a throwaway profile, waits for the page to post its result, prints it
+// as YAML and exits 0 only when every field passed. Two of its numbers
+// are timings the verdict only checks it took at all: what the
+// settled-cost unlock costs in the worker, and what one committed write
+// on OPFS costs, which is what a keystroke waits for
+// (core/doc/architecture/storage.md).
 //
 //   node core/bindings/wasm/check/check.mjs --browser firefox
 //   node core/bindings/wasm/check/check.mjs --browser chromium [--executable p]
@@ -25,8 +25,16 @@ const HERE = path.dirname(new URL(import.meta.url).pathname);
 const REPO = path.resolve(HERE, '..', '..', '..', '..');
 const PKG = path.join(HERE, '..', 'pkg');
 const VECTORS = path.join(REPO, 'core', 'crates', 'keepclone-crypto', 'vectors');
-const NGINX_CONF = path.join(REPO, 'frontend', 'nginx.conf');
 const TIMEOUT_MS = 240_000;
+
+// The pair that makes a page cross-origin isolated, which the OPFS
+// storage and the worker need (ADR-0038 r5). doc/architecture/deployment.md
+// names the same two for the image that serves the browser's client; there
+// is no such image until F099, and F099 points this check at its config.
+const ISOLATION_HEADERS = Object.freeze({
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+});
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -52,17 +60,6 @@ function parseArguments(argv) {
 function fail(message) {
   process.stderr.write(`check.mjs: ${message}\n`);
   process.exit(2);
-}
-
-// Every `add_header NAME VALUE [always];` the web image sends, as sent.
-function headersFromNginxConf() {
-  const text = readFileSync(NGINX_CONF, 'utf8');
-  const headers = {};
-  for (const match of text.matchAll(/^\s*add_header\s+(\S+)\s+(.+?)(?:\s+always)?\s*;/gm)) {
-    headers[match[1]] = match[2];
-  }
-  if (Object.keys(headers).length === 0) fail(`no add_header in ${NGINX_CONF}`);
-  return headers;
 }
 
 function routeFor(urlPath) {
@@ -198,7 +195,7 @@ function yaml(value, indent = '') {
 
 async function main() {
   const options = parseArguments(process.argv.slice(2));
-  const headers = headersFromNginxConf();
+  const headers = ISOLATION_HEADERS;
   const profile = mkdtempSync(path.join(tmpdir(), 'keepclone-check-'));
   let browser = null;
   let server = null;

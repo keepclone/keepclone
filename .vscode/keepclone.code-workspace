@@ -29,7 +29,7 @@
 		}
 	],
 	"settings": {
-		"dart.flutterSdkPath": "../frontend/.fvm/flutter_sdk",
+		"dart.flutterSdkPath": "../mobile/.fvm/flutter_sdk",
 		"yaml.schemas": {
 			"./doc/roadmap/task-meta.schema.json": "doc/roadmap/tasks/**/00-meta.yml"
 		}
