@@ -16,9 +16,11 @@ built_note: >-
   schedule, status, settings, labels and devices, and that lifecycle as
   a command vocabulary over a session with three explicit phases in
   front of it, so one `dispatch` carries the whole path from a server
-  address to an open account (F107, F108, F109, T026). Not built:
-  search, a pass that waits at the network without holding the core,
-  a command's read before it writes inside the transaction that
+  address to an open account (F107, F108, F109, T026); and the transfer
+  pass as steps that wait at the network without holding the core,
+  the phone's actor serving commands meanwhile (F150). Not built:
+  search, a record pass that waits at the network without holding the
+  core, a command's read before it writes inside the transaction that
   writes, the DOM shell, the re-plumbed Flutter shell, and the deletion
   of the Dart underside.
 decided: 2026-09-16
@@ -181,6 +183,15 @@ alternatives:
     rejected_because: >-
       ADR-0021 stands: sync runs in the foreground. The wait leaves the
       command path, not the app.
+  - name: The state in a shared cell, its borrow released before each wait
+    rejected_because: >-
+      It needs the same split of each pass into a request and an answer,
+      and adds a cell whose borrow every command's own dispatch holds
+      across its awaits, so a parked pass could be polled only from the
+      owner's loop and never spawned. That is a rule checked at run
+      time, where a missed release is a panic, and a browser worker —
+      which polls every spawned future from its event loop — cannot
+      keep it.
   - name: Bounding the hold alone, with request timeouts and a transfer budget
     rejected_because: >-
       It bounds the wait and cannot remove it: a picture upload still
@@ -374,10 +385,20 @@ move to a writer of their own without two commits and a window between
 them. A sync beside the commands shares their writer and takes turns
 with them, one transaction at a time.
 
-**Not settled here:** how a pass keeps its borrow of the state off each
-await — released before every wait, where a missed release is a panic
-at run time, or the pass as a state machine with re-entry points, which
-the compiler checks at the price of a rewrite of the pass.
+**A pass holds no borrow across a wait, and the compiler is what says
+so.** A pass is written as steps: each is a plain call on the owner's
+`&mut` that runs its transactions and returns the next request or the
+end, and the request goes out as a future that owns a clone of the
+`Http` port and the request and nothing of the state. The owner spawns
+it beside itself and serves the next message; the answer comes back as
+a message of its own, and the next step takes it. A borrow held across
+a wait therefore does not compile, rather than panicking when a command
+lands — on the phone's actor and in the browser's worker alike, since
+the worker's mailbox takes the answer the same way. Releasing a shared
+borrow before each wait needs the same split of the engine into a
+request and an answer, and keeps the check a rule at run time that a
+worker, which polls every spawned future from its event loop, cannot
+keep.
 
 ## Toolchains
 
@@ -433,6 +454,15 @@ keeping what a browser cannot hold and dropping how the Flutter build
 worked around it.
 
 ## Revisions
+
+- **2026-09-26** — How a pass keeps its borrow of the state off each
+  await is settled ("One writer, and what it serialises"): a pass is
+  steps, each a plain call on the owner's `&mut`, and its request goes
+  out as a `'static` future holding nothing of the state, so a borrow
+  across a wait does not compile. The shared cell released before each
+  wait is the alternative rejected: it needs the same split of the
+  engine, and keeps the check a rule at run time that a browser
+  worker's event loop cannot keep. r1-r9 stand as written.
 
 - **2026-09-26** — The owner of the core serialises storage
   transactions, not network waits (r8, r9, "One writer, and what it

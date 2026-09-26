@@ -1,5 +1,6 @@
 //! A note's pictures against a real server: the three statuses only the
-//! backend can settle.
+//! backend can settle, and a picture's way up and down through the
+//! session's parked transfer as well as the account's.
 //!
 //! Every test is `#[ignore]`d, because each needs a backend: bring up a
 //! stack of your own as `backend/README.md` says, never the shared one,
@@ -20,9 +21,13 @@
 mod live_support;
 
 use keepclone_core::account_api::PassOutcome;
-use keepclone_core::{Account, AccountError};
+use keepclone_core::application::{
+    Command, CoreEvent, Operation, PassEnded, PassOutcome as Outcome, Reply,
+};
+use keepclone_core::{Account, AccountError, Session};
 use keepclone_sync::NativeHttp;
-use live_support::LiveAccount;
+use live_support::{FakeSecureStore, LiveAccount, LiveDevice};
+use tokio::task::LocalSet;
 
 /// The size a shell would have measured. A live test is about the wire
 /// and not about any platform's decoder, so every picture is this one.
@@ -73,6 +78,165 @@ async fn a_picture_attached_on_one_device_opens_on_a_second() {
     assert_eq!(opened, picture);
     let note = second.note(&note_id).unwrap();
     assert_eq!(note.attachments, vec![entry]);
+}
+
+/// A device's session as a shell holds it, opened on the account the
+/// device enrolled on.
+async fn opened_session(device: &LiveDevice) -> Session<FakeSecureStore> {
+    let mut session =
+        Session::new(device.storage(), device.secrets().clone()).unwrap();
+    let (started, _) = session.dispatch(1, Command::Start).await;
+    assert_eq!(started, Reply::Started);
+    let open = Command::Open {
+        app_version: "1.0.0".to_owned(),
+    };
+    let (opened, _) = session.dispatch(2, open).await;
+    assert!(matches!(opened, Reply::Opened { .. }), "{opened:?}");
+    session
+}
+
+async fn dispatched(
+    session: &mut Session<FakeSecureStore>,
+    command: Command,
+) -> Reply {
+    session.dispatch(9, command).await.0
+}
+
+/// A note of the session's own, open, holding `picture`.
+async fn an_open_note_holding(
+    session: &mut Session<FakeSecureStore>,
+    picture: Vec<u8>,
+) -> String {
+    let Reply::NoteCreated { note_id } =
+        dispatched(session, Command::CreateNote).await
+    else {
+        panic!("the note was not created");
+    };
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(dispatched(session, open).await, Reply::Done);
+    let attach = Command::Edit {
+        note_id: note_id.clone(),
+        operation: Operation::AttachPicture {
+            bytes: picture,
+            width: WIDTH,
+            height: HEIGHT,
+            mime: "image/png".to_owned(),
+        },
+        view: 0,
+    };
+    let attached = dispatched(session, attach).await;
+    assert!(matches!(attached, Reply::Edited { .. }), "{attached:?}");
+    note_id
+}
+
+/// A transfer pass through the session's parked path, the way the
+/// phone's loop drives it; while its first call is out — sent, its
+/// answer not yet taken — a keystroke goes into `typing` and has to be
+/// answered. Answers how the pass ended.
+async fn a_parked_transfer_typing_into(
+    session: &mut Session<FakeSecureStore>,
+    typing: &str,
+) -> PassEnded {
+    let (accepted, mut events) =
+        session.dispatch(3, Command::TransferPass).await;
+    assert_eq!(accepted, Reply::Accepted);
+    let mut first = true;
+    while let Some(call) = session.take_call() {
+        let answer = tokio::task::spawn_local(call);
+        if first {
+            let Reply::NoteRead { note } = dispatched(
+                session,
+                Command::Note {
+                    note_id: typing.to_owned(),
+                },
+            )
+            .await
+            else {
+                panic!("the note was not read");
+            };
+            let typed = Command::Edit {
+                note_id: typing.to_owned(),
+                operation: Operation::InsertText {
+                    at: 0,
+                    text: "typed while it went ".to_owned(),
+                },
+                view: note.view,
+            };
+            let edited = dispatched(session, typed).await;
+            assert!(matches!(edited, Reply::Edited { .. }), "{edited:?}");
+            first = false;
+        }
+        events.extend(session.arrived(answer.await.unwrap()).await);
+    }
+    events
+        .into_iter()
+        .find_map(|event| match event {
+            CoreEvent::PassFinished {
+                command_id: 3,
+                ended,
+            } => Some(ended),
+            _ => None,
+        })
+        .expect("the pass ended")
+}
+
+/// The picture goes up from one session and comes down on another, each
+/// through the parked path, a keystroke answered while each call was
+/// out. The calls are spawned on a `LocalSet`, as the phone's loop
+/// spawns them, so each is on the wire while the keystroke is served.
+#[tokio::test]
+#[ignore = "needs a backend: KEEPCLONE_SERVER_URL"]
+async fn a_picture_goes_up_and_comes_down_through_the_parked_path() {
+    LocalSet::new()
+        .run_until(a_picture_travels_through_two_sessions())
+        .await;
+}
+
+async fn a_picture_travels_through_two_sessions() {
+    let live = LiveAccount::create().await;
+    let laptop = live.enrol("parked-laptop").await;
+    let phone = live.enrol("parked-phone").await;
+    let picture = png("a picture that travels while notes are typed");
+
+    let mut first = opened_session(&laptop).await;
+    let note_id = an_open_note_holding(&mut first, picture.clone()).await;
+    let went_up = a_parked_transfer_typing_into(&mut first, &note_id).await;
+    dispatched(&mut first, Command::SyncPass).await;
+
+    let mut second = opened_session(&phone).await;
+    let Reply::NoteCreated { note_id: own } =
+        dispatched(&mut second, Command::CreateNote).await
+    else {
+        panic!("the note was not created");
+    };
+    let open = Command::OpenNote {
+        note_id: own.clone(),
+    };
+    assert_eq!(dispatched(&mut second, open).await, Reply::Done);
+    let came_down = a_parked_transfer_typing_into(&mut second, &own).await;
+
+    let uploaded = |ended: &PassEnded| match ended {
+        PassEnded::Transfer { transfer } => {
+            (transfer.uploaded, transfer.downloaded, transfer.outcome)
+        }
+        other => panic!("the transfer did not run to its end: {other:?}"),
+    };
+    assert_eq!(uploaded(&went_up), (1, 0, Outcome::Completed));
+    assert_eq!(uploaded(&came_down), (0, 1, Outcome::Completed));
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(dispatched(&mut second, open).await, Reply::Done);
+    let read = Command::Note { note_id };
+    let Reply::NoteRead { note } = dispatched(&mut second, read).await else {
+        panic!("the note did not reach the phone");
+    };
+    let hash = note.attachments[0].hash.clone();
+    let bytes =
+        dispatched(&mut second, Command::AttachmentBytes { hash }).await;
+    assert_eq!(bytes, Reply::Bytes { bytes: picture });
 }
 
 #[tokio::test]

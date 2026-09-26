@@ -27,13 +27,13 @@ use std::time::{Duration, Instant};
 
 use keepclone_core::NoteOperation;
 use keepclone_core::application::{
-    Command, Operation, Reply, ViewFilter, ViewSort,
+    Command, CoreEvent, Operation, Reply, ViewFilter, ViewSort,
 };
 use keepclone_document::{Clock, Document, LoroDocument, Session};
 use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
     CADENCE, DAY, Device, Shell, TwoDevices, block_on, body, open_view, pass,
-    send, titled_note, transfer, type_body,
+    send, send_as, titled_note, transfer, transferred, type_body,
 };
 
 const WINDOW: usize = 50;
@@ -969,6 +969,60 @@ fn what_a_view_costs_at_scale() {
         for owed in [false, true] {
             scale_arm(notes, owed);
         }
+    }
+}
+
+/// A transfer pass driven to its end with each step timed apart from its
+/// call: every step's time, and the whole pass's with the calls in it.
+fn timed_steps(shell: &mut Shell) -> (Vec<Duration>, Duration, Vec<CoreEvent>) {
+    let started = Instant::now();
+    let (reply, mut events) = send_as(shell, 2, Command::TransferPass);
+    let mut steps = vec![started.elapsed()];
+    assert_eq!(reply, Reply::Accepted);
+    while let Some(call) = shell.take_call() {
+        let arrival = block_on(call);
+        let step = Instant::now();
+        events.extend(shell.arrived(arrival));
+        steps.push(step.elapsed());
+    }
+    (steps, started.elapsed(), events)
+}
+
+/// What a command waits behind a transfer pass that uploads a picture,
+/// at a thousand closed notes and ten thousand: the whole pass, which a
+/// pass holding the core to its end kept every command waiting, against
+/// its longest step, which is the most one waits now — the first, the
+/// free's walk of every note. The call is the fake server's, so the
+/// network's share is the bridge harness's (`tool/measure`), which
+/// times a keystroke over the bridge while a picture uploads.
+#[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
+fn what_a_command_waits_behind_a_transfer() {
+    for notes in [1_000, 10_000] {
+        let (mut whole, mut longest, mut first) = (vec![], vec![], vec![]);
+        for _ in 0..3 {
+            let (_devices, device, _) = arrange_scale(notes, true);
+            let mut shell = Shell::new(device);
+            open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+            let (steps, total, events) = timed_steps(&mut shell);
+            assert_eq!(transferred(&events).uploaded, 1);
+            first.push(steps[0]);
+            longest.push(steps.iter().copied().max().unwrap());
+            whole.push(total);
+        }
+        println!("\nN = {notes}, one picture to upload (median of 3, ms)");
+        println!(
+            "  the whole pass            {:>9.2}",
+            quantile(&whole, 0.5) / 1e3
+        );
+        println!(
+            "  its first step            {:>9.2}",
+            quantile(&first, 0.5) / 1e3
+        );
+        println!(
+            "  its longest step          {:>9.2}",
+            quantile(&longest, 0.5) / 1e3
+        );
     }
 }
 

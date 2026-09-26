@@ -323,16 +323,70 @@ minutes doubling to an hour, in which neither a pass nor a drawing asks
 for it ([below](#a-stalled-downloads-put-off-has-to-outlast-the-stall)).
 No headers at all is about the route, and puts nothing off.
 
-**A pass ends at its budget.** It holds the core, so after each blob
-call it checks the time on the engine's clock since it started, and
-once `TRANSFER_BUDGET_MILLIS` (2 s) is spent it ends `Completed` and
-leaves the rest to the next pass, in the same order: uploads first,
-since they are the only copy. The check comes after the call, so every
-pass makes at least one whatever it costs; a command behind a transfer
-waits at most the budget and one request. Time rather than a count,
-because one picture per pass starves everything behind an upload the
-account refuses on every pass, and rather than bytes, which miss the
-link's speed. The next pass is due 5 s after this one started.
+**The pass is steps, with the network between them.** Its first step
+is the free and its walk, one transaction, and the first request; each
+later step takes one call's answer, writes what it means in a
+transaction of its own and hands back the next request or the end
+(`SyncEngine::transfer_start`, `transfer_answer`). The request borrows
+nothing of the engine, so the application parks the pass on it and
+serves commands until the answer comes back
+([`application-api.md`](application-api.md#what-this-module-does-not-own));
+`transfer_pass` drives the same steps in one call, which is what the
+engine's own tests and `Account::transfer_pass` run. Every write after
+a call re-reads what it changes inside its own transaction — a
+confirm, a 413's mark, a 410, a download's bytes, a 507's cursor and
+the storage read after it — so none stands on a read made before the
+wait.
+
+**A pass ends at its budget.** After each blob call it checks the time
+on the engine's clock since it started, and once
+`TRANSFER_BUDGET_MILLIS` (30 s) is spent it ends `Completed` and leaves
+the rest to the next pass, in the same order: uploads first, since they
+are the only copy. The check comes after the call, so every pass makes
+at least one whatever it costs. A parked pass keeps no command waiting
+with its length; what it does hold is the one transfer in flight, so a
+picture attached while a long run of downloads is under way — a first
+sync — waits for the next pass to go up. The budget bounds that wait
+and how stale the pass's plan grows, and keeps the free's walk of every
+closed note to one per 30 s rather than one per picture. Time rather
+than a count, because one picture per pass starves everything behind an
+upload the account refuses on every pass, and rather than bytes, which
+miss the link's speed. The next pass is due 5 s after this one started.
+
+### One transfer pass is in flight, and a cancelled one's answer is dropped by ticket
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/transfer.rs
+    - core/crates/keepclone-core/src/application/session.rs
+    - core/bindings/flutter/src/actor.rs
+```
+
+The engine keeps one plan, and `transfer_start` forgets whatever pass
+was in flight: a second pass started beside a parked one would orphan
+the first's call and answer it into the second's plan. So the
+application starts none while one is parked — a `TransferPass` sent
+meanwhile answers `Accepted`, stamps nothing, sends nothing and raises
+no `PassFinished` — and the schedule names no transfer until the
+running one ends, so a shell that follows it never asks.
+
+A cancel — `Background`, `GoingAway`, a sign-out, the server's drop —
+forgets the plan and raises `PassFinished { Cancelled }`. What the
+earlier steps committed stays and the rest is still owed; how the last
+transfer ended is left as it was. **The call is not the pass's to take
+back**: it is out at the network, and its answer may still arrive. Each
+call carries a ticket, unique in the process, and an answer whose
+ticket is not the call the pass waits on is ignored — writes nothing,
+raises nothing — even after a sign-out and another account opened in
+the same process. The phone's loop drops the cancelled call as well, so
+an upload cut off that way goes whole on a later pass.
+
+**A person who leaves the app more often than an upload takes never
+gets it up.** Every departure cancels the upload in flight, and there
+is no background sync (ADR-0021); on a slow link a large picture can be
+started and cut off again and again. The pass starts with the uploads,
+so each return to the app tries again first.
 
 `keeps_every_attachment` is the one switch: true where storage is the
 disk's, false in a browser, which downloads only what something asked to
@@ -349,11 +403,12 @@ trap:
     - core/crates/keepclone-sync/src/transfer.rs
 ```
 
-`SyncEngine::send` deliberately classifies only two statuses — 426 and
-401, the two that are the account's own state and have to be recorded
-the same way for every caller — and hands everything else to the
-classifier for the endpoint. It would read better with the 429-and-5xx
-sweep in the shared half, and that is exactly the bug: **507 sits inside
+`SyncEngine::stop_or_response` (`http.rs`) deliberately classifies
+only two statuses — 426 and 401, the two that are the account's own
+state and have to be recorded the same way for every caller — and
+hands everything else to the classifier for the endpoint. It would read
+better with the 429-and-5xx sweep in the shared half, and that is exactly
+the bug: **507 sits inside
 `500..=599`**, so a full account comes back as "the server is not
 answering right now", the row is not marked, and the storage baseline
 that ends the full state is never read. Each classifier reads 507 before
@@ -384,9 +439,10 @@ delivered that are still on this device only.
 The budget is on the engine's `Clock`, so a test whose fake advances
 the clock inside a pass (`FakeServer::on_each_blob_call`) ends a
 transfer early; the engine's other tests advance it only between
-passes and move nothing. 2 s is chosen, not measured, and is sized for
-a pass that holds the core; a pass that waits at the network while
-commands are served holds no one with its budget, which can then grow.
+passes and move nothing. 30 s is chosen, not measured: the pass waits
+at the network without holding the core, so its length costs no
+command, and what the figure bounds is how long a picture attached
+mid-pass waits for the next one.
 
 ### A stalled download's put-off has to outlast the stall
 
@@ -400,12 +456,19 @@ A download whose body stalls costs the pass the picture's whole bound,
 2 minutes, before it gives up, and the next transfer is due 5 s after
 the last one *started*: it is due the moment the stalled pass ends. A
 put-off shorter than the stall is over before the next pass, and the
-core is held by that one picture most of the time, in 2-minute chunks.
-So a stall has its own wait, apart from a 404's: it starts at
+picture is asked for again at once, in 2-minute chunks. So a stall has
+its own wait, apart from a 404's: it starts at
 `FIRST_STALL_WAIT_MILLIS`, four minutes, which is at least twice the
-picture bound, so the picture holds the core at most a third of the
-time on its first repeat; each further stall doubles the wait, up to
-an hour (`LONGEST_STALL_WAIT_MILLIS`), about 3% of the time.
+picture bound, so the picture takes at most a third of the time on its
+first repeat; each further stall doubles the wait, up to an hour
+(`LONGEST_STALL_WAIT_MILLIS`), about 3% of the time.
+
+**What the wait protects is a drawing's download.** A transfer pass
+waits at the network without holding the core, so a stall in one holds
+only the one transfer in flight and the pictures behind it. A drawing's
+`AttachmentBytes` still holds the core for its call, and a drawing asks
+each time it is drawn, so without the wait every draw of a stalling
+picture would hold every command for the whole bound.
 
 Three things keep it honest, each with a test in `tests/attachments.rs`:
 
@@ -476,12 +539,21 @@ inexpressible.
 **The pass reads what the notes name once, and it is the free that
 reads it.** The walk runs inside the free's transaction and comes back
 with the count (`blobs::Freed`); the uploads take its addresses and the
-downloads its order, most recently updated note first, where a read one
-free old costs at worst one call and nothing between them writes a note.
-Handing the walk out, never in, is what keeps the property above. It
-reads the note a shell holds open from the engine's kept copy
-(`application-api.md`, "A tick reads the open note from the kept
-copy") and every other note from the device's index, inside the same
+downloads its order, most recently updated note first. Between two
+steps a command or a record pass may write a note — take a picture off
+it, delete it forever — so the plan can be one free old; that costs at
+worst one call per address and loses nothing. Each call is decided on
+a row read in the step that sends it (the bytes an upload sends, what a
+download is still owed), and each answer is written in a transaction of
+its own: an upload of a picture a note dropped is stored and freed by
+the next free, or answered 410 once the delete the drop queued has
+gone; a download of one no note names is freed the same way. The
+delete itself is its own table (`blob_deletes`), which no transfer step
+touches, so it is never left unsent. `tests/application_transfer.rs`
+pins each order. Handing the walk out, never in, is what keeps the
+property above. It reads the note a shell holds open from the engine's
+kept copy (`application-api.md`, "A tick reads the open note from the
+kept copy") and every other note from the device's index, inside the same
 transaction, decoding only a row the index does not hold yet
 ([`storage.md`](storage.md#a-derived-table-is-invalidated-by-the-database-never-by-its-writers)):
 the index is emptied by the transaction that writes a row, so a read
@@ -608,4 +680,8 @@ What only a real server can settle: a picture attached on one device
 opened on a second, a removal that deletes it on the account, and an
 upload to a deleted address answered `blob_deleted`. Each of them is a
 status the fake server imitates and none of them asks the server to have
-read a byte of a blob (ADR-0001).
+read a byte of a blob (ADR-0001). One more drives the parked transfer
+against the wire, where a fake answers the moment it is polled: a
+picture goes up from one session and comes down on another, each call
+spawned on a `LocalSet` as the phone's loop spawns it, and a keystroke
+is answered while each call is out.

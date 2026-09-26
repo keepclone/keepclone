@@ -153,6 +153,20 @@ asked for that way throws what the core refused — the surface that asked
 is the one with somewhere to say it — where a due pass has nobody to
 tell and is answered by the status like any other.
 
+**A transfer holds the guard for its call, not for its pictures.** The
+core answers `TransferPass` with `Accepted` at once and moves the
+pictures itself, one transfer in flight at a time, serving every other
+command meanwhile; so the clock is free the moment the answer lands,
+and a record pass due during a long upload goes out on time. While the
+transfer is in flight the schedule names none; its end raises
+`StatusChanged` and then `PassFinished`, and the schedule read on the
+`StatusChanged` — which `SyncRunning` makes anyway — names the next
+one. Nothing here stores how a transfer ended or keeps a flag that one
+is running: the core keeps one in flight, and a killed app finds a
+transfer due on its first read. The shell does not read
+`PassFinished`: the event is a wake-up, and the status and the
+schedule are the truth.
+
 ## Health is rendered before activity
 
 ```yaml

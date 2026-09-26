@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -143,6 +144,89 @@ void main() {
     timeout: const Timeout(Duration(minutes: 3)),
   );
 
+  /// What a keystroke waits for while a picture goes up: the core
+  /// answers the transfer `Accepted` and serves keystrokes while the
+  /// upload is out, and the pass's end arrives as `PassFinished`. The
+  /// time from `Accepted` to that event is what one keystroke sent
+  /// behind the pass waited when a pass held the core to its end.
+  test(
+    'a keystroke is answered while a picture uploads',
+    () async {
+      final core = BridgeCoreClient.starting(
+        bindings: const GeneratedCoreBindings(),
+        databasePath: '${workspace.path}/uploading.sqlite',
+        store: MemorySecureStore(),
+      );
+      final seen = EventLog(core);
+      await core.startSession();
+      // The process's one session may be open on an account an earlier
+      // test left; this test needs one of its own.
+      if (await core.phase() is! Phase_NoAccount) {
+        await core.signOut();
+      }
+      final server = serverUrl();
+      final account = await core.createAccount(server);
+      await core.enrol(baseUrl: server, apiKey: account.apiKey);
+      await core.openAccount('f150-measure');
+      final noteId = await core.createNote();
+      await core.openNote(noteId);
+      await core.edit(
+        noteId: noteId,
+        operation: Operation.attachPicture(
+          bytes: _picture(8 * 1024 * 1024),
+          width: 2000,
+          height: 2000,
+          mime: 'image/png',
+        ),
+        view: 0,
+      );
+      final steady = await timeKeystrokes(core, noteId, 50);
+      seen.clear();
+
+      final view = (await core.note(noteId)).view;
+      final sent = core.send(const Command.transferPass());
+      final pass = Stopwatch()..start();
+      check(await sent.reply).equals(const Reply.accepted());
+      final answeredAt = pass.elapsedMicroseconds;
+      final whileOut = <int>[];
+      var at = 0;
+      while (_endOf(seen, sent.commandId) == null && whileOut.length < 5000) {
+        final typing = Stopwatch()..start();
+        await core.edit(
+          noteId: noteId,
+          operation: Operation.insertText(at: at++, text: 'a'),
+          view: view,
+        );
+        whileOut.add(typing.elapsedMicroseconds);
+        await pumpEventQueue(times: 1);
+      }
+      final uploadedAt = pass.elapsedMicroseconds;
+
+      final ended = _endOf(seen, sent.commandId);
+      check(ended).isA<PassEnded_Transfer>();
+      check(
+        because: 'keystrokes were answered while the upload was out',
+        whileOut,
+      ).isNotEmpty();
+      final typed = Keystrokes(whileOut);
+      stdout.writeln(steady.asReported(libraryBuild(), 'a steady keystroke'));
+      stdout.writeln(
+        typed.asReported(
+          libraryBuild(),
+          '${whileOut.length} keystrokes while an 8 MiB picture uploads',
+        ),
+      );
+      stdout.writeln(
+        '[${libraryBuild()}] the transfer: Accepted after '
+        '${answeredAt}us, PassFinished after ${uploadedAt}us '
+        '(what a keystroke behind a held pass waited)',
+      );
+      await core.closeNote(noteId);
+      await seen.stop();
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
   /// What a Dart-only hot restart does, on the host.
   ///
   /// **One process holds one session**, so `databasePath` is read by the
@@ -222,6 +306,29 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 2)),
   );
+}
+
+/// How the transfer pass sent as [commandId] ended, once it has.
+PassEnded? _endOf(EventLog seen, int commandId) {
+  for (final event in seen.of<CoreEvent_PassFinished>()) {
+    if (event.commandId == commandId) return event.ended;
+  }
+  return null;
+}
+
+/// A picture's worth of bytes the sniff reads as a PNG: its eight
+/// leading bytes and a body no two runs compress alike.
+Uint8List _picture(int size) {
+  final bytes = Uint8List(size);
+  bytes.setAll(0, const [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  var state = 2463534242;
+  for (var index = 8; index < size; index++) {
+    state ^= (state << 13) & 0xffffffff;
+    state ^= state >> 17;
+    state ^= (state << 5) & 0xffffffff;
+    bytes[index] = state & 0xff;
+  }
+  return bytes;
 }
 
 /// The keystore's stand-in: this host has none, and the port is the same

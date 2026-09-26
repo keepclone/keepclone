@@ -450,6 +450,42 @@ Without them the builder enables nothing, and the first `SyncPass` that
 reaches `reqwest` panics on a thread the shell cannot see, which
 presents as a command that never answers.
 
+**The loop waits at its inbox, never at the network.** The mailbox is a
+tokio unbounded channel (`sync`), whose `send` is synchronous, so frb's
+pool threads post into it without a runtime of their own. The loop
+runs on a `LocalSet` over the runtime: it awaits the next envelope,
+awaits the session's `dispatch`, pushes the events and answers. A
+`TransferPass` answers `Accepted` and leaves a call behind
+(`Session::take_call`); the loop spawns it with `spawn_local` beside
+itself and serves the next envelope. When the call comes back it posts
+`Envelope::Arrived` into the same inbox, behind whatever was queued
+first, and the loop hands it to `Session::arrived`, which takes the
+pass's next step and answers its events for the sink.
+
+```yaml
+the call is 'static:
+  it owns a clone of the Http port and its request and nothing of the
+  session, so the session stays a plain &mut of the loop's and a borrow
+  held across the wait does not compile — the check is the compiler's,
+  not a rule the loop has to keep (ADR-0038, "One writer, and what it
+  serialises")
+every await is under the LocalSet:
+  the inbox's and a command's own, so a call spawned beside the loop
+  makes progress — and its bound runs — while a record pass is held
+the loop holds one call, by ticket:
+  after every envelope it asks call_in_flight; a held call of another
+  ticket is a cancelled pass's, and is aborted, which drops the request
+the call posts through a weak sender:
+  so a call in flight does not keep the inbox open once every handle on
+  the actor has gone
+```
+
+`serve` is generic over what it serves (`Served`): the session in the
+app, and in `actor.rs`'s own tests a stand-in whose transfer call the
+test holds, because the session's transfer needs an open account and
+that needs a server to enrol on. The session's own held-call tests are
+the core's (`tests/application_transfer.rs`).
+
 ## Two `dispatch` calls are not ordered by frb
 
 ```yaml
@@ -476,9 +512,9 @@ were sent in. Three layers, read in frb 2.13.0 and `threadpool` 1.8.1:
   before it runs the job (threadpool src/lib.rs:751-769), so jobs k and
   k+1 run at once and either can reach actor.rs's post first.
 3 the mailbox to the reply, faithful to layer 2:
-  std mpsc delivers in the order the sends happened, and each reply
-  goes back on its own call's port from whichever worker ran it
-  (executor.rs:66-78), so replies race the same way.
+  the mailbox's channel delivers in the order the sends happened, and
+  each reply goes back on its own call's port from whichever worker
+  ran it (executor.rs:66-78), so replies race the same way.
 ```
 
 Without an order kept above the bindings, a burst of unawaited edits
@@ -506,8 +542,10 @@ actor thread run on: with a `SyncPass` in flight, a pin made from the
 list and then back, the pin and the `Background` and `GoingAway` that
 `sync_running.dart`'s lifecycle sends are queued behind the pass and
 never reach the core. The editor's own edits are not among them — its
-leave awaits `CloseNote`'s answer. A one-worker frb handler inside
-the binding would keep the order and the process lifetime both.
+leave awaits `CloseNote`'s answer. A `TransferPass` holds nothing
+there: it is answered `Accepted` at once, so nothing queues behind an
+upload. A one-worker frb handler inside the binding would keep the
+order and the process lifetime both.
 
 **It does not order `start()`.** `start` is a pool job of its own
 (`frb_generated.rs`, `wrap_normal`), outside the queue, so on a

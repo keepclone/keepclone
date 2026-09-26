@@ -48,8 +48,11 @@ src/application/editor.rs    the editor session: the note a screen
                  carets the core holds, the two attachment operations,
                  and the refusals a shell answers
 src/application/sync.rs      when a pass is due, the lifecycle a shell
-                 feeds it, the transfer pass, and the one event that
-                 says the core's answer moved
+                 feeds it, and the one event that says the core's
+                 answer moved
+src/application/transfer.rs  the transfer pass parked at the network:
+                 its steps, the 'static call a binding sends, one pass
+                 in flight, and the cancel
 src/application/status.rs    ADR-0032's two axes, the severity, the
                  loudness ladder and the two remedies, the activity
                  latch and its floor, stale and stuck
@@ -74,6 +77,7 @@ tests/           the facade against the vectors, a file that survives a
                  application.rs over the list half of the application
                  API, application_editor.rs over the editor half,
                  application_sync.rs over the schedule and the status,
+                 application_transfer.rs over the parked transfer,
                  application_rows.rs over what is not moving,
                  application_account.rs over the settings, the labels
                  and the devices, and session.rs over the phases and

@@ -1029,7 +1029,11 @@ phase of a request is bounded by `tokio::time::timeout`: one built
 without `enable_time` (or `enable_all`) panics at the first request
 with "A Tokio 1.x context was found, but timers are disabled". The
 phone's actor and `#[tokio::test]` enable both; a native shell or an
-example that builds its own runtime has to. The engine itself needs no
+example that builds its own runtime has to. A transfer's call is
+spawned beside the actor's loop with `spawn_local`, so that loop runs
+inside a `LocalSet` on the runtime (`bindings.md`): a call spawned
+outside one panics, and one spawned in a set nobody drives is never
+polled, its bound expiring with no one reading it. The engine itself needs no
 runtime — its tests poll the
 future by hand against `FakeServer` — so the requirement is the adapter's
 and every native shell's. The live tests use `#[tokio::test]`. What
@@ -1068,6 +1072,9 @@ body:     20 s   once the headers are in; a large pull page is slow, not
 picture:  2 min  instead, on the phase that carries a picture: the
                  headers phase of a blob PUT (its bytes go out before the
                  status can come back), the body phase of a blob GET
+upload:   max(picture, bytes / 16 KiB/s)
+                 the headers phase of a blob PUT grows with its body past
+                 the picture bound: 10 MiB is waited for about 11 min
 ```
 
 **By phase, not one total per request** (`RequestBuilder::timeout`): a
@@ -1091,17 +1098,37 @@ says which side of the headers it failed on: `AfterHeaders` is a server
 that answered, which is why a download whose body stalled puts its
 address off ([`attachments.md`](attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)).
 
+**An upload's bound grows with its bytes.** A fixed 2 minutes is 10 MiB
+at about 85 kB/s: on a slower link such a picture never finishes, and
+since it is always the oldest one owed, every transfer pass spends its
+bound on it and nothing behind it goes up. So the headers phase of an
+upload is the larger of the picture bound and its body at the floor
+rate, `RequestBounds::slowest_upload_bytes_per_second` (16 KiB/s,
+chosen, not measured): a link faster than the floor finishes, and one
+slower is `Unreachable` within the grown bound, not held for ever. The
+rule lives in `RequestBounds::headers_for`, beside the figures, so the
+browser's adapter reads the same one. It can be long because the
+transfer pass waits at the network without holding the core: a long
+bound holds the one transfer in flight and costs no command. A
+download's body keeps the fixed bound: a download that stalls has a
+put-off of its own sized against it
+([`attachments.md`](attachments.md#a-stalled-downloads-put-off-has-to-outlast-the-stall)).
+
 **The connect bound covers a new connection only.** `reqwest` keeps an
 idle connection pooled for 90 s and sends the next request to the same
 server on it. One that died with a network change (Wi-Fi to mobile, a
 VPN dropping) has no connect phase to bound, so an upload sent on it
-waits out the full picture bound before it is `Unreachable`.
+waits out its whole headers bound before it is `Unreachable` — under
+the growing rule about 11 minutes for 10 MiB, in which that transfer
+and every picture behind it waits (the record pass is unaffected). A
+bound on progress, nothing accepted by the socket for some seconds,
+would end it sooner; it needs `reqwest`'s `stream` feature and a body
+wrapper, and is not built.
 
-The figures are the old client's (`api_timeouts.dart`), themselves
-chosen without measurement: 2 minutes is 10 MiB at about 85 kB/s, and a
-picture on a slower link never finishes inside it. The browser cannot
-bound the connection apart from the headers: `fetch` exposes neither,
-so an upload there to a dead route waits the full picture bound.
+The fixed figures are the old client's (`api_timeouts.dart`),
+themselves chosen without measurement. The browser cannot bound the
+connection apart from the headers: `fetch` exposes neither, so an
+upload there to a dead route waits the full upload bound.
 
 ## `rustls-no-provider` panics while a client is *built*
 

@@ -7,7 +7,9 @@ core/bindings/flutter/
                            application API crosses through
   src/actor.rs             hand-written: the thread that owns the
                            Session, its current-thread runtime and its
-                           mailbox; events onto the sink, then the reply
+                           mailbox; events onto the sink, then the reply;
+                           a transfer's call spawned beside the loop and
+                           its answer posted back into the mailbox
   src/secrets.rs           hand-written: SecureStore over the three Dart
                            closures, swappable so a second start() can
                            re-install them

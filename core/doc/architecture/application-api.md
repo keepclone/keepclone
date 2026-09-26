@@ -95,7 +95,8 @@ sync:
   Status                -> Status { status }
   Schedule              -> Schedule { schedule }
   Lifecycle(event)      -> Done, or PassFinished on the way out
-  TransferPass          -> TransferFinished { transfer }
+  TransferPass          -> Accepted, at once; its end is the event
+                           PassFinished { command_id, ended }
 what is not moving:
   HeldRows              -> HeldRows { held, quarantined }
   RetryHeld(record_id)  -> Done, or NoHeldRow
@@ -176,6 +177,16 @@ Reply::Done answers every command that has nothing to say:
   the envelope the binding carries already names which command it
   answered, and a reply per mutating command would be ten variants
   carrying nothing
+TransferPass answers Accepted, and its end is an event:
+  the pass waits at the network without holding the core, so the
+  answer cannot carry what it moved without keeping every command
+  behind it waiting. CoreEvent::PassFinished { command_id, ended }
+  names the command and how it ended — Transfer { transfer }, Refused
+  { failure }, or Cancelled — exactly once per accepted pass, and last
+  among its events. It is a wake-up, not the truth: a shell resolves on
+  the status and the schedule it reads next, and stores no outcome. One
+  pass is in flight: a TransferPass sent meanwhile answers Accepted,
+  sends nothing and raises no PassFinished of its own
 Failure names the states a list can actually meet and stops:
   NoSuchView, NoSuchNote, Offline, ServerUnavailable, UpgradeRequired,
   SignedOut, AccountFull, and Internal for a record that would not read
@@ -965,11 +976,22 @@ and the rule is the half that must not be written twice (`P001` r3).
 ```yaml
 Schedule:
   next_pass_at:           five seconds after the last pass, or now
-  next_transfer_at:       the same loop, for the pictures
+  next_transfer_at:       the same loop, for the pictures; absent while
+                          a transfer pass is in flight
   next_status_change_at:  when the core's own answer moves with nothing
                           happening — the activity floor lapsing, the
                           stale boundary, the stuck one
 ```
+
+**The schedule is how a shell learns a transfer ended.** A transfer
+pass answers `Accepted` and goes on at the network; while it does, the
+schedule names no transfer, and its end names the next one, five
+seconds after the one that ended started. The end raises
+`StatusChanged` before its `PassFinished`, so a shell that re-reads the
+schedule on every `StatusChanged` — which it does anyway — re-arms
+without storing anything about the pass. A shell killed mid-pass reads
+the schedule on start and finds a transfer due: nothing about a pass in
+flight is durable.
 
 **Three absolute timestamps and no duration.** ADR-0032 §7 keeps
 anything that moves with the clock off the status, so a republish five
@@ -986,7 +1008,11 @@ for `Image`. `Foreground` makes a pass due now; `Background` stops the
 schedule and seals and sends what is owed; `GoingAway` seals and sends
 and leaves the schedule alone, because the process is ending and what
 the core would want next is nobody's question — and a shell that says it
-is going away and then stays open is not left with no schedule.
+is going away and then stays open is not left with no schedule. Both
+cancel a transfer pass in flight before they flush: the edits are what
+cannot wait, a picture cut off goes whole on a later pass, and the
+cancelled pass's `PassFinished { Cancelled }` is the last event of the
+lifecycle command.
 
 **Connectivity is fed nowhere.** Offline is derived from the passes —
 the record pass and the transfer — which are the only source that
@@ -1053,7 +1079,14 @@ transfer ends:                               failed   offline
   Completed, nothing rejected                no       no
   Completed at its budget, pictures still
     owed                                     no       no
+  cancelled (Background, GoingAway,
+    sign-out)                                as it    as it
+                                             left it  left it
 ```
+
+A cancelled transfer leaves its slot as the transfer before it left
+it: a cancel says nothing about the server or the pictures, only that
+the shell left while a call was out.
 
 **Either, and not the newer**, for two reasons. A record pass that
 completes says nothing about a picture that could not go up, so it does
@@ -1205,6 +1238,7 @@ trap:
   binds:
     - core/crates/keepclone-core/src/account/notes.rs
     - core/crates/keepclone-core/src/application/sync.rs
+    - core/crates/keepclone-core/src/application/transfer.rs
     - core/crates/keepclone-sync/src/seal.rs
     - core/crates/keepclone-sync/src/transfer.rs
     - core/crates/keepclone-sync/src/blobs.rs
@@ -1265,11 +1299,12 @@ devices wrote holds the same version under other bytes in the session
 and in the copy. A byte compare would decode such a note three times on
 every tick, for as long as it stayed open.
 
-**A transfer that left every picture's delivery as it was rebuilds no
-view.** A card's one input a transfer can move is what this device
-still owes (`cards.rs`, `delivery_of`), so `Application::transfer`
-reads `undelivered_attachments` before and after and reprojects only
-when they differ, or when either read failed. The pass's reprojection,
+**A transfer step that left every picture's delivery as it was
+rebuilds no view.** A card's one input a transfer can move is what this
+device still owes (`cards.rs`, `delivery_of`), so each step of the
+transfer (`application/transfer.rs`) reads `undelivered_attachments`
+before and after and reprojects only when they differ, or when either
+read failed. The pass's reprojection,
 its restate, its labels and its notices stay unconditional: a pass
 repairs account records, compacts, and moves the clock the trash view
 ages by, and "the pass changed nothing" has no single source.
@@ -1290,13 +1325,48 @@ median of ticks 1-5 -> ticks 44-48 (a shared, loaded host: +-30%):
   N = 100:  SyncPass 11.2 -> 11.7, TransferPass 0.4, the stall 15.3 -> 15.7
   first Edit after a tick: 4-6x a steady one, whatever N
 note rows a tick and the keystroke after it decode: 0
+the TransferPass as steps, its calls answered as the harness drives
+  them, on a host loaded 1.5-3x (SyncPass read alike there):
+  N = 1: 0.3-0.6, N = 20: 0.4-0.7, N = 100: 1.0-1.1; decodes still 0
 ```
 
 What is left is not this page's: the first Edit after a tick pays the
 log restart that follows the pass's `wal_checkpoint(TRUNCATE)`
 (`storage.md`; T055), the same at one note as at a hundred.
 
-### The activity is reported after the pass, not during it
+**A command waits behind one step of a transfer, never behind the
+pass.** The transfer is steps with the network between them
+(`application/transfer.rs`), so what a command sent during it can wait
+for is the step running when it arrives: the first, the free's walk of
+every note, or the step that takes a call's answer, which reprojects
+the views when a picture's delivery moved. The whole pass — what a
+pass held to its end kept every command waiting — is the steps plus
+every call's wait at the network:
+
+```yaml
+a transfer uploading one picture, two views open, release, host, ms,
+median of 3 (a shared, loaded host):
+                 the whole pass   its first step   its longest step
+  N = 1,000          10.9              5.2               5.7
+  N = 10,000        158.5             78.5              80.0
+  the calls are the fake server's, answered as they are polled, so the
+  whole pass here holds no network wait
+taken by: what_a_command_waits_behind_a_transfer in
+  keystroke_over_a_session.rs (doc/toolbox.md)
+
+over the bridge, release library, a backend on this host:
+  an 8 MiB picture's upload, Accepted -> PassFinished:   219 ms
+  Accepted, after the first step:                          4.2 ms
+  195 keystrokes sent while it was out: median 0.88 ms, slowest 3.8 ms
+  a steady keystroke, nothing going up: median 0.84 ms
+taken by: tool/measure/core_bridge_test.dart (doc/toolbox.md)
+```
+
+On a phone the upload is seconds — 10 MiB at 1 MB/s is ten — and every
+keystroke sent meanwhile is answered as if no pass were running; what
+the phone's figure is stays open until a device measures it.
+
+### A record pass's activity is reported after the pass, not during it
 
 ```yaml
 trap:
@@ -1305,18 +1375,26 @@ trap:
     - core/crates/keepclone-core/src/application/status.rs
 ```
 
-A serialized command API cannot say what a pass is doing while it runs:
-the pass *is* the command, and nothing else is dispatched until it
-answers. So what it moved is entered when it returns and held for
-ADR-0032 r5's one-second floor, which is what makes a pulse visible at
-all when a pass takes ten milliseconds.
+A record pass is still one command that holds the core across its
+waits, so nothing can say what it is doing while it runs: nothing else
+is dispatched until it answers. What it moved is entered when it
+returns and held for ADR-0032 r5's one-second floor, which is what
+makes a pulse visible at all when a pass takes ten milliseconds.
 
-The cost is real and is the one place this API differs behaviourally
-from the shipped Dart client: on a slow link the pulse arrives after the
-transfer where the Dart client showed it during. Do not fix it with a
-callback or a second channel — that is the port shape F108 removed —
-and do not latch health beside the activity: a pass that pulled a page
-and then failed answers `Blocked`, never `Downloading`.
+**The transfer pass is not this.** It is steps with the network
+between them (`application/transfer.rs`), and its activity is each
+step's: `Uploading` for as long as an upload is out, as ADR-0032 §4
+asks, then held for the floor once the account has stored it;
+`Downloading` when a picture lands. A step that ends the pass in a
+refusal keeps what an earlier step earned.
+
+The cost of the record pass's is real and is the one place this API
+differs behaviourally from the shipped Dart client: on a slow link its
+pulse arrives after the pass where the Dart client showed it during.
+Do not fix it with a callback or a second channel — that is the port
+shape F108 removed — and do not latch health beside the activity: a
+pass that pulled a page and then failed answers `Blocked`, never
+`Downloading`.
 
 ## What is not moving: held rows, the quarantine, the notices
 
@@ -1698,9 +1776,15 @@ NoticeRaised { notice }:
   one per copy this shell has not been told about, after a completed
   pass and on a Start
 AttachmentsArrived { hashes }:
-  one per transfer pass that downloaded something, refused ones
-  included, naming exactly the hashes it landed; none for a pass that
-  downloaded nothing
+  one per step of a transfer pass that landed a picture, refused
+  passes included, naming exactly the hash it landed; none for a step
+  that landed nothing
+PassFinished { command_id, ended }:
+  exactly one per TransferPass answered Accepted and not coalesced,
+  a cancelled one included, naming that command; the last event of
+  the step or the lifecycle command that ended it, and on a sign-out
+  or the server's drop the first, ahead of PhaseChanged.
+  ended is Transfer { transfer } | Refused { failure } | Cancelled
 LabelsChanged:
   at most one per label command, pass or lifecycle flush, refused
   passes and flushes included, and only where the label entries differ
@@ -1717,6 +1801,13 @@ moved, so it is stated after what moved and never before it. A
 completed record pass raises notices and no arrivals; a transfer pass
 raises arrivals and no notices, and no labels, since it pulls no
 record.
+
+**A transfer pass raises its events per step, each step in that
+order**, so a tile turns as its own picture lands rather than when the
+last one has: its first step's events come with the `Accepted` answer
+(before it, as every command's do), and each later step's come when
+the call's answer is taken. The pass's `PassFinished` follows the
+status of the step that ended it, last.
 
 **`LabelsChanged` is a comparison, not a count of writes.** The
 application keeps the entries it last announced — read when it is
@@ -1776,10 +1867,10 @@ diff reports it as `ViewChanged`, and the account marks every open note
 naming a stored or refused address, so `NoteChanged { Remote }` follows.
 **A download moves neither**: the delivery of a picture this device did
 not seal is `Delivered` before its bytes arrive and after. So it is said
-once per pass by `AttachmentsArrived`, by hash and with no note id — a
-tile is keyed on its hash, and the same picture may be drawn on a card,
-in an editor and in a viewer at once. A `NoteChanged` for it would
-redraw an editor that did not move.
+by the step that landed it, in `AttachmentsArrived`, by hash and with
+no note id — a tile is keyed on its hash, and the same picture may be
+drawn on a card, in an editor and in a viewer at once. A `NoteChanged`
+for it would redraw an editor that did not move.
 
 **A transfer pass refused with an error still announces what it
 moved.** Each upload's confirmation, each 413's mark and each
@@ -1790,13 +1881,13 @@ all the same, and a card or an editor redrawn only on success would
 draw them `Owed` until a later pass completes. The engine therefore
 keeps what the transfer moved as each row commits, cleared as the next
 one starts, and the account marks the open notes from that record
-whatever the engine answered. The reply is the refusal; the events are
-a transfer's — the views, the open notes naming a stored or refused
-address, the arrivals, the status — so a refused transfer that moved
-nothing redraws nothing, and one after a pass that moved does not
-announce that pass's pictures again. It enters no activity, which only
-a finished pass earns, and is recorded as a failed attempt in the
-transfer's own slot (under "The status"), so the status it raises
+whatever the engine answered. Its end is `PassFinished { Refused }`;
+each step's events are a transfer's — the views, the open notes naming
+a stored or refused address, the arrivals, the status — so a refused
+transfer that moved nothing redraws nothing, and one after a pass that
+moved does not announce that pass's pictures again. The activity its
+earlier steps earned stands, and it is recorded as a failed attempt in
+the transfer's own slot (under "The status"), so the status it raises
 reads at least `Blocked` until a transfer completes. No wire
 answer is followed by an error once a download has landed, only a
 fault on this device, so the arrivals of a refused transfer hold by
@@ -1841,6 +1932,19 @@ satisfies it. No executor is linked in: the tests drive it with a bare
 `block_on`, the phone's actor thread on a current-thread tokio runtime,
 and a worker with `spawn_local`.
 
+**Nor does it send a transfer's calls.** After every command and every
+answer a binding asks `take_call` for the call a transfer pass left
+waiting — a `'static` future owning a clone of the `Http` port and the
+request, nothing of the application — sends it beside its loop, and
+hands what it resolves to back through `arrived`. `call_in_flight`
+names the ticket the pass waits on, so a binding holding a call of
+another ticket drops it: that pass was cancelled, and an answer that
+came anyway is ignored by ticket. Because the call borrows nothing, the
+application stays a plain `&mut` of whoever serves it, and a borrow
+held across the wait does not compile (ADR-0038, "One writer, and what
+it serialises"). The phone's loop is `bindings.md`'s; a worker's
+mailbox takes the answer the same way.
+
 ## The tests
 
 `core/crates/keepclone-core/tests/application.rs` drives the whole API
@@ -1871,6 +1975,11 @@ Three more files carry the sync surface, over the same fixture:
 tests/application_sync.rs     the schedule, lifecycle and the status —
                               each claim a cell of ADR-0032 rather than
                               a method call
+tests/application_transfer.rs the transfer parked at the network: a
+                              keystroke answered while each of its calls
+                              is out, one pass in flight, the cancel on
+                              the way out, and a note written between
+                              two steps
 tests/application_rows.rs     the held rows, the quarantine, the retry
                               and the copies a fork kept
 tests/application_account.rs  the settings, the labels, the devices,
@@ -1978,9 +2087,21 @@ on a device the server dropped announces `NoAccount { cause: None }`,
 because the notes the cause was about are gone.
 
 **Both passes carry the token, so both reach that edge.** A record pass
-says so as `PassFinished { SignedOut }` and a transfer pass inside its
-own `TransferFinished`; a session watching only the first would leave a
-device asking the server for pictures with a token nothing honours.
+says so as the reply `PassFinished { SignedOut }`, and a transfer pass
+in the event that ends it, `PassFinished { Transfer { SignedOut } }`,
+raised by whichever step met the 401 — which may be `arrived` rather
+than a dispatch, so the session watches both. A session watching only
+the reply would leave a device asking the server for pictures with a
+token nothing honours.
+
+**Leaving an open account cancels its transfer.** A sign-out, and the
+server's drop, raise the pass's `PassFinished { Cancelled }` before the
+account goes, ahead of the `PhaseChanged`; the call's answer, if it
+comes, finds no account and writes nothing into the emptied database.
+The cancel is made once the editors have closed and before the account
+is let go of, so a sign-out refused because an editor would not seal
+writes nothing and leaves the pass in flight, as every refused command
+does.
 
 **Every transition raises exactly one `CoreEvent::PhaseChanged`, and a
 command that moved nothing raises none.** The event carries its phase,

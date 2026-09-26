@@ -328,6 +328,10 @@ owed — the first `OpenView` (which fills the note index), the second,
 a `Status`, a `SetPinned` on a closed note and a steady `Edit`, five
 each
 ([`application-api.md`](../core/doc/architecture/application-api.md#what-a-reprojection-costs));
+what a command waits behind a transfer pass that uploads a picture, at
+1,000 and 10,000 notes — the whole pass, calls included, against its
+first and its longest step
+([`application-api.md`](../core/doc/architecture/application-api.md#a-tick-reads-the-open-note-from-the-kept-copy));
 and one note merged from 300 pulled rows beside the same text typed
 here, its first view and its second. They print rather than
 assert, so they are `#[ignore]`d. So is one guard, a note reopened
@@ -695,7 +699,9 @@ binary** as well, and is the only check that drives the whole slice:
 enrol, a windowed list, a note opened, two hundred keystrokes, a burst
 of a thousand unawaited edits that must spell back in the order they
 were sent (`core/doc/architecture/bindings.md`), a pass, and another
-device's edit landing in the open note. `KEEPCLONE_SERVER_URL`
+device's edit landing in the open note; and, on an account of its own,
+keystrokes answered while an 8 MiB picture uploads, beside the time the
+upload took from `Accepted` to its `PassFinished`. `KEEPCLONE_SERVER_URL`
 names the backend (`http://localhost:8080` by default, the machine-wide
 stack) and `KEEPCLONE_SECOND_DEVICE` the binary of the row below.
 
@@ -989,8 +995,11 @@ session's defaulted ports — and it names no crate but `keepclone-core`,
 which is what says a native binding can reach a server through the
 facade alone. `live_attachments`
 drives the blob store: a picture attached on one device opened on a
-second, a removal that deletes it on the account, and an address a
-device deleted answered `blob_deleted` on both a download and an upload.
+second, a removal that deletes it on the account, an address a device
+deleted answered `blob_deleted` on both a download and an upload, and
+a picture sent up from one session and down on another through the
+parked transfer, each call spawned on a `LocalSet` and a keystroke
+answered while it is out.
 Each test creates its own account, whose keyring its first device
 generates.
 Every test is ignored without `--ignored`, and fails — never passes
