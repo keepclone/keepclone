@@ -1866,10 +1866,13 @@ for which the delta's containers already make it not empty, parks a
 checkpoint beside the delta rather than open it; the order of the check
 does not change that
 (`a_checkpoint_after_a_waiting_delta_in_the_same_blank_document_parks`).
-The sync layer never meets it: it stores no document of a record that
-took nothing, so a checkpoint after a waiting delta opens into a blank
-document that holds nothing (the trap "A local export leaves out an
-import still waiting", above).
+The sync layer does not meet it through a delta of which nothing
+applied: it stores no document of a record that took nothing, so a
+checkpoint after such a delta opens into a blank document that holds
+nothing (the trap "A local export leaves out an import still waiting",
+above). A row that applied in part on a blank document is stored with
+what applied, and whether its residue parks a checkpoint the same way
+is not pinned: no test builds such a row.
 
 What it is worth, timed in release on the 200-line note of
 `keystroke_over_a_session.rs`, the metadata read and the decode
