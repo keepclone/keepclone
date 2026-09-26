@@ -18,6 +18,7 @@ use crate::apply::Reader;
 use crate::blobs::{self, BlobState, Undelivered};
 use crate::header::RecordType;
 use crate::note_index::{self, HeldNote, Walker};
+use crate::pass::RecordPlan;
 use crate::peer;
 use crate::ports::{Clock, Http};
 use crate::records::RecordDocument;
@@ -370,7 +371,8 @@ impl<'a> Kept<'a> {
 /// shell has open, the notes a fork reset since the shell last asked,
 /// whether the log has been read to its end in this session, the
 /// addresses a drawing is waiting on, the addresses whose bytes
-/// arrived and did not hash, and a transfer pass waiting on a call.
+/// arrived and did not hash, and a transfer pass and a record pass each
+/// waiting on a call.
 pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     pub(crate) storage: Storage,
     pub(crate) keyring: Keyring,
@@ -411,6 +413,10 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     pub(crate) transfer_moved: TransferMoved,
     /// The transfer pass waiting on a call, between two of its steps.
     pub(crate) transfer: Option<TransferPlan>,
+    /// The record pass waiting on a call, between two of its steps.
+    pub(crate) record: Option<RecordPlan>,
+    /// Whether the last record step applied rows a reader may see.
+    pub(crate) record_applied: bool,
 }
 
 impl<H: Http, C: Clock> SyncEngine<H, C> {
@@ -457,6 +463,8 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             pass_moved: PassMoved::default(),
             transfer_moved: TransferMoved::default(),
             transfer: None,
+            record: None,
+            record_applied: false,
         };
         engine.forget_stale_upgrade()?;
         Ok(engine)
@@ -493,6 +501,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             pass_moved: self.pass_moved,
             transfer_moved: self.transfer_moved,
             transfer: self.transfer,
+            record: self.record,
+            record_applied: self.record_applied,
         }
     }
 

@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! engine   SyncEngine: configuration, the ports, local edits, status
-//! pass     the pass and the exit flush, in the order they run; pull
+//! pass     the pass and the exit flush, in the order they run, as steps
+//!          with the network between them; pull
 //! fetch    records:fetch: bootstrap, and a forked note's rows again
 //! fork     a note behind the horizon: a copy, a reset, a notice
 //! rebuild  an account record built again on a cut it cannot merge
@@ -68,7 +69,9 @@ pub use http::Answer;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use http::native::NativeHttp;
 pub use note_index::HeldNote;
-pub use pass::{EXIT_WITHOUT_PULL_MARGIN_MILLIS, HORIZON_MILLIS};
+pub use pass::{
+    EXIT_WITHOUT_PULL_MARGIN_MILLIS, HORIZON_MILLIS, RecordPass, RecordStep,
+};
 pub use ports::{
     Carries, Clock, Http, Method, Request, RequestBounds, Response, Unreachable,
 };
@@ -79,7 +82,7 @@ pub use status::{
     QuarantineDetail, SyncStatus, error_types,
 };
 pub use transfer::{
-    Downloaded, FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS,
+    DownloadStart, Downloaded, FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS,
     LONGEST_STALL_WAIT_MILLIS, LONGEST_WAIT_MILLIS, TRANSFER_BUDGET_MILLIS,
     TransferMoved, TransferOutcome, TransferStep,
 };

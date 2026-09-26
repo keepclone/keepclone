@@ -102,18 +102,8 @@ impl ContentType {
 pub type Answer = Result<Response, Unreachable>;
 
 impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
-    pub(crate) async fn exchange(
-        &mut self,
-        method: Method,
-        path: &str,
-        body: Vec<u8>,
-    ) -> Result<Exchange, SyncError> {
-        let request = self.record_request(method, path, body);
-        let answer = self.http.send(request).await;
-        self.record_answer(answer)
-    }
-
-    /// A record or account call, as [`SyncEngine::exchange`] sends it.
+    /// A record or account call: the request a record step sends, whose
+    /// answer [`SyncEngine::record_answer_of`] reads.
     pub(crate) fn record_request(
         &self,
         method: Method,
@@ -124,7 +114,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// What the answer to a record call means for the pass.
-    pub(crate) fn record_answer(
+    pub(crate) fn record_answer_of(
         &mut self,
         answer: Answer,
     ) -> Result<Exchange, SyncError> {
@@ -148,19 +138,6 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         })
     }
 
-    /// One call against a blob's address, classified as ADR-0014 reads
-    /// the statuses rather than as a record does.
-    pub(crate) async fn blob_exchange(
-        &mut self,
-        method: Method,
-        path: &str,
-        body: Vec<u8>,
-    ) -> Result<BlobExchange, SyncError> {
-        let request = self.blob_request(method, path, body);
-        let answer = self.http.send(request).await;
-        self.blob_answer(answer)
-    }
-
     /// A call against a blob's address, saying which of its phases
     /// carries the picture.
     pub(crate) fn blob_request(
@@ -177,7 +154,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.request(method, path, body, ContentType::OctetStream, carries)
     }
 
-    /// What the answer to a blob call means, as ADR-0014 reads it.
+    /// What the answer to a blob call, one against a blob's address,
+    /// means, as ADR-0014 reads the statuses rather than as a record
+    /// does.
     pub(crate) fn blob_answer(
         &mut self,
         answer: Answer,

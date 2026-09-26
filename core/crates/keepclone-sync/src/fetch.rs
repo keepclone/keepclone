@@ -10,12 +10,15 @@ use keepclone_document::{MapRecord, Settings, SyncSurface};
 use crate::SyncError;
 use crate::apply::Reader;
 use crate::engine::{CheckpointPolicy, SyncEngine};
-use crate::http::Exchange;
-use crate::pass::{Step, from_json, to_json};
+use crate::http::{Answer, Exchange};
+use crate::pass::{Out, Pulling, RecordPlan, RecordStep, from_json, to_json};
 use crate::ports::{Clock, Http, Method};
 use crate::status::PassOutcome;
 use crate::store;
 use crate::wire::{FETCH_PATH, FetchRequest, PullResponse};
+
+/// Whether a fetch applied what came back, or the call ended the pass.
+type Fetched = ControlFlow<PassOutcome>;
 
 impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// Binds a fresh device to its account, then runs a pass. A device
@@ -23,6 +26,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// its derived id, then the labels and devices records it points at,
     /// so they are in place before any note that names a label arrives.
     /// A fetch that finds nothing is a new account, and writes nothing.
+    ///
+    /// Driven in one call: it runs inside a join, before any session
+    /// serves commands.
     pub async fn bootstrap(&mut self) -> Result<PassOutcome, SyncError> {
         if let Some(stopped) = self.stopped()? {
             return Ok(stopped);
@@ -45,44 +51,69 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.sync_pass().await
     }
 
-    /// Fetches the rows of every note a fork reset, and marks them read.
-    pub(crate) async fn refetch_reset_notes(
+    /// Asks for the rows of every note a fork reset, or goes on with the
+    /// pass when none did.
+    pub(crate) fn refetch(
         &mut self,
-    ) -> Result<Step, SyncError> {
+        plan: RecordPlan,
+    ) -> Result<RecordStep, SyncError> {
         let ids = self.storage.transaction(store::records_to_refetch)?;
         if ids.is_empty() {
-            return Ok(ControlFlow::Continue(()));
+            return self.refetched(plan);
         }
-        if let ControlFlow::Break(ended) = self.fetch_records(&ids).await? {
-            return Ok(ControlFlow::Break(ended));
+        let body = to_json(&FetchRequest { record_ids: &ids })?;
+        let request = self.record_request(Method::Post, FETCH_PATH, body);
+        Ok(self.park_record(plan, Out::Refetch { ids }, request))
+    }
+
+    /// The refetch's rows applied, the notes marked read, and the rest
+    /// of the pass; a call that ended stops it as a pull that stopped
+    /// short does.
+    pub(crate) fn refetch_answered(
+        &mut self,
+        plan: RecordPlan,
+        ids: &[String],
+        answer: Answer,
+    ) -> Result<RecordStep, SyncError> {
+        if let ControlFlow::Break(ended) = self.fetched(answer)? {
+            return self.pull_stopped(&plan, &Pulling::ForThePass, ended);
         }
+        self.record_applied = true;
         self.storage.transaction(|db| {
-            for id in &ids {
+            for id in ids {
                 if let Some(mut record) = store::record(db, id)? {
                     record.refetch_due = false;
                     store::save_record(db, &record)?;
                 }
             }
-            Ok(ControlFlow::Continue(()))
-        })
+            Ok::<_, SyncError>(())
+        })?;
+        self.refetched(plan)
     }
 
     /// Fetches `record_ids` and applies what comes back as a pull would,
-    /// without moving the cursor. Nothing is skipped as this process's own:
-    /// a fetch is asked for what the device is missing.
+    /// without moving the cursor, in one call.
     async fn fetch_records(
         &mut self,
         record_ids: &[String],
-    ) -> Result<Step, SyncError> {
+    ) -> Result<Fetched, SyncError> {
         let body = to_json(&FetchRequest { record_ids })?;
-        let page: PullResponse =
-            match self.exchange(Method::Post, FETCH_PATH, body).await? {
-                Exchange::Answered(answer) => from_json(&answer)?,
-                Exchange::Ended(ended) => return Ok(ControlFlow::Break(ended)),
-                Exchange::Refused(status) => {
-                    return Err(SyncError::UnexpectedStatus { status });
-                }
-            };
+        let request = self.record_request(Method::Post, FETCH_PATH, body);
+        let answer = self.http.send(request).await;
+        self.fetched(answer)
+    }
+
+    /// What a fetch came back with, applied as a pull would apply it,
+    /// without moving the cursor. Nothing is skipped as this process's
+    /// own: a fetch is asked for what the device is missing.
+    fn fetched(&mut self, answer: Answer) -> Result<Fetched, SyncError> {
+        let page: PullResponse = match self.record_answer_of(answer)? {
+            Exchange::Answered(answer) => from_json(&answer)?,
+            Exchange::Ended(ended) => return Ok(ControlFlow::Break(ended)),
+            Exchange::Refused(status) => {
+                return Err(SyncError::UnexpectedStatus { status });
+            }
+        };
         let reader = Reader {
             keyring: &self.keyring,
             app_version: &self.config.app_version,

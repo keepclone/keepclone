@@ -20,14 +20,14 @@
 //! hands its answer to the next step ([`SyncEngine::transfer_answer`]).
 //! [`SyncEngine::transfer_pass`] is the same steps driven in one call.
 //!
-//! The deletes are not here. They are an act, and they go out in
-//! `sync_pass` before the pull and the push (§5), because on a full
-//! account the room a delete frees has to be free before the edit's
-//! version asks for it.
+//! The deletes are not the transfer's. They are an act, and they go out
+//! as the record pass's first steps, before the pull and the push (§5),
+//! because on a full account the room a delete frees has to be free
+//! before the edit's version asks for it; their steps are written here,
+//! beside the other blob calls.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::mem;
-use std::ops::ControlFlow;
 
 use keepclone_crypto::blob_envelope::{address as address_of, is_address};
 
@@ -36,7 +36,7 @@ use crate::blobs::{self, BlobState};
 use crate::engine::{CheckpointPolicy, SyncEngine};
 use crate::http::{Answer, BlobExchange};
 use crate::note_index::{self, Walker};
-use crate::pass::Step;
+use crate::pass::{Out as RecordOut, RecordPlan, RecordStep};
 use crate::ports::{Clock, Http, Method, Request};
 use crate::status::{AccountState, PassOutcome};
 use crate::store;
@@ -56,11 +56,13 @@ pub const LONGEST_WAIT_MILLIS: i64 = 4 * 60_000;
 /// A stall costs the call the picture's whole bound (2 minutes,
 /// `RequestBounds::picture`) before it gives up, and the next transfer
 /// is due 5 s after the last one started, so it is due at once. A wait
-/// shorter than the stall has that picture taking the transfer most of
-/// the time — and a drawing's download, which holds the core for its
-/// call, holding every command. Twice the picture bound caps the share
-/// at a third on the first repeat, and doubling the wait with each
-/// stall shrinks it after.
+/// shorter than the stall has that picture taking the one transfer in
+/// flight most of the time, and the link with it: every other picture
+/// waits behind it, and a drawing asking for it again spends the link a
+/// picture bound each time. No command waits on it — a download waits
+/// at the network without holding the core. Twice the picture bound
+/// caps the share at a third on the first repeat, and doubling the wait
+/// with each stall shrinks it after.
 pub const FIRST_STALL_WAIT_MILLIS: i64 = LONGEST_WAIT_MILLIS;
 
 /// The longest the wait after a stall grows to: an hour, when a
@@ -148,6 +150,15 @@ pub struct TransferMoved {
     pub rejected: Vec<String>,
     /// The pass landed these on this device, in the order they came.
     pub downloaded: Vec<String>,
+}
+
+/// How a drawing's download starts.
+pub enum DownloadStart {
+    /// The request to send, and the clock reading its answer's wait is
+    /// counted from.
+    Call { request: Request, sent_at: i64 },
+    /// A stall put the address off, and this is the answer: no call.
+    PutOff(Downloaded),
 }
 
 /// Where a transfer pass stands after one of its steps.
@@ -433,59 +444,99 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         })
     }
 
-    /// The deletes this device owes, first in `sync_pass` (ADR-0014 §5).
+    /// The deletes this device owes, first in a sync (ADR-0014 §5), read
+    /// once as the stage starts: a picture removed while they go out is
+    /// deleted in the next pass.
+    pub(crate) fn start_blob_deletes(
+        &mut self,
+        plan: RecordPlan,
+    ) -> Result<RecordStep, SyncError> {
+        let owed = self.storage.transaction(blobs::owed_deletes)?;
+        self.next_blob_delete(plan, owed.into())
+    }
+
+    fn next_blob_delete(
+        &mut self,
+        plan: RecordPlan,
+        mut owed: VecDeque<String>,
+    ) -> Result<RecordStep, SyncError> {
+        let Some(address) = owed.pop_front() else {
+            return self.start_record_deletes(plan);
+        };
+        let path = blob_path(&address)?;
+        let request = self.blob_request(Method::Delete, &path, Vec::new());
+        let out = RecordOut::BlobDelete {
+            address,
+            rest: owed,
+        };
+        Ok(self.park_record(plan, out, request))
+    }
+
+    /// A delete's answer, and the next one.
     ///
     /// The account answers 204 for a stored blob, a deleted one and an
     /// address it never held alike, so anything that is not a reason to
     /// end the pass settles the debt: a delete kept forever would be
     /// sent on every pass for the life of the device.
-    pub(crate) async fn send_blob_deletes(
+    pub(crate) fn blob_delete_answered(
         &mut self,
-    ) -> Result<Step, SyncError> {
-        for address in self.storage.transaction(blobs::owed_deletes)? {
-            let path = blob_path(&address)?;
-            let answer = self
-                .blob_exchange(Method::Delete, &path, Vec::new())
-                .await?;
-            match answer {
-                BlobExchange::Ended(ended) => {
-                    return Ok(ControlFlow::Break(ended));
-                }
-                // The 204 came and its empty body did not: whether the
-                // account took the delete is unknown, so it stays owed.
-                BlobExchange::BodyLost => {
-                    return Ok(ControlFlow::Break(PassOutcome::Unreachable));
-                }
-                _ => {}
+        plan: RecordPlan,
+        address: &str,
+        rest: VecDeque<String>,
+        answer: Answer,
+    ) -> Result<RecordStep, SyncError> {
+        match self.blob_answer(answer)? {
+            BlobExchange::Ended(ended) => return Ok(RecordStep::Ended(ended)),
+            // The 204 came and its empty body did not: whether the
+            // account took the delete is unknown, so it stays owed.
+            BlobExchange::BodyLost => {
+                return Ok(RecordStep::Ended(PassOutcome::Unreachable));
             }
-            self.storage
-                .transaction(|db| blobs::settle_delete(db, &address))?;
+            _ => {}
         }
-        Ok(ControlFlow::Continue(()))
+        self.storage
+            .transaction(|db| blobs::settle_delete(db, address))?;
+        self.next_blob_delete(plan, rest)
     }
 
     /// A drawing is waiting on this address: one download now, and the
     /// address is remembered, so a pass asks again if this call is told
-    /// "not yet".
+    /// "not yet". [`SyncEngine::download_start`] and
+    /// [`SyncEngine::download_answer`] driven in one call.
+    pub async fn download_blob(
+        &mut self,
+        address: &str,
+    ) -> Result<Downloaded, SyncError> {
+        let (request, sent_at) = match self.download_start(address)? {
+            DownloadStart::PutOff(answer) => return Ok(answer),
+            DownloadStart::Call { request, sent_at } => (request, sent_at),
+        };
+        let answer = self.http.send(request).await;
+        self.download_answer(address, sent_at, answer)
+    }
+
+    /// The first half of a drawing's download: the address remembered as
+    /// wanted, and its request — or the answer a stall already gave.
     ///
     /// A string that is not a content address is
     /// [`SyncError::NotABlobAddress`] before anything is remembered or
     /// asked for: no blob lives at one, and a pass that kept asking for
     /// it would ask forever.
-    pub async fn download_blob(
+    pub fn download_start(
         &mut self,
         address: &str,
-    ) -> Result<Downloaded, SyncError> {
+    ) -> Result<DownloadStart, SyncError> {
         if !is_address(address) {
             return Err(SyncError::NotABlobAddress {
                 address: address.to_owned(),
             });
         }
         // A drawing asks again whenever it is drawn; a stalled address
-        // asked for on each would hold the core a picture bound each
+        // asked for on each would spend a picture bound of the link each
         // time. The answer is the one the stall gave.
         if self.stall_put_off(address) {
-            return Ok(Downloaded::Ended(PassOutcome::Unreachable));
+            let stalled = Downloaded::Ended(PassOutcome::Unreachable);
+            return Ok(DownloadStart::PutOff(stalled));
         }
         let now = self.clock.now_millis();
         self.wanted_blobs.entry(address.to_owned()).or_insert(Wait {
@@ -494,8 +545,22 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         });
         let path = blob_path(address)?;
         let request = self.blob_request(Method::Get, &path, Vec::new());
-        let answer = self.http.send(request).await;
-        self.downloaded(address, now, answer)
+        Ok(DownloadStart::Call {
+            request,
+            sent_at: now,
+        })
+    }
+
+    /// The second half: what the `GET` sent at `sent_at` came back with,
+    /// in transactions that read the rows again, since anything may have
+    /// run while it was out.
+    pub fn download_answer(
+        &mut self,
+        address: &str,
+        sent_at: i64,
+        answer: Answer,
+    ) -> Result<Downloaded, SyncError> {
+        self.downloaded(address, sent_at, answer)
     }
 
     /// The user asked for a sync: every picture the account refused as

@@ -49,6 +49,16 @@ pub enum SyncError {
     /// call: a caller that stepped a pass it had cancelled or ended.
     #[error("no transfer pass is waiting on a call")]
     NoTransferInFlight,
+    /// A record pass was asked to start while another waits on a call.
+    /// Refused rather than forgotten: a pass forgotten after its push
+    /// went out would lose the ack, and a second one beside it breaks
+    /// what a record pass rests on (`core/doc/architecture/sync.md`).
+    #[error("a record pass is already waiting on a call")]
+    RecordPassInFlight,
+    /// A record step was handed an answer and no record pass is waiting
+    /// on a call: a caller that stepped a pass it had cancelled or ended.
+    #[error("no record pass is waiting on a call")]
+    NoRecordPassInFlight,
 }
 
 impl From<keepclone_storage::rusqlite::Error> for SyncError {
