@@ -41,6 +41,8 @@ lib/main.dart                  the composition root
   ├─ ThemeChoice.read(…)        the theme mode, before the first frame
   ├─ BridgeCoreClient.starting(bindings:, databasePath:, store:)
   └─ KeepcloneApp → PhaseRoute → a screen per phase
+lib/start_screen.dart          before there is a phase: the start
+                               running, or why it stopped
 lib/app_theme.dart             the app's light and dark, in one place
 
 lib/core/                      the seam, and the only way to the core
@@ -132,5 +134,7 @@ not there; the answer to it is another `start()`.
 a unit at a time; what is not built answers a tap by saying so, and a
 screen written before its feature is one the next task deletes.
 
-The probe that is left is what a route draws when there is no screen to
-draw: the core starting, and the core that would not start.
+Before there is a phase the route draws the start screen: the core
+starting, and a start that stopped, in a sentence per refusal. A start
+the keystore did not answer is sent again on its own
+(`slices/app/app.md`).

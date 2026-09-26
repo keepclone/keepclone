@@ -99,11 +99,13 @@ trap:
 The keystore is asynchronous, so a mode loaded after the first frame
 paints that frame in the phone's mode and then flips. `main()` awaits
 `ThemeChoice.read` beside `getApplicationSupportDirectory` instead, and
-the first frame — the probe, the welcome, the sign-in — is already in
-the chosen mode. The read has its own one-second timeout, not the
-adapter's five, because the whole launch waits on it; a failure, a
+the first frame — the start screen, the welcome, the sign-in — is
+already in the chosen mode. The read has its own one-second timeout, not
+the adapter's five, because the whole launch waits on it; a failure, a
 timeout, nothing stored or a value this build does not know all answer
-system.
+system. The second is Dart's give-up, not the call's end: the plugin's
+one worker is still serving the read, and the core's start queues
+behind it ([`slices/app/app.md`](../slices/app/app.md#the-theme-read-dart-gave-up-on-still-holds-the-keystore)).
 
 **The Android launch window is not the first frame.** It is drawn
 before Flutter starts and follows the phone's own mode, so a dark

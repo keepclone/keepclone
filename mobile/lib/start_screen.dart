@@ -1,0 +1,163 @@
+import 'package:flutter/material.dart';
+
+import 'core/core_bindings.dart';
+import 'core/core_client.dart';
+
+/// Why a start stopped, as the start screen says it.
+///
+/// Each case is one sentence, fixed: the thrown value is never
+/// rendered, because it names a platform's message, a `Failure`'s case
+/// or nothing a person can act on.
+enum StartStop {
+  /// The keystore did not answer inside the adapter's bound: a phone
+  /// slow after boot or under memory pressure. The next start re-reads
+  /// both entries, so trying again is the cure.
+  keystoreSilent(
+    sentence: "The phone's keystore did not answer. Try again.",
+    offersTryAgain: true,
+    triesAgainAlone: true,
+  ),
+
+  /// The keystore answered with an error. A second start is cheap and
+  /// rarely cures it, so it is offered and not sent unasked.
+  keystoreRefused(
+    sentence:
+        "The phone's keystore would not hand over keepclone's keys. "
+        'Try again.',
+    offersTryAgain: true,
+    triesAgainAlone: false,
+  ),
+
+  /// There is no core to send a start to: its database or runtime would
+  /// not open, or its thread is gone. `Command.start` cannot cure that.
+  noCore(
+    sentence: 'keepclone could not open its notes on this phone.',
+    offersTryAgain: false,
+    triesAgainAlone: false,
+  ),
+
+  /// Any other refusal or throw: a defect, said plainly.
+  other(
+    sentence: 'keepclone did not start. Try again.',
+    offersTryAgain: true,
+    triesAgainAlone: false,
+  );
+
+  const StartStop({
+    required this.sentence,
+    required this.offersTryAgain,
+    required this.triesAgainAlone,
+  });
+
+  /// What the screen says.
+  final String sentence;
+
+  /// Whether the screen offers Try again, which sends one more start.
+  final bool offersTryAgain;
+
+  /// Whether the route sends the start again before stopping.
+  final bool triesAgainAlone;
+
+  /// The case a start that threw [refusal] stopped on.
+  static StartStop of(Object refusal) => switch (refusal) {
+    CoreRefused(failure: Failure_SecureStoreUnavailable()) => keystoreSilent,
+    CoreRefused(failure: Failure_SecureStoreRefused()) => keystoreRefused,
+    CoreUnavailable() => noCore,
+    _ => other,
+  };
+}
+
+/// What the route draws before there is a phase: the core starting, and
+/// the start that stopped.
+///
+/// Pure presentation: the route owns the attempts, and this draws
+/// [stopped] when there is one, a spinner otherwise — with a second line
+/// once [slow] says a start has already failed and another is coming.
+class StartScreen extends StatelessWidget {
+  const StartScreen({
+    required this.stopped,
+    required this.slow,
+    required this.onTryAgain,
+    super.key,
+  });
+
+  /// Why the start stopped; `null` while one is running or due.
+  final StartStop? stopped;
+
+  /// A start has failed and the route is about to send another.
+  final bool slow;
+
+  /// Sends one more start.
+  final VoidCallback onTryAgain;
+
+  @override
+  Widget build(BuildContext context) {
+    final stopped = this.stopped;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: stopped == null
+                ? _Starting(slow: slow)
+                : _Stopped(stopped: stopped, onTryAgain: onTryAgain),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Starting extends StatelessWidget {
+  const _Starting({required this.slow});
+
+  final bool slow;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const CircularProgressIndicator(),
+        const SizedBox(height: 24),
+        const Text('Starting…'),
+        if (slow) ...[
+          const SizedBox(height: 8),
+          Text(
+            "The phone's keystore is slow to answer. Still trying…",
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _Stopped extends StatelessWidget {
+  const _Stopped({required this.stopped, required this.onTryAgain});
+
+  final StartStop stopped;
+  final VoidCallback onTryAgain;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          stopped.sentence,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.error,
+          ),
+        ),
+        if (stopped.offersTryAgain) ...[
+          const SizedBox(height: 24),
+          FilledButton(onPressed: onTryAgain, child: const Text('Try again')),
+        ],
+      ],
+    );
+  }
+}

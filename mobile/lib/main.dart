@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:logging/logging.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app_logging.dart';
@@ -19,7 +20,10 @@ import 'notes/list/notes_list_screen.dart';
 import 'settings/settings_screen.dart';
 import 'settings/theme_choice.dart';
 import 'settings/theme_mode_store.dart';
+import 'start_screen.dart';
 import 'sync/sync_running.dart';
+
+final _logger = Logger('PhaseRoute');
 
 /// The soname Android's linker resolves out of the APK's `lib/<abi>/`,
 /// where Gradle packs what `cargo ndk` wrote into `jniLibs/`. The
@@ -59,7 +63,7 @@ Future<void> main() async {
 
 /// The whole shell: it routes on the phase, in the mode chosen.
 ///
-/// Every phase draws a screen; the probe is what a route falls back to
+/// Every phase draws a screen; the start screen is what a route draws
 /// while the core is starting or would not start at all. [themeChoice]
 /// is held here, above the route, so a phase change never resets it.
 class KeepcloneApp extends StatelessWidget {
@@ -91,7 +95,11 @@ class KeepcloneApp extends StatelessWidget {
 ///
 /// The phase is settled by `Command.start`, which is also what
 /// re-announces the status and every unacknowledged notice. Listening
-/// before sending it is what keeps those events from being missed.
+/// before sending it is what keeps those events from being missed; a
+/// start sent again after a refusal goes out under the same listener.
+///
+/// A start refused because the keystore did not answer is sent again on
+/// its own, twice, then offered as Try again (`doc/slices/app/app.md`).
 class PhaseRoute extends StatefulWidget {
   const PhaseRoute({required this.core, required this.themeChoice, super.key});
 
@@ -105,31 +113,97 @@ class PhaseRoute extends StatefulWidget {
 }
 
 class _PhaseRouteState extends State<PhaseRoute> {
+  /// The pauses before the starts the route sends on its own, after a
+  /// keystore that did not answer: each gives the plugin's one worker
+  /// time to drain the read Dart already gave up on.
+  static const _pauses = [Duration(seconds: 1), Duration(seconds: 3)];
+
   Phase? _phase;
-  Object? _refusal;
+  StartStop? _stopped;
+  var _slow = false;
+  Timer? _pause;
+  Completer<bool>? _pauseEnded;
 
   @override
   void initState() {
     super.initState();
     widget.core.events.listen(_followed);
-    _settle();
+    _startTryingAgainAlone();
   }
 
-  Future<void> _settle() async {
+  @override
+  void dispose() {
+    _pause?.cancel();
+    _endPause(sendsAfter: false);
+    super.dispose();
+  }
+
+  /// The first start, and the ones sent on its own after a keystore
+  /// that did not answer, until one lands or the pauses run out.
+  Future<void> _startTryingAgainAlone() async {
+    for (final pause in [..._pauses, null]) {
+      final stop = await _attempt();
+      if (stop == null || !mounted) {
+        return;
+      }
+      if (pause == null || !stop.triesAgainAlone) {
+        _stopWith(stop);
+        return;
+      }
+      setState(() => _slow = true);
+      if (!await _paused(pause)) {
+        return;
+      }
+    }
+  }
+
+  /// Try again: one start, and the sentence again if it is refused.
+  Future<void> _tryAgain() async {
+    setState(() {
+      _stopped = null;
+      _slow = false;
+    });
+    final stop = await _attempt();
+    if (stop != null && mounted) {
+      _stopWith(stop);
+    }
+  }
+
+  /// One start, then the phase it settled; `null` when it landed, and
+  /// why it stopped otherwise.
+  Future<StartStop?> _attempt() async {
     try {
       await widget.core.startSession();
       final phase = await widget.core.phase();
       if (mounted) {
         setState(() => _phase = phase);
       }
-    } on CoreUnavailable catch (refusal) {
-      if (mounted) {
-        setState(() => _refusal = '${refusal.kind.name}: ${refusal.message}');
-      }
+      return null;
     } on Object catch (refusal) {
-      if (mounted) {
-        setState(() => _refusal = refusal);
-      }
+      _logger.warning('a start was refused: ${_described(refusal)}');
+      return StartStop.of(refusal);
+    }
+  }
+
+  void _stopWith(StartStop stop) => setState(() {
+    _stopped = stop;
+    _slow = false;
+  });
+
+  /// Waits [pause]; answers whether the route is still there to send
+  /// the next start.
+  Future<bool> _paused(Duration pause) {
+    final ended = Completer<bool>();
+    _pauseEnded = ended;
+    _pause = Timer(pause, () => _endPause(sendsAfter: mounted));
+    return ended.future;
+  }
+
+  void _endPause({required bool sendsAfter}) {
+    final ended = _pauseEnded;
+    _pauseEnded = null;
+    if (ended != null && !ended.isCompleted) {
+      ended.complete(sendsAfter);
     }
   }
 
@@ -173,14 +247,16 @@ class _PhaseRouteState extends State<PhaseRoute> {
     });
   }
 
+  /// The phase wins over a stopped start whichever arrived first: a
+  /// `PhaseChanged` is the core's own word on where the device is.
   @override
   Widget build(BuildContext context) {
-    final refusal = _refusal;
-    if (refusal != null) {
-      return _Probe(what: 'the core did not start: $refusal');
-    }
     return switch (_phase) {
-      null => const _Probe(what: 'starting'),
+      null => StartScreen(
+        stopped: _stopped,
+        slow: _slow,
+        onTryAgain: _tryAgain,
+      ),
       Phase_NoAccount(:final cause) => ConnectScreen(
         core: widget.core,
         cause: cause,
@@ -212,21 +288,11 @@ class _PhaseRouteState extends State<PhaseRoute> {
   }
 }
 
-/// What the route draws when there is no screen to draw: the core
-/// starting, and the core that would not start. It is not a screen and
-/// is not a step towards one.
-class _Probe extends StatelessWidget {
-  const _Probe({required this.what});
-
-  final String what;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('keepclone')),
-      body: Center(
-        child: Text(what, style: Theme.of(context).textTheme.headlineSmall),
-      ),
-    );
-  }
-}
+/// A refusal as the log line names it: a `Failure`'s case and the
+/// platform's message, never a stored value. `CoreUnavailable` has no
+/// `toString` of its own, so its kind and message are spelled here.
+String _described(Object refusal) => switch (refusal) {
+  CoreUnavailable(:final kind, :final message) =>
+    'CoreUnavailable(${kind.name}: $message)',
+  _ => '$refusal',
+};

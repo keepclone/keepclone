@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/offer_recovery_kit.dart';
 import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/secure_store_adapter.dart';
 import 'package:keepclone/main.dart';
 import 'package:keepclone/settings/theme_choice.dart';
 import 'package:keepclone/settings/theme_mode_store.dart';
+import 'package:logging/logging.dart';
 
 import 'support/core_harness.dart';
 import 'support/fake_core_client.dart';
@@ -357,25 +361,313 @@ void main() {
     expect(find.text('Devices and keys'), findsOneWidget);
   });
 
-  testWidgets('a core that will not start says so', (tester) async {
-    final harness = CoreHarness(
-      core: FakeCoreClient(
-        answering: (_) => const Reply.refused(
-          failure: Failure.secureStoreUnavailable(
-            message: 'the keystore did not answer',
+  group('a start the core refuses', () {
+    testWidgets(
+      'a keystore that never answers ends on its sentence after three '
+      'starts',
+      (tester) async {
+        final harness = CoreHarness(core: _startingAfter(refusals: 99));
+
+        await harness.pump(
+          tester,
+          (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+        );
+
+        expect(find.text(_keystoreSilent), findsOneWidget);
+        expect(find.text('Try again'), findsOneWidget);
+        check(_starts(harness.core)).equals(3);
+      },
+    );
+
+    testWidgets('a keystore that answers the second start needs no press', (
+      tester,
+    ) async {
+      final harness = CoreHarness(core: _startingAfter(refusals: 1));
+
+      await harness.pump(
+        tester,
+        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      );
+
+      expect(find.text('Server address'), findsOneWidget);
+      check(_starts(harness.core)).equals(2);
+    });
+
+    testWidgets('Try again after the retries reaches the phase with one '
+        'start', (tester) async {
+      final harness = CoreHarness(core: _startingAfter(refusals: 3));
+      await harness.pump(
+        tester,
+        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      );
+      expect(find.text(_keystoreSilent), findsOneWidget);
+
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Server address'), findsOneWidget);
+      expect(find.text(_keystoreSilent), findsNothing);
+      check(_starts(harness.core)).equals(4);
+    });
+
+    testWidgets('while a pause runs the screen says it is still trying', (
+      tester,
+    ) async {
+      final core = _startingAfter(refusals: 99);
+      addTearDown(core.close);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PhaseRoute(core: core, themeChoice: _systemTheme()),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Starting…'), findsOneWidget);
+      expect(find.text(_stillTrying), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      check(_starts(core)).equals(1);
+
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.text(_keystoreSilent), findsOneWidget);
+    });
+
+    testWidgets('a keystore that refuses is not asked again unasked', (
+      tester,
+    ) async {
+      final harness = CoreHarness(
+        core: _startingAfter(refusals: 99, failure: _keystoreRefusal),
+      );
+
+      await harness.pump(
+        tester,
+        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      );
+      await tester.pump(const Duration(seconds: 5));
+
+      expect(find.text(_keystoreRefused), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      check(_starts(harness.core)).equals(1);
+    });
+
+    testWidgets('a core that is not there offers nothing to press', (
+      tester,
+    ) async {
+      final harness = CoreHarness(
+        core: FakeCoreClient(
+          answering: (_) => throw const CoreUnavailable(
+            kind: CoreUnavailableKind.cannotOpen,
+            message: 'the database would not open',
           ),
         ),
-      ),
-    );
+      );
 
-    await harness.pump(
+      await harness.pump(
+        tester,
+        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      );
+      await tester.pump(const Duration(seconds: 5));
+
+      expect(find.text(_noCore), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+      check(_starts(harness.core)).equals(1);
+    });
+
+    testWidgets('a start answered otherwise says keepclone did not start', (
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
-    );
+    ) async {
+      final harness = CoreHarness(
+        core: FakeCoreClient(answering: (_) => const Reply.done()),
+      );
 
-    expect(find.textContaining('the core did not start'), findsOneWidget);
+      await harness.pump(
+        tester,
+        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      );
+
+      expect(find.text('keepclone did not start. Try again.'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      check(_starts(harness.core)).equals(1);
+    });
+
+    testWidgets('no refusal is rendered as the value it threw', (tester) async {
+      for (final core in [
+        _startingAfter(refusals: 99),
+        _startingAfter(refusals: 99, failure: _keystoreRefusal),
+        FakeCoreClient(
+          answering: (_) => throw const CoreUnavailable(
+            kind: CoreUnavailableKind.notStarted,
+            message: 'the platform said this',
+          ),
+        ),
+      ]) {
+        await CoreHarness(core: core).pump(
+          tester,
+          (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+        );
+
+        expect(find.textContaining('the platform said this'), findsNothing);
+        expect(find.textContaining('CoreRefused'), findsNothing);
+        expect(find.textContaining('notStarted'), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('each refused start is logged once, as a warning', (
+      tester,
+    ) async {
+      final records = <LogRecord>[];
+      final listening = Logger.root.onRecord
+          .where((record) => record.loggerName == 'PhaseRoute')
+          .listen(records.add);
+      addTearDown(listening.cancel);
+      final harness = CoreHarness(core: _startingAfter(refusals: 99));
+
+      await harness.pump(
+        tester,
+        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      );
+
+      check(
+        records.map((record) => record.level),
+      ).deepEquals([Level.WARNING, Level.WARNING, Level.WARNING]);
+    });
+
+    testWidgets('a route gone during a pause leaves no pause pending', (
+      tester,
+    ) async {
+      final core = _startingAfter(refusals: 99);
+      addTearDown(core.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PhaseRoute(core: core, themeChoice: _systemTheme()),
+        ),
+      );
+      await tester.pump();
+
+      await tester.pumpWidget(const SizedBox());
+
+      // The clock is not advanced past the pause on purpose: a timer the
+      // route left behind fails the test when it ends, which is the
+      // claim. Advancing would drain it and prove nothing.
+      check(_starts(core)).equals(1);
+    });
+
+    testWidgets('a refused Try again sends one start and no pause', (
+      tester,
+    ) async {
+      final harness = CoreHarness(core: _startingAfter(refusals: 4));
+      await harness.pump(
+        tester,
+        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      );
+
+      await tester.tap(find.text('Try again'));
+      await tester.pump();
+      check(_starts(harness.core)).equals(4);
+      expect(find.text(_stillTrying), findsNothing);
+      await tester.pumpAndSettle();
+
+      expect(find.text(_keystoreSilent), findsOneWidget);
+      check(_starts(harness.core)).equals(4);
+    });
+
+    testWidgets('a start that lands after the route is gone draws nothing', (
+      tester,
+    ) async {
+      final records = <LogRecord>[];
+      final listening = Logger.root.onRecord
+          .where((record) => record.loggerName == 'PhaseRoute')
+          .listen(records.add);
+      addTearDown(listening.cancel);
+      final core = _HeldStart();
+      addTearDown(core.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PhaseRoute(core: core, themeChoice: _systemTheme()),
+        ),
+      );
+      await tester.pumpWidget(const SizedBox());
+
+      core.started.complete(const Reply.started());
+      await tester.pump();
+
+      check(
+        core.sent,
+      ).deepEquals([const Command.start(), const Command.phase()]);
+      check(records, because: 'a start that landed was not refused').isEmpty();
+    });
   });
 }
+
+/// A core whose first start is answered only when the test says so, and
+/// every other command at once: a device with no account.
+final class _HeldStart implements CoreClient {
+  final started = Completer<Reply>();
+  final List<Command> sent = [];
+  final _raised = StreamController<CoreEvent>.broadcast();
+
+  @override
+  Stream<CoreEvent> get events => _raised.stream;
+
+  @override
+  Sent send(Command command) {
+    sent.add(command);
+    final reply = switch (command) {
+      Command_Start() => started.future,
+      Command_Phase() => Future.value(
+        const Reply.phase(phase: Phase.noAccount()),
+      ),
+      _ => Future.value(const Reply.done()),
+    };
+    return Sent(sent.length, reply);
+  }
+
+  Future<void> close() => _raised.close();
+}
+
+const _keystoreSilent = "The phone's keystore did not answer. Try again.";
+
+const _keystoreRefused =
+    "The phone's keystore would not hand over keepclone's keys. Try again.";
+
+const _noCore = 'keepclone could not open its notes on this phone.';
+
+const _stillTrying = "The phone's keystore is slow to answer. Still trying…";
+
+const _keystoreRefusal = Failure.secureStoreRefused(
+  message: 'the platform said this',
+);
+
+/// A core whose first [refusals] starts are refused with [failure], as
+/// the core refuses a start whose keystore read failed, and whose starts
+/// after that land on a device with no account.
+FakeCoreClient _startingAfter({
+  required int refusals,
+  Failure failure = const Failure.secureStoreUnavailable(
+    message: 'the platform said this',
+  ),
+}) {
+  var refused = 0;
+  Reply started() {
+    if (refused == refusals) {
+      return const Reply.started();
+    }
+    refused++;
+    return Reply.refused(failure: failure);
+  }
+
+  return FakeCoreClient(
+    answering: (command) => switch (command) {
+      Command_Start() => started(),
+      Command_Phase() => const Reply.phase(phase: Phase.noAccount()),
+      _ => const Reply.done(),
+    },
+  );
+}
+
+int _starts(FakeCoreClient core) =>
+    core.commands.whereType<Command_Start>().length;
 
 const _droppedByTheServer = Phase.noAccount(cause: NoAccountCause.signedOut);
 

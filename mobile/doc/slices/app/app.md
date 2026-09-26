@@ -3,7 +3,10 @@
 ```text
 lib/main.dart          opens the core's packed library, reads the theme
                        mode, starts the core over the keystore and a
-                       database path, and routes on the phase
+                       database path, and routes on the phase; it owns
+                       the starts, and the ones sent again on their own
+lib/start_screen.dart  what the route draws before there is a phase:
+                       the start running, and a stopped start's sentence
 lib/app_theme.dart     the app's light and dark, decided in one place
 lib/app_logging.dart   the root logger's level and the one listener
                        every Logger writes through
@@ -25,9 +28,12 @@ reaches `core` through the same port this one does.
 ## The theme mode is read before the first frame, and held above the route
 
 `main()` awaits the stored mode beside the support directory, before
-`runApp`, so the first frame of any phase — the probe, the welcome, the
-sign-in — is already in the chosen mode; the read gives up after a
-second and answers system. `KeepcloneApp` holds the `ThemeChoice`
+`runApp`, so the first frame of any phase — the start screen, the
+welcome, the sign-in — is already in the chosen mode; the read gives up
+after a second and answers system, though the keystore does not stop
+serving it then
+([the trap below](#the-theme-read-dart-gave-up-on-still-holds-the-keystore)).
+`KeepcloneApp` holds the `ThemeChoice`
 above `PhaseRoute`, so no phase change builds a new one, and repaints
 `MaterialApp.themeMode` from it
 ([`architecture/settings.md`](../../architecture/settings.md)).
@@ -57,9 +63,68 @@ with the app's version, where a run starts when reading
 
 `Command.start` settles which of the three phases the device is in, and
 `CoreEvent.phaseChanged` carries a move, so a route change costs no
-round trip. What each route draws is `F111` through `F116`; what is
-there is a probe, and it is what proves the bridge answers.
+round trip. Each phase draws its screen; until there is a phase, the
+route draws the start screen, and a phase that arrives — by the start's
+answer or by an event — wins over a start that stopped.
 
 **The listener goes on before `Command.start` is sent.** That command is
 also what re-announces the status and every unacknowledged notice, and
-there is no way to ask for those again but a second `Command.start`.
+there is no way to ask for those again but a second `Command.start`. A
+start sent again after a refusal goes out under the same listener.
+
+## A start the keystore did not answer is sent again
+
+`Command.start` reads the keyring and the device token through the
+core's one secure-store port, each read bounded at five seconds by the
+adapter. A phone's keystore can be slower than that after boot or under
+memory pressure, and the core then refuses the start
+`SecureStoreUnavailable`. That refusal is transient and a second start
+is the whole cure: a refused start leaves the session closed and reads
+both entries again.
+
+So the route sends it again on its own, after a second and after three
+more, while the start screen shows "Starting…" and, once a start has
+failed, that the keystore is slow and it is still trying. When the third
+start is refused too, the screen says so and offers Try again, which
+sends one start per press — a person who has already waited should not
+be pressed into another round of pauses. The old client had no bound on
+the keystore at all and simply waited; the pauses give the slow phone
+that wait back without holding the core's thread.
+
+Every other refusal stops at once, with a sentence of its own and never
+the thrown value (`lib/start_screen.dart` is the table):
+
+```yaml
+SecureStoreUnavailable: sent again twice, then Try again
+SecureStoreRefused:     Try again — cheap, and it rarely cures it
+CoreUnavailable:        no button. There is no core to send a start to,
+                        and Command.start cannot bring one back
+anything else:          a defect; Try again
+```
+
+Each refused start is logged once at `WARNING` under `PhaseRoute`: a
+`CoreRefused` through its `toString`, a `Failure`'s case and the
+platform's message; a `CoreUnavailable`, which has no `toString` of its
+own, by its kind and message. Never a stored value.
+
+### The theme read Dart gave up on still holds the keystore
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/main.dart
+    - mobile/lib/start_screen.dart
+```
+
+`flutter_secure_storage` serves every call on one Android
+`HandlerThread`, and the first call in a process loads its cipher from
+the keystore — that is where a slow keystore costs. The theme read is
+that first call. Its one-second timeout is Dart giving up on the future,
+not the call ending: the worker is still busy with it, and the core's
+first read at start queues behind it and spends its own five seconds
+waiting there. That is why a slow keystore shows up as a refused start
+rather than as a system-coloured first frame alone, and why the retry,
+not a reordering, is the fix: with the core first, the theme read would
+queue behind two core reads and paint system on every slow start, to
+win the core back at most the second the theme held. A second start
+lands on a worker that has drained.
