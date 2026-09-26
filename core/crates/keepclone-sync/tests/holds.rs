@@ -3,21 +3,11 @@
 
 mod support;
 
-use keepclone_crypto::keyring::{Epoch, Keyring};
+use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_envelope::seal_record;
 use keepclone_document::{MapRecord, MapValue, SyncSurface};
 use keepclone_sync::{HoldReason, RecordType, RowKind, error_types};
 use support::*;
-
-/// A keyring of the same account holding a second, newer epoch.
-fn rotated(keyring: &Keyring) -> Keyring {
-    let mut rotated = keyring.clone();
-    rotated.epochs.push(Epoch {
-        number: 2,
-        key: [42; 32],
-    });
-    rotated
-}
 
 struct Account {
     server: FakeServer,
@@ -264,6 +254,43 @@ fn a_record_a_newer_writer_claimed_is_read_and_not_written() {
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].reason, HoldReason::NeedsANewerWriter);
     assert_eq!(account.server.log().len(), 1);
+}
+
+/// A delta of this generation waits on a checkpoint a newer writer
+/// claimed. Imported again once the checkpoint applies, the older delta
+/// does not speak for the newest row: the record stays read and not
+/// written.
+#[test]
+fn a_waiting_row_imported_again_leaves_a_newer_writers_claim_standing() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let id = laptop.settings_id();
+    let mut record = MapRecord::new(ANOTHER_DEVICE);
+    record
+        .set("theme", Some(MapValue::Text("dark".into())), 1)
+        .unwrap();
+    let checkpoint = record.export_checkpoint().unwrap();
+    let since = SyncSurface::version(&record);
+    record
+        .set("font", Some(MapValue::Text("serif".into())), 2)
+        .unwrap();
+    let delta = SyncSurface::export_delta(&record, &since).unwrap();
+    let older = sealed_row(&account.keyring, &id, RecordType::Settings, &delta);
+    account.server.inject(&id, "delta", &older);
+    let header = r#"{"type":"settings","format":2,"min_read":1,"min_write":2}"#;
+    let body = body(header, &checkpoint);
+    let newer = seal_record(&account.keyring, &id, &body).unwrap();
+    account.server.inject(&id, "checkpoint", &newer);
+
+    laptop.pass();
+    laptop.set("language", "de");
+    laptop.settle();
+
+    assert_eq!(laptop.get("font").as_deref(), Some("serif"));
+    let held = laptop.status().held;
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].reason, HoldReason::NeedsANewerWriter);
+    assert_eq!(account.server.log().len(), 2);
 }
 
 #[test]

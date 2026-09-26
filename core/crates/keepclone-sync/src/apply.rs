@@ -130,7 +130,7 @@ impl Reader<'_> {
             store::hold_row(db, &self.held(&sealed, behind, None))?;
             return Ok(true);
         }
-        match self.open_and_import(db, &sealed, resets)? {
+        match self.open_and_import(db, &sealed, resets, false)? {
             Read::Applied => {
                 self.import_waiting(db, &sealed.record_id, resets)?;
             }
@@ -171,7 +171,10 @@ impl Reader<'_> {
 
     /// Imports the record's waiting rows again, oldest first, after a row
     /// of it applied: each that no longer waits leaves the table. Sweeps
-    /// until one settles nothing, since a row can wait on one after it.
+    /// until one applies nothing, since a row can wait on one after it.
+    /// A waiting row imported again applies nothing new, so it ends.
+    /// Its `min_write` is left out of the record's: it is older than the
+    /// row that applied.
     /// A row refused now is held as it would have been on arrival, and
     /// the rows behind it wait on; a reset of the record took them all.
     /// Answers whether a row was held.
@@ -184,8 +187,10 @@ impl Reader<'_> {
         loop {
             let mut settled = false;
             for row in store::waiting_rows_of(db, record_id)? {
-                match self.open_and_import(db, &row, resets)? {
-                    Read::Waiting { .. } => {}
+                match self.open_and_import(db, &row, resets, true)? {
+                    // What of it applied may be what a row before it in
+                    // this sweep waits on.
+                    Read::Waiting { applied } => settled |= applied,
                     Read::Applied | Read::LetGo => {
                         store::stop_waiting(db, row.seq)?;
                         settled = true;
@@ -246,7 +251,8 @@ impl Reader<'_> {
                 continue;
             }
             let sealed = sealed_of(&held);
-            let still_held = match self.open_and_import(db, &sealed, resets)? {
+            let read = self.open_and_import(db, &sealed, resets, false)?;
+            let still_held = match read {
                 Read::Applied => {
                     store::release(db, held.seq)?;
                     self.import_waiting(db, &held.record_id, resets)?
@@ -275,12 +281,14 @@ impl Reader<'_> {
     }
 
     /// Opens a row and imports it into its record, and says what came of
-    /// it.
+    /// it. `waited` is a waiting row imported again after a later row of
+    /// its record applied.
     fn open_and_import(
         &self,
         db: &Connection,
         row: &SealedRow,
         resets: &mut BTreeSet<String>,
+        waited: bool,
     ) -> Result<Read, SyncError> {
         let opened = open_record(self.keyring, &row.record_id, &row.envelope);
         let body = match opened {
@@ -306,6 +314,7 @@ impl Reader<'_> {
             min_write: header.min_write,
             envelope_bytes: envelope_bytes(&row.envelope),
             document,
+            waited,
         };
         match import(db, self.peer, self.note_rows, &arriving)? {
             Imported::Applied => Ok(Read::Applied),
@@ -391,6 +400,10 @@ pub(crate) struct Arriving<'a> {
     /// What the row weighs on the wire, for the checkpoint rule.
     pub envelope_bytes: i64,
     pub document: &'a [u8],
+    /// A waiting row imported again after a later row of its record
+    /// applied: older than what the record holds, so it does not speak
+    /// for the newest applied row's `min_write`.
+    pub waited: bool,
 }
 
 /// What importing a row came to.
@@ -485,7 +498,9 @@ fn import(
         record.checkpoint_bytes = Some(arriving.envelope_bytes);
         record.deltas_bytes = 0;
     }
-    record.newest_min_write = Some(arriving.min_write);
+    if !arriving.waited {
+        record.newest_min_write = Some(arriving.min_write);
+    }
     store::save_record(db, &record)?;
     Ok(if outcome.pending {
         Imported::Waiting { applied: true }

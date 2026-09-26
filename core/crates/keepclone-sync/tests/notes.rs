@@ -631,6 +631,9 @@ fn a_surviving_delta_read_before_the_process_ended_waits_for_the_next() {
 /// does, the device's state lacks it and its cursor is past it, so the
 /// note is neither checkpointed nor compacted here; but the note is not
 /// frozen: its own edit still goes out, as a delta.
+///
+/// The laptop's own checkpoint is sealed before the row arrives and
+/// stored after, so the note owes a compaction while the row waits.
 #[test]
 fn a_row_waiting_on_its_history_neither_checkpoints_nor_compacts_its_note() {
     let account = Account::new();
@@ -650,29 +653,62 @@ fn a_row_waiting_on_its_history_neither_checkpoints_nor_compacts_its_note() {
     writer.insert_text(0, "very ").unwrap();
     writer.commit();
     let waits = SyncSurface::export_delta(&writer, &never_pushed).unwrap();
-    account.clock.advance(100 * DAY);
-    laptop.engine.open(&id);
+    account.clock.advance(DAY);
     laptop.type_into(&id, " fresh");
     laptop.settle();
-    let sealed = account.server.rows_of(&id).len();
+    account.clock.advance(100 * DAY);
+    laptop.type_into(&id, " and eggs");
+    account.server.answer_pushes_with(Some(503));
+    laptop.settle();
+    account.server.answer_pushes_with(None);
     let envelope = sealed_row(&account.keyring, &id, RecordType::Note, &waits);
     account.server.inject(&id, "delta", &envelope);
+    laptop.settle();
+    let sealed = account.server.rows_of(&id);
+    assert_eq!(sealed.last().unwrap().kind.as_deref(), Some("checkpoint"));
 
-    laptop.pass();
-    laptop.engine.close(&id).unwrap();
-    laptop.type_into(&id, " and eggs");
+    laptop.type_into(&id, " toast");
     laptop.settle();
 
     let rows = account.server.rows_of(&id);
-    assert_eq!(rows.len(), sealed + 2, "the edit reached the server");
+    assert_eq!(rows.len(), sealed.len() + 1, "the edit reached the server");
     assert_eq!(rows.last().unwrap().kind.as_deref(), Some("delta"));
     let status = laptop.status();
     assert_eq!((status.queued, status.held.len()), (0, 0));
     assert!(status.quarantined.is_empty());
     let imported =
         SyncSurface::import(&mut laptop.stored_note(&id), &before_horizon);
-    assert!(imported.unwrap().applied, "the note was compacted");
-    assert_eq!(laptop.note_text(&id), "milk fresh and eggs");
+    let kept_history = matches!(imported, Ok(outcome) if outcome.applied);
+    assert!(kept_history, "compaction waits for the row: {imported:?}");
+    assert_eq!(laptop.note_text(&id), "milk fresh and eggs toast");
+}
+
+/// The tablet seals under an epoch the fresh device does not hold yet:
+/// its surviving delta is held on arrival, and the checkpoint behind it.
+/// Once the key arrives the delta, released, waits on the checkpoint
+/// rather than holding it, and the note comes out whole.
+#[test]
+fn a_surviving_delta_held_on_arrival_waits_for_its_checkpoint_once_released() {
+    let account = Account::new();
+    let (phone, id) = a_note_on_the_phone(&account);
+    let newer = rotated(&account.keyring);
+    let (server, clock) = (&account.server, &account.clock);
+    let mut tablet = Device::new(server, clock, &newer);
+    race_a_checkpoint(&account, phone, &mut [(&mut tablet, " jam")], &id);
+    let mut fresh = account.device();
+    fresh.pass();
+    let held = fresh.status().quarantined;
+    assert_eq!(held.len(), 2);
+    assert_eq!(held[0].error_type, error_types::UNDECRYPTABLE_ENVELOPE);
+
+    fresh.engine.set_keyring(newer).unwrap();
+
+    tablet.pass();
+    let whole = tablet.note_text(&id);
+    for word in ["list", " milk", " eggs", " jam"] {
+        assert!(whole.contains(word), "{whole}");
+    }
+    holds_whole(&mut fresh, &id, &whole);
 }
 
 /// A writer that never pulled pushes a delta while the phone's checkpoint

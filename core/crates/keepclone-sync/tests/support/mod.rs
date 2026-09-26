@@ -348,6 +348,17 @@ pub fn sealed_row(
     seal_record(keyring, record_id, &body).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// A keyring of the same account holding a second, newer epoch: a
+/// device given only the older one holds a row sealed under it.
+pub fn rotated(keyring: &Keyring) -> Keyring {
+    let mut rotated = keyring.clone();
+    rotated.epochs.push(keepclone_crypto::keyring::Epoch {
+        number: 2,
+        key: [42; 32],
+    });
+    rotated
+}
+
 /// The peer a test writes a document under by hand: a device other than
 /// the engines these tests drive, each of which draws its own.
 pub const ANOTHER_DEVICE: u64 = 1;
