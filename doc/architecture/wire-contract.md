@@ -223,7 +223,7 @@ once its notes have arrived — on the web, only what something is about to
 draw — reads a 404 as "not uploaded yet" and asks again later, checks the
 bytes against the address they came from before any key is tried, and lets
 go of a blob no note names any more without telling the server
-([`frontend/doc/architecture/attachments.md`](../../frontend/doc/architecture/attachments.md),
+([`core/doc/architecture/attachments.md`](../../core/doc/architecture/attachments.md),
 and the framing in [`doc/encryption.md`](../encryption.md)).
 
 **Deleting is built on the client too.** Taking a picture off a note, keep
@@ -233,7 +233,7 @@ next flush sends them first, before it pulls or pushes: on a full account the
 room has to be free before the edit's version asks for it. Applying a version
 from the account deletes nothing. A device told `blob_deleted` remembers it
 and draws the note without the picture
-([`frontend/doc/architecture/attachments.md`](../../frontend/doc/architecture/attachments.md#deleting-is-an-act)).
+([`core/doc/architecture/attachments.md`](../../core/doc/architecture/attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)).
 
 ## A full account refuses what adds, never what frees
 
@@ -265,7 +265,7 @@ the refusal and takes that figure as the baseline; room is a later read with
 less stored, a higher limit or no limit, and what waited then goes out on
 its own. A picture refused `blob_too_large` is marked on the device and not
 sent again until the user asks for a sync
-([`frontend/doc/architecture/attachments.md`](../../frontend/doc/architecture/attachments.md#a-full-account-and-a-picture-too-large)).
+([`core/doc/architecture/attachments.md`](../../core/doc/architecture/attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)).
 
 Only what adds bytes can be refused. A replayed row is not counted —
 it is stored already — and neither is an upload of a blob the account
@@ -284,7 +284,6 @@ store ([ADR-0001](../adr/0001-server-never-reads-note-content.md)).
 ```yaml
 trap:
   binds:
-    - frontend/lib/sync/**
     - backend/src/main/kotlin/com/keepclone/backend/sync/**
 ```
 

@@ -1,10 +1,9 @@
 # The slice registries
 
-Four registries, one per component, and one schema over all of them:
+Three registries, one per component, and one schema over all of them:
 
 | Registry | Covers | Page |
 |---|---|---|
-| [`frontend/doc/slices/`](../../../frontend/doc/slices/README.md) | `frontend/lib`, `frontend/test` | how the client is cut |
 | [`backend/doc/slices/`](../../../backend/doc/slices/README.md) | `backend/src/main`, `backend/src/test` | how the server is cut |
 | [`core/doc/slices/`](../../../core/doc/slices/README.md) | `core/crates`, `core/bindings`, `mobile/packages/keepclone_core` | how the core is cut |
 | [`mobile/doc/slices/`](../../../mobile/doc/slices/README.md) | `mobile/lib`, `mobile/test`, `mobile/tool/measure` | how the shell is cut |
@@ -36,14 +35,14 @@ one per container. This repository's own words differ and stay:
 
 ```yaml
 C4 container:  a `component` here — one registry each: backend, core,
-               frontend, mobile. The roadmap's `components:` field is
+               mobile. The roadmap's `components:` field is
                a separate list, defined in the store's schema.yml
 C4 component:  a slice — one directory in a registry
 ```
 
-So `frontend` is a container with eight components in it, and this
-repository calls those eight the client's slices; `core` is a container
-with five. Reading a C4 diagram
+So `mobile` is a container with ten components in it, and this
+repository calls those ten the shell's slices; `core` is a container
+with eight. Reading a C4 diagram
 against these registries needs that one substitution and nothing else.
 
 ## What a slice record says

@@ -77,8 +77,9 @@ refines: [ADR-0012]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0018
 binds:
-  - frontend/lib/sync/domain/record_ids.dart
-  - frontend/lib/sync/**
+  - core/crates/keepclone-crypto/src/record_ids.rs
+  - core/crates/keepclone-sync/src/records.rs
+  - core/crates/keepclone-sync/src/account_records.rs
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
   - doc/architecture/records.md
   - doc/architecture/account-records.md

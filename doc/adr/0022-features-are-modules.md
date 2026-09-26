@@ -44,14 +44,9 @@ alternatives:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0022
 binds:
-  - frontend/lib/app.dart
-  - frontend/lib/auth/**
-  - frontend/lib/notes/**
-  - frontend/lib/settings/**
-  - frontend/lib/sync/**
-  - frontend/doc/architecture/layers.md
+  - mobile/lib/main.dart
 detail:
-  - frontend/doc/architecture.md
+  - mobile/doc/architecture.md
 ---
 
 # ADR-0022: Every feature is a module that wires itself

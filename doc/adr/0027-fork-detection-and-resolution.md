@@ -63,15 +63,10 @@ depends_on: [ADR-0016, ADR-0013, ADR-0023]
 #   cairn adr graph ADR-0027
 binds:
   - doc/architecture/wire-contract.md
-  - frontend/lib/sync/domain/fork_outcome.dart
-  - frontend/lib/sync/data/record_heads_table.dart
-  - frontend/lib/notes/domain/fork_lineage.dart
-  - frontend/lib/notes/domain/fork_origin.dart
-  - frontend/lib/notes/domain/note_copy_cause.dart
-  - frontend/lib/notes/domain/note_copy_mark.dart
-  - frontend/lib/notes/domain/note_fork_edge.dart
-  - frontend/lib/notes/presentation/conflict_review/**
-  - frontend/lib/notes/presentation/trash/widgets/trash_confirmations.dart
+  - core/crates/keepclone-sync/src/fork.rs
+  - core/crates/keepclone-core/src/account/copies.rs
+  - mobile/lib/sync/copy_review_screen.dart
+  - mobile/lib/notes/list/widgets/confirm_delete_forever.dart
   - doc/architecture/sync-loop.md
 detail:
   - doc/architecture.md

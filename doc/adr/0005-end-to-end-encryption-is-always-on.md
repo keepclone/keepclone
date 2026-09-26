@@ -53,8 +53,8 @@ alternatives:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0005
 binds:
-  - frontend/lib/core/crypto/**
-  - frontend/lib/sync/domain/sync_codec.dart
+  - core/crates/keepclone-crypto/**
+  - core/crates/keepclone-sync/src/seal.rs
   - doc/encryption.md
   - doc/security.md
 derives_from: [ADR-0001]

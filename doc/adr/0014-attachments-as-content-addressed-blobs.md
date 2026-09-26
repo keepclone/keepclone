@@ -189,7 +189,6 @@ alternatives:
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/attachment/**
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
-  - frontend/lib/sync/domain/**
   - core/crates/keepclone-crypto/src/blob_envelope.rs
   - core/crates/keepclone-sync/src/blobs.rs
   - core/crates/keepclone-sync/src/transfer.rs
@@ -374,7 +373,7 @@ the account holds nothing there yet  the reserved space, asked for again,
 the account says "deleted"           nothing — the tile is not drawn
 no key on this device opens them     the reserved space
 the bytes are not the picture's      a broken glyph
-                                     (frontend/doc/architecture/attachment-grid.md)
+                                     (mobile/doc/architecture/pictures.md)
 ```
 
 On the device that attached a picture, its tile carries a small mark while

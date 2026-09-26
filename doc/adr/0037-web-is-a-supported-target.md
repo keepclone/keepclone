@@ -126,14 +126,6 @@ depends_on:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0037
 binds:
-  - frontend/lib/database/app_database.dart
-  - frontend/lib/main.dart
-  - frontend/lib/sync/domain/blob_bytes.dart
-  - frontend/lib/core/crypto/crypto_suite.dart
-  - frontend/lib/core/lifecycle/**
-  - frontend/web/**
-  - frontend/Dockerfile
-  - frontend/lib/core/network/api_client.dart
   - docker-compose.yml
   - backend/src/main/kotlin/com/keepclone/backend/config/SecurityConfig.kt
   - doc/security.md

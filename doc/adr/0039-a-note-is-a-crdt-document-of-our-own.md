@@ -240,10 +240,8 @@ derives_from:
 binds:
   - core/crates/keepclone-document/**
   - core/doc/architecture/document.md
-  - frontend/lib/notes/domain/**
-  - frontend/lib/notes/presentation/note_editor/**
-  - frontend/doc/architecture/editor.md
-  - frontend/doc/architecture/editor-screen.md
+  - mobile/lib/notes/editor/**
+  - mobile/doc/architecture/editor.md
   - doc/architecture/records.md
 detail:
   - core/doc/architecture/document.md

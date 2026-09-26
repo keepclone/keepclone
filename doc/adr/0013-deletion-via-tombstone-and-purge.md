@@ -72,7 +72,8 @@ alternatives:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0013
 binds:
-  - frontend/lib/notes/**
+  - mobile/lib/notes/list/trash_actions.dart
+  - mobile/lib/notes/list/widgets/confirm_delete_forever.dart
   - core/crates/keepclone-core/src/application/**
   - core/crates/keepclone-sync/src/apply.rs
   - core/crates/keepclone-sync/src/fork.rs
@@ -405,7 +406,8 @@ cost of a permanent trail. That trade was rejected.
   bound to another account is wiped, one bound to *this* account rejoins,
   forgets its cursor and re-reads the log, and the tombstone is still never
   the evidence for that device
-  (`frontend/doc/architecture/rejoining-an-account.md`).
+  (`doc/architecture/sync-loop.md`, "A device that rejoins starts the
+  log over").
 
 - **2026-09-24** — **A tombstone that arrives is evidence too**, and the
   owed edit is kept on it (task `B088`). The reasoning above is written

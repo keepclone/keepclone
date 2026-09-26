@@ -79,11 +79,9 @@ refines: [ADR-0005, ADR-0018]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0020
 binds:
-  - frontend/lib/core/crypto/**
-  - frontend/lib/auth/domain/keyring.dart
-  - frontend/lib/auth/domain/keyring_vault.dart
-  - frontend/lib/auth/domain/account_keys_service.dart
-  - frontend/lib/auth/auth_module.dart
+  - core/crates/keepclone-crypto/**
+  - core/crates/keepclone-core/src/account/keys.rs
+  - core/crates/keepclone-core/src/enrolment.rs
   - doc/encryption.md
   - doc/recovery.md
 detail:

@@ -51,11 +51,13 @@ alternatives:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0021
 binds:
-  - frontend/lib/sync/domain/sync_scheduler.dart
-  - frontend/lib/core/lifecycle/**
-  - frontend/doc/architecture/sync-scheduler.md
+  - core/crates/keepclone-core/src/application/sync.rs
+  - core/crates/keepclone-core/src/application/lifecycle.rs
+  - mobile/lib/sync/sync_clock.dart
+  - mobile/lib/sync/sync_running.dart
+  - mobile/doc/architecture/sync.md
 detail:
-  - frontend/doc/architecture.md
+  - mobile/doc/architecture/sync.md
 ---
 
 # ADR-0021: Sync runs in the foreground; delivery is best-effort on the way out

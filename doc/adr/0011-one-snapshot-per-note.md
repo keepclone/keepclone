@@ -44,8 +44,6 @@ refines: [ADR-0002]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0011
 binds:
-  - frontend/lib/notes/domain/note_snapshot.dart
-  - frontend/lib/sync/**
   - doc/architecture/records.md
 detail:
   - doc/architecture.md

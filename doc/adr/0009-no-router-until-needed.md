@@ -23,7 +23,7 @@ alternatives:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0009
 binds:
-  - frontend/lib/app.dart
+  - mobile/lib/main.dart
 ---
 
 # ADR-0009: No router until there is a navigation need

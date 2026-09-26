@@ -27,9 +27,9 @@ alternatives:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0008
 binds:
-  - frontend/lib/auth/data/session_store.dart
-  - frontend/lib/auth/data/keyring_store.dart
-  - frontend/doc/architecture/keys.md
+  - mobile/lib/core/secure_store_adapter.dart
+  - core/crates/keepclone-core/src/ports.rs
+  - core/doc/architecture/account.md
 ---
 
 # ADR-0008: The auth token lives in the platform keychain

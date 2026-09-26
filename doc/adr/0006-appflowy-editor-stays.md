@@ -59,11 +59,10 @@ alternatives:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0006
 binds:
-  - frontend/lib/notes/domain/list_marker.dart
-  - frontend/lib/notes/presentation/note_editor/**
-  - frontend/doc/architecture/editor.md
+  - mobile/lib/notes/editor/**
+  - mobile/doc/architecture/editor.md
 detail:
-  - frontend/doc/architecture.md
+  - mobile/doc/architecture/editor.md
 ---
 
 # ADR-0006: AppFlowy Editor stays

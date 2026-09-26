@@ -79,9 +79,10 @@ areas:
   client:
 
     definition: >
-      What is local to the Flutter client and never observable from the
-      server: the editor, the module structure, navigation, storage of
-      secrets on the device, and how a screen is composed.
+      What is local to the client — the core and a shell over it — and
+      never observable from the server: the editor, how a shell is cut,
+      navigation, storage of secrets on the device, and how a screen is
+      composed.
 
     projection: system
 

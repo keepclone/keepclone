@@ -50,7 +50,8 @@ depends_on: [ADR-0018]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0029
 binds:
-  - frontend/lib/core/network/api_version.dart
+  - core/crates/keepclone-sync/src/wire.rs
+  - core/crates/keepclone-core/src/api.rs
   - backend/src/main/kotlin/com/keepclone/backend/server/**
   - backend/src/main/kotlin/com/keepclone/backend/config/**
   - doc/architecture/versioning.md

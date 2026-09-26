@@ -78,13 +78,10 @@ depends_on: [ADR-0028, ADR-0011]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0030
 binds:
-  - frontend/lib/notes/data/held_note_version_repository.dart
-  - frontend/lib/notes/domain/held_note_version.dart
-  - frontend/lib/notes/domain/editor_session.dart
-  - frontend/doc/architecture/editor.md
+  - core/crates/keepclone-core/src/application/editor.rs
+  - mobile/doc/architecture/editor.md
 detail:
   - doc/architecture.md
-  - frontend/doc/architecture.md
 ---
 
 # ADR-0030: A version arriving under a live editor is held, not applied

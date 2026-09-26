@@ -45,7 +45,7 @@ block:
     ```yaml
     trap:
       binds:
-        - frontend/lib/core/theme/**
+        - mobile/lib/app_theme.dart
     ```
 
     A shared colour role is not a shared colour: Material tints the bar and

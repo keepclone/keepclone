@@ -65,7 +65,7 @@ refines: [ADR-0003, ADR-0004]
 #   cairn adr graph ADR-0019
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/auth/**
-  - frontend/lib/auth/**
+  - core/crates/keepclone-core/src/enrolment.rs
   - backend/doc/architecture/authentication.md
 derives_from: [ADR-0001]
 detail:

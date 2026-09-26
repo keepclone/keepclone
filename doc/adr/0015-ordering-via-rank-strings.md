@@ -43,12 +43,9 @@ alternatives:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0015
 binds:
-  - frontend/lib/core/util/rank_between.dart
   - core/crates/keepclone-document/src/rank.rs
   - core/crates/keepclone-core/src/application/**
-  - frontend/lib/notes/domain/note_sort_order.dart
-  - frontend/lib/notes/domain/note_service.dart
-  - frontend/lib/notes/data/note_repository.dart
+  - mobile/lib/notes/list/drag/**
 ---
 
 # ADR-0015: Note ordering is client-side rank strings

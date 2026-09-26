@@ -12,7 +12,7 @@ same key converge on one value, by Loro's order (Lamport clock, then peer).
 No timestamp is compared anywhere: there is one merge rule, the CRDT's.
 In the core each record is a `MapRecord` read through a view of the
 document crate — `Settings`, `Labels`, `Devices` — which gives the keys the
-meanings below. The Flutter client does not sync until F100.
+meanings below.
 
 ## Finding records without reading everything
 
@@ -120,8 +120,7 @@ settled.
 ```yaml
 trap:
   binds:
-    - frontend/lib/settings/domain/**
-    - frontend/lib/core/crypto/**
+    - core/crates/keepclone-crypto/src/record_ids.rs
 ```
 
 The derived settings id was rendered as bare hex while every other record id

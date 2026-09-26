@@ -59,8 +59,8 @@ refines: [ADR-0014]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0034
 binds:
-  - frontend/lib/notes/domain/**
-  - frontend/lib/notes/presentation/note_editor/**
+  - core/crates/keepclone-document/src/model.rs
+  - mobile/lib/notes/pictures/**
   - core/crates/keepclone-core/src/image.rs
   - core/crates/keepclone-core/src/account/attachments.rs
   - core/doc/architecture/attachments.md
@@ -193,7 +193,7 @@ copying and full copy all read this field on every note.
 The field and its refusals are built (`F078`). A note's pictures are a
 collage above its title on the card and in the editor, laid out from the
 dimensions on the record and never from a byte
-([`frontend/doc/architecture/attachment-grid.md`](../../frontend/doc/architecture/attachment-grid.md)),
+([`mobile/doc/architecture/pictures.md`](../../mobile/doc/architecture/pictures.md)),
 and a picture reaches a note from the editor's add sheet.
 
 **It grew inside payload generation 1, and nothing was bumped.** The

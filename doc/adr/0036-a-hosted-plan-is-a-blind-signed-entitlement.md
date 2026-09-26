@@ -97,7 +97,6 @@ refines: [ADR-0004]
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/account/**
   - backend/src/main/kotlin/com/keepclone/backend/server/**
-  - frontend/lib/auth/**
   - doc/security.md
 detail:
   - doc/design-notes/2026-09-12-blind-signed-entitlements.md

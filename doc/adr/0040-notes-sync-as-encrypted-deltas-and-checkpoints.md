@@ -152,8 +152,6 @@ depends_on:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0040
 binds:
-  - frontend/lib/sync/**
-  - frontend/lib/notes/domain/note_snapshot.dart
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
   - core/crates/keepclone-sync/**
   - doc/architecture/records.md

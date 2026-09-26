@@ -1,8 +1,8 @@
 version: "1.0"
 
 description: >
-  The record format for the slice registries: frontend/doc/slices/,
-  backend/doc/slices/, core/doc/slices/ and mobile/doc/slices/. One
+  The record format for the slice registries: backend/doc/slices/,
+  core/doc/slices/ and mobile/doc/slices/. One
   schema covers all of them, because one tool reads them and the
   components are cut on the same idea — a slice owns paths, and reaches
   another slice through a named port.
@@ -46,15 +46,10 @@ registries:
     because "which slice is this file in?" is a question about every file.
 
     A component may have more than one test root. `flutter test` collects
-    `frontend/test` and nothing else, so a check that must not run in the
-    default suite would live in a second root: out of the runner's reach,
+    `mobile/test` and nothing else, so a check that must not run in the
+    default suite lives in a second root: out of the runner's reach,
     and owned all the same. Which root a file is under says nothing about
     which slice owns it.
-
-  frontend:
-    directory: frontend/doc/slices/
-    source_roots: [frontend/lib]
-    test_roots: [frontend/test]
 
   backend:
     directory: backend/doc/slices/
@@ -194,15 +189,16 @@ dependency:
       min_items: 1
       description: >
         What the dependency goes through, each entry either a repo-relative
-        path glob (`frontend/lib/sync/domain/**`) or a fully qualified class
+        path glob (`mobile/lib/core/**`) or a fully qualified class
         (`com.keepclone.backend.auth.DeviceDirectory`). A value containing a
         `/` is read as the first, one containing a `.` and no `/` as the
         second.
 
         Both forms are visible in an import statement, which is the property
-        that matters: on the client a port is a surface — every slice
-        imports `sync/domain/**`, nobody outside imports `sync/data/**` — and
-        on the server it is one class.
+        that matters: on the shell a port is a surface or a named file —
+        every slice reaches the core through `core/**`, and another
+        slice's screen through the files it names — and on the server it
+        is one class.
 
         An entry naming nothing that exists is a finding. A class is
         resolved against the files the target slice owns under the package

@@ -133,8 +133,8 @@ record:
         constrains and the documents that describe it normatively. This is
         what makes "which decisions bind this file" answerable.
 
-        Prefer a directory that will still exist (`frontend/lib/notes/**`)
-        over one that matches everything (`frontend/**`), which narrows
+        Prefer a directory that will still exist (`mobile/lib/notes/**`)
+        over one that matches everything (`mobile/**`), which narrows
         nothing. A glob matching no path in the repository today is an
         error, not a plan.
 

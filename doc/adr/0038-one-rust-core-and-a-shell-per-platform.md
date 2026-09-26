@@ -21,9 +21,9 @@ built_note: >-
   the phone's actor serving commands meanwhile (F150); and the record
   pass as steps the same way, each ending in the open notes' refresh,
   with a command's check read in the transaction that writes it
-  (F151). Not built:
-  search, the DOM shell, the re-plumbed Flutter shell, and the deletion
-  of the Dart underside.
+  (F151); and the Flutter shell on Android over that API, through the
+  bridge, with no rule in Dart (F106-F121). Not built: search, the DOM
+  shell (F099), and the Flutter shell on iOS (F037).
 decided: 2026-09-16
 revised: [2026-09-16, 2026-09-17, 2026-09-20, 2026-09-21, 2026-09-22, 2026-09-26]
 rationale:
@@ -67,7 +67,7 @@ rationale:
       In the browser the core runs in a Web Worker: the origin private
       file system's synchronous access handles exist only there, and the
       passphrase unlock must not block the page. Both need the
-      cross-origin isolation headers the web image already sends.
+      cross-origin isolation headers.
   - id: r6
     kind: preference
     owner: user
@@ -87,8 +87,7 @@ rationale:
       runs live against a backend, including every row of the
       convergence table, and the document is driven in its playground.
       What the Dart client knows about Keep is written down in the
-      core's own pages and in its tests, so its underside is deleted
-      when the shell is re-plumbed. The phone build chain — the Android
+      core's own pages and in its tests. The phone build chain — the Android
       cross build, the C in `reqwest`'s TLS, the iOS framework — is the
       least proven part of the plan, and its problems are cheaper found
       early. Whichever shell runs first shapes the facade and the other
@@ -214,9 +213,6 @@ derives_from:
 binds:
   - mobile/lib/**
   - mobile/doc/architecture.md
-  - frontend/lib/**
-  - frontend/doc/architecture.md
-  - frontend/Dockerfile
   - docker-compose.yml
   - doc/architecture/deployment.md
   - core/**
@@ -308,8 +304,8 @@ masonry each draws is its own, fed windows in order.
 The core runs in a Web Worker, and the page talks to it by messages. This
 is not a preference: synchronous access handles on the origin private
 file system exist only in a worker, and the Argon2 unlock must not block
-the page. Both need the isolation headers the web image already sends.
-Storage and crypto therefore never touch the main thread, which is what
+the page. Both need the isolation headers. Storage and crypto therefore
+never touch the main thread, which is what
 [ADR-0037](0037-web-is-a-supported-target.md) measured its way around.
 
 What ADR-0037 settled about the browser and this record keeps: web is a
@@ -322,13 +318,11 @@ drops: drift over sqlite3 wasm, and the unlock on the main thread.
 
 ## The phones
 
-The Flutter shell keeps its screens' knowledge and loses its underside:
-the Dart domain, data, sync and crypto are deleted when the shell is
-re-plumbed. Widget tests fake a hand-written Dart interface in front of
-the generated bindings, so the fakes stay fakes. iOS is a target for the
-first time; the keychain is a port the shell fills, and the picker is
-the shell's own — it hands the core the bytes it picked with the size
-its platform decoder measured, so nothing calls back into a shell.
+Widget tests fake a hand-written Dart interface in front of the generated
+bindings, so the fakes stay fakes. iOS is a target for the first time;
+the keychain is a port the shell fills, and the picker is the shell's
+own — it hands the core the bytes it picked with the size its platform
+decoder measured, so nothing calls back into a shell.
 
 ## One writer, and what it serialises
 

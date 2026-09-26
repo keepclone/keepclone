@@ -69,8 +69,8 @@ has found the purge.
 ```yaml
 trap:
   binds:
-    - frontend/lib/notes/domain/**
-    - frontend/lib/notes/data/**
+    - core/crates/keepclone-document/src/model.rs
+    - core/crates/keepclone-core/src/application/views.rs
 ```
 
 Trash retention was measured from `updated_at` because trashing happened to

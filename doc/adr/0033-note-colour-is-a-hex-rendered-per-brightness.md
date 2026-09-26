@@ -29,7 +29,7 @@ rationale:
       ships render from a light/dark pair table rather than from a formula.
       One record per swatch carrying both, because two parallel lists is the
       drift a table like this dies of.
-    evidence: ../../frontend/lib/core/theme/note_palette.dart
+    evidence: ../../mobile/lib/notes/colour/note_palette.dart
   - id: r4
     kind: empirical
     claim: >-
@@ -38,7 +38,7 @@ rationale:
       `onSurface` clears 4.5:1 over every hue in the dark scheme. It reaches
       4.69:1 at 0.20 and 4.49:1 at 0.205, and the worst hue is 60 -- pure
       yellow, which is what an importer is most likely to send.
-    evidence: ../../frontend/test/core/control_chrome_contrast_test.dart
+    evidence: ../../mobile/lib/notes/colour/note_palette.dart
   - id: r5
     kind: logical
     claim: >-
@@ -99,16 +99,13 @@ depends_on: [ADR-0026]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0033
 binds:
-  - frontend/lib/core/theme/note_palette.dart
-  - frontend/lib/notes/**
-  - frontend/doc/architecture/notes-list.md
-  - frontend/doc/architecture/editor-screen.md
-  - frontend/doc/architecture/trash.md
+  - mobile/lib/notes/**
+  - mobile/doc/architecture/notes-list.md
+  - mobile/doc/architecture/editor.md
   - doc/architecture/records.md
 detail:
-  - frontend/doc/architecture/editor-screen.md
-  - frontend/doc/architecture/notes-list.md
-  - frontend/doc/architecture/trash.md
+  - mobile/doc/architecture/editor.md
+  - mobile/doc/architecture/notes-list.md
 ---
 
 # ADR-0033: A note's colour is a hex on the record, rendered per brightness

@@ -46,11 +46,10 @@ alternatives:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0017
 binds:
-  - frontend/lib/notes/data/labels_table.dart
-  - frontend/lib/notes/domain/label_entry.dart
-  - frontend/doc/architecture/labels.md
+  - core/crates/keepclone-document/src/account/labels.rs
+  - mobile/doc/architecture/labels.md
 detail:
-  - frontend/doc/architecture.md
+  - mobile/doc/architecture/labels.md
 ---
 
 # ADR-0017: Labels are entities locally; label sync is deferred

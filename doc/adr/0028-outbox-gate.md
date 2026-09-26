@@ -64,10 +64,6 @@ depends_on: [ADR-0013]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0028
 binds:
-  - frontend/lib/sync/domain/outbox_hold.dart
-  - frontend/lib/sync/domain/sync_engine.dart
-  - frontend/lib/sync/domain/sync_failure.dart
-  - frontend/doc/architecture/outbox-gate.md
   - core/crates/keepclone-sync/src/seal.rs
   - core/crates/keepclone-sync/src/push.rs
   - core/crates/keepclone-core/src/application/rows.rs

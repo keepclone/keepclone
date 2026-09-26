@@ -66,8 +66,7 @@ alternatives:
 binds:
   - core/crates/keepclone-storage/src/lib.rs
   - core/doc/architecture/storage.md
-  - frontend/lib/sync/data/snapshot_queue.dart
-  - frontend/lib/sync/data/scheduled_snapshots_table.dart
+  - core/crates/keepclone-sync/src/store.rs
   - doc/architecture/history.md
   - backend/src/main/kotlin/com/keepclone/backend/account/AccountStorage.kt
   - backend/src/main/kotlin/com/keepclone/backend/account/AccountStorageService.kt

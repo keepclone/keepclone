@@ -46,7 +46,7 @@ rationale:
       healthy connection: the loop is a fixed five seconds and a whole
       flush against a nearby server finishes well under one. The floor is
       not polish, it is what makes the state visible at all.
-    evidence: ../../frontend/lib/sync/domain/sync_scheduler.dart
+    evidence: ../../core/crates/keepclone-core/src/application/sync.rs
   - id: r6
     kind: logical
     claim: >-
@@ -126,15 +126,11 @@ depends_on: [ADR-0024, ADR-0028]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0032
 binds:
-  - frontend/lib/sync/domain/sync_status.dart
-  - frontend/lib/sync/domain/sync_activity.dart
-  - frontend/lib/sync/domain/sync_activity_latch.dart
-  - frontend/lib/sync/presentation/**
-  - frontend/doc/architecture/sync-status.md
   - core/crates/keepclone-core/src/application/status.rs
+  - mobile/lib/sync/**
+  - mobile/doc/architecture/sync.md
 detail:
-  - frontend/doc/architecture/sync-status.md
-  - frontend/doc/architecture.md
+  - mobile/doc/architecture/sync.md
 ---
 
 # ADR-0032: Sync is reported on two axes — what it is doing, and whether it can

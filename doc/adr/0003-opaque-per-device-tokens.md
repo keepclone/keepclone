@@ -60,7 +60,7 @@ alternatives:
 #   cairn adr graph ADR-0003
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/auth/**
-  - frontend/lib/auth/**
+  - core/crates/keepclone-core/src/enrolment.rs
   - backend/doc/architecture/authentication.md
 detail:
   - backend/doc/architecture.md

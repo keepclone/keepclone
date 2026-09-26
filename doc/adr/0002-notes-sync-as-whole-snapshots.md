@@ -45,8 +45,6 @@ alternatives:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0002
 binds:
-  - frontend/lib/sync/**
-  - frontend/lib/notes/domain/note_snapshot.dart
   - doc/architecture/wire-contract.md
 detail:
   - doc/architecture.md

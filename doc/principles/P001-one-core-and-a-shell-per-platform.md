@@ -50,8 +50,8 @@ alternatives:
 # Reverse edges are derived, never written:
 #   cairn adr graph P001
 binds:
-  - frontend/lib/**
-  - frontend/doc/architecture.md
+  - mobile/lib/**
+  - mobile/doc/architecture.md
   - doc/architecture.md
 ---
 

@@ -60,12 +60,11 @@ refines: [ADR-0016, ADR-0018, ADR-0038]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0023
 binds:
-  - frontend/lib/sync/domain/record_gateway.dart
-  - frontend/lib/sync/domain/record_handler.dart
-  - frontend/lib/*/domain/*_record_handler.dart
-  - frontend/doc/architecture/record-gateway.md
+  - core/crates/keepclone-sync/src/apply.rs
+  - core/crates/keepclone-sync/src/records.rs
+  - core/doc/architecture/sync.md
 detail:
-  - frontend/doc/architecture.md
+  - core/doc/architecture/sync.md
 ---
 
 # ADR-0023: Features reach the wire through one record gateway

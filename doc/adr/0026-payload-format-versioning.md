@@ -66,8 +66,6 @@ depends_on: [ADR-0024, ADR-0016]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0026
 binds:
-  - frontend/lib/sync/domain/payload_format.dart
-  - frontend/lib/sync/data/applied_record_formats_table.dart
   - doc/architecture/versioning.md
   - core/crates/keepclone-sync/src/header.rs
 detail:

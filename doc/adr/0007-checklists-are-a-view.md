@@ -110,15 +110,12 @@ depends_on: [ADR-0006]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0007
 binds:
-  - frontend/lib/notes/domain/note_content.dart
-  - frontend/lib/notes/domain/checklist_view.dart
-  - frontend/lib/notes/domain/checklist_order.dart
-  - frontend/lib/notes/domain/document_preview.dart
-  - frontend/lib/notes/domain/note_preview.dart
-  - frontend/lib/notes/presentation/note_editor/**
-  - frontend/lib/notes/presentation/preview/**
+  - core/crates/keepclone-document/src/editor/checklist.rs
+  - core/crates/keepclone-core/src/application/preview.rs
+  - mobile/lib/notes/editor/**
+  - mobile/lib/notes/list/preview/**
 detail:
-  - frontend/doc/architecture/editor-screen.md
+  - mobile/doc/architecture/editor.md
 ---
 
 # ADR-0007: Checklists are a view over one content model, not a second note kind

@@ -26,8 +26,6 @@ alternatives:
 binds:
   - mobile/.fvmrc
   - mobile/pubspec.yaml
-  - frontend/.fvmrc
-  - frontend/pubspec.yaml
   - backend/build.gradle.kts
   - backend/Dockerfile
   - core/rust-toolchain.toml

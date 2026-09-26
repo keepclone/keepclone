@@ -63,14 +63,11 @@ depends_on: [ADR-0023]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0024
 binds:
-  - frontend/lib/sync/data/quarantine_repository.dart
-  - frontend/lib/sync/domain/sync_engine.dart
-  - frontend/lib/sync/domain/unreadable_record.dart
-  - frontend/doc/architecture/sync-engine.md
+  - core/doc/architecture/sync.md
   - core/crates/keepclone-sync/src/apply.rs
   - core/crates/keepclone-core/src/application/rows.rs
 detail:
-  - frontend/doc/architecture.md
+  - core/doc/architecture/sync.md
   - doc/encryption.md
 ---
 
