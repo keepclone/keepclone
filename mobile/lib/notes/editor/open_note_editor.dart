@@ -597,8 +597,8 @@ class OpenNoteEditor extends ChangeNotifier {
 
   /// A value the platform reported while the note takes no edit: it
   /// is not sent, and the field goes back to what the shell last
-  /// accepted, its region cleared. The fields are read-only by then, so this is the
-  /// value that crossed the lock on its way in.
+  /// accepted, its region cleared. The fields are read-only by then, so
+  /// this is the value that crossed the lock on its way in.
   void _putBackBody() {
     if (body.text == _shown && !body.isComposing) {
       return;

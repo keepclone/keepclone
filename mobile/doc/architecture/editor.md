@@ -672,7 +672,7 @@ pass ran waits behind it and is refused. Where anything but a caret move
 was refused since the note was last drawn, the sentence adds "What you
 typed last could not be kept."
 
-## A read no second read cures locks the editor
+## A read no second read cures, or a core that does not answer, locks the editor
 
 ```yaml
 trap:
@@ -715,8 +715,11 @@ a refused caret hold:
 **The lock is a state beside `trashed` and `gone`:** `readRefusal`,
 the failure kept so the screen can choose its sentence. While it is set
 `acceptsEdits` is false, no reconcile runs — an act refused after it
-lands asks nothing — and the fields are put back with no region, as the
-trash's lock leaves them. Only `_show`, a read that answered, clears it,
+lands asks nothing — and the fields lose their region and keep what
+they show, a character the core never took included: a locked note
+still allows selection, so what was lost stays visible to be copied
+out, and writing the note back over it would destroy the only copy.
+Only `_show`, a read that answered, clears it,
 and after the first draw nothing asks for one: back is the way out, and
 opening the note again is the retry. It is logged once at warning, by
 the failure's case and never its message. No timer, no count: the bound
@@ -726,22 +729,65 @@ Any new path that reads the note must send its refusal through
 `_readRefused`, not `_afterRefusal`; the acts' path wants a read, and a
 read that wants a read is where the loop comes from.
 
+**The second cause is trouble: a failure that is not a refusal.** The
+core not answering (`CoreUnavailable` — after the draw, `Stopped`: the
+actor's thread is gone, every later command answers the same, and
+nothing in the shell starts it again) or answering what the command
+cannot have (`CoreAnsweredOtherwise`, a shell and core out of step,
+the same every time). Neither is cured by asking again, which is what
+the lock rests on, so both causes lock the same way: `unreadable` is
+true while `readRefusal` **or** `trouble` is set, and it is the one
+predicate `acceptsEdits`, the reconcile gate, the session's meta writes
+and the screen read. `_show` clears both. Which of the editor's asks
+lock on trouble after the draw:
+
+```yaml
+locks, the act lost where it carried one:
+  a keystroke's or caret move's Edit (a caret move carries nothing);
+  the reconcile's OpenNote, Note and ResolveCaret; refresh; readAgain
+  (answers null) and labelsOnFile (answers none); every button act —
+  _operation (checklist, marks, headings), _rewind (undo, redo),
+  _changed (pin, archive, colour, labels, restore; answers null).
+  None of them throws: the screen calls them unawaited
+locks, and still throws:
+  a picture's attach or remove — the pick says what did not go on,
+  per picture, after the lock has said why, and the rest of the pick
+  is not sent; the read after a picture that went on locks as any
+  repaint does
+locks on CoreUnavailable alone:
+  a caret hold. The core is gone for the rest of the process, and an
+  editor left editable would send the next keystroke into it and lose
+  it; anything else a hold meets carries nothing written and is logged
+  once at warning
+does not lock:
+  the ways out (leave, the trash, delete forever) — B153's
+```
+
+The lock by trouble is logged once at severe, with the error, whose
+`toString` names cases and never note text; the first trouble is the
+one kept. Before the first draw trouble is what it was: "This note
+could not be opened." with Try again.
+
 The screen follows the lock as it follows the trash: the focus goes,
 the formatting strip closes, and the sentence is said once — "This
 device is no longer signed in, so this note cannot be edited." for
 `NoAccount`, `AccountNotOpen` and `SignedOut`, "This note could not be
-read, so it cannot be edited." for anything else, with "What you typed
-last could not be kept." when an act was refused since the last draw. A
+read, so it cannot be edited." for any other refusal, "The app could
+not reach its own core, so this note cannot be edited." for trouble
+(a refusal's sentence wins where both are set), with "What you typed
+last could not be kept." when an act was lost since the last draw. A
 tap on the note or a greyed control says it again, and so do the more
 sheet's Delete and Labels, which the lock does not swap out as the
 trash's does. A write the editor's session would send from a sheet left
 open when the lock landed — a colour from the palette — is not sent:
 every meta write through the session reads the lock. The label sheet
 writes over the screen's client (above) and does not. **Before the
-first draw the lock is not said**: the screen shows "This note could not
-be opened." with Try again in place of the note, as for a first read
-that failed, a greyed control says nothing, and Try again is the
-person's retry. The account being gone
+first draw the lock is not said on its own**: the screen shows "This
+note could not be opened." with Try again in place of the note, a
+greyed control says nothing, and Try again is the person's retry. Only
+the more sheet's Delete and Labels say the lock's sentence then — the
+refusal's, or the core's when the first read met trouble; what Delete
+should say before the first read is `B140`'s. The account being gone
 does not close the editor here; in-app sign-out already pops every
 route, and an editor left over the connect screen by the server's drop
 is `B069`'s.
