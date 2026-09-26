@@ -22,6 +22,8 @@
 //! deletes are already queued for every address it named, so the copy
 //! takes none of them.
 
+use std::collections::BTreeSet;
+
 use keepclone_crypto::blob_envelope::{open_blob, seal_blob};
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_envelope::RecordSealError;
@@ -36,6 +38,7 @@ use crate::blobs;
 use crate::change_id::new_random_id;
 use crate::engine::NoteRowDecodes;
 use crate::header::RecordType;
+use crate::note_index::{self, Walker};
 use crate::status::error_types;
 use crate::store::{self, NoticeRow, RecordRow};
 
@@ -131,13 +134,15 @@ pub(crate) fn deleted_elsewhere(
     keep_as_copy(db, device, kept, now_millis)
 }
 
-/// Who a fork writes as: this device's peer id and keys, and where it
-/// counts a note row it decodes.
+/// Who a fork writes as: this device's peer id and keys, where it counts
+/// a note row it decodes, and the records a shell holds open, whose
+/// entries in the device's index it neither reads nor writes.
 #[derive(Clone, Copy)]
 pub(crate) struct Device<'a> {
     pub(crate) peer: u64,
     pub(crate) keyring: &'a Keyring,
     pub(crate) note_rows: &'a NoteRowDecodes,
+    pub(crate) open_records: &'a BTreeSet<String>,
 }
 
 /// Whether this device holds a change of the record the account has not
@@ -297,18 +302,44 @@ fn resealed(
 /// A rank sorting before every note's (ADR-0015). `None` when the lowest
 /// is a rank this build cannot insert before: the copy then keeps the
 /// note's own rank and stands beside it.
+///
+/// Every closed note's rank is read from the device's index; a note a
+/// shell holds open is decoded from its row, and no kept copy is read
+/// inside a pull.
 fn rank_above_every_note(
     db: &Connection,
     device: Device<'_>,
 ) -> Result<Option<String>, SyncError> {
+    let walker = Walker {
+        peer: device.peer,
+        rows: device.note_rows,
+        open: device.open_records,
+        kept: None,
+    };
     let mut lowest: Option<String> = None;
-    for row in store::records_of_type(db, RecordType::Note.wire_name())? {
-        let note = device.note_rows.note(device.peer, &row.document)?;
-        if let Some(MetaValue::Text(rank)) = note.meta(MetaKey::Rank)
+    for held in note_index::notes(db, walker)? {
+        let rank = match held.note {
+            Some(note) => note.meta.get(&MetaKey::Rank).cloned(),
+            None => open_rank(db, device, &held.note_id)?,
+        };
+        if let Some(MetaValue::Text(rank)) = rank
             && lowest.as_ref().is_none_or(|current| rank < *current)
         {
             lowest = Some(rank);
         }
     }
     Ok(rank_between(None, lowest.as_deref()).ok())
+}
+
+/// The rank of a note a shell holds open, decoded from its row.
+fn open_rank(
+    db: &Connection,
+    device: Device<'_>,
+    note_id: &str,
+) -> Result<Option<MetaValue>, SyncError> {
+    let Some(row) = store::record(db, note_id)? else {
+        return Ok(None);
+    };
+    let note = device.note_rows.note(device.peer, &row.document)?;
+    Ok(note.meta(MetaKey::Rank))
 }

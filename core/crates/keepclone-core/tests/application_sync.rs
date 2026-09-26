@@ -2171,12 +2171,12 @@ fn a_tick_that_moves_nothing_decodes_the_open_note_not_at_all() {
     assert_eq!(decoded, 0);
 }
 
-/// **A transfer that leaves every picture's delivery as it was rebuilds
-/// no view**: a card's only input a transfer can move is what this
-/// device still owes. What it decodes is its one walk of the notes and
-/// the count of pictures not on this device, each note once.
+/// **A transfer that leaves every picture's delivery as it was decodes
+/// no note**: its one walk of the notes and the count of pictures not on
+/// this device read the device's index, which the view opened before it
+/// and the pass's reprojection filled.
 #[test]
-fn a_transfer_that_moves_no_picture_decodes_each_note_for_its_walk_and_count() {
+fn a_transfer_that_moves_no_picture_decodes_no_note_once_indexed() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
     open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
@@ -2187,5 +2187,5 @@ fn a_transfer_that_moves_no_picture_decodes_each_note_for_its_walk_and_count() {
 
     send(&mut shell, Command::TransferPass);
 
-    assert_eq!(shell.note_rows_decoded() - before, 2 * 2);
+    assert_eq!(shell.note_rows_decoded() - before, 0);
 }

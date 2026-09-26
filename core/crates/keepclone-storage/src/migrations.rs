@@ -121,6 +121,43 @@ const MIGRATIONS: &[&str] = &[
     ); \
     CREATE INDEX sync_waiting_record ON sync_waiting (record_id); \
     ALTER TABLE sync_records DROP COLUMN pending_import",
+    // 0007: what each held note says, derived from its row so that a
+    // view need not decode every note (keepclone-sync's note_index.rs
+    // gives the columns their meaning). Readers fill an entry; no writer
+    // does. The triggers take an entry away inside the transaction that
+    // inserts, rewrites or deletes its row, so an entry cannot outlive
+    // the bytes it was derived from, whichever path wrote them
+    // (core/doc/architecture/storage.md, "A derived table is invalidated
+    // by the database, never by its writers"). A write that changes
+    // flags only leaves the document, and so the entry, alone.
+    "CREATE TABLE note_index (\
+        record_id TEXT PRIMARY KEY, \
+        updated_at INTEGER, \
+        note TEXT NOT NULL\
+    ); \
+    CREATE TABLE note_index_addresses (\
+        record_id TEXT NOT NULL, \
+        position INTEGER NOT NULL, \
+        address TEXT NOT NULL, \
+        PRIMARY KEY (record_id, position)\
+    ); \
+    CREATE TRIGGER note_index_forget_inserted AFTER INSERT ON sync_records \
+    BEGIN \
+        DELETE FROM note_index WHERE record_id = new.record_id; \
+        DELETE FROM note_index_addresses WHERE record_id = new.record_id; \
+    END; \
+    CREATE TRIGGER note_index_forget_rewritten \
+        AFTER UPDATE OF document ON sync_records \
+        WHEN old.document IS NOT new.document \
+    BEGIN \
+        DELETE FROM note_index WHERE record_id = old.record_id; \
+        DELETE FROM note_index_addresses WHERE record_id = old.record_id; \
+    END; \
+    CREATE TRIGGER note_index_forget_deleted AFTER DELETE ON sync_records \
+    BEGIN \
+        DELETE FROM note_index WHERE record_id = old.record_id; \
+        DELETE FROM note_index_addresses WHERE record_id = old.record_id; \
+    END",
 ];
 
 /// The version a freshly migrated file carries.

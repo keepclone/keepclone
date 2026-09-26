@@ -542,9 +542,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// Every card a view over `sort` and `filter` holds, in its order.
     ///
     /// It reads every note the device stores and builds a card for each
-    /// one the filter admits. That is a walk of the account per
-    /// projection; it is what the baseline costs, and an index is where
-    /// it stops being acceptable.
+    /// one the filter admits: a walk of the account per projection, over
+    /// the device's index of what each note says, so a note is decoded
+    /// only when its row changed since a reader last met it
+    /// ([`Account::notes`]).
     fn project(
         &mut self,
         sort: &ViewSort,

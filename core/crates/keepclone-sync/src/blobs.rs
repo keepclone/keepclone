@@ -21,12 +21,11 @@
 use std::collections::BTreeSet;
 
 use keepclone_crypto::blob_envelope::is_address;
-use keepclone_document::{Document, LoroDocument};
 use keepclone_storage::rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::SyncError;
-use crate::engine::{KeptDocuments, NoteRowDecodes};
 use crate::header::RecordType;
+use crate::note_index::{self, Walker};
 use crate::store;
 
 /// What the account holds at an address, as this device last learned.
@@ -389,11 +388,9 @@ pub(crate) struct Freed {
 /// never a delete on the account.
 pub(crate) fn free_unnamed(
     db: &Connection,
-    peer: u64,
-    rows: &NoteRowDecodes,
-    kept: &KeptDocuments,
+    walker: Walker<'_>,
 ) -> Result<Freed, SyncError> {
-    let notes = notes_naming(db, peer, rows, kept)?;
+    let notes = notes_naming(db, walker)?;
     let named = notes.named();
     let owed: BTreeSet<String> = owed_deletes(db)?.into_iter().collect();
     let mut count = 0;
@@ -451,71 +448,34 @@ impl NotesNaming {
     }
 }
 
-/// The one walk of the notes: each decoded from its row, except the note
-/// `kept` still describes — the one a shell holds open, whose row keeps
-/// every change since its last compaction and costs more to decode with
-/// every keystroke. That one is read from the copy, in place.
+/// The one walk of the notes, over the device's index
+/// (`note_index.rs`): a closed note reads its addresses there, and one
+/// the index does not hold yet is decoded and written into it. The note
+/// a shell holds open is read from the kept copy while it describes the
+/// row — its row keeps every change since its last compaction and costs
+/// more to decode with every keystroke — and decoded otherwise.
 fn notes_naming(
     db: &Connection,
-    peer: u64,
-    rows: &NoteRowDecodes,
-    kept: &KeptDocuments,
+    walker: Walker<'_>,
 ) -> Result<NotesNaming, SyncError> {
-    let mut notes = Vec::new();
-    for row in store::records_of_type(db, RecordType::Note.wire_name())? {
-        if row.document.is_empty() {
-            continue;
-        }
-        let naming = match kept.note_describing(&row.record_id, &row.document) {
-            Some(note) => naming_of(note),
-            None => naming_of(&rows.note(peer, &row.document)?),
-        };
-        notes.push(naming);
-    }
+    let notes = note_index::naming(db, walker, None)?;
     Ok(NotesNaming { notes })
 }
 
-fn naming_of(note: &LoroDocument) -> (Option<i64>, Vec<String>) {
-    (note.updated_at(), addresses_named_by(note))
-}
-
 /// Every address the notes this device holds name, trashed ones included
-/// (ADR-0014 §8). A note the device has deleted names nothing.
+/// (ADR-0014 §8), read as [`notes_naming`] reads them. A note the device
+/// has deleted names nothing.
 pub(crate) fn addresses_notes_name(
     db: &Connection,
-    peer: u64,
-    rows: &NoteRowDecodes,
+    walker: Walker<'_>,
 ) -> Result<BTreeSet<String>, SyncError> {
-    let mut named = BTreeSet::new();
-    for row in store::records_of_type(db, RecordType::Note.wire_name())? {
-        if row.document.is_empty() {
-            continue;
-        }
-        let note = rows.note(peer, &row.document)?;
-        named.extend(addresses_named_by(&note));
-    }
-    Ok(named)
-}
-
-/// The addresses a note names, a misshapen one left out.
-///
-/// An entry arrives inside a record another device sealed, and its hash
-/// is what a blob's URL, a delete's debt and a download are built from:
-/// a string that is not an address names no blob anywhere (ADR-0014 §2),
-/// so this device neither asks the account for it nor owes it anything.
-fn addresses_named_by(note: &LoroDocument) -> Vec<String> {
-    note.attachments()
-        .into_iter()
-        .map(|entry| entry.hash)
-        .filter(|hash| is_address(hash))
-        .collect()
+    Ok(notes_naming(db, walker)?.named())
 }
 
 /// The addresses of a single note, for the delete its removal owes.
 fn addresses_of_note(
     db: &Connection,
-    peer: u64,
-    rows: &NoteRowDecodes,
+    walker: Walker<'_>,
     note_id: &str,
 ) -> Result<Vec<String>, SyncError> {
     let Some(row) = store::record(db, note_id)? else {
@@ -526,23 +486,22 @@ fn addresses_of_note(
     {
         return Ok(Vec::new());
     }
-    let note = rows.note(peer, &row.document)?;
-    Ok(addresses_named_by(&note))
+    let note = walker.rows.note(walker.peer, &row.document)?;
+    Ok(note_index::addresses_named_by(&note))
 }
 
 /// A note is leaving this device: every blob it names is owed a delete
 /// (ADR-0014 §5), unless a note that stays names the same address.
 pub(crate) fn queue_deletes_of_note(
     db: &Connection,
-    peer: u64,
-    rows: &NoteRowDecodes,
+    walker: Walker<'_>,
     note_id: &str,
 ) -> Result<(), SyncError> {
-    let leaving = addresses_of_note(db, peer, rows, note_id)?;
+    let leaving = addresses_of_note(db, walker, note_id)?;
     if leaving.is_empty() {
         return Ok(());
     }
-    let kept = addresses_other_notes_name(db, peer, rows, note_id)?;
+    let kept = addresses_other_notes_name(db, walker, note_id)?;
     for address in leaving {
         if !kept.contains(&address) {
             queue_delete(db, &address)?;
@@ -554,37 +513,31 @@ pub(crate) fn queue_deletes_of_note(
 /// What every note but `note_id` names.
 fn addresses_other_notes_name(
     db: &Connection,
-    peer: u64,
-    rows: &NoteRowDecodes,
+    walker: Walker<'_>,
     note_id: &str,
 ) -> Result<BTreeSet<String>, SyncError> {
-    let mut named = BTreeSet::new();
-    for row in store::records_of_type(db, RecordType::Note.wire_name())? {
-        if row.record_id == note_id || row.document.is_empty() {
-            continue;
-        }
-        let note = rows.note(peer, &row.document)?;
-        named.extend(addresses_named_by(&note));
-    }
-    Ok(named)
+    let named = note_index::naming(db, walker, Some(note_id))?;
+    Ok(named
+        .into_iter()
+        .flat_map(|(_, addresses)| addresses)
+        .collect())
 }
 
 /// How many pictures the notes on this device name and this device holds
 /// no bytes for. A count rather than a size, because an attachment entry
 /// carries no byte length.
 ///
-/// It runs after every writing command, so the note `kept` still
-/// describes, the one a shell holds open, is read from that copy: its row
-/// keeps every change since its last compaction, and decoding it would
-/// cost more with every keystroke. Every other row is decoded.
+/// It runs after every writing command, so it reads the notes as the
+/// one walk does: a closed note from the device's index, and the one a
+/// shell holds open from the kept copy, since its row keeps every change
+/// since its last compaction and decoding it would cost more with every
+/// keystroke.
 pub(crate) fn not_on_device(
     db: &Connection,
-    peer: u64,
-    rows: &NoteRowDecodes,
-    kept: &KeptDocuments,
+    walker: Walker<'_>,
 ) -> Result<usize, SyncError> {
     let mut missing = 0;
-    for address in notes_naming(db, peer, rows, kept)?.named() {
+    for address in notes_naming(db, walker)?.named() {
         if !holds_bytes(db, &address)? {
             missing += 1;
         }

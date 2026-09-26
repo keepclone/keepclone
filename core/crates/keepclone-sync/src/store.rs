@@ -26,6 +26,10 @@
 //!                  log, and the account's state
 //! sync_notices:    a copy a fork made, until the shell acknowledges it
 //! ```
+//!
+//! Migration 0007's `note_index` and `note_index_addresses` hold what
+//! each note says, derived from `sync_records.document`; they are
+//! `note_index.rs`'s, and nothing here writes them.
 
 use keepclone_storage::rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -153,6 +157,20 @@ pub fn records_of_type(
     );
     let mut statement = db.prepare(&sql)?;
     let rows = statement.query_map(params![record_type], record_from)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The ids of every record of `record_type` this device holds and has
+/// not deleted, in id order, read without a document.
+pub fn record_ids_of_type(
+    db: &Connection,
+    record_type: &str,
+) -> Result<Vec<String>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT record_id FROM sync_records WHERE type = ?1 \
+         AND tombstoned = 0 ORDER BY record_id",
+    )?;
+    let rows = statement.query_map(params![record_type], |row| row.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 

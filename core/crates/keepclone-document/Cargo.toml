@@ -11,6 +11,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# The model's derives only: the sync crate keeps a note as read in a
+# device-local index (core/doc/architecture/storage.md).
+serde = { workspace = true }
 thiserror = { workspace = true }
 # ADR-0039: the one CRDT crate, pinned exactly (ADR-0010). Only this
 # manifest and src/loro/ may name it; the editor speaks to the trait.

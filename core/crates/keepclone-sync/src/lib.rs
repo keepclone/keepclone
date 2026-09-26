@@ -14,6 +14,8 @@
 //! compact  a note's local history cut back to the horizon
 //! apply    a pulled row applied or held; the quarantine retried
 //! blobs    a note's pictures on this device: the tables and their rules
+//! note_index  what each note says, filled by readers, emptied by the
+//!          database: every walk of the notes reads it
 //! transfer the free, the uploads and the downloads, beside the flush
 //! header   what is sealed: a header, then the document's bytes
 //! records  a record's document, by its type
@@ -38,6 +40,7 @@ mod fetch;
 mod fork;
 pub mod header;
 mod http;
+mod note_index;
 mod pass;
 mod peer;
 pub mod ports;
@@ -62,6 +65,7 @@ pub use fork::{DELETED_ELSEWHERE_CAUSE, HORIZON_CAUSE};
 pub use header::{GENERATION, RecordType};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use http::native::NativeHttp;
+pub use note_index::HeldNote;
 pub use pass::{EXIT_WITHOUT_PULL_MARGIN_MILLIS, HORIZON_MILLIS};
 pub use ports::{
     Carries, Clock, Http, Method, Request, RequestBounds, Response, Unreachable,

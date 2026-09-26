@@ -1485,6 +1485,7 @@ name = "keepclone-document"
 version = "0.1.0"
 dependencies = [
  "loro",
+ "serde",
  "thiserror 2.0.20",
 ]
 

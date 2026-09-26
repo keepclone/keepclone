@@ -13,8 +13,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
+
 /// A line's heading level: Keep's two, or none.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 pub enum Heading {
     #[default]
     None,
@@ -75,7 +79,18 @@ pub enum LineAttribute {
 }
 
 /// An inline mark a run of characters carries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+)]
 pub enum Mark {
     Bold,
     Italic,
@@ -96,7 +111,9 @@ impl Mark {
 }
 
 /// The marks one run of characters carries, all three answered at once.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 pub struct Marks {
     pub bold: bool,
     pub italic: bool,
@@ -127,7 +144,7 @@ impl Marks {
 }
 
 /// A run of characters carrying one set of marks.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
     pub text: String,
     pub marks: Marks,
@@ -135,7 +152,10 @@ pub struct Span {
 
 /// A line's characters: runs, each with its marks. Indices into it count
 /// characters (Unicode scalar values), never bytes.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// Serialised as its spans, already joined: what is read back is what
+/// [`RichText::from_spans`] built.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RichText {
     spans: Vec<Span>,
 }
@@ -234,7 +254,7 @@ impl RichText {
 
 /// One line of the body: its characters, and the attributes its `\n`
 /// carries.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
     pub text: RichText,
     pub heading: Heading,
@@ -607,7 +627,18 @@ impl Checklist {
 pub struct Anchor(pub(crate) Vec<u8>);
 
 /// The note's last-writer-wins registers (ADR-0039's `meta`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+)]
 pub enum MetaKey {
     Pinned,
     Archived,
@@ -657,7 +688,7 @@ impl MetaKey {
 /// A register's value. Which variant a key takes is the caller's
 /// contract (`pinned` a bool, `rank` text, `trashed_at` an integer); the
 /// document stores what it is given.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MetaValue {
     Bool(bool),
     Integer(i64),
@@ -667,7 +698,7 @@ pub enum MetaValue {
 /// A blob reference (ADR-0034's entry): the sealed blob's address and
 /// what a card needs to lay it out before it arrives. `width` and
 /// `height` are for pictures; an audio attachment carries neither.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentRef {
     pub hash: String,
     pub mime: String,
@@ -679,7 +710,11 @@ pub struct AttachmentRef {
 pub type Timestamp = i64;
 
 /// The whole note, read at once.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// Serialisable because the sync crate keeps it, as read, in a
+/// device-local index beside the note's row; a change to its shape
+/// empties that index (`core/doc/architecture/storage.md`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
     pub title: String,
     pub meta: BTreeMap<MetaKey, MetaValue>,

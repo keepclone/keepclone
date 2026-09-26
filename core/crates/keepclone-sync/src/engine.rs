@@ -17,6 +17,7 @@ use crate::SyncError;
 use crate::apply::Reader;
 use crate::blobs::{self, BlobState, Undelivered};
 use crate::header::RecordType;
+use crate::note_index::{self, HeldNote, Walker};
 use crate::peer;
 use crate::ports::{Clock, Http};
 use crate::records::RecordDocument;
@@ -194,7 +195,7 @@ impl NoteRowDecodes {
         })
     }
 
-    fn count(&self) -> u64 {
+    pub(crate) fn count(&self) -> u64 {
         self.0.load(Ordering::Relaxed)
     }
 }
@@ -548,16 +549,35 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         }
     }
 
-    /// The ids of every record of `record_type` this device holds.
+    /// The ids of every record of `record_type` this device holds, in id
+    /// order. Reads the id column alone.
     pub fn record_ids(
         &mut self,
         record_type: RecordType,
     ) -> Result<Vec<String>, SyncError> {
         let name = record_type.wire_name();
-        let rows = self
-            .storage
-            .transaction(|db| store::records_of_type(db, name))?;
-        Ok(rows.into_iter().map(|row| row.record_id).collect())
+        self.storage
+            .transaction(|db| store::record_ids_of_type(db, name))
+    }
+
+    /// Every note this device holds, trashed and archived ones included,
+    /// in id order: a closed one as its row reads, and one a shell holds
+    /// open by its id alone, for its session to answer.
+    ///
+    /// **A closed note is read from the device's index** and decodes
+    /// nothing; one the index does not hold, because its row changed
+    /// since a reader last met it, is decoded once and written there
+    /// (`note_index.rs`). So a view reprojected on every keystroke decodes
+    /// only what was written since the last one.
+    pub fn held_notes(&mut self) -> Result<Vec<HeldNote>, SyncError> {
+        let walker = Walker {
+            peer: self.peer,
+            rows: &self.note_rows,
+            open: &self.open_records,
+            kept: Some(&self.kept),
+        };
+        self.storage
+            .transaction(|db| note_index::notes(db, walker))
     }
 
     /// Stores an edit of an account record and schedules it: sealed once
@@ -712,13 +732,17 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// and the next pass asks the server to purge it. A note leaving the
     /// device owes the delete of every blob it names (ADR-0014 §5).
     pub fn delete_record(&mut self, record_id: &str) -> Result<(), SyncError> {
-        let peer = self.peer;
-        let rows = &self.note_rows;
+        let walker = Walker {
+            peer: self.peer,
+            rows: &self.note_rows,
+            open: &self.open_records,
+            kept: Some(&self.kept),
+        };
         self.storage.transaction(|db| {
             let Some(mut record) = store::record(db, record_id)? else {
                 return Ok(());
             };
-            blobs::queue_deletes_of_note(db, peer, rows, record_id)?;
+            blobs::queue_deletes_of_note(db, walker, record_id)?;
             store::forget_record(db, record_id)?;
             record.tombstoned = true;
             record.due_at = None;
@@ -772,18 +796,24 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let default_cadence = self.config.cadence_millis;
         let settings_id = self.settings_id.clone();
         let peer = self.peer;
-        let held = self.open_records.contains(note_id);
-        let kept = Kept::editing(&mut self.kept, held);
+        let open = &self.open_records;
+        let kept = &mut self.kept;
         let rows = &self.note_rows;
         self.storage.transaction(|db| {
             let cadence =
                 cadence_millis(db, peer, &settings_id, default_cadence)?;
             let edited = Edited::Note(edited);
             let due = now + cadence;
-            merge_edit(db, peer, rows, note_id, &edited, due, kept)?;
+            let editing = Kept::editing(&mut *kept, open.contains(note_id));
+            merge_edit(db, peer, rows, note_id, &edited, due, editing)?;
+            let walker = Walker {
+                peer,
+                rows,
+                open,
+                kept: Some(&*kept),
+            };
             if is_address(address)
-                && !blobs::addresses_notes_name(db, peer, rows)?
-                    .contains(address)
+                && !blobs::addresses_notes_name(db, walker)?.contains(address)
             {
                 blobs::queue_delete(db, address)?;
             }
@@ -826,7 +856,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 let due = now + cadence;
                 merge_edit(db, peer, rows, record_id, &edited, due, kept)?;
             }
-            let named = blobs::addresses_notes_name(db, peer, rows)?;
+            let walker = Walker {
+                peer,
+                rows,
+                open,
+                kept: Some(&*kept),
+            };
+            let named = blobs::addresses_notes_name(db, walker)?;
             for address in dropped {
                 if is_address(address) && !named.contains(address) {
                     blobs::queue_delete(db, address)?;
@@ -858,15 +894,19 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// How many pictures the notes on this device name and it holds no
-    /// bytes for: what a sync screen says. The note a shell holds open is
-    /// read from the copy its keystrokes keep rather than decoded from its
-    /// row, whose decode grows with every change the note holds.
+    /// bytes for: what a sync screen says. A closed note is read from the
+    /// device's index, and the note a shell holds open from the copy its
+    /// keystrokes keep rather than decoded from its row, whose decode
+    /// grows with every change the note holds.
     pub fn attachments_not_on_device(&mut self) -> Result<usize, SyncError> {
-        let peer = self.peer;
-        let kept = &self.kept;
-        let rows = &self.note_rows;
+        let walker = Walker {
+            peer: self.peer,
+            rows: &self.note_rows,
+            open: &self.open_records,
+            kept: Some(&self.kept),
+        };
         self.storage
-            .transaction(|db| blobs::not_on_device(db, peer, rows, kept))
+            .transaction(|db| blobs::not_on_device(db, walker))
     }
 
     /// What this device still owes the account, refused pictures
@@ -1041,6 +1081,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             settings_id: &self.settings_id,
             peer: self.peer,
             note_rows: &self.note_rows,
+            open_records: &self.open_records,
         };
         let resets = &mut self.reset_records;
         self.storage

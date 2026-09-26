@@ -404,6 +404,85 @@ fn clearing_the_account_data_leaves_the_schema_a_migration_would() {
     assert_eq!(row_count(&mut storage, "sync_cursor"), 1);
 }
 
+/// A note row and an index entry of it, as a reader leaves them.
+fn a_note_and_its_entry(storage: &mut Storage) {
+    storage
+        .transaction(|transaction| {
+            transaction.execute_batch(
+                "INSERT INTO sync_records (record_id, type, document) \
+                     VALUES ('a-note', 'note', x'01'); \
+                 INSERT INTO note_index (record_id, note) \
+                     VALUES ('a-note', '{}'); \
+                 INSERT INTO note_index_addresses \
+                     (record_id, position, address) \
+                     VALUES ('a-note', 0, 'an-address')",
+            )?;
+            Ok::<_, StorageError>(())
+        })
+        .unwrap();
+}
+
+fn run(storage: &mut Storage, sql: &str) {
+    storage
+        .transaction(|transaction| {
+            transaction.execute_batch(sql)?;
+            Ok::<_, StorageError>(())
+        })
+        .unwrap();
+}
+
+/// The index's two tables and three triggers (migration 0007) come to a
+/// file the step before left, and its rows stay.
+#[test]
+fn a_file_at_step_six_gains_the_note_index_and_keeps_its_rows() {
+    let location = temporary_location();
+    {
+        let mut storage = Storage::open(&location).unwrap();
+        storage.migrate().unwrap();
+        storage.set("device_name", "the laptop").unwrap();
+        run(
+            &mut storage,
+            "DROP TABLE note_index; DROP TABLE note_index_addresses; \
+             DROP TRIGGER note_index_forget_inserted; \
+             DROP TRIGGER note_index_forget_rewritten; \
+             DROP TRIGGER note_index_forget_deleted; \
+             PRAGMA user_version = 6;",
+        );
+    }
+    let mut storage = Storage::open(&location).unwrap();
+
+    assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
+
+    assert_eq!(LATEST_VERSION, 7);
+    assert_eq!(
+        storage.get("device_name").unwrap().as_deref(),
+        Some("the laptop")
+    );
+    a_note_and_its_entry(&mut storage);
+    run(&mut storage, "UPDATE sync_records SET document = x'02'");
+    assert_eq!(row_count(&mut storage, "note_index"), 0);
+    assert_eq!(row_count(&mut storage, "note_index_addresses"), 0);
+    let _ = std::fs::remove_file(&location);
+}
+
+/// Clearing drops every table and runs the steps again, which empties
+/// the index and gives it back its triggers: an entry still goes with
+/// its row afterwards. A dropped table fires no trigger on the way.
+#[test]
+fn clearing_the_account_data_leaves_the_index_and_its_triggers() {
+    let mut storage = Storage::open(":memory:").unwrap();
+    storage.migrate().unwrap();
+    a_note_and_its_entry(&mut storage);
+
+    storage.clear_account_data().unwrap();
+
+    assert_eq!(row_count(&mut storage, "note_index"), 0);
+    a_note_and_its_entry(&mut storage);
+    run(&mut storage, "DELETE FROM sync_records");
+    assert_eq!(row_count(&mut storage, "note_index"), 0);
+    assert_eq!(row_count(&mut storage, "note_index_addresses"), 0);
+}
+
 #[test]
 fn clearing_the_account_data_keeps_no_meta_row() {
     let mut storage = Storage::open(":memory:").unwrap();

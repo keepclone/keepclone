@@ -1,0 +1,568 @@
+//! What each held note says, kept beside its row so that a walk of the
+//! notes reads a row of JSON, or a few addresses, where it would decode
+//! every note. The tables are migration 0007 in `keepclone-storage`;
+//! what their columns mean is here.
+//!
+//! ```yaml
+//! note_index:           one row per closed note a reader met since its
+//!                       row last changed: the whole Note as that row
+//!                       reads (serde JSON), and its updated_at apart,
+//!                       which the download order sorts by
+//! note_index_addresses: the addresses that note names, in its
+//!                       attachment order, a misshapen one left out
+//! ```
+//!
+//! **The database invalidates, a reader fills, and no writer knows.**
+//! Three triggers on `sync_records` take a note's entry away inside the
+//! transaction that inserts, rewrites or deletes its row, so whatever
+//! wrote the bytes — a keystroke, a pull, a fork, a compaction, one not
+//! written yet — an entry never outlives them. A walk that finds no
+//! entry decodes the row once and writes one, in its own transaction,
+//! from those bytes and nothing else. What a write costs is one later
+//! decode, the stance the engine's kept copy takes
+//! (`core/doc/architecture/storage.md`, "A derived table is invalidated
+//! by the database, never by its writers").
+//!
+//! **The note a shell holds open is never read from here or written
+//! here.** Its session answers the account, and the engine reads it
+//! from the kept copy while that copy describes the row, or decodes it
+//! without filling: every keystroke rewrites its row, so an entry
+//! would cost a decode each time and never be read.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use keepclone_crypto::blob_envelope::is_address;
+use keepclone_document::{Document, LoroDocument, Note};
+use keepclone_storage::rusqlite::{Connection, params};
+
+use crate::SyncError;
+use crate::engine::{KeptDocuments, NoteRowDecodes};
+use crate::store;
+
+/// Who walks the notes: this device's peer id, where a decode is
+/// counted, the notes a shell holds open, and the engine's copy of one.
+/// A walk inside a pull has no copy to read.
+#[derive(Clone, Copy)]
+pub(crate) struct Walker<'a> {
+    pub(crate) peer: u64,
+    pub(crate) rows: &'a NoteRowDecodes,
+    pub(crate) open: &'a BTreeSet<String>,
+    pub(crate) kept: Option<&'a KeptDocuments>,
+}
+
+/// One held note, as a listing of every note answers it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldNote {
+    pub note_id: String,
+    /// The note as its row reads; `None` for a note a shell holds open,
+    /// which its session answers.
+    pub note: Option<Note>,
+}
+
+/// The listing's rows: every note held and not deleted, in id order,
+/// with its entry's JSON when it has one.
+const LISTED: &str = "SELECT sync_records.record_id, note_index.note \
+     FROM sync_records LEFT JOIN note_index \
+         ON note_index.record_id = sync_records.record_id \
+     WHERE sync_records.type = 'note' AND sync_records.tombstoned = 0 \
+         AND length(sync_records.document) > 0 \
+     ORDER BY sync_records.record_id";
+
+/// The same notes, with whether each has an entry and its updated_at.
+const NAMING: &str = "SELECT sync_records.record_id, \
+         note_index.record_id IS NOT NULL, note_index.updated_at \
+     FROM sync_records LEFT JOIN note_index \
+         ON note_index.record_id = sync_records.record_id \
+     WHERE sync_records.type = 'note' AND sync_records.tombstoned = 0 \
+         AND length(sync_records.document) > 0 \
+     ORDER BY sync_records.record_id";
+
+/// Every note this device holds, trashed and archived ones included, in
+/// id order: a closed one as its row reads, an open one as its id.
+///
+/// An entry whose JSON does not parse is a miss like any other: the row
+/// is decoded and the entry written again. A row that does not decode
+/// fails the walk, as it failed every reader before the index.
+pub(crate) fn notes(
+    db: &Connection,
+    walker: Walker<'_>,
+) -> Result<Vec<HeldNote>, SyncError> {
+    let mut statement = db.prepare(LISTED)?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+    })?;
+    let listed: Vec<(String, Option<String>)> =
+        rows.collect::<Result<_, _>>()?;
+    let mut held = Vec::with_capacity(listed.len());
+    for (note_id, entry) in listed {
+        let note = if walker.open.contains(&note_id) {
+            None
+        } else {
+            let parsed =
+                entry.and_then(|json| serde_json::from_str(&json).ok());
+            match parsed {
+                Some(note) => Some(note),
+                None => Some(fill(db, walker, &note_id)?),
+            }
+        };
+        held.push(HeldNote { note_id, note });
+    }
+    Ok(held)
+}
+
+/// What one note names: when it was last updated, `None` for a note
+/// never written, and the addresses of its pictures, in its order.
+pub(crate) type Naming = (Option<i64>, Vec<String>);
+
+/// Per note, in id order, when it was last updated and the addresses it
+/// names; `leaving_out` is skipped. The open note is read from the kept
+/// copy while it describes the row, and decoded otherwise; neither
+/// writes an entry.
+pub(crate) fn naming(
+    db: &Connection,
+    walker: Walker<'_>,
+    leaving_out: Option<&str>,
+) -> Result<Vec<Naming>, SyncError> {
+    let mut statement = db.prepare(NAMING)?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, bool>(1)?,
+            row.get::<_, Option<i64>>(2)?,
+        ))
+    })?;
+    let listed: Vec<(String, bool, Option<i64>)> =
+        rows.collect::<Result<_, _>>()?;
+    let mut addresses = indexed_addresses(db)?;
+    let mut named = Vec::with_capacity(listed.len());
+    for (note_id, indexed, updated_at) in listed {
+        if leaving_out == Some(note_id.as_str()) {
+            continue;
+        }
+        let naming = if walker.open.contains(&note_id) {
+            open_naming(db, walker, &note_id)?
+        } else if indexed {
+            (updated_at, addresses.remove(&note_id).unwrap_or_default())
+        } else {
+            let note = fill(db, walker, &note_id)?;
+            (note.updated_at, addresses_of(&note))
+        };
+        named.push(naming);
+    }
+    Ok(named)
+}
+
+/// Every indexed note's addresses, in its attachment order.
+fn indexed_addresses(
+    db: &Connection,
+) -> Result<BTreeMap<String, Vec<String>>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT record_id, address FROM note_index_addresses \
+         ORDER BY record_id, position",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut addresses: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for row in rows {
+        let (note_id, address) = row?;
+        addresses.entry(note_id).or_default().push(address);
+    }
+    Ok(addresses)
+}
+
+/// The open note's naming, from the kept copy or an unfilled decode.
+fn open_naming(
+    db: &Connection,
+    walker: Walker<'_>,
+    note_id: &str,
+) -> Result<Naming, SyncError> {
+    let Some(row) = store::record(db, note_id)? else {
+        return Ok((None, Vec::new()));
+    };
+    let kept = walker
+        .kept
+        .and_then(|kept| kept.note_describing(note_id, &row.document));
+    let naming = match kept {
+        Some(note) => naming_of(note),
+        None => naming_of(&walker.rows.note(walker.peer, &row.document)?),
+    };
+    Ok(naming)
+}
+
+fn naming_of(note: &LoroDocument) -> Naming {
+    (note.updated_at(), addresses_named_by(note))
+}
+
+/// [`addresses_of`], read off a document without building its note.
+pub(crate) fn addresses_named_by(note: &LoroDocument) -> Vec<String> {
+    note.attachments()
+        .into_iter()
+        .map(|entry| entry.hash)
+        .filter(|hash| is_address(hash))
+        .collect()
+}
+
+/// The addresses a note names, a misshapen one left out.
+///
+/// An entry arrives inside a record another device sealed, and its hash
+/// is what a blob's URL, a delete's debt and a download are built from:
+/// a string that is not an address names no blob anywhere (ADR-0014 §2),
+/// so this device neither asks the account for it nor owes it anything.
+pub(crate) fn addresses_of(note: &Note) -> Vec<String> {
+    note.attachments
+        .iter()
+        .map(|entry| entry.hash.clone())
+        .filter(|hash| is_address(hash))
+        .collect()
+}
+
+/// A miss: the note's row decoded, counted, and its entry written from
+/// what that decode reads, in the caller's transaction.
+fn fill(
+    db: &Connection,
+    walker: Walker<'_>,
+    note_id: &str,
+) -> Result<Note, SyncError> {
+    let row = store::record(db, note_id)?.ok_or(SyncError::RecordDeleted)?;
+    let note = walker.rows.note(walker.peer, &row.document)?.note();
+    write_entry(db, note_id, &note)?;
+    Ok(note)
+}
+
+fn write_entry(
+    db: &Connection,
+    note_id: &str,
+    note: &Note,
+) -> Result<(), SyncError> {
+    let json = serde_json::to_string(note).map_err(|_| SyncError::IndexEntry)?;
+    db.execute(
+        "INSERT INTO note_index (record_id, updated_at, note) \
+         VALUES (?1, ?2, ?3) ON CONFLICT (record_id) DO UPDATE SET \
+             updated_at = excluded.updated_at, note = excluded.note",
+        params![note_id, note.updated_at, json],
+    )?;
+    db.execute(
+        "DELETE FROM note_index_addresses WHERE record_id = ?1",
+        params![note_id],
+    )?;
+    for (position, address) in addresses_of(note).iter().enumerate() {
+        db.execute(
+            "INSERT INTO note_index_addresses (record_id, position, address) \
+             VALUES (?1, ?2, ?3)",
+            params![note_id, position as i64, address],
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use keepclone_document::{
+        AttachmentRef, Heading, LineAttribute, Mark, MetaKey, MetaValue,
+    };
+    use keepclone_storage::Storage;
+
+    use super::*;
+    use crate::header::RecordType;
+    use crate::store::RecordRow;
+
+    const PEER: u64 = 7;
+    /// Added first and sorting last, so an order kept is not a sort.
+    const PICTURE: &str =
+        "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+    const RECORDING: &str =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn a_database() -> Storage {
+        let mut storage = Storage::open(":memory:").unwrap();
+        storage.migrate().unwrap();
+        storage
+    }
+
+    fn a_row(note_id: &str, note: &LoroDocument) -> RecordRow {
+        RecordRow {
+            document: note.export_local().unwrap(),
+            ..RecordRow::new(note_id, RecordType::Note.wire_name())
+        }
+    }
+
+    fn titled(title: &str) -> LoroDocument {
+        let mut note = LoroDocument::new(PEER, 1_700_000_000);
+        note.insert_title(0, title).unwrap();
+        note.add_attachment(&picture(PICTURE)).unwrap();
+        note.commit();
+        note
+    }
+
+    fn picture(hash: &str) -> AttachmentRef {
+        AttachmentRef {
+            hash: hash.to_owned(),
+            mime: "image/png".to_owned(),
+            width: Some(4),
+            height: Some(3),
+        }
+    }
+
+    /// The note as a reader decodes its stored row.
+    fn decoded(note: &LoroDocument) -> Note {
+        let stored = note.export_local().unwrap();
+        LoroDocument::from_local(PEER, &stored).unwrap().note()
+    }
+
+    /// Every note held, walked with nothing open: what fills the index.
+    fn walked(db: &Connection, rows: &NoteRowDecodes) -> Vec<HeldNote> {
+        let open = BTreeSet::new();
+        let walker = Walker {
+            peer: PEER,
+            rows,
+            open: &open,
+            kept: None,
+        };
+        notes(db, walker).unwrap()
+    }
+
+    /// How many rows of the two tables name the note.
+    fn entry_rows(db: &Connection, note_id: &str) -> (i64, i64) {
+        let count = |table: &str| -> i64 {
+            db.query_row(
+                &format!("SELECT count(*) FROM {table} WHERE record_id = ?1"),
+                params![note_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        (count("note_index"), count("note_index_addresses"))
+    }
+
+    /// The note stored and walked once, so its entry is there.
+    fn indexed(db: &Connection, note_id: &str, note: &LoroDocument) {
+        store::save_record(db, &a_row(note_id, note)).unwrap();
+        walked(db, &NoteRowDecodes::default());
+        assert_eq!(entry_rows(db, note_id), (1, 1));
+    }
+
+    #[test]
+    fn an_entry_is_gone_once_its_row_is_written_with_other_bytes() {
+        let mut storage = a_database();
+        storage
+            .transaction(|db| {
+                indexed(db, "a", &titled("milk"));
+
+                store::save_record(db, &a_row("a", &titled("bread")))?;
+
+                assert_eq!(entry_rows(db, "a"), (0, 0));
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn an_entry_stays_through_a_write_of_flags_only() {
+        let mut storage = a_database();
+        storage
+            .transaction(|db| {
+                indexed(db, "a", &titled("milk"));
+                let mut row = store::record(db, "a")?.unwrap();
+                row.due_at = Some(5);
+                row.compact_due = true;
+
+                store::save_record(db, &row)?;
+                store::mark_cut_due(db, "a")?;
+
+                assert_eq!(entry_rows(db, "a"), (1, 1));
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn an_entry_is_gone_once_its_row_is_forgotten() {
+        let mut storage = a_database();
+        storage
+            .transaction(|db| {
+                indexed(db, "a", &titled("milk"));
+
+                store::forget_record(db, "a")?;
+
+                assert_eq!(entry_rows(db, "a"), (0, 0));
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+    }
+
+    /// A row inserted where an entry was left behind — its row deleted
+    /// by a path that did not reach it, say — takes that entry away: an
+    /// upsert that inserts fires no update trigger.
+    #[test]
+    fn a_row_inserted_over_a_leftover_entry_takes_it_away() {
+        let mut storage = a_database();
+        storage
+            .transaction(|db| {
+                write_entry(db, "a", &titled("stale").note())?;
+                assert_eq!(entry_rows(db, "a"), (1, 1));
+
+                store::save_record(db, &a_row("a", &titled("milk")))?;
+
+                assert_eq!(entry_rows(db, "a"), (0, 0));
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+    }
+
+    /// Every field a note has, read back from its entry equal to its
+    /// decode, and its addresses in its order with a misshapen one left
+    /// out.
+    fn every_field() -> LoroDocument {
+        let mut note = LoroDocument::new(PEER, 1_700_000_000);
+        note.insert_title(0, "Shopping list").unwrap();
+        note.insert_text(0, "Heading\nbold words\nticked\nnested\n")
+            .unwrap();
+        note.set_mark(8..12, Mark::Bold, true).unwrap();
+        note.set_mark(13..18, Mark::Italic, true).unwrap();
+        note.set_line_attribute(0, LineAttribute::Heading(Heading::One))
+            .unwrap();
+        let parent = note.newline_key(2).unwrap();
+        let placed = [
+            (2, LineAttribute::Checked(true)),
+            (2, LineAttribute::Key(Some(parent))),
+            (
+                3,
+                LineAttribute::Placement {
+                    parent: Some(parent),
+                    rank: Some("m".to_owned()),
+                },
+            ),
+        ];
+        for (line, attribute) in placed {
+            note.set_line_attribute(line, attribute).unwrap();
+        }
+        let registers = [
+            (MetaKey::Pinned, MetaValue::Bool(true)),
+            (MetaKey::Archived, MetaValue::Bool(false)),
+            (MetaKey::Colour, MetaValue::Text("#fff475".to_owned())),
+            (MetaKey::Rank, MetaValue::Text("n".to_owned())),
+            (MetaKey::TrashedAt, MetaValue::Integer(1_700_000_100)),
+            (MetaKey::CreatedAt, MetaValue::Integer(1_700_000_000)),
+            (MetaKey::ShowCheckboxes, MetaValue::Bool(true)),
+            (MetaKey::ForkedFrom, MetaValue::Text("b".to_owned())),
+            (MetaKey::CopyCause, MetaValue::Text("horizon".to_owned())),
+        ];
+        for (key, value) in registers {
+            note.set_meta(key, value).unwrap();
+        }
+        note.add_label("food").unwrap();
+        note.add_label("old").unwrap();
+        note.add_attachment(&picture(PICTURE)).unwrap();
+        // Laid out with no size, as a recording is.
+        let recording = AttachmentRef {
+            mime: "audio/mp4".to_owned(),
+            width: None,
+            height: None,
+            ..picture(RECORDING)
+        };
+        note.add_attachment(&recording).unwrap();
+        note.add_attachment(&picture("../not-an-address")).unwrap();
+        note.commit();
+        note
+    }
+
+    #[test]
+    fn a_note_using_every_field_reads_from_its_entry_as_its_decode() {
+        let mut storage = a_database();
+        let note = every_field();
+        let decoded = decoded(&note);
+        let rows = NoteRowDecodes::default();
+        storage
+            .transaction(|db| {
+                store::save_record(db, &a_row("a", &note))?;
+                walked(db, &rows);
+
+                let held = walked(db, &rows);
+
+                assert_eq!(held[0].note.as_ref(), Some(&decoded));
+                let open = BTreeSet::new();
+                let walker = Walker {
+                    peer: PEER,
+                    rows: &rows,
+                    open: &open,
+                    kept: None,
+                };
+                let named = naming(db, walker, None)?;
+                let order = vec![PICTURE.to_owned(), RECORDING.to_owned()];
+                assert_eq!(named, vec![(decoded.updated_at, order)]);
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+        assert_eq!(rows.count(), 1, "the second walk decoded again");
+    }
+
+    #[test]
+    fn a_note_never_edited_reads_from_its_entry_as_its_decode() {
+        let mut storage = a_database();
+        let note = LoroDocument::blank(PEER);
+        let decoded = decoded(&note);
+        assert_eq!(decoded.updated_at, None);
+        let rows = NoteRowDecodes::default();
+        storage
+            .transaction(|db| {
+                store::save_record(db, &a_row("a", &note))?;
+                walked(db, &rows);
+
+                let held = walked(db, &rows);
+
+                assert_eq!(held[0].note.as_ref(), Some(&decoded));
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+        assert_eq!(rows.count(), 1);
+    }
+
+    #[test]
+    fn an_entry_that_does_not_parse_is_decoded_and_written_again() {
+        let mut storage = a_database();
+        let rows = NoteRowDecodes::default();
+        storage
+            .transaction(|db| {
+                indexed(db, "a", &titled("milk"));
+                db.execute("UPDATE note_index SET note = '{'", [])?;
+
+                let held = walked(db, &rows);
+
+                assert_eq!(held[0].note.as_ref().unwrap().title, "milk");
+                let again = walked(db, &rows);
+                assert_eq!(again, held);
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+        assert_eq!(rows.count(), 1);
+    }
+
+    #[test]
+    fn an_open_note_is_listed_by_its_id_and_never_indexed() {
+        let mut storage = a_database();
+        let rows = NoteRowDecodes::default();
+        let open: BTreeSet<String> = ["a".to_owned()].into();
+        storage
+            .transaction(|db| {
+                store::save_record(db, &a_row("a", &titled("milk")))?;
+                let walker = Walker {
+                    peer: PEER,
+                    rows: &rows,
+                    open: &open,
+                    kept: None,
+                };
+
+                let held = notes(db, walker)?;
+                let named = naming(db, walker, None)?;
+
+                assert_eq!(held[0].note, None);
+                assert_eq!(named[0].1, vec![PICTURE.to_owned()]);
+                assert_eq!(entry_rows(db, "a"), (0, 0));
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+    }
+}

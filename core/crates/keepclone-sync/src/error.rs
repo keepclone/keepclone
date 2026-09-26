@@ -27,6 +27,10 @@ pub enum SyncError {
     Frame(#[from] crate::header::MalformedBody),
     #[error("the record is stored as another type")]
     TypeMismatch,
+    /// A note read from its row could not be written as its entry in the
+    /// device's index: a local fault, as a document that does not export.
+    #[error("a note could not be written into the device's index")]
+    IndexEntry,
     /// A blob was asked for, owed or sent at a string that is not a
     /// content address. A URL is never built from one: the path would
     /// be whatever the string says after the resolver has read its

@@ -40,6 +40,7 @@ use crate::SyncError;
 use crate::blobs;
 use crate::engine::NoteRowDecodes;
 use crate::header::{self, GENERATION, RecordType};
+use crate::note_index::Walker;
 use crate::records::RecordDocument;
 use crate::status::error_types;
 use crate::store::{self, OutboxRow, QuarantineRow, RecordRow, SealedRow};
@@ -74,6 +75,9 @@ pub struct Reader<'a> {
     pub settings_id: &'a str,
     pub peer: u64,
     pub(crate) note_rows: &'a NoteRowDecodes,
+    /// The records a shell holds open: a walk of the notes neither reads
+    /// their index entries nor writes them.
+    pub(crate) open_records: &'a BTreeSet<String>,
 }
 
 impl Reader<'_> {
@@ -82,6 +86,17 @@ impl Reader<'_> {
             peer: self.peer,
             keyring: self.keyring,
             note_rows: self.note_rows,
+            open_records: self.open_records,
+        }
+    }
+
+    /// Who walks the notes inside a pull: no kept copy is read here.
+    fn walker(&self) -> Walker<'_> {
+        Walker {
+            peer: self.peer,
+            rows: self.note_rows,
+            open: self.open_records,
+            kept: None,
         }
     }
 
@@ -232,7 +247,7 @@ impl Reader<'_> {
             self.settings_id,
             self.now_millis,
         )?;
-        blobs::queue_deletes_of_note(db, self.peer, self.note_rows, record_id)?;
+        blobs::queue_deletes_of_note(db, self.walker(), record_id)?;
         store::forget_record(db, record_id)?;
         Ok(held_here)
     }

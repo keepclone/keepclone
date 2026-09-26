@@ -672,9 +672,11 @@ fn a_transfer_pass_on_a_signed_out_device_asks_the_server_nothing() {
 /// **A transfer pass reads the notes once**, inside the free's
 /// transaction: the free, the uploads and the download order all answer
 /// from that one walk. The pull has reached the end of the log, so the
-/// download order is asked for too.
+/// download order is asked for too. Nothing had read the notes since
+/// they were written, so the walk decodes each one into the device's
+/// index; the next transfer reads them all from there.
 #[test]
-fn a_transfer_pass_decodes_each_note_once() {
+fn a_transfer_pass_decodes_each_note_once_and_the_next_none() {
     let account = Account::new();
     let mut device = account.device();
     for title in ["a holiday", "a birthday", "a list"] {
@@ -688,11 +690,16 @@ fn a_transfer_pass_decodes_each_note_once() {
 
     assert_eq!(outcome.uploaded.len(), 3);
     assert_eq!(device.engine.note_rows_decoded() - before, 3);
+    let before = device.engine.note_rows_decoded();
+    transfer(&mut device);
+    assert_eq!(device.engine.note_rows_decoded() - before, 0);
 }
 
 /// The walk reads the note a shell holds open from the copy its
 /// keystrokes keep: that row's decode grows with every change the note
 /// holds, and a transfer runs every few seconds while it is typed in.
+/// The one decode is the closed note's, into the device's index, which
+/// the next transfer reads instead.
 #[test]
 fn a_transfer_pass_reads_the_note_held_open_from_its_kept_copy() {
     let account = Account::new();
@@ -707,6 +714,10 @@ fn a_transfer_pass_reads_the_note_held_open_from_its_kept_copy() {
     transfer(&mut device);
 
     assert_eq!(device.engine.note_rows_decoded() - before, 1);
+    device.type_into(&open, "!");
+    let before = device.engine.note_rows_decoded();
+    transfer(&mut device);
+    assert_eq!(device.engine.note_rows_decoded() - before, 0);
 }
 
 /// The full copy downloads the most recently updated note's pictures

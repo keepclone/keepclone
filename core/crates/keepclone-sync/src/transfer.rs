@@ -27,6 +27,7 @@ use crate::SyncError;
 use crate::blobs::{self, BlobState, NotesNaming};
 use crate::engine::{CheckpointPolicy, SyncEngine};
 use crate::http::BlobExchange;
+use crate::note_index::Walker;
 use crate::pass::Step;
 use crate::ports::{Clock, Http, Method};
 use crate::status::{AccountState, PassOutcome};
@@ -169,8 +170,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ///
     /// **The notes are read once**, by the free inside its own
     /// transaction; the uploads and the download order answer from that
-    /// walk. Nothing between them writes a note, and a walk decodes every
-    /// note but the open one, which it reads from the kept copy.
+    /// walk. Nothing between them writes a note, and a walk reads every
+    /// closed note from the device's index and the open one from the
+    /// kept copy.
     async fn transfer_steps(
         &mut self,
     ) -> Result<(usize, PassOutcome), SyncError> {
@@ -178,12 +180,15 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             return Ok((0, stopped));
         }
         let started = self.clock.now_millis();
-        let peer = self.peer;
-        let rows = &self.note_rows;
-        let kept = &self.kept;
+        let walker = Walker {
+            peer: self.peer,
+            rows: &self.note_rows,
+            open: &self.open_records,
+            kept: Some(&self.kept),
+        };
         let freed = self
             .storage
-            .transaction(|db| blobs::free_unnamed(db, peer, rows, kept))?;
+            .transaction(|db| blobs::free_unnamed(db, walker))?;
         let named = freed.notes.named();
         if let Some(ended) = self.upload_owed(&named, started).await? {
             return Ok((freed.count, ended));

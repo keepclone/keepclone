@@ -28,7 +28,7 @@ const VECTORS = path.join(REPO, 'core', 'crates', 'keepclone-crypto', 'vectors')
 const NGINX_CONF = path.join(REPO, 'frontend', 'nginx.conf');
 const TIMEOUT_MS = 240_000;
 // keepclone-storage's LATEST_VERSION: a migration step moves both.
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 7;
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',

@@ -11,7 +11,7 @@ use keepclone_document::{
     MetaKey, MetaValue, Note, RankError, Session, TextChange, Timestamp,
     editor, rank_between,
 };
-use keepclone_sync::{Clock, Http, RecordType, new_random_id};
+use keepclone_sync::{Clock, Http, new_random_id};
 
 use super::{Account, AccountError};
 
@@ -269,11 +269,24 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
 
     /// Every note this device holds, trashed and archived ones included,
     /// in id order: what a list shows and how it sorts is the shell's.
+    ///
+    /// A closed note comes from the engine's index of what each note
+    /// says, which decodes only a note written since a reader last met
+    /// it ([`keepclone_sync::SyncEngine::held_notes`]); an open one from
+    /// its session, as [`Self::note`] reads it.
     pub fn notes(&mut self) -> Result<Vec<NoteListing>, AccountError> {
         let mut listed = Vec::new();
-        for id in self.engine.record_ids(RecordType::Note)? {
-            let note = self.note(&id)?;
-            listed.push(NoteListing { id, note });
+        for held in self.engine.held_notes()? {
+            let note = match held.note {
+                Some(note) if !self.open_notes.contains_key(&held.note_id) => {
+                    note
+                }
+                _ => self.note(&held.note_id)?,
+            };
+            listed.push(NoteListing {
+                id: held.note_id,
+                note,
+            });
         }
         Ok(listed)
     }
@@ -757,12 +770,12 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         moved_id: &str,
     ) -> Result<Vec<(String, String)>, AccountError> {
         let mut order = Vec::new();
-        for id in self.engine.record_ids(RecordType::Note)? {
-            if id == moved_id {
+        for listing in self.notes()? {
+            if listing.id == moved_id {
                 continue;
             }
-            if let Some(rank) = self.rank_of(Some(&id))? {
-                order.push((rank, id));
+            if let Some(rank) = rank_in(&listing.note) {
+                order.push((rank, listing.id));
             }
         }
         order.sort();
@@ -854,10 +867,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             return Ok(None);
         };
         let note = self.note(note_id)?;
-        match note.meta.get(&MetaKey::Rank) {
-            Some(MetaValue::Text(rank)) => Ok(Some(rank.clone())),
-            _ => Ok(None),
-        }
+        Ok(rank_in(&note))
     }
 
     /// Writes through the open session when the note is open, and on the
@@ -901,15 +911,22 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         &mut self,
     ) -> Result<Option<String>, AccountError> {
         let mut lowest: Option<String> = None;
-        for id in self.engine.record_ids(RecordType::Note)? {
-            let note = self.note(&id)?;
-            if let Some(MetaValue::Text(rank)) = note.meta.get(&MetaKey::Rank)
-                && lowest.as_ref().is_none_or(|current| rank < current)
+        for listing in self.notes()? {
+            if let Some(rank) = rank_in(&listing.note)
+                && lowest.as_ref().is_none_or(|current| rank < *current)
             {
-                lowest = Some(rank.clone());
+                lowest = Some(rank);
             }
         }
         Ok(rank_between(None, lowest.as_deref()).ok())
+    }
+}
+
+/// The rank the note carries, `None` for one nobody has placed yet.
+fn rank_in(note: &Note) -> Option<String> {
+    match note.meta.get(&MetaKey::Rank) {
+        Some(MetaValue::Text(rank)) => Some(rank.clone()),
+        _ => None,
     }
 }
 

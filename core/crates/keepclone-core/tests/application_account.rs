@@ -867,8 +867,9 @@ fn a_trash_of_a_label_already_in_the_trash_raises_no_labels_changed() {
 /// its database, is the only change a comparison could find that no pass
 /// or label command announced: a command that read the labels would say
 /// so. A refused one moved nothing, and a note command does not pay for
-/// the read, because every keystroke comes through the same path (T040
-/// counts what each writing command costs).
+/// the read, because every keystroke comes through the same path
+/// (`core/doc/architecture/application-api.md` gives what a status
+/// costs, measured).
 #[test]
 fn a_refused_command_and_a_note_command_do_not_read_the_labels() {
     let devices = TwoDevices::new();
