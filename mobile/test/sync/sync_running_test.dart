@@ -11,6 +11,7 @@ import 'package:keepclone/sync/widgets/sync_banners.dart';
 import 'package:keepclone/sync/widgets/sync_status_action.dart';
 
 import '../support/fake_core_client.dart';
+import 'covering_run.dart';
 import 'fake_timers.dart';
 import 'status_fixture.dart';
 
@@ -377,8 +378,11 @@ class _Probe extends StatelessWidget {
     final said = presence?.status == null ? 'nothing' : 'a status';
     if (!surface) return Text(said, textDirection: TextDirection.ltr);
     return Scaffold(
-      appBar: AppBar(title: Text(said), actions: const [SyncStatusAction()]),
-      body: const CustomScrollView(slivers: [SyncBanners()]),
+      appBar: AppBar(
+        title: Text(said),
+        actions: const [SyncStatusAction(runCovered: justRun)],
+      ),
+      body: const CustomScrollView(slivers: [SyncBanners(runCovered: justRun)]),
     );
   }
 }

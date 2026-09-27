@@ -6,9 +6,11 @@ import 'package:keepclone/core/core_sync.dart';
 import 'package:keepclone/sync/sync_presence.dart';
 import 'package:keepclone/sync/sync_running.dart';
 import 'package:keepclone/sync/sync_screen.dart';
+import 'package:keepclone/sync/widgets/run_covered.dart';
 import 'package:keepclone/sync/widgets/sync_banners.dart';
 
 import '../support/fake_core_client.dart';
+import 'covering_run.dart';
 import 'status_fixture.dart';
 
 void main() {
@@ -92,6 +94,33 @@ void main() {
 
       expect(find.byType(SyncScreen), findsOneWidget);
     });
+
+    testWidgets('the sync screen it leads to is up for as long as the '
+        'host\'s run lasts', (tester) async {
+      final run = CoveringRun();
+      await _pump(
+        tester,
+        aStatus(
+          health: Health.broken,
+          severity: Severity.systemic,
+          systemicRemedy: Remedy.report,
+        ),
+        run: run.call,
+      );
+
+      await tester.tap(find.text('See what is held'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byType(SyncScreen), findsOneWidget);
+      check(run.runs).equals(1);
+      check(run.covering).isTrue();
+
+      await tester.pageBack();
+      await tester.pump();
+
+      check(run.covering).isFalse();
+    });
   });
 
   group('the update-required banner', () {
@@ -139,7 +168,11 @@ void main() {
   });
 }
 
-Future<void> _pump(WidgetTester tester, Status? status) async {
+Future<void> _pump(
+  WidgetTester tester,
+  Status? status, {
+  RunCovered run = justRun,
+}) async {
   final core = FakeCoreClient(
     answering: (command) => switch (command) {
       Command_Status() when status != null => Reply.status(status: status),
@@ -158,11 +191,11 @@ Future<void> _pump(WidgetTester tester, Status? status) async {
     MaterialApp(
       home: SyncPresenceScope(
         notifier: presence,
-        child: const Scaffold(
+        child: Scaffold(
           body: CustomScrollView(
             slivers: [
-              SyncBanners(),
-              SliverToBoxAdapter(child: Text('a note')),
+              SyncBanners(runCovered: run),
+              const SliverToBoxAdapter(child: Text('a note')),
             ],
           ),
         ),

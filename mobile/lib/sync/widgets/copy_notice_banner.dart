@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../../core/core_bindings.dart';
 import '../copy_review_screen.dart';
 import '../copy_words.dart';
 import '../sync_presence.dart';
+import 'run_covered.dart';
 
 /// What explains the duplicate at the top of the notes list.
 ///
@@ -18,9 +22,16 @@ import '../sync_presence.dart';
 /// raises it again: a dismissal that wrote to the core would destroy the
 /// only record that the copy is a copy.
 class CopyNoticeBanner extends StatelessWidget {
-  const CopyNoticeBanner({required this.presence, super.key});
+  const CopyNoticeBanner({
+    required this.presence,
+    required this.runCovered,
+    super.key,
+  });
 
   final SyncPresence presence;
+
+  /// How the host runs the copy review over itself.
+  final RunCovered runCovered;
 
   @override
   Widget build(BuildContext context) {
@@ -45,12 +56,7 @@ class CopyNoticeBanner extends StatelessWidget {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) =>
-                  CopyReviewScreen(presence: presence, notice: notice),
-            ),
-          ),
+          onPressed: () => unawaited(_review(context, notice)),
           child: const Text(reviewLabel),
         ),
         TextButton(
@@ -58,6 +64,17 @@ class CopyNoticeBanner extends StatelessWidget {
           child: const Text(notNowLabel),
         ),
       ],
+    );
+  }
+
+  Future<void> _review(BuildContext context, Notice notice) {
+    final navigator = Navigator.of(context);
+    return runCovered(
+      () => navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => CopyReviewScreen(presence: presence, notice: notice),
+        ),
+      ),
     );
   }
 }

@@ -8,6 +8,7 @@ import '../../core/core_notes.dart';
 import '../../core/core_sync.dart';
 import '../../sync/sync_presence.dart';
 import '../../sync/sync_running.dart';
+import '../../sync/widgets/run_covered.dart';
 import '../../sync/widgets/sync_banners.dart';
 import '../../sync/widgets/sync_status_action.dart';
 import '../colour/note_colour_sheet.dart';
@@ -268,12 +269,19 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// see the list while a full-screen route is over it. The pause and
   /// the resume are one call, `OpenNotesView.pausedDuring`, so that a
   /// push cannot have one without the other even when it throws.
-  Future<void> _pushAndDrainOnReturn(Widget screen) async {
-    final returned = await _covered(
-      () => Navigator.of(
-        context,
-      ).push(MaterialPageRoute<void>(builder: (_) => screen)),
-    );
+  Future<void> _pushAndDrainOnReturn(Widget screen) => _runCovered(
+    () => Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => screen)),
+  );
+
+  /// Runs [route] — a push over this screen, this one's or one the sync
+  /// surfaces it hosts make — under [_covered], and says it when the
+  /// route could not be opened. What the sync surfaces are handed, so
+  /// the sync screen and anything pushed over it are a route on top like
+  /// any other.
+  Future<void> _runCovered(Future<void> Function() route) async {
+    final returned = await _covered(route);
     if (!returned) _say('That screen could not be opened. Try again.');
   }
 
@@ -816,6 +824,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     columnCount: _columnCount,
     onToggleColumns: () => unawaited(_toggleLayout()),
     onSort: () => unawaited(_chooseSort()),
+    runCovered: _runCovered,
   );
 
   PreferredSizeWidget _bar() {
@@ -826,6 +835,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
   PreferredSizeWidget _trashBar(TrashActions trash) => TrashAppBar(
     offersEmpty: _view.cards.isNotEmpty && !trash.busy,
     onEmpty: _emptyTrash,
+    runCovered: _runCovered,
   );
 
   PreferredSizeWidget _selectionBar() {
@@ -897,6 +907,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
       onTap: _tapped,
       onPress: _pressed,
       drag: _sectionDrag,
+      runCovered: _runCovered,
     );
   }
 
@@ -955,12 +966,16 @@ class _ListAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.columnCount,
     required this.onToggleColumns,
     required this.onSort,
+    required this.runCovered,
   });
 
   final String title;
   final int columnCount;
   final VoidCallback onToggleColumns;
   final VoidCallback onSort;
+
+  /// Handed to the sync indicator, whose sync screen covers the list.
+  final RunCovered runCovered;
 
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
@@ -984,7 +999,7 @@ class _ListAppBar extends StatelessWidget implements PreferredSizeWidget {
             semanticLabel: toggle,
           ),
         ),
-        const SyncStatusAction(),
+        SyncStatusAction(runCovered: runCovered),
       ],
     );
   }
@@ -1038,6 +1053,7 @@ class _NotesScrollView extends StatelessWidget {
     required this.onTap,
     required this.onPress,
     required this.drag,
+    required this.runCovered,
   });
 
   final OpenNotesView view;
@@ -1049,6 +1065,9 @@ class _NotesScrollView extends StatelessWidget {
 
   /// Handed to every section: a drag in one stays in it.
   final SectionDrag? drag;
+
+  /// Handed to the sync banners, whose routes cover the list.
+  final RunCovered runCovered;
 
   @override
   Widget build(BuildContext context) {
@@ -1065,7 +1084,7 @@ class _NotesScrollView extends StatelessWidget {
     return CustomScrollView(
       controller: controller,
       slivers: [
-        const SyncBanners(),
+        SyncBanners(runCovered: runCovered),
         if (pinned.isNotEmpty) ...[
           const _SectionHeader('Pinned'),
           MasonrySection(

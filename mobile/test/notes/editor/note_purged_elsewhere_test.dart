@@ -12,6 +12,7 @@ import 'package:keepclone/sync/sync_running.dart';
 import 'package:keepclone/sync/widgets/sync_banners.dart';
 
 import '../../support/fake_core_client.dart';
+import '../../sync/covering_run.dart';
 import '../../sync/fake_timers.dart';
 import '../../sync/status_fixture.dart';
 import 'note_fixture.dart';
@@ -367,7 +368,7 @@ class _List extends StatelessWidget {
     return Scaffold(
       body: CustomScrollView(
         slivers: [
-          const SyncBanners(),
+          const SyncBanners(runCovered: justRun),
           SliverToBoxAdapter(
             child: Builder(
               builder: (context) => FilledButton(

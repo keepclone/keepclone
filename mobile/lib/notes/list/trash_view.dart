@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/core_bindings.dart' as core;
+import '../../sync/widgets/run_covered.dart';
 import '../../sync/widgets/sync_status_action.dart';
 import 'layout/masonry_grid_delegate.dart';
 import 'layout/masonry_layout.dart';
@@ -83,11 +84,15 @@ class TrashAppBar extends StatelessWidget implements PreferredSizeWidget {
   const TrashAppBar({
     required this.offersEmpty,
     required this.onEmpty,
+    required this.runCovered,
     super.key,
   });
 
   final bool offersEmpty;
   final VoidCallback onEmpty;
+
+  /// Handed to the sync indicator, whose sync screen covers the list.
+  final RunCovered runCovered;
 
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
@@ -108,7 +113,7 @@ class TrashAppBar extends StatelessWidget implements PreferredSizeWidget {
               ),
             ],
           ),
-        const SyncStatusAction(),
+        SyncStatusAction(runCovered: runCovered),
       ],
     );
   }

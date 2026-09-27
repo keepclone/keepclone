@@ -5,6 +5,7 @@ import '../sync_presence.dart';
 import '../sync_running.dart';
 import '../sync_screen.dart';
 import '../sync_words.dart';
+import 'run_covered.dart';
 
 /// What sync is doing and whether it can, at a glance, in the app bar
 /// (ADR-0032 §6). One of the two ports the notes list hosts.
@@ -24,8 +25,16 @@ import '../sync_words.dart';
 /// **The name is stable and the sentence is not.** The button is named
 /// `Sync status`, which is what a lookup by name can ask for; what sync
 /// is saying at that moment rides beside it as the value.
+///
+/// **The host runs the push.** The sync screen, and an editor opened
+/// from it, cover whatever hosts this, so the push goes through
+/// [runCovered] and the host pauses what it would otherwise redraw
+/// unseen.
 class SyncStatusAction extends StatelessWidget {
-  const SyncStatusAction({super.key});
+  const SyncStatusAction({required this.runCovered, super.key});
+
+  /// How the host runs the sync screen over itself.
+  final RunCovered runCovered;
 
   @override
   Widget build(BuildContext context) {
@@ -62,10 +71,14 @@ class SyncStatusAction extends StatelessWidget {
     );
   }
 
-  Future<void> _open(BuildContext context, SyncPresence presence) =>
-      Navigator.of(context).push(
+  Future<void> _open(BuildContext context, SyncPresence presence) {
+    final navigator = Navigator.of(context);
+    return runCovered(
+      () => navigator.push(
         MaterialPageRoute<void>(builder: (_) => SyncScreen(presence: presence)),
-      );
+      ),
+    );
+  }
 
   /// A plain cloud before the first read: it says nothing either way,
   /// which is the only honest thing to draw about facts nobody has

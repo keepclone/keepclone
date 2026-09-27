@@ -7,9 +7,11 @@ import 'package:keepclone/core/core_sync.dart';
 import 'package:keepclone/sync/sync_presence.dart';
 import 'package:keepclone/sync/sync_running.dart';
 import 'package:keepclone/sync/sync_screen.dart';
+import 'package:keepclone/sync/widgets/run_covered.dart';
 import 'package:keepclone/sync/widgets/sync_status_action.dart';
 
 import '../support/fake_core_client.dart';
+import 'covering_run.dart';
 import 'status_fixture.dart';
 
 final _theme = ThemeData(
@@ -186,11 +188,34 @@ void main() {
     expect(find.byType(SyncScreen), findsOneWidget);
   });
 
+  testWidgets('the sync screen is up for as long as the host\'s run lasts', (
+    tester,
+  ) async {
+    final run = CoveringRun();
+    await _pump(tester, aStatus(lastSyncedAt: 1), run: run.call);
+
+    await tester.tap(find.byType(IconButton));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SyncScreen), findsOneWidget);
+    check(run.runs).equals(1);
+    check(run.covering).isTrue();
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    check(run.covering).isFalse();
+  });
+
   testWidgets('it draws nothing where sync is not running', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: _theme,
-        home: Scaffold(appBar: AppBar(actions: const [SyncStatusAction()])),
+        home: Scaffold(
+          appBar: AppBar(
+            actions: const [SyncStatusAction(runCovered: justRun)],
+          ),
+        ),
       ),
     );
 
@@ -198,7 +223,11 @@ void main() {
   });
 }
 
-Future<void> _pump(WidgetTester tester, Status? status) async {
+Future<void> _pump(
+  WidgetTester tester,
+  Status? status, {
+  RunCovered run = justRun,
+}) async {
   final core = FakeCoreClient(
     answering: (command) => switch (command) {
       Command_Status() when status != null => Reply.status(status: status),
@@ -218,7 +247,9 @@ Future<void> _pump(WidgetTester tester, Status? status) async {
       theme: _theme,
       home: SyncPresenceScope(
         notifier: presence,
-        child: Scaffold(appBar: AppBar(actions: const [SyncStatusAction()])),
+        child: Scaffold(
+          appBar: AppBar(actions: [SyncStatusAction(runCovered: run)]),
+        ),
       ),
     ),
   );

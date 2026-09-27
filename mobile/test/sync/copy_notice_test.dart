@@ -10,9 +10,11 @@ import 'package:keepclone/sync/copy_review_screen.dart';
 import 'package:keepclone/sync/copy_words.dart';
 import 'package:keepclone/sync/sync_presence.dart';
 import 'package:keepclone/sync/sync_running.dart';
+import 'package:keepclone/sync/widgets/run_covered.dart';
 import 'package:keepclone/sync/widgets/sync_banners.dart';
 
 import '../support/fake_core_client.dart';
+import 'covering_run.dart';
 import 'status_fixture.dart';
 
 /// What a refusal carries, so a screen that rendered one would show it.
@@ -93,6 +95,29 @@ void main() {
       expect(find.byType(CopyReviewScreen), findsOneWidget);
       expect(find.text(copyHeading), findsOneWidget);
       expect(find.text(accountHeading), findsOneWidget);
+    });
+
+    testWidgets('the review is up for as long as the host\'s run lasts', (
+      tester,
+    ) async {
+      final run = CoveringRun();
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpList(tester, run: run.call);
+
+      await tester.tap(find.text(reviewLabel));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+      check(run.runs).equals(1);
+      check(run.covering).isTrue();
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      check(run.covering).isFalse();
     });
   });
 
@@ -1042,15 +1067,15 @@ final class _World {
     await presence.readNotices();
   }
 
-  /// The banner where the list hosts it.
-  Future<void> pumpList(WidgetTester tester) async {
+  /// The banner where the list hosts it, handed [run] as the list's.
+  Future<void> pumpList(WidgetTester tester, {RunCovered run = justRun}) async {
     await _start(tester);
     await tester.pumpWidget(
       MaterialApp(
         home: SyncPresenceScope(
           notifier: presence,
-          child: const Scaffold(
-            body: CustomScrollView(slivers: [SyncBanners()]),
+          child: Scaffold(
+            body: CustomScrollView(slivers: [SyncBanners(runCovered: run)]),
           ),
         ),
       ),

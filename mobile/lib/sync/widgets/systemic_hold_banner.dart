@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/core_bindings.dart';
 import '../sync_presence.dart';
 import '../sync_screen.dart';
 import '../sync_words.dart';
+import 'run_covered.dart';
 
 /// The escalation a systemic hold is owed: a held note is a mark on one
 /// note, a held record the whole account depends on is worth
@@ -22,9 +25,16 @@ import '../sync_words.dart';
 /// floor is systemic by definition, and two banners saying the same
 /// thing is one too many.
 class SystemicHoldBanner extends StatelessWidget {
-  const SystemicHoldBanner({required this.presence, super.key});
+  const SystemicHoldBanner({
+    required this.presence,
+    required this.runCovered,
+    super.key,
+  });
 
   final SyncPresence presence;
+
+  /// How the host runs the sync screen over itself.
+  final RunCovered runCovered;
 
   @override
   Widget build(BuildContext context) {
@@ -46,14 +56,19 @@ class SystemicHoldBanner extends StatelessWidget {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => SyncScreen(presence: presence),
-            ),
-          ),
+          onPressed: () => unawaited(_seeWhatIsHeld(context)),
           child: const Text('See what is held'),
         ),
       ],
+    );
+  }
+
+  Future<void> _seeWhatIsHeld(BuildContext context) {
+    final navigator = Navigator.of(context);
+    return runCovered(
+      () => navigator.push(
+        MaterialPageRoute<void>(builder: (_) => SyncScreen(presence: presence)),
+      ),
     );
   }
 
