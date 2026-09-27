@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/labels/label_sheet_actions.dart';
 import 'package:keepclone/notes/labels/widgets/label_sheet.dart';
 
@@ -27,13 +30,15 @@ const _accented = [
 /// Opens the sheet over [noteIds] with [labels] as the read answered
 /// them; every later read answers the same. `LabelsMatching` answers
 /// the ids [matching] gives a query, none for a query it lacks, and is
-/// refused for a query in [refusing].
+/// refused for a query in [refusing]. The sheet sends through [over]
+/// when given, a client standing in front of the fake.
 Future<FakeCoreClient> _open(
   WidgetTester tester, {
   List<CarriedLabel> labels = _carried,
   List<String> noteIds = const ['a', 'b'],
   Map<String, List<String>> matching = const {},
   Set<String> refusing = const {},
+  CoreClient Function(FakeCoreClient core)? over,
 }) async {
   final core = FakeCoreClient(
     answering: (command) => switch (command) {
@@ -48,7 +53,7 @@ Future<FakeCoreClient> _open(
     },
   );
   final actions = LabelSheetActions(
-    core: core,
+    core: over?.call(core) ?? core,
     noteIds: noteIds,
     run: (noteIds, act) async {
       for (final noteId in noteIds) {
@@ -74,6 +79,28 @@ Future<FakeCoreClient> _open(
   await tester.pumpAndSettle();
   addTearDown(core.close);
   return core;
+}
+
+/// The fake with each `LabelsMatching` answer held until the test lets
+/// that query's go, in whatever order it chooses.
+final class _MatchingHeld implements CoreClient {
+  _MatchingHeld(this._core);
+
+  final FakeCoreClient _core;
+  final _held = <String, Completer<void>>{};
+
+  void answer(String query) => _held[query]!.complete();
+
+  @override
+  Stream<CoreEvent> get events => _core.events;
+
+  @override
+  Sent send(Command command) {
+    final sent = _core.send(command);
+    if (command is! Command_LabelsMatching) return sent;
+    final held = _held.putIfAbsent(command.query, Completer<void>.new);
+    return Sent(sent.commandId, held.future.then((_) => sent.reply));
+  }
 }
 
 /// The core's answer to a search: the active labels named by [ids], in
@@ -217,6 +244,52 @@ void main() {
 
     check(_drawn(tester)).deepEquals(['Zürich', 'Zürichberg']);
     expect(find.text('The labels could not be read. Try again.'), findsOne);
+  });
+
+  testWidgets('a match for text the field no longer holds is not drawn', (
+    tester,
+  ) async {
+    late _MatchingHeld held;
+    await _open(
+      tester,
+      labels: _accented,
+      matching: {
+        'zu': ['l-zurich', 'l-zurichberg', 'l-zug'],
+        'zur': ['l-zurich', 'l-zurichberg'],
+      },
+      over: (core) => held = _MatchingHeld(core),
+    );
+    await tester.enterText(find.byType(TextField), 'zu');
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'zur');
+    await tester.pump();
+
+    held.answer('zur');
+    await tester.pumpAndSettle();
+    held.answer('zu');
+    await tester.pumpAndSettle();
+
+    check(_drawn(tester)).deepEquals(['Zürich', 'Zürichberg']);
+  });
+
+  testWidgets('a match that answers after one failed takes the sentence '
+      'away', (tester) async {
+    await _open(
+      tester,
+      labels: _accented,
+      matching: {
+        'zug': ['l-zug'],
+      },
+      refusing: {'zu'},
+    );
+    await tester.enterText(find.byType(TextField), 'zu');
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'zug');
+    await tester.pumpAndSettle();
+
+    check(_drawn(tester)).deepEquals(['Zug']);
+    expect(find.text('The labels could not be read. Try again.'), findsNothing);
   });
 
   testWidgets('a tapped row keeps its mark until the core answers', (

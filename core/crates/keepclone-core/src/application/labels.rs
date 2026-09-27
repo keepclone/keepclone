@@ -8,11 +8,11 @@
 //! by one rule and stored as a new label by the other. A search does
 //! match through `name_order`'s fold, and only chooses what a list
 //! draws: it refuses nothing and stores nothing. So for sameness this
-//! file decides only what it can decide
-//! locally — a name that is blank, a label id nothing resolves, a purge
-//! of a label outside the label trash — and reads the rest off the
-//! answers `create_label` and `rename_label` give, and which label holds
-//! a refused name off `label_answering_to`.
+//! file decides only what it can decide locally — a name that is blank,
+//! a label id nothing resolves, a purge of a label outside the label
+//! trash — and reads the rest off the answers `create_label` and
+//! `rename_label` give, and which label holds a refused name off
+//! `label_answering_to`.
 
 use std::collections::BTreeSet;
 

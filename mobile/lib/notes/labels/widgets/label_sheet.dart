@@ -90,6 +90,10 @@ class _LabelSheetState extends State<_LabelSheet> {
     if (query.isNotEmpty) unawaited(_match(query));
   }
 
+  /// The notice is a failed match's, which the next match that answers
+  /// takes back; a write's sentence stays until the next write.
+  var _noticeIsFromAMatch = false;
+
   /// Draws the core's match for [query] if it is still what the field
   /// holds; a match that fails keeps the rows and says so.
   Future<void> _match(String query) async {
@@ -98,11 +102,19 @@ class _LabelSheetState extends State<_LabelSheet> {
       matched = await widget.actions.matching(query);
     } on Object {
       if (_stillTyped(query)) {
-        setState(() => _notice = LabelSheetActions.couldNotRead);
+        setState(() {
+          _notice = LabelSheetActions.couldNotRead;
+          _noticeIsFromAMatch = true;
+        });
       }
       return;
     }
-    if (_stillTyped(query)) setState(() => _matched = matched);
+    if (!_stillTyped(query)) return;
+    setState(() {
+      _matched = matched;
+      if (_noticeIsFromAMatch) _notice = null;
+      _noticeIsFromAMatch = false;
+    });
   }
 
   bool _stillTyped(String query) => mounted && _field.text == query;
@@ -122,6 +134,7 @@ class _LabelSheetState extends State<_LabelSheet> {
     setState(() {
       _busy = true;
       _notice = null;
+      _noticeIsFromAMatch = false;
     });
     final answer = await write();
     // The sheet can be closed while the write is out; what it answered
@@ -131,6 +144,7 @@ class _LabelSheetState extends State<_LabelSheet> {
       _busy = false;
       _labels = answer.labels ?? _labels;
       _notice = answer.sentence;
+      _noticeIsFromAMatch = false;
       if (answer.created) {
         _field.clear();
         _matched = null;

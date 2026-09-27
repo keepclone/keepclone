@@ -110,6 +110,30 @@ void main() {
     check(_rows(tester)).deepEquals(['Create "zur"', 'Zürich']);
   });
 
+  testWidgets('the rows drawn stay while the next token\'s answer is out, '
+      'and its answer replaces them', (tester) async {
+    final account = _Account(
+      onFile: [_zug, _zurich],
+      matching: {
+        'zu': [_zug, _zurich],
+        'zur': [_zurich],
+      },
+    );
+    final core = _MatchingHeld(account.client);
+    await _pumpOver(tester, account, core);
+    await _typeInTheBody(tester, account, 'milk #zu');
+    core.answer('zu');
+    await tester.pumpAndSettle();
+
+    await _typeInTheBody(tester, account, 'milk #zur');
+    final whileOut = _rows(tester);
+    core.answer('zur');
+    await tester.pumpAndSettle();
+
+    check(whileOut).deepEquals(['Create "zur"', 'Zug', 'Zürich']);
+    check(_rows(tester)).deepEquals(['Create "zur"', 'Zürich']);
+  });
+
   testWidgets('a create answered after more was typed asks again about '
       'the token under the caret now', (tester) async {
     final account = _Account(onFile: [_work]);
