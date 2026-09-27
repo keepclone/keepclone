@@ -379,11 +379,12 @@ deleted — and until then it is drawn as any other picture. An upload
 answered 410 is learnt the same way, but the device that uploads holds
 the bytes, so it keeps drawing the picture until the edit arrives
 ([`attachments.md`](attachments.md#a-picture-the-account-deleted-is-drawn-nowhere)).
-Because nothing is cached, a mark the retry clears reads `Owed` on the
-very next answer. There is no "waiting for room": a shell joins `Owed`
-with `Status.account_state` being `Full`, as the marker slot joins the
-other account-level facts; a variant for it would move every open note
-each time the account's state did. The words — "Not uploaded yet",
+Because nothing is cached, a mark a 413 writes reads `TooLarge` on the
+very next answer, and stays: nothing clears it. There is no "waiting
+for room": a shell joins `Owed` with `Status.account_state` being
+`Full`, as the marker slot joins the other account-level facts; a
+variant for it would move every open note each time the account's
+state did. The words — "Not uploaded yet",
 "Too large to upload" — are the shell's.
 
 **The preview follows the view, because it follows the card the view
@@ -732,6 +733,12 @@ attach is an Operation and remove is too:
   and the transfer pass would forget them. Neither is a NoteOperation:
   an operation a shell could run with an arbitrary string would put an
   address on a note with no bytes behind it
+attach refuses a picture over the server's cap before sealing it:
+  PictureTooLarge carries the limit it was refused against, the
+  server's max_blob_bytes less the envelope, read at the session's
+  first transfer and kept on the device, 10 MiB less the envelope
+  until one is read (`attachments.md`, "The byte cap is the server's,
+  and its read is no attempt")
 AttachmentBytes is a command and not an Operation:
   it reads, may download, and changes no note; a download answered
   deleted moves the cards and the open note that name the picture
@@ -1176,9 +1183,11 @@ the shell left while a call was out.
 **Either, and not the newer**, for two reasons. A record pass that
 completes says nothing about a picture that could not go up, so it does
 not clear a transfer's failure; only a transfer that completes does.
-And a transfer with nothing to send asks the server nothing and
-completes, so it must not clear an unreachable record pass's offline on
-no evidence. The cost is a beat: a transfer that found the server
+And a transfer with nothing to send asks the server nothing but its
+cap on one blob, once a session, and whatever that read answers it
+completes (`attachments.md`, "The byte cap is the server's, and its read
+is no attempt"), so it must not clear an unreachable record pass's
+offline on no evidence. The cost is a beat: a transfer that found the server
 unreachable keeps "offline" standing after the record pass reconnects,
 until the next transfer runs. A 413 does not count because it is
 permanent and said on the picture: a status failing over it would offer

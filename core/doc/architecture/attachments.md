@@ -24,9 +24,12 @@ CD  where each piece lives
  keepclone-storage  migrations.rs      step 0005: the three tables
  keepclone-sync     blobs.rs           the tables and their rules
                     transfer.rs        the free, uploads, downloads
+                    limits.rs          the server's cap on one blob,
+                                       read once a session and kept
                     pass.rs            the deletes, first in sync_pass
                     fork.rs            a horizon copy's pictures
- keepclone-core     image.rs           the caps, and the sniff
+ keepclone-core     image.rs           the pixel cap, the envelope's
+                                       cost, and the sniff
                     account/           attach, open, remove, the pass
                       attachments.rs
 ```
@@ -165,11 +168,12 @@ trap:
     - core/crates/keepclone-core/src/account/attachments.rs
 ```
 
-`MAX_BLOB_BYTES` is 10 MiB and `MAX_PIXELS` is `1 << 26`, and dropping
-the second does not merely relax a limit — it hands every device a
-decode it cannot survive. A two-megabyte PNG may declare twenty thousand
-by twenty thousand, which is 1.6 GB of RGBA that no phone holds and that
-a browser tab dies trying to allocate rather than refusing. The pixel cap
+The byte cap is the server's `max_blob_bytes` less the envelope (below)
+and `MAX_PIXELS` is `1 << 26`, and dropping the second does not merely
+relax a limit — it hands every device a decode it cannot survive. A
+two-megabyte PNG may declare twenty thousand by twenty thousand, which
+is 1.6 GB of RGBA that no phone holds and that a browser tab dies trying
+to allocate rather than refusing. The pixel cap
 is one 256 MiB frame at four bytes a pixel: it clears a 5K screenshot and
 a 48-megapixel camera file, and refuses that PNG six times over.
 
@@ -179,6 +183,55 @@ picture and serves downscaled copies. This one never reads one
 and the weakest of them is what the cap is set for. A picture past it is
 `PictureTooManyPixels`, not `AttachmentTooLarge`: the second one's
 sentence would be a lie about a file that is not too many bytes.
+
+### The byte cap is the server's, and its read is no attempt
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/limits.rs
+    - core/crates/keepclone-sync/src/transfer.rs
+    - core/crates/keepclone-core/src/account/attachments.rs
+```
+
+The server refuses a blob over its own configured maximum with a 413,
+and the same bytes are refused on every attempt, so a picture sealed
+against a number of the device's own is lost to the first server that
+configured a smaller one. The server publishes the number as
+`max_blob_bytes` on `GET /server/info` (`doc/architecture/wire-contract.md`),
+and `describe_picture` refuses against it less `ENVELOPE_OVERHEAD_BYTES`,
+since the server counts the sealed blob and the check counts the
+picture. A number below the envelope refuses every picture: the rule is
+the server's limit, taken as it comes.
+
+```yaml
+when:     the first call of the first transfer pass after an open, and
+          of every later pass until one read is answered; never again in
+          that session. An operator changes the number by hand, if ever
+kept:     the account's `meta` table, so an account opened offline
+          refuses against the last number the server said. A move to
+          another account drops `meta` with every other table
+default:  10 MiB (`wire::DEFAULT_MAX_BLOB_BYTES`) before any read, and
+          for a server whose answer names no `max_blob_bytes`
+a failure: unreachable, a 5xx, any status but 200, or a 200 whose body
+          is not the server's own JSON — one whose `service` is
+          `keepclone`, as enrolment asks, so a proxy's or a captive
+          portal's answer is never taken for a server naming no
+          number: nothing written, the read still owed, and the pass
+          goes on to its uploads
+pending:  a picture already sealed is not judged again against a lower
+          number. The server's 413 stays the only thing that marks one
+```
+
+**The read goes around the classifier every other call goes through.**
+It is sent without the bearer and without the version header, to the
+one endpoint exempt from the floor, so a 401 or a 426 on it says nothing
+about this session or this build: sent through `blob_answer` or
+`record_answer_of`, either would sign the device out or call the app
+too old on an answer that means neither. It is also no attempt the
+status reads — a transfer whose read failed and moved nothing ends
+`Completed`, never offline; the pass's own uploads and downloads are
+what say whether the account was reached.
 
 ## The facade's surface
 
@@ -213,8 +266,6 @@ last_transfer_moved() -> TransferMoved:
   what the transfer pass that ran last moved, by address, on either
   answer; the engine writes each entry as its row commits and clears
   the record as a pass starts
-retry_refused_attachments():
-  the user asked for a sync: the too-large marks go and every wait ends
 attachments_not_on_device() -> usize:
   what a sync screen says; a count, because an entry carries no size.
   The open note is read from the engine's kept copy, every other note
@@ -363,9 +414,11 @@ What each answer to an upload does:
 200 / 201:        confirmed; the row leaves the pending set
 507 account_full: the row stays pending, the account becomes full, and
                   no further blob is sent until a storage read shows room
-413 blob_too_large: the row stays pending and is marked. No pass sends
-                  it again on its own; retry_refused_attachments clears
-                  the mark
+413 blob_too_large: the row stays pending and is marked, for good. No
+                  pass sends it again and nothing clears the mark: the
+                  person removes or replaces the picture. With the cap
+                  read before the seal, a 413 means the server lowered
+                  its number after the picture was sealed
 410 blob_deleted: the debt goes and the address is remembered deleted.
                   The bytes stay until the edit that removed the picture
                   arrives, and the free takes them (§6)
@@ -556,11 +609,9 @@ drawings_too:           `download_blob` inside the wait answers the
                         asks each time it is drawn
 ```
 
-A sync the person asks for ends the wait but keeps its length, so a
-picture that stalls again is put off for longer than last time. The
-wait lives in memory on the engine, as a 404's does: a restarted app
-asks for the picture again at once, one fresh attempt, and a stall
-then starts the four minutes over.
+Nothing but the clock ends the wait. It lives in memory on the engine,
+as a 404's does: a restarted app asks for the picture again at once,
+one fresh attempt, and a stall then starts the four minutes over.
 
 ### An entry's hash is the one string on a record that becomes a URL
 
