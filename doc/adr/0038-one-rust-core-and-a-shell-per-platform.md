@@ -515,11 +515,6 @@ worked around it.
   while the core is proven by `F101`'s and `F098`'s live runs and
   specified by its own pages rather than by the Dart client.
 
-- **2026-09-17** — The core gained its sync engine and the facade an
-  account over it (`F101`), speaking ADR-0040's wire at API version 1; the
-  Dart client stops syncing until the Flutter
-  shell is re-plumbed (`F100`), which r7's order already allows.
-
 - **2026-09-16** — `F096` stood the core up and proved the two claims it
   could sink on. r5 held as written: SQLite runs in a Web Worker over the
   origin private file system through `rusqlite` over `sqlite-wasm-rs`,
