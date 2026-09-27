@@ -90,9 +90,10 @@ fn an_edit_sealed_during_a_failing_push_stays_queued() {
 #[test]
 fn an_upgrade_required_answer_stops_sync_until_the_app_changes() {
     let account = Account::new();
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
     let mut old = Device::at(
-        &location,
+        location,
         &account.server,
         &account.clock,
         &account.keyring,
@@ -110,7 +111,7 @@ fn an_upgrade_required_answer_stops_sync_until_the_app_changes() {
     drop(old);
 
     let mut upgraded = Device::at(
-        &location,
+        location,
         &account.server,
         &account.clock,
         &account.keyring,
@@ -118,7 +119,6 @@ fn an_upgrade_required_answer_stops_sync_until_the_app_changes() {
     );
     assert_eq!(upgraded.pass(), PassOutcome::Completed);
     assert_eq!(account.server.log().len(), 1);
-    let _ = std::fs::remove_file(&location);
 }
 
 #[test]
@@ -292,9 +292,10 @@ fn the_exit_flush_of_a_device_that_never_pulled_pulls_first() {
 #[test]
 fn the_exit_flush_offline_near_the_horizon_seals_the_edit_and_keeps_it() {
     let account = Account::new();
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
     let mut laptop = Device::at(
-        &location,
+        location,
         &account.server,
         &account.clock,
         &account.keyring,
@@ -308,7 +309,7 @@ fn the_exit_flush_offline_near_the_horizon_seals_the_edit_and_keeps_it() {
     drop(laptop);
     account.server.set_unreachable(false);
     let mut restarted = Device::at(
-        &location,
+        location,
         &account.server,
         &account.clock,
         &account.keyring,
@@ -318,5 +319,4 @@ fn the_exit_flush_offline_near_the_horizon_seals_the_edit_and_keeps_it() {
 
     assert_eq!(account.server.log().len(), 1);
     assert_eq!(account.server.log()[0].kind.as_deref(), Some("delta"));
-    let _ = std::fs::remove_file(&location);
 }

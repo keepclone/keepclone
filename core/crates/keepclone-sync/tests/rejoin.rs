@@ -22,7 +22,8 @@ struct Away {
     server: FakeServer,
     clock: ManualClock,
     keyring: Keyring,
-    location: String,
+    /// The laptop's database, opened again by every `laptop()`.
+    database: TemporaryDatabase,
     phone: Device,
     /// A note both devices hold, which the phone deletes for good.
     purged: String,
@@ -37,13 +38,12 @@ impl Away {
         let server = FakeServer::new();
         let clock = ManualClock::new();
         let keyring = Keyring::generate().unwrap();
-        let location = temporary_location();
         let phone = Device::new(&server, &clock, &keyring);
         let mut away = Self {
             server,
             clock,
             keyring,
-            location,
+            database: temporary_database(),
             phone,
             purged: String::new(),
             kept: String::new(),
@@ -60,7 +60,7 @@ impl Away {
     /// The laptop, over its database as it is now.
     fn laptop(&self) -> Device {
         Device::at(
-            &self.location,
+            self.database.path(),
             &self.server,
             &self.clock,
             &self.keyring,
@@ -92,7 +92,7 @@ impl Away {
     /// The laptop enrols into the same account again: its database is
     /// rejoined before the account is opened over it.
     fn rejoined(&self) -> Device {
-        let mut storage = Storage::open(&self.location).unwrap();
+        let mut storage = Storage::open(self.database.path()).unwrap();
         keepclone_sync::rejoin(&mut storage).unwrap();
         drop(storage);
         self.laptop()
@@ -101,7 +101,7 @@ impl Away {
     /// Rejoined, with the log's last drained read put a moment ago: what
     /// sends the exit flush to push without pulling, marks standing.
     fn rejoined_as_if_pulled_just_now(&self) -> Device {
-        let mut storage = Storage::open(&self.location).unwrap();
+        let mut storage = Storage::open(self.database.path()).unwrap();
         keepclone_sync::rejoin(&mut storage).unwrap();
         let now = self.clock.now_millis();
         storage

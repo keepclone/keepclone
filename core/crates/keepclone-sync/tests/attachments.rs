@@ -210,13 +210,14 @@ fn a_second_device_downloads_no_picture_before_its_pull_reaches_the_end() {
     laptop.settle();
     transfer(&mut laptop);
 
-    let location = temporary_location();
-    let mut phone = account.device_at(&location);
+    let database = temporary_database();
+    let location = database.path();
+    let mut phone = account.device_at(location);
     phone.pass();
     transfer(&mut phone);
     assert!(holds(&mut phone, &address));
     // The same database, a process that has not read the log yet.
-    let mut restarted = account.device_at(&location);
+    let mut restarted = account.device_at(location);
     account.server.clear_requests();
 
     let before_pull = transfer(&mut restarted);

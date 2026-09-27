@@ -602,17 +602,18 @@ fn a_surviving_delta_read_before_the_process_ended_waits_for_the_next() {
     let mut tablet = account.device();
     let mut phone =
         race_a_checkpoint(&account, phone, &mut [(&mut tablet, " jam")], &id);
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
     let (server, clock, keyring) =
         (&account.server, &account.clock, &account.keyring);
-    let mut ended = Device::at(&location, server, clock, keyring, APP_VERSION);
+    let mut ended = Device::at(location, server, clock, keyring, APP_VERSION);
     account.server.set_page_size(1);
     account.server.answer_only_the_next_pulls(1);
     ended.pass();
     assert!(ended.note_ids().is_empty(), "a blank note is listed");
     drop(ended);
     account.server.set_unreachable(false);
-    let mut next = Device::at(&location, server, clock, keyring, APP_VERSION)
+    let mut next = Device::at(location, server, clock, keyring, APP_VERSION)
         .with_policy(AlwaysCheckpoint);
 
     next.pass();
@@ -621,10 +622,6 @@ fn a_surviving_delta_read_before_the_process_ended_waits_for_the_next() {
     let whole = the_whole_note(&mut phone, &mut [&mut tablet], &id, &words);
     holds_whole(&mut next, &id, &whole);
     seals_a_checkpoint_of(&account, &mut next, &id);
-    drop(next);
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{location}{suffix}"));
-    }
 }
 
 /// A delta whose predecessor was never pushed waits for good. While it

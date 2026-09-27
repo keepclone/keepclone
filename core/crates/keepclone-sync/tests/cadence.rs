@@ -71,19 +71,19 @@ fn closing_a_record_sends_its_edit_on_the_next_pass() {
 #[test]
 fn a_killed_process_resumes_owing_its_edit() {
     let (server, clock, keyring) = account();
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
     let mut before =
-        Device::at(&location, &server, &clock, &keyring, APP_VERSION);
+        Device::at(location, &server, &clock, &keyring, APP_VERSION);
     before.set("theme", "dark");
     drop(before);
 
     let mut after =
-        Device::at(&location, &server, &clock, &keyring, APP_VERSION);
+        Device::at(location, &server, &clock, &keyring, APP_VERSION);
     after.settle();
 
     assert_eq!(server.log().len(), 1);
     assert_eq!(after.get("theme").as_deref(), Some("dark"));
-    let _ = std::fs::remove_file(&location);
 }
 
 #[test]

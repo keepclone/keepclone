@@ -115,10 +115,11 @@ fn both(one: u64, other: u64) -> Vec<u64> {
 #[test]
 fn an_account_reopened_on_a_device_comes_up_on_the_peer_it_minted() {
     let account = Account::new();
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
 
-    let minted = peer_of(&account, &location);
-    let read_back = peer_of(&account, &location);
+    let minted = peer_of(&account, location);
+    let read_back = peer_of(&account, location);
 
     assert_eq!(minted, read_back);
 }
@@ -127,8 +128,11 @@ fn an_account_reopened_on_a_device_comes_up_on_the_peer_it_minted() {
 fn a_database_of_its_own_mints_a_peer_of_its_own() {
     let account = Account::new();
 
-    let one = peer_of(&account, &temporary_location());
-    let other = peer_of(&account, &temporary_location());
+    let (one_database, other_database) =
+        (temporary_database(), temporary_database());
+
+    let one = peer_of(&account, one_database.path());
+    let other = peer_of(&account, other_database.path());
 
     assert_ne!(one, other);
 }
@@ -137,10 +141,11 @@ fn a_database_of_its_own_mints_a_peer_of_its_own() {
 fn two_accounts_on_one_device_never_write_under_one_peer() {
     let mine = Account::new();
     let theirs = Account::new();
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
 
-    let my_peer = peer_of(&mine, &location);
-    let their_peer = peer_of(&theirs, &location);
+    let my_peer = peer_of(&mine, location);
+    let their_peer = peer_of(&theirs, location);
 
     assert_ne!(my_peer, their_peer);
 }
@@ -153,11 +158,12 @@ fn two_accounts_on_one_device_never_write_under_one_peer() {
 fn an_account_whose_row_another_took_over_mints_again() {
     let mine = Account::new();
     let theirs = Account::new();
-    let location = temporary_location();
-    let first = peer_of(&mine, &location);
-    let their_peer = peer_of(&theirs, &location);
+    let database = temporary_database();
+    let location = database.path();
+    let first = peer_of(&mine, location);
+    let their_peer = peer_of(&theirs, location);
 
-    let again = peer_of(&mine, &location);
+    let again = peer_of(&mine, location);
 
     assert_ne!(again, their_peer);
     assert_ne!(again, first, "the row the other account wrote was read");
@@ -174,10 +180,11 @@ fn a_stored_row_this_build_could_not_have_written_is_minted_again() {
         format!("{} {refused}", account.settings_id()),
     ];
     for row in rows {
-        let location = temporary_location();
-        write_meta(&location, &row);
+        let database = temporary_database();
+        let location = database.path();
+        write_meta(location, &row);
 
-        let peer = peer_of(&account, &location);
+        let peer = peer_of(&account, location);
 
         assert!(peer <= LARGEST_MINTABLE, "{row:?} came up on {peer}");
     }
@@ -188,16 +195,17 @@ fn a_stored_row_this_build_could_not_have_written_is_minted_again() {
 #[test]
 fn a_map_record_written_in_five_sessions_names_one_peer() {
     let account = Account::new();
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
 
     for round in 0..5 {
-        let mut device = account.device_at(&location);
+        let mut device = account.device_at(location);
         device.set("theme", &format!("theme-{round}"));
         device.settle();
         close(device);
     }
 
-    let mut device = account.device_at(&location);
+    let mut device = account.device_at(location);
     let settings_id = device.settings_id();
     assert_eq!(peers_of_record(&mut device, &settings_id), [device.peer()]);
 }
@@ -205,20 +213,21 @@ fn a_map_record_written_in_five_sessions_names_one_peer() {
 #[test]
 fn a_note_written_in_five_sessions_names_one_peer() {
     let account = Account::new();
-    let location = temporary_location();
-    let mut first = account.device_at(&location);
+    let database = temporary_database();
+    let location = database.path();
+    let mut first = account.device_at(location);
     let note_id = first.create_note("milk");
     first.settle();
     close(first);
 
     for round in 1..5 {
-        let mut device = account.device_at(&location);
+        let mut device = account.device_at(location);
         device.type_into(&note_id, &format!(" {round}"));
         device.settle();
         close(device);
     }
 
-    let mut device = account.device_at(&location);
+    let mut device = account.device_at(location);
     assert_eq!(peers_of_note(&mut device, &note_id), [device.peer()]);
 }
 
@@ -268,15 +277,16 @@ fn two_devices_writing_one_note_name_two_peers() {
 #[test]
 fn the_cut_a_record_makes_keeps_the_peer_it_names() {
     let account = Account::new();
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
     for round in 0..3 {
-        let mut device = account.device_at(&location);
+        let mut device = account.device_at(location);
         device.set("theme", &format!("theme-{round}"));
         device.settle();
         close(device);
     }
 
-    let mut device = account.device_at(&location);
+    let mut device = account.device_at(location);
     let settings_id = device.settings_id();
     let mut record = device.record(&settings_id).unwrap();
     record.set("theme", None, device.seconds()).unwrap();

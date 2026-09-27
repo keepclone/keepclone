@@ -16,7 +16,9 @@ use keepclone_core::{
     ServerConfig, Storage,
 };
 use keepclone_crypto::keyring::Keyring;
-use support::{AlwaysCheckpoint, DAY, Device, FakeServer, ManualClock};
+use support::{
+    AlwaysCheckpoint, DAY, Device, FakeServer, ManualClock, TemporaryDatabase,
+};
 use unreadable_note::StoredRows;
 
 type Shell = Account<FakeServer, ManualClock>;
@@ -378,14 +380,16 @@ struct ResetScene {
     laptop: Shell,
     rows: StoredRows,
     phone: Device<AlwaysCheckpoint>,
+    /// Last, so it is dropped after the two connections over it.
+    _database: TemporaryDatabase,
 }
 
 impl ResetScene {
     fn new() -> Self {
         let fixture = Fixture::new();
-        let location = support::temporary_location();
-        let laptop = fixture.shell_over(&location);
-        let rows = StoredRows::open(&location);
+        let database = support::temporary_database();
+        let laptop = fixture.shell_over(database.path());
+        let rows = StoredRows::open(database.path());
         let phone =
             Device::new(&fixture.server, &fixture.clock, &fixture.keyring)
                 .with_policy(AlwaysCheckpoint);
@@ -394,6 +398,7 @@ impl ResetScene {
             laptop,
             rows,
             phone,
+            _database: database,
         }
     }
 
@@ -557,9 +562,9 @@ fn a_pull_reaches_an_open_note_whose_copy_a_keystroke_had_refilled() {
 #[test]
 fn a_pull_a_failed_refresh_missed_reaches_the_session_after_a_keystroke() {
     let fixture = Fixture::new();
-    let location = support::temporary_location();
-    let mut laptop = fixture.shell_over(&location);
-    let rows = StoredRows::open(&location);
+    let database = support::temporary_database();
+    let mut laptop = fixture.shell_over(database.path());
+    let rows = StoredRows::open(database.path());
     let mut phone = fixture.shell();
     let id = pushed_note(&mut laptop, "milk");
     pass(&mut phone);

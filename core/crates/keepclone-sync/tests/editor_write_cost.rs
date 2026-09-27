@@ -12,15 +12,22 @@
 mod support;
 
 use std::cell::Cell;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use keepclone_crypto::keyring::Keyring;
 use keepclone_document::{Clock, LoroDocument, Session, SyncSurface};
 use keepclone_storage::Storage;
 use keepclone_storage::rusqlite::{Connection, params};
-use support::{Device, FakeServer, ManualClock};
+use support::{Device, FakeServer, ManualClock, TemporaryDatabase};
 
 const TYPING_STEP: u64 = 100;
+
+/// A database file on the tmpfs, where a commit's wait for the disk is
+/// gone and what is left is SQLite's own work.
+fn tmpfs_database() -> TemporaryDatabase {
+    TemporaryDatabase::in_directory(Path::new("/dev/shm"), "keepclone-sync")
+}
 
 /// A clock that moves on every reading, so the session's typing step
 /// behaves as it does under a person typing.
@@ -113,14 +120,13 @@ fn measure(
     let server = FakeServer::new();
     let clock = ManualClock::new();
     let ring = Keyring::generate().unwrap();
-    let location = match on_disk {
-        Disk::File => support::temporary_location(),
-        Disk::Tmpfs => {
-            support::temporary_location().replace("/tmp/", "/dev/shm/")
-        }
-        Disk::Memory => ":memory:".to_owned(),
+    let database = match on_disk {
+        Disk::File => Some(support::temporary_database()),
+        Disk::Tmpfs => Some(tmpfs_database()),
+        Disk::Memory => None,
     };
-    let mut device = Device::at(&location, &server, &clock, &ring, "1.0.0");
+    let location = database.as_ref().map_or(":memory:", |file| file.path());
+    let mut device = Device::at(location, &server, &clock, &ring, "1.0.0");
 
     let peer = device.peer();
     let (mut session, commits) = a_note_of(peer, body_bytes, chunk);
@@ -244,8 +250,8 @@ fn what_a_tiny_committed_write_costs() {
         ("WAL + NORMAL (as shipped)", "WAL", "NORMAL"),
         ("WAL + OFF", "WAL", "OFF"),
     ] {
-        let location = support::temporary_location();
-        let connection = Connection::open(&location).unwrap();
+        let database = support::temporary_database();
+        let connection = Connection::open(database.path()).unwrap();
         connection
             .execute("CREATE TABLE deltas (n INTEGER, bytes BLOB)", [])
             .unwrap();
@@ -284,8 +290,9 @@ fn what_emptying_the_log_costs() {
         let server = FakeServer::new();
         let clock = ManualClock::new();
         let ring = Keyring::generate().unwrap();
-        let location = support::temporary_location();
-        let mut device = Device::at(&location, &server, &clock, &ring, "1.0.0");
+        let database = support::temporary_database();
+        let location = database.path();
+        let mut device = Device::at(location, &server, &clock, &ring, "1.0.0");
         let peer = device.peer();
         let (mut session, _) = a_note_of(peer, 5_000, 1);
         let note_id = keepclone_sync::new_random_id().unwrap();
@@ -324,12 +331,13 @@ fn where_the_file_backed_write_note_time_goes() {
         let server = FakeServer::new();
         let clock = ManualClock::new();
         let ring = Keyring::generate().unwrap();
-        let location = if place == "disk" {
-            support::temporary_location()
+        let database = if place == "disk" {
+            support::temporary_database()
         } else {
-            support::temporary_location().replace("/tmp/", "/dev/shm/")
+            tmpfs_database()
         };
-        let mut device = Device::at(&location, &server, &clock, &ring, "1.0.0");
+        let mut device =
+            Device::at(database.path(), &server, &clock, &ring, "1.0.0");
         let peer = device.peer();
         let (mut session, _) = a_note_of(peer, 5_000, 1);
         let note_id = keepclone_sync::new_random_id().unwrap();
@@ -479,10 +487,10 @@ impl Drawing {
 /// visible from here, which is why `keepclone-storage` pins it from
 /// inside instead.
 fn print_pragmas() {
-    let location = support::temporary_location();
-    let storage = Storage::open(&location).unwrap();
+    let database = support::temporary_database();
+    let storage = Storage::open(database.path()).unwrap();
     drop(storage);
-    let connection = Connection::open(&location).unwrap();
+    let connection = Connection::open(database.path()).unwrap();
     let journal: String = connection
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .unwrap();

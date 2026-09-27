@@ -221,9 +221,10 @@ fn a_character_another_device_replaced_survives_the_next_keystroke() {
 #[test]
 fn a_pass_empties_the_write_ahead_log() {
     let account = Account::new();
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
     let mut laptop = Device::at(
-        &location,
+        location,
         &account.server,
         &account.clock,
         &account.keyring,
@@ -243,9 +244,6 @@ fn a_pass_empties_the_write_ahead_log() {
         "the pass left the log where it was"
     );
     assert_eq!(laptop.note_text(&note.id), "list bread");
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{location}{suffix}"));
-    }
 }
 
 /// A note the laptop created and the phone checkpointed past the
