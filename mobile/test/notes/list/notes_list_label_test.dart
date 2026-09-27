@@ -74,6 +74,7 @@ final class _Keep {
       ],
     ),
     Command_LabelsCarried(:final noteIds) => _carried(noteIds),
+    Command_LabelsMatching(:final query) => _matching(query),
     Command_AddLabel(:final noteId, :final labelId) => _write(
       noteId,
       (held) => held.add(labelId),
@@ -94,6 +95,19 @@ final class _Keep {
       labels: [
         for (final (id, name) in labels)
           CarriedLabel(id: id, name: name, coverage: _coverage(id, noteIds)),
+      ],
+    );
+  }
+
+  /// The labels whose name contains [query]: case ignored, and `ß`
+  /// read as `ss`, which is the whole of the core's fold on these names.
+  Reply _matching(String query) {
+    String folded(String text) => text.toLowerCase().replaceAll('ß', 'ss');
+    return Reply.labels(
+      labels: [
+        for (final (id, name) in labels)
+          if (folded(name).contains(folded(query)))
+            Label(id: id, name: name, trashed: false, aliases: const []),
       ],
     );
   }

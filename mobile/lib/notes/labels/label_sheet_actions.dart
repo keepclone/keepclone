@@ -58,6 +58,13 @@ final class LabelSheetActions {
   /// Which labels [noteIds] carry. Throws as the seam does.
   Future<List<CarriedLabel>> read() => _core.labelsCarried(noteIds);
 
+  /// The ids of the active labels whose name contains [query] by the
+  /// core's fold — `zurich` finds "Zürich". Throws as the seam does.
+  Future<Set<String>> matching(String query) async {
+    final labels = await _core.labelsMatching(query);
+    return {for (final label in labels) label.id};
+  }
+
   /// Takes [label] off every note when all carry it, and puts it on
   /// every note otherwise — Keep's tri-state, and the old client's.
   Future<LabelSheetAnswer> apply(CarriedLabel label) {

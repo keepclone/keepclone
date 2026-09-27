@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../core/core_bindings.dart';
@@ -61,16 +63,49 @@ class _LabelSheetState extends State<_LabelSheet> {
     return count == 1 ? 'Label note' : 'Label $count notes';
   }
 
-  /// The rows the field lets through: a name containing what was typed,
-  /// case ignored, in the answer's order. It chooses what is drawn and
-  /// nothing else — whether two names are one label is the core's.
+  /// The ids the core last matched to the field's text, or null when
+  /// nothing typed has been answered yet.
+  Set<String>? _matched;
+
+  /// The rows the field lets through: those the core matched to what
+  /// was typed, accents and `ß` folded there, in `LabelsCarried`'s
+  /// order. While a match is out the rows last drawn stay. It chooses
+  /// what is drawn and nothing else — whether two names are one label
+  /// is the core's too.
   List<CarriedLabel> get _drawn {
-    final typed = _field.text.toLowerCase();
+    final matched = _matched;
+    if (_field.text.isEmpty || matched == null) return _labels;
     return [
       for (final label in _labels)
-        if (label.name.toLowerCase().contains(typed)) label,
+        if (matched.contains(label.id)) label,
     ];
   }
+
+  /// An empty field draws every row and asks nothing.
+  void _typed() {
+    final query = _field.text;
+    setState(() {
+      if (query.isEmpty) _matched = null;
+    });
+    if (query.isNotEmpty) unawaited(_match(query));
+  }
+
+  /// Draws the core's match for [query] if it is still what the field
+  /// holds; a match that fails keeps the rows and says so.
+  Future<void> _match(String query) async {
+    final Set<String> matched;
+    try {
+      matched = await widget.actions.matching(query);
+    } on Object {
+      if (_stillTyped(query)) {
+        setState(() => _notice = LabelSheetActions.couldNotRead);
+      }
+      return;
+    }
+    if (_stillTyped(query)) setState(() => _matched = matched);
+  }
+
+  bool _stillTyped(String query) => mounted && _field.text == query;
 
   Future<void> _tap(CarriedLabel label) =>
       _send(() => widget.actions.apply(label));
@@ -96,7 +131,10 @@ class _LabelSheetState extends State<_LabelSheet> {
       _busy = false;
       _labels = answer.labels ?? _labels;
       _notice = answer.sentence;
-      if (answer.created) _field.clear();
+      if (answer.created) {
+        _field.clear();
+        _matched = null;
+      }
     });
   }
 
@@ -117,7 +155,7 @@ class _LabelSheetState extends State<_LabelSheet> {
               _Title(_title),
               _FilterField(
                 controller: _field,
-                onChanged: () => setState(() {}),
+                onChanged: _typed,
                 onSubmitted: _create,
               ),
               Flexible(

@@ -558,7 +558,8 @@ FakeCoreClient _core({
             command is Command_TrashWindow ||
             command is Command_SetNoteSort ||
             command is Command_SetNoteLayout ||
-            command is Command_Labels)) {
+            command is Command_Labels ||
+            command is Command_LabelsMatching)) {
       return const Reply.refused(failure: Failure.internal(message: _poison));
     }
     if (refusingViews &&
@@ -647,6 +648,8 @@ FakeCoreClient _core({
       Command_Passphrase() => const Reply.passphrase(set_: false),
       Command_TrashWindow() => const Reply.trashWindow(days: 7),
       Command_Labels() => const Reply.labels(labels: _labels),
+      // The sheet's walk types a name no label on file contains.
+      Command_LabelsMatching() => const Reply.labels(labels: []),
       Command_CreateLabel() => const Reply.labelCreated(labelId: 'l-made'),
       // A label's name is the person's own words, as a card's are.
       Command_LabelsCarried() => const Reply.labelsCarried(

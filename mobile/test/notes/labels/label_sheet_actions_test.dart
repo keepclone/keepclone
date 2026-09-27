@@ -76,6 +76,37 @@ void main() {
     ).equals(const Command.labelsCarried(noteIds: ['a', 'b', 'c']));
   });
 
+  test('a match sends the text as typed and answers the ids the core '
+      'matched', () async {
+    final (:core, :actions) = _over(
+      answer: (command) => command is Command_LabelsMatching
+          ? const Reply.labels(
+              labels: [
+                Label(
+                  id: 'l-zurich',
+                  name: 'Zürich',
+                  trashed: false,
+                  aliases: [],
+                ),
+              ],
+            )
+          : null,
+    );
+
+    check(await actions.matching('zurich')).deepEquals({'l-zurich'});
+    check(
+      core.lastCommand,
+    ).equals(const Command.labelsMatching(query: 'zurich'));
+  });
+
+  test('a refused match throws as the seam does', () async {
+    final (core: _, :actions) = _over(
+      answer: (command) => command is Command_LabelsMatching ? _refused : null,
+    );
+
+    await check(actions.matching('zurich')).throws<CoreRefused>();
+  });
+
   test('a label every note carries comes off, and the marks are read '
       'again', () async {
     final (:core, :actions) = _over();

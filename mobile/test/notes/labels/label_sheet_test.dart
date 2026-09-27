@@ -13,16 +13,37 @@ const _carried = [
   CarriedLabel(id: 'l-ideas', name: 'Ideas', coverage: LabelCoverage.none),
 ];
 
+const _accented = [
+  CarriedLabel(id: 'l-work', name: 'Work', coverage: LabelCoverage.none),
+  CarriedLabel(id: 'l-zurich', name: 'Zürich', coverage: LabelCoverage.some),
+  CarriedLabel(
+    id: 'l-zurichberg',
+    name: 'Zürichberg',
+    coverage: LabelCoverage.all,
+  ),
+  CarriedLabel(id: 'l-zug', name: 'Zug', coverage: LabelCoverage.none),
+];
+
 /// Opens the sheet over [noteIds] with [labels] as the read answered
-/// them; every later read answers the same.
+/// them; every later read answers the same. `LabelsMatching` answers
+/// the ids [matching] gives a query, none for a query it lacks, and is
+/// refused for a query in [refusing].
 Future<FakeCoreClient> _open(
   WidgetTester tester, {
   List<CarriedLabel> labels = _carried,
   List<String> noteIds = const ['a', 'b'],
+  Map<String, List<String>> matching = const {},
+  Set<String> refusing = const {},
 }) async {
   final core = FakeCoreClient(
     answering: (command) => switch (command) {
       Command_LabelsCarried() => Reply.labelsCarried(labels: labels),
+      Command_LabelsMatching(:final query) when refusing.contains(query) =>
+        const Reply.refused(failure: Failure.internal(message: 'no')),
+      Command_LabelsMatching(:final query) => _matched(
+        matching[query] ?? const [],
+        labels,
+      ),
       _ => const Reply.done(),
     },
   );
@@ -54,6 +75,31 @@ Future<FakeCoreClient> _open(
   addTearDown(core.close);
   return core;
 }
+
+/// The core's answer to a search: the active labels named by [ids], in
+/// the order the list answers them.
+Reply _matched(List<String> ids, List<CarriedLabel> labels) {
+  return Reply.labels(
+    labels: [
+      for (final label in labels)
+        if (ids.contains(label.id))
+          Label(id: label.id, name: label.name, trashed: false, aliases: []),
+    ],
+  );
+}
+
+/// The names of the label rows drawn, top to bottom.
+List<String> _drawn(WidgetTester tester) => [
+  for (final tile in tester.widgetList<CheckboxListTile>(
+    find.byType(CheckboxListTile),
+  ))
+    (tile.title! as Text).data!,
+];
+
+List<String> _searched(FakeCoreClient core) => [
+  for (final command in core.commands.whereType<Command_LabelsMatching>())
+    command.query,
+];
 
 bool? _valueOf(WidgetTester tester, String name) => tester
     .widget<CheckboxListTile>(
@@ -112,6 +158,65 @@ void main() {
 
     expect(find.text('Create "Errands"'), findsOneWidget);
     expect(find.text('No labels yet'), findsNothing);
+  });
+
+  testWidgets('typing draws the rows the core matched, with their marks, '
+      'in the order the read answered them', (tester) async {
+    await _open(
+      tester,
+      labels: _accented,
+      matching: {
+        'zurich': ['l-zurich', 'l-zurichberg'],
+      },
+    );
+
+    await tester.enterText(find.byType(TextField), 'zurich');
+    await tester.pumpAndSettle();
+
+    check(_drawn(tester)).deepEquals(['Zürich', 'Zürichberg']);
+    check(_valueOf(tester, 'Zürich')).isNull();
+    check(_valueOf(tester, 'Zürichberg')).equals(true);
+  });
+
+  testWidgets('an emptied field draws every row and asks nothing', (
+    tester,
+  ) async {
+    final core = await _open(
+      tester,
+      labels: _accented,
+      matching: {
+        'zug': ['l-zug'],
+      },
+    );
+    await tester.enterText(find.byType(TextField), 'zug');
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+
+    check(_searched(core)).deepEquals(['zug']);
+    check(_drawn(tester)).deepEquals(['Work', 'Zürich', 'Zürichberg', 'Zug']);
+  });
+
+  testWidgets('a match that fails keeps the rows drawn and says so', (
+    tester,
+  ) async {
+    await _open(
+      tester,
+      labels: _accented,
+      matching: {
+        'zurich': ['l-zurich', 'l-zurichberg'],
+      },
+      refusing: {'zurichb'},
+    );
+    await tester.enterText(find.byType(TextField), 'zurich');
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'zurichb');
+    await tester.pumpAndSettle();
+
+    check(_drawn(tester)).deepEquals(['Zürich', 'Zürichberg']);
+    expect(find.text('The labels could not be read. Try again.'), findsOne);
   });
 
   testWidgets('a tapped row keeps its mark until the core answers', (
