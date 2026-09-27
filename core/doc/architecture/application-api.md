@@ -165,6 +165,29 @@ A MoveNote whose neighbours do not ascend lands after the previous:
   the previous each spread the tie their own way, and after the merge
   one note can stand a slot off where it was dropped, the same on both
   devices
+A MoveNote beside a note nobody has placed ranks it with the moved one:
+  a note carrying no rank comes from a record this build did not
+  write, or from a note or a conflict copy this build minted when the
+  account's lowest rank is one it cannot mint below, and the manual
+  order stands it before every ranked note, by id. It is no bound:
+  minting against nothing lands the moved note among the ranked ones
+  or at the far end, and a rank below every rank
+  alone cannot put it between two such notes. So, the checklist's way
+  with a line that has no rank (D16), the move ranks every note nobody
+  placed, in id order, below the lowest rank in the whole account, with
+  the moved note directly after the previous when nobody placed it,
+  else directly before the next. The run is the account's, archived
+  and trashed notes included, never the view's: a hidden one left
+  unranked would come back ahead of the others. In the manual order
+  every note keeps its place against every other, the moved one alone
+  moves, and the next drop there is an ordinary one. It costs one write
+  per such note, once, each a snapshot (ADR-0015); an open one is ranked
+  through its session, as a twin is. A placement counts as an edit, for
+  the run as for re-ranked twins: the Last edited sort moves every
+  note ranked to its newest end, and each reads as edited at the drop.
+  A ranked previous before an unplaced next does not ascend, and lands
+  after the previous as above. The answer is
+  Done, and the reads and writes are the move's one transaction
 A refused MoveNote names the note that is missing:
   NoSuchNote carries the moved note's id when it is gone, else the
   previous neighbour's, else the next's, and nothing is written. A
