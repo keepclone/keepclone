@@ -14,6 +14,9 @@
 mod migrations;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod native;
+#[cfg(test)]
+#[path = "../tests/support/temporary_database.rs"]
+mod temporary_database;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 pub mod web;
 
@@ -277,25 +280,12 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-
-    fn a_file() -> String {
-        let path = std::env::temp_dir().join(format!(
-            "keepclone-journal-{}-{:?}.sqlite",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        // The log and its index are files beside the database, and a
-        // stale one would be read as this database's own.
-        for suffix in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
-        }
-        path.to_str().unwrap().to_owned()
-    }
+    use crate::temporary_database::TemporaryDatabase;
 
     #[test]
     fn a_file_the_core_opened_is_on_a_write_ahead_log_at_normal_sync() {
-        let location = a_file();
-        let storage = Storage::open(&location).unwrap();
+        let location = TemporaryDatabase::new("keepclone-journal");
+        let storage = Storage::open(location.path()).unwrap();
 
         let journal: String = storage
             .connection
@@ -309,7 +299,6 @@ mod tests {
         assert_eq!(journal, "wal");
         // 1 is NORMAL; the compiled-in default this replaces is 2, FULL.
         assert_eq!(synchronous, 1);
-        let _ = std::fs::remove_file(&location);
     }
 
     #[test]

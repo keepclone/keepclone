@@ -2,35 +2,101 @@
 //! one opening the same file reads.
 #![allow(clippy::unwrap_used)]
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+#[path = "support/temporary_database.rs"]
+mod temporary_database;
+
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use keepclone_storage::rusqlite::Connection;
 use keepclone_storage::{Checkpoint, LATEST_VERSION, Storage, StorageError};
+use temporary_database::TemporaryDatabase;
 
-static NEXT_FILE: AtomicU32 = AtomicU32::new(0);
-
-/// A database file of its own. The write-ahead log and its index are
-/// files beside it, and a stale one left by an earlier run would be read
-/// as this database's own, so all three go.
-fn temporary_location() -> String {
-    let number = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-    let path: PathBuf = std::env::temp_dir().join(format!(
-        "keepclone-storage-{}-{number}.sqlite",
-        std::process::id()
-    ));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
-    }
-    path.to_str().unwrap().to_owned()
+/// A database file of its own, removed when the test is done.
+fn temporary_database() -> TemporaryDatabase {
+    TemporaryDatabase::new("keepclone-storage")
 }
 
-/// The database and the two files beside it.
-fn remove(location: &str) {
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{location}{suffix}"));
+/// The database, its log and the log's index, written by hand: a guard
+/// removes what is there, whichever wrote it. The three names are
+/// spelled here rather than asked of the guard, so a guard that forgets
+/// one is caught.
+fn written(database: &TemporaryDatabase) -> Vec<PathBuf> {
+    let path = database.path();
+    let files = [
+        path.to_owned(),
+        format!("{path}-wal"),
+        format!("{path}-shm"),
+    ]
+    .map(PathBuf::from);
+    for file in &files {
+        std::fs::write(file, b"a page").unwrap();
     }
+    files.into()
+}
+
+fn present(files: &[PathBuf]) -> Vec<&Path> {
+    files
+        .iter()
+        .map(PathBuf::as_path)
+        .filter(|file| file.exists())
+        .collect()
+}
+
+#[test]
+fn a_test_database_and_its_log_are_gone_once_the_guard_is_dropped() {
+    let database = temporary_database();
+    let files = written(&database);
+
+    drop(database);
+
+    assert_eq!(present(&files), Vec::<&Path>::new());
+}
+
+#[test]
+fn a_test_database_and_its_log_are_gone_after_the_test_panics() {
+    let mut files = None;
+
+    let unwound =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let database = temporary_database();
+            files = Some(written(&database));
+            panic!("a test fails while it holds its database");
+        }));
+
+    assert!(unwound.is_err());
+    assert_eq!(present(&files.unwrap()), Vec::<&Path>::new());
+}
+
+/// Two guards over one name stand for two runs of one process id: the
+/// first run's files are still there when the second asks for the name.
+#[test]
+fn a_stale_file_under_the_name_is_cleared_before_the_path_is_handed_out() {
+    let earlier = temporary_database();
+    let files = written(&earlier);
+
+    let database = TemporaryDatabase::at(PathBuf::from(earlier.path()));
+
+    assert_eq!(present(&files), Vec::<&Path>::new());
+    let mut storage = Storage::open(database.path()).unwrap();
+    assert_eq!(storage.schema_version().unwrap(), 0);
+    assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
+}
+
+/// A stale log that cannot be cleared would be read as the new
+/// database's own, so the guard refuses to hand the name out.
+#[test]
+fn a_stale_file_that_cannot_be_cleared_stops_the_test() {
+    let earlier = temporary_database();
+    let log = PathBuf::from(format!("{}-wal", earlier.path()));
+    std::fs::create_dir(&log).unwrap();
+
+    let handed_out = std::panic::catch_unwind(|| {
+        TemporaryDatabase::at(PathBuf::from(earlier.path()))
+    });
+
+    std::fs::remove_dir(&log).unwrap();
+    assert!(handed_out.is_err());
 }
 
 fn holds(bytes: &[u8], needle: &str) -> bool {
@@ -41,18 +107,18 @@ fn holds(bytes: &[u8], needle: &str) -> bool {
 
 #[test]
 fn a_row_written_before_closing_is_read_after_reopening() {
-    let location = temporary_location();
-    let mut storage = Storage::open(&location).unwrap();
+    let database = temporary_database();
+    let location = database.path();
+    let mut storage = Storage::open(location).unwrap();
     storage.migrate().unwrap();
     storage.set("device_name", "the laptop").unwrap();
     storage.close().unwrap();
 
-    let reopened = Storage::open(&location).unwrap();
+    let reopened = Storage::open(location).unwrap();
     assert_eq!(
         reopened.get("device_name").unwrap().as_deref(),
         Some("the laptop")
     );
-    let _ = std::fs::remove_file(&location);
 }
 
 /// **A process that is killed checkpoints nothing**, and the phone's
@@ -67,31 +133,28 @@ fn a_row_written_before_closing_is_read_after_reopening() {
 /// checkpoints the log into the database and removes it.
 #[test]
 fn a_row_written_before_a_kill_is_read_back_from_the_log() {
-    let location = temporary_location();
-    let mut storage = Storage::open(&location).unwrap();
+    let database = temporary_database();
+    let location = database.path();
+    let mut storage = Storage::open(location).unwrap();
     storage.migrate().unwrap();
     storage.set("device_name", "the laptop").unwrap();
 
-    let killed = temporary_location();
-    std::fs::copy(&location, &killed).unwrap();
+    let copy = temporary_database();
+    let killed = copy.path();
+    std::fs::copy(location, killed).unwrap();
     std::fs::copy(format!("{location}-wal"), format!("{killed}-wal")).unwrap();
     // The log is where the row is: it carries frames, and the copy of
     // the database alone would not answer.
     assert!(std::fs::metadata(format!("{killed}-wal")).unwrap().len() > 0);
     drop(storage);
 
-    let reopened = Storage::open(&killed).unwrap();
+    let reopened = Storage::open(killed).unwrap();
 
     assert_eq!(
         reopened.get("device_name").unwrap().as_deref(),
         Some("the laptop")
     );
     assert_eq!(reopened.schema_version().unwrap(), LATEST_VERSION);
-    for path in [location, killed] {
-        for suffix in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{path}{suffix}"));
-        }
-    }
 }
 
 /// The value is big enough to spill out of its page and is overwritten by
@@ -102,24 +165,24 @@ fn a_row_written_before_a_kill_is_read_back_from_the_log() {
 /// a value, and it shrinks in a session long after the one that wrote it.
 #[test]
 fn a_value_overwritten_is_not_left_in_the_database_file() {
-    let location = temporary_location();
-    let mut storage = Storage::open(&location).unwrap();
+    let database = temporary_database();
+    let location = database.path();
+    let mut storage = Storage::open(location).unwrap();
     storage.migrate().unwrap();
     let removed = "Taxes-and-what-they-cost-";
     storage.set("labels", &removed.repeat(500)).unwrap();
     storage.close().unwrap();
 
-    let mut storage = Storage::open(&location).unwrap();
+    let mut storage = Storage::open(location).unwrap();
     storage.set("labels", "Groceries").unwrap();
     storage.close().unwrap();
 
-    let file = std::fs::read(&location).unwrap();
+    let file = std::fs::read(location).unwrap();
 
     assert!(!holds(&file, removed));
     // The same search finds what the row holds now, so it cannot pass by
     // looking for something the file could never carry in the clear.
     assert!(holds(&file, "Groceries"));
-    let _ = std::fs::remove_file(&location);
 }
 
 /// **`secure_delete` is not enough on its own.** It zeroes the freed
@@ -131,8 +194,9 @@ fn a_value_overwritten_is_not_left_in_the_database_file() {
 /// is what does that (`core/doc/architecture/storage.md`).
 #[test]
 fn a_value_overwritten_is_in_neither_file_once_the_log_is_checkpointed() {
-    let location = temporary_location();
-    let mut storage = Storage::open(&location).unwrap();
+    let database = temporary_database();
+    let location = database.path();
+    let mut storage = Storage::open(location).unwrap();
     storage.migrate().unwrap();
     let removed = "Taxes-and-what-they-cost-";
     storage.set("labels", &removed.repeat(500)).unwrap();
@@ -140,7 +204,7 @@ fn a_value_overwritten_is_in_neither_file_once_the_log_is_checkpointed() {
 
     assert_eq!(storage.checkpoint().unwrap(), Checkpoint::Emptied);
 
-    let database = std::fs::read(&location).unwrap();
+    let database = std::fs::read(location).unwrap();
     let log = std::fs::read(format!("{location}-wal")).unwrap();
     assert!(
         !holds(&database, removed),
@@ -150,7 +214,6 @@ fn a_value_overwritten_is_in_neither_file_once_the_log_is_checkpointed() {
     // The same search finds what the row holds now, so it cannot pass by
     // looking for something neither file could carry in the clear.
     assert!(holds(&database, "Groceries"));
-    remove(&location);
 }
 
 /// A checkpoint is not something a caller has to succeed at. Whatever is
@@ -158,11 +221,12 @@ fn a_value_overwritten_is_in_neither_file_once_the_log_is_checkpointed() {
 /// lost nothing by it: the next one asks again.
 #[test]
 fn a_log_something_is_still_reading_is_busy_rather_than_an_error() {
-    let location = temporary_location();
-    let mut storage = Storage::open(&location).unwrap();
+    let database = temporary_database();
+    let location = database.path();
+    let mut storage = Storage::open(location).unwrap();
     storage.migrate().unwrap();
     storage.set("labels", "Groceries").unwrap();
-    let reader = rusqlite::Connection::open(&location).unwrap();
+    let reader = rusqlite::Connection::open(location).unwrap();
     let mut statement = reader.prepare("SELECT value FROM meta").unwrap();
     let mut rows = statement.query([]).unwrap();
     rows.next().unwrap();
@@ -174,7 +238,6 @@ fn a_log_something_is_still_reading_is_busy_rather_than_an_error() {
     drop(statement);
     drop(reader);
     assert_eq!(storage.checkpoint().unwrap(), Checkpoint::Emptied);
-    remove(&location);
 }
 
 /// A database held in memory has no log to empty and says so rather than
@@ -214,12 +277,13 @@ fn a_key_never_set_reads_as_absent() {
 
 #[test]
 fn a_file_from_a_newer_core_is_refused_rather_than_rewritten() {
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
     {
-        let ahead = rusqlite::Connection::open(&location).unwrap();
+        let ahead = rusqlite::Connection::open(location).unwrap();
         ahead.pragma_update(None, "user_version", 999).unwrap();
     }
-    let mut storage = Storage::open(&location).unwrap();
+    let mut storage = Storage::open(location).unwrap();
     assert!(matches!(
         storage.migrate(),
         Err(StorageError::SchemaAhead {
@@ -227,7 +291,6 @@ fn a_file_from_a_newer_core_is_refused_rather_than_rewritten() {
             known: LATEST_VERSION
         })
     ));
-    let _ = std::fs::remove_file(&location);
 }
 
 /// An unnamed location is SQLite's temporary database, which cannot
@@ -253,8 +316,9 @@ fn a_database_that_will_not_take_the_write_ahead_log_is_refused_by_name() {
 /// one must say so rather than look as though it opened.
 #[test]
 fn a_second_connection_to_a_file_held_exclusively_fails_loudly() {
-    let location = temporary_location();
-    let holder = rusqlite::Connection::open(&location).unwrap();
+    let database = temporary_database();
+    let location = database.path();
+    let holder = rusqlite::Connection::open(location).unwrap();
     holder
         .pragma_update(None, "locking_mode", "EXCLUSIVE")
         .unwrap();
@@ -263,7 +327,7 @@ fn a_second_connection_to_a_file_held_exclusively_fails_loudly() {
         .unwrap();
     holder.execute("CREATE TABLE held (a)", []).unwrap();
 
-    let second = Storage::open(&location);
+    let second = Storage::open(location);
 
     let message = match second {
         Err(error) => error.to_string(),
@@ -274,8 +338,7 @@ fn a_second_connection_to_a_file_held_exclusively_fails_loudly() {
     drop(holder);
     // The same file opens once the holder has let go, so the refusal is
     // the lock and not the file.
-    assert!(Storage::open(&location).is_ok());
-    let _ = std::fs::remove_file(&location);
+    assert!(Storage::open(location).is_ok());
 }
 
 #[test]
@@ -285,9 +348,10 @@ fn the_native_build_opens_on_the_platform_vfs() {
 
 #[test]
 fn a_file_migrated_to_step_one_reaches_the_sync_tables_and_keeps_its_rows() {
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
     {
-        let old = rusqlite::Connection::open(&location).unwrap();
+        let old = rusqlite::Connection::open(location).unwrap();
         old.execute_batch(
             "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); \
              INSERT INTO meta VALUES ('device_name', 'the laptop'); \
@@ -295,7 +359,7 @@ fn a_file_migrated_to_step_one_reaches_the_sync_tables_and_keeps_its_rows() {
         )
         .unwrap();
     }
-    let mut storage = Storage::open(&location).unwrap();
+    let mut storage = Storage::open(location).unwrap();
 
     assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
 
@@ -324,7 +388,6 @@ fn a_file_migrated_to_step_one_reaches_the_sync_tables_and_keeps_its_rows() {
         storage.get("device_name").unwrap().as_deref(),
         Some("the laptop")
     );
-    let _ = std::fs::remove_file(&location);
 }
 
 #[test]
@@ -437,9 +500,10 @@ fn run(storage: &mut Storage, sql: &str) {
 /// file the step before left, and its rows stay.
 #[test]
 fn a_file_at_step_six_gains_the_note_index_and_keeps_its_rows() {
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
     {
-        let mut storage = Storage::open(&location).unwrap();
+        let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
         storage.set("device_name", "the laptop").unwrap();
         run(
@@ -452,7 +516,7 @@ fn a_file_at_step_six_gains_the_note_index_and_keeps_its_rows() {
              PRAGMA user_version = 6;",
         );
     }
-    let mut storage = Storage::open(&location).unwrap();
+    let mut storage = Storage::open(location).unwrap();
 
     assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
 
@@ -464,7 +528,6 @@ fn a_file_at_step_six_gains_the_note_index_and_keeps_its_rows() {
     run(&mut storage, "UPDATE sync_records SET document = x'02'");
     assert_eq!(row_count(&mut storage, "note_index"), 0);
     assert_eq!(row_count(&mut storage, "note_index_addresses"), 0);
-    let _ = std::fs::remove_file(&location);
 }
 
 /// The rejoin's mark (migration 0008) comes to a file the step before
@@ -472,9 +535,10 @@ fn a_file_at_step_six_gains_the_note_index_and_keeps_its_rows() {
 /// only: the note's index entry stays.
 #[test]
 fn a_file_at_step_seven_gains_the_rejoin_mark_on_no_record() {
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
     {
-        let mut storage = Storage::open(&location).unwrap();
+        let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
         storage.set("device_name", "the laptop").unwrap();
         run(
@@ -484,7 +548,7 @@ fn a_file_at_step_seven_gains_the_rejoin_mark_on_no_record() {
         );
         a_note_and_its_entry(&mut storage);
     }
-    let mut storage = Storage::open(&location).unwrap();
+    let mut storage = Storage::open(location).unwrap();
 
     assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
 
@@ -498,7 +562,6 @@ fn a_file_at_step_seven_gains_the_rejoin_mark_on_no_record() {
         storage.get("device_name").unwrap().as_deref(),
         Some("the laptop")
     );
-    let _ = std::fs::remove_file(&location);
 }
 
 /// Clearing drops every table and runs the steps again, which empties
@@ -528,11 +591,12 @@ fn clearing_the_account_data_leaves_the_index_and_its_triggers() {
 /// would land between the read and the write.
 #[test]
 fn a_transaction_that_has_only_read_keeps_every_other_writer_out() {
-    let location = temporary_location();
-    let mut storage = Storage::open(&location).unwrap();
+    let database = temporary_database();
+    let location = database.path();
+    let mut storage = Storage::open(location).unwrap();
     storage.migrate().unwrap();
     storage.set("stamp", "read").unwrap();
-    let other = Connection::open(&location).unwrap();
+    let other = Connection::open(location).unwrap();
     other.busy_timeout(Duration::ZERO).unwrap();
     let write = |connection: &Connection| {
         connection.execute(
@@ -560,9 +624,6 @@ fn a_transaction_that_has_only_read_keeps_every_other_writer_out() {
         "the other connection wrote: {while_open:?}"
     );
     assert!(after.is_ok(), "{after:?}");
-    drop(other);
-    drop(storage);
-    remove(&location);
 }
 
 #[test]
