@@ -20,6 +20,8 @@
 //!          database: every walk of the notes reads it
 //! transfer the free, the uploads and the downloads, beside the flush,
 //!          as steps with the network between them
+//! limits   the server's limit on one blob, read once a session and
+//!          kept on the device
 //! header   what is sealed: a header, then the document's bytes
 //! records  a record's document, by its type
 //! store    the sync tables
@@ -44,6 +46,7 @@ mod fetch;
 mod fork;
 pub mod header;
 mod http;
+mod limits;
 mod note_index;
 mod pass;
 mod peer;

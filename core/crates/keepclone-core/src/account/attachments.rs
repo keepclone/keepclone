@@ -31,7 +31,7 @@ use keepclone_sync::{
 use super::{
     Account, AccountError, NoteListing, TransferMoved, TransferOutcome,
 };
-use crate::image::{MAX_PIXELS, MAX_PLAINTEXT_BYTES, sniff_media_type};
+use crate::image::{ENVELOPE_OVERHEAD_BYTES, MAX_PIXELS, sniff_media_type};
 
 /// What this device still owes the account, by address, as one plain
 /// value read in one go: the pictures sealed here that the account has
@@ -469,13 +469,6 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             .collect())
     }
 
-    /// The user asked for a sync: every picture the account refused as
-    /// too large is owed again, and no address is still waiting out a
-    /// back-off.
-    pub fn retry_refused_attachments(&mut self) -> Result<(), AccountError> {
-        Ok(self.engine.retry_refused_blobs()?)
-    }
-
     /// How many pictures the notes on this device name and it holds no
     /// bytes for: what a sync screen says. A count, because an entry
     /// carries no size.
@@ -491,6 +484,20 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         })
     }
 
+    /// The largest picture that still seals to a blob the server said it
+    /// stores: its number less what the envelope adds, since the server
+    /// counts the sealed blob and this check counts the picture.
+    ///
+    /// Taken as it comes, both ways: a number below the envelope refuses
+    /// every picture, because the rule is the server's limit and the
+    /// pixel cap already bounds what a device decodes.
+    fn largest_picture_bytes(&self) -> Result<usize, AccountError> {
+        let max_blob_bytes = self.engine.max_blob_bytes()?;
+        let max_blob_bytes =
+            usize::try_from(max_blob_bytes).unwrap_or(usize::MAX);
+        Ok(max_blob_bytes.saturating_sub(ENVELOPE_OVERHEAD_BYTES))
+    }
+
     /// The three questions asked of raw bytes, in the order that refuses
     /// the cheapest way first.
     ///
@@ -504,10 +511,11 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         height: u32,
         mime: &str,
     ) -> Result<DescribedPicture, AccountError> {
-        if bytes.len() > MAX_PLAINTEXT_BYTES {
+        let limit_bytes = self.largest_picture_bytes()?;
+        if bytes.len() > limit_bytes {
             return Err(AccountError::AttachmentTooLarge {
                 size_bytes: bytes.len(),
-                limit_bytes: MAX_PLAINTEXT_BYTES,
+                limit_bytes,
             });
         }
         let media_type = sniff_media_type(bytes).ok_or_else(|| {

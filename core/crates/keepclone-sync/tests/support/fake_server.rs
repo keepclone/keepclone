@@ -120,8 +120,17 @@ struct State {
     refusals: Vec<String>,
     account: Account,
     blobs: BTreeMap<String, Blob>,
-    /// The per-blob ceiling, as `blob_too_large` is enforced.
+    /// The per-blob ceiling, as `blob_too_large` is enforced and as
+    /// `/server/info` publishes it: one number, as on the server.
     max_blob_bytes: usize,
+    /// `/server/info` names no `max_blob_bytes`: a server from before
+    /// it published one.
+    info_names_no_max_blob_bytes: bool,
+    /// `/server/info` answers this status instead.
+    server_info_status: Option<u16>,
+    /// `/server/info` answers 200 with this body instead: what a proxy
+    /// or a captive portal in front of the server says.
+    server_info_body: Option<Value>,
     /// The raw body of the blob upload being answered. The sync calls
     /// are JSON and this one is not, so it is carried beside them
     /// rather than parsed with them.
@@ -304,6 +313,27 @@ impl FakeServer {
     /// The ceiling one blob is refused past, as `blob_too_large`.
     pub fn set_max_blob_bytes(&self, bytes: usize) {
         self.0.borrow_mut().max_blob_bytes = bytes;
+    }
+
+    /// `/server/info` stops naming the per-blob ceiling, and goes on
+    /// enforcing it.
+    pub fn stop_publishing_max_blob_bytes(&self) {
+        self.0.borrow_mut().info_names_no_max_blob_bytes = true;
+    }
+
+    /// `/server/info` answers `status` instead, until `None`.
+    pub fn answer_server_info_with(&self, status: Option<u16>) {
+        self.0.borrow_mut().server_info_status = status;
+    }
+
+    /// `/server/info` answers 200 with `body` instead, until `None`.
+    pub fn answer_server_info_with_body(&self, body: Option<Value>) {
+        self.0.borrow_mut().server_info_body = body;
+    }
+
+    /// How many times `/server/info` was asked.
+    pub fn server_info_reads(&self) -> usize {
+        self.count(Method::Get, "/server/info")
     }
 
     /// Every blob call this account received, in order.
@@ -513,6 +543,16 @@ impl Http for FakeServer {
         {
             return Ok(answer(status, json!({"error": "injected"})));
         }
+        if let Some(status) = state.server_info_status
+            && path == "/server/info"
+        {
+            return Ok(answer(status, json!({"error": "injected"})));
+        }
+        if let Some(body) = &state.server_info_body
+            && path == "/server/info"
+        {
+            return Ok(answer(200, body.clone()));
+        }
         if path.starts_with(BLOBS) {
             state.uploaded = Some(request.body.clone());
             if let Some(hook) = &state.on_blob_call {
@@ -523,9 +563,13 @@ impl Http for FakeServer {
             serde_json::from_slice(&request.body).unwrap_or(Value::Null);
         let bearer = bearer_of(&request);
         let last_seq = state.last_seq;
+        let published_max_blob_bytes = (!state.info_names_no_max_blob_bytes)
+            .then_some(state.max_blob_bytes);
         let account = &mut state.account;
         let response = match (request.method, path.as_str()) {
-            (Method::Get, "/server/info") => account.info(),
+            (Method::Get, "/server/info") => {
+                account.info(published_max_blob_bytes)
+            }
             (Method::Post, "/accounts") => account.create(),
             (Method::Post, "/auth/enrol") => account.enrol(&body),
             (Method::Get, "/account/key-material") => {
@@ -707,16 +751,17 @@ fn bearer_of(request: &Request) -> Option<String> {
 }
 
 impl Account {
-    fn info(&self) -> Response {
-        answer(
-            200,
-            json!({
-                "registration_open": self.registration_open,
-                "api_version": 1,
-                "min_api_version": 1,
-                "service": "keepclone",
-            }),
-        )
+    fn info(&self, max_blob_bytes: Option<usize>) -> Response {
+        let mut body = json!({
+            "registration_open": self.registration_open,
+            "api_version": 1,
+            "min_api_version": 1,
+            "service": "keepclone",
+        });
+        if let Some(max_blob_bytes) = max_blob_bytes {
+            body["max_blob_bytes"] = json!(max_blob_bytes);
+        }
+        answer(200, body)
     }
 
     fn create(&mut self) -> Response {

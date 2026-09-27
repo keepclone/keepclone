@@ -8,12 +8,13 @@
 //! the command is a message like every other, and a failing callback
 //! cannot become a panic on the way through a binding.
 //!
-//! What the core still owns is every rule: the byte cap, the pixel cap
-//! computed from the numbers it was handed, and the media type sniffed
-//! from the leading bytes — never believed from the caller, because it
-//! travels on the record and a sibling device reads it. A picture that
-//! arrived from another device carries its dimensions on the note, so
-//! one is measured only where it is attached.
+//! What the core still owns is every rule: the byte cap, against the
+//! number the server publishes on `/server/info`; the pixel cap computed
+//! from the numbers it was handed; and the media type sniffed from the
+//! leading bytes — never believed from the caller, because it travels
+//! on the record and a sibling device reads it. A picture that arrived
+//! from another device carries its dimensions on the note, so one is
+//! measured only where it is attached.
 //!
 //! Cost accepted: the core trusts its own shell's numbers, and a wrong
 //! one distorts the layout of that person's own note and nothing else.
@@ -39,15 +40,10 @@ impl ImageUnreadable {
     }
 }
 
-/// The largest blob the account stores, ciphertext and framing included
-/// (ADR-0014).
-pub const MAX_BLOB_BYTES: usize = 10 * 1024 * 1024;
-
-/// What the blob envelope costs on top of the plaintext.
+/// What the blob envelope costs on top of the plaintext: what a picture
+/// is refused against is the server's `max_blob_bytes` less this, since
+/// the server counts the sealed blob (ADR-0014).
 pub const ENVELOPE_OVERHEAD_BYTES: usize = OVERHEAD_BYTES;
-
-/// The largest picture that still seals to a blob the account will take.
-pub const MAX_PLAINTEXT_BYTES: usize = MAX_BLOB_BYTES - ENVELOPE_OVERHEAD_BYTES;
 
 /// The most pixels a picture may have, whatever it weighs.
 ///

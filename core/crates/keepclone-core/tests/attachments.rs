@@ -12,11 +12,13 @@ mod support;
 
 use fake_server::FakeServer;
 use keepclone_core::{
-    Account, AccountError, AttachmentRef, Enrolment, KEYRING_ENTRY, MAX_PIXELS,
-    MAX_PLAINTEXT_BYTES, ServerConfig, Storage, SystemClock,
+    Account, AccountError, AttachmentRef, ENVELOPE_OVERHEAD_BYTES, Enrolment,
+    KEYRING_ENTRY, MAX_PIXELS, ServerConfig, Storage, SystemClock,
 };
 use keepclone_crypto::keyring::Keyring;
 use keepclone_storage::rusqlite::Connection;
+use keepclone_sync::Method;
+use keepclone_sync::wire::DEFAULT_MAX_BLOB_BYTES;
 use support::{FakeSecureStore, block_on, temporary_database};
 
 /// What a shell's picker hands over: the bytes, and the size its
@@ -123,20 +125,136 @@ fn a_note_carrying_only_a_picture_is_not_empty() {
     assert!(!account.note(&note_id).unwrap().is_empty());
 }
 
+/// The largest picture that seals to a blob of `max_blob_bytes`: the
+/// server counts the sealed blob, the refusal counts the picture.
+fn largest_picture(max_blob_bytes: usize) -> usize {
+    max_blob_bytes - ENVELOPE_OVERHEAD_BYTES
+}
+
+fn default_max_blob_bytes() -> usize {
+    usize::try_from(DEFAULT_MAX_BLOB_BYTES).unwrap()
+}
+
+/// Whether the refusal is the byte cap's, at `limit`.
+fn refused_at(refused: &AccountError, limit: usize) -> bool {
+    matches!(
+        refused,
+        AccountError::AttachmentTooLarge { limit_bytes, .. }
+            if *limit_bytes == limit
+    )
+}
+
 #[test]
-fn a_picture_over_the_byte_cap_is_refused_and_nothing_is_written() {
+fn before_the_server_has_said_a_cap_a_picture_is_held_to_the_default() {
     let mut account = account();
     let note_id = account.create_note().unwrap();
-    let bytes = png(&vec![0; MAX_PLAINTEXT_BYTES]);
+    let limit = largest_picture(default_max_blob_bytes());
+    let bytes = png(&vec![0; limit]);
 
     let refused = attach(&mut account, &note_id, &bytes, 2, 2).unwrap_err();
 
-    assert!(matches!(
-        refused,
-        AccountError::AttachmentTooLarge { limit_bytes, .. }
-            if limit_bytes == MAX_PLAINTEXT_BYTES
-    ));
+    assert!(refused_at(&refused, limit), "{refused:?}");
     assert!(account.note(&note_id).unwrap().attachments.is_empty());
+}
+
+/// The server's cap is below the default, and the picture sits between
+/// the two: without the read it would be sealed, sent and refused 413
+/// for good.
+#[test]
+fn a_picture_over_the_servers_cap_is_refused_on_the_device_before_sealing() {
+    let server = FakeServer::new();
+    server.set_max_blob_bytes(4096);
+    let mut account = account_over(&server);
+    let note_id = account.create_note().unwrap();
+    block_on(account.transfer_pass()).unwrap();
+    server.clear_requests();
+
+    let bytes = png(&[0; 5000]);
+    let refused = attach(&mut account, &note_id, &bytes, 2, 2).unwrap_err();
+
+    assert!(refused_at(&refused, largest_picture(4096)), "{refused:?}");
+    assert!(account.note(&note_id).unwrap().attachments.is_empty());
+    let undelivered = account.undelivered_attachments().unwrap();
+    assert!(undelivered.owed.is_empty(), "no blob row: {undelivered:?}");
+    block_on(account.transfer_pass()).unwrap();
+    assert!(server.blob_requests().is_empty(), "no upload went out");
+}
+
+#[test]
+fn a_picture_under_the_servers_cap_is_attached() {
+    let server = FakeServer::new();
+    server.set_max_blob_bytes(4096);
+    let mut account = account_over(&server);
+    let note_id = account.create_note().unwrap();
+    block_on(account.transfer_pass()).unwrap();
+
+    let attached = attach(&mut account, &note_id, &png(&[0; 1000]), 2, 2);
+
+    assert!(attached.is_ok(), "{attached:?}");
+}
+
+/// As a server naming no version is read as version 1 (ADR-0029).
+#[test]
+fn a_server_that_names_no_cap_is_read_as_the_default() {
+    let server = FakeServer::new();
+    server.set_max_blob_bytes(4096);
+    server.stop_publishing_max_blob_bytes();
+    let mut account = account_over(&server);
+    let note_id = account.create_note().unwrap();
+    block_on(account.transfer_pass()).unwrap();
+
+    let attached = attach(&mut account, &note_id, &png(&[0; 5000]), 2, 2);
+
+    assert!(attached.is_ok(), "{attached:?}");
+}
+
+/// Kept in the account's database, so an account opened offline still
+/// refuses against the last number the server said.
+#[test]
+fn the_servers_cap_holds_after_a_reopen_with_no_server_answering() {
+    let server = FakeServer::new();
+    server.set_max_blob_bytes(4096);
+    let database = temporary_database();
+    let keyring = keyring_json();
+    let mut first = account_on_file_over(database.path(), &server, &keyring);
+    block_on(first.transfer_pass()).unwrap();
+    drop(first.close());
+    server.set_unreachable(true);
+
+    let mut reopened = account_on_file_over(database.path(), &server, &keyring);
+    let note_id = reopened.create_note().unwrap();
+    let refused =
+        attach(&mut reopened, &note_id, &png(&[0; 5000]), 2, 2).unwrap_err();
+
+    assert!(refused_at(&refused, largest_picture(4096)), "{refused:?}");
+}
+
+/// Sealed under one number, refused 413 after the server lowered it: the
+/// mark is for good, and the next pass sends nothing.
+#[test]
+fn a_picture_the_server_refused_after_lowering_its_cap_stays_too_large() {
+    let server = FakeServer::new();
+    let mut account = account_over(&server);
+    let note_id = account.create_note().unwrap();
+    block_on(account.transfer_pass()).unwrap();
+    let entry = attach(&mut account, &note_id, &png(&[0; 5000]), 2, 2).unwrap();
+    server.set_max_blob_bytes(4096);
+
+    block_on(account.transfer_pass()).unwrap();
+    block_on(account.transfer_pass()).unwrap();
+
+    let undelivered = account.undelivered_attachments().unwrap();
+    assert!(
+        undelivered.too_large.contains(&entry.hash),
+        "{undelivered:?}"
+    );
+    assert!(undelivered.owed.is_empty(), "{undelivered:?}");
+    let puts = server
+        .blob_requests()
+        .into_iter()
+        .filter(|(method, _)| *method == Method::Put)
+        .count();
+    assert_eq!(puts, 1, "refused once, and not sent again");
 }
 
 #[test]
@@ -242,26 +360,6 @@ fn a_picture_a_note_names_and_this_device_holds_is_not_counted_as_missing() {
     assert_eq!(account.attachments_not_on_device().unwrap(), 0);
 }
 
-/// The delivery is read from the blob table on every answer, so the
-/// retry a sync screen offers is seen at once: no reopen, no restart.
-#[test]
-fn a_cleared_too_large_mark_reads_owed_on_the_next_answer() {
-    let server = FakeServer::new();
-    server.set_max_blob_bytes(8);
-    let mut account = account_over(&server);
-    let note_id = account.create_note().unwrap();
-    let entry = attach(&mut account, &note_id, &png(b"too big"), 4, 4).unwrap();
-    block_on(account.transfer_pass()).unwrap();
-    let refused = account.undelivered_attachments().unwrap();
-
-    account.retry_refused_attachments().unwrap();
-
-    let answered = account.undelivered_attachments().unwrap();
-    assert!(refused.too_large.contains(&entry.hash), "{refused:?}");
-    assert!(answered.owed.contains(&entry.hash), "{answered:?}");
-    assert!(answered.too_large.is_empty(), "{answered:?}");
-}
-
 #[test]
 fn deleting_a_note_leaves_no_picture_of_it_named_on_this_device() {
     let mut account = account();
@@ -276,6 +374,28 @@ fn deleting_a_note_leaves_no_picture_of_it_named_on_this_device() {
     // The bytes are still the only copy there is until the server has
     // taken the delete, so the picture is still openable here.
     assert!(block_on(account.attachment_bytes(&entry.hash)).is_ok());
+}
+
+fn keyring_json() -> String {
+    let keyring = Keyring::generate().unwrap();
+    String::from_utf8(keyring.encode().unwrap()).unwrap()
+}
+
+/// An account over `location` and `server`, under one keyring, so a
+/// test can close it and open the same one again.
+fn account_on_file_over(
+    location: &str,
+    server: &FakeServer,
+    keyring_json: &str,
+) -> Account<FakeServer, SystemClock> {
+    Account::open_with(
+        Storage::open(location).unwrap(),
+        keyring_json,
+        server_config(),
+        server.clone(),
+        SystemClock,
+    )
+    .unwrap()
 }
 
 /// An account over a database file, so a second connection can reach

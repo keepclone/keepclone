@@ -214,11 +214,12 @@ fn a_command_that_reads_raises_no_status_changed() {
 
 /// Accepted at once, and what it moved said by the event that ends it,
 /// naming the command: a pass with nothing to move ends in its first
-/// step, before the answer.
+/// step, before the answer, once the session has read the server's cap.
 #[test]
 fn a_transfer_pass_is_accepted_and_its_end_says_what_it_moved() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
+    transfer(&mut shell);
 
     let (reply, events) = send_as(&mut shell, 7, Command::TransferPass);
 

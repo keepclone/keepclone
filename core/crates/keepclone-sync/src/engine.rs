@@ -407,6 +407,9 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     /// for this process only, since the next one may reach a server that
     /// has been repaired.
     pub(crate) refused_blobs: BTreeSet<String>,
+    /// Whether this session has read the server's limits (`limits.rs`).
+    /// In memory, so every open asks once.
+    pub(crate) limits_read: bool,
     /// What the pass that ran last moved, cleared as each one starts.
     pub(crate) pass_moved: PassMoved,
     /// What the transfer pass that ran last moved, cleared as each one
@@ -461,6 +464,7 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             wanted_blobs: BTreeMap::new(),
             stalled_blobs: BTreeMap::new(),
             refused_blobs: BTreeSet::new(),
+            limits_read: false,
             pass_moved: PassMoved::default(),
             transfer_moved: TransferMoved::default(),
             transfer: None,
@@ -499,6 +503,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             wanted_blobs: self.wanted_blobs,
             stalled_blobs: self.stalled_blobs,
             refused_blobs: self.refused_blobs,
+            limits_read: self.limits_read,
             pass_moved: self.pass_moved,
             transfer_moved: self.transfer_moved,
             transfer: self.transfer,

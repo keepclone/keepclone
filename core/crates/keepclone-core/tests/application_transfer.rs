@@ -16,11 +16,15 @@ use keepclone_core::application::{
     Activity, Call, Command, CoreEvent, LifecycleEvent, Note, Operation,
     PassEnded, PassOutcome, Reply,
 };
+use keepclone_sync::Method;
 use two_devices::{
     CADENCE, PNG_HEADER, Shell, TwoDevices, answer_every_call, attach,
     block_on, create_note, lifecycle, pass, pass_ended, schedule, send,
     send_as, status, sync, titled_note, transfer, transferred,
 };
+
+/// Where every blob call goes.
+const BLOBS: &str = "/attachment/blobs/";
 
 /// The loop the schedule runs on.
 const INTERVAL: i64 = 5_000;
@@ -77,6 +81,15 @@ fn type_into(shell: &mut Shell, note_id: &str, text: &str) -> Reply {
     send_as(shell, 90, typed).0
 }
 
+/// A shell whose session has read the server's cap. A session's first
+/// transfer pass asks for it before anything else, so a test that holds
+/// an upload or a download as a pass's first call runs one pass first.
+fn a_shell_that_has_read_the_cap(devices: &TwoDevices) -> Shell {
+    let mut shell = devices.shell();
+    transfer(&mut shell);
+    shell
+}
+
 /// A transfer pass whose first request is out and held.
 fn a_transfer_with_its_call_out(shell: &mut Shell, command_id: u32) -> Call {
     let (reply, _) = send_as(shell, command_id, Command::TransferPass);
@@ -101,6 +114,8 @@ fn pass_ends(events: &[CoreEvent]) -> usize {
 struct Ran {
     left: Vec<String>,
     typed: Option<Reply>,
+    /// The request the held call sent, as the server received it.
+    held: Option<(Method, String)>,
 }
 
 /// `events`, `stored` and `owed` as one list of lines, every id named by
@@ -150,12 +165,18 @@ fn a_pass_holding(
     let (reply, mut events) = send_as(shell, 2, Command::TransferPass);
     assert_eq!(reply, Reply::Accepted);
     let mut typed = None;
+    let mut held_request = None;
     let mut index = 0;
     while let Some(call) = shell.take_call() {
-        if held == Some(index) {
+        let holding = held == Some(index);
+        if holding {
             typed = Some(type_into(shell, note_id, "typed meanwhile "));
         }
-        events.extend(shell.arrived(block_on(call)));
+        let arrival = block_on(call);
+        if holding {
+            held_request = devices.server.requests().last().cloned();
+        }
+        events.extend(shell.arrived(arrival));
         index += 1;
     }
     let stored = devices.server.stored_blobs();
@@ -163,6 +184,7 @@ fn a_pass_holding(
     Ran {
         left: relabelled(&events, &stored, &owed),
         typed,
+        held: held_request,
     }
 }
 
@@ -173,23 +195,34 @@ fn edited(ran: &Ran) -> bool {
 /// The same arrangement twice, on two accounts: one pass run through, and
 /// one with a keystroke answered while its `held`th call was out. The
 /// second has to leave what the first left.
+///
+/// The held call has to be the one the test is about — `method` on a
+/// path starting `path` — or a new call in front of it would have the
+/// test hold that one instead and go on passing.
 fn held_against_unheld(
     arrange: impl Fn(&TwoDevices, &mut Shell) -> String,
     held: usize,
+    (method, path): (Method, &str),
 ) {
     let unheld_devices = TwoDevices::new();
-    let mut unheld_shell = unheld_devices.shell();
+    let mut unheld_shell = a_shell_that_has_read_the_cap(&unheld_devices);
     let typing = arrange(&unheld_devices, &mut unheld_shell);
     let unheld =
         a_pass_holding(&unheld_devices, &mut unheld_shell, &typing, None);
     let held_devices = TwoDevices::new();
-    let mut held_shell = held_devices.shell();
+    let mut held_shell = a_shell_that_has_read_the_cap(&held_devices);
     let typing = arrange(&held_devices, &mut held_shell);
 
     let ran =
         a_pass_holding(&held_devices, &mut held_shell, &typing, Some(held));
 
     assert!(edited(&ran), "{:?}", ran.typed);
+    let held_call = ran.held.as_ref();
+    assert!(
+        held_call
+            .is_some_and(|(sent, to)| *sent == method && to.starts_with(path)),
+        "held {held_call:?}, not {method:?} {path}"
+    );
     assert_eq!(unheld.typed, None);
     assert_eq!(
         ran.left, unheld.left,
@@ -197,9 +230,35 @@ fn held_against_unheld(
     );
 }
 
+/// The session's first pass reads the server's cap before its uploads,
+/// parked at the network as every other call is.
+#[test]
+fn a_keystroke_is_answered_while_the_cap_read_is_out() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
+
+    let ran = a_pass_holding(&devices, &mut shell, &note_id, Some(0));
+
+    assert!(edited(&ran), "{:?}", ran.typed);
+    let read = (Method::Get, "/server/info".to_owned());
+    assert_eq!(ran.held, Some(read.clone()));
+    let requests = devices.server.requests();
+    let read_at = requests.iter().position(|request| *request == read);
+    let upload_at = requests.iter().position(|(method, path)| {
+        *method == Method::Put && path.ends_with(&hash)
+    });
+    assert!(read_at.is_some() && upload_at > read_at, "{requests:?}");
+    assert!(devices.server.blob(&hash).is_some());
+}
+
 #[test]
 fn a_keystroke_is_answered_while_an_upload_is_out() {
-    held_against_unheld(|_, shell| an_open_note_with_a_picture(shell).0, 0);
+    held_against_unheld(
+        |_, shell| an_open_note_with_a_picture(shell).0,
+        0,
+        (Method::Put, BLOBS),
+    );
 }
 
 /// Another device's picture, pulled here and not yet downloaded, and a
@@ -221,7 +280,7 @@ fn a_picture_to_download(devices: &TwoDevices, shell: &mut Shell) -> String {
 
 #[test]
 fn a_keystroke_is_answered_while_a_download_is_out() {
-    held_against_unheld(a_picture_to_download, 0);
+    held_against_unheld(a_picture_to_download, 0, (Method::Get, BLOBS));
 }
 
 /// A picture the account refuses with a 507: the storage read after it
@@ -239,7 +298,11 @@ fn a_picture_the_full_account_refuses(
 
 #[test]
 fn a_keystroke_is_answered_while_the_storage_read_after_a_507_is_out() {
-    held_against_unheld(a_picture_the_full_account_refuses, 1);
+    held_against_unheld(
+        a_picture_the_full_account_refuses,
+        1,
+        (Method::Get, "/account/storage"),
+    );
 }
 
 // ---- one pass in flight --------------------------------------------
@@ -249,7 +312,7 @@ fn a_keystroke_is_answered_while_the_storage_read_after_a_507_is_out() {
 #[test]
 fn a_second_transfer_while_one_is_out_is_accepted_and_does_nothing() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
     an_open_note_with_a_picture(&mut shell);
     let call = a_transfer_with_its_call_out(&mut shell, 2);
     let asked = devices.server.blob_requests().len();
@@ -272,7 +335,7 @@ fn a_second_transfer_while_one_is_out_is_accepted_and_does_nothing() {
 #[test]
 fn the_schedule_names_no_transfer_while_one_is_out_and_one_after_it() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
     an_open_note_with_a_picture(&mut shell);
     let started = devices.clock.millis();
     let call = a_transfer_with_its_call_out(&mut shell, 2);
@@ -291,7 +354,7 @@ fn the_schedule_names_no_transfer_while_one_is_out_and_one_after_it() {
 #[test]
 fn an_upload_out_reads_uploading_while_it_is_out() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
     an_open_note_with_a_picture(&mut shell);
     let call = a_transfer_with_its_call_out(&mut shell, 2);
     devices.clock.advance(10_000);
@@ -314,7 +377,7 @@ fn an_upload_out_reads_uploading_while_it_is_out() {
 #[test]
 fn a_picture_that_lands_reads_downloading() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
     a_picture_to_download(&devices, &mut shell);
 
     transfer(&mut shell);
@@ -330,7 +393,7 @@ fn a_picture_that_lands_reads_downloading() {
 /// nothing.
 fn leaving_cancels_the_transfer(event: LifecycleEvent) {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
     let (first, first_hash) = an_open_note_with_a_picture(&mut shell);
     devices.clock.advance(1_000);
     let (second, _) =
@@ -377,7 +440,7 @@ fn going_away_cancels_a_transfer_and_keeps_what_it_did() {
 #[test]
 fn a_cancelled_transfer_leaves_the_last_attempt_as_it_was() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
     an_open_note_with_a_picture(&mut shell);
     devices.server.set_unreachable(true);
     transfer(&mut shell);
@@ -398,7 +461,7 @@ fn a_cancelled_transfer_leaves_the_last_attempt_as_it_was() {
 #[test]
 fn a_cancelled_passs_late_answer_is_not_taken_for_the_next_passs() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
     let (first, x) = an_open_note_with_a_picture(&mut shell);
     devices.clock.advance(1_000);
     let (second, y) =
@@ -442,7 +505,7 @@ fn a_cancelled_passs_late_answer_is_not_taken_for_the_next_passs() {
 #[test]
 fn a_note_deleted_forever_while_its_picture_goes_up_converges() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
     let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
     let call = a_transfer_with_its_call_out(&mut shell, 2);
 
@@ -479,7 +542,7 @@ fn a_note_deleted_forever_while_its_picture_goes_up_converges() {
 #[test]
 fn a_picture_removed_while_it_goes_up_is_deleted_after_it_lands() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
     let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
     let call = a_transfer_with_its_call_out(&mut shell, 2);
 
@@ -506,7 +569,7 @@ fn a_picture_removed_while_it_goes_up_is_deleted_after_it_lands() {
 #[test]
 fn a_record_pass_between_two_steps_runs_and_the_transfer_lands_after_it() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
     let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
     let call = a_transfer_with_its_call_out(&mut shell, 2);
     type_into(&mut shell, &note_id, "typed while it went up ");

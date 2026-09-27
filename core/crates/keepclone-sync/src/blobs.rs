@@ -73,7 +73,7 @@ pub struct BlobRow {
     /// orders the uploads.
     pub sealed_at: i64,
     /// The account refused these bytes as too large. No pass sends them
-    /// again on its own; a sync the user asked for clears the mark.
+    /// again, and nothing clears the mark.
     pub too_large: bool,
 }
 
@@ -218,7 +218,7 @@ fn set_state(
 }
 
 /// The account refused these bytes as past its per-blob ceiling: no pass
-/// sends them again on its own.
+/// sends them again, since the same bytes are refused on every attempt.
 pub fn mark_too_large(db: &Connection, address: &str) -> Result<(), SyncError> {
     db.execute(
         "UPDATE blobs SET too_large = 1 WHERE address = ?1",
@@ -227,18 +227,10 @@ pub fn mark_too_large(db: &Connection, address: &str) -> Result<(), SyncError> {
     Ok(())
 }
 
-/// The user asked for a sync: every picture the account refused is owed
-/// again, in case the account's ceiling has moved.
-pub fn clear_too_large_marks(db: &Connection) -> Result<(), SyncError> {
-    db.execute("UPDATE blobs SET too_large = 0", params![])?;
-    Ok(())
-}
-
 /// The blobs this device owes the account, oldest first: the picture
 /// that has been waiting longest goes out first.
 ///
-/// A row the account refused as too large is not among them until
-/// [`clear_too_large_marks`] puts it back.
+/// A row the account refused as too large is not among them, ever.
 pub fn pending(db: &Connection) -> Result<Vec<BlobRow>, SyncError> {
     let mut statement = db.prepare(
         "SELECT address, state, size_bytes, sealed_at, too_large \

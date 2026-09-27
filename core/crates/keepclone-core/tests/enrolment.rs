@@ -30,6 +30,10 @@ const APP_VERSION: &str = "1.0.0";
 
 const SERVER: &str = "https://notes.test";
 
+/// The `meta` row the engine keeps the server's blob ceiling in: the
+/// engine's own, named here because the database is what the move clears.
+const MAX_BLOB_BYTES_KEY: &str = "max_blob_bytes";
+
 /// One device: its own database and secret store, against a shared
 /// server.
 struct Device {
@@ -703,6 +707,38 @@ fn a_move_to_another_account_leaves_no_device_id_for_the_next_enrolment() {
     let again =
         block_on(moved.enrolment().enrol(SERVER, &key, Some(&code))).unwrap();
     assert_ne!(again.device_id, joined.device_id);
+}
+
+/// The number is the first server's: kept past the move, a device
+/// would refuse pictures against a server it no longer syncs with.
+#[test]
+fn a_move_to_another_account_forgets_the_first_servers_blob_ceiling() {
+    let server = FakeServer::new();
+    server.set_max_blob_bytes(4096);
+    let device = Device::new(&server);
+    let key = server.mint_api_key();
+    block_on(async {
+        let mut enrolment = device.enrolment();
+        enrolment.enrol(SERVER, &key, None).await.unwrap();
+        let mut account = enrolment
+            .open_account(APP_VERSION, ManualClock::new())
+            .await
+            .unwrap()
+            .account;
+        account.transfer_pass().await.unwrap();
+        account.close().close().unwrap();
+    });
+    let kept = device.storage().meta_get(MAX_BLOB_BYTES_KEY).unwrap();
+    assert_eq!(kept.as_deref(), Some("4096"), "the first server's, kept");
+
+    let other = FakeServer::new();
+    let (material, code) = foreign_material();
+    other.set_material(&material);
+    let moved = device.against(&other);
+    let key = other.mint_api_key();
+    block_on(moved.enrolment().enrol(SERVER, &key, Some(&code))).unwrap();
+
+    assert_eq!(moved.storage().meta_get(MAX_BLOB_BYTES_KEY).unwrap(), None);
 }
 
 #[test]

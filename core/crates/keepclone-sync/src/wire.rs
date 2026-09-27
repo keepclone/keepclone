@@ -16,6 +16,16 @@ pub const API_VERSION_HEADER: &str = "Keepclone-Api-Version";
 /// The API generation this build speaks.
 pub const API_VERSION: u32 = 1;
 
+/// What the server says about itself, to anyone: the one endpoint
+/// that goes without the version header, because a client below the
+/// floor still has to be able to read it (ADR-0029), and without a
+/// token, because it is read before there is one.
+pub const SERVER_INFO_PATH: &str = "/server/info";
+
+/// The largest blob a server that has named none is taken to store,
+/// ciphertext and framing included: the backend's own default.
+pub const DEFAULT_MAX_BLOB_BYTES: u64 = 10 * 1024 * 1024;
+
 pub const PUSH_PATH: &str = "/sync/push";
 pub const PULL_PATH: &str = "/sync/pull";
 pub const STORAGE_PATH: &str = "/account/storage";
@@ -180,6 +190,23 @@ pub struct PulledRow {
     /// Read as text, so a kind this build does not know fails that row
     /// rather than the page.
     pub kind: Option<String>,
+}
+
+/// What `/server/info`'s `service` says on a keepclone server, and on
+/// nothing else that answers 200 at the address: a proxy's or a captive
+/// portal's page is not the server's.
+pub const SERVICE: &str = "keepclone";
+
+/// The fields of `/server/info` the engine reads. The rest is the
+/// shell's, read before enrolment.
+#[derive(Deserialize)]
+pub struct ServerLimits {
+    /// [`SERVICE`] on the server's own answer.
+    pub service: String,
+    /// Absent on a server that names none, which is read as
+    /// [`DEFAULT_MAX_BLOB_BYTES`] as a server naming no version is read
+    /// as version 1.
+    pub max_blob_bytes: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

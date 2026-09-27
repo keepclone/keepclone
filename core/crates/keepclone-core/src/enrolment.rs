@@ -15,13 +15,14 @@
 use keepclone_crypto::keyring::{KeyMaterial, Keyring};
 use keepclone_crypto::record_ids::settings_id;
 use keepclone_crypto::{UnlockFailure, vault};
+use keepclone_sync::wire::{SERVER_INFO_PATH, SERVICE};
 use keepclone_sync::{Http, Method};
 use zeroize::Zeroizing;
 
 use crate::api::{
     self, ACCOUNT_HAS_RECORDS, ACCOUNTS_PATH, ENROL_PATH, KEY_MATERIAL_EXISTS,
     KEY_MATERIAL_PATH, KeyMaterialBody, KeyMaterialDocument, NO_KEY_MATERIAL,
-    RESTORE_KEY_MATERIAL_PATH, SERVER_INFO_PATH, Session, Wire, call, parse,
+    RESTORE_KEY_MATERIAL_PATH, Session, Wire, call, parse,
 };
 pub use crate::api::{CreatedAccount, ServerInfo};
 use crate::device::{
@@ -560,7 +561,7 @@ pub(crate) async fn server_info_over<H: Http>(
     .await?
     .map_err(|_| EnrolmentError::NotAKeepcloneServer)?;
     let info: ServerInfo = read(&answer, SERVER_INFO_PATH)?;
-    if info.service != "keepclone" {
+    if info.service != SERVICE {
         return Err(EnrolmentError::NotAKeepcloneServer);
     }
     Ok(info)

@@ -98,8 +98,9 @@ impl SyncState {
 
     /// Either pass last found the server unreachable. **Either, not the
     /// newer**: a transfer with nothing to send asks the server nothing
-    /// and completes, and must not clear an unreachable record pass's
-    /// offline on no evidence.
+    /// but its cap on one blob, once a session, and completes whatever
+    /// that read answers, so it must not clear an unreachable record
+    /// pass's offline on no evidence.
     pub(super) fn is_offline(&self) -> bool {
         offline(self.last_ending) || offline(self.last_transfer_ending)
     }

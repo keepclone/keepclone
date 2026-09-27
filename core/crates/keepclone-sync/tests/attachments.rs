@@ -10,14 +10,16 @@ use keepclone_crypto::keyring::Keyring;
 use keepclone_document::{
     AttachmentRef, Document, LoroDocument, MetaKey, MetaValue, editor,
 };
+use keepclone_sync::wire::DEFAULT_MAX_BLOB_BYTES;
 use keepclone_sync::{
-    BlobState, CheckpointPolicy, Downloaded, FIRST_STALL_WAIT_MILLIS, Method,
-    PassOutcome, SyncError, TRANSFER_BUDGET_MILLIS,
+    AccountState, BlobState, Carries, CheckpointPolicy, Downloaded,
+    FIRST_STALL_WAIT_MILLIS, Method, PassOutcome, SyncError,
+    TRANSFER_BUDGET_MILLIS, TransferStep,
 };
 use support::*;
 
-/// The largest picture that still seals to a blob the account takes:
-/// the core names the pair, and this file needs only the number.
+/// The largest picture that still seals to a blob a server at the
+/// default cap takes ([`DEFAULT_MAX_BLOB_BYTES`]).
 const CAP_BYTES: usize = 10 * 1024 * 1024 - OVERHEAD_BYTES;
 
 struct Account {
@@ -367,8 +369,11 @@ fn a_full_account_stops_the_uploads_and_lets_the_rest_through() {
     assert!(account.server.blob(&stays).is_some());
 }
 
+/// A 413 is about the bytes, and the same bytes are refused on every
+/// attempt: the person removes or replaces the picture, and no pass
+/// sends it again.
 #[test]
-fn a_picture_refused_too_large_waits_for_a_sync_the_user_asks_for() {
+fn a_picture_refused_too_large_is_never_sent_again() {
     let account = Account::new();
     let mut device = account.device();
     let note_id = device.create_note("a holiday");
@@ -378,12 +383,194 @@ fn a_picture_refused_too_large_waits_for_a_sync_the_user_asks_for() {
 
     transfer(&mut device);
     transfer(&mut device);
+    transfer(&mut device);
 
     assert_eq!(account.server.blob(&address), None);
     assert_eq!(uploads_of(&account.server), 1, "marked, not sent again");
-    device.engine.retry_refused_blobs().unwrap();
+    let undelivered = device.engine.undelivered_blobs().unwrap();
+    assert!(undelivered.too_large.contains(&address));
+}
+
+fn server_info_is(request: &(Method, String)) -> bool {
+    *request == (Method::Get, "/server/info".to_owned())
+}
+
+/// The server's cap is what a picture is refused against before it is
+/// sealed, so it is read before anything goes up.
+#[test]
+fn a_transfer_pass_reads_the_servers_cap_before_its_first_upload() {
+    let account = Account::new();
+    account.server.set_max_blob_bytes(4096);
+    let mut device = account.device();
+    let note_id = device.create_note("a holiday");
+    attach(&mut device, &note_id, b"the picture");
+    device.settle();
+    account.server.clear_requests();
+
+    let outcome = transfer(&mut device);
+
+    let requests = account.server.requests();
+    assert!(server_info_is(&requests[0]), "{requests:?}");
+    assert_eq!(requests[1].0, Method::Put, "{requests:?}");
+    assert_eq!(outcome.uploaded.len(), 1);
+    assert_eq!(device.engine.max_blob_bytes().unwrap(), 4096);
+}
+
+#[test]
+fn an_open_session_reads_the_servers_cap_once() {
+    let account = Account::new();
+    let mut device = account.device();
+
     transfer(&mut device);
-    assert_eq!(uploads_of(&account.server), 2);
+    transfer(&mut device);
+    transfer(&mut device);
+
+    assert_eq!(account.server.server_info_reads(), 1);
+}
+
+#[test]
+fn before_the_server_has_said_a_cap_the_default_holds() {
+    let account = Account::new();
+    account.server.set_max_blob_bytes(4096);
+
+    let device = account.device();
+
+    assert_eq!(
+        device.engine.max_blob_bytes().unwrap(),
+        DEFAULT_MAX_BLOB_BYTES
+    );
+}
+
+/// As a server naming no version is read as version 1 (ADR-0029). The
+/// number a server said before is not kept past one that names none.
+#[test]
+fn a_server_that_names_no_cap_is_read_as_the_default() {
+    let account = Account::new();
+    account.server.set_max_blob_bytes(4096);
+    let database = temporary_database();
+    transfer(&mut account.device_at(database.path()));
+    account.server.stop_publishing_max_blob_bytes();
+    let mut restarted = account.device_at(database.path());
+
+    transfer(&mut restarted);
+
+    let kept = restarted.engine.max_blob_bytes().unwrap();
+    assert_eq!(kept, DEFAULT_MAX_BLOB_BYTES);
+}
+
+/// The read is not an attempt the status reads: a 5xx there ends
+/// nothing, and the next pass asks again until one is answered.
+#[test]
+fn a_cap_read_the_server_fails_keeps_the_number_and_the_pass_uploads() {
+    let account = Account::new();
+    let mut device = account.device();
+    let note_id = device.create_note("a holiday");
+    let address = attach(&mut device, &note_id, b"the picture");
+    device.settle();
+    account.server.answer_server_info_with(Some(503));
+
+    let outcome = transfer(&mut device);
+    transfer(&mut device);
+
+    assert_eq!(outcome.uploaded, vec![address]);
+    assert_eq!(outcome.ended, PassOutcome::Completed);
+    assert_eq!(
+        device.engine.max_blob_bytes().unwrap(),
+        DEFAULT_MAX_BLOB_BYTES
+    );
+    assert_eq!(account.server.server_info_reads(), 2, "asked again");
+    account.server.answer_server_info_with(None);
+    transfer(&mut device);
+    transfer(&mut device);
+    assert_eq!(account.server.server_info_reads(), 3, "answered once");
+}
+
+#[test]
+fn an_unreachable_cap_read_keeps_the_number_said_before() {
+    let account = Account::new();
+    account.server.set_max_blob_bytes(4096);
+    let database = temporary_database();
+    transfer(&mut account.device_at(database.path()));
+    let mut restarted = account.device_at(database.path());
+    account.server.set_unreachable(true);
+
+    let offline = transfer(&mut restarted);
+
+    assert_eq!(
+        offline.ended,
+        PassOutcome::Completed,
+        "the read sets no offline"
+    );
+    assert_eq!(restarted.engine.max_blob_bytes().unwrap(), 4096);
+    account.server.set_unreachable(false);
+    account.server.clear_requests();
+    transfer(&mut restarted);
+    assert_eq!(account.server.server_info_reads(), 1, "asked again");
+}
+
+/// A proxy or a captive portal answering 200 with JSON of its own is not
+/// the server: taken as one naming no cap, it would raise a smaller kept
+/// number to the default and end the session's read.
+#[test]
+fn a_200_that_is_not_the_servers_answer_keeps_the_number_said_before() {
+    let foreign = [
+        serde_json::json!({}),
+        serde_json::json!({"service": "portal", "max_blob_bytes": 10}),
+    ];
+    for body in foreign {
+        let account = Account::new();
+        account.server.set_max_blob_bytes(4096);
+        let database = temporary_database();
+        transfer(&mut account.device_at(database.path()));
+        let mut restarted = account.device_at(database.path());
+        account
+            .server
+            .answer_server_info_with_body(Some(body.clone()));
+        account.server.clear_requests();
+
+        transfer(&mut restarted);
+        transfer(&mut restarted);
+
+        let kept = restarted.engine.max_blob_bytes().unwrap();
+        assert_eq!(kept, 4096, "{body}");
+        let reads = account.server.server_info_reads();
+        assert_eq!(reads, 2, "asked again after {body}");
+    }
+}
+
+/// The read goes without the bearer to the one endpoint exempt from the
+/// floor, so neither answer says anything about this session or build.
+#[test]
+fn a_401_or_a_426_on_the_cap_read_signs_nothing_out_and_stops_nothing() {
+    for status in [401, 426] {
+        let account = Account::new();
+        let mut device = account.device();
+        let note_id = device.create_note("a holiday");
+        let address = attach(&mut device, &note_id, b"the picture");
+        device.settle();
+        account.server.answer_server_info_with(Some(status));
+
+        let outcome = transfer(&mut device);
+
+        assert_eq!(outcome.uploaded, vec![address], "{status}");
+        let state = device.status().account_state;
+        assert_eq!(state, AccountState::Ok, "{status}");
+    }
+}
+
+#[test]
+fn the_cap_read_carries_no_token() {
+    let account = Account::new();
+    let mut device = account.device();
+    let started = device.engine.transfer_start().unwrap();
+
+    let TransferStep::Call(request) = started else {
+        panic!("the first call of a session's first pass is the read");
+    };
+
+    assert!(request.url.ends_with("/server/info"), "{}", request.url);
+    assert!(request.headers.is_empty(), "{:?}", request.headers);
+    assert_eq!(request.carries, Carries::Nothing);
 }
 
 /// What a caller redraws is one picture, so the pass says which address

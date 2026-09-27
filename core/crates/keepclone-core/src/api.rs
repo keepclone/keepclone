@@ -7,13 +7,12 @@
 //! account's own commands after — name the outcomes in their own
 //! vocabulary, and take what they share from here.
 
-use keepclone_sync::wire::{API_VERSION, API_VERSION_HEADER};
+use keepclone_sync::wire::{API_VERSION, API_VERSION_HEADER, SERVER_INFO_PATH};
 use keepclone_sync::{Carries, Http, Method, Request};
 use serde::Deserialize;
 
 use crate::secret::SecretString;
 
-pub(crate) const SERVER_INFO_PATH: &str = "/server/info";
 pub(crate) const ACCOUNTS_PATH: &str = "/accounts";
 pub(crate) const ENROL_PATH: &str = "/auth/enrol";
 pub(crate) const KEY_MATERIAL_PATH: &str = "/account/key-material";

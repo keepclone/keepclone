@@ -97,8 +97,7 @@ pub use ports::{
 /// shell's decoder measured it: the two caps, and what the leading bytes
 /// say a picture is.
 pub use image::{
-    ENVELOPE_OVERHEAD_BYTES, ImageUnreadable, MAX_BLOB_BYTES, MAX_PIXELS,
-    MAX_PLAINTEXT_BYTES, sniff_media_type,
+    ENVELOPE_OVERHEAD_BYTES, ImageUnreadable, MAX_PIXELS, sniff_media_type,
 };
 pub use secret::SecretString;
 

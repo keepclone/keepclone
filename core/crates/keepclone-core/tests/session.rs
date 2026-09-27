@@ -879,8 +879,11 @@ fn a_transfer_pass_that_ends_signed_out_reaches_the_same_place() {
 
     server.answer_every_request_with(Some(401));
     let (reply, mut events) = send_watched(&mut shell, Command::TransferPass);
-    let call = shell.take_call().unwrap();
-    events.extend(block_on(shell.arrived(block_on(call))));
+    // The read of the server's cap goes first and without the token, so
+    // its 401 signs nothing out; the upload's does.
+    while let Some(call) = shell.take_call() {
+        events.extend(block_on(shell.arrived(block_on(call))));
+    }
 
     assert_eq!(reply, Reply::Accepted);
     let ended = events.iter().find_map(|event| match event {

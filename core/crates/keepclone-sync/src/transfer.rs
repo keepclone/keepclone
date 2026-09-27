@@ -3,6 +3,9 @@
 //! downloads.
 //!
 //! ```text
+//! limits    the server's limit on one blob, once per open session
+//!           (`limits.rs`): the first call, and the only one before
+//!           the uploads
 //! free      every row the account has answered for and no note names
 //!           any more loses its row and its bytes
 //! upload    what a note names and the account has not stored yet,
@@ -200,6 +203,8 @@ pub(crate) struct TransferPlan {
 
 /// The call a parked transfer pass is waiting on.
 enum Out {
+    /// `/server/info`, read for the limit on one blob.
+    Limits,
     /// A `PUT`, sent at `sent_at` on the engine's clock: what a 410 is
     /// remembered at, as when the pass held the core across the call.
     Upload { address: String, sent_at: i64 },
@@ -271,7 +276,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let freed =
             note_index::walked(&mut self.storage, walker, blobs::free_unnamed)?;
         let uploads = self.owed_uploads(&freed.notes.named())?;
-        let plan = TransferPlan {
+        let mut plan = TransferPlan {
             started,
             freed: freed.count,
             uploads,
@@ -279,6 +284,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             downloads: None,
             out: None,
         };
+        if self.owes_limits_read() {
+            plan.out = Some(Out::Limits);
+            let request = self.limits_request();
+            return Ok(self.park(plan, request));
+        }
         self.next_call(plan)
     }
 
@@ -296,6 +306,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let mut plan =
             self.transfer.take().ok_or(SyncError::NoTransferInFlight)?;
         match plan.out.take().ok_or(SyncError::NoTransferInFlight)? {
+            // Whatever it answered, the pass goes on to its uploads: a
+            // read that failed leaves the number as it was.
+            Out::Limits => {
+                self.limits_answered(answer)?;
+                self.next_call(plan)
+            }
             Out::Upload { address, sent_at } => {
                 self.upload_step(plan, &address, sent_at, answer)
             }
@@ -566,25 +582,6 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.downloaded(address, sent_at, answer)
     }
 
-    /// The user asked for a sync: every picture the account refused as
-    /// too large is owed again, and every wait is over.
-    ///
-    /// The addresses whose bytes did not hash stay refused: those are
-    /// this build's own fault and asking again would only spend the
-    /// uplink twice.
-    pub fn retry_refused_blobs(&mut self) -> Result<(), SyncError> {
-        for wait in self.wanted_blobs.values_mut() {
-            wait.ask_again_at = i64::MIN;
-            wait.waited_millis = 0;
-        }
-        // Over, but remembered: a picture that stalls again is put off
-        // for longer than last time.
-        for wait in self.stalled_blobs.values_mut() {
-            wait.ask_again_at = i64::MIN;
-        }
-        self.storage.transaction(blobs::clear_too_large_marks)
-    }
-
     /// An upload's answer, and whatever it asks for next.
     fn upload_step(
         &mut self,
@@ -652,8 +649,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 self.mark_account_full()?;
                 return Ok(AfterUpload::ReadStorage);
             }
-            // Marked, not dropped: no pass sends it again on its own,
-            // and a sync the user asks for clears the mark.
+            // Marked, not dropped, and for good: the same bytes are
+            // refused on every attempt, so no pass sends them again.
+            // The person removes or replaces the picture.
             BlobExchange::TooLarge => {
                 self.storage
                     .transaction(|db| blobs::mark_too_large(db, address))?;
