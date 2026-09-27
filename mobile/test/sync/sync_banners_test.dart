@@ -151,7 +151,7 @@ Future<void> _pump(WidgetTester tester, Status? status) async {
     },
   );
   addTearDown(core.close);
-  final presence = SyncPresence(core: core, passNow: core.syncPass);
+  final presence = SyncPresence(core: core, syncNow: core.syncNow);
   addTearDown(presence.dispose);
   await presence.readStatus();
   await tester.pumpWidget(

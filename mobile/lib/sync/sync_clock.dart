@@ -54,17 +54,17 @@ LifecycleEvent? lifecycleEventFor(AppLifecycleState state) => switch (state) {
 /// out at once.
 ///
 /// **A pass holds the guard for its call, not for its work.** The core
-/// answers `SyncPass` and `TransferPass` `Accepted` at once and keeps
-/// each pass in flight itself, one of each kind, a second of a kind
-/// coalesced into the one running; the schedule names no pass of a kind
-/// in flight until it ends, and says a record pass is in flight
+/// answers `SyncPass`, `SyncNow` and `TransferPass` `Accepted` at once
+/// and keeps each pass in flight itself, one of each kind, a second of a
+/// kind coalesced into the one running; the schedule names no pass of a
+/// kind in flight until it ends, and says a record pass is in flight
 /// (`passInFlight`). Its end raises `StatusChanged`, and the schedule
 /// read after it is what arms the next one.
 ///
 /// **A pass somebody asked for resolves when the schedule says it is
-/// over** ([passNow]): on the first schedule read that says no record
-/// pass is in flight, a press coalesced into a pass already running
-/// included. The read, not the pass's `PassFinished`, is the truth: a
+/// over** ([passNow], [syncNow]): on the first schedule read that says
+/// no record pass is in flight, a press coalesced into a pass already
+/// running included. The read, not the pass's `PassFinished`, is the truth: a
 /// coalesced press gets no end of its own, and a sink that resubscribed
 /// may have missed one.
 class SyncClock {
@@ -133,17 +133,24 @@ class SyncClock {
     }
   }
 
-  /// A pass somebody asked for rather than one the schedule made due:
-  /// the app coming back to the front, or *Sync now*. Completes once a
-  /// schedule read says no record pass is in flight — this one, or the
-  /// one already running that it was coalesced into.
+  /// A pass the app coming back to the front asks for, rather than one
+  /// the schedule made due. It sends `SyncPass`: coming back is not a
+  /// person asking, so a full account's storage is read on the floor.
+  /// Completes once a schedule read says no record pass is in flight —
+  /// this one, or the one already running that it was coalesced into.
   ///
   /// It waits for a command of the clock's already out instead of
   /// sending beside it, and throws what the core refused of the command
   /// itself — the surface that asked is the one with somewhere to say
   /// it, where a due pass has nobody to tell. How the pass ended is the
   /// status's to say. A clock cancelled or stopped meanwhile releases it.
-  Future<void> passNow() async {
+  Future<void> passNow() => _askedFor(core.syncPass);
+
+  /// *Sync now*: [passNow], sending `SyncNow`, which also makes a full
+  /// account's storage read due on the pass.
+  Future<void> syncNow() => _askedFor(core.syncNow);
+
+  Future<void> _askedFor(Future<void> Function() send) async {
     if (_stopped) return;
     final generation = _generation;
     var busy = _busy;
@@ -152,7 +159,7 @@ class SyncClock {
       if (_stopped || generation != _generation) return;
       busy = _busy;
     }
-    await _work(DueWork.pass);
+    await _work(send);
     // The schedule was read as the command landed; a pass that ended in
     // its first step is over already, and its status has been read.
     if (_stopped || generation != _generation || !_passSaidInFlight) return;
@@ -244,7 +251,7 @@ class SyncClock {
     if (_busy != null) return;
     _fired[due.what] = due.millis;
     try {
-      await _work(due.what);
+      await _work(() => _run(due.what));
     } on Object {
       // A pass that could not run is a fact about sync, and the status
       // is where sync is reported. Being offline is expected.
@@ -258,13 +265,13 @@ class SyncClock {
   ///
   /// What the core refused is thrown last, so a command it refused still
   /// leaves the surfaces and the timer right.
-  Future<void> _work(DueWork what) async {
+  Future<void> _work(Future<void> Function() send) async {
     final generation = _generation;
     final done = _busy = Completer<void>();
     Object? refused;
     try {
       try {
-        await _run(what);
+        await send();
       } on Object catch (error) {
         refused = error;
       }

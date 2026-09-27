@@ -25,6 +25,21 @@ extension CoreSync on CoreClient {
     );
   }
 
+  /// The record pass a person asked for, *Sync now*: [syncPass], and on
+  /// a full account the storage read on the pass rather than on the
+  /// once-a-minute floor, so room freed elsewhere is used at once.
+  /// Answered and coalesced as [syncPass] is; a pass already in flight
+  /// that has not pushed yet reads for it.
+  Future<void> syncNow() async {
+    await reading(
+      const Command.syncNow(),
+      (reply) => switch (reply) {
+        Reply_Accepted() => reply,
+        _ => null,
+      },
+    );
+  }
+
   /// Starts a transfer pass, and is answered at once: the pictures move
   /// while the core serves every other command. How the pass ended is a
   /// `PassFinished` event, and nothing here waits for it or keeps it —

@@ -248,12 +248,15 @@ class _NextPassState extends State<_NextPass> {
 /// What the pass did lands on the status this screen is already showing
 /// — a pass that ended refused included, on its status line — so a
 /// message would report the same fact twice and be a frame behind it.
-/// The exception is a `SyncPass` the core refused as a command, or a core
+/// The exception is a `SyncNow` the core refused as a command, or a core
 /// that is gone: nothing else would say those.
 ///
 /// The pass is the clock's, through the presence: a pass may already be
 /// in flight when the button is pressed, and the press then waits for
-/// that one to end rather than starting a second.
+/// that one to end rather than starting a second. It is `SyncNow`, not
+/// the schedule's `SyncPass`: on a full account the press reads the
+/// account's storage on the pass, so room freed elsewhere is used at
+/// once rather than within the minute.
 ///
 /// **It re-reads nothing.** The clock reports the status through the
 /// presence before it hands the pass back, so a read here would ask
@@ -274,7 +277,7 @@ class _SyncNowButtonState extends State<_SyncNowButton> {
     setState(() => _syncing = true);
     String? refusal;
     try {
-      await widget.presence.passNow();
+      await widget.presence.syncNow();
     } on CoreRefused catch (refused) {
       refusal = refusalSentenceFor(refused.failure);
     } on Object {

@@ -273,6 +273,85 @@ void main() {
     });
   });
 
+  group('Sync now', () {
+    test('Sync now sends the pass a person asks for, and coming back to '
+        'the front sends the due one', () {
+      return _run((timers, core, clock) async {
+        await clock.syncNow();
+        check(core.taps).equals(1);
+        check(core.passes).equals(0);
+
+        await clock.passNow();
+
+        check(core.taps).equals(1);
+        check(core.passes).equals(1);
+      });
+    });
+
+    test('a pass the schedule made due sends no Sync now', () {
+      return _run((timers, core, clock) async {
+        core.schedules = [_in(timers, pass: 1000), _nothing];
+
+        await clock.reArm();
+        await timers.advance(const Duration(seconds: 1), _drain);
+
+        check(core.passes).equals(1);
+        check(core.taps).equals(0);
+      });
+    });
+
+    test('Sync now waits for the due pass the clock has out, through the '
+        'same guard', () {
+      return _run((timers, core, clock) async {
+        final held = core.holdingPass = Completer<void>();
+        core.schedules = [_in(timers, pass: 1000), _nothing];
+        await clock.reArm();
+        await timers.advance(const Duration(seconds: 1), _drain);
+
+        final tapped = clock.syncNow();
+        await _drain();
+        final tapsWhileOut = core.taps;
+        core.holdingPass = null;
+        held.complete();
+        await tapped;
+
+        check(tapsWhileOut, because: 'one command out at a time').equals(0);
+        check(core.taps).equals(1);
+        check(core.passes).equals(1);
+      });
+    });
+
+    test('Sync now resolves on the schedule read that says the pass is '
+        'over', () {
+      return _run((timers, core, clock) async {
+        core.schedules = [_passOut, _nothing];
+        var over = false;
+
+        final tapped = clock.syncNow().then((_) => over = true);
+        await _drain();
+        final whileInFlight = over;
+        await clock.reArm();
+        await tapped;
+
+        check(whileInFlight, because: 'the pass is still out').isFalse();
+        check(over).isTrue();
+      });
+    });
+
+    test('a Sync now the core refused reaches whoever tapped', () {
+      return _run((timers, core, clock) async {
+        core.refusingPass = true;
+
+        await check(clock.syncNow()).throws<CoreRefused>();
+
+        check(
+          core.statusReads,
+          because: 'a refused pass still moved the status',
+        ).equals(1);
+      });
+    });
+  });
+
   group('a clock that stopped while it was working', () {
     test('a pass in flight when the app goes behind reports nothing and '
         'arms nothing', () {
@@ -430,7 +509,11 @@ const _passOut = Schedule(passInFlight: true);
 /// A core that counts what the clock asked it for and answers a queued
 /// schedule, the last one over and over once the queue runs out.
 final class _CountingCore {
+  /// `SyncPass`es: what the schedule and the front send.
   var passes = 0;
+
+  /// `SyncNow`s: what a person's tap sends.
+  var taps = 0;
   var transfers = 0;
   var statusReads = 0;
   var scheduleReads = 0;
@@ -447,6 +530,7 @@ final class _CountingCore {
   late final FakeCoreClient fake = FakeCoreClient(
     answering: (command) => switch (command) {
       Command_SyncPass() => _pass(),
+      Command_SyncNow() => _tap(),
       Command_TransferPass() => _transfer(),
       Command_Schedule() => _schedule(),
       _ => const Reply.done(),
@@ -465,6 +549,17 @@ final class _CountingCore {
 
   Reply _pass() {
     passes++;
+    return _accepted();
+  }
+
+  Reply _tap() {
+    taps++;
+    return _accepted();
+  }
+
+  /// Both record-pass commands are answered alike, as the core answers
+  /// them.
+  Reply _accepted() {
     if (refusingPass) {
       return const Reply.refused(failure: Failure.signedOut());
     }
@@ -505,7 +600,8 @@ final class _HoldingPass implements CoreClient {
   @override
   Sent send(Command command) {
     final sent = _core.send(command);
-    final held = command is Command_SyncPass ? _held() : null;
+    final isPass = command is Command_SyncPass || command is Command_SyncNow;
+    final held = isPass ? _held() : null;
     if (held == null) return sent;
     return Sent(sent.commandId, held.future.then((_) => sent.reply));
   }

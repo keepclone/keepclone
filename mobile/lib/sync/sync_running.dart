@@ -51,7 +51,7 @@ class _SyncRunningState extends State<SyncRunning> with WidgetsBindingObserver {
     // Late, so the two can name each other: the clock reports through
     // the presence, and a pass a surface asks for goes through the
     // clock's one guard.
-    passNow: () => _clock.passNow(),
+    syncNow: () => _clock.syncNow(),
   );
   late final SyncClock _clock = SyncClock(
     core: widget.core,
@@ -117,8 +117,10 @@ class _SyncRunningState extends State<SyncRunning> with WidgetsBindingObserver {
   /// The pass is the clock's [SyncClock.passNow] and not a `syncPass()`
   /// of its own: the clock keeps one command of its own out at a time,
   /// and a pass already in flight when the app comes back is the one the
-  /// core coalesces this into. The clock also re-reads the status and
-  /// re-arms when it lands, so nothing follows it here.
+  /// core coalesces this into. It is `SyncPass` and not *Sync now*'s
+  /// `SyncNow`: coming back is not a person asking, so a full account's
+  /// storage is read on the minute's floor. The clock also re-reads the
+  /// status and re-arms when it lands, so nothing follows it here.
   ///
   /// The account can close while the core is being told — a sign-out
   /// takes the phase off `open` and this with it. Nothing is needed here

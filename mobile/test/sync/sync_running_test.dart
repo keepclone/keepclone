@@ -103,6 +103,24 @@ void main() {
           'the core is told where the app is before it is asked to '
           'sync',
     ).isLessThan(world.core.commands.indexOf(const Command.syncPass()));
+    check(
+      world.core.commands.whereType<Command_SyncNow>(),
+      because: 'coming back is not a person asking',
+    ).isEmpty();
+  });
+
+  testWidgets("a surface's Sync now reaches the core as SyncNow, through "
+      'the clock', (tester) async {
+    final world = _World();
+    await world.pump(tester);
+    world.core.commands.clear();
+
+    final tapped = world.presence.syncNow();
+    await world.settle(tester);
+    await tapped;
+
+    check(world.core.commands.whereType<Command_SyncNow>()).length.equals(1);
+    check(world.core.commands.whereType<Command_SyncPass>()).isEmpty();
   });
 
   testWidgets('going behind tells the core, and no pass follows', (
@@ -285,7 +303,7 @@ final class _World {
         Command_Status() => Reply.status(status: aStatus()),
         Command_Notices() => Reply.notices(notices: notices),
         Command_Schedule() => Reply.schedule(schedule: _schedule()),
-        Command_SyncPass() => const Reply.accepted(),
+        Command_SyncPass() || Command_SyncNow() => const Reply.accepted(),
         Command_HeldRows() => const Reply.heldRows(held: [], quarantined: []),
         Command_Lifecycle(:final event) => _told(event),
         _ => const Reply.done(),

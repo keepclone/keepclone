@@ -956,7 +956,7 @@ final class _World {
 
   late final SyncPresence presence = SyncPresence(
     core: replies,
-    passNow: core.syncPass,
+    syncNow: core.syncNow,
   );
 
   Reply _open_(String noteId) {

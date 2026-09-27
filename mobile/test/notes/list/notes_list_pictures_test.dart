@@ -90,7 +90,7 @@ Future<SyncPresence> _pump(WidgetTester tester, _Account account) async {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   addTearDown(imageCache.clear);
-  final presence = SyncPresence(core: account.core, passNow: () async {});
+  final presence = SyncPresence(core: account.core, syncNow: () async {});
   await presence.readStatus();
   await tester.pumpWidget(
     MaterialApp(

@@ -23,22 +23,23 @@ import '../core/status_presence.dart';
 /// `ChangeNotifier` that notifies after it was disposed throws out of an
 /// unawaited future, where nothing is waiting to catch it.
 class SyncPresence extends ChangeNotifier implements StatusPresence {
-  SyncPresence({required this.core, required this.passNow});
+  SyncPresence({required this.core, required this.syncNow});
 
   /// The seam the surfaces under this reach the core through. The copy
   /// review screen opens two notes of its own, which is a session and
   /// not a status.
   final CoreClient core;
 
-  /// A pass a surface asks for: *Sync now*. It completes once the
+  /// The pass a person asks for: *Sync now*, which sends `SyncNow`, so a
+  /// full account's storage is read on it. It completes once the
   /// schedule says no record pass is in flight.
   ///
-  /// It is the clock's and never `core.syncPass()` directly: the clock
+  /// It is the clock's and never `core.syncNow()` directly: the clock
   /// keeps one command of its own out at a time, and knows when the pass
   /// it asked for — or the one already running it joined — is over. It
   /// throws what the core refused of the command, so the surface that
   /// asked can say it; how the pass ended is the status's.
-  final Future<void> Function() passNow;
+  final Future<void> Function() syncNow;
 
   Status? _status;
   var _raised = const <Notice>[];

@@ -159,7 +159,10 @@ void main() {
     expect(find.textContaining('Next sync in'), findsNothing);
   });
 
-  testWidgets('Sync now asks for a pass', (tester) async {
+  testWidgets('Sync now asks for the pass a person asks for, not the '
+      "schedule's", (tester) async {
+    // On a full account only `SyncNow` reads the storage on the pass;
+    // a tap that sent `SyncPass` would wait out the minute's floor.
     final world = _World();
     await world.pump(tester);
 
@@ -167,16 +170,18 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    check(world.core.commands).contains(const Command.syncPass());
+    check(world.core.commands)
+      ..contains(const Command.syncNow())
+      ..not((it) => it.contains(const Command.syncPass()));
   });
 
   testWidgets('Sync now asks the pass it was handed, and sends none of '
       'its own', (tester) async {
     // The clock keeps one command of its own out at a time and knows
     // when the pass is over, and the presence is how a surface reaches
-    // it. A button sending `SyncPass` itself would know neither.
+    // it. A button sending `SyncNow` itself would know neither.
     var asked = 0;
-    final world = _World(passNow: () async => asked++);
+    final world = _World(syncNow: () async => asked++);
     await world.pump(tester);
 
     await tester.tap(find.text('Sync now'));
@@ -187,14 +192,14 @@ void main() {
     check(
       world.core.commands,
       because: 'the guarded pass is the only pass',
-    ).not((it) => it.contains(const Command.syncPass()));
+    ).not((it) => it.contains(const Command.syncNow()));
   });
 
   testWidgets('Sync now spins until the pass it asked for is over', (
     tester,
   ) async {
     final over = Completer<void>();
-    final world = _World(passNow: () => over.future);
+    final world = _World(syncNow: () => over.future);
     await world.pump(tester);
 
     await tester.tap(find.text('Sync now'));
@@ -621,7 +626,7 @@ final class _World {
     this.nextPassAt,
     this.refusal,
     this.refusingHeldRows,
-    this.passNow,
+    this.syncNow,
   }) : status = status ?? aStatus(lastSyncedAt: 1);
 
   Status status;
@@ -634,7 +639,7 @@ final class _World {
   /// The pass the presence hands the screen. The default is the core's
   /// own, which no assertion can tell from a pass sent past the guard;
   /// a test about the guard gives one that can be.
-  final Future<void> Function()? passNow;
+  final Future<void> Function()? syncNow;
 
   late final FakeCoreClient core = FakeCoreClient(
     answering: (command) => switch (command) {
@@ -654,17 +659,16 @@ final class _World {
         held: held,
         quarantined: quarantined,
       ),
-      Command_SyncPass() when refusal != null => Reply.refused(
-        failure: refusal!,
-      ),
-      Command_SyncPass() => const Reply.accepted(),
+      Command_SyncPass() || Command_SyncNow() when refusal != null =>
+        Reply.refused(failure: refusal!),
+      Command_SyncPass() || Command_SyncNow() => const Reply.accepted(),
       _ => const Reply.done(),
     },
   );
 
   late final SyncPresence presence = SyncPresence(
     core: core,
-    passNow: passNow ?? core.syncPass,
+    syncNow: syncNow ?? core.syncNow,
   );
 
   Future<void> pump(WidgetTester tester) async {

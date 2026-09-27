@@ -258,7 +258,7 @@ final class PictureCore {
 
   /// A presence that has read its status once, as `SyncRunning`'s has.
   Future<SyncPresence> presence() async {
-    final presence = SyncPresence(core: client, passNow: () async {});
+    final presence = SyncPresence(core: client, syncNow: () async {});
     await presence.readStatus();
     return presence;
   }

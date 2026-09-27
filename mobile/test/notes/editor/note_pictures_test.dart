@@ -570,7 +570,7 @@ void main() {
         pictures: [pictureOf('p1', delivery: Delivery.owed)],
         accountState: AccountState.full,
       );
-      final presence = SyncPresence(core: note.client, passNow: () async {});
+      final presence = SyncPresence(core: note.client, syncNow: () async {});
       await presence.readStatus();
 
       await _pump(tester, note, presence: presence);
