@@ -175,6 +175,28 @@ commits; the sizes do not depend on the build or the target.
 cd core && cargo run -p keepclone-document --release --example state_size
 ```
 
+### `cd core && cargo test --release -p keepclone-document --test show_checkboxes_cost -- --ignored --nocapture --test-threads=1`
+
+**Who** both · **Reference**
+[`core/doc/architecture/document.md`](../core/doc/architecture/document.md#showing-checkboxes-writes-in-one-batch-in-the-per-line-sequence)
+
+What showing checkboxes costs on a long note that never showed them:
+250, 1,000 and 2,000 keyless lines of 80 characters, each figure the
+median of five shows from the same stored bytes. It prints and asserts
+nothing, so it is `#[ignore]`d. The shape is the answer, not the
+milliseconds: 2,000 lines should cost about twice 1,000, where writing
+line by line costs four times. Release and `--test-threads=1` for the
+reasons the `editor_write_cost` row gives; the host is shared, so note
+the load beside a figure. Run it when a checklist operation's writes,
+the line-attribute carrier or the pinned CRDT version changes, and put
+the numbers on the page above.
+
+```sh
+cd core && cargo test --release -p keepclone-document \
+    --test show_checkboxes_cost -- --ignored --nocapture \
+    --test-threads=1
+```
+
 ### `cd core && cargo test --release -p keepclone-sync --test attachments -- --ignored --nocapture`
 
 **Who** both · **Reference**
