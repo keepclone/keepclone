@@ -36,8 +36,8 @@ pub use self::loro::{
 };
 pub use account::{Devices, LabelEntry, Labels, Settings};
 pub use document::{
-    Document, DocumentError, ImportOutcome, SyncSurface, TextChange, TextEdit,
-    TextField,
+    Document, DocumentError, ImportOutcome, LineWrite, SyncSurface, TextChange,
+    TextEdit, TextField,
 };
 pub use editor::Edit;
 pub use model::{

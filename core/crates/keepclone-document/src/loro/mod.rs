@@ -7,6 +7,7 @@ mod body;
 mod document;
 mod horizon;
 mod map_record;
+mod operations;
 mod sets;
 mod tags;
 mod version;

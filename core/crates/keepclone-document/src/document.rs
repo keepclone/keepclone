@@ -114,6 +114,18 @@ impl TextChange {
     }
 }
 
+/// One line-attribute write of a batch
+/// ([`Document::write_line_attributes`]); `line` is a text index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LineWrite {
+    /// Gives the line the attribute's value, as
+    /// [`Document::set_line_attribute`] does.
+    Set(usize, LineAttribute),
+    /// Gives the line the key its `\n` mints, as
+    /// [`Document::newline_key`] and then a write of that key do.
+    MintKey(usize),
+}
+
 /// A note as a CRDT sees it: reads, primitive writes, commit, the sync
 /// surface and local undo. See the module doc for what is deliberately
 /// not here.
@@ -236,6 +248,45 @@ pub trait Document {
     /// [`Document::newline_key`] for every line that ends in a `\n`, in
     /// text order, read in one pass over the body.
     fn newline_keys(&self) -> Vec<Key>;
+
+    /// Makes `writes` in order, with the effect of making each one on
+    /// its own through [`Document::set_line_attribute`] and
+    /// [`Document::newline_key`]: the same attributes, written in the
+    /// same sequence, so the same change reaches another device. An empty
+    /// batch writes nothing, not even a missing final `\n`. Commits
+    /// nothing.
+    ///
+    /// One case differs: when the first write mints the key of a last
+    /// line whose `\n` is missing, the calls one by one fail with
+    /// [`DocumentError::NoSuchLine`] (the mint reads before any write
+    /// has appended that `\n`), where an implementation that writes the
+    /// `\n` before the batch, as [`crate::LoroDocument`] does, succeeds.
+    ///
+    /// Stops at the first write that fails and returns its error, with
+    /// the writes before it made and pending, as the calls one by one
+    /// would leave them.
+    ///
+    /// The default makes the calls one by one, which reads the body once
+    /// per write; an implementation may read it once for the whole batch,
+    /// which is what makes showing checkboxes on a long note linear.
+    fn write_line_attributes(
+        &mut self,
+        writes: &[LineWrite],
+    ) -> Result<(), DocumentError> {
+        for write in writes {
+            match write {
+                LineWrite::Set(line, attribute) => {
+                    self.set_line_attribute(*line, attribute.clone())?;
+                }
+                LineWrite::MintKey(line) => {
+                    let key = self.newline_key(*line)?;
+                    let attribute = LineAttribute::Key(Some(key));
+                    self.set_line_attribute(*line, attribute)?;
+                }
+            }
+        }
+        Ok(())
+    }
 
     /// Whether `at` is a line's start in the body: the body's start, or
     /// just after a `\n`. Out of the body's range is not.

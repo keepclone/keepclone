@@ -12,9 +12,10 @@ use loro::{
 
 use super::horizon;
 
-use super::{body, sets};
+use super::{body, operations, sets};
 use crate::document::{
-    Document, DocumentError, ImportOutcome, TextChange, TextEdit, TextField,
+    Document, DocumentError, ImportOutcome, LineWrite, TextChange, TextEdit,
+    TextField,
 };
 use crate::model::{
     Anchor, AttachmentRef, Key, Line, LineAttribute, Mark, MetaKey, MetaValue,
@@ -120,6 +121,23 @@ impl LoroDocument {
     /// what the state-size measurement reports the full history as (D9).
     pub fn export_snapshot(&self) -> Result<Vec<u8>, DocumentError> {
         self.doc.export(ExportMode::Snapshot).map_err(refused)
+    }
+
+    /// Every operation this document holds that `since` does not, one
+    /// line each, in the order it was made: what
+    /// [`Document::export_delta`] carries, spelled so that two deltas of
+    /// the same writes made in the same sequence compare equal, which
+    /// their bytes need not (`operations.rs` says why). Only tests read
+    /// it. Fails with [`DocumentError::MalformedVersion`] for bytes that
+    /// are not a version.
+    pub fn operations_since(
+        &self,
+        since: &[u8],
+    ) -> Result<Vec<String>, DocumentError> {
+        let since = VersionVector::decode(since)
+            .map_err(|_| DocumentError::MalformedVersion)?;
+        let schema = self.doc.export_json_updates(&since, &self.doc.oplog_vv());
+        Ok(operations::spelled(&schema))
     }
 
     /// Opens `bytes` into a blank document on this document's peer, and
@@ -323,6 +341,52 @@ fn newline_position(
         .ok_or(DocumentError::NoSuchLine { line, lines })
 }
 
+/// Where each `\n` stands in the body, in text order: one read of it.
+/// A mark moves no character, so the positions hold across any number
+/// of line-attribute writes.
+fn newline_positions(body: &LoroText) -> Vec<usize> {
+    body.to_string()
+        .chars()
+        .enumerate()
+        .filter(|(_, character)| *character == '\n')
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// Gives line `line` the attribute's value, on its `\n` at `at`.
+fn mark_newline(
+    body: &LoroText,
+    line: usize,
+    at: usize,
+    attribute: LineAttribute,
+) -> Result<(), DocumentError> {
+    let id = body::character_id(body, at).ok_or_else(|| no_id(line))?;
+    let key = body::key_of(&attribute);
+    let value = body::attribute_value(attribute, id);
+    body.mark(at..at + 1, key, value).map_err(refused)
+}
+
+/// The attribute `write` gives its line, whose `\n` stands at `at`.
+fn attribute_of(
+    body: &LoroText,
+    write: &LineWrite,
+    at: usize,
+) -> Result<LineAttribute, DocumentError> {
+    match write {
+        LineWrite::Set(_, attribute) => Ok(attribute.clone()),
+        LineWrite::MintKey(line) => {
+            let key = body::minted_key(body, at).ok_or_else(|| no_id(*line))?;
+            Ok(LineAttribute::Key(Some(key)))
+        }
+    }
+}
+
+fn line_of(write: &LineWrite) -> usize {
+    match write {
+        LineWrite::Set(line, _) | LineWrite::MintKey(line) => *line,
+    }
+}
+
 fn no_id(line: usize) -> DocumentError {
     DocumentError::Refused(format!("line {line} has no \\n id"))
 }
@@ -521,10 +585,33 @@ impl Document for LoroDocument {
     ) -> Result<(), DocumentError> {
         let body = self.writable_body()?;
         let at = newline_position(&body, line)?;
-        let id = body::character_id(&body, at).ok_or_else(|| no_id(line))?;
-        let key = body::key_of(&attribute);
-        let value = body::attribute_value(attribute, id);
-        body.mark(at..at + 1, key, value).map_err(refused)
+        mark_newline(&body, line, at, attribute)
+    }
+
+    /// One read of the body for the whole batch, where the calls one by
+    /// one read it three times a key and twice a placement. The final
+    /// `\n` is written before the first mark, as the first
+    /// `set_line_attribute` would write it, so a key minted after it
+    /// comes from the same `\n`.
+    fn write_line_attributes(
+        &mut self,
+        writes: &[LineWrite],
+    ) -> Result<(), DocumentError> {
+        if writes.is_empty() {
+            return Ok(());
+        }
+        let body = self.writable_body()?;
+        let newlines = newline_positions(&body);
+        for write in writes {
+            let line = line_of(write);
+            let at = *newlines.get(line).ok_or(DocumentError::NoSuchLine {
+                line,
+                lines: newlines.len(),
+            })?;
+            let attribute = attribute_of(&body, write, at)?;
+            mark_newline(&body, line, at, attribute)?;
+        }
+        Ok(())
     }
 
     fn newline_key(&self, line: usize) -> Result<Key, DocumentError> {
