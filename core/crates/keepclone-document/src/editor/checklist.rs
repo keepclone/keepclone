@@ -12,14 +12,19 @@ use super::{
     Body, Edit, delete_lines, finish, give_attributes, insert_lines, key_of,
     mint_key, place_line,
 };
-use crate::document::{Document, DocumentError};
-use crate::model::{Line, LineAttribute, MetaKey, MetaValue};
+use crate::document::{Document, DocumentError, LineWrite};
+use crate::model::{Key, Line, LineAttribute, MetaKey, MetaValue};
 
 /// Sets the register and, in the same commit, gives every line the order
 /// reads no rank for a key, no parent and a rank between its neighbours,
 /// so the order it shows is the one it had: the text's, for a note that
 /// never showed them. Lines tied on one rank are re-ranked apart the same
 /// way, among their siblings.
+///
+/// Every key and placement goes in one batch, so a document can make them
+/// in one read of the body rather than one per line; the batch keeps the
+/// sequence the writes had one by one (each line's key before its
+/// placement), since that sequence is the delta another device receives.
 pub fn show_checkboxes<D: Document>(
     document: &mut D,
 ) -> Result<Edit, DocumentError> {
@@ -28,25 +33,50 @@ pub fn show_checkboxes<D: Document>(
     }
     document.set_meta(MetaKey::ShowCheckboxes, MetaValue::Bool(true))?;
     let body = Body::read(document);
-    for (lines, lower, upper) in unranked_runs(&body, body.heads()) {
+    let mut writes = heads_to_place(&body)?;
+    writes.extend(children_to_place(&body)?);
+    document.write_line_attributes(&writes)?;
+    Ok(finish(document, true))
+}
+
+/// The keys the flat lines the order reads no rank for are missing, and
+/// their placements, line by line.
+fn heads_to_place(body: &Body) -> Result<Vec<LineWrite>, DocumentError> {
+    let mut writes = Vec::new();
+    for (lines, lower, upper) in unranked_runs(body, body.heads()) {
         let ranks = spread(lower.as_deref(), upper.as_deref(), lines.len())?;
-        for (line, rank) in lines.iter().zip(&ranks) {
-            key_of(document, &body, *line)?;
-            place_line(document, *line, None, rank)?;
+        for (line, rank) in lines.into_iter().zip(ranks) {
+            if body.key(line).is_none() {
+                writes.push(LineWrite::MintKey(line));
+            }
+            writes.push(placement(line, None, rank));
         }
     }
+    Ok(writes)
+}
+
+/// The placements of the nested lines the order reads no rank for, under
+/// the line each is placed under. A line has lines under it only when it
+/// holds a key already, so none of these names a key minted above.
+fn children_to_place(body: &Body) -> Result<Vec<LineWrite>, DocumentError> {
+    let mut writes = Vec::new();
     for above in 0..body.lines.len() {
         let parent = body.key(above);
         let children = body.children(above);
-        for (lines, lower, upper) in unranked_runs(&body, children) {
+        for (lines, lower, upper) in unranked_runs(body, children) {
             let ranks =
                 spread(lower.as_deref(), upper.as_deref(), lines.len())?;
-            for (line, rank) in lines.iter().zip(&ranks) {
-                place_line(document, *line, parent, rank)?;
+            for (line, rank) in lines.into_iter().zip(ranks) {
+                writes.push(placement(line, parent, rank));
             }
         }
     }
-    Ok(finish(document, true))
+    Ok(writes)
+}
+
+fn placement(line: usize, parent: Option<Key>, rank: String) -> LineWrite {
+    let rank = Some(rank);
+    LineWrite::Set(line, LineAttribute::Placement { parent, rank })
 }
 
 /// A run of lines to rank, with the ranks either side of it.
