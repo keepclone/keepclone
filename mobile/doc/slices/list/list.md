@@ -92,7 +92,9 @@ the space each needs is left and named.
 `core`, through `mobile/lib/core/**`; `editor` and `sync` through one
 screen or widget each, which is what a route or a hosted surface is —
 and `sync` also through the presence, which the list hands to the
-pictures it draws and the editor it pushes; `pictures` through the
+pictures it draws and the editor it pushes, and through `RunCovered`,
+the type of the pause the list hands the surfaces it hosts, so the
+routes they push cover the list as its own do; `pictures` through the
 packing, the tile and what a tile reaches;
 `labels` through its screen and the function that opens its
 sheet; and `colour` through the palette a card is filled from and the

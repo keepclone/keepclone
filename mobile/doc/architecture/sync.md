@@ -263,10 +263,10 @@ main.dart  Phase.open
                                 CopyNoticeBanner  → CopyReviewScreen
 ```
 
-The two the list hosts are `const` and read the presence out of the
-tree, so the list's own constructor carries nothing of sync and the list
-is still a screen that can be pumped on its own — where they draw
-nothing, because no account is open under it.
+The two the list hosts read the presence out of the tree, so the list's
+own constructor carries nothing of sync and the list is still a screen
+that can be pumped on its own — where they draw nothing, because no
+account is open under it.
 
 That is also why nothing below the wrap can notice it is missing: both
 ports answer an absent presence by drawing nothing, so an app with the
@@ -275,6 +275,17 @@ it in place is one test of the composition root's own,
 `test/phase_route_test.dart`'s *the open phase syncs on its own, with
 nothing tapped*: it walks the real route to `Phase.open` over a fake
 core and fails if no pass is ever sent.
+
+What each takes from its host is a `RunCovered`
+(`widgets/run_covered.dart`): how the host runs a route over itself.
+Every push they make — the sync screen from the indicator and from the
+systemic-hold banner, the copy review from the copy notice — goes
+through it, and the notes list pauses its view around it, as it does
+under an editor it pushed itself
+(`mobile/doc/architecture/notes-list.md`). It is required, so a host
+cannot forget it and get a push with no pause; the surfaces decide
+nothing about what the host does with it, and a route that could not be
+opened is the host's to say.
 
 A pushed route is **not** under `SyncRunning`: the navigator that pushes
 it is `MaterialApp`'s, above the phase. So the sync screen and the copy
@@ -430,8 +441,10 @@ the note's title: this screen shows records, not content.
 The editor is handed this screen's presence, since a route pushed from
 here is not under `SyncRunning` either. It takes it as `core`'s
 `StatusPresence`, which `SyncPresence` implements, so the editor names
-nothing of this slice. The notes list underneath is not paused while it
-is open, as it is under an editor the list pushed.
+nothing of this slice. The notes list underneath stays paused while it
+is open: the sync screen was pushed through the list's run, which lasts
+until the sync screen is left, and it cannot be left while the editor
+is on top of it.
 
 ## An edit typed offline is in no row
 

@@ -26,8 +26,9 @@ lib/sync/
   sync_screen.dart           the page the indicator opens
   copy_review_screen.dart    the copy beside the note, the copy alone,
                              or the notice when the copy has gone
-  widgets/                   the two ports `list` reaches, and the
-                             banners and cards behind them
+  widgets/                   the two ports `list` reaches, the run
+                             it hands them, and the banners and
+                             cards behind them
 ```
 
 ## What it owns, and what it deliberately does not
@@ -70,9 +71,13 @@ refused as too large is put right in its editor, so its card's
 `app` reaches this slice through `sync_running.dart`, which wraps the
 whole open phase; `list` reaches it through the two widgets it hosts,
 `widgets/sync_status_action.dart` in the app bar and
-`widgets/sync_banners.dart` as the first sliver of its scroll view.
-Both are `const` and read the presence from the tree, so the list's own
-constructor carries nothing of sync. `editor` and `pictures` reach
+`widgets/sync_banners.dart` as the first sliver of its scroll view,
+and through `widgets/run_covered.dart`, the type of the run each is
+handed. Both read the presence from the tree, so the list's own
+constructor carries nothing of sync; what they take from the list is
+how it runs a route over itself, and every push they make — the sync
+screen, the copy review — goes through it, so the list is paused
+beneath. Nothing here names the list. `editor` and `pictures` reach
 nothing here: the presence a pushed editor is handed is typed as
 `core`'s `StatusPresence`, which `SyncPresence` implements, so the edge
 between `sync` and `editor` runs one way, from here.

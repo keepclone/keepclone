@@ -95,8 +95,8 @@ void main() {
       expect(find.byType(SyncScreen), findsOneWidget);
     });
 
-    testWidgets('the sync screen it leads to is up for as long as the '
-        'host\'s run lasts', (tester) async {
+    testWidgets('the host\'s run lasts for as long as the sync screen it '
+        'leads to is up', (tester) async {
       final run = CoveringRun();
       await _pump(
         tester,

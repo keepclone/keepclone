@@ -97,7 +97,7 @@ void main() {
       expect(find.text(accountHeading), findsOneWidget);
     });
 
-    testWidgets('the review is up for as long as the host\'s run lasts', (
+    testWidgets('the host\'s run lasts for as long as the review is up', (
       tester,
     ) async {
       final run = CoveringRun();

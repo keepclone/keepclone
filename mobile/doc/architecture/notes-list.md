@@ -77,6 +77,17 @@ every push and the account route go through — is what makes it hard to
 have one without the other: it resumes in a `finally`, so a route that
 throws leaves the list live and the screen says it could not open it.
 
+**The sync surfaces' routes are pushes too.** The indicator and the
+systemic-hold banner push the sync screen, the copy notice the copy
+review, and an editor opened from the sync screen stands over it; none
+of them is this screen's push, and each covers the list as much as the
+editor does. So the list hands both surfaces its run, `_runCovered`,
+typed as the sync slice's `RunCovered`, and they push through it. It
+is a required argument: a host that forgot it would get no pause and no
+error. The editor above the sync screen needs nothing of its own: the
+sync screen's push answers only when that screen is left, and it cannot
+be left while the editor is on top of it.
+
 **Pauses nest.** A batch pauses too (below), and so does a drag, from
 the lift to the answer; the colour sheet's taps can start a second run
 before the first has finished. The view drains when the last pause is
@@ -641,8 +652,9 @@ survivor in the label trash sends the view home, as a trashed label
 does.
 
 **`LabelsChanged` waits while a route this screen pushed covers it.**
-The editor, the labels screen, the account and settings go through one
-wrapper that pauses the view and counts the route; an event heard
+The editor, the labels screen, the account, settings and the routes the
+sync surfaces push go through one wrapper that pauses the view and
+counts the route; an event heard
 under it is owed and read once the last one is left. Acting on it
 there would be wrong for the labels screen: a label trashed and
 restored on it raises twice, and a read between the two would send its
