@@ -899,7 +899,7 @@ lock on trouble after the draw:
 locks, the act lost where it carried one:
   a keystroke's or caret move's Edit (a caret move carries nothing);
   the reconcile's OpenNote, Note and ResolveCaret; refresh; readAgain
-  (answers null) and labelsOnFile (answers none); every button act —
+  (answers null) and labelsMatching (answers none); every button act —
   _operation (checklist, marks, headings), _rewind (undo, redo),
   _changed (pin, archive, colour, labels, restore; answers null).
   None of them throws: the screen calls them unawaited
@@ -1530,11 +1530,25 @@ drawn at their new level, and the composing row is not touched.
 ## The `#` picker decides no name's sameness
 
 A `#` opening a word in the body offers `Create "<typed>"` first, for
-every token, and under it the labels whose name contains what was
-typed, case ignored. That filter is a search and nothing more; whether
-`work` is the name `Work` already has is the core's to answer, by the
-document crate's fold (`ß` as `ss`, case folded, accents kept), and a
-lower-casing here would offer or hide the row by another rule.
+every token, and under it the labels the core's `LabelsMatching`
+answers for the token: the active ones whose name contains it, case,
+accents and `ß` ignored by `name_order`'s fold, so `#zurich` offers
+"Zürich". That is a search and nothing more; whether `work` is the name
+`Work` already has is the core's to answer, by the document crate's
+fold (`ß` as `ss`, case folded, accents kept), and a lower-casing here
+would offer or hide the row by another rule.
+
+```yaml
+asked:     each time the token under the caret changes, the body
+           taking the focus back included; nothing before a `#` is
+           under the caret, and a bare `#` asks for every label
+drawn:     the answer as given, in its order, under the Create row,
+           which is drawn from the token alone and waits for nothing
+while out: the rows last drawn stay; an answer a later ask overtook
+           is dropped, so an older token's rows never land on a newer
+refused:   no rows, Create still offered; no answer locks the editor
+           as every read does
+```
 
 ```yaml
 Create, taken:               the label goes on the note, the token off
@@ -1546,7 +1560,8 @@ any other refusal:           one sentence, labels.md's words; the
                              token stays where it was typed
 no answer:                   "The app could not reach its own core.
                              Try again."; the token stays
-any create answer:           the labels the picker draws are read again
+any create answer:           the core is asked again about the token
+                             under the caret now
 locked while a create was out: no AddLabel; the token stays, and the
                              lock's own sentence is the one said
 ```
@@ -1564,7 +1579,8 @@ not in Dart:   what a list marker is, when one continues, how numbered
                lines renumber, how typing groups into undo steps, what a
                checklist is, which section a row is in, what order the
                rows read in, what a tick carries with it, where a dropped
-               row lands and at what level, which notes a view holds
+               row lands and at what level, which notes a view holds,
+               which labels a typed token finds
 not sorted:    nothing under lib/notes/editor/ sorts, ranks or compares
                rows; the core answers the order and the shell draws it
 not compared:  no two label names are compared for sameness; the `#`

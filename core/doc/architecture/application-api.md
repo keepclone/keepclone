@@ -119,6 +119,7 @@ settings:
 labels:
   Labels                -> Labels { labels }
   LabelsCarried(note_ids)  -> LabelsCarried { labels }
+  LabelsMatching(query) -> Labels { labels }
   CreateLabel(name)     -> LabelCreated { label_id }, or LabelNameInUse
   RenameLabel(id, name) -> Done, or NoSuchLabel / LabelNameInUse
   TrashLabel, RestoreLabel  -> Done, or NoSuchLabel
@@ -1719,15 +1720,24 @@ name*: case folded, `ß` expanded, **accents kept**, so "Zürich" and
 "Zurich" are two labels. `name_order.rs`'s decides what order a reader
 expects to see them in: it strips accents, so those two file together.
 
-So the application never folds a name. It decides only what it can
-decide locally — a name that is blank, a label id nothing resolves — and
-reads the rest off the answers the facade gives: `create_label` answers
-`None` for a name an active label already holds, `rename_label` answers
-`false` for one another label holds, and `label_answering_to` says which
-label that is. A second fold here would let a name be refused as a
-duplicate by one rule and stored as a new label by the other — and the
-same holds one layer out: a shell that decided by its own fold whether
-to offer a create would offer it where the core refuses.
+So the application never folds a name to decide sameness. It decides
+only what it can decide locally — a name that is blank, a label id
+nothing resolves — and reads the rest off the answers the facade
+gives: `create_label` answers `None` for a name an active label
+already holds, `rename_label` answers `false` for one another label
+holds, and `label_answering_to` says which label that is. A second
+fold here would let a name be refused as a duplicate by one rule and
+stored as a new label by the other — and the same holds one layer out:
+a shell that decided by its own fold whether to offer a create would
+offer it where the core refuses.
+
+`name_order`'s fold does answer one more question: which labels a typed
+text finds. `LabelsMatching` keeps the active labels whose folded name
+contains the folded query, so `zurich` finds "Zürich" as the old
+client's `nameContains` did. That is a search, and it only chooses what
+a list draws: it refuses nothing and stores nothing, so the two folds
+still never meet on one name. It is the core's for the same reason
+the order is: a shell that folded would be a third fold.
 
 ## Labels, and the names that must not be lost
 
@@ -1747,6 +1757,10 @@ PurgeLabel:    no such label      -> NoSuchLabel, a purged id included
 Labels:        the active and the trashed, by name_order's fold
 LabelsCarried: the active, in that order, each All, Some or None over
                the named notes; a note not held here is not counted
+LabelsMatching: the active whose name contains the query, both by
+               name_order's fold, in Labels' order; the query as
+               typed, an empty one answering every active label;
+               writes nothing
 ```
 
 **A name in use is refused, never merged into.** A merge nobody asked

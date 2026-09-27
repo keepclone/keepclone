@@ -213,13 +213,21 @@ of the view, and the selection empties with them while the sheet is
 still open. The sheet keeps its ids and acts on them regardless.
 
 **The field filters what is drawn, and nothing else.** `Enter label
-name`, not focused on opening: a row shows when its name contains what
-was typed, case ignored — the old client's filter, and the editor's
-`#` picker's. It never decides whether two names are one label; the
-fold that does is the core's (`core/doc/architecture/application-api.md`,
-"Labels, and the names that must not be lost"), and an accent or an
-`ß` a simple lower-casing leaves apart is therefore only a row not
-drawn, never a name refused.
+name`, not focused on opening: a row shows when the core's
+`LabelsMatching` names its id for what was typed — its name contains
+the text with case, accents and `ß` ignored by `name_order`'s fold, so
+`zurich` draws "Zürich", as the old client's filter and the editor's
+`#` picker do. The rows drawn are `LabelsCarried`'s, joined by id, so
+each keeps its mark and its place. An empty field draws every row and
+asks nothing; while a match is out the rows last drawn stay, an answer
+for text no longer in the field is dropped, and a match that fails
+keeps the rows and says `The labels could not be read. Try again.`,
+which the next match that answers takes back.
+
+It never decides whether two names are one label; the fold that does
+is the document crate's (`core/doc/architecture/application-api.md`,
+"Labels, and the names that must not be lost"), and keeps accents: a
+search finding "Zürich" for `zurich` does not make `zurich` its name.
 
 **Create is offered for anything typed**, as `Create "<typed>"`,
 whatever rows are listed, and sends the name as typed. The id
