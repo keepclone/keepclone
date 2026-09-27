@@ -92,12 +92,13 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        // The ABIs the core is built for, and no others — this covers
-        // what Gradle packs out of `jniLibs/`. It does **not** cover
-        // Flutter's own engine and Dart libraries: those follow
-        // `--target-platform` on the build command, which every row in
-        // doc/toolbox.md carries, and without it the APK grows an
-        // `armeabi-v7a` slice with no core library in it.
+        // The ABIs the core is built for, and no others. This is the
+        // only ABI filter, and so governs every native library the APK
+        // packs — the core's, the engine's and any plugin's — but only
+        // because `disable-abi-filtering` in gradle.properties keeps
+        // Flutter's plugin from adding armeabi-v7a, arm64-v8a and
+        // x86_64 to every build type, which Gradle would union with
+        // this list. See the trap in doc/architecture/android-build.md.
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
