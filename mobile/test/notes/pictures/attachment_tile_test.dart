@@ -8,8 +8,31 @@ import 'picture_fixture.dart';
 
 const _box = Size(160, 120);
 
-Widget _tile(CardAttachment attachment, {Size size = _box}) =>
-    AttachmentTile(attachment: attachment, size: size);
+Widget _tile(CardAttachment attachment, {Size size = _box, Color? surface}) =>
+    AttachmentTile(attachment: attachment, size: size, surface: surface);
+
+/// A core that answers [hash] with bytes that are not the ones named.
+PictureCore _mismatching(String hash) => PictureCore()
+  ..refusals[hash] = Failure.blobAddressMismatch(
+    expected: hash,
+    actual: 'other',
+  );
+
+ColorScheme _scheme(WidgetTester tester) =>
+    Theme.of(tester.element(find.byType(AttachmentTile))).colorScheme;
+
+/// The one flat box the tile draws while it has no picture to show.
+Color _fillOf(WidgetTester tester) => tester
+    .widget<ColoredBox>(
+      find.descendant(
+        of: find.byType(AttachmentTile),
+        matching: find.byType(ColoredBox),
+      ),
+    )
+    .color;
+
+Color? _glyphColour(WidgetTester tester) =>
+    tester.widget<Icon>(find.byIcon(Icons.broken_image_outlined)).color;
 
 void main() {
   group('the mark says what the account holds', () {
@@ -165,6 +188,88 @@ void main() {
       );
 
       expect(find.byType(Image), findsNothing);
+      check(tester.getSize(find.byType(AttachmentTile))).equals(_box);
+    });
+  });
+
+  group('what a waiting or broken tile wears', () {
+    const note = Color(0xFF256377);
+    const handed = Color(0xFF3A7486);
+
+    testWidgets('a tile handed a surface waits on it', (tester) async {
+      await pumpUnderSource(
+        tester,
+        PictureCore(),
+        _tile(picture('w1'), surface: handed),
+      );
+
+      check(_fillOf(tester)).equals(handed);
+    });
+
+    // The decoder runs off the test's fake clock, so without runAsync
+    // the bytes are held and never decoded: the wait a person sees most.
+    testWidgets('a tile handed a surface waits on it while its bytes '
+        'decode', (tester) async {
+      final core = PictureCore()..bytes['w7'] = threeByTwoPng;
+
+      await pumpUnderSource(
+        tester,
+        core,
+        _tile(picture('w7'), surface: handed),
+      );
+
+      check(core.asked('w7')).equals(1);
+      expect(find.byType(RawImage), findsNothing);
+      check(_fillOf(tester)).equals(handed);
+    });
+
+    testWidgets('a tile handed a surface waits on it with nothing to '
+        'reach', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Center(child: _tile(picture('w2'), surface: handed)),
+        ),
+      );
+
+      check(_fillOf(tester)).equals(handed);
+    });
+
+    testWidgets('a broken tile handed a surface draws on it, with the glyph '
+        'in onSurface', (tester) async {
+      await pumpUnderSource(
+        tester,
+        _mismatching('w3'),
+        _tile(picture('w3'), surface: handed),
+      );
+
+      check(_fillOf(tester)).equals(handed);
+      check(_glyphColour(tester)).equals(_scheme(tester).onSurface);
+    });
+
+    testWidgets("a tile handed none waits on the scheme's highest "
+        'container', (tester) async {
+      await pumpUnderSource(tester, PictureCore(), _tile(picture('w4')));
+
+      check(_fillOf(tester)).equals(_scheme(tester).surfaceContainerHighest);
+    });
+
+    testWidgets("a broken tile handed none keeps the scheme's grey pair", (
+      tester,
+    ) async {
+      await pumpUnderSource(tester, _mismatching('w5'), _tile(picture('w5')));
+
+      final scheme = _scheme(tester);
+      check(_fillOf(tester)).equals(scheme.surfaceContainerHighest);
+      check(_glyphColour(tester)).equals(scheme.onSurfaceVariant);
+    });
+
+    testWidgets('the surface is paint: the box does not move', (tester) async {
+      await pumpUnderSource(
+        tester,
+        _mismatching('w6'),
+        _tile(picture('w6'), surface: note),
+      );
+
       check(tester.getSize(find.byType(AttachmentTile))).equals(_box);
     });
   });

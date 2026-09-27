@@ -22,6 +22,7 @@ class AttachmentTile extends StatelessWidget {
     required this.attachment,
     required this.size,
     this.onTap,
+    this.surface,
     super.key,
   });
 
@@ -31,6 +32,17 @@ class AttachmentTile extends StatelessWidget {
   /// Opens the viewer on this picture, or null where nothing does: a
   /// tap anywhere on a card opens the note, and nothing else.
   final VoidCallback? onTap;
+
+  /// What the tile wears while it is not a picture — waiting for its
+  /// bytes, or broken — on a coloured note: the note's control surface.
+  /// Null on Default, where it is the scheme's `surfaceContainerHighest`.
+  ///
+  /// **Handed in, never worked out here.** A coloured note has room for
+  /// one rung over it (ADR-0033), and a tile that is not a picture yet
+  /// stands on it, as Keep draws a loading tile in a shade of the note;
+  /// a grey box would be a hole cut out of the colour. Whoever draws the
+  /// note knows its colour and its rung, and this slice reads neither.
+  final Color? surface;
 
   @override
   Widget build(BuildContext context) {
@@ -47,9 +59,14 @@ class AttachmentTile extends StatelessWidget {
           child: Stack(
             children: [
               if (source == null)
-                _Placeholder(size: size)
+                _Placeholder(size: size, surface: surface)
               else
-                _Loaded(hash: attachment.hash, source: source, size: size),
+                _Loaded(
+                  hash: attachment.hash,
+                  source: source,
+                  size: size,
+                  surface: surface,
+                ),
               if (source != null && _holdsABadge)
                 Positioned(
                   right: DeliveryBadge.inset,
@@ -69,11 +86,17 @@ class AttachmentTile extends StatelessWidget {
 
 /// The picture, loaded through [BlobImage] and redrawn on arrival.
 class _Loaded extends StatelessWidget {
-  const _Loaded({required this.hash, required this.source, required this.size});
+  const _Loaded({
+    required this.hash,
+    required this.source,
+    required this.size,
+    required this.surface,
+  });
 
   final String hash;
   final PictureSource source;
   final Size size;
+  final Color? surface;
 
   @override
   Widget build(BuildContext context) {
@@ -95,12 +118,12 @@ class _Loaded extends StatelessWidget {
         fit: BoxFit.cover,
         // No fade: the placeholder until the first frame, then the frame.
         frameBuilder: (context, child, frame, _) =>
-            frame == null ? _Placeholder(size: size) : child,
+            frame == null ? _Placeholder(size: size, surface: surface) : child,
         errorBuilder: (context, error, _) {
           reportBroken(error);
           return drawsBroken(error)
-              ? _Broken(size: size)
-              : _Placeholder(size: size);
+              ? _Broken(size: size, surface: surface)
+              : _Placeholder(size: size, surface: surface);
         },
       ),
     );
@@ -145,16 +168,19 @@ class _Tappable extends StatelessWidget {
 /// **Never a spinner**: most waits are no wait at all, and an animation
 /// that never ends is a flash on screen and a test that never settles.
 class _Placeholder extends StatelessWidget {
-  const _Placeholder({required this.size});
+  const _Placeholder({required this.size, required this.surface});
 
   final Size size;
+
+  /// [AttachmentTile.surface].
+  final Color? surface;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox.fromSize(
       size: size,
       child: ColoredBox(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        color: surface ?? Theme.of(context).colorScheme.surfaceContainerHighest,
       ),
     );
   }
@@ -165,20 +191,29 @@ class _Placeholder extends StatelessWidget {
 /// picture and something is wrong that the person did not do. A picture
 /// the account deleted draws no glyph: the core leaves it out of the
 /// list (ADR-0014, "What a device draws").
+///
+/// On a coloured note the glyph is `onSurface`: over the note's control
+/// surface that is the pair the palette's contrast test holds at 4.5:1
+/// for every swatch, where `onSurfaceVariant` falls to about 3.4:1 on
+/// Fog in dark. On Default it is the scheme's own pair.
 class _Broken extends StatelessWidget {
-  const _Broken({required this.size});
+  const _Broken({required this.size, required this.surface});
 
   static const _glyph = 24.0;
 
   final Size size;
 
+  /// [AttachmentTile.surface].
+  final Color? surface;
+
   @override
   Widget build(BuildContext context) {
     final colours = Theme.of(context).colorScheme;
+    final surface = this.surface;
     return SizedBox.fromSize(
       size: size,
       child: ColoredBox(
-        color: colours.surfaceContainerHighest,
+        color: surface ?? colours.surfaceContainerHighest,
         child: Center(
           // A node of its own, as the mark is: merged into the tile's,
           // the reason would be read as part of the tile's name.
@@ -189,7 +224,9 @@ class _Broken extends StatelessWidget {
               // Never larger than the tile: a row of panoramas is a few
               // pixels tall.
               size: math.min(_glyph, math.min(size.width, size.height) / 2),
-              color: colours.onSurfaceVariant,
+              color: surface == null
+                  ? colours.onSurfaceVariant
+                  : colours.onSurface,
               semanticLabel: 'This image cannot be displayed',
             ),
           ),

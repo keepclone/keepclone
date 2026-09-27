@@ -1,4 +1,5 @@
 import 'package:checks/checks.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/notes/pictures/attachment_box_plan.dart';
 import 'package:keepclone/notes/pictures/attachment_grid.dart';
@@ -61,6 +62,32 @@ void main() {
     await tester.tap(find.byType(AttachmentTile).at(2));
 
     check(opened).equals(2);
+  });
+
+  testWidgets('every tile waits on the surface the grid was handed', (
+    tester,
+  ) async {
+    const surface = Color(0xFF3A7486);
+    final plan = AttachmentBoxPlan.measure(_four, width: 300, maxRows: 4);
+
+    await pumpUnderSource(
+      tester,
+      PictureCore(),
+      AttachmentGrid(plan: plan, surface: surface),
+    );
+
+    final fills = [
+      for (final tile in find.byType(AttachmentTile).evaluate())
+        tester
+            .widget<ColoredBox>(
+              find.descendant(
+                of: find.byWidget(tile.widget),
+                matching: find.byType(ColoredBox),
+              ),
+            )
+            .color,
+    ];
+    check(fills).deepEquals(List.filled(_four.length, surface));
   });
 
   testWidgets('a tile with nowhere to go is no button', (tester) async {

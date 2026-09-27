@@ -12,7 +12,12 @@ import 'attachment_tile.dart';
 /// A flexible child, an aspect box or a grid would divide the space by
 /// numbers of its own.
 class AttachmentGrid extends StatelessWidget {
-  const AttachmentGrid({required this.plan, this.onOpen, super.key});
+  const AttachmentGrid({
+    required this.plan,
+    this.onOpen,
+    this.surface,
+    super.key,
+  });
 
   final AttachmentBoxPlan plan;
 
@@ -20,9 +25,14 @@ class AttachmentGrid extends StatelessWidget {
   /// ([picturesInCollageOrder]), or null where a tile answers no tap.
   final void Function(int index)? onOpen;
 
+  /// What every tile wears while it is not a picture:
+  /// [AttachmentTile.surface].
+  final Color? surface;
+
   @override
   Widget build(BuildContext context) {
     final open = onOpen;
+    final surface = this.surface;
     var index = 0;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -33,7 +43,7 @@ class AttachmentGrid extends StatelessWidget {
             children: [
               for (final (at, box) in plan.rows[row].boxes.indexed) ...[
                 if (at > 0) const SizedBox(width: AttachmentBoxGeometry.gap),
-                _tile(box, index++, open),
+                _tile(box, index++, open, surface),
               ],
             ],
           ),
@@ -46,10 +56,12 @@ class AttachmentGrid extends StatelessWidget {
     AttachmentBox box,
     int index,
     void Function(int index)? open,
+    Color? surface,
   ) => AttachmentTile(
     attachment: box.attachment,
     size: box.size,
     onTap: open == null ? null : () => open(index),
+    surface: surface,
   );
 }
 
