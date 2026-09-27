@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart' hide Card;
 import 'package:keepclone/core/core_client.dart';
@@ -360,6 +361,67 @@ void main() {
       check(
         note.client.commands.whereType<Command_CloseNote>().length,
       ).equals(1);
+    });
+  });
+
+  group('typing the note moved under is said, and handed over', () {
+    testWidgets('the sentence is said, the field shows the note, nothing is '
+        'sent into it, and Copy puts what was typed on the clipboard', (
+      tester,
+    ) async {
+      final note = _Note(body: 'Buy milk');
+      await _pump(tester, note);
+      final copied = _clipboardOf(tester);
+      final edits = await _focusTheBody(tester, note);
+      // A fork reset under the typing: the view is retired, and the
+      // note is the other device's.
+      note
+        ..refusesTheNextEdit = _viewRetired
+        ..body = 'Call the plumber';
+
+      await tester.enterText(find.byType(TextField).last, 'Buy milk an');
+      await tester.pumpAndSettle();
+
+      expect(find.text(_couldNotBePlaced), findsOneWidget);
+      check(_bodyField(tester).controller!.text).equals('Call the plumber');
+      check(_editsSince(note, edits)).equals(1);
+      await tester.tap(find.text('Copy'));
+      await tester.pump();
+      check(copied).deepEquals([' an']);
+    });
+
+    testWidgets('a burst that only deleted is said without Copy', (
+      tester,
+    ) async {
+      final note = _Note(body: 'Buy milk');
+      await _pump(tester, note);
+      await _focusTheBody(tester, note);
+      note
+        ..refusesTheNextEdit = _viewRetired
+        ..body = 'Call the plumber';
+
+      await tester.enterText(find.byType(TextField).last, 'Buy mil');
+      await tester.pumpAndSettle();
+
+      expect(find.text(_couldNotBePlaced), findsOneWidget);
+      expect(find.text('Copy'), findsNothing);
+    });
+
+    testWidgets('a note the burst moved under into the trash says the '
+        "trash's sentence, not this one", (tester) async {
+      final note = _Note(body: 'Buy milk');
+      await _pump(tester, note);
+      await _focusTheBody(tester, note);
+      note
+        ..refusesTheNextEdit = _viewRetired
+        ..body = 'Call the plumber'
+        ..trashedAt = 1;
+
+      await tester.enterText(find.byType(TextField).last, 'Buy milk!');
+      await tester.pumpAndSettle();
+
+      expect(find.text('This note was moved to Trash.'), findsOneWidget);
+      expect(find.text(_couldNotBePlaced), findsNothing);
     });
   });
 
@@ -1356,6 +1418,41 @@ Future<void> _lockElsewhere(WidgetTester tester, _Note note) async {
   note.refusesEveryRead(_fault);
   note.client.raise(_remoteChange);
   await tester.pumpAndSettle();
+}
+
+/// What the core answers a keystroke naming a view it retired.
+const _viewRetired = Failure.viewOutOfDate(noteId: _noteId, view: 0, held: 1);
+
+const _couldNotBePlaced =
+    'This note changed while you typed. What you typed last could not be '
+    'placed.';
+
+/// Puts the keyboard on the body, so the caret move it makes is sent
+/// and answered before a test types; answers the edits sent so far.
+Future<int> _focusTheBody(WidgetTester tester, _Note note) async {
+  await tester.showKeyboard(find.byType(TextField).last);
+  await tester.pumpAndSettle();
+  return _editsSince(note, 0);
+}
+
+int _editsSince(_Note note, int before) =>
+    note.client.commands.whereType<Command_Edit>().length - before;
+
+/// What the platform's clipboard was handed, in order. The channel has
+/// no handler in a widget test, so one is installed here.
+List<String> _clipboardOf(WidgetTester tester) {
+  final copied = <String>[];
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      copied.add((call.arguments as Map<Object?, Object?>)['text']! as String);
+    }
+    return null;
+  });
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+  return copied;
 }
 
 /// Waits out a snackbar's time on screen and its exit.

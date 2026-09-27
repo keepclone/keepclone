@@ -1,6 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:keepclone/core/core_bindings.dart'
     show Failure, Failure_AccountNotOpen, Failure_NoAccount, Failure_SignedOut;
+import 'package:logging/logging.dart';
+
+final _logger = Logger('sayTypingCouldNotBePlaced');
 
 /// Answers a tap on a control that is greyed out.
 ///
@@ -123,6 +129,41 @@ String _cannotBeReadSentence(Failure? refusal) => switch (refusal) {
     'This device is no longer signed in, so this note cannot be edited.',
   _ => 'This note could not be read, so it cannot be edited.',
 };
+
+/// What an open note says once when what the person typed last could
+/// not be placed: the core refused it for a view it no longer holds,
+/// and the note had moved under it by the read that followed — a fork
+/// reset, a pass while it was closed. The field shows the note; Copy
+/// puts [typed] on the clipboard, for one paste into the note or the
+/// copy the core kept. A burst that only deleted leaves nothing to
+/// copy, and is said without it.
+void sayTypingCouldNotBePlaced(BuildContext context, {required String typed}) {
+  ScaffoldMessenger.of(context)
+    ..removeCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: const Text(
+          'This note changed while you typed. What you typed last could '
+          'not be placed.',
+        ),
+        action: typed.isEmpty
+            ? null
+            : SnackBarAction(
+                label: 'Copy',
+                onPressed: () => unawaited(_copy(typed)),
+              ),
+      ),
+    );
+}
+
+Future<void> _copy(String typed) async {
+  try {
+    await Clipboard.setData(ClipboardData(text: typed));
+  } on Object catch (went) {
+    // Said nowhere else: the sentence is already gone with its action.
+    _logger.warning('the clipboard did not take the typing: $went');
+  }
+}
 
 /// What a control that belongs to a later unit answers.
 Future<void> sayItIsNotBuiltYet(BuildContext context, String what) {

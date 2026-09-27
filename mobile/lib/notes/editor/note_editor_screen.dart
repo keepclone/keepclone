@@ -132,7 +132,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       ..addListener(_followTheTrash)
       ..addListener(_closeOnceGone)
       ..addListener(_followTheLock)
-      ..addListener(_followTheWayOut);
+      ..addListener(_followTheWayOut)
+      ..addListener(_sayWhatCouldNotBePlaced);
     _titleFocus.addListener(_titleFocusChanged);
     _bodyFocus.addListener(_redraw);
     _rowsFocus.addListener(_redraw);
@@ -305,6 +306,16 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _leftTheFields = true;
     FocusScope.of(context).unfocus();
     _formatting = false;
+  }
+
+  /// The note moved under a burst of typing the core refused for its
+  /// view, so the field now shows the note without it: said once per
+  /// burst, with what was typed to copy. The editor hands it over once.
+  void _sayWhatCouldNotBePlaced() {
+    final typed = _editor.takeUnplacedTyping();
+    if (typed != null && mounted) {
+      sayTypingCouldNotBePlaced(context, typed: typed);
+    }
   }
 
   /// The lock's sentence, by its cause: the core's refusal when there
