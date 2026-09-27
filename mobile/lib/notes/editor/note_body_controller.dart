@@ -85,7 +85,8 @@ class NoteBodyController extends TextEditingController {
   static bool _touches(TextRange region, int caret) =>
       region.isValid && region.start <= caret && caret <= region.end;
 
-  /// Paints `value.text` with the core's marks.
+  /// Paints `value.text` with the core's marks, and the region the
+  /// input method is composing underlined over them.
   ///
   /// The runs are the core's and the text is the field's, and between a
   /// keystroke and the core's answer those two disagree for one turn of
@@ -93,12 +94,27 @@ class NoteBodyController extends TextEditingController {
   /// text and the remainder left unstyled**: a character briefly plain
   /// instead of bold is a frame nobody sees, where a length mismatch
   /// inside a `TextSpan` is a crash everybody does.
+  ///
+  /// The composing underline is the framework's to draw in the default
+  /// controller, and overriding this method drops it; so it is drawn
+  /// here, where `withComposing` asks for it (a focused, editable field)
+  /// and the region is valid for the text. It is **added** to what a
+  /// character carries rather than merged over it, as the framework
+  /// does: a merge replaces a checked row's strikethrough.
   @override
   TextSpan buildTextSpan({
     required BuildContext context,
     TextStyle? style,
     required bool withComposing,
   }) {
+    final spans = _runSpans(context, style);
+    final drawn = withComposing && value.isComposingRangeValid
+        ? _underlined(spans, value.composing)
+        : spans;
+    return TextSpan(style: style, children: drawn);
+  }
+
+  List<TextSpan> _runSpans(BuildContext context, TextStyle? style) {
     final text = value.text;
     final children = <TextSpan>[];
     var unit = 0;
@@ -120,7 +136,52 @@ class NoteBodyController extends TextEditingController {
     if (unit < text.length) {
       children.add(TextSpan(text: text.substring(unit), style: style));
     }
-    return TextSpan(style: style, children: children);
+    return children;
+  }
+
+  /// The spans cut at the region's ends, the part inside it underlined.
+  ///
+  /// Each span's style is already resolved against the field's base
+  /// style — `styleForRun` starts from it, and the remainder is it — so
+  /// the decoration read here is the one the character is drawn with.
+  static List<TextSpan> _underlined(List<TextSpan> spans, TextRange region) {
+    final drawn = <TextSpan>[];
+    var start = 0;
+    for (final span in spans) {
+      drawn.addAll(_cut(span, region.start - start, region.end - start));
+      start += span.text!.length;
+    }
+    return drawn;
+  }
+
+  /// One span, underlined from `from` to `to` in its own units, which
+  /// may lie outside it.
+  static Iterable<TextSpan> _cut(TextSpan span, int from, int to) sync* {
+    final text = span.text!;
+    final start = from.clamp(0, text.length);
+    final end = to.clamp(start, text.length);
+    if (start == end) {
+      yield span;
+      return;
+    }
+    if (start > 0) {
+      yield TextSpan(text: text.substring(0, start), style: span.style);
+    }
+    yield TextSpan(
+      text: text.substring(start, end),
+      style: _withUnderline(span.style),
+    );
+    if (end < text.length) {
+      yield TextSpan(text: text.substring(end), style: span.style);
+    }
+  }
+
+  static TextStyle _withUnderline(TextStyle? style) {
+    final decoration = TextDecoration.combine([
+      ?style?.decoration,
+      TextDecoration.underline,
+    ]);
+    return (style ?? const TextStyle()).copyWith(decoration: decoration);
   }
 
   int _endOfRun(String text, int unit, int scalars) {

@@ -957,6 +957,18 @@ void main() {
     });
   });
 
+  group('the word the keyboard is composing is drawn underlined', () {
+    testWidgets('in the body: the composed characters, and no others', (
+      tester,
+    ) async {
+      await _pump(tester, _Note(body: 'oat milk'));
+
+      await _composes(tester, 'oat milk', const TextRange(start: 4, end: 8));
+
+      check(_bodyDrawnWith(tester, TextDecoration.underline)).equals('milk');
+    });
+  });
+
   group('the more sheet says when the note last moved', () {
     testWidgets('a note trashed two days and an hour ago was deleted '
         '2 days ago', (tester) async {
@@ -1389,6 +1401,33 @@ Future<void> _composes(
     ),
   );
   await tester.pump();
+}
+
+/// The body's characters drawn carrying `decoration`, in order: what
+/// its field paints, each piece's style resolved against those above.
+String _bodyDrawnWith(WidgetTester tester, TextDecoration decoration) {
+  final field = tester.state<EditableTextState>(
+    find.descendant(
+      of: find.byType(TextField).last,
+      matching: find.byType(EditableText),
+    ),
+  );
+  final drawn = StringBuffer();
+  void visit(InlineSpan span, TextStyle above) {
+    final style = above.merge(span.style);
+    if (span is! TextSpan) {
+      return;
+    }
+    if (style.decoration?.contains(decoration) ?? false) {
+      drawn.write(span.text ?? '');
+    }
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      visit(child, style);
+    }
+  }
+
+  visit(field.buildTextSpan(), const TextStyle());
+  return drawn.toString();
 }
 
 /// Every value the framework wrote to the platform, in order.

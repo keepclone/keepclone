@@ -1742,6 +1742,81 @@ void _theDragFeelsLikeKeep() {
       check(_left(tester, 'bread')).equals(flat + 36);
     });
   });
+
+  group('the word a row is composing is drawn underlined', () {
+    testWidgets('in an unticked row: the composed characters, and no '
+        'others', (tester) async {
+      await _pump(tester, _Checklist(_three()));
+
+      await _composesIn(tester, 'bread', const TextRange(start: 2, end: 5));
+
+      check(
+        _drawnWith(tester, 'bread', TextDecoration.underline),
+      ).equals('ead');
+      check(_drawnWith(tester, 'milk', TextDecoration.underline)).isEmpty();
+    });
+
+    testWidgets('in a ticked row: the strikethrough stays under it', (
+      tester,
+    ) async {
+      await _pump(tester, _Checklist(_ticked()));
+
+      await _composesIn(tester, 'bread', const TextRange(start: 2, end: 5));
+
+      check(
+        _drawnWith(tester, 'bread', TextDecoration.underline),
+      ).equals('ead');
+      check(
+        _drawnWith(tester, 'bread', TextDecoration.lineThrough),
+      ).equals('bread');
+    });
+  });
+}
+
+/// Focuses the row showing `text` and leaves `region` of it composing,
+/// as a soft keyboard leaves the word being typed.
+Future<void> _composesIn(
+  WidgetTester tester,
+  String text,
+  TextRange region,
+) async {
+  await _caretIn(tester, text, region.end);
+  tester.testTextInput.updateEditingValue(
+    TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: region.end),
+      composing: region,
+    ),
+  );
+  await tester.pump();
+}
+
+/// The characters of the row showing `text` drawn carrying
+/// `decoration`, in order: what its field paints, each piece's style
+/// resolved against those above.
+String _drawnWith(WidgetTester tester, String text, TextDecoration decoration) {
+  final field = tester.state<EditableTextState>(
+    find.descendant(
+      of: find.widgetWithText(TextField, text),
+      matching: find.byType(EditableText),
+    ),
+  );
+  final drawn = StringBuffer();
+  void visit(InlineSpan span, TextStyle above) {
+    final style = above.merge(span.style);
+    if (span is! TextSpan) {
+      return;
+    }
+    if (style.decoration?.contains(decoration) ?? false) {
+      drawn.write(span.text ?? '');
+    }
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      visit(child, style);
+    }
+  }
+
+  visit(field.buildTextSpan(), const TextStyle());
+  return drawn.toString();
 }
 
 /// `milk`, `bread` and `eggs`, named `m`, `b` and `e` wherever a line
