@@ -6,6 +6,9 @@
 //! SyncPass  the first step in the dispatch — the quarantine, the first
 //!           call — and Accepted at once; the request is parked for the
 //!           binding to take (`calls.rs`)
+//! SyncNow   a full account's storage read made due on the next push,
+//!           then SyncPass: a person's tap reads without the floor
+//!           (READ_WHILE_FULL_EVERY_MILLIS)
 //! arrived   the next step: its transactions, the open notes brought up
 //!           to what it stored, its events and its activity, and the
 //!           next call or the end: PassFinished, last
@@ -21,9 +24,9 @@
 //! served. What a step raises is what moved in it, so the icon says the
 //! pass is downloading while its pages come in (ADR-0032 §4).
 //!
-//! One record pass is in flight at a time: a `SyncPass` sent meanwhile
-//! is answered `Accepted` and does nothing more, and the schedule says a
-//! pass is in flight until the running one ends.
+//! One record pass is in flight at a time: a `SyncPass` or a `SyncNow`
+//! sent meanwhile is answered `Accepted` and starts nothing, and the
+//! schedule says a pass is in flight until the running one ends.
 
 use keepclone_sync::{Answer, Clock, Http, RecordPass, Request};
 
@@ -38,7 +41,7 @@ use crate::account::{
 
 /// The record pass in flight, between two of its steps.
 pub(super) struct RecordInFlight {
-    /// The `SyncPass` that started it, which its
+    /// The `SyncPass` or `SyncNow` that started it, which its
     /// [`CoreEvent::PassFinished`] names.
     command_id: u32,
     /// The call out. An answer carrying another is a cancelled pass's.
@@ -79,6 +82,21 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let before = PassMoved::default();
         let events = self.after_record_step(command_id, before, None, stepped);
         (Reply::Accepted, events)
+    }
+
+    /// [`super::Command::SyncNow`]: a full account's storage read made
+    /// due on the next push, and then exactly what `SyncPass` does.
+    ///
+    /// What is asked for belongs to no one pass: the engine forgets when
+    /// the storage was last read, and whichever push comes next reads.
+    /// So a tap that joins a running pass is served by that pass's push
+    /// when it has not happened yet, and by the next pass's otherwise.
+    pub(super) fn sync_now(
+        &mut self,
+        command_id: u32,
+    ) -> (Reply, Vec<CoreEvent>) {
+        self.account.read_storage_on_next_push();
+        self.sync_pass(command_id)
     }
 
     /// The answer to the record pass's call: its next step and the

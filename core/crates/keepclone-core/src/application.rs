@@ -175,6 +175,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ) -> (Reply, Vec<CoreEvent>) {
         let reply = match command {
             Command::SyncPass => return self.sync_pass(command_id),
+            Command::SyncNow => return self.sync_now(command_id),
             other if lifecycle::owns(&other) => self.lifecycle(other).await,
             Command::TransferPass => return self.transfer(command_id),
             Command::Lifecycle { event } => {

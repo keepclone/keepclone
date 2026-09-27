@@ -122,6 +122,20 @@ pub enum Command {
     /// of its own — and [`Schedule::pass_in_flight`] says when the one
     /// running is over.
     SyncPass,
+    /// A [`Command::SyncPass`] a person asked for: *Sync now*. Answered,
+    /// run and coalesced exactly as `SyncPass` is. A shell sends it for
+    /// the tap alone; a pass the schedule made due, and the one a shell
+    /// sends after [`LifecycleEvent::Foreground`], are `SyncPass`.
+    ///
+    /// What it adds is on a full account: the account's storage is read
+    /// on the pass it asks for, not at most once a minute, so room freed
+    /// on another device is used at once. The figure is judged as any
+    /// read's is — room since the baseline ends the full state and what
+    /// waited goes out in the same push; none keeps the account full.
+    /// Sent while a pass is in flight, the read is that pass's when it
+    /// has not pushed yet, else the next pass's. On an account that is
+    /// not full it sends what `SyncPass` sends, and reads nothing.
+    SyncNow,
     /// How long the trash keeps a note, in days (ADR-0013). Asked of the
     /// core rather than compiled into a shell.
     TrashWindow,
@@ -537,9 +551,10 @@ pub enum Reply {
     },
     Done,
     /// The command was taken, and its work goes on without holding the
-    /// core: [`Command::SyncPass`]'s and [`Command::TransferPass`]'s only
-    /// answer. How it ended comes as a [`CoreEvent::PassFinished`], and
-    /// the status read after it is the truth.
+    /// core: [`Command::SyncPass`]'s, [`Command::SyncNow`]'s and
+    /// [`Command::TransferPass`]'s only answer. How it ended comes as a
+    /// [`CoreEvent::PassFinished`], and the status read after it is the
+    /// truth.
     Accepted,
     /// How the exit flush a [`Command::Lifecycle`] ran ended: the flush
     /// is driven to its end inside that command, because a process on
@@ -928,12 +943,13 @@ pub enum CoreEvent {
     AttachmentsArrived {
         hashes: Vec<String>,
     },
-    /// The pass [`Command::SyncPass`] or [`Command::TransferPass`]
-    /// `command_id` started is over, and how. Exactly one per accepted
-    /// pass, a cancelled one included, raised last, after the pass's
-    /// status: a wake-up, not the truth. A shell resolves on the status
-    /// and the schedule it reads next, and stores none of this; a pass
-    /// coalesced into one already running raises none of its own.
+    /// The pass [`Command::SyncPass`], [`Command::SyncNow`] or
+    /// [`Command::TransferPass`] `command_id` started is over, and how.
+    /// Exactly one per accepted pass, a cancelled one included, raised
+    /// last, after the pass's status: a wake-up, not the truth. A shell
+    /// resolves on the status and the schedule it reads next, and stores
+    /// none of this; a pass coalesced into one already running raises
+    /// none of its own.
     PassFinished {
         command_id: u32,
         ended: PassEnded,

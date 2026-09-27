@@ -342,6 +342,14 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         self.record_stepped(purged, answered)
     }
 
+    /// Makes a full account's storage read due on the next push rather
+    /// than on the once-a-minute floor: what a person's *Sync now* asks
+    /// for. It reads nothing itself, and on an account that is not full
+    /// it changes nothing a push does.
+    pub fn read_storage_on_next_push(&mut self) {
+        self.engine.read_storage_on_next_push();
+    }
+
     /// The step a record call's answer takes, and the next request or the
     /// end, with the open notes brought up to what the step stored.
     pub fn record_answer(&mut self, answer: Answer) -> RecordStepped {

@@ -18,9 +18,11 @@ use crate::wire::{
     StorageFigure,
 };
 
-/// How often a full account's storage is read while nothing frees room
-/// on this device: often enough to notice room made on another, and no
-/// push of what cannot fit on every pass.
+/// How often a full account's storage is read by the passes the
+/// schedule makes due: often enough to notice room made on another
+/// device, and no push of what cannot fit on every pass. A person's
+/// *Sync now* makes the read due at once
+/// ([`SyncEngine::read_storage_on_next_push`]).
 pub const READ_WHILE_FULL_EVERY_MILLIS: i64 = 60_000;
 
 /// Which batch a push is: the pass's own, or the one a checkpoint refused
@@ -288,6 +290,20 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 
     pub(crate) fn account_state(&mut self) -> Result<AccountState, SyncError> {
         Ok(self.storage.transaction(store::cursor)?.account_state)
+    }
+
+    /// Makes a full account's storage read due on the next push, whatever
+    /// the floor says: a person asked whether room freed elsewhere has
+    /// come, and waiting up to a minute would answer no when it has.
+    ///
+    /// It forgets when the storage was last read and nothing else, so it
+    /// serves a record pass in flight that has not pushed yet as well as
+    /// the next one; the figure is judged as any other read's. On an
+    /// account that is not full it changes nothing a push does: only a
+    /// full account's push reads, and the refusal that makes it full
+    /// reads its baseline at once.
+    pub fn read_storage_on_next_push(&mut self) {
+        self.last_storage_read = None;
     }
 
     /// The storage read's request, and the time it is counted from. The
