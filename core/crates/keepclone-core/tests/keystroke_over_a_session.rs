@@ -22,7 +22,6 @@
 mod two_devices;
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use keepclone_core::NoteOperation;
@@ -32,9 +31,9 @@ use keepclone_core::application::{
 use keepclone_document::{Clock, Document, LoroDocument, Session};
 use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
-    CADENCE, DAY, Device, Shell, TwoDevices, block_on, body, open_view, pass,
-    pass_ended, send, send_as, sync_as, titled_note, transfer, transferred,
-    type_body,
+    CADENCE, DAY, Device, Shell, TemporaryDatabase, TwoDevices, block_on, body,
+    open_view, pass, pass_ended, send, send_as, sync_as, titled_note, transfer,
+    transferred, type_body,
 };
 
 const WINDOW: usize = 50;
@@ -44,18 +43,12 @@ const STROKE_MILLIS: i64 = 150;
 const OTHER_NOTES: usize = 20;
 const LINES: usize = 200;
 
-static NEXT_FILE: AtomicU32 = AtomicU32::new(0);
-
-fn temporary_location() -> String {
-    let number = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "keystroke-over-a-session-{}-{number}.sqlite",
-        std::process::id()
-    ));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
-    }
-    path.to_str().unwrap().to_owned()
+/// A database file of the measurement's own under `TMPDIR`, removed
+/// when the arm that asked for it is done: on a phone that is
+/// `/data/local/tmp`, where a run of the scale arms would otherwise
+/// leave tens of megabytes.
+fn temporary_database() -> TemporaryDatabase {
+    TemporaryDatabase::new("keystroke-over-a-session")
 }
 
 fn lines() -> Vec<String> {
@@ -70,11 +63,21 @@ enum Start {
     Shallow,
 }
 
+/// Answered beside the device over its database, which it outlives.
 struct Phone {
     devices: TwoDevices,
-    location: String,
+    /// The file the device is on; none for a database held in memory.
+    database: Option<TemporaryDatabase>,
     note_id: String,
     caret: u32,
+}
+
+impl Phone {
+    fn location(&self) -> &str {
+        self.database
+            .as_ref()
+            .map_or(":memory:", TemporaryDatabase::path)
+    }
 }
 
 /// The account on a file, twenty other notes and one 200-line note,
@@ -82,16 +85,18 @@ struct Phone {
 /// pass's checkpoint cuts the whole history and compaction leaves the
 /// stored note shallow.
 fn arrange(start: Start, others: usize) -> (Phone, Device) {
-    arrange_at(start, others, temporary_location())
+    arrange_at(start, others, Some(temporary_database()))
 }
 
+/// As `arrange`, on `database`, or in memory where there is none.
 fn arrange_at(
     start: Start,
     others: usize,
-    location: String,
+    database: Option<TemporaryDatabase>,
 ) -> (Phone, Device) {
     let devices = TwoDevices::new();
-    let mut device = devices.device_at(&location);
+    let location = database.as_ref().map_or(":memory:", |file| file.path());
+    let mut device = devices.device_at(location);
     for index in 0..others {
         titled_note(&mut device, &format!("other {index}"));
     }
@@ -110,7 +115,7 @@ fn arrange_at(
     let caret = (starts[LINES / 2] + 10) as u32;
     let phone = Phone {
         devices,
-        location,
+        database,
         note_id,
         caret,
     };
@@ -121,7 +126,7 @@ fn arrange_at(
 /// history refuses a shallow snapshot as behind its cut, and takes a
 /// full one.
 fn stored_is_shallow(phone: &Phone) -> (bool, usize) {
-    let connection = Connection::open(&phone.location).unwrap();
+    let connection = Connection::open(phone.location()).unwrap();
     let bytes: Vec<u8> = connection
         .query_row(
             "SELECT document FROM sync_records WHERE record_id = ?1",
@@ -409,8 +414,7 @@ fn report(name: &str, samples: &Samples) {
 /// would hide it (arm A).
 #[test]
 fn the_count_a_keystroke_runs_costs_the_same_late_in_a_session() {
-    let (phone, mut device) =
-        arrange_at(Start::Fresh, 0, ":memory:".to_owned());
+    let (phone, mut device) = arrange_at(Start::Fresh, 0, None);
     device.open_note(&phone.note_id).unwrap();
 
     let (edits, counts) = keystrokes_with_the_count(&phone, &mut device);
@@ -441,8 +445,7 @@ fn the_count_a_keystroke_runs_costs_the_same_late_in_a_session() {
 /// session is too slow in a debug build to type 1,650 keystrokes into.
 #[test]
 fn a_tick_costs_the_same_late_in_a_session() {
-    let (phone, mut device) =
-        arrange_at(Start::Fresh, 0, ":memory:".to_owned());
+    let (phone, mut device) = arrange_at(Start::Fresh, 0, None);
     device.open_note(&phone.note_id).unwrap();
 
     let ticks = keystrokes_with_ticks(&phone, &mut device);
@@ -489,8 +492,7 @@ fn a_reopened_note_types_as_fast_as_one_never_closed() {
 /// Per keystroke, the account's edit and the note read after it, taken
 /// together; the note closed and opened again every `reopen_every`.
 fn edits_and_reads(reopen_every: Option<usize>) -> Vec<Duration> {
-    let (phone, mut device) =
-        arrange_at(Start::Fresh, 0, ":memory:".to_owned());
+    let (phone, mut device) = arrange_at(Start::Fresh, 0, None);
     let note_id = phone.note_id.clone();
     device.open_note(&note_id).unwrap();
     let mut costs = Vec::new();
@@ -677,8 +679,8 @@ fn timed(shell: &mut Shell, command: Command) -> Duration {
 /// On a file, as the phone has it; in memory there is no WAL, so the
 /// pass's checkpoint and the log restart the first write after it pays
 /// cost nothing, and the difference between the two arms is that term.
-fn tick_arm(others: usize, location: String) -> Ticks {
-    let (phone, device) = arrange_at(Start::Fresh, others, location);
+fn tick_arm(others: usize, database: Option<TemporaryDatabase>) -> Ticks {
+    let (phone, device) = arrange_at(Start::Fresh, others, database);
     let clock = phone.devices.clock.clone();
     let note_id = phone.note_id.clone();
     let mut shell = Shell::new(device);
@@ -801,16 +803,12 @@ fn tick_report(name: &str, ticks: &Ticks) {
 #[ignore = "the measurement: doc/toolbox.md says how to run it"]
 fn what_a_tick_costs_while_typing() {
     let arms = [
-        (1, temporary_location(), "N = 1, on a file"),
-        (OTHER_NOTES, temporary_location(), "N = 20, on a file"),
-        (
-            OTHER_NOTES,
-            ":memory:".to_owned(),
-            "N = 20, in memory: no WAL",
-        ),
+        (1, Some(temporary_database()), "N = 1, on a file"),
+        (OTHER_NOTES, Some(temporary_database()), "N = 20, on a file"),
+        (OTHER_NOTES, None, "N = 20, in memory: no WAL"),
     ];
-    for (others, location, name) in arms {
-        let ticks = tick_arm(others, location);
+    for (others, database, name) in arms {
+        let ticks = tick_arm(others, database);
         tick_report(name, &ticks);
     }
 }
@@ -821,7 +819,7 @@ fn what_a_tick_costs_while_typing() {
 #[ignore = "the measurement: doc/toolbox.md says how to run it"]
 fn what_a_keystroke_and_a_tick_cost_as_notes_grow() {
     for others in [1, OTHER_NOTES, 100] {
-        let ticks = tick_arm(others, temporary_location());
+        let ticks = tick_arm(others, Some(temporary_database()));
         tick_report(&format!("N = {others}, on a file"), &ticks);
     }
 }
@@ -833,16 +831,20 @@ const SEEDS: usize = 20;
 /// Samples per cell where a cell is one command.
 const SAMPLES: usize = 5;
 
-/// `notes` notes on a file, and whether one picture is owed: twenty
+/// `notes` notes on `database`, and whether one picture is owed: twenty
 /// built through the account and sealed by a pass, the rest copies of
 /// one of their rows under ids of their own. Below the facade, because
 /// `CreateNote` reads every note for its rank, which at the base makes
 /// ten thousand of them quadratic. Answers the device and a closed note
 /// with no picture, which the arm types into and pins.
-fn arrange_scale(notes: usize, owed: bool) -> (TwoDevices, Device, String) {
-    let location = temporary_location();
+fn arrange_scale(
+    database: &TemporaryDatabase,
+    notes: usize,
+    owed: bool,
+) -> (TwoDevices, Device, String) {
+    let location = database.path();
     let devices = TwoDevices::new();
-    let mut device = devices.device_at(&location);
+    let mut device = devices.device_at(location);
     let mut seeds = Vec::new();
     for index in 0..SEEDS {
         let id = titled_note(&mut device, &format!("seed {index}"));
@@ -854,7 +856,7 @@ fn arrange_scale(notes: usize, owed: bool) -> (TwoDevices, Device, String) {
     if owed {
         two_devices::attach(&mut device, &seeds[0], 4, 3);
     }
-    copy_rows(&location, &seeds[1], notes - SEEDS);
+    copy_rows(location, &seeds[1], notes - SEEDS);
     (devices, device, seeds[2].clone())
 }
 
@@ -904,7 +906,8 @@ fn cell(samples: &[(Duration, u64)]) -> String {
 }
 
 fn scale_arm(notes: usize, owed: bool) {
-    let (_devices, device, note_id) = arrange_scale(notes, owed);
+    let database = temporary_database();
+    let (_devices, device, note_id) = arrange_scale(&database, notes, owed);
     let mut shell = Shell::new(device);
     let sort = ViewSort::LastEdited {
         oldest_first: false,
@@ -1003,7 +1006,8 @@ fn what_a_command_waits_behind_a_transfer() {
     for notes in [1_000, 10_000] {
         let (mut whole, mut longest, mut first) = (vec![], vec![], vec![]);
         for _ in 0..3 {
-            let (_devices, device, _) = arrange_scale(notes, true);
+            let database = temporary_database();
+            let (_devices, device, _) = arrange_scale(&database, notes, true);
             let mut shell = Shell::new(device);
             open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
             let (steps, total, events) = timed_steps(&mut shell);
@@ -1033,16 +1037,17 @@ fn what_a_command_waits_behind_a_transfer() {
 /// their rows made before the pass, so each goes up as a note of its
 /// own. Answers the pair of devices, to open the one that syncs first.
 fn an_account_on_the_server(notes: usize) -> TwoDevices {
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
     let devices = TwoDevices::new();
-    let mut device = devices.device_at(&location);
+    let mut device = devices.device_at(location);
     let mut seeds = Vec::new();
     for index in 0..SEEDS {
         let id = titled_note(&mut device, &format!("seed {index}"));
         body(&mut device, &id, &["oat milk and bread", "call Anna"]);
         seeds.push(id);
     }
-    copy_rows(&location, &seeds[1], notes - SEEDS);
+    copy_rows(location, &seeds[1], notes - SEEDS);
     devices.clock.advance(CADENCE * 2);
     pass(&mut device);
     assert_eq!(two_devices::status_of(&mut device).queued, 0);
@@ -1091,7 +1096,8 @@ fn what_a_command_waits_behind_a_record_pass() {
 fn record_pass_arm(devices: &TwoDevices, notes: usize, views: usize) {
     let (mut whole, mut longest, mut counts) = (vec![], vec![], vec![]);
     for _ in 0..3 {
-        let mut shell = Shell::new(devices.device_at(&temporary_location()));
+        let database = temporary_database();
+        let mut shell = Shell::new(devices.device_at(database.path()));
         let filters = [ViewFilter::Notes, ViewFilter::Archive];
         for filter in filters.into_iter().take(views) {
             open_view(&mut shell, ViewSort::Manual, filter);
@@ -1124,7 +1130,8 @@ fn what_a_note_merged_from_many_deltas_costs_a_view() {
     let deltas = 300;
     for merged in [false, true] {
         let devices = TwoDevices::new();
-        let mut here = devices.device_at(&temporary_location());
+        let database = temporary_database();
+        let mut here = devices.device_at(database.path());
         let mut there = devices.device();
         let writer = if merged { &mut there } else { &mut here };
         let id = titled_note(writer, "merged");
@@ -1286,8 +1293,8 @@ fn loro_note(start: Start) -> (Session<LoroDocument>, LoroDocument, usize) {
 fn loro_arm(start: Start) {
     let (mut session, mut kept, mut caret) = loro_note(start);
     let shallow = is_shallow(&kept.export_local().unwrap());
-    let location = temporary_location();
-    let connection = Connection::open(&location).unwrap();
+    let database = temporary_database();
+    let connection = Connection::open(database.path()).unwrap();
     connection
         .execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; \
