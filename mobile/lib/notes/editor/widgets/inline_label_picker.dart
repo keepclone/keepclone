@@ -14,6 +14,11 @@ import 'package:keepclone/core/core_bindings.dart' show Label;
 /// folds `ß` and case by one rule, and a second fold here would offer
 /// or hide the row by another — and a create it refuses as in use ends
 /// on the label holding the name.
+///
+/// **The rows are drawn as given.** Which labels answer to the token —
+/// accents and `ß` folded, the label trash left out — is the core's
+/// `LabelsMatching`, asked by the screen; the create row waits for none
+/// of it.
 class InlineLabelPicker extends StatelessWidget {
   const InlineLabelPicker({
     required this.token,
@@ -26,7 +31,7 @@ class InlineLabelPicker extends StatelessWidget {
   /// What has been typed after the `#`.
   final String token;
 
-  /// Every label the account holds, unfiltered.
+  /// The labels the core matched to a token, in its order.
   final List<Label> labels;
 
   final ValueChanged<String> onCreate;
@@ -34,7 +39,6 @@ class InlineLabelPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final matches = _matches();
     return Card(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 280, maxHeight: 220),
@@ -49,7 +53,7 @@ class InlineLabelPicker extends StatelessWidget {
                 title: Text('Create "$token"'),
                 onTap: () => onCreate(token),
               ),
-            for (final label in matches)
+            for (final label in labels)
               ListTile(
                 key: Key('pick-${label.id}'),
                 dense: true,
@@ -61,15 +65,5 @@ class InlineLabelPicker extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  /// A label in the label trash is hidden from the picker, as the
-  /// core's own record says.
-  List<Label> _matches() {
-    final typed = token.toLowerCase();
-    return labels
-        .where((label) => !label.trashed)
-        .where((label) => label.name.toLowerCase().contains(typed))
-        .toList();
   }
 }

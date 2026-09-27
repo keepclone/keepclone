@@ -98,8 +98,18 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// [_bodyFocus] for everything that asks "is the caret in the body".
   final _rowsFocus = FocusNode(skipTraversal: true);
   var _formatting = false;
-  List<Label>? _labelsOnFile;
-  var _askingForLabels = false;
+
+  /// The labels the `#` picker draws: the core's answer to the latest
+  /// token asked, kept while the next answer is out.
+  List<Label> _pickerRows = const [];
+
+  /// The token the core was last asked about, or null before a `#` has
+  /// been under the caret — or after [_reaskForTheToken] forgot it.
+  String? _askedFor;
+
+  /// How many times the core has been asked, so an answer knows whether
+  /// a later ask has overtaken it.
+  var _asks = 0;
 
   /// The label sheet is being read or is open: a second tap while the
   /// read is out would open a second sheet.
@@ -135,10 +145,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       ..addListener(_followTheWayOut)
       ..addListener(_sayWhatCouldNotBePlaced);
     _titleFocus.addListener(_titleFocusChanged);
-    _bodyFocus.addListener(_redraw);
     _rowsFocus.addListener(_redraw);
     // The picker and the toolbar's heading both follow the caret, so
-    // the screen redraws with the field rather than only with a reply.
+    // the screen redraws with the field rather than only with a reply;
+    // the body taking the focus back puts a token under the caret too.
+    _bodyFocus.addListener(_bodyChanged);
     _editor.body.addListener(_bodyChanged);
     unawaited(_open());
   }
@@ -349,23 +360,27 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     return hashtagUnderCaret(_editor.body.text, selection.baseOffset);
   }
 
-  /// The labels are read the first time a `#` opens and not before, so
-  /// a note nobody labels costs no round trip.
+  /// The core is asked which labels a token matches each time the token
+  /// under the caret changes, and not before a `#` is there, so a note
+  /// nobody labels costs no round trip. The match is the core's: it
+  /// folds accents, and a fold here would be a second one.
   void _bodyChanged() {
     _redraw();
-    if (_labelsOnFile != null || _askingForLabels || _hashtag == null) {
-      return;
-    }
-    _askingForLabels = true;
-    unawaited(_loadLabels());
+    final token = _hashtag?.token;
+    if (token == null || token == _askedFor) return;
+    unawaited(_askAbout(token));
   }
 
-  Future<void> _loadLabels() async {
-    final labels = await _editor.labelsOnFile();
-    _askingForLabels = false;
-    if (mounted) {
-      setState(() => _labelsOnFile = labels);
-    }
+  /// Draws the core's answer for [token] unless a later ask has gone
+  /// out meanwhile: that one's answer is for what is under the caret
+  /// now, and an older one landing after it would put back rows for a
+  /// token already typed past.
+  Future<void> _askAbout(String token) async {
+    _askedFor = token;
+    final ask = ++_asks;
+    final rows = await _editor.labelsMatching(token);
+    if (!mounted || ask != _asks) return;
+    setState(() => _pickerRows = rows);
   }
 
   /// `Create "<typed>"`: the name goes to the core as typed, and
@@ -381,7 +396,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           }
           rethrow;
         } finally {
-          unawaited(_rereadLabels());
+          unawaited(_reaskForTheToken());
         }
       });
 
@@ -480,7 +495,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       );
       if (!mounted) return;
       if (unread == null) {
-        await _rereadLabels();
+        await _reaskForTheToken();
       } else {
         ScaffoldMessenger.of(
           context,
@@ -491,13 +506,15 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     }
   }
 
-  /// A label made in the sheet is one the `#` picker has not read, and
-  /// a `#token` may already be under the caret waiting for it: the
-  /// labels are read again at once, not on the next keystroke.
-  Future<void> _rereadLabels() {
-    _labelsOnFile = null;
-    _askingForLabels = true;
-    return _loadLabels();
+  /// A label made in the sheet or by a create is one the `#` picker's
+  /// rows do not hold, and a `#token` may already be under the caret
+  /// waiting for it: the core is asked again at once about the token
+  /// under the caret now, not on the next keystroke — or, with the
+  /// focus still in the sheet, as soon as the body takes it back.
+  Future<void> _reaskForTheToken() async {
+    _askedFor = null;
+    final token = _hashtag?.token;
+    if (token != null) await _askAbout(token);
   }
 
   // -----------------------------------------------------------------
@@ -652,7 +669,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                 if (hashtag != null)
                   InlineLabelPicker(
                     token: hashtag.token,
-                    labels: _labelsOnFile ?? const [],
+                    labels: _pickerRows,
                     onCreate: (name) => unawaited(_create(name, hashtag)),
                     onPick: (label) => unawaited(_pick(label, hashtag)),
                   ),

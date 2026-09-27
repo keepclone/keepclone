@@ -1793,7 +1793,9 @@ final class _Note {
     Command_Edit() => _edited(),
     Command_HoldCaret() => const Reply.caretHeld(anchorId: 1),
     Command_ResolveCaret() => _resolved(),
-    Command_Labels() => Reply.labels(labels: labelsOnFile),
+    Command_LabelsMatching(:final query) => Reply.labels(
+      labels: _matching(query),
+    ),
     Command_CreateLabel(:final name) => _made(name),
     Command_LabelsCarried() =>
       refusesLabelsCarried
@@ -1853,6 +1855,15 @@ final class _Note {
     ];
     return const Reply.labelCreated(labelId: 'made');
   }
+
+  /// The active labels on file whose name contains [query], case
+  /// ignored: the core's fold on names with no accent in them.
+  List<Label> _matching(String query) => [
+    for (final label in labelsOnFile)
+      if (!label.trashed &&
+          label.name.toLowerCase().contains(query.toLowerCase()))
+        label,
+  ];
 
   /// One note, so every label is on all of it or none of it.
   List<CarriedLabel> _carried() => [

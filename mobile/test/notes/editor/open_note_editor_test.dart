@@ -2353,9 +2353,9 @@ void main() {
         'the editor', () async {
       final core = _Core(body: 'milk');
       final editor = await _opened(core);
-      core.stopsAnswering((command) => command is Command_Labels);
+      core.stopsAnswering((command) => command is Command_LabelsMatching);
 
-      check(await editor.labelsOnFile()).isEmpty();
+      check(await editor.labelsMatching('zur')).isEmpty();
 
       check(editor.acceptsEdits).isFalse();
       await _leave(editor);
@@ -2441,7 +2441,7 @@ void main() {
       await _settle();
       await editor.refresh();
       await editor.readAgain();
-      await editor.labelsOnFile();
+      await editor.labelsMatching('zur');
 
       check(severe).length.equals(1);
       check(severe.single.error).isA<CoreUnavailable>();

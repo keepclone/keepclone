@@ -20,8 +20,124 @@ const _strasse = Label(
   trashed: false,
   aliases: [],
 );
+const _zurich = Label(
+  id: 'l-zurich',
+  name: 'Zürich',
+  trashed: false,
+  aliases: [],
+);
+const _azure = Label(id: 'l-azure', name: 'Azure', trashed: false, aliases: []);
+const _zug = Label(id: 'l-zug', name: 'Zug', trashed: false, aliases: []);
+
+/// The titles of the picker's rows, top to bottom.
+List<String> _rows(WidgetTester tester) => [
+  for (final tile in tester.widgetList<ListTile>(find.byType(ListTile)))
+    (tile.title! as Text).data!,
+];
+
+List<String> _asked(FakeCoreClient client, {int from = 0}) => [
+  for (final command
+      in client.commands.skip(from).whereType<Command_LabelsMatching>())
+    command.query,
+];
 
 void main() {
+  testWidgets('a token is asked of the core, and its answer is drawn as '
+      'given, in its order, under the create row', (tester) async {
+    final account = _Account(
+      onFile: [_azure, _zurich],
+      matching: {
+        'zur': [_azure, _zurich],
+      },
+    );
+    await _pump(tester, account);
+
+    await _typeInTheBody(tester, account, 'milk #zur');
+
+    check(_asked(account.client)).deepEquals(['zur']);
+    check(_rows(tester)).deepEquals(['Create "zur"', 'Azure', 'Zürich']);
+  });
+
+  testWidgets('a label the core answers is drawn whatever it carries: the '
+      'core, not the picker, leaves the label trash out', (tester) async {
+    const old = Label(id: 'l-old', name: 'Old', trashed: true, aliases: []);
+    final account = _Account(
+      onFile: const [],
+      matching: {
+        'old': [old],
+      },
+    );
+    await _pump(tester, account);
+
+    await _typeInTheBody(tester, account, 'milk #old');
+
+    expect(find.byKey(const Key('pick-l-old')), findsOneWidget);
+  });
+
+  testWidgets('nothing is asked until a # is under the caret, and then '
+      'the text after it, empty or not', (tester) async {
+    final account = _Account(onFile: [_work]);
+    await _pump(tester, account);
+
+    await _typeInTheBody(tester, account, 'milk eggs');
+    final before = _asked(account.client);
+    await _typeInTheBody(tester, account, 'milk eggs #');
+
+    check(before).isEmpty();
+    check(_asked(account.client)).deepEquals(['']);
+    check(_rows(tester)).deepEquals(['Work']);
+  });
+
+  testWidgets('an answer for a token typed past never replaces the rows '
+      'of the token under the caret', (tester) async {
+    final account = _Account(
+      onFile: [_zug, _zurich],
+      matching: {
+        'zu': [_zug, _zurich],
+        'zur': [_zurich],
+      },
+    );
+    final core = _MatchingHeld(account.client);
+    await _pumpOver(tester, account, core);
+    await _typeInTheBody(tester, account, 'milk #zu');
+    await _typeInTheBody(tester, account, 'milk #zur');
+
+    core.answer('zur');
+    await tester.pumpAndSettle();
+    core.answer('zu');
+    await tester.pumpAndSettle();
+
+    check(_rows(tester)).deepEquals(['Create "zur"', 'Zürich']);
+  });
+
+  testWidgets('a create answered after more was typed asks again about '
+      'the token under the caret now', (tester) async {
+    final account = _Account(onFile: [_work]);
+    final core = _CreateHeld(account.client);
+    await _pumpOver(tester, account, core);
+    await _typeInTheBody(tester, account, 'milk #gy');
+    await tester.tap(find.text('Create "gy"'));
+    await tester.pump();
+    await _typeInTheBody(tester, account, 'milk #gym');
+    final from = account.client.commands.length;
+
+    core.answerTheCreate();
+    await tester.pumpAndSettle();
+
+    check(_asked(account.client, from: from)).deepEquals(['gym']);
+  });
+
+  testWidgets('a refused search draws no label and still offers the '
+      'create', (tester) async {
+    final account = _Account(onFile: [_work])
+      ..matchingRefused = const Failure.signedOut();
+    await _pump(tester, account);
+
+    await _typeInTheBody(tester, account, 'milk #wo');
+
+    check(_rows(tester)).deepEquals(['Create "wo"']);
+  });
+
   testWidgets('a name a label has in another case is still offered to '
       'create, first', (tester) async {
     final account = _Account(onFile: [_work]);
@@ -218,12 +334,22 @@ TextField _bodyField(WidgetTester tester) =>
 
 /// The account's labels and the one note, as the core answers them.
 final class _Account {
-  _Account({required this.onFile}) {
+  _Account({required this.onFile, this.matching = const {}}) {
     client = FakeCoreClient(answering: _answer);
   }
 
   late final FakeCoreClient client;
   final List<Label> onFile;
+
+  /// What `LabelsMatching` answers for a query, where a test says: the
+  /// core's fold, written out for the accented names it is about. Any
+  /// other query is answered with the active labels on file whose name
+  /// contains it, case ignored — what that fold amounts to on names
+  /// with no accent in them.
+  final Map<String, List<Label>> matching;
+
+  /// What `LabelsMatching` is refused with; answered when unset.
+  Failure? matchingRefused;
 
   /// What the note reads as; the test sets it to what it types.
   String body = 'milk ';
@@ -263,12 +389,27 @@ final class _Account {
       canUndo: true,
       canRedo: false,
     ),
-    Command_Labels() => Reply.labels(labels: onFile),
+    Command_LabelsMatching(:final query) => _matched(query),
     Command_CreateLabel() =>
       createAnswers ?? const Reply.labelCreated(labelId: 'made'),
     Command_AddLabel() => _added(),
     _ => const Reply.done(),
   };
+
+  Reply _matched(String query) {
+    if (matchingRefused case final refusal?) {
+      return Reply.refused(failure: refusal);
+    }
+    final typed = query.toLowerCase();
+    final labels =
+        matching[query] ??
+        [
+          for (final label in onFile)
+            if (!label.trashed && label.name.toLowerCase().contains(typed))
+              label,
+        ];
+    return Reply.labels(labels: labels);
+  }
 
   Reply _added() {
     final refused = addLabelRefused;
@@ -296,5 +437,27 @@ final class _CreateHeld implements CoreClient {
     final sent = _client.send(command);
     if (command is! Command_CreateLabel) return sent;
     return Sent(sent.commandId, _held.future.then((_) => sent.reply));
+  }
+}
+
+/// The account's client with each `LabelsMatching` answer held until the
+/// test lets that query's go, in whatever order it chooses.
+final class _MatchingHeld implements CoreClient {
+  _MatchingHeld(this._client);
+
+  final FakeCoreClient _client;
+  final _held = <String, Completer<void>>{};
+
+  void answer(String query) => _held[query]!.complete();
+
+  @override
+  Stream<CoreEvent> get events => _client.events;
+
+  @override
+  Sent send(Command command) {
+    final sent = _client.send(command);
+    if (command is! Command_LabelsMatching) return sent;
+    final held = _held.putIfAbsent(command.query, Completer<void>.new);
+    return Sent(sent.commandId, held.future.then((_) => sent.reply));
   }
 }

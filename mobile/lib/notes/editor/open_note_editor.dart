@@ -1782,13 +1782,13 @@ class OpenNoteEditor extends ChangeNotifier {
     _reconcileWhenReady();
   }
 
-  /// The labels the account holds, for the `#` picker. Read when the
-  /// picker first opens and not before: a note with no `#` in it costs
-  /// no round trip. None when the core refuses the read; none, and the
-  /// editor locked, when it does not answer.
-  Future<List<Label>> labelsOnFile() async {
+  /// The active labels the `#` picker offers for [token], as the core
+  /// matches them — case, accents and `ß` folded there, never here. A
+  /// note with no `#` in it asks nothing. None when the core refuses
+  /// the read; none, and the editor locked, when it does not answer.
+  Future<List<Label>> labelsMatching(String token) async {
     try {
-      return await _core.labels();
+      return await _core.labelsMatching(token);
     } on CoreRefused {
       return const [];
     } on Object catch (went, stackTrace) {
