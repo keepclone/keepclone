@@ -529,8 +529,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// resolved once per draw so the body, both bars and the row in the
   /// hand cannot disagree about it (ADR-0033). Both bars paint nothing
   /// of their own over it: the one visible step a coloured note has
-  /// room for is the controls'. Default is null, and every role stays
-  /// the scheme's.
+  /// room for is the controls', and a picture's while it is not drawn
+  /// yet. Default is null, and every role stays the scheme's.
   Widget _scaffold(BuildContext context) {
     final editing = _editable;
     final colours = Theme.of(context).colorScheme;
@@ -570,12 +570,16 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       ),
       body: _couldNotOpen
           ? _CouldNotOpen(onRetry: _open)
-          : _note(context, fill: fill),
+          : _note(context, fill: fill, control: control),
       bottomNavigationBar: _AboveTheKeyboard(child: _strip(control)),
     );
   }
 
-  Widget _note(BuildContext context, {required Color? fill}) {
+  Widget _note(
+    BuildContext context, {
+    required Color? fill,
+    required Color? control,
+  }) {
     final hashtag = _hashtag;
     final readOnly = !_editable;
     final note = SingleChildScrollView(
@@ -587,6 +591,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
               key: _collage,
               attachments: _editor.attachments,
               onOpen: _openPicture,
+              surface: control,
             ),
           // Edge to edge above, inset below: the collage is drawn where
           // Keep draws it, and the text keeps its margin.

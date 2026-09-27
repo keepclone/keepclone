@@ -27,6 +27,7 @@ class NoteCollage extends StatelessWidget {
   const NoteCollage({
     required this.attachments,
     required this.onOpen,
+    this.surface,
     super.key,
   });
 
@@ -37,6 +38,10 @@ class NoteCollage extends StatelessWidget {
 
   final List<CardAttachment> attachments;
   final void Function(int index) onOpen;
+
+  /// The note's control surface, which a tile not drawn yet wears; null
+  /// on Default ([AttachmentGrid.surface]).
+  final Color? surface;
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +55,7 @@ class NoteCollage extends StatelessWidget {
         if (plan.rows.isEmpty) return const SizedBox.shrink();
         return Padding(
           padding: const EdgeInsets.only(bottom: gap),
-          child: AttachmentGrid(plan: plan, onOpen: onOpen),
+          child: AttachmentGrid(plan: plan, onOpen: onOpen, surface: surface),
         );
       },
     );

@@ -5,6 +5,7 @@ import 'package:keepclone/core/core_bindings.dart' hide Card;
 import 'package:keepclone/notes/colour/note_palette.dart';
 import 'package:keepclone/notes/editor/drag/dragging_row.dart';
 import 'package:keepclone/notes/editor/note_editor_screen.dart';
+import 'package:keepclone/notes/pictures/attachment_tile.dart';
 
 import '../../support/fake_core_client.dart';
 import 'note_fixture.dart';
@@ -125,6 +126,45 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
     });
+  });
+
+  group('a picture not drawn yet stands on the note', () {
+    for (final brightness in Brightness.values) {
+      testWidgets('on a coloured note in ${brightness.name}, a waiting and '
+          'a broken tile wear the control step', (tester) async {
+        await _pump(
+          tester,
+          _Note(colour: _coral, attachments: _waitingAndBroken),
+          brightness: brightness,
+        );
+
+        final control = NotePalette.controlSurfaceOf(
+          _surface(_coral, brightness),
+          _scheme(tester),
+        );
+        check(_tileFill(tester, _waiting)).equals(control);
+        check(_tileFill(tester, _broken)).equals(control);
+        check(_glyphColour(tester)).equals(_scheme(tester).onSurface);
+      });
+
+      testWidgets('on a Default note in ${brightness.name}, they keep the '
+          "scheme's grey pair", (tester) async {
+        await _pump(
+          tester,
+          _Note(attachments: _waitingAndBroken),
+          brightness: brightness,
+        );
+
+        final scheme = _scheme(tester);
+        check(
+          _tileFill(tester, _waiting),
+        ).equals(scheme.surfaceContainerHighest);
+        check(
+          _tileFill(tester, _broken),
+        ).equals(scheme.surfaceContainerHighest);
+        check(_glyphColour(tester)).equals(scheme.onSurfaceVariant);
+      });
+    }
   });
 
   group('the Colour button', () {
@@ -298,6 +338,47 @@ Color _paintOf(Element element) {
   return material.color ?? canvas;
 }
 
+/// A picture the account does not hold yet, which waits.
+const _waiting = 'waiting';
+
+/// A picture whose bytes are not the ones it names, which is broken.
+const _broken = 'broken';
+
+const _waitingAndBroken = [
+  CardAttachment(
+    hash: _waiting,
+    mime: 'image/png',
+    isImage: true,
+    width: 400,
+    height: 300,
+    delivery: Delivery.delivered,
+  ),
+  CardAttachment(
+    hash: _broken,
+    mime: 'image/png',
+    isImage: true,
+    width: 400,
+    height: 300,
+    delivery: Delivery.delivered,
+  ),
+];
+
+/// The flat box the tile of [hash] draws while it has no picture.
+Color _tileFill(WidgetTester tester, String hash) => tester
+    .widget<ColoredBox>(
+      find.descendant(
+        of: find.byWidgetPredicate(
+          (widget) =>
+              widget is AttachmentTile && widget.attachment.hash == hash,
+        ),
+        matching: find.byType(ColoredBox),
+      ),
+    )
+    .color;
+
+Color? _glyphColour(WidgetTester tester) =>
+    tester.widget<Icon>(find.byIcon(Icons.broken_image_outlined)).color;
+
 bool _ticked(WidgetTester tester, String name) => find
     .descendant(of: find.byTooltip(name), matching: find.byIcon(Icons.check))
     .evaluate()
@@ -310,9 +391,14 @@ final class _Note {
     this.labels = const [],
     this.trashedAt,
     this.checklist = false,
+    this.attachments = const [],
   }) {
     client = FakeCoreClient(answering: _answer);
   }
+
+  /// The note's pictures, none of whose bytes are here: [_broken]'s
+  /// are answered as not the ones named, every other's as not stored.
+  final List<CardAttachment> attachments;
 
   late final FakeCoreClient client;
 
@@ -334,6 +420,11 @@ final class _Note {
   Reply _answer(Command command) => switch (command) {
     Command_Note() => Reply.noteRead(note: _read()),
     Command_SetColour(colour: final sent) => _set(sent),
+    Command_AttachmentBytes(:final hash) => Reply.refused(
+      failure: hash == _broken
+          ? Failure.blobAddressMismatch(expected: hash, actual: 'other')
+          : Failure.blobNotYetStored(hash: hash),
+    ),
     _ => const Reply.done(),
   };
 
@@ -348,6 +439,7 @@ final class _Note {
           'milk',
           labels: labels,
           trashedAt: trashedAt,
+          attachments: attachments,
           colour: colour,
         );
 

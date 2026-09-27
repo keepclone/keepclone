@@ -334,7 +334,12 @@ class NoteCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (attachments.rows.isNotEmpty)
-                  ReservedAttachmentBoxes(plan: attachments),
+                  ReservedAttachmentBoxes(
+                    plan: attachments,
+                    surface: fill == null
+                        ? null
+                        : NotePalette.controlSurfaceOf(fill, theme.colorScheme),
+                  ),
                 Padding(
                   padding: NoteCardGeometry.padding,
                   child: _TextRows(
@@ -396,9 +401,14 @@ class _TextRows extends StatelessWidget {
 /// the bytes arrive later. A tile answers no tap: a tap anywhere on a
 /// card opens the note.
 class ReservedAttachmentBoxes extends StatelessWidget {
-  const ReservedAttachmentBoxes({super.key, required this.plan});
+  const ReservedAttachmentBoxes({super.key, required this.plan, this.surface});
 
   final AttachmentBoxPlan plan;
+
+  /// The card's control surface, which a tile not drawn yet wears, as
+  /// the editor's does over the same note; null on Default
+  /// ([AttachmentTile.surface]). Paint, so never a term in the height.
+  final Color? surface;
 
   @override
   Widget build(BuildContext context) {
@@ -416,6 +426,7 @@ class ReservedAttachmentBoxes extends StatelessWidget {
                   child: AttachmentTile(
                     attachment: plan.rows[index].boxes[box].attachment,
                     size: plan.rows[index].boxes[box].size,
+                    surface: surface,
                   ),
                 ),
               ],
