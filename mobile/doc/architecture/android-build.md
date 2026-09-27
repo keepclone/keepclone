@@ -35,6 +35,9 @@ ndk:         28.2.13676358, named through ANDROID_NDK_HOME rather than
              $ANDROID_HOME/ndk, which is the right answer by accident
 abis:        arm64-v8a and x86_64. armeabi-v7a is neither pinned nor
              shipped: U007 cross-built it and nothing ever ran on it
+abi filter:  defaultConfig's abiFilters in app/build.gradle.kts, and
+             only that one — disable-abi-filtering in
+             gradle.properties keeps Flutter's out; see the trap below
 minSdk:      24, which is Flutter's own floor — see the trap below; a
              lower one cannot be held in this file
 r8:          off, and explicitly so — see the trap below
@@ -121,26 +124,55 @@ dependency checker errors below 23 and warns below 24. If this product
 ever wants Android 6, it needs a way of setting the floor the migration
 does not match, and a note saying why.
 
-## `--target-platform`, not `abiFilters`, decides what the APK carries
+## Flutter's Gradle plugin widens `abiFilters`, and Gradle takes the union
 
 ```yaml
 trap:
   binds:
     - mobile/android/app/build.gradle.kts
+    - mobile/android/gradle.properties
 ```
 
-`ndk { abiFilters }` governs what Gradle packs out of `jniLibs/` — the
-core's library. It does not govern Flutter's own `libflutter.so` and
-`libapp.so`, which the Flutter plugin adds for every platform it was
-asked to build. So the default `fvm flutter build apk --release`
-produces an APK with an `armeabi-v7a` slice carrying the engine and
-**no** `libkeepclone_flutter.so`: it installs on a 32-bit device and
-dies at the first call into the core.
+The app's `defaultConfig { ndk { abiFilters } }` names `arm64-v8a` and
+`x86_64`, and reading it you would take that for the list of ABIs the
+APK can carry. It is not, unless something switches the Flutter plugin
+off. In its `apply()`, the plugin clears every build type's `ndk`
+filter and puts `armeabi-v7a`, `arm64-v8a` and `x86_64` into it
+(`profile`, created later from `debug`, inherits the same three). The
+Android plugin then merges `defaultConfig`, flavours and build type by
+**union**, never by narrowing, so the filter a variant packs with is
+all three — whatever `defaultConfig` says.
 
-`--target-platform android-arm64,android-x64` is what makes the two
-halves agree, and every row in `doc/toolbox.md` carries it. The tell is
-`unzip -l app-release.apk | grep '\.so'` showing an ABI directory with
-two libraries in it instead of three.
+What that lets through depends on who put a library in front of the
+filter. The engine's `libflutter.so` and `libapp.so` arrive only for
+the platforms `--target-platform` names, and the core only for the
+ABIs `cargo ndk` built. A plugin with a native build of its own
+compiles every ABI the NDK offers: `jni`, which `path_provider_android`
+pulls in, does, and without the property the APK carries
+`lib/armeabi-v7a/libdartjni.so` and nothing else under that ABI. Such
+an APK installs on a 32-bit-only phone and crashes at start, where
+without the slice the install is refused with
+`INSTALL_FAILED_NO_MATCHING_ABIS` — the honest answer for an ABI that
+is neither pinned nor shipped.
+
+`disable-abi-filtering=true` in `mobile/android/gradle.properties` is
+the plugin's own switch for this: with it the plugin adds nothing, and
+`defaultConfig`'s filter is the only one, over every native library —
+plugins', the engine's and the core's alike. The plugin asks only
+whether the property exists, so setting it to `false` does not bring
+its filters back; deleting the line does. A Flutter upgrade that
+renames it brings the union back without a build error.
+
+`--target-platform android-arm64,android-x64` stays on every row in
+`doc/toolbox.md`: it does not decide what the APK carries, but
+without it Flutter still compiles `libapp.so` for `armeabi-v7a` and
+Gradle drops it. The tell is
+`unzip -Z1 app-release.apk 'lib/*'` showing any `lib/<abi>/` other
+than `arm64-v8a` and `x86_64`, or one of those missing the engine
+(`libflutter.so`), the app (`libapp.so`, release only — a debug build
+carries its Dart code as a kernel blob in `assets/`) or the core
+(`libkeepclone_flutter.so`); a directory holding a single library is
+the plugin case above.
 
 ## `rustls-platform-verifier` needs a Kotlin component and a JNI call
 

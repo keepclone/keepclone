@@ -758,11 +758,17 @@ library. **The release build is the one that proves anything**: a debug
 core library is ten times slower and nineteen times larger, and the
 debug manifest declares permissions the release one does not.
 
-**`--target-platform` is not optional here.** Without it Flutter adds an
-`armeabi-v7a` slice carrying its own engine and no core library, because
-`ndk { abiFilters }` governs only what Gradle packs out of `jniLibs/`.
-The result installs on a 32-bit device and dies at the first call into
-the core.
+**The app's `ndk { abiFilters }` decides which ABIs the APK carries,**
+and only because `disable-abi-filtering` in
+`mobile/android/gradle.properties` keeps Flutter's plugin from adding
+`armeabi-v7a`, `arm64-v8a` and `x86_64` to every build type, which
+Gradle would union with the app's two. Without it a plugin's own
+native build — `jni`'s — ships an `armeabi-v7a` slice with no engine
+and no core, which installs on a 32-bit-only phone and crashes at start.
+`--target-platform` stays: without it Flutter still compiles
+`libapp.so` for `armeabi-v7a`, only for the filter to drop it. The
+`unzip` line should list `arm64-v8a/` and `x86_64/` only, each with
+`libapp.so`, `libflutter.so` and `libkeepclone_flutter.so`.
 
 `aapt dump permissions` answers what the *merged* manifest declares,
 which is the only form of the question worth asking; reading
@@ -776,6 +782,7 @@ neither.
 ```sh
 cd mobile && fvm flutter build apk --release \
   --target-platform android-arm64,android-x64
+unzip -Z1 build/app/outputs/flutter-apk/app-release.apk 'lib/*'
 $ANDROID_HOME/build-tools/35.0.0/aapt dump permissions \
   build/app/outputs/flutter-apk/app-release.apk
 adb install -r build/app/outputs/flutter-apk/app-release.apk
