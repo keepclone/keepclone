@@ -42,6 +42,7 @@ pub use copies::KeptCopy;
 pub use devices::{ApiKeyListing, DeviceListing, MintedApiKey};
 pub use keys::RecoveryKit;
 pub use labels::{ForkNotice, LabelPurge};
+pub(crate) use notes::trash_window_start;
 pub use notes::{
     DeletedForever, NoteHistory, NoteListing, NoteMove, NoteOperation,
 };

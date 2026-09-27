@@ -581,10 +581,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     /// The oldest trash stamp still inside the retention window: what
-    /// the trash view shows, and what a purge would leave alone.
+    /// the trash view shows, and what the sweep at a completed pass's end
+    /// leaves alone ([`crate::account::trash_window_start`]; `record.rs`).
     fn trash_window_start(&mut self) -> i64 {
         let days = i64::from(self.trash_window_days());
-        self.account.seconds() - days * notes::SECONDS_A_DAY
+        crate::account::trash_window_start(self.account.seconds(), days)
     }
 
     /// Where every label id in play ends up: the one the view filters on,

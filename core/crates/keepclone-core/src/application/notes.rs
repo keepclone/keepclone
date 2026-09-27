@@ -13,8 +13,6 @@ use super::messages::{Command, Failure, Reply};
 use super::{Application, refusal};
 use crate::account::{Account, AccountError, DeletedForever, NoteMove};
 
-pub(super) const SECONDS_A_DAY: i64 = 24 * 60 * 60;
-
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// Creates a note and closes it.
     ///

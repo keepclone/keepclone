@@ -447,13 +447,47 @@ at once: the batch bar reads `Card.archived` to offer `Archive`,
 The retention rule is the core's (ADR-0013). `TrashWindow` answers the
 days the account's settings record carries under `trash_window_days`,
 and the `Trash` filter admits a note whose `trashed_at` is inside it.
-Nothing here deletes on a timer: a note past the window is in no view at
-all and the purge that takes it off the account is another unit's.
+A note past the window is in no view at all.
 
-**A setting that will not read falls back to seven days rather than
-refusing.** Anything absent, unreadable or not a positive integer is the
-shipped week. A note hidden by a bad read is a note the user believes is
-gone.
+**For the view, a setting that will not read falls back to seven days
+rather than refusing.** Anything absent, unreadable or not a positive
+integer is the shipped week there; the sweep below reads it strictly.
+A note hidden by a bad read is a note the user believes is gone.
+
+**The trash empties itself at the end of a completed sync pass**
+(`record.rs`, `Account::sweep_trash`). Every device does it, on its own
+clock, as the Dart client did (ADR-0013: each one runs its own timer);
+whichever gets there first sends the delete, and a second delete of a
+purged record is answered and forgotten. The sweep is `DeleteForever`'s
+act — a tombstone, its pictures' deletes queued, `DELETE
+/sync/records/{id}` at the next pass's first steps — for every note
+whose stamp is older than the window's start. The cutoff is the view's
+own arithmetic (`account::trash_window_start`): the sweep deletes exactly
+what the trash stops showing, and a note stamped on the boundary stays.
+
+- **Only a pass that ended `Completed`, and only the application's sync
+  pass.** It reads the account as the pull just left it, so a restore
+  another device made is seen before anything is swept. A pass that did
+  not reach the end has not seen one; the exit flush sends no record
+  deletes, so a sweep there would sit unsent across a background.
+- **The window, the stamps and the tombstones are one transaction**
+  (`checked_write`, ADR-0038 r8); a failure there ends the pass
+  `Refused`, as a failed refresh does.
+- **A note a session holds open waits** until it is closed: the purge
+  is garbage collection, and nobody reading a note in the trash should
+  see it vanish. The first completed pass after the close sweeps it.
+- **A note the quarantine holds a row of waits too** (ADR-0024). The
+  held row may be a restore this device cannot open yet — written under
+  a key epoch it lacks — so the stamp it still reads is not the
+  account's, and the delete would purge the restored note everywhere.
+- **The sweep reads the window more strictly than the view.** Absent is
+  the week; a settings record that will not read, one the quarantine
+  holds a row of, or a window that is not a positive number of days
+  (a value of another type included) sweeps nothing that pass. The
+  view's fall back hides a note; the sweep's would destroy one the
+  account's longer window still keeps.
+- **Nothing is raised of its own.** The swept notes were already in no
+  view, and the pass's end reprojects every view anyway.
 
 No card carries a countdown. Keep states the window once, in a banner,
 and puts no per-note deadline on any card.

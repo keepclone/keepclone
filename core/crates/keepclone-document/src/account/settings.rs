@@ -74,6 +74,19 @@ impl Settings {
             .unwrap_or(Self::DEFAULT_TRASH_WINDOW_DAYS)
     }
 
+    /// The window as the record stores it: `None` when no device chose
+    /// one, `Some(None)` for a value that is not a number of days.
+    ///
+    /// [`Settings::trash_window_days`] answers the week for both, which
+    /// is right for what a view hides and wrong for what a purge
+    /// destroys: a value this build cannot read may be a longer window.
+    pub fn stored_trash_window_days(&self) -> Option<Option<i64>> {
+        match self.record.get(TRASH_WINDOW_DAYS)? {
+            MapValue::Integer(days) => Some(Some(days)),
+            _ => Some(None),
+        }
+    }
+
     pub fn set_trash_window_days(
         &mut self,
         days: i64,

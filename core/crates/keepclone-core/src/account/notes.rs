@@ -7,11 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use keepclone_document::{
-    Anchor, Document, DocumentError, Edit, Heading, Labels, LoroDocument, Mark,
-    MetaKey, MetaValue, Note, RankError, Session, TextChange, Timestamp,
-    editor, rank_between,
+    Anchor, Document, DocumentError, Edit, Heading, Labels, LoroDocument,
+    MapRecord, Mark, MetaKey, MetaValue, Note, RankError, Session, Settings,
+    TextChange, Timestamp, editor, rank_between,
 };
-use keepclone_sync::{CheckedWrite, Clock, Edited, Http, new_random_id};
+use keepclone_sync::{
+    CheckedWrite, Clock, Edited, Http, SyncError, new_random_id,
+};
 
 use super::{Account, AccountError};
 
@@ -779,6 +781,102 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             Ok(DeletedForever::Deleted)
         })
     }
+
+    /// Deletes for good every note whose time in the trash is up, as
+    /// [`Self::delete_forever`] deletes one: the tombstone, its pictures'
+    /// deletes queued, and the record's delete owed to the next pass
+    /// (ADR-0013). Answers the ids swept, in id order.
+    ///
+    /// **The window, the stamps and the tombstones are one transaction**
+    /// ([`SyncEngine::checked_write`]): a restore or a window change a
+    /// command lands meanwhile is either read here or lands after the
+    /// sweep, never between a read and its delete.
+    ///
+    /// **A note a session holds open is left alone** until it is closed:
+    /// the purge is garbage collection and may wait, and sweeping it would
+    /// take the note away from someone reading it.
+    ///
+    /// **So is a note the quarantine holds a row of** (ADR-0024): that
+    /// row may be a restore this device cannot open yet, and the trash
+    /// stamp it still reads is then not the account's. Deleting it would
+    /// purge the restored note on every device. It is swept once its rows
+    /// apply, and read trashed still.
+    ///
+    /// The window is the settings record as this transaction reads it
+    /// ([`sweep_window_days`]); what is swept is exactly what the trash
+    /// view stops showing, a stamp older than [`trash_window_start`].
+    ///
+    /// [`SyncEngine::checked_write`]: keepclone_sync::SyncEngine::checked_write
+    pub(crate) fn sweep_trash(&mut self) -> Result<Vec<String>, AccountError> {
+        let now = self.seconds();
+        let open_notes = &self.open_notes;
+        self.engine.checked_write(|checked| {
+            let Some(days) = sweep_window_days(checked)? else {
+                return Ok(Vec::new());
+            };
+            let cutoff = trash_window_start(now, days);
+            let mut swept = Vec::new();
+            for (note_id, note) in checked.notes()? {
+                if open_notes.contains_key(&note_id)
+                    || !trashed_before(&note, cutoff)
+                    || checked.is_quarantined(&note_id)?
+                {
+                    continue;
+                }
+                checked.delete_record(&note_id)?;
+                swept.push(note_id);
+            }
+            Ok(swept)
+        })
+    }
+}
+
+/// Seconds in a day, the unit the trash window is chosen in.
+const SECONDS_A_DAY: i64 = 24 * 60 * 60;
+
+/// The oldest trash stamp a window of `days` still keeps at `now`: the
+/// trash view shows a note stamped at or after it, and the sweep deletes
+/// one stamped before it. One rule, so the sweep never deletes a note the
+/// view still shows.
+pub(crate) fn trash_window_start(now: Timestamp, days: i64) -> Timestamp {
+    now.saturating_sub(days.saturating_mul(SECONDS_A_DAY))
+}
+
+/// The window the sweep deletes against, in days; `None` sweeps nothing.
+///
+/// **Stricter than the view's reading.** An absent value is the shipped
+/// week, as everywhere; but a settings record that will not read, one
+/// the quarantine holds a row of, or a window that is not a positive
+/// number of days — a value of another type included — sweeps nothing,
+/// where the view falls back to the week. A fall back hides a note; a
+/// sweep destroys one that the account's longer window may still keep,
+/// and a held row of the settings may be exactly that longer window.
+fn sweep_window_days(
+    checked: &CheckedWrite<'_>,
+) -> Result<Option<i64>, SyncError> {
+    let settings_id = checked.settings_id();
+    if checked.is_quarantined(settings_id)? {
+        return Ok(None);
+    }
+    let Ok(record) = checked.map(settings_id) else {
+        return Ok(None);
+    };
+    let record = record.unwrap_or_else(|| MapRecord::new(checked.peer()));
+    let days = match Settings::over(record).stored_trash_window_days() {
+        None => Settings::DEFAULT_TRASH_WINDOW_DAYS,
+        Some(Some(days)) => days,
+        Some(None) => return Ok(None),
+    };
+    Ok((days > 0).then_some(days))
+}
+
+/// Whether the note stands in the trash with a stamp older than `cutoff`,
+/// read as the views read the stamp: an integer is one.
+fn trashed_before(note: &Note, cutoff: Timestamp) -> bool {
+    matches!(
+        note.meta.get(&MetaKey::TrashedAt),
+        Some(MetaValue::Integer(at)) if *at < cutoff
+    )
 }
 
 /// Where a move landed.
@@ -1081,12 +1179,15 @@ fn unwritable_rank(error: RankError) -> AccountError {
 
 /// The session's form (`core/doc/architecture/document.md`, "A note
 /// reopened for editing takes its history in as updates"), read where
-/// only this module can: the session's own document.
+/// only this module can: the session's own document. And the sweep's
+/// reading of a settings record that will not read, which no pass
+/// reaches: every pass reads that record before its end.
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
 
     use keepclone_crypto::keyring::Keyring;
+    use keepclone_storage::rusqlite::Connection;
     use keepclone_sync::{Request, Response, Unreachable};
 
     use super::*;
@@ -1113,6 +1214,10 @@ mod tests {
     }
 
     fn an_account() -> Account<Offline, Fixed> {
+        an_account_at(":memory:")
+    }
+
+    fn an_account_at(location: &str) -> Account<Offline, Fixed> {
         let keyring = Keyring::generate().unwrap().encode().unwrap();
         let server = ServerConfig {
             base_url: "https://sync.test".to_owned(),
@@ -1120,13 +1225,96 @@ mod tests {
             app_version: "1.0.0".to_owned(),
         };
         Account::open_with(
-            Storage::open(":memory:").unwrap(),
+            Storage::open(location).unwrap(),
             &String::from_utf8(keyring).unwrap(),
             server,
             Offline,
             Fixed,
         )
         .unwrap()
+    }
+
+    /// A database file of the test's own, and its removal: a second
+    /// connection spoils a row under the account's.
+    struct AFile(String);
+
+    impl AFile {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "keepclone-sweep-{}-{name}.sqlite",
+                std::process::id()
+            ));
+            let file = Self(path.to_str().unwrap().to_owned());
+            file.remove();
+            file
+        }
+
+        fn remove(&self) {
+            for suffix in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{suffix}", self.0));
+            }
+        }
+    }
+
+    impl Drop for AFile {
+        fn drop(&mut self) {
+            self.remove();
+        }
+    }
+
+    /// A closed note whose trash stamp is eight days old: past the
+    /// shipped week and the fortnight, inside a month.
+    fn a_note_trashed_eight_days_ago(
+        account: &mut Account<Offline, Fixed>,
+    ) -> String {
+        let id = account.create_note().unwrap();
+        account.close_note(&id).unwrap();
+        let stamp = MetaValue::Integer(account.seconds() - 8 * SECONDS_A_DAY);
+        account
+            .set_note_meta(&id, MetaKey::TrashedAt, Some(stamp))
+            .unwrap();
+        id
+    }
+
+    fn holds(account: &mut Account<Offline, Fixed>, id: &str) -> bool {
+        account.notes().unwrap().iter().any(|note| note.id == id)
+    }
+
+    #[test]
+    fn a_note_past_a_readable_window_is_swept() {
+        let mut account = an_account();
+        account.set_trash_window_days(7).unwrap();
+        let id = a_note_trashed_eight_days_ago(&mut account);
+
+        let swept = account.sweep_trash().unwrap();
+
+        assert_eq!(swept, vec![id.clone()]);
+        assert!(!holds(&mut account, &id));
+    }
+
+    /// The view falls back to the week on the same read and hides the
+    /// note; the sweep may not destroy what a fortnight still keeps.
+    #[test]
+    fn a_settings_record_that_will_not_read_sweeps_nothing() {
+        let file = AFile::new("spoiled");
+        let mut account = an_account_at(&file.0);
+        account.set_trash_window_days(14).unwrap();
+        let id = a_note_trashed_eight_days_ago(&mut account);
+        let settings_id = account.settings_id().to_owned();
+        let connection = Connection::open(&file.0).unwrap();
+        let spoiled = connection
+            .execute(
+                "UPDATE sync_records SET document = x'00ff' \
+                 WHERE record_id = ?1",
+                [&settings_id],
+            )
+            .unwrap();
+        assert_eq!(spoiled, 1, "no settings record to spoil");
+
+        let swept = account.sweep_trash().unwrap();
+
+        assert!(swept.is_empty(), "swept {swept:?}");
+        assert!(holds(&mut account, &id));
     }
 
     /// A row the store wrote a keystroke at a time while no shell held

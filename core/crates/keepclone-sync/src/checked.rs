@@ -231,6 +231,13 @@ impl CheckedWrite<'_> {
         store::record_ids_of_type(self.db, record_type.wire_name())
     }
 
+    /// Whether the quarantine holds a row of the record (ADR-0024): the
+    /// account has a state of it this device lacks, so what the device
+    /// holds of it is no ground to act on.
+    pub fn is_quarantined(&self, record_id: &str) -> Result<bool, SyncError> {
+        store::is_quarantined(self.db, record_id)
+    }
+
     /// The copies forks made, oldest first, until acknowledged.
     pub fn notices(&self) -> Result<Vec<ForkNotice>, SyncError> {
         Ok(store::notices(self.db)?

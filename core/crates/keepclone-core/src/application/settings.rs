@@ -24,9 +24,9 @@ use super::messages::{
     AccountSettings, DeviceSettings, Failure, NoteLayout, Reply, Settings,
     ViewSort,
 };
-use super::notes::SECONDS_A_DAY;
 use super::views::Standing;
 use super::{Application, refusal};
+use crate::account::trash_window_start;
 
 /// One of this device's `meta` rows, and the type its value is written
 /// as.
@@ -187,7 +187,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Err(failure) => return Reply::Refused { failure },
         };
         let showing_after = self.trash_window_start();
-        let proposed_after = self.account.seconds() - days * SECONDS_A_DAY;
+        let proposed_after = trash_window_start(self.account.seconds(), days);
         let listings = match self.account.notes() {
             Ok(listings) => listings,
             Err(error) => {

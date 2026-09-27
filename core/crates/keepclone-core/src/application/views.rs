@@ -130,9 +130,9 @@ impl Standing {
 ///
 /// `trashed_after` is the oldest stamp the trash still shows: the
 /// retention window's start (ADR-0013). A note stamped before it has
-/// fallen out of the window and is in no view at all — the purge that
-/// takes it off the account is another unit's, and until it runs the
-/// trash simply stops showing it.
+/// fallen out of the window and is in no view at all; the sweep at the
+/// end of the next completed sync pass takes it off the account
+/// (`record.rs`), and until then the trash simply stops showing it.
 ///
 /// A label's view is not the notes narrowed by a label: it admits the
 /// archived notes too, as Keep's does, and [`order_key`] stands them
