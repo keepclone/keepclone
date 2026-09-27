@@ -30,7 +30,8 @@ SC  what routes on what
   AccountHasRecords ->                                    AccountScreen
    RestoreKeysAndEnrol                                      Devices ─▶ DevicesScreen
   Create a new account                                      Keys back (NoKeyMaterial)
-   = CreateAccount then Enrol                               Passphrase ─▶ PassphraseScreen
+   = a question, then                                       Passphrase ─▶ PassphraseScreen
+     CreateAccount then Enrol
                                                             Recovery kit ─▶ the dialog
                                                             Sign out
 ```
@@ -142,6 +143,49 @@ on every homelab address, which teaches people to scroll past the
 caution. If it ever needs to grow a case —
 a per-server policy, a remembered choice — it goes to the core rather
 than growing here.
+
+## A centred column moves every control when the keyboard opens
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/auth/connect_screen.dart
+```
+
+The keyboard shrinks the `Scaffold`'s body, and a `Center` around the
+scroll view re-centres the whole column in what is left: every control
+moves up at once — 372 px on the emulator — under a finger that is
+already on its way. The join form appearing under `Test connection`
+moves it the same way. On the connect screen that puts `Create a new
+account instead` where the recovery field had just been drawn, so a tap
+meant for the field makes an account.
+
+So the column hangs from the top: `SafeArea > SingleChildScrollView >
+Align(topCenter) > ConstrainedBox(420)`. The scroll offset stays where
+it was when the viewport shrinks, so a control above the keyboard keeps
+its place and one below it is covered, not moved. `SafeArea` because
+the heading starts at the top and would otherwise sit under the status
+bar.
+
+One move is left, and it is Flutter's own: a focused field the keyboard
+would cover is scrolled just into view. That moves the form only for
+the field the finger has just tapped, never under the next tap.
+
+## Making an account asks first
+
+`Create a new account instead` opens one question — a new, empty
+account on this server, joined by this device; an account cannot be
+removed from the app; to sync the notes you have, cancel and enter the
+account's API key — and only `Create account` sends `CreateAccount`.
+Cancel, the barrier and back answer no, send nothing and keep every
+field. A yes runs the ladder: `CreateAccount`, then `Enrol` with the
+key it minted; the refusal table below has what each refusal shows.
+
+The question is `widgets/confirm_step.dart`, the one yes-or-no dialog
+of this slice, which the account and devices screens ask with too. A
+flag set before the dialog is built makes a second tap in the same
+frame ask nothing, for the reason `_leaving` exists below: the barrier
+is a frame late, and two yeses would be two accounts.
 
 ## What each refusal shows
 

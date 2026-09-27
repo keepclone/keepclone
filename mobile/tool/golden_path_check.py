@@ -93,6 +93,10 @@ LABEL_TEXT = "gplabel"
 # repair.
 TEST_CONNECTION = "Test connection"
 CREATE_ACCOUNT = "Create a new account instead"
+# The question the create control asks, and its yes. The yes is matched
+# whole, so the control that asked is never taken for it.
+CREATE_QUESTION = "Create a new account?"
+CONFIRM_CREATE = "Create account"
 SHOW_THE_KIT = "Show the kit"
 KIT_SAVED = "I have saved this"
 NEW_NOTE = "New note"
@@ -617,7 +621,16 @@ def step_enrol(device: Device, server_url: str) -> None:
     ok("server answered and offers to create an account")
 
     step("Creating an account")
+    # The connect screen does not move for the keyboard, so a docked one
+    # can cover the create control.
+    device.hide_keyboard()
     tap_labelled(device, CREATE_ACCOUNT)
+    require_visible(
+        device,
+        CREATE_QUESTION,
+        f"no {CREATE_QUESTION!r} question after tapping {CREATE_ACCOUNT!r}",
+    )
+    tap_labelled(device, CONFIRM_CREATE)
     _save_the_kit(device)
     ok("account created, this device enrolled, the kit marked saved")
 

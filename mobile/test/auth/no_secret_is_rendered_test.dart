@@ -54,6 +54,9 @@ void main() {
     await tester.tap(find.text('Create a new account instead'));
     await tester.pumpAndSettle();
     _nothingShows(tester);
+    await tester.tap(find.text('Create account'));
+    await tester.pumpAndSettle();
+    _nothingShows(tester);
   });
 
   testWidgets('a refused connect renders nothing the core handed it', (

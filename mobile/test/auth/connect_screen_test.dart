@@ -171,15 +171,224 @@ void main() {
     ) async {
       final screen = await _pump(tester);
       await _testConnection(tester);
+      await _createANewAccount(tester);
+
+      check(
+        screen.core.commands.map((command) => command.runtimeType),
+      ).deepEquals([Command_ServerInfo, Command_CreateAccount, Command_Enrol]);
+      check(
+        screen.core.commands.whereType<Command_Enrol>().single.apiKey,
+      ).isA<_Handle>();
+    });
+  });
+
+  group('a new account is asked for before it is made', () {
+    testWidgets('one tap asks, and sends nothing while the question is up', (
+      tester,
+    ) async {
+      final screen = await _pump(tester);
+      await _testConnection(tester);
+
       await tester.tap(find.text('Create a new account instead'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Create a new account?'), findsOneWidget);
+      expect(
+        find.textContaining('a new, empty account on this server'),
+        findsOneWidget,
+      );
+      check(screen.core.commands.whereType<Command_CreateAccount>()).isEmpty();
+    });
+
+    testWidgets('answering yes sends exactly one CreateAccount', (
+      tester,
+    ) async {
+      final screen = await _pump(tester);
+      await _testConnection(tester);
+
+      await _createANewAccount(tester);
+
+      check(
+        screen.core.commands.whereType<Command_CreateAccount>().single.baseUrl,
+      ).equals(_address);
+      expect(find.text('Create a new account?'), findsNothing);
+    });
+
+    testWidgets('Cancel sends nothing, keeps every field, and asks again', (
+      tester,
+    ) async {
+      final screen = await _pump(tester);
+      await _testConnection(tester);
+      await tester.enterText(_field('API key'), 'kc_1');
+      await tester.enterText(_field('Recovery code or passphrase'), 'secret');
+
+      await tester.tap(find.text('Create a new account instead'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
 
       check(
         screen.core.commands.map((command) => command.runtimeType),
-      ).any((command) => command.equals(Command_CreateAccount));
+      ).deepEquals([Command_ServerInfo]);
+      check(screen.crossing.crossed).isEmpty();
+      check(_controller(tester, 'Server address').text).equals(_address);
+      check(_controller(tester, 'API key').text).equals('kc_1');
       check(
-        screen.core.commands.whereType<Command_Enrol>().single.apiKey,
-      ).isA<_Handle>();
+        _controller(tester, 'Recovery code or passphrase').text,
+      ).equals('secret');
+
+      await tester.tap(find.text('Create a new account instead'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Create a new account?'), findsOneWidget);
+    });
+
+    testWidgets('a create the server refuses says so, and asks again', (
+      tester,
+    ) async {
+      // The server answered that it was open, then closed registration
+      // before the create reached it.
+      final screen = await _pump(
+        tester,
+        createAccount: const Failure.registrationClosed(),
+      );
+      await _testConnection(tester);
+      await tester.enterText(_field('API key'), 'kc_1');
+      await tester.enterText(_field('Recovery code or passphrase'), 'secret');
+
+      await _createANewAccount(tester);
+
+      expect(
+        find.textContaining('This server does not create accounts.'),
+        findsOneWidget,
+      );
+      check(screen.core.commands.whereType<Command_Enrol>()).isEmpty();
+      check(_controller(tester, 'Server address').text).equals(_address);
+      check(_controller(tester, 'API key').text).equals('kc_1');
+      check(
+        _controller(tester, 'Recovery code or passphrase').text,
+      ).equals('secret');
+
+      await tester.tap(find.text('Create a new account instead'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Create a new account?'), findsOneWidget);
+    });
+
+    testWidgets('tapping outside the question sends nothing', (tester) async {
+      final screen = await _pump(tester);
+      await _testConnection(tester);
+
+      await tester.tap(find.text('Create a new account instead'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Create a new account?'), findsNothing);
+      check(screen.core.commands.whereType<Command_CreateAccount>()).isEmpty();
+    });
+
+    testWidgets('going back from the question sends nothing', (tester) async {
+      final screen = await _pump(tester);
+      await _testConnection(tester);
+
+      await tester.tap(find.text('Create a new account instead'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Create a new account?'), findsNothing);
+      expect(find.text('Create a new account instead'), findsOneWidget);
+      check(screen.core.commands.whereType<Command_CreateAccount>()).isEmpty();
+    });
+
+    testWidgets('two taps before a frame ask once, and yes makes one account', (
+      tester,
+    ) async {
+      final screen = await _pump(tester);
+      await _testConnection(tester);
+
+      // Pressed twice with no frame between, which is what two quick
+      // taps are before the question's barrier has been drawn.
+      final create = tester.widget<TextButton>(
+        find.widgetWithText(TextButton, 'Create a new account instead'),
+      );
+      create.onPressed!();
+      create.onPressed!();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Create a new account?'), findsOneWidget);
+      await tester.tap(find.text('Create account'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Create a new account?'), findsNothing);
+      check(
+        screen.core.commands.whereType<Command_CreateAccount>().length,
+      ).equals(1);
+    });
+
+    testWidgets('a yes that lands after the screen has gone sends nothing', (
+      tester,
+    ) async {
+      final screen = await _pump(tester);
+      await _testConnection(tester);
+      await tester.tap(find.text('Create a new account instead'));
+      await tester.pumpAndSettle();
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      final screenRoute = ModalRoute.of(
+        tester.element(find.byType(ConnectScreen)),
+      )!;
+
+      // The phase moved under the question: the screen's route is
+      // replaced, and the question, pushed above it, is still up.
+      navigator.replace(
+        oldRoute: screenRoute,
+        newRoute: MaterialPageRoute<void>(builder: (_) => const Placeholder()),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ConnectScreen), findsNothing);
+      await tester.tap(find.text('Create account'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      check(screen.core.commands.whereType<Command_CreateAccount>()).isEmpty();
+    });
+  });
+
+  group('the join form stays where it was drawn', () {
+    testWidgets('opening the keyboard moves no control', (tester) async {
+      _aPhone(tester);
+      await _pump(tester);
+      await _testConnection(tester);
+      final closed = _positions(tester);
+
+      _openTheKeyboard(tester);
+      await tester.pumpAndSettle();
+
+      check(_positions(tester)).deepEquals(closed);
+    });
+
+    testWidgets('a tap where the recovery field was drawn focuses it', (
+      tester,
+    ) async {
+      _aPhone(tester);
+      final screen = await _pump(tester);
+      await _testConnection(tester);
+      final recoveryField = tester.getCenter(
+        _field('Recovery code or passphrase'),
+      );
+      await tester.tap(_field('API key'));
+      _openTheKeyboard(tester);
+      await tester.pumpAndSettle();
+
+      await tester.tapAt(recoveryField);
+      await tester.pumpAndSettle();
+
+      check(_hasFocus(tester, 'Recovery code or passphrase')).isTrue();
+      expect(find.text('Create a new account?'), findsNothing);
+      check(
+        screen.core.commands.map((command) => command.runtimeType),
+      ).deepEquals([Command_ServerInfo]);
     });
   });
 
@@ -302,8 +511,7 @@ void main() {
     ) async {
       final screen = await _pump(tester, enrol: const Failure.offline());
       await _testConnection(tester);
-      await tester.tap(find.text('Create a new account instead'));
-      await tester.pumpAndSettle();
+      await _createANewAccount(tester);
 
       expect(
         find.textContaining('Your account was made on that server'),
@@ -320,8 +528,7 @@ void main() {
     ) async {
       final screen = await _pump(tester, enrol: const Failure.offline());
       await _testConnection(tester);
-      await tester.tap(find.text('Create a new account instead'));
-      await tester.pumpAndSettle();
+      await _createANewAccount(tester);
 
       expect(find.text('Create a new account instead'), findsNothing);
       await tester.tap(find.text('Join the account just created'));
@@ -341,8 +548,7 @@ void main() {
     ) async {
       await _pump(tester, enrol: const Failure.offline());
       await _testConnection(tester);
-      await tester.tap(find.text('Create a new account instead'));
-      await tester.pumpAndSettle();
+      await _createANewAccount(tester);
 
       expect(find.text('Create a new account instead'), findsNothing);
       expect(find.text('Join the account just created'), findsOneWidget);
@@ -453,6 +659,7 @@ Future<_Screen> _pump(
   Failure? serverInfo,
   Failure? enrol,
   Failure? restoreKeysAndEnrol,
+  Failure? createAccount,
 }) async {
   final crossing = _Crossing();
   final core = FakeCoreClient(
@@ -479,6 +686,9 @@ Future<_Screen> _pump(
       Command_RestoreKeysAndEnrol() => const Reply.enrolled(
         accountId: 'account-1',
         deviceId: 'device-1',
+      ),
+      Command_CreateAccount() when createAccount != null => Reply.refused(
+        failure: createAccount,
       ),
       Command_CreateAccount() => Reply.accountCreated(
         accountId: 'account-1',
@@ -509,8 +719,51 @@ Future<void> _enrol(WidgetTester tester, {required String secret}) async {
   await tester.pumpAndSettle();
 }
 
+/// Taps the create control and answers its question yes.
+Future<void> _createANewAccount(WidgetTester tester) async {
+  await tester.tap(find.text('Create a new account instead'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Create account'));
+  await tester.pumpAndSettle();
+}
+
 Finder _field(String label) =>
     find.ancestor(of: find.text(label), matching: find.byType(TextField));
 
 TextEditingController _controller(WidgetTester tester, String label) =>
     tester.widget<TextField>(_field(label)).controller!;
+
+bool _hasFocus(WidgetTester tester, String label) => tester
+    .widget<EditableText>(
+      find.descendant(of: _field(label), matching: find.byType(EditableText)),
+    )
+    .focusNode
+    .hasFocus;
+
+/// The emulator the device checks run on: 1080 by 2400 pixels at 2.625,
+/// so a keyboard's height means what it means on a phone.
+void _aPhone(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1080, 2400);
+  tester.view.devicePixelRatio = 2.625;
+  addTearDown(tester.view.reset);
+}
+
+/// A docked keyboard as tall as Gboard's on that emulator, which covers
+/// the lower part of the join form.
+void _openTheKeyboard(WidgetTester tester) {
+  tester.view.viewInsets = const FakeViewPadding(bottom: 882);
+}
+
+/// Where every control of the connect screen is drawn, by its name.
+Map<String, Offset> _positions(WidgetTester tester) => {
+  for (final (name, finder) in [
+    ('heading', find.text('keepclone')),
+    ('address', _field('Server address')),
+    ('banner', find.textContaining('Connected.')),
+    ('API key', _field('API key')),
+    ('secret', _field('Recovery code or passphrase')),
+    ('connect', find.text('Connect this device')),
+    ('create', find.text('Create a new account instead')),
+  ])
+    name: tester.getTopLeft(finder),
+};

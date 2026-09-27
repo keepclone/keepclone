@@ -6,6 +6,7 @@ import '../core/core_client.dart';
 import 'secret_crossing.dart';
 import 'server_address.dart';
 import 'widgets/busy_button.dart';
+import 'widgets/confirm_step.dart';
 import 'widgets/refusal_text.dart';
 import 'widgets/secret_field.dart';
 
@@ -18,6 +19,11 @@ import 'widgets/secret_field.dart';
 /// Which secret opens the keyring, what a rejoin does to the database
 /// and whether this build can speak to that server are the core's; this
 /// screen sends a command and draws the answer.
+///
+/// The column hangs from the top of the screen and never re-centres: a
+/// centred one moves every control when the keyboard opens or the join
+/// form appears, and a finger already on its way lands on whatever took
+/// the old place: here, the control that makes an account.
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({
     required this.core,
@@ -62,6 +68,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
   /// refused second leg from costing a second account: the refusal
   /// wrote nothing, so the same key joins on the next try.
   SecretString? _keyOfTheNewAccount;
+
+  /// The question before a new account is up. Set before the dialog's
+  /// route is built, so a second tap in the same frame asks nothing:
+  /// two questions answered yes would be two accounts.
+  var _asking = false;
 
   @override
   void dispose() {
@@ -138,7 +149,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   /// Makes an account and joins this device to it — two commands, and
   /// the second can refuse on its own.
+  ///
+  /// It asks first, and a no sends nothing and keeps every field: an
+  /// account cannot be removed from the app, and the control sits right
+  /// under the join form, where a tap meant for joining can land.
   Future<void> _createAccount() async {
+    if (_asking || !await _askForANewAccount() || !mounted) {
+      return;
+    }
     final address = _address.text.trim();
     await _joining(() async {
       final created = await widget.core.createAccount(address);
@@ -146,6 +164,24 @@ class _ConnectScreenState extends State<ConnectScreen> {
       await widget.core.enrol(baseUrl: address, apiKey: created.apiKey);
       _keyOfTheNewAccount = null;
     });
+  }
+
+  Future<bool> _askForANewAccount() async {
+    _asking = true;
+    try {
+      return await confirmStep(
+        context,
+        title: 'Create a new account?',
+        message:
+            'This makes a new, empty account on this server and joins this '
+            'device to it. An account cannot be removed from the app. To '
+            'sync the notes you already have, cancel and enter your '
+            "account's API key.",
+        action: 'Create account',
+      );
+    } finally {
+      _asking = false;
+    }
   }
 
   /// Joins the account the last tap made, with the key it answered.
@@ -229,63 +265,66 @@ class _ConnectScreenState extends State<ConnectScreen> {
     final theme = Theme.of(context);
     final server = _server;
     return Scaffold(
-      body: Center(
+      body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('keepclone', style: theme.textTheme.headlineMedium),
-                if (widget.cause == NoAccountCause.signedOut) ...[
-                  const SizedBox(height: 16),
-                  const _SignedOutNotice(),
-                ],
-                const SizedBox(height: 8),
-                const Text(
-                  'Connect this device to your server to sync your notes.',
-                ),
-                const SizedBox(height: 24),
-                TextField(
-                  controller: _address,
-                  enabled: !_busy,
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Server address',
-                    hintText: 'http://192.168.1.10:8080',
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('keepclone', style: theme.textTheme.headlineMedium),
+                  if (widget.cause == NoAccountCause.signedOut) ...[
+                    const SizedBox(height: 16),
+                    const _SignedOutNotice(),
+                  ],
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Connect this device to your server to sync your notes.',
                   ),
-                  onChanged: _addressChanged,
-                  onSubmitted: (_) => _testConnection(),
-                ),
-                if (verdictOn(_address.text) ==
-                    AddressVerdict.cleartextElsewhere) ...[
-                  const SizedBox(height: 12),
-                  const _CleartextCaution(),
-                ],
-                const SizedBox(height: 16),
-                if (server == null)
-                  BusyButton(
-                    label: 'Test connection',
-                    busy: _busy,
-                    onPressed: _testConnection,
-                  )
-                else if (server.tooOld)
-                  _TooOldNotice(server: server)
-                else
-                  ..._joinForm(server),
-                if (_said case final String said) ...[
-                  const SizedBox(height: 16),
-                  Text(
-                    said,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.error,
+                  const SizedBox(height: 24),
+                  TextField(
+                    controller: _address,
+                    enabled: !_busy,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Server address',
+                      hintText: 'http://192.168.1.10:8080',
                     ),
+                    onChanged: _addressChanged,
+                    onSubmitted: (_) => _testConnection(),
                   ),
+                  if (verdictOn(_address.text) ==
+                      AddressVerdict.cleartextElsewhere) ...[
+                    const SizedBox(height: 12),
+                    const _CleartextCaution(),
+                  ],
+                  const SizedBox(height: 16),
+                  if (server == null)
+                    BusyButton(
+                      label: 'Test connection',
+                      busy: _busy,
+                      onPressed: _testConnection,
+                    )
+                  else if (server.tooOld)
+                    _TooOldNotice(server: server)
+                  else
+                    ..._joinForm(server),
+                  if (_said case final String said) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      said,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.error,
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
