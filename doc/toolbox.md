@@ -137,6 +137,19 @@ file. So this line is what keeps the shell's fake honest — a vocabulary
 change that moves a reply fails here rather than in a screen nobody has
 written yet.
 
+A test that needs a database file gets one under the temporary
+directory (`TMPDIR`, `/tmp` by default), named by its suite's prefix,
+the process id and a counter — `keepclone-core-…`, `keepclone-sync-…`,
+`keystroke-over-a-session-…` — through the guard in
+`core/crates/keepclone-storage/tests/support/temporary_database.rs`,
+which removes the file, its `-wal` and its `-shm` when the test is
+done, a failing one included. The one exception to the directory is
+the ignored `editor_write_cost` measurement, whose tmpfs arms put their
+`keepclone-sync-…` files in `/dev/shm` whatever `TMPDIR` says. A killed
+run (a Ctrl-C of `cargo test`, a `SIGKILL`, an abort) drops no guard
+and leaves its files in either place, and the prefix says which suite
+left them; those two are where to look when a disk fills.
+
 ```sh
 cd core && cargo test
 cd core && cargo test -p keepclone-crypto
