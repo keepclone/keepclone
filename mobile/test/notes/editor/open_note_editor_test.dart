@@ -1,11 +1,12 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:checks/checks.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/core_client.dart';
+import 'package:keepclone/notes/editor/checklist_fields.dart';
 import 'package:keepclone/notes/editor/open_note_editor.dart';
 import 'package:keepclone/notes/pictures/attach_pictures.dart';
 import 'package:logging/logging.dart';
@@ -736,27 +737,28 @@ void main() {
       await _leave(editor);
     });
 
-    test('a refused view is reconciled, and does not loop', () async {
-      final core = _Core(body: 'Oat milk')..view = 2;
+    test('a refused view is read, the keystroke kept, and does not '
+        'loop', () async {
+      final core = _Core(body: 'Oat milk')
+        ..writes = true
+        ..view = 2;
       final editor = await _opened(core);
-      core.refusesTheNextEdit(
-        const Failure.viewOutOfDate(noteId: _noteId, view: 0, held: 2),
-      );
+      core.retiresTheViews();
 
       _types(editor, 'Oat milk!', caret: 9);
       await _settle();
 
-      // One read of the note answers it: the field is back to what the
-      // core holds, nothing is waiting, and the next keystroke names
-      // the view that read handed over.
-      check(editor.body.text).equals('Oat milk');
+      // One read of the note answers it: the keystroke is sent once
+      // more against the view that read handed over, the field keeps
+      // it, nothing is waiting, and the next keystroke names that view.
+      check(editor.body.text).equals('Oat milk!');
+      check(core.body).equals('Oat milk!');
       check(editor.pendingReconcile).isNull();
-      _types(editor, 'Oat milkZ', caret: 9);
+      _types(editor, 'Oat milk!Z', caret: 10);
       await _settle();
-      check(_editViews(core).last).equals(2);
-      check(
-        core.client.commands.whereType<Command_Edit>().length,
-      ).isGreaterThan(1);
+      check(_editViews(core).last).equals(3);
+      check(core.body).equals('Oat milk!Z');
+      check(core.operationsSent).length.equals(3);
       await _leave(editor);
     });
 
@@ -772,6 +774,478 @@ void main() {
       await _settle();
 
       check(_editViews(core).last).equals(0);
+      await _leave(editor);
+    });
+  });
+
+  group('a keystroke refused for a view the core no longer holds is '
+      'kept', () {
+    test('a burst refused ViewOutOfDate ends in the note and the field, '
+        'and no frame drew the field without it', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      final seen = _textsOf(editor.body);
+      core.retiresTheViews();
+
+      _types(editor, 'Oat milk!');
+      _types(editor, 'Oat milk!?');
+      await _settle();
+
+      check(core.body).equals('Oat milk!?');
+      check(editor.body.text).equals('Oat milk!?');
+      check(seen.where((text) => text == 'Oat milk')).isEmpty();
+      check(core.operationsSent).deepEquals([
+        const Operation.insertText(at: 8, text: '!'),
+        const Operation.insertText(at: 9, text: '?'),
+        const Operation.insertText(at: 8, text: '!'),
+        const Operation.insertText(at: 9, text: '?'),
+      ]);
+      check(editor.takeUnplacedTyping()).isNull();
+      await _leave(editor);
+    });
+
+    test('the keystroke after it names the view the read handed '
+        'over', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      core.retiresTheViews();
+      _types(editor, 'Oat milk!');
+      await _settle();
+
+      _types(editor, 'Oat milk!Z');
+      await _settle();
+
+      check(_editViews(core)).deepEquals([0, 1, 1]);
+      check(core.body).equals('Oat milk!Z');
+      await _leave(editor);
+    });
+
+    test('a burst begun by NoteNotOpen and refused ViewOutOfDate after '
+        'the reopen is kept', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      final seen = _textsOf(editor.body);
+      core.closesTheSession();
+      // The reopen's read is held, so the second keystroke reaches the
+      // reopened session naming the view drawn before it.
+      core.withholds((command) => command is Command_Note);
+
+      _types(editor, 'Oat milk!');
+      await _settle();
+      _types(editor, 'Oat milk!?');
+      await _settle();
+      core.releaseWhatIsHeld();
+      await _settle();
+
+      check(core.opens).equals(3);
+      check(core.body).equals('Oat milk!?');
+      check(editor.body.text).equals('Oat milk!?');
+      check(seen.where((text) => text == 'Oat milk')).isEmpty();
+      check(_editViews(core)).deepEquals([0, 0, 1, 1]);
+      await _leave(editor);
+    });
+
+    test('a burst in the title is kept', () async {
+      final core = _Core(body: 'Oat milk')
+        ..writes = true
+        ..title = 'Shopping';
+      final editor = await _opened(core);
+      final seen = _textsOf(editor.title);
+      core.retiresTheViews();
+
+      _titles(editor, 'Shopping!');
+      _titles(editor, 'Shopping!?');
+      await _settle();
+
+      check(core.title).equals('Shopping!?');
+      check(editor.title.text).equals('Shopping!?');
+      check(seen.where((text) => text == 'Shopping')).isEmpty();
+      await _leave(editor);
+    });
+
+    test('a burst in a checklist row lands in its row, and no frame drew '
+        'the row without it', () async {
+      final core = _Core(body: 'milk\nbread')
+        ..writes = true
+        ..checklist = true;
+      final editor = await _opened(core);
+      final seen = _textsOf(editor.rows[1]!.controller);
+      core.retiresTheViews();
+
+      _typesInRow(editor.rows[1]!, 'breads');
+      _typesInRow(editor.rows[1]!, 'breads!');
+      await _settle();
+
+      check(core.body).equals('milk\nbreads!');
+      check(editor.rows[1]!.controller.text).equals('breads!');
+      check(editor.rows[0]!.controller.text).equals('milk');
+      check(seen.where((text) => text == 'bread')).isEmpty();
+      await _leave(editor);
+    });
+
+    test("a return drawn ahead in a row is sent again with the row's "
+        'text', () async {
+      final core = _Core(body: 'milk\nbread')
+        ..writes = true
+        ..checklist = true;
+      final editor = await _opened(core);
+      editor.rows[1]!.controller.selection = const TextSelection.collapsed(
+        offset: 5,
+      );
+      await _settle();
+      core.retiresTheViews();
+
+      _presses(editor.rows[1]!, LogicalKeyboardKey.enter);
+      await _settle();
+
+      check(core.body).equals('milk\nbread\n');
+      check(core.operationsSent).deepEquals([
+        const Operation.splitLine(at: 10),
+        const Operation.splitLine(at: 10),
+      ]);
+      await _leave(editor);
+    });
+
+    test('a burst refused part-way sends nothing the core took a second '
+        'time', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+
+      _types(editor, 'Oat milk!');
+      core.retiresTheViews();
+      _types(editor, 'Oat milk!?');
+      await _settle();
+
+      check(core.body).equals('Oat milk!?');
+      check(core.operationsSent).deepEquals([
+        const Operation.insertText(at: 8, text: '!'),
+        const Operation.insertText(at: 9, text: '?'),
+        const Operation.insertText(at: 9, text: '?'),
+      ]);
+      await _leave(editor);
+    });
+
+    test('a value split by the refusal reads as moved: nothing is sent '
+        'again, and the value is handed over', () async {
+      final core = _Core(body: 'teh milk')..writes = true;
+      final editor = await _opened(core);
+
+      // Autocorrect's replacement is a delete and an insert: the delete
+      // is taken, and the view retires before the insert reaches the
+      // core. The note then holds text the shell never drew, so it reads
+      // as moved.
+      core.retiresAfterTheNextEdit();
+      _types(editor, 'the milk', caret: 3);
+      await _settle();
+
+      check(core.body).equals('t milk');
+      check(editor.body.text).equals('t milk');
+      check(core.operationsSent).length.equals(2);
+      check(editor.takeUnplacedTyping()).equals('he');
+      await _leave(editor);
+    });
+
+    test('a burst whose note moved under it is not sent into it, and '
+        'what was typed is handed over once', () async {
+      final core = _Core(body: 'Buy milk')..writes = true;
+      final editor = await _opened(core);
+      // A fork reset: the note is the other device's now.
+      core
+        ..retiresTheViews()
+        ..body = 'Call the plumber';
+
+      _types(editor, 'Buy milk a');
+      _types(editor, 'Buy milk an');
+      await _settle();
+
+      check(core.body).equals('Call the plumber');
+      check(editor.body.text).equals('Call the plumber');
+      check(core.operationsSent).length.equals(2);
+      check(editor.takeUnplacedTyping()).equals(' an');
+      check(editor.takeUnplacedTyping()).isNull();
+      await _leave(editor);
+    });
+
+    test('a moved burst that only deleted hands over nothing to '
+        'copy', () async {
+      final core = _Core(body: 'Buy milk')..writes = true;
+      final editor = await _opened(core);
+      core
+        ..retiresTheViews()
+        ..body = 'Call the plumber';
+
+      _types(editor, 'Buy mil');
+      await _settle();
+
+      check(editor.takeUnplacedTyping()).equals('');
+      await _leave(editor);
+    });
+
+    test('a moved burst of a note now in the trash is the trash\'s to '
+        'say', () async {
+      final core = _Core(body: 'Buy milk')..writes = true;
+      final editor = await _opened(core);
+      core
+        ..retiresTheViews()
+        ..body = 'Call the plumber'
+        ..trashedAt = 1;
+
+      _types(editor, 'Buy milk!');
+      await _settle();
+
+      check(editor.trashed).isTrue();
+      check(editor.takeUnplacedTyping()).isNull();
+      check(core.operationsSent).length.equals(1);
+      await _leave(editor);
+    });
+
+    test('a burst of a note gone from the account is the gone note\'s to '
+        'say', () async {
+      final core = _Core(body: 'Buy milk')..writes = true;
+      final editor = await _opened(core);
+      core.purge();
+
+      _types(editor, 'Buy milk!');
+      await _settle();
+
+      check(editor.gone).isTrue();
+      check(editor.takeUnplacedTyping()).isNull();
+      await _leave(editor);
+    });
+
+    test('a resend refused again for the view the read handed over is not '
+        'sent a third time, and what was typed is handed over', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      core.retiresTheViews();
+
+      _types(editor, 'Oat milk!');
+      // A core that refuses the view it has just handed over.
+      core.refusesTheNextEdit(
+        const Failure.viewOutOfDate(noteId: _noteId, view: 1, held: 1),
+      );
+      await _settle();
+
+      check(core.operationsSent).length.equals(2);
+      check(editor.body.text).equals('Oat milk');
+      check(editor.pendingReconcile).isNull();
+      check(editor.takeUnplacedTyping()).equals('!');
+      await _leave(editor);
+    });
+
+    test('a burst whose read lands on a locked editor is not sent past '
+        'the lock, and the field keeps it', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      core
+        ..retiresTheViews()
+        ..withholds((command) => command is Command_Note);
+      _types(editor, 'Oat milk!');
+      await _settle();
+
+      // A caret move while the read is out: it moves no generation, and
+      // its hold meets a core that has stopped, which locks the editor.
+      core.stopsAnswering((command) => command is Command_HoldCaret);
+      _types(editor, 'Oat milk!', caret: 3);
+      await _settle();
+      check(editor.unreadable).isTrue();
+      core.releaseWhatIsHeld();
+      await _settle();
+
+      check(core.operationsSent).length.equals(1);
+      check(editor.unreadable).isTrue();
+      check(editor.body.text).equals('Oat milk!');
+      check(editor.shownBody).equals('Oat milk!');
+      check(editor.refusedAnAct).isTrue();
+      await _leave(editor);
+    });
+
+    test('a title burst whose title moved is not sent into it, and is '
+        'handed over', () async {
+      final core = _Core(body: 'Oat milk')
+        ..writes = true
+        ..title = 'Shopping';
+      final editor = await _opened(core);
+      core
+        ..retiresTheViews()
+        ..title = 'Groceries';
+
+      _titles(editor, 'Shopping!');
+      await _settle();
+
+      check(core.title).equals('Groceries');
+      check(editor.title.text).equals('Groceries');
+      check(core.operationsSent).length.equals(1);
+      check(editor.takeUnplacedTyping()).equals('!');
+      await _leave(editor);
+    });
+
+    test('a burst in both fields, only the title moved, is sent into '
+        'neither, and both are handed over', () async {
+      final core = _Core(body: 'Oat milk')
+        ..writes = true
+        ..title = 'Shopping';
+      final editor = await _opened(core);
+      core
+        ..retiresTheViews()
+        ..title = 'Groceries';
+
+      _titles(editor, 'Shopping!');
+      _types(editor, 'Oat milk?');
+      await _settle();
+
+      check(core.title).equals('Groceries');
+      check(core.body).equals('Oat milk');
+      check(editor.title.text).equals('Groceries');
+      check(editor.body.text).equals('Oat milk');
+      check(core.operationsSent).length.equals(2);
+      check(editor.takeUnplacedTyping()).equals('!\n?');
+      await _leave(editor);
+    });
+
+    test('a burst at two places is sent again as typed, and nothing '
+        'between them is written', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      core.retiresTheViews();
+
+      _types(editor, 'Oat milk!');
+      _types(editor, 'XOat milk!', caret: 1);
+      await _settle();
+
+      check(core.body).equals('XOat milk!');
+      check(core.operationsSent.skip(2)).deepEquals([
+        const Operation.insertText(at: 8, text: '!'),
+        const Operation.insertText(at: 0, text: 'X'),
+      ]);
+      await _leave(editor);
+    });
+
+    test('a burst in two checklist rows leaves the row between them '
+        'untouched', () async {
+      final core = _Core(body: 'milk\nbread\neggs')
+        ..writes = true
+        ..checklist = true;
+      final editor = await _opened(core);
+      core.retiresTheViews();
+
+      _typesInRow(editor.rows[0]!, 'milk!');
+      _typesInRow(editor.rows[2]!, 'eggs!');
+      await _settle();
+
+      // The row `bread` is neither deleted nor made again, so its tick,
+      // its id and its line's attributes stay the core's.
+      check(core.body).equals('milk!\nbread\neggs!');
+      check(core.operationsSent.skip(2)).deepEquals([
+        const Operation.insertText(at: 4, text: '!'),
+        const Operation.insertText(at: 16, text: '!'),
+      ]);
+      await _leave(editor);
+    });
+
+    test('a refused backspace is sent again as a backspace', () async {
+      final core = _Core(body: 'Oat milk!')..writes = true;
+      final editor = await _opened(core);
+      core.retiresTheViews();
+
+      _types(editor, 'Oat milk');
+      await _settle();
+
+      check(core.body).equals('Oat milk');
+      check(core.operationsSent).deepEquals([
+        const Operation.backspace(caret: 9),
+        const Operation.backspace(caret: 9),
+      ]);
+      await _leave(editor);
+    });
+
+    test('a keystroke refused Internal or OffsetOutOfRange is repainted '
+        'and not sent again', () async {
+      for (final failure in const [
+        Failure.internal(message: 'no'),
+        Failure.offsetOutOfRange(at: 9, end: 9, length: 8),
+      ]) {
+        final core = _Core(body: 'Oat milk')..writes = true;
+        final editor = await _opened(core);
+        core.refusesTheNextEdit(failure);
+
+        _types(editor, 'Oat milk!');
+        await _settle();
+
+        check(editor.body.text).equals('Oat milk');
+        check(core.operationsSent).length.equals(1);
+        check(editor.takeUnplacedTyping()).isNull();
+        await _leave(editor);
+      }
+    });
+
+    test('a burst holding a keystroke refused otherwise is repainted, and '
+        'nothing is sent again', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      core.refusesTheNextEdit(const Failure.internal(message: 'no'));
+
+      _types(editor, 'Oat milk!');
+      core.retiresTheViews();
+      _types(editor, 'Oat milk!?');
+      await _settle();
+
+      check(editor.body.text).equals('Oat milk');
+      check(core.operationsSent).length.equals(2);
+      check(editor.takeUnplacedTyping()).isNull();
+      await _leave(editor);
+    });
+
+    test('a backspace at a row\'s start refused ViewOutOfDate is read, '
+        'and not sent again', () async {
+      final core = _Core(body: 'milk\nbread')
+        ..writes = true
+        ..checklist = true;
+      final editor = await _opened(core);
+      editor.rows[1]!.controller.selection = const TextSelection.collapsed(
+        offset: 0,
+      );
+      await _settle();
+      core.retiresTheViews();
+
+      _presses(editor.rows[1]!, LogicalKeyboardKey.backspace);
+      await _settle();
+
+      check(
+        core.operationsSent,
+      ).deepEquals([const Operation.joinWithPrevious(line: 1)]);
+      check(editor.rows[1]!.controller.text).equals('bread');
+      check(editor.pendingReconcile).isNull();
+      await _leave(editor);
+    });
+
+    test('the composing region and the caret stay where the person left '
+        'them across the resend', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      core.retiresTheViews();
+
+      _types(
+        editor,
+        'Oat oa milk',
+        caret: 6,
+        composing: const TextRange(start: 4, end: 6),
+      );
+      _types(
+        editor,
+        'Oat oat milk',
+        caret: 7,
+        composing: const TextRange(start: 4, end: 7),
+      );
+      await _settle();
+
+      check(core.body).equals('Oat oat milk');
+      check(
+        editor.body.value.composing,
+      ).equals(const TextRange(start: 4, end: 7));
+      check(
+        editor.body.selection,
+      ).equals(const TextSelection.collapsed(offset: 7));
       await _leave(editor);
     });
   });
@@ -2116,6 +2590,35 @@ void _types(
   );
 }
 
+/// One value from the platform, as a row's field reports it.
+void _typesInRow(RowField row, String text) {
+  row.controller.value = TextEditingValue(
+    text: text,
+    selection: TextSelection.collapsed(offset: text.length),
+  );
+}
+
+/// A key pressed in a row, as its focus node hears it.
+KeyEventResult _presses(RowField row, LogicalKeyboardKey key) =>
+    row.focusNode.onKeyEvent!(
+      row.focusNode,
+      KeyDownEvent(
+        physicalKey: key == LogicalKeyboardKey.enter
+            ? PhysicalKeyboardKey.enter
+            : PhysicalKeyboardKey.backspace,
+        logicalKey: key,
+        timeStamp: Duration.zero,
+      ),
+    );
+
+/// Every text [field] holds from now on, one entry per change, so a
+/// test can say what no frame drew.
+List<String> _textsOf(TextEditingController field) {
+  final seen = <String>[];
+  field.addListener(() => seen.add(field.text));
+  return seen;
+}
+
 /// One value from the platform, as the title field reports it.
 void _titles(
   OpenNoteEditor editor,
@@ -2189,6 +2692,53 @@ final class _Core {
   /// Whether a session holds the note. The core answers no read of a
   /// note no session holds, and neither does this.
   var _held = false;
+
+  /// Whether the core writes the text operations it takes into [body]
+  /// and [title], and refuses what the real one refuses an editor
+  /// drawing a view it no longer holds: an edit or a hold naming a view
+  /// below [floor] is `ViewOutOfDate`, and one reaching a closed
+  /// session is `NoteNotOpen`. Off, every edit is taken and the text is
+  /// what the test sets.
+  var writes = false;
+
+  /// The lowest view the note's log holds (`Editors.floor`).
+  var floor = 0;
+
+  /// Whether the next `OpenNote` makes the note's log again at a new
+  /// floor, as the core's does for a note no session held.
+  var _retiresOnOpen = false;
+
+  /// Whether a read answers the body as a checklist, one unticked row
+  /// per line.
+  var checklist = false;
+
+  /// What a close and reopen, a `Start` or a fork reset does to the
+  /// views drawn so far: none holds again, and the next read hands over
+  /// one that does. The text stays unless the test moves it.
+  void retiresTheViews() {
+    floor = view + 1;
+    view = floor;
+  }
+
+  /// The session closed under the editor, as the copy review's late
+  /// `CloseNote` leaves it: every edit is refused `NoteNotOpen` until the
+  /// note is opened again, which retires every view drawn before.
+  void closesTheSession() {
+    _held = false;
+    _retiresOnOpen = true;
+  }
+
+  /// The views retire right after the next edit is taken: a pass that
+  /// lands between two operations of one value.
+  void retiresAfterTheNextEdit() => _retiresAfterAnEdit = true;
+  var _retiresAfterAnEdit = false;
+
+  /// Every operation sent, taken or refused, in order, caret moves
+  /// left out.
+  List<Operation> get operationsSent => [
+    for (final edit in client.commands.whereType<Command_Edit>())
+      if (edit.operation is! Operation_CaretMoved) edit.operation,
+  ];
 
   /// Whether the note has been deleted for good, from [purge] on. As
   /// the core does, the pass that pulled the purge drops the session,
@@ -2312,9 +2862,82 @@ final class _Core {
 
   void stopsAnswering(bool Function(Command command) which) => stops = which;
 
+  /// An edit or a hold the core refuses before it looks at the
+  /// operation: the session is closed, or the view is retired
+  /// (`Application::edit`, `hold_caret`).
+  Reply? _refusedAsTheCoreRefuses(Command command) {
+    final int named;
+    switch (command) {
+      case Command_Edit(:final view) || Command_HoldCaret(:final view):
+        named = view;
+      default:
+        return null;
+    }
+    if (!_held) {
+      return _notOpen;
+    }
+    if (named < floor) {
+      return Reply.refused(
+        failure: Failure.viewOutOfDate(
+          noteId: _noteId,
+          view: named,
+          held: view,
+        ),
+      );
+    }
+    return null;
+  }
+
+  /// Writes a text operation the core took, counted in scalars.
+  void _write(Operation operation) {
+    switch (operation) {
+      case Operation_InsertText(:final at, :final text):
+        body = _spliced(body, at, at, text);
+      case Operation_SplitLine(:final at):
+        body = _spliced(body, at, at, '\n');
+      case Operation_DeleteText(:final at, :final end):
+        body = _spliced(body, at, end, '');
+      case Operation_Backspace(:final caret):
+        body = _spliced(body, caret - 1, caret, '');
+      case Operation_DeleteForward(:final caret):
+        body = _spliced(body, caret, caret + 1, '');
+      case Operation_TitleInsert(:final at, :final text):
+        title = _spliced(title, at, at, text);
+      case Operation_TitleDelete(:final at, :final end):
+        title = _spliced(title, at, end, '');
+      default:
+        break;
+    }
+  }
+
+  static String _spliced(String text, int at, int end, String inserted) {
+    final scalars = text.runes.toList();
+    return String.fromCharCodes([
+      ...scalars.sublist(0, at),
+      ...inserted.runes,
+      ...scalars.sublist(end),
+    ]);
+  }
+
+  /// The body as a checklist: every line an unticked row of its own.
+  Note _checklistSaying(String text) {
+    final lines = text.split('\n');
+    return checklistOf(
+      [for (final line in lines) lineSaying(line)],
+      unchecked: [for (var line = 0; line < lines.length; line++) rowOf(line)],
+      title: title,
+      view: view,
+    );
+  }
+
   Reply _answer(Command command) {
     if (stops case final which? when which(command)) {
       throw _stopped;
+    }
+    if (writes) {
+      if (_refusedAsTheCoreRefuses(command) case final refused?) {
+        return refused;
+      }
     }
     switch (command) {
       case Command_OpenNote() when _purged && goneAnswersLeft > 0:
@@ -2325,6 +2948,10 @@ final class _Core {
       case Command_OpenNote():
         opens += 1;
         _held = true;
+        if (_retiresOnOpen) {
+          _retiresOnOpen = false;
+          retiresTheViews();
+        }
         return const Reply.done();
       case Command_Note() when _purged && _held:
         return const Reply.done();
@@ -2347,6 +2974,9 @@ final class _Core {
         if (answersReadsOtherwise) {
           return const Reply.done();
         }
+        if (checklist) {
+          return Reply.noteRead(note: _checklistSaying(body));
+        }
         return Reply.noteRead(
           note: noteSaying(
             body,
@@ -2366,6 +2996,13 @@ final class _Core {
           return Reply.refused(failure: refusal);
         }
         _pictures(operation);
+        if (writes) {
+          _write(operation);
+        }
+        if (_retiresAfterAnEdit) {
+          _retiresAfterAnEdit = false;
+          retiresTheViews();
+        }
         return Reply.edited(
           changed: true,
           automatic: automaticEdits,

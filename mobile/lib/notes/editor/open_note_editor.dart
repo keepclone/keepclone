@@ -22,6 +22,13 @@ import 'note_body_controller.dart';
 
 final _logger = Logger('OpenNoteEditor');
 
+/// Where a typed value was drawn ahead of its answer, and the text its
+/// offsets were counted in: what a refusal for the view keeps.
+typedef _Typed = ({bool inTitle, String countedIn});
+
+/// A typed operation as it was sent, kept to be sent again.
+typedef _Sent = ({Operation operation, bool decidesCaret});
+
 /// Why the field and the core may have parted, and therefore why the
 /// field has to be written back from the note.
 ///
@@ -194,6 +201,38 @@ class OpenNoteEditor extends ChangeNotifier {
   /// last drawn — anything but a caret move. Only the sentences of a
   /// gone note and of a locked one read it.
   var _refusedAnAct = false;
+
+  /// The text the first typed value refused for a view the core no
+  /// longer holds — or for a session it no longer has open — was
+  /// counted in, per field, since the note was last drawn. Every value
+  /// after it named the same view and was refused too, so the field
+  /// holds this text and the burst typed over it. Cleared by [_show]
+  /// and by the reconcile that answers it.
+  String? _bodyBurst;
+  String? _titleBurst;
+
+  /// The burst itself, per field: every typed operation refused for
+  /// its view, in the order sent. Each was counted in the burst's text
+  /// with the ones before it applied, so replayed in order over that
+  /// text they are exactly what the person did — the key's own
+  /// operation, nothing between two places touched, the undo steps
+  /// theirs. Cleared with the counted-in text.
+  final _bodyRefused = <_Sent>[];
+  final _titleRefused = <_Sent>[];
+
+  /// Whether a typed value was refused for any other reason since the
+  /// note was last drawn. Its text is in the field and not in the note,
+  /// so the field is no longer a burst over the text a refused view
+  /// counted, and the read repaints as it does for any refusal.
+  var _typedRefusedOtherwise = false;
+
+  /// The view a burst was last sent again against. A read handing it
+  /// over once more answers a core that refused the view it had just
+  /// handed over, and nothing is sent a third time.
+  int? _resentAgainst;
+
+  /// What [takeUnplacedTyping] answers until it is taken.
+  String? _unplaced;
   var _canUndo = false;
   var _canRedo = false;
 
@@ -289,6 +328,19 @@ class OpenNoteEditor extends ChangeNotifier {
 
   @visibleForTesting
   ReconcileReason? get pendingReconcile => _reconcile;
+
+  /// What the person typed last that could not be placed, once: the
+  /// core refused it for a view it no longer holds, and the read that
+  /// followed showed the note moved under it — a fork reset, a pass
+  /// while the note was closed. The field shows the note by then; the
+  /// screen says so and offers this to copy. Empty when the burst only
+  /// deleted, null when there is nothing to say, and null again on the
+  /// next call.
+  String? takeUnplacedTyping() {
+    final typed = _unplaced;
+    _unplaced = null;
+    return typed;
+  }
 
   // ---------------------------------------------------------------
   // Opening and leaving
@@ -535,11 +587,12 @@ class OpenNoteEditor extends ChangeNotifier {
           next.selection.isCollapsed && next.selection.start == delta.start,
       caretWasAt: wasAt,
     );
+    final typed = (inTitle: false, countedIn: _shown);
     _shown = next.text;
     _shownSelection = next.selection;
     _generation += 1;
     for (final operation in operations) {
-      _sendEdit(operation);
+      _sendEdit(operation, typed: typed);
     }
     _holdCaret(next.selection.baseOffset);
     _reconcileWhenReady();
@@ -562,6 +615,7 @@ class OpenNoteEditor extends ChangeNotifier {
       return;
     }
     final operations = titleOperations(delta, before: _shownTitle);
+    final typed = (inTitle: true, countedIn: _shownTitle);
     _shownTitle = title.text;
     _generation += 1;
     for (final operation in operations) {
@@ -575,7 +629,7 @@ class OpenNoteEditor extends ChangeNotifier {
       ) when titleInsertIsRewritten(text)) {
         _wants(ReconcileReason.automatic);
       }
-      _sendEdit(operation);
+      _sendEdit(operation, typed: typed);
     }
   }
 
@@ -642,12 +696,18 @@ class OpenNoteEditor extends ChangeNotifier {
   }
 
   /// Sends one operation and never waits for it; [decidesCaret] says
-  /// whether the caret its answer carries is one to draw.
+  /// whether the caret its answer carries is one to draw, and [typed]
+  /// names the field and the text a typed value was counted in, for
+  /// an operation that carries what was drawn ahead of its answer.
   ///
   /// Ordering is what makes the offsets correct: the client serves
   /// commands in the order they were sent (`CoreClient.send`), so the
   /// core applies them in the order the keystrokes made them.
-  void _sendEdit(Operation operation, {bool decidesCaret = false}) {
+  void _sendEdit(
+    Operation operation, {
+    bool decidesCaret = false,
+    _Typed? typed,
+  }) {
     _inFlight += 1;
     _lastSentCaretMove = operation is Operation_CaretMoved;
     unawaited(
@@ -658,10 +718,37 @@ class OpenNoteEditor extends ChangeNotifier {
             onError: (Object went) {
               _inFlight -= 1;
               _actRefused(operation);
+              _typedRefused(went, typed, (
+                operation: operation,
+                decidesCaret: decidesCaret,
+              ));
               _afterFailure(went);
             },
           ),
     );
+  }
+
+  /// Keeps a refused typed operation, and the text its value was
+  /// counted in, where the core refused it for a view or a session it
+  /// no longer holds: the read that answers the refusal decides whether
+  /// the burst is sent again ([_burstSentAgain]). A refusal of any
+  /// other kind is the read's alone to answer.
+  void _typedRefused(Object went, _Typed? typed, _Sent sent) {
+    if (typed == null || went is! CoreRefused) {
+      return;
+    }
+    switch (went.failure) {
+      case Failure_ViewOutOfDate() || Failure_NoteNotOpen():
+        if (typed.inTitle) {
+          _titleBurst ??= typed.countedIn;
+          _titleRefused.add(sent);
+        } else {
+          _bodyBurst ??= typed.countedIn;
+          _bodyRefused.add(sent);
+        }
+      default:
+        _typedRefusedOtherwise = true;
+    }
   }
 
   /// Notes that an operation carrying something the person did was
@@ -839,6 +926,9 @@ class OpenNoteEditor extends ChangeNotifier {
       // The core's own answer to where an operation put the caret wins
       // over the anchor, which was held where the caret stood before it.
       _answeredCaret = null;
+      if (_burstSentAgain(note)) {
+        return;
+      }
       _show(note, caret: answered ?? caret, caretAnswered: answered != null);
     } on CoreRefused catch (refused) {
       _readRefused(refused, reopened: reason == ReconcileReason.notOpen);
@@ -855,6 +945,101 @@ class OpenNoteEditor extends ChangeNotifier {
       _reconcileWhenReady();
     }
   }
+
+  /// Answers a burst of typing refused for its view with the read that
+  /// followed it, and says whether the burst was sent again — the field
+  /// then stays as it stands, and the read after the answer draws.
+  ///
+  /// **Sent again only where the note did not move under it**: the
+  /// read's text is, in every field the burst touched, the text it was
+  /// counted in, so its offsets still mean what the person saw. That
+  /// is a resend, not a merge: no rule here says where text goes in
+  /// text that moved. Anywhere else — a fork reset, a pass while the
+  /// note was closed, a value whose delete was taken and its insert
+  /// refused — nothing is sent: the read is drawn, and what was typed
+  /// is kept for the screen to hand over ([takeUnplacedTyping]). So is
+  /// a burst refused again for the view the last resend named. A note
+  /// now in the trash says the trash, and a burst holding a value
+  /// refused otherwise is repainted as any refusal is.
+  ///
+  /// **A read landing on a locked editor draws nothing.** The lock
+  /// keeps the fields as they show, the burst included, so what was
+  /// lost stays there to be copied out; drawing the read would clear
+  /// the lock and write the note over the only copy.
+  bool _burstSentAgain(Note note) {
+    final body = _bodyBurst;
+    final title = _titleBurst;
+    final bodyTyped = [..._bodyRefused];
+    final titleTyped = [..._titleRefused];
+    _forgetTheBurst();
+    if (body == null && title == null) {
+      return false;
+    }
+    if (unreadable || _gone) {
+      return true;
+    }
+    if (_typedRefusedOtherwise || note.trashedAt != null) {
+      return false;
+    }
+    final stands =
+        (body == null || body == bodyTextOf(note)) &&
+        (title == null || title == note.title);
+    if (!stands || note.view == _resentAgainst) {
+      _unplaced = [
+        _typedIn(titleTyped),
+        _typedIn(bodyTyped),
+      ].where((typed) => typed.isNotEmpty).join('\n');
+      return false;
+    }
+    // The view is taken without the text being written, which holds
+    // only here: the note's text is the text the burst was counted in,
+    // so every operation below is counted in the view it names, and
+    // once they land the core holds what the fields show.
+    _resentAgainst = note.view;
+    _view = note.view;
+    _sendAgain(bodyTyped, (inTitle: false, countedIn: body ?? ''));
+    _sendAgain(titleTyped, (inTitle: true, countedIn: title ?? ''));
+    _wants(ReconcileReason.refused);
+    return true;
+  }
+
+  /// Drops what [_typedRefused] kept: the burst is answered, or drawn.
+  void _forgetTheBurst() {
+    _bodyBurst = null;
+    _titleBurst = null;
+    _bodyRefused.clear();
+    _titleRefused.clear();
+  }
+
+  /// Sends the refused operations of one field again, in the order they
+  /// were first sent, as they were sent: each was counted in [typed]'s
+  /// text with the ones before it applied, which is what the read's
+  /// view now holds. The fields already show them, so nothing is
+  /// written, and the caret and the keyboard's region stay where the
+  /// person left them.
+  void _sendAgain(List<_Sent> refused, _Typed typed) {
+    for (final (:operation, :decidesCaret) in refused) {
+      if (operation case Operation_TitleInsert(
+        :final text,
+      ) when titleInsertIsRewritten(text)) {
+        _wants(ReconcileReason.automatic);
+      }
+      _sendEdit(operation, decidesCaret: decidesCaret, typed: typed);
+    }
+  }
+
+  /// What one field's refused operations inserted, in the order they
+  /// were sent: what the person typed there that could not be placed.
+  /// A deletion leaves nothing to hand over.
+  static String _typedIn(List<_Sent> refused) => [
+    for (final (:operation, decidesCaret: _) in refused)
+      switch (operation) {
+        Operation_InsertText(:final text) => text,
+        Operation_TitleInsert(:final text) => text,
+        Operation_SplitLine() => '\n',
+        _ => '',
+      },
+  ].join();
 
   /// Where the caret the core was holding is now, or null when there is
   /// no anchor to spend.
@@ -890,6 +1075,8 @@ class OpenNoteEditor extends ChangeNotifier {
     _readRefusal = null;
     _trouble = null;
     _refusedAnAct = false;
+    _forgetTheBurst();
+    _typedRefusedOtherwise = false;
     _canUndo = note.canUndo;
     _canRedo = note.canRedo;
     if (note.showsCheckboxes) {
@@ -1087,9 +1274,10 @@ class OpenNoteEditor extends ChangeNotifier {
     _wants(switch (refused.failure) {
       Failure_NoteNotOpen() => ReconcileReason.notOpen,
       // The core will not read an offset against a view it no longer
-      // holds, and there is no retry that could help: reading the note
-      // again is the whole answer, and it cannot loop, because the read
-      // hands over the view the next operation names.
+      // holds, and asking again with the same view cannot help: the
+      // read is the answer. It hands over the view the next operation
+      // names, and where the note did not move under what was typed,
+      // the typing is sent again against it, once ([_burstSentAgain]).
       Failure_ViewOutOfDate() => ReconcileReason.refused,
       _ => ReconcileReason.refused,
     });
@@ -1431,6 +1619,7 @@ class OpenNoteEditor extends ChangeNotifier {
       baseScalars: scalarsBefore(_shown, start),
     );
     final breaks = _breaksIn(next.text) - _breaksIn(row.shown);
+    final typed = (inTitle: false, countedIn: _shown);
     _shown = _shown.replaceRange(start, start + row.shown.length, next.text);
     row.shown = next.text;
     row.shownSelection = next.selection;
@@ -1438,7 +1627,7 @@ class OpenNoteEditor extends ChangeNotifier {
     _caretRow = row;
     _generation += 1;
     for (final operation in operations) {
-      _sendEdit(operation, decidesCaret: breaks != 0);
+      _sendEdit(operation, decidesCaret: breaks != 0, typed: typed);
     }
     if (breaks != 0) {
       _wants(ReconcileReason.automatic);
@@ -1528,6 +1717,7 @@ class OpenNoteEditor extends ChangeNotifier {
     final start = lineStartUnits(_shown, row.line);
     final at = scalarsBefore(_shown, start + units);
     final head = row.shown.substring(0, units);
+    final typed = (inTitle: false, countedIn: _shown);
     _shown = _shown.replaceRange(start + units, start + units, '\n');
     rows.shiftAfter(row.line, 1);
     _generation += 1;
@@ -1535,7 +1725,7 @@ class OpenNoteEditor extends ChangeNotifier {
     row.shown = head;
     row.shownSelection = row.controller.selection;
     _caretRow = row;
-    _sendEdit(Operation.splitLine(at: at), decidesCaret: true);
+    _sendEdit(Operation.splitLine(at: at), decidesCaret: true, typed: typed);
     _wants(ReconcileReason.automatic);
     _reconcileWhenReady();
   }
