@@ -1918,26 +1918,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 59:
         return Command_LabelsCarried(noteIds: dco_decode_list_String(raw[1]));
       case 60:
-        return Command_CreateLabel(name: dco_decode_String(raw[1]));
+        return Command_LabelsMatching(query: dco_decode_String(raw[1]));
       case 61:
+        return Command_CreateLabel(name: dco_decode_String(raw[1]));
+      case 62:
         return Command_RenameLabel(
           labelId: dco_decode_String(raw[1]),
           name: dco_decode_String(raw[2]),
         );
-      case 62:
-        return Command_TrashLabel(labelId: dco_decode_String(raw[1]));
       case 63:
-        return Command_RestoreLabel(labelId: dco_decode_String(raw[1]));
+        return Command_TrashLabel(labelId: dco_decode_String(raw[1]));
       case 64:
-        return Command_PurgeLabel(labelId: dco_decode_String(raw[1]));
+        return Command_RestoreLabel(labelId: dco_decode_String(raw[1]));
       case 65:
-        return Command_Devices();
+        return Command_PurgeLabel(labelId: dco_decode_String(raw[1]));
       case 66:
+        return Command_Devices();
+      case 67:
         return Command_RenameDevice(
           deviceId: dco_decode_String(raw[1]),
           name: dco_decode_String(raw[2]),
         );
-      case 67:
+      case 68:
         return Command_RevokeDevice(deviceRowId: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
@@ -3782,28 +3784,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_noteIds = sse_decode_list_String(deserializer);
         return Command_LabelsCarried(noteIds: var_noteIds);
       case 60:
+        var var_query = sse_decode_String(deserializer);
+        return Command_LabelsMatching(query: var_query);
+      case 61:
         var var_name = sse_decode_String(deserializer);
         return Command_CreateLabel(name: var_name);
-      case 61:
+      case 62:
         var var_labelId = sse_decode_String(deserializer);
         var var_name = sse_decode_String(deserializer);
         return Command_RenameLabel(labelId: var_labelId, name: var_name);
-      case 62:
-        var var_labelId = sse_decode_String(deserializer);
-        return Command_TrashLabel(labelId: var_labelId);
       case 63:
         var var_labelId = sse_decode_String(deserializer);
-        return Command_RestoreLabel(labelId: var_labelId);
+        return Command_TrashLabel(labelId: var_labelId);
       case 64:
         var var_labelId = sse_decode_String(deserializer);
-        return Command_PurgeLabel(labelId: var_labelId);
+        return Command_RestoreLabel(labelId: var_labelId);
       case 65:
-        return Command_Devices();
+        var var_labelId = sse_decode_String(deserializer);
+        return Command_PurgeLabel(labelId: var_labelId);
       case 66:
+        return Command_Devices();
+      case 67:
         var var_deviceId = sse_decode_String(deserializer);
         var var_name = sse_decode_String(deserializer);
         return Command_RenameDevice(deviceId: var_deviceId, name: var_name);
-      case 67:
+      case 68:
         var var_deviceRowId = sse_decode_String(deserializer);
         return Command_RevokeDevice(deviceRowId: var_deviceRowId);
       default:
@@ -5977,30 +5982,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case Command_LabelsCarried(noteIds: final noteIds):
         sse_encode_i_32(59, serializer);
         sse_encode_list_String(noteIds, serializer);
-      case Command_CreateLabel(name: final name):
+      case Command_LabelsMatching(query: final query):
         sse_encode_i_32(60, serializer);
+        sse_encode_String(query, serializer);
+      case Command_CreateLabel(name: final name):
+        sse_encode_i_32(61, serializer);
         sse_encode_String(name, serializer);
       case Command_RenameLabel(labelId: final labelId, name: final name):
-        sse_encode_i_32(61, serializer);
+        sse_encode_i_32(62, serializer);
         sse_encode_String(labelId, serializer);
         sse_encode_String(name, serializer);
       case Command_TrashLabel(labelId: final labelId):
-        sse_encode_i_32(62, serializer);
-        sse_encode_String(labelId, serializer);
-      case Command_RestoreLabel(labelId: final labelId):
         sse_encode_i_32(63, serializer);
         sse_encode_String(labelId, serializer);
-      case Command_PurgeLabel(labelId: final labelId):
+      case Command_RestoreLabel(labelId: final labelId):
         sse_encode_i_32(64, serializer);
         sse_encode_String(labelId, serializer);
-      case Command_Devices():
+      case Command_PurgeLabel(labelId: final labelId):
         sse_encode_i_32(65, serializer);
-      case Command_RenameDevice(deviceId: final deviceId, name: final name):
+        sse_encode_String(labelId, serializer);
+      case Command_Devices():
         sse_encode_i_32(66, serializer);
+      case Command_RenameDevice(deviceId: final deviceId, name: final name):
+        sse_encode_i_32(67, serializer);
         sse_encode_String(deviceId, serializer);
         sse_encode_String(name, serializer);
       case Command_RevokeDevice(deviceRowId: final deviceRowId):
-        sse_encode_i_32(67, serializer);
+        sse_encode_i_32(68, serializer);
         sse_encode_String(deviceRowId, serializer);
     }
   }

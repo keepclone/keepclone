@@ -908,6 +908,100 @@ fn a_refused_command_and_a_note_command_do_not_read_the_labels() {
     assert_eq!(labels_events(&taken), 0, "{taken:?}");
 }
 
+// ---- label search ----------------------------------------------------------
+
+/// The names of the labels `LabelsMatching` answers for `query`, in the
+/// order it answers them; panics on a refusal.
+fn names_matching(shell: &mut Shell, query: &str) -> Vec<String> {
+    let query = query.to_owned();
+    match send(shell, Command::LabelsMatching { query }) {
+        Reply::Labels { labels } => {
+            labels.into_iter().map(|label| label.name).collect()
+        }
+        other => panic!("the search was refused: {other:?}"),
+    }
+}
+
+#[test]
+fn a_search_ignores_case_accents_and_the_sharp_s() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    create_label(&mut shell, "Zürich");
+    create_label(&mut shell, "Straße");
+    create_label(&mut shell, "Work");
+
+    let found = [
+        names_matching(&mut shell, "zurich"),
+        names_matching(&mut shell, "ZÜR"),
+        names_matching(&mut shell, "strasse"),
+    ];
+
+    assert_eq!(found, [vec!["Zürich"], vec!["Zürich"], vec!["Straße"]]);
+}
+
+#[test]
+fn a_sharp_s_typed_finds_the_name_spelled_with_ss() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    create_label(&mut shell, "Strasse");
+
+    let found = names_matching(&mut shell, "straße");
+
+    assert_eq!(found, vec!["Strasse"]);
+}
+
+#[test]
+fn a_label_in_the_label_trash_is_not_found() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    create_label(&mut shell, "Zürich");
+    let zurzach = create_label(&mut shell, "Zurzach");
+    trash_label(&mut shell, &zurzach);
+
+    let found = names_matching(&mut shell, "zur");
+
+    assert_eq!(found, vec!["Zürich"]);
+}
+
+#[test]
+fn an_empty_search_answers_every_active_label_in_the_lists_order() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    create_label(&mut shell, "zürich");
+    create_label(&mut shell, "Work");
+    create_label(&mut shell, "Alps");
+    let shopping = create_label(&mut shell, "shopping");
+    trash_label(&mut shell, &shopping);
+
+    let found = names_matching(&mut shell, "");
+
+    assert_eq!(found, vec!["Alps", "Work", "zürich"]);
+}
+
+#[test]
+fn a_search_answers_in_the_lists_order_and_moves_nothing() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    create_label(&mut shell, "Zug");
+    create_label(&mut shell, "Äuzern");
+    create_label(&mut shell, "Luzern");
+
+    let (reply, events) = send_as(
+        &mut shell,
+        9,
+        Command::LabelsMatching {
+            query: "uz".to_owned(),
+        },
+    );
+
+    let Reply::Labels { labels } = reply else {
+        panic!("the search was refused: {reply:?}");
+    };
+    let names: Vec<_> = labels.into_iter().map(|label| label.name).collect();
+    assert_eq!(names, vec!["Äuzern", "Luzern"]);
+    assert!(events.is_empty(), "a search raised {events:?}");
+}
+
 // ---- devices -------------------------------------------------------------
 
 #[test]

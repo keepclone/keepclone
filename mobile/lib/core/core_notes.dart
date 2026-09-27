@@ -82,6 +82,18 @@ extension CoreNotes on CoreClient {
     },
   );
 
+  /// The active labels whose name contains [query], in the order
+  /// [labels] answers them — case, accents and `ß` ignored by the core's
+  /// fold, so `zurich` finds "Zürich". An empty [query] answers every
+  /// active label. A search: it decides no name's sameness.
+  Future<List<Label>> labelsMatching(String query) => reading(
+    Command.labelsMatching(query: query),
+    (reply) => switch (reply) {
+      Reply_Labels(:final labels) => labels,
+      _ => null,
+    },
+  );
+
   Future<String> createLabel(String name) => reading(
     Command.createLabel(name: name),
     (reply) => switch (reply) {

@@ -434,6 +434,9 @@ fn account_commands() -> Vec<Command> {
         Command::LabelsCarried {
             note_ids: vec!["a-note".to_owned()],
         },
+        Command::LabelsMatching {
+            query: "zur".to_owned(),
+        },
         Command::Devices,
     ]
 }

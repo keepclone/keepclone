@@ -1,11 +1,14 @@
 //! The label commands, mapped onto the facade.
 //!
-//! **Nothing here folds a name.** Whether two names are the same name is
-//! the document crate's rule — case folded, `ß` expanded, accents kept —
-//! and it is deliberately not `name_order.rs`'s fold, which strips
-//! accents so that "Zürich" files beside "Zurich". A second fold here
-//! would let a name be refused as a duplicate by one rule and stored as a
-//! new label by the other. So this file decides only what it can decide
+//! **Nothing here folds a name to decide sameness.** Whether two names
+//! are the same name is the document crate's rule — case folded, `ß`
+//! expanded, accents kept — and it is deliberately not `name_order.rs`'s
+//! fold, which strips accents so that "Zürich" files beside "Zurich". A
+//! second sameness fold here would let a name be refused as a duplicate
+//! by one rule and stored as a new label by the other. A search does
+//! match through `name_order`'s fold, and only chooses what a list
+//! draws: it refuses nothing and stores nothing. So for sameness this
+//! file decides only what it can decide
 //! locally — a name that is blank, a label id nothing resolves, a purge
 //! of a label outside the label trash — and reads the rest off the
 //! answers `create_label` and `rename_label` give, and which label holds
@@ -19,7 +22,7 @@ use keepclone_sync::{Clock, Http};
 use super::messages::{
     CarriedLabel, Command, CoreEvent, Failure, Label, LabelCoverage, Reply,
 };
-use super::name_order::compare_names;
+use super::name_order::{compare_names, name_contains};
 use super::{Application, active_carried, refusal, resolve_all};
 use crate::account::{Account, AccountError, LabelPurge};
 
@@ -34,6 +37,24 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         match self.account.labels_snapshot() {
             Ok(labels) => Reply::Labels {
                 labels: listed(&labels),
+            },
+            Err(error) => Reply::Refused {
+                failure: refusal(error),
+            },
+        }
+    }
+
+    /// The active labels whose name contains `query` by `name_order`'s
+    /// fold, in the order [`Self::labels`] lists them. A read: it writes
+    /// nothing and raises nothing.
+    pub(super) fn labels_matching(&mut self, query: &str) -> Reply {
+        match self.account.labels_snapshot() {
+            Ok(labels) => Reply::Labels {
+                labels: listed(&labels)
+                    .into_iter()
+                    .filter(|label| !label.trashed)
+                    .filter(|label| name_contains(&label.name, query))
+                    .collect(),
             },
             Err(error) => Reply::Refused {
                 failure: refusal(error),

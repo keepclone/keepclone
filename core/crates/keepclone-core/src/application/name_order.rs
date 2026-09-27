@@ -16,6 +16,12 @@
 //! collation. One wrong locale beats every locale being wrong, and the
 //! Dart list this replaces made the same trade.
 //!
+//! **The same fold answers a search**, as it did in the Dart client this
+//! replaces: typing `zurich` finds "Zürich" because a reader who files
+//! the two together expects to find one by the other. A search only
+//! chooses what a list draws; whether two names are one label is the
+//! document crate's fold, which keeps accents.
+//!
 //! The table is written out rather than pulled in as a dependency, the
 //! way this repository already writes its colour pairs as a table. A
 //! letter outside it sorts by its own code point.
@@ -28,6 +34,14 @@ pub(super) fn compare_names(left: &str, right: &str) -> Ordering {
     fold_name(left)
         .cmp(&fold_name(right))
         .then_with(|| left.to_lowercase().cmp(&right.to_lowercase()))
+}
+
+/// Whether `name` contains `query` as a reader searching a list means
+/// it: both folded by [`fold_name`], so case, accents and `ß` do not
+/// keep "Zürich" from answering `zurich`. Neither is trimmed, and an
+/// empty query is in every name.
+pub(super) fn name_contains(name: &str, query: &str) -> bool {
+    fold_name(name).contains(&fold_name(query))
 }
 
 /// The key [`compare_names`] compares: lower-cased, `ß` expanded, and

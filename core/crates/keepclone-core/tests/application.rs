@@ -2586,6 +2586,29 @@ fn a_purged_label_s_ids_are_no_label_s_aliases() {
     assert_eq!(listed, vec![(home, vec![]), (work, vec![])]);
 }
 
+#[test]
+fn a_search_finds_a_merged_label_once_and_a_purged_one_not_at_all() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    let gone = laptop.create_label("workshop").unwrap().unwrap();
+    let mut shell = keepclone_core::Application::new(laptop);
+    purged(&mut shell, &gone);
+    let command = Command::LabelsMatching {
+        query: "work".to_owned(),
+    };
+
+    let reply = send(&mut shell, command);
+
+    let Reply::Labels { labels } = reply else {
+        panic!("the search was refused: {reply:?}");
+    };
+    let found: Vec<_> = labels
+        .into_iter()
+        .map(|label| (label.id, label.aliases))
+        .collect();
+    assert_eq!(found, vec![(survivor, vec![alias])]);
+}
+
 /// A closed note carrying exactly `label_ids`, written as given.
 fn a_note_carrying(device: &mut Device, label_ids: &[&str]) -> String {
     let note_id = titled_note(device, "milk");

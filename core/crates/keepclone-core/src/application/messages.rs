@@ -369,6 +369,20 @@ pub enum Command {
     LabelsCarried {
         note_ids: Vec<String>,
     },
+    /// The active labels whose name contains `query`, answered as
+    /// [`Reply::Labels`] in the order [`Command::Labels`] lists them:
+    /// what a `#` picker or a label sheet's field draws for the text
+    /// typed. Case, accents and `ß` are ignored by the fold the list is
+    /// ordered by, so `zurich` finds "Zürich" and `strasse` "Straße".
+    /// The query is taken as typed, and an empty one answers every
+    /// active label.
+    ///
+    /// **A search, never a sameness rule**: whether a name is one a
+    /// label already has is the answer [`Command::CreateLabel`] gives,
+    /// by a fold that keeps accents. It writes nothing.
+    LabelsMatching {
+        query: String,
+    },
     CreateLabel {
         name: String,
     },

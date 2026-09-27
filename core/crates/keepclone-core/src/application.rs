@@ -209,6 +209,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Command::LabelsCarried { note_ids } => {
                 self.labels_carried(&note_ids)
             }
+            Command::LabelsMatching { query } => self.labels_matching(&query),
             Command::OpenView { sort, filter } => self.open_view(sort, filter),
             Command::CloseView { view_id } => self.close_view(&view_id),
             Command::ViewCount { view_id } => self.view_count(&view_id),

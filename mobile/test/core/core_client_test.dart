@@ -299,6 +299,30 @@ void main() {
       core.lastCommand,
     ).equals(const Command.labelsCarried(noteIds: ['note-1', 'note-2']));
   });
+
+  test('a label search sends the text as typed and answers the core\'s '
+      'labels', () async {
+    const zurich = Label(
+      id: 'l-zurich',
+      name: 'Zürich',
+      trashed: false,
+      aliases: [],
+    );
+    final core = FakeCoreClient(
+      answering: (_) => const Reply.labels(labels: [zurich]),
+    );
+
+    final labels = await core.labelsMatching(' zur');
+
+    check(labels).deepEquals([zurich]);
+    check(core.lastCommand).equals(const Command.labelsMatching(query: ' zur'));
+  });
+
+  test('a label search answered otherwise throws', () async {
+    final core = FakeCoreClient(answering: (_) => const Reply.done());
+
+    await check(core.labelsMatching('zur')).throws<CoreAnsweredOtherwise>();
+  });
 }
 
 /// The generated free functions, as a test drives them: no core library
