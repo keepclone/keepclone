@@ -10,6 +10,7 @@ import 'devices_screen.dart';
 import 'passphrase_screen.dart';
 import 'secret_crossing.dart';
 import 'show_recovery_kit.dart';
+import 'widgets/confirm_step.dart';
 import 'widgets/refusal_text.dart';
 
 /// The account: the devices on it, the passphrase, the recovery kit,
@@ -106,7 +107,8 @@ class _AccountScreenState extends State<AccountScreen> {
   /// longer decline.
   Future<void> _putTheKeysBack() async {
     final messenger = ScaffoldMessenger.of(context);
-    final confirmed = await _confirm(
+    final confirmed = await confirmStep(
+      context,
       title: "Put this account's keys back?",
       message:
           "The keys on this device become the account's keys again, and "
@@ -173,7 +175,8 @@ class _AccountScreenState extends State<AccountScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     setState(() => _busy = true);
-    final confirmed = await _confirm(
+    final confirmed = await confirmStep(
+      context,
       title: 'Sign out?',
       message:
           'Every note on this device is removed. They stay on the server '
@@ -210,31 +213,6 @@ class _AccountScreenState extends State<AccountScreen> {
       ),
     );
     navigator.popUntil((route) => route.isFirst);
-  }
-
-  Future<bool> _confirm({
-    required String title,
-    required String message,
-    required String action,
-  }) async {
-    final said = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: SingleChildScrollView(child: Text(message)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(action),
-          ),
-        ],
-      ),
-    );
-    return said ?? false;
   }
 
   void _stopBusy() {

@@ -6,6 +6,7 @@ import '../core/core_client.dart';
 import '../core/core_notes.dart';
 import 'recovery_kit_dialog.dart';
 import 'secret_crossing.dart';
+import 'widgets/confirm_step.dart';
 import 'widgets/refusal_text.dart';
 
 /// The devices on this account, and the keys that add more.
@@ -88,7 +89,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
   }
 
   Future<void> _revoke(Device device) async {
-    final confirmed = await _confirm(
+    final confirmed = await confirmStep(
+      context,
       title: 'Remove this device?',
       message:
           'It stops syncing straight away. Notes already on that device '
@@ -102,7 +104,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
   }
 
   Future<void> _revokeKey(ApiKey key) async {
-    final confirmed = await _confirm(
+    final confirmed = await confirmStep(
+      context,
       title: 'Revoke this key?',
       message:
           'It can no longer connect new devices. Devices it already '
@@ -172,31 +175,6 @@ class _DevicesScreenState extends State<DevicesScreen> {
     }
     setState(() => _busy = false);
     await _load();
-  }
-
-  Future<bool> _confirm({
-    required String title,
-    required String message,
-    required String action,
-  }) async {
-    final said = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Text(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(action),
-          ),
-        ],
-      ),
-    );
-    return said ?? false;
   }
 
   void _stopBusy() {

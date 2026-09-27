@@ -23,7 +23,8 @@ lib/auth/
   secret_crossing.dart       the only file here naming either crossing
   server_address.dart        pure: what can be said about typed text
   widgets/                   the secret field, the refusal sentences,
-                             the button that spins
+                             the button that spins, and the one
+                             yes-or-no question the slice asks with
 ```
 
 ## What it owns, and what it deliberately does not
