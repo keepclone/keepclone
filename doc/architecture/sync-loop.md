@@ -138,11 +138,15 @@ reason, error type, app version — and never a byte of one
 
 A push refused `account_full` makes the account full: the refused rows stay
 queued and hold nothing. While full, the engine reads `GET /account/storage`
-at most once a minute; a read that shows room since the baseline ends the
+at most once a minute, or at once when the person asks: a *Sync now* reads
+on the pass it asks for, so room freed on another device is used without
+waiting out the minute. A read that shows room since the baseline ends the
 state, and one that shows none folds each record's queued deltas into one
 checkpoint, the only rows pushed until then — the server stores a
 checkpoint whose compaction frees at least what it adds
-([`wire-contract.md`](wire-contract.md)).
+([`wire-contract.md`](wire-contract.md)). The client learns there is room
+from the figures, never by sending the refused rows again (ADR-0028 §3),
+the tap included.
 
 ## Echo suppression, and convergence
 

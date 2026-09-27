@@ -30,6 +30,12 @@ SD  a pass, from the app opening to the next one being due
                                          status()  ────────▶ Status
                    reArm() ─────────────────────────────────▶ Schedule
 
+  Sync now tapped on the sync screen ──▶ syncNow()
+                   syncNow() ◀────────────────┘
+                             ──────────────────────────────▶ SyncNow
+                                         status()  ────────▶ Status
+                   reArm() ─────────────────────────────────▶ Schedule
+
   hidden ────────▶ cancel() ─────────────────────────────▶ Lifecycle
   detached ──────▶ cancel() ─────────────────────────────▶ Lifecycle
 
@@ -41,6 +47,14 @@ Coming to the front cancels nothing: a pass may be in flight, and the
 timer that would have been thrown away is the one the clock re-arms
 anyway when the pass it asked for lands. Going behind and going away
 both cancel, because nothing is due until the app is back (`ADR-0021`).
+
+**The tap and the return to the front send different commands.** Both
+are passes somebody asked for and go through the same guard, but only
+*Sync now* is a person asking: it sends `SyncNow`, which on a full
+account reads the account's storage on that pass, so room freed on
+another device is used at once. Coming back to the front sends
+`SyncPass`, as a due pass does, and a full account's storage is read on
+the core's once-a-minute floor.
 
 `Schedule` carries three absolute instants and no duration:
 `next_pass_at`, `next_transfer_at` and `next_status_change_at`, each
@@ -88,8 +102,9 @@ The bar arrives with the answer that would fill it, which is `F123`.
 **Connectivity is fed nowhere.** `Status.is_offline` is derived from the
 pass, the only source that cannot lie about a private server: a device
 on wifi with no route to its own server is connected and unreachable. A
-shell that notices the network came back asks for a pass, which is what
-*Sync now* already is.
+shell that notices the network came back asks for a pass, a `SyncPass`
+through the clock's guard; *Sync now*'s `SyncNow` is the same pass with
+a full account's storage read on it.
 
 ## `Command.Start`'s replay is gone before an open-phase surface exists
 
@@ -172,16 +187,21 @@ one. Nothing here stores how a pass ended: a killed app finds both due
 on its first read. The shell does not read `PassFinished`: the event
 is a wake-up, and the status and the schedule are the truth.
 
-**_Sync now_ resolves on the schedule, not on the event.** `passNow`
-sends its `SyncPass` through the guard and then waits for the first
-schedule read that says `pass_in_flight` is false — the one
-`SyncRunning` makes on the pass's `StatusChanged` — after the
-surfaces have read the status it left. A press while a pass is already
-running is coalesced into it by the core and gets no `PassFinished` of
-its own, and a sink that resubscribed may have missed one, so the
-flag is what it waits on. A pass that ended refused is said by the
-sync screen's status line; the snackbar is kept for a `SyncPass` the
-core refused outright and a core that is gone.
+**_Sync now_ resolves on the schedule, not on the event.** `syncNow`
+sends its `SyncNow` through the guard — as `passNow`, for the front,
+sends its `SyncPass` — and then waits for the first schedule read that
+says `pass_in_flight` is false — the one `SyncRunning` makes on the
+pass's `StatusChanged` — after the surfaces have read the status it
+left. A press while a pass is already running is coalesced into it by
+the core and gets no `PassFinished` of its own, and a sink that
+resubscribed may have missed one, so the flag is what it waits on; on
+a full account the running pass reads the storage for it when it has
+not pushed yet, else the next pass does. So a tap after room was freed
+elsewhere usually stops spinning with the headline off "out of
+storage"; one that joined a pass past its push stops first, and the
+next pass, within the interval, reads. A pass that ended refused is said by
+the sync screen's status line; the snackbar is kept for a `SyncNow`
+the core refused outright and a core that is gone.
 
 ## Health is rendered before activity
 

@@ -254,6 +254,18 @@ the server stores one when the deltas it lets go free what it adds
 (ADR-0035). A later read showing less stored, or a higher limit, ends the
 state.
 
+**When a full account's storage is read.** The push reads it once
+`READ_WHILE_FULL_EVERY_MILLIS` (a minute) has passed since the last
+read, the refusal's baseline and a transfer's 507 read included — a due
+pass inside that minute reads nothing and pushes nothing at all,
+checkpoints included. A person's *Sync now* (`Command::SyncNow`) calls
+`read_storage_on_next_push`, which forgets when the storage was last
+read, so the next push reads whatever the floor says: the running
+pass's when it has not pushed yet, else the next pass's. Only the time
+is forgotten; the baseline and the judgment stay, so a tap never ends
+the full state itself, and one on an account that is not full changes
+nothing a push does.
+
 **How a status is classified** is `src/http.rs`: 2xx answered; 426
 records `upgrade_required` with the app version, and no pass runs until
 the version changes; 401 records `signed_out` until `set_token`; 429 and

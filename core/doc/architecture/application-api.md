@@ -91,6 +91,10 @@ the editor:
 the account:
   SyncPass              -> Accepted, at once; its end is the event
                            PassFinished { command_id, ended }
+  SyncNow               -> the same: a SyncPass a person asked for,
+                           which on a full account reads the storage
+                           on that pass rather than on the minute's
+                           floor
   TrashWindow           -> TrashWindow { days }
 sync:
   Status                -> Status { status }
@@ -205,7 +209,7 @@ Reply::Done answers every command that has nothing to say:
   the envelope the binding carries already names which command it
   answered, and a reply per mutating command would be ten variants
   carrying nothing
-SyncPass and TransferPass answer Accepted, and their end is an event:
+SyncPass, SyncNow and TransferPass answer Accepted, and their end is an event:
   either pass waits at the network without holding the core, so the
   answer cannot carry what it moved without keeping every command
   behind it waiting. CoreEvent::PassFinished { command_id, ended }
@@ -218,6 +222,17 @@ SyncPass and TransferPass answer Accepted, and their end is an event:
   PassFinished of its own, which is why Schedule carries
   pass_in_flight — a "Sync now" coalesced into a running record pass
   waits on it, not on an event it never gets
+SyncNow is a SyncPass with the storage read asked for:
+  on a full account the push reads GET /account/storage on the pass it
+  asks for, rather than at most once a minute. The figure is judged as
+  any read's (ADR-0028 §3): room since the baseline ends the full state
+  and what waited goes in the same push; none keeps it full. It forgets
+  when the storage was last read, and that belongs to no one pass: a
+  tap coalesced into a running pass is served by that pass's push, or
+  by the next pass's once it has pushed. A shell sends SyncNow for the
+  tap alone; a due pass, and the pass it sends after
+  Lifecycle(Foreground), are SyncPass: coming back to the front is not
+  a person asking, and waits for the floor
 Failure names the states a list can actually meet and stops:
   NoSuchView, NoSuchNote, Offline, ServerUnavailable, UpgradeRequired,
   SignedOut, AccountFull, and Internal for a record that would not read
@@ -1110,10 +1125,11 @@ comes among the last events of the lifecycle command.
 the record pass and the transfer — which are the only source that
 cannot lie: a device on wifi with no route to a private server is
 connected and unreachable. A shell that knows the network came back
-asks for a pass, which is what "sync now" already is — for the record
-pass only: "sync now" runs no transfer, so an `Unreachable` transfer's
-offline clears when the transfer's own schedule next runs one, within
-five seconds in the foreground.
+asks for a pass, a `SyncPass` — what "sync now" is too, as `SyncNow`,
+which adds only a full account's storage read on the pass. Either is
+the record pass only: "sync now" runs no transfer, so an `Unreachable`
+transfer's offline clears when the transfer's own schedule next runs
+one, within five seconds in the foreground.
 
 ## The status: two axes, already classified
 
@@ -1905,7 +1921,7 @@ AttachmentsArrived { hashes }:
   passes included, naming exactly the hash it landed; none for a step
   that landed nothing
 PassFinished { command_id, ended }:
-  exactly one per SyncPass or TransferPass answered Accepted and not
+  exactly one per SyncPass, SyncNow or TransferPass answered Accepted and not
   coalesced, a cancelled one included, naming that command; the last
   event of the step that ended it, among the last of the lifecycle
   command that cancelled it, and on a sign-out or the server's drop
