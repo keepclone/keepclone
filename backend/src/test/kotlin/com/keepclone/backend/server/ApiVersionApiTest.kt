@@ -38,6 +38,13 @@ class ApiVersionApiTest @Autowired constructor(
     }
 
     @Test
+    fun `server info publishes the default blob ceiling in bytes`() {
+        val body = api.readJson(api.serverInfo())
+
+        assertThat(body["max_blob_bytes"].asLong()).isEqualTo(10_485_760L)
+    }
+
+    @Test
     fun `a client that declares no version is refused`() {
         // Below every floor by definition: there is no build carrying an
         // older contract that could have declared one.

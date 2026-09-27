@@ -14,6 +14,15 @@ may_depend_on:
       GET /server/info answers whether registration is open, and whether it
       is open is the account slice's rule. Reading the property here would
       be a second copy of it that nothing keeps in step.
+  - slice: attachment
+    via:
+      - com.keepclone.backend.attachment.AttachmentProperties
+    why: >-
+      GET /server/info publishes the largest blob this server stores, so a
+      client can refuse a picture over it before sealing it rather than
+      lose it to a 413. The number is the attachment slice's configuration,
+      and the properties class is the one place it is; a class wrapping
+      its one getter would add a name and no rule.
 
 approved_exceptions: []
 

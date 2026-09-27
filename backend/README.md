@@ -99,6 +99,22 @@ Purging, blob collection and replacing key material are never refused, so a
 full account can always free itself
 ([`doc/architecture/api.md`](doc/architecture/api.md)).
 
+### Bounding one blob
+
+10 MB by default, counted as sealed. `keepclone.attachment.max-blob-size`
+moves it — through Compose, `KEEPCLONE_ATTACHMENT_MAX_BLOB_SIZE`, passed on
+the same way:
+
+```shell
+KEEPCLONE_ATTACHMENT_MAX_BLOB_SIZE=500KB docker compose up -d   # at the root
+```
+
+The server publishes the number on `/server/info` as `max_blob_bytes`, and
+a device reads it once per launch and refuses a picture over it before
+sealing it. A picture sealed before the number was lowered is refused with
+**413** on its upload, for good. A proxy in front has to clear the number
+too (`client_max_body_size` above).
+
 ### A stack of your own
 
 The compose file fixes `name: keepclone`, so the stack above is
@@ -187,7 +203,7 @@ or absent — is refused with **426**
 
 | Method   | Endpoint                     | Auth | Ver | Body | Returns | Comment |
 |----------|------------------------------|:--:|:--:|---|---|---|
-| `GET`    | `/server/info`               | — | — | — | `{service, registration_open, api_version, min_api_version}` | |
+| `GET`    | `/server/info`               | — | — | — | `{service, registration_open, api_version, min_api_version, max_blob_bytes}` | |
 | `POST`   | `/accounts`                  | — | ✓ | — | `201 {account_id, api_key}` | Refused with `registration_closed` when `keepclone.account.registration.open` is false — what any publicly reachable deployment should set |
 | `POST`   | `/auth/enrol`                | — | ✓ | `{api_key, device_id}` | `{token, account_id, device_id}` | |
 | `GET`    | `/auth/devices`              | ✓ | ✓ | — | `[{id, device_id, created_at, last_seen_at, current}]` | Device *names* are not here: they are personal data and sync as an encrypted record instead. |

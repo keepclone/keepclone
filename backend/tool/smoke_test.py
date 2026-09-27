@@ -271,6 +271,13 @@ def run(api: Api, web_url: str, storage_default_bytes: int | None) -> Checks:
     print("1. account and devices")
     status, info = api.get("/server/info")
     check("server identifies itself without a token", status == 200 and info["service"] == "keepclone")
+    # A device refuses a picture over this before sealing it; without it a
+    # lowered cap is learnt only by losing a picture to a 413.
+    check(
+        "server info publishes the largest blob it stores",
+        isinstance(info.get("max_blob_bytes"), int) and info["max_blob_bytes"] > 0,
+        f"info={info}",
+    )
 
     status, created = api.post("/accounts", {})
     check("creating an account returns 201", status == 201, f"status={status}")

@@ -184,6 +184,13 @@ class AttachmentApiTest @Autowired constructor(
     }
 
     @Test
+    fun `server info publishes the configured ceiling in bytes`() {
+        val body = api.readJson(api.serverInfo())
+
+        assertThat(body["max_blob_bytes"].asLong()).isEqualTo(1024L)
+    }
+
+    @Test
     fun `a deleted blob is gone for every device, and counts nothing`() {
         val kept = ciphertext("a picture still on its note")
         val deleted = ciphertext("a picture taken off its note")

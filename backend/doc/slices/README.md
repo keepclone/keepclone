@@ -30,7 +30,7 @@ answer for it
 
 ```text
 config     ──▶ account, attachment, auth, server   composition root
-server     ──▶ account
+server     ──▶ account, attachment
 account    ──▶ auth
 sync       ──▶ account, auth
 attachment ──▶ account, auth
@@ -44,6 +44,7 @@ auth       ──▶ nothing
 | `config → auth` | `DeviceTokenAuthFilter`, `InvalidApiKeyException` |
 | `config → server` | `ApiVersionFilter`, `ApiVersionTooOldException`, `dto.ApiVersionErrorResponse` |
 | `server → account` | `RegistrationPolicy` |
+| `server → attachment` | `AttachmentProperties` |
 | `account → auth` | `AccountKeyService`, `AuthenticatedDevice` |
 | `sync → account` | `SnapshotStorage`, `StorageFigures`, `StorageCeiling`, `ACCOUNT_FULL` |
 | `sync → auth` | `DeviceDirectory`, `AuthenticatedDevice` |

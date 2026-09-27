@@ -51,6 +51,11 @@ services:
       # out of the container otherwise -- so the stack is unbounded unless
       # asked, and never handed an empty string to parse as a size.
       KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES:
+      # The largest blob this server stores
+      # (keepclone.attachment.max-blob-size), published on /server/info.
+      # Passed only when the shell sets it, for the same reason; unset, the
+      # server's own 10MB stands.
+      KEEPCLONE_ATTACHMENT_MAX_BLOB_SIZE:
     ports:
       - "${BACKEND_PORT:-8080}:8080"
     healthcheck:

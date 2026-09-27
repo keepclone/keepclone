@@ -5,7 +5,7 @@ bridges them via one property in `application.yml`).
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /server/info` | identify the server, whether it creates accounts, and the API versions it speaks and requires |
+| `GET /server/info` | identify the server, whether it creates accounts, the API versions it speaks and requires, and the largest blob it stores (`max_blob_bytes`) |
 | `POST /accounts` | create an account, returning its first API key |
 | `POST /auth/enrol` | trade an API key for this device's token |
 | `GET /auth/devices` | the account's devices, without their names |
@@ -179,7 +179,8 @@ imports them, so there is one definition rather than two that can drift.
 
 **Every opaque blob is capped, and each cap is checked where its refusal
 has somewhere to go.** `content_json` may be at most **1 MiB** per snapshot,
-`material_json` at most **16 KiB**, and an attachment at most **10 MiB** —
+`material_json` at most **16 KiB**, and an attachment at most
+`keepclone.attachment.max-blob-size` (**10 MiB** unless configured) —
 the first in `SyncService.push` and named in `rejected`, the second by
 `jakarta.validation` on its request DTO, which still answers 400 because key
 material has no per-record answer to give, and the third by the bounded read
@@ -273,7 +274,7 @@ stored anything at, which a device reads as bytes that may still be on their
 way.
 
 **The blob cap is enforced by the read, not by `Content-Length`.** The body
-is read one byte past **10 MiB** and refused there with **413**
+is read one byte past the configured maximum and refused there with **413**
 `blob_too_large`, so a client that sends a wrong length or a chunked body
 with none is refused all the same and nothing is stored. `Content-Length` is
 only the cheap first refusal. `server.tomcat.max-swallow-size` is raised to
@@ -281,6 +282,15 @@ clear the cap for a related reason: past it Tomcat aborts the connection
 rather than swallowing a body the application declined to read, and a refusal
 that reaches the client as a reset looks like a network failure and is
 retried forever.
+
+**The blob cap is published, because its refusal is permanent.**
+`GET /server/info` carries it as `max_blob_bytes`, in bytes of the sealed
+blob, straight from `AttachmentProperties.maxBlobSize`. The same bytes are
+refused on every attempt, so a client that learnt the cap from a 413 would
+learn it by losing a picture; reading it from the anonymous answer lets the
+client refuse the picture before sealing it, and a 413 is left for a cap an
+operator lowered after the picture was sealed. The 413 body names no number:
+the answer that teaches it is the one read before any upload.
 
 **Deleting is an act, and the server carries it out blind.**
 `DELETE /attachment/blobs/{hash}` answers **204** every time: for a stored

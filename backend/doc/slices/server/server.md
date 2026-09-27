@@ -16,6 +16,14 @@ client asks before it has an account, which is why it answers whether
 registration is open — a question whose answer belongs to `account/` and is
 reached through `RegistrationPolicy`.
 
+It also publishes `max_blob_bytes`, the largest blob `attachment/` will
+store, read from `AttachmentProperties`. A client that knew only a number
+of its own would seal and upload a picture this server then refuses with a
+413 for good; with the server's number it refuses the picture on the
+device, before sealing it. A signed-in client reads it too, once per open
+session, which is why it sits on the one anonymous answer rather than
+behind a token.
+
 ## Why no browser's files are here
 
 They were, briefly: this slice published the list of what a page load may

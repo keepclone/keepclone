@@ -24,6 +24,17 @@ data class ServerInfoResponse(
      */
     val minApiVersion: Int,
 
+    /**
+     * The largest blob this server stores, in bytes, counted as sealed.
+     *
+     * Published so a client can refuse a picture over it before sealing
+     * and uploading it: the upload's 413 is permanent, and a client that
+     * only knew a number of its own would learn this server's by losing a
+     * picture to it
+     * (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+     */
+    val maxBlobBytes: Long,
+
     val service: String = "keepclone",
 )
 

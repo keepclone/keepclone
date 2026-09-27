@@ -1,6 +1,7 @@
 package com.keepclone.backend.server
 
 import com.keepclone.backend.account.RegistrationPolicy
+import com.keepclone.backend.attachment.AttachmentProperties
 import com.keepclone.backend.server.dto.ServerInfoResponse
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RestController
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController
 class ServerInfoController(
     private val registration: RegistrationPolicy,
     private val apiVersion: ApiVersionPolicy,
+    private val attachments: AttachmentProperties,
 ) {
 
     @GetMapping("/server/info")
@@ -31,5 +33,6 @@ class ServerInfoController(
         registrationOpen = registration.isOpen(),
         apiVersion = apiVersion.current,
         minApiVersion = apiVersion.floor,
+        maxBlobBytes = attachments.maxBlobSize.toBytes(),
     )
 }
