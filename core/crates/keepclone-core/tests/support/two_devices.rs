@@ -13,11 +13,12 @@
 
 #[path = "../../../keepclone-sync/tests/support/fake_server.rs"]
 mod fake_server;
+#[path = "../../../keepclone-storage/tests/support/temporary_database.rs"]
+mod temporary_database;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::pin::pin;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll, Waker};
 
 use keepclone_core::account_api::PassOutcome;
@@ -34,6 +35,7 @@ use keepclone_crypto::keyring::Keyring;
 use keepclone_sync::SyncConfig;
 
 pub use fake_server::{FakeServer, StoredRow};
+pub use temporary_database::TemporaryDatabase;
 
 /// How long an edit waits before the engine seals it.
 pub const CADENCE: i64 = SyncConfig::DEFAULT_CADENCE_MILLIS;
@@ -51,6 +53,10 @@ pub struct TwoDevices {
     pub server: FakeServer,
     pub clock: ManualClock,
     keyring: Keyring,
+    /// The files of the shells on a pinned peer, which a shell cannot
+    /// hold itself: kept, and removed, with this, so whoever holds such a
+    /// shell holds this for at least as long.
+    peer_files: RefCell<Vec<TemporaryDatabase>>,
 }
 
 impl TwoDevices {
@@ -59,6 +65,7 @@ impl TwoDevices {
             server: FakeServer::new(),
             clock: ManualClock::new(),
             keyring: Keyring::generate().unwrap(),
+            peer_files: RefCell::default(),
         }
     }
 
@@ -102,14 +109,16 @@ impl TwoDevices {
     /// first into a database file of the device's own.
     pub fn shell_on_peer(&self, peer: u64) -> Shell {
         let settings_id = self.device().settings_id().to_owned();
-        let location = peer_location();
-        let mut storage = Storage::open(&location).unwrap();
+        let database = a_database_file();
+        let mut storage = Storage::open(database.path()).unwrap();
         storage.migrate().unwrap();
         storage
             .meta_set("peer_id", &format!("{settings_id} {peer}"))
             .unwrap();
         storage.close().unwrap();
-        Application::new(self.device_at(&location))
+        let shell = Application::new(self.device_at(database.path()));
+        self.peer_files.borrow_mut().push(database);
+        shell
     }
 
     /// A device of the account whose keyring holds a second, newer
@@ -591,33 +600,10 @@ fn edit(device: &mut Device, note_id: &str, operation: NoteOperation) {
 }
 
 /// A database file of its own for one device, which a test reopens
-/// through [`TwoDevices::device_at`] as a restarted app would.
-pub fn a_database_file() -> String {
-    peer_location()
-}
-
-static NEXT_PEER_FILE: AtomicU32 = AtomicU32::new(0);
-
-/// A database file for one device on a pinned peer, cleared of whatever
-/// an earlier run left under the same name.
-fn peer_location() -> String {
-    let number = NEXT_PEER_FILE.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "keepclone-core-peer-{}-{number}.sqlite",
-        std::process::id()
-    ));
-    // The write-ahead log and its index are files beside the database,
-    // and a stale one would be read as this database's own.
-    for suffix in ["", "-wal", "-shm"] {
-        let file = format!("{}{suffix}", path.display());
-        match std::fs::remove_file(&file) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                panic!("a stale {file} could not be removed: {error}")
-            }
-            _ => {}
-        }
-    }
-    path.to_str().unwrap_or_default().to_owned()
+/// through [`TwoDevices::device_at`] as a restarted app would. Removed
+/// when the guard is dropped: hold it past every device opened on it.
+pub fn a_database_file() -> TemporaryDatabase {
+    TemporaryDatabase::new("keepclone-core-peer")
 }
 
 /// Runs a future to completion on this thread. Nothing a test hands in

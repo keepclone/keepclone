@@ -1194,14 +1194,14 @@ fn a_picture_deleted_on_the_account_stays_out_after_a_restart() {
     let mut there = devices.device();
     let (note_id, hashes) =
         a_note_whose_third_picture_the_account_deleted(&devices, &mut there);
-    let location = a_database_file();
-    let mut shell = Application::new(devices.device_at(&location));
+    let database = a_database_file();
+    let mut shell = Application::new(devices.device_at(database.path()));
     sync(&mut shell);
     transfer(&mut shell);
     drop(shell);
     let asked_before = devices.server.blob_requests().len();
 
-    let mut shell = Application::new(devices.device_at(&location));
+    let mut shell = Application::new(devices.device_at(database.path()));
     let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
     open_note(&mut shell, &note_id);
 

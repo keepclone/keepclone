@@ -7,7 +7,7 @@ mod support;
 use keepclone_core::{
     Storage, account_settings_id, device_id, server_base_url,
 };
-use support::temporary_location;
+use support::temporary_database;
 
 fn migrated(location: &str) -> Storage {
     let mut storage = Storage::open(location).unwrap();
@@ -17,15 +17,14 @@ fn migrated(location: &str) -> Storage {
 
 #[test]
 fn a_device_id_is_minted_once_and_read_back_after_a_reopen() {
-    let location = temporary_location();
-    let mut storage = migrated(&location);
+    let database = temporary_database();
+    let mut storage = migrated(database.path());
     let minted = device_id(&mut storage).unwrap();
     assert_eq!(device_id(&mut storage).unwrap(), minted);
     storage.close().unwrap();
 
-    let mut reopened = migrated(&location);
+    let mut reopened = migrated(database.path());
     assert_eq!(device_id(&mut reopened).unwrap(), minted);
-    let _ = std::fs::remove_file(&location);
 }
 
 #[test]

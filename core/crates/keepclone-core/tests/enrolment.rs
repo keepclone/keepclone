@@ -9,6 +9,8 @@
 mod fake_server;
 mod support;
 
+use std::rc::Rc;
+
 use fake_server::FakeServer;
 use keepclone_core::account_api::PassOutcome;
 use keepclone_core::{
@@ -19,7 +21,10 @@ use keepclone_core::{
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_ids::settings_id;
 use keepclone_crypto::vault;
-use support::{FakeSecureStore, ManualClock, block_on, temporary_location};
+use support::{
+    FakeSecureStore, ManualClock, TemporaryDatabase, block_on,
+    temporary_database,
+};
 
 const APP_VERSION: &str = "1.0.0";
 
@@ -30,7 +35,9 @@ const SERVER: &str = "https://notes.test";
 struct Device {
     server: FakeServer,
     secrets: FakeSecureStore,
-    location: String,
+    /// Shared with the same device pointed at another server, so the
+    /// file goes when the last of them is done.
+    database: Rc<TemporaryDatabase>,
 }
 
 impl Device {
@@ -38,14 +45,14 @@ impl Device {
         Self {
             server: server.clone(),
             secrets: FakeSecureStore::new(),
-            location: temporary_location(),
+            database: Rc::new(temporary_database()),
         }
     }
 
     /// The device's lifecycle over a freshly opened database, as a launch
     /// of the app would build it.
     fn enrolment(&self) -> Enrolment<FakeServer, FakeSecureStore> {
-        let storage = Storage::open(&self.location).unwrap();
+        let storage = Storage::open(self.database.path()).unwrap();
         Enrolment::new(storage, self.server.clone(), self.secrets.clone())
             .unwrap()
     }
@@ -56,12 +63,12 @@ impl Device {
         Self {
             server: server.clone(),
             secrets: self.secrets.clone(),
-            location: self.location.clone(),
+            database: Rc::clone(&self.database),
         }
     }
 
     fn storage(&self) -> Storage {
-        let mut storage = Storage::open(&self.location).unwrap();
+        let mut storage = Storage::open(self.database.path()).unwrap();
         storage.migrate().unwrap();
         storage
     }

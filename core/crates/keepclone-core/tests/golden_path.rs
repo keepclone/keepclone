@@ -25,7 +25,10 @@ use keepclone_core::application::{Command, Reply};
 use keepclone_core::{Session, Storage};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use support::{FakeSecureStore, ManualClock, block_on, temporary_location};
+use support::{
+    FakeSecureStore, ManualClock, TemporaryDatabase, block_on,
+    temporary_database,
+};
 
 const SERVER: &str = "https://notes.test";
 const APP_VERSION: &str = "1.0.0";
@@ -52,7 +55,8 @@ struct Step {
 #[test]
 fn the_golden_path_is_what_a_real_session_answers() {
     let fixture = read_fixture();
-    let mut shell = opened_account();
+    let database = temporary_database();
+    let mut shell = opened_account(&database);
     let mut holes = Holes::new(&fixture.holes);
     let mut wrong = Vec::new();
 
@@ -122,10 +126,10 @@ fn read_fixture() -> GoldenPath {
 
 const FIXTURE: &str = "golden-path.json";
 
-/// A session on a brand new account of its own, opened.
-fn opened_account() -> Shell {
+/// A session on a brand new account of its own, opened over `database`.
+fn opened_account(database: &TemporaryDatabase) -> Shell {
     let server = FakeServer::new();
-    let storage = Storage::open(&temporary_location()).unwrap();
+    let storage = Storage::open(database.path()).unwrap();
     let mut shell = Session::new_with(
         storage,
         FakeSecureStore::new(),

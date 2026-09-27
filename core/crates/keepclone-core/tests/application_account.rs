@@ -6,6 +6,10 @@
 //! two-device fixture, whose accounts are opened with a token of their
 //! own.
 #![allow(clippy::unwrap_used)]
+// `support` and `two_devices` each include the temporary database guard,
+// so this binary has two counters; their prefixes (`keepclone-core-` and
+// `keepclone-core-peer-`) keep the names the two hand out apart.
+#![allow(clippy::duplicate_mod)]
 
 mod support;
 #[path = "support/two_devices.rs"]
@@ -19,7 +23,7 @@ use keepclone_core::{
     Application, Enrolment, KEYRING_ENTRY, MetaKey, MetaValue, Storage,
 };
 use keepclone_crypto::keyring::Keyring;
-use support::{FakeSecureStore, temporary_location};
+use support::{FakeSecureStore, TemporaryDatabase, temporary_database};
 use two_devices::{
     CADENCE, DAY, FakeServer, ManualClock, Shell, TwoDevices, block_on, cards,
     create_label, create_note, ids, label_names, labels, labels_events,
@@ -132,7 +136,7 @@ fn a_stored_layout_this_build_cannot_read_counts_as_the_grid() {
     let server = FakeServer::new();
     let clock = ManualClock::new();
     let installation = Installation::first(&server);
-    let mut storage = Storage::open(&installation.location).unwrap();
+    let mut storage = Storage::open(installation.database.path()).unwrap();
     storage
         .meta_set("note_layout", r#"{"type":"masonry"}"#)
         .unwrap();
@@ -874,11 +878,11 @@ fn a_trash_of_a_label_already_in_the_trash_raises_no_labels_changed() {
 #[test]
 fn a_refused_command_and_a_note_command_do_not_read_the_labels() {
     let devices = TwoDevices::new();
-    let location = temporary_location();
-    let mut shell = Application::new(devices.device_at(&location));
+    let database = temporary_database();
+    let mut shell = Application::new(devices.device_at(database.path()));
     let note_id = create_note(&mut shell);
     create_label(&mut shell, "shopping");
-    let mut beside = devices.device_at(&location);
+    let mut beside = devices.device_at(database.path());
     beside.create_label("errands").unwrap();
     assert_eq!(label_names(&mut shell), vec!["errands", "shopping"]);
 
@@ -910,7 +914,8 @@ fn a_refused_command_and_a_note_command_do_not_read_the_labels() {
 fn the_device_list_carries_both_ids_and_the_name_the_account_holds() {
     let server = FakeServer::new();
     let clock = ManualClock::new();
-    let mut shell = Installation::first(&server).shell(&clock);
+    let installation = Installation::first(&server);
+    let mut shell = installation.shell(&clock);
     let listed = listed_devices(&mut shell);
 
     assert_eq!(listed.len(), 1);
@@ -1185,7 +1190,7 @@ fn settle(devices: &TwoDevices, here: &mut Shell, there: &mut Shell) {
 struct Installation {
     server: FakeServer,
     secrets: FakeSecureStore,
-    location: String,
+    database: TemporaryDatabase,
 }
 
 impl Installation {
@@ -1194,7 +1199,7 @@ impl Installation {
         let installation = Self {
             server: server.clone(),
             secrets: FakeSecureStore::new(),
-            location: temporary_location(),
+            database: temporary_database(),
         };
         let key = server.mint_api_key();
         block_on(installation.enrolment().enrol(SERVER, &key, None)).unwrap();
@@ -1207,7 +1212,7 @@ impl Installation {
         let installation = Self {
             server: first.server.clone(),
             secrets: FakeSecureStore::new(),
-            location: temporary_location(),
+            database: temporary_database(),
         };
         installation.enrol(&recovery_code(&first.secrets));
         installation
@@ -1222,7 +1227,7 @@ impl Installation {
     }
 
     fn enrolment(&self) -> Enrolment<FakeServer, FakeSecureStore> {
-        let storage = Storage::open(&self.location).unwrap();
+        let storage = Storage::open(self.database.path()).unwrap();
         Enrolment::new(storage, self.server.clone(), self.secrets.clone())
             .unwrap()
     }

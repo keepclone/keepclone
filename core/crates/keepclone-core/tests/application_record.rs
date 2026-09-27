@@ -16,7 +16,6 @@ use keepclone_core::application::{
     Activity, Answering, Call, Command, CoreEvent, Failure, LifecycleEvent,
     Note, NoticeCause, Operation, Origin, PassEnded, PassOutcome, Reply,
 };
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use keepclone_storage::Storage;
 use keepclone_storage::rusqlite::Connection;
@@ -25,10 +24,10 @@ use keepclone_sync::wire::{
     PULL_PATH, PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT, PUSH_PATH, STORAGE_PATH,
 };
 use two_devices::{
-    CADENCE, PNG_HEADER, Shell, TwoDevices, a_note_behind_the_horizon, attach,
-    block_on, create_label, create_note, ended, lifecycle, pass, pass_ended,
-    record_outcome, schedule, send, send_as, status, sync, sync_as,
-    titled_note, type_body,
+    CADENCE, PNG_HEADER, Shell, TemporaryDatabase, TwoDevices,
+    a_note_behind_the_horizon, attach, block_on, create_label, create_note,
+    ended, lifecycle, pass, pass_ended, record_outcome, schedule, send,
+    send_as, status, sync, sync_as, titled_note, type_body,
 };
 
 /// The loop the schedule runs on.
@@ -885,17 +884,8 @@ fn going_away_cancels_a_record_pass_waiting_on_a_page() {
 
 /// A database file of the test's own, so a second connection can add a
 /// trigger under the application's.
-fn a_file() -> String {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "keepclone-record-{}-{number}.sqlite",
-        std::process::id()
-    ));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
-    }
-    path.to_str().unwrap().to_owned()
+fn a_file() -> TemporaryDatabase {
+    TemporaryDatabase::new("keepclone-record")
 }
 
 /// Every later write of `note_id`'s row is refused by the database, the
@@ -919,10 +909,11 @@ fn refuse_writes_of(location: &str, note_id: &str) {
 #[test]
 fn a_step_that_fails_after_its_page_still_raises_what_the_page_committed() {
     let devices = TwoDevices::new();
-    let location = a_file();
+    let database = a_file();
+    let location = database.path();
     let mut labeller = devices.device();
     pass(&mut labeller);
-    let mut shell = Shell::new(devices.device_at(&location));
+    let mut shell = Shell::new(devices.device_at(location));
     let deleted = a_note_being_written(&mut shell);
     create_label(&mut shell, "shopping");
     devices.clock.advance(CADENCE);
@@ -943,12 +934,12 @@ fn a_step_that_fails_after_its_page_still_raises_what_the_page_committed() {
     // drains does.
     labeller.create_label("shopping").unwrap();
     block_on(labeller.flush_on_exit()).unwrap();
-    let mut storage = Storage::open(&location).unwrap();
+    let mut storage = Storage::open(location).unwrap();
     keepclone_sync::rejoin(&mut storage).unwrap();
     drop(storage);
-    let mut shell = Shell::new(devices.device_at(&location));
+    let mut shell = Shell::new(devices.device_at(location));
     let refusing = a_note_being_written(&mut shell);
-    refuse_writes_of(&location, &refusing);
+    refuse_writes_of(location, &refusing);
 
     let (_, mut events) = send_as(&mut shell, PASS, Command::SyncPass);
     let mut last_step = Vec::new();

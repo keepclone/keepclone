@@ -11,8 +11,6 @@
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
-use std::sync::atomic::{AtomicU32, Ordering};
-
 use keepclone_core::application::{
     Card, Command, Operation, PassEnded, Reply, ViewFilter, ViewSort,
 };
@@ -21,7 +19,7 @@ use keepclone_crypto::blob_envelope::is_address;
 use keepclone_document::{Document, LoroDocument, Note};
 use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
-    CADENCE, DAY, Device, PNG_HEADER, Shell, TwoDevices,
+    CADENCE, DAY, Device, PNG_HEADER, Shell, TemporaryDatabase, TwoDevices,
     a_note_behind_the_horizon, attach, cards, create_label, create_note,
     open_view, pass, pass_ended, send, set_meta, status, sync, sync_as,
     titled_note, transfer, type_body,
@@ -30,25 +28,14 @@ use two_devices::{
 /// The loop the schedule runs on.
 const INTERVAL: i64 = 5_000;
 
-static NEXT_FILE: AtomicU32 = AtomicU32::new(0);
-
-fn temporary_location() -> String {
-    let number = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "application-index-{}-{number}.sqlite",
-        std::process::id()
-    ));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
-    }
-    path.to_str().unwrap().to_owned()
+/// A database file of the test's own, removed when the test is done.
+fn temporary_database() -> TemporaryDatabase {
+    TemporaryDatabase::new("application-index")
 }
 
-/// A shell over a file of its own, and where the file is.
-fn a_shell_on_a_file(devices: &TwoDevices) -> (Shell, String) {
-    let location = temporary_location();
-    let shell = Application::new(devices.device_at(&location));
-    (shell, location)
+/// A shell over the file at `location`.
+fn a_shell_on(devices: &TwoDevices, location: &str) -> Shell {
+    Application::new(devices.device_at(location))
 }
 
 /// The note rows `commands` decoded.
@@ -376,7 +363,9 @@ fn keeping_a_copy_onto_the_open_note_decodes_only_the_copy() {
 #[test]
 fn a_pulled_edit_of_a_closed_note_shows_in_the_next_window_and_count() {
     let devices = TwoDevices::new();
-    let (mut shell, location) = a_shell_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
     let note_id = a_note(&mut shell, "milk");
     sync(&mut shell);
     let mut other = devices.device();
@@ -397,7 +386,7 @@ fn a_pulled_edit_of_a_closed_note_shows_in_the_next_window_and_count() {
     assert_eq!(card.title, "oat milk");
     assert_eq!(card.colour.as_deref(), Some("#fff475"));
     assert_eq!(status(&mut shell).attachments_not_on_device, 1);
-    checked_index(&location);
+    checked_index(location);
 }
 
 /// **The open note is never in the index, and no entry comes from a
@@ -407,7 +396,9 @@ fn a_pulled_edit_of_a_closed_note_shows_in_the_next_window_and_count() {
 #[test]
 fn a_note_held_open_through_a_pull_stays_out_of_the_index() {
     let devices = TwoDevices::new();
-    let (mut shell, location) = a_shell_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
     let note_id = a_note(&mut shell, "milk");
     sync(&mut shell);
     let mut other = devices.device();
@@ -415,7 +406,7 @@ fn a_note_held_open_through_a_pull_stays_out_of_the_index() {
     let view_id = manual_view(&mut shell);
     open(&mut shell, &note_id);
     type_into(&mut shell, &note_id, "two litres");
-    assert!(!checked_index(&location).contains(&note_id));
+    assert!(!checked_index(location).contains(&note_id));
     type_title(&mut other, &note_id, "oat ");
     devices.clock.advance(CADENCE * 2);
     pass(&mut other);
@@ -423,11 +414,11 @@ fn a_note_held_open_through_a_pull_stays_out_of_the_index() {
     tick(&devices, &mut shell);
     tick(&devices, &mut shell);
 
-    assert!(!checked_index(&location).contains(&note_id));
+    assert!(!checked_index(location).contains(&note_id));
     close(&mut shell, &note_id);
     let shown = cards(&mut shell, &view_id);
     assert_eq!(card(&shown, &note_id).unwrap().title, "oat milk");
-    checked_index(&location);
+    checked_index(location);
 }
 
 fn type_title(device: &mut Device, note_id: &str, text: &str) {
@@ -450,13 +441,15 @@ fn type_title(device: &mut Device, note_id: &str, text: &str) {
 #[test]
 fn an_emptied_index_answers_the_same_cards_and_fills_itself() {
     let devices = TwoDevices::new();
-    let (mut shell, location) = a_shell_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
     for title in ["milk", "bread", "cheese"] {
         a_note(&mut shell, title);
     }
     let view_id = manual_view(&mut shell);
     let before = cards(&mut shell, &view_id);
-    let db = Connection::open(&location).unwrap();
+    let db = Connection::open(location).unwrap();
     db.execute_batch(
         "DELETE FROM note_index; DELETE FROM note_index_addresses",
     )
@@ -473,7 +466,7 @@ fn an_emptied_index_answers_the_same_cards_and_fills_itself() {
     assert_eq!(second, 0);
     let again = manual_view(&mut shell);
     assert_eq!(cards(&mut shell, &again), before);
-    assert_eq!(checked_index(&location).len(), 3);
+    assert_eq!(checked_index(location).len(), 3);
 }
 
 /// **An entry that does not parse is a miss**: it is answered by a
@@ -481,12 +474,14 @@ fn an_emptied_index_answers_the_same_cards_and_fills_itself() {
 #[test]
 fn an_entry_that_does_not_parse_is_decoded_and_written_again() {
     let devices = TwoDevices::new();
-    let (mut shell, location) = a_shell_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
     let broken = a_note(&mut shell, "milk");
     a_note(&mut shell, "bread");
     let view_id = manual_view(&mut shell);
     let before = cards(&mut shell, &view_id);
-    let db = Connection::open(&location).unwrap();
+    let db = Connection::open(location).unwrap();
     db.execute(
         "UPDATE note_index SET note = '{' WHERE record_id = ?1",
         params![broken],
@@ -500,7 +495,7 @@ fn an_entry_that_does_not_parse_is_decoded_and_written_again() {
     assert_eq!(rows, 1);
     let again = manual_view(&mut shell);
     assert_eq!(cards(&mut shell, &again), before);
-    checked_index(&location);
+    checked_index(location);
 }
 
 // ---- every writer leaves the index true (X8) -----------------------------
@@ -509,7 +504,9 @@ fn an_entry_that_does_not_parse_is_decoded_and_written_again() {
 #[test]
 fn pinning_and_colouring_a_closed_note_shows_on_its_card() {
     let devices = TwoDevices::new();
-    let (mut shell, location) = a_shell_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
     let note_id = a_note(&mut shell, "milk");
     let view_id = manual_view(&mut shell);
 
@@ -532,14 +529,16 @@ fn pinning_and_colouring_a_closed_note_shows_on_its_card() {
     let card = card(&shown, &note_id).unwrap();
     assert!(card.pinned);
     assert_eq!(card.colour.as_deref(), Some("#aecbfa"));
-    assert!(checked_index(&location).contains(&note_id));
+    assert!(checked_index(location).contains(&note_id));
 }
 
 /// W2: a note typed into and closed again.
 #[test]
 fn a_note_typed_into_and_closed_shows_its_new_title() {
     let devices = TwoDevices::new();
-    let (mut shell, location) = a_shell_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
     let note_id = a_note(&mut shell, "milk");
     let view_id = manual_view(&mut shell);
 
@@ -556,14 +555,16 @@ fn a_note_typed_into_and_closed_shows_its_new_title() {
     let read_again = manual_view(&mut shell);
     let shown = cards(&mut shell, &read_again);
     assert_eq!(card(&shown, &note_id).unwrap().title, "oat milk");
-    assert!(checked_index(&location).contains(&note_id));
+    assert!(checked_index(location).contains(&note_id));
 }
 
 /// W3: a new note, first under the manual order.
 #[test]
 fn a_new_note_is_first_under_the_manual_order() {
     let devices = TwoDevices::new();
-    let (mut shell, location) = a_shell_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
     a_note(&mut shell, "milk");
     a_note(&mut shell, "bread");
     let view_id = manual_view(&mut shell);
@@ -572,14 +573,16 @@ fn a_new_note_is_first_under_the_manual_order() {
 
     let shown = cards(&mut shell, &view_id);
     assert_eq!(shown[0].id, created);
-    checked_index(&location);
+    checked_index(location);
 }
 
 /// W4: a picture put on a closed note, then taken off.
 #[test]
 fn a_picture_put_on_and_taken_off_shows_on_the_card() {
     let devices = TwoDevices::new();
-    let (mut shell, location) = a_shell_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
     let note_id = a_note(&mut shell, "milk");
     let view_id = manual_view(&mut shell);
 
@@ -589,7 +592,7 @@ fn a_picture_put_on_and_taken_off_shows_on_the_card() {
     let read_again = manual_view(&mut shell);
     let shown = cards(&mut shell, &read_again);
     assert_eq!(card(&shown, &note_id).unwrap().attachments.len(), 1);
-    assert!(checked_index(&location).contains(&note_id));
+    assert!(checked_index(location).contains(&note_id));
     open(&mut shell, &note_id);
     edit(&mut shell, &note_id, Operation::RemoveAttachment { hash });
     close(&mut shell, &note_id);
@@ -599,20 +602,19 @@ fn a_picture_put_on_and_taken_off_shows_on_the_card() {
     let read_again = manual_view(&mut shell);
     let shown = cards(&mut shell, &read_again);
     assert!(card(&shown, &note_id).unwrap().attachments.is_empty());
-    assert!(checked_index(&location).contains(&note_id));
+    assert!(checked_index(location).contains(&note_id));
 }
 
-/// A note the device behind the horizon is about to fork, on a file, its
-/// index filled before the pass that forks it; answers that device, the
-/// note, and where the file is.
-fn a_fork_on_a_file(devices: &TwoDevices) -> (Device, String, String) {
-    let location = temporary_location();
+/// A note the device behind the horizon is about to fork, on the file at
+/// `location`, its index filled before the pass that forks it; answers
+/// that device and the note.
+fn a_fork_on(devices: &TwoDevices, location: &str) -> (Device, String) {
     let mut ahead = devices.device();
-    let mut behind = devices.device_at(&location);
+    let mut behind = devices.device_at(location);
     let note_id = a_note_behind_the_horizon(devices, &mut behind, &mut ahead);
     behind.notes().unwrap();
-    assert!(checked_index(&location).contains(&note_id));
-    (behind, note_id, location)
+    assert!(checked_index(location).contains(&note_id));
+    (behind, note_id)
 }
 
 /// W6, W10, W11: a fork resets the note and fetches its rows again, and
@@ -620,7 +622,9 @@ fn a_fork_on_a_file(devices: &TwoDevices) -> (Device, String, String) {
 #[test]
 fn a_fork_shows_the_reset_note_and_its_copy_first() {
     let devices = TwoDevices::new();
-    let (mut behind, note_id, location) = a_fork_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let (mut behind, note_id) = a_fork_on(&devices, location);
 
     pass(&mut behind);
 
@@ -631,7 +635,7 @@ fn a_fork_shows_the_reset_note_and_its_copy_first() {
     let view_id = manual_view(&mut shell);
     let shown = cards(&mut shell, &view_id);
     assert_eq!(shown[0].id, copy_id);
-    let indexed = checked_index(&location);
+    let indexed = checked_index(location);
     assert!(indexed.contains(&note_id) && indexed.contains(&copy_id));
 }
 
@@ -639,7 +643,9 @@ fn a_fork_shows_the_reset_note_and_its_copy_first() {
 #[test]
 fn keeping_a_copy_shows_the_note_as_the_copy_and_the_copy_in_the_trash() {
     let devices = TwoDevices::new();
-    let (mut behind, note_id, location) = a_fork_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let (mut behind, note_id) = a_fork_on(&devices, location);
     pass(&mut behind);
     let copy_id = behind.fork_notices().unwrap()[0].copy_id.clone();
     let mut shell = Application::new(behind);
@@ -660,7 +666,7 @@ fn keeping_a_copy_shows_the_note_as_the_copy_and_the_copy_in_the_trash() {
     assert!(card(&listed, &copy_id).is_none());
     assert_eq!(card(&listed, &note_id).unwrap().preview, copied);
     assert!(card(&cards(&mut shell, &trash), &copy_id).is_some());
-    let indexed = checked_index(&location);
+    let indexed = checked_index(location);
     assert!(indexed.contains(&note_id) && indexed.contains(&copy_id));
 }
 
@@ -668,7 +674,9 @@ fn keeping_a_copy_shows_the_note_as_the_copy_and_the_copy_in_the_trash() {
 #[test]
 fn a_note_deleted_for_good_elsewhere_leaves_the_view_and_the_index() {
     let devices = TwoDevices::new();
-    let (mut shell, location) = a_shell_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
     let note_id = a_note(&mut shell, "milk");
     open(&mut shell, &note_id);
     attach_to_open(&mut shell, &note_id);
@@ -692,12 +700,12 @@ fn a_note_deleted_for_good_elsewhere_leaves_the_view_and_the_index() {
     );
     devices.clock.advance(CADENCE * 2);
     sync(&mut other);
-    assert!(checked_index(&location).contains(&note_id));
+    assert!(checked_index(location).contains(&note_id));
 
     sync(&mut shell);
 
     assert!(card(&cards(&mut shell, &view_id), &note_id).is_none());
-    assert!(!checked_index(&location).contains(&note_id));
+    assert!(!checked_index(location).contains(&note_id));
     assert_eq!(status(&mut shell).attachments_not_on_device, 0);
 }
 
@@ -705,7 +713,9 @@ fn a_note_deleted_for_good_elsewhere_leaves_the_view_and_the_index() {
 #[test]
 fn a_note_deleted_for_good_leaves_the_view_and_the_index() {
     let devices = TwoDevices::new();
-    let (mut shell, location) = a_shell_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
     let note_id = a_note(&mut shell, "milk");
     a_note(&mut shell, "bread");
     let trash = open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
@@ -716,7 +726,7 @@ fn a_note_deleted_for_good_leaves_the_view_and_the_index() {
         },
     );
     assert!(card(&cards(&mut shell, &trash), &note_id).is_some());
-    assert!(checked_index(&location).contains(&note_id));
+    assert!(checked_index(location).contains(&note_id));
 
     run(
         &mut shell,
@@ -726,35 +736,39 @@ fn a_note_deleted_for_good_leaves_the_view_and_the_index() {
     );
 
     assert!(card(&cards(&mut shell, &trash), &note_id).is_none());
-    assert!(!checked_index(&location).contains(&note_id));
+    assert!(!checked_index(location).contains(&note_id));
 }
 
 /// W12: a compaction rewrites a closed note's row with the same state.
 #[test]
 fn a_compacted_note_shows_the_same_card() {
     let devices = TwoDevices::new();
-    let (mut shell, location) = a_shell_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
     let note_id = a_note(&mut shell, "milk");
     open(&mut shell, &note_id);
     type_into(&mut shell, &note_id, "oat milk and bread");
     close(&mut shell, &note_id);
     let view_id = manual_view(&mut shell);
     let before = cards(&mut shell, &view_id);
-    let stored = the_row(&location, &note_id);
+    let stored = the_row(location, &note_id);
     devices.clock.advance(91 * DAY);
 
     sync(&mut shell);
 
-    assert_ne!(the_row(&location, &note_id), stored, "nothing compacted");
+    assert_ne!(the_row(location, &note_id), stored, "nothing compacted");
     assert_eq!(cards(&mut shell, &view_id), before);
-    assert!(checked_index(&location).contains(&note_id));
+    assert!(checked_index(location).contains(&note_id));
 }
 
 /// W16: a label purged comes off every card.
 #[test]
 fn a_purged_label_leaves_the_card() {
     let devices = TwoDevices::new();
-    let (mut shell, location) = a_shell_on_a_file(&devices);
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
     let label_id = create_label(&mut shell, "food");
     let note_id = a_note(&mut shell, "milk");
     run(
@@ -778,5 +792,5 @@ fn a_purged_label_leaves_the_card() {
 
     let shown = cards(&mut shell, &view_id);
     assert!(card(&shown, &note_id).unwrap().labels.is_empty());
-    assert!(checked_index(&location).contains(&note_id));
+    assert!(checked_index(location).contains(&note_id));
 }

@@ -27,7 +27,10 @@ use keepclone_core::{
 use keepclone_crypto::vault;
 use keepclone_storage::rusqlite::Connection;
 use keepclone_sync::{Http, Request, Response, Unreachable};
-use support::{FakeSecureStore, ManualClock, block_on, temporary_location};
+use support::{
+    FakeSecureStore, ManualClock, TemporaryDatabase, block_on,
+    temporary_database,
+};
 
 const SERVER: &str = "https://notes.test";
 const APP_VERSION: &str = "1.0.0";
@@ -52,7 +55,7 @@ const SIGNED_OUT: Phase = Phase::NoAccount {
 struct Device {
     server: FakeServer,
     secrets: FakeSecureStore,
-    location: String,
+    database: TemporaryDatabase,
 }
 
 impl Device {
@@ -60,7 +63,7 @@ impl Device {
         Self {
             server: server.clone(),
             secrets: FakeSecureStore::new(),
-            location: temporary_location(),
+            database: temporary_database(),
         }
     }
 
@@ -75,7 +78,7 @@ impl Device {
         &self,
         http: &H,
     ) -> Session<FakeSecureStore, H, ManualClock> {
-        let storage = Storage::open(&self.location).unwrap();
+        let storage = Storage::open(self.database.path()).unwrap();
         Session::new_with(
             storage,
             self.secrets.clone(),
@@ -86,7 +89,7 @@ impl Device {
     }
 
     fn storage(&self) -> Storage {
-        let mut storage = Storage::open(&self.location).unwrap();
+        let mut storage = Storage::open(self.database.path()).unwrap();
         storage.migrate().unwrap();
         storage
     }
@@ -992,7 +995,7 @@ const REFUSING: &str = "refuses_the_note";
 
 fn refuse_writes_of(device: &Device, note_id: &str) {
     let quoted = note_id.replace('\'', "''");
-    let connection = Connection::open(&device.location).unwrap();
+    let connection = Connection::open(device.database.path()).unwrap();
     connection
         .execute_batch(&format!(
             "CREATE TRIGGER {REFUSING} BEFORE UPDATE ON sync_records \
@@ -1003,7 +1006,7 @@ fn refuse_writes_of(device: &Device, note_id: &str) {
 }
 
 fn stop_refusing_writes(device: &Device) {
-    let connection = Connection::open(&device.location).unwrap();
+    let connection = Connection::open(device.database.path()).unwrap();
     connection
         .execute_batch(&format!("DROP TRIGGER {REFUSING}"))
         .unwrap();
@@ -1414,7 +1417,7 @@ fn no_secret_given_or_answered_reaches_any_string_this_api_produces() {
 /// half of it — the one place a whole command used to be formatted.
 fn wrong_half_message(device: &Device, api_key: &SecretString) -> String {
     let secrets = device.secrets.clone();
-    let storage = Storage::open(&device.location).unwrap();
+    let storage = Storage::open(device.database.path()).unwrap();
     let lifecycle =
         Enrolment::new(storage, device.server.clone(), secrets).unwrap();
     let opened =

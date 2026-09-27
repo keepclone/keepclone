@@ -3,15 +3,17 @@
 //! without a runtime.
 #![allow(dead_code)]
 
+#[path = "../../../keepclone-storage/tests/support/temporary_database.rs"]
+mod temporary_database;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::pin::pin;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll, Waker};
 
 use keepclone_core::{Clock, SecureStore, SecureStoreError};
+pub use temporary_database::TemporaryDatabase;
 
 /// Runs a future to completion on this thread. Nothing a test hands in
 /// here ever waits on a wake-up: the fakes answer at once.
@@ -45,22 +47,10 @@ impl Clock for ManualClock {
     }
 }
 
-static NEXT_FILE: AtomicU32 = AtomicU32::new(0);
-
-/// A database file of its own, removed when a test opens it again.
-pub fn temporary_location() -> String {
-    let number = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-    let path: PathBuf = std::env::temp_dir().join(format!(
-        "keepclone-core-{}-{number}.sqlite",
-        std::process::id()
-    ));
-    // The write-ahead log and its index are files beside the database,
-    // and a stale one left by an earlier run would be read as this
-    // database's own, so all three go.
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
-    }
-    path.to_str().unwrap_or_default().to_owned()
+/// A database file of its own, removed with its log when the test is
+/// done; hold it as long as anything opens the file.
+pub fn temporary_database() -> TemporaryDatabase {
+    TemporaryDatabase::new("keepclone-core")
 }
 
 /// The platform's secret store in memory. Clones share the entries, so

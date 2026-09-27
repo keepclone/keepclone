@@ -13,7 +13,10 @@ use keepclone_core::{
     ServerConfig, Storage, unlock,
 };
 use keepclone_crypto::keyring::{KeyMaterial, Keyring};
-use support::{FakeSecureStore, ManualClock, block_on, temporary_location};
+use support::{
+    FakeSecureStore, ManualClock, TemporaryDatabase, block_on,
+    temporary_database,
+};
 
 const SERVER: &str = "https://notes.test";
 const APP_VERSION: &str = "1.0.0";
@@ -24,7 +27,7 @@ type Shell = Account<FakeServer, ManualClock>;
 struct Device {
     server: FakeServer,
     secrets: FakeSecureStore,
-    location: String,
+    database: TemporaryDatabase,
     api_key: String,
 }
 
@@ -33,7 +36,7 @@ impl Device {
         let device = Self {
             server: server.clone(),
             secrets: FakeSecureStore::new(),
-            location: temporary_location(),
+            database: temporary_database(),
             api_key: server.mint_api_key(),
         };
         block_on(device.enrolment().enrol(SERVER, &device.api_key, None))
@@ -42,7 +45,7 @@ impl Device {
     }
 
     fn enrolment(&self) -> Enrolment<FakeServer, FakeSecureStore> {
-        let storage = Storage::open(&self.location).unwrap();
+        let storage = Storage::open(self.database.path()).unwrap();
         Enrolment::new(storage, self.server.clone(), self.secrets.clone())
             .unwrap()
     }
@@ -87,10 +90,10 @@ fn a_passphrase_set_on_one_device_opens_the_account_on_another() {
     block_on(account.set_passphrase(None, "a good enough phrase")).unwrap();
 
     let second = FakeSecureStore::new();
-    let location = temporary_location();
+    let database = temporary_database();
     let key = server.mint_api_key();
     block_on(async {
-        let storage = Storage::open(&location).unwrap();
+        let storage = Storage::open(database.path()).unwrap();
         let mut enrolment =
             Enrolment::new(storage, server.clone(), second.clone()).unwrap();
         enrolment
@@ -246,11 +249,11 @@ fn a_device_is_revoked_by_the_row_id_the_list_carries() {
     let server = FakeServer::new();
     let device = Device::enrolled(&server);
     let other = FakeSecureStore::new();
-    let location = temporary_location();
+    let database = temporary_database();
     let key = server.mint_api_key();
     let code = device.keyring().recovery_code.clone();
     block_on(async {
-        let storage = Storage::open(&location).unwrap();
+        let storage = Storage::open(database.path()).unwrap();
         let mut enrolment =
             Enrolment::new(storage, server.clone(), other).unwrap();
         enrolment.enrol(SERVER, &key, Some(&code)).await.unwrap()

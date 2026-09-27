@@ -1499,6 +1499,9 @@ fn a_return_at_an_items_end_leaves_the_items_new_text_on_it() {
 struct Pair {
     shells: [Shell; 2],
     note_id: String,
+    /// Holds the shells' database files; last, so it is dropped after
+    /// the shells.
+    _account: TwoDevices,
 }
 
 const HERE: usize = 0;
@@ -1518,6 +1521,7 @@ impl Pair {
         let mut pair = Self {
             shells: [here, there],
             note_id,
+            _account: account,
         };
         pair.open(HERE);
         pair.typed(HERE, typing(0, text));

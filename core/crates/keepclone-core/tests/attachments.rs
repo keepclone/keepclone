@@ -17,7 +17,7 @@ use keepclone_core::{
 };
 use keepclone_crypto::keyring::Keyring;
 use keepclone_storage::rusqlite::Connection;
-use support::{FakeSecureStore, block_on, temporary_location};
+use support::{FakeSecureStore, block_on, temporary_database};
 
 /// What a shell's picker hands over: the bytes, and the size its
 /// platform decoder measured. The declared type is what a picker would
@@ -311,11 +311,12 @@ fn break_stored_note(location: &str, note_id: &str) {
 /// it, and an answer that reads no note does not.
 #[test]
 fn with_no_picture_owed_the_owed_notes_are_answered_reading_no_note() {
-    let location = temporary_location();
-    let mut account = account_on_file(&location);
+    let database = temporary_database();
+    let location = database.path();
+    let mut account = account_on_file(location);
     let note_id = account.create_note().unwrap();
     account.close_note(&note_id).unwrap();
-    break_stored_note(&location, &note_id);
+    break_stored_note(location, &note_id);
 
     let owed = account.notes_with_owed_attachments();
 
@@ -327,11 +328,12 @@ fn with_no_picture_owed_the_owed_notes_are_answered_reading_no_note() {
 /// with a row no decode could read under a session that is fine.
 #[test]
 fn an_open_notes_owed_picture_is_listed_from_its_session_not_its_row() {
-    let location = temporary_location();
-    let mut account = account_on_file(&location);
+    let database = temporary_database();
+    let location = database.path();
+    let mut account = account_on_file(location);
     let note_id = account.create_note().unwrap();
     attach(&mut account, &note_id, &png(b"an owed picture"), 10, 10).unwrap();
-    break_stored_note(&location, &note_id);
+    break_stored_note(location, &note_id);
 
     let owed = account.notes_with_owed_attachments();
 
@@ -345,10 +347,11 @@ fn an_open_notes_owed_picture_is_listed_from_its_session_not_its_row() {
 fn a_signed_out_device_holds_no_blob_bytes() {
     let server = FakeServer::new();
     let secrets = FakeSecureStore::new();
-    let location = temporary_location();
+    let database = temporary_database();
+    let location = database.path();
     let enrolment = || {
         Enrolment::new(
-            Storage::open(&location).unwrap(),
+            Storage::open(location).unwrap(),
             server.clone(),
             secrets.clone(),
         )
@@ -358,7 +361,7 @@ fn a_signed_out_device_holds_no_blob_bytes() {
     block_on(enrolment().enrol("https://notes.test", &key, None)).unwrap();
     let keyring_json = secrets.peek(KEYRING_ENTRY).unwrap();
     let mut account = Account::open_with(
-        Storage::open(&location).unwrap(),
+        Storage::open(location).unwrap(),
         &keyring_json,
         server_config(),
         server.clone(),
@@ -372,7 +375,7 @@ fn a_signed_out_device_holds_no_blob_bytes() {
     block_on(enrolment().sign_out()).unwrap();
 
     let mut reopened = Account::open_with(
-        Storage::open(&location).unwrap(),
+        Storage::open(location).unwrap(),
         &keyring_json,
         server_config(),
         server.clone(),
