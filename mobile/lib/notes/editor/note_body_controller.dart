@@ -141,9 +141,13 @@ class NoteBodyController extends TextEditingController {
 
   /// The spans cut at the region's ends, the part inside it underlined.
   ///
-  /// Each span's style is already resolved against the field's base
-  /// style — `styleForRun` starts from it, and the remainder is it — so
-  /// the decoration read here is the one the character is drawn with.
+  /// Each span's style is resolved against the field's base style —
+  /// `styleForRun` starts from it, and the remainder is it — so the
+  /// decoration read here is the one the character is drawn with. A
+  /// heading run and an underline-marked run carry none of the base's
+  /// decoration (`styleForRun` replaces it there), so a ticked row's
+  /// strikethrough survives under the underline in a plain, bold or
+  /// italic run and in the remainder, not in those two.
   static List<TextSpan> _underlined(List<TextSpan> spans, TextRange region) {
     final drawn = <TextSpan>[];
     var start = 0;

@@ -297,6 +297,54 @@ that `U009` ran on never opened a composing region at all — every value
 it reported carried `composing: [-1, -1]`, which by the chain above can
 never restart input.
 
+## The controller paints the region the keyboard is composing
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/note_body_controller.dart
+```
+
+**Overriding `buildTextSpan` drops the framework's composing
+underline.** The default `TextEditingController.buildTextSpan` draws
+it, and `EditableText` only asks: it passes `withComposing: !readOnly
+&& hasFocus`, and the default splits the text at `value.composing` when
+that is true and `value.isComposingRangeValid` (valid, normalized, not
+past the text's end). A controller that paints its own spans and never
+reads `withComposing` draws the word being composed like settled text,
+on every keyboard — the region is kept right, as the section above
+says, and only its picture is gone. Keep underlines it; so does the
+title field here, a plain `TextField`.
+
+So `NoteBodyController.buildTextSpan`, which draws the body and every
+checklist row, builds the run spans first and then cuts the ones the
+region crosses at its ends, the part inside underlined. Two things the
+framework's version would get wrong here:
+
+- **It merges** `TextStyle(decoration: underline)` into the inside
+  span, and a merge *replaces* a decoration: a composing word in a
+  ticked row would lose its strikethrough for as long as it composes.
+  The underline is added instead (`TextDecoration.combine`), to the
+  span's own decoration. A plain, bold or italic run and the remainder
+  carry the base style's decoration, so a ticked row keeps its
+  strikethrough there; a heading run and an underline-marked run carry
+  none of it, because `styleForRun` replaces the decoration for those,
+  and a ticked row composing in one shows the underline alone, as it
+  shows no strikethrough there when not composing either.
+- **It draws the text in one style.** Calling `super` for the composing
+  case loses every mark.
+
+A word already carrying the underline mark draws one underline while
+composing, not two: both sit in the same place. During the one-turn
+window where the runs and the text disagree the region is still drawn,
+over the text as it stands — it is the field's, not the core's. A
+read-only field never draws it: `withComposing` is false there, and the
+lock clears the region anyway.
+
+The spell-check path in `EditableTextState.buildTextSpan` bypasses the
+controller altogether, marks and region alike. No field here configures
+spell check; one that does draws neither.
+
 ## The caret is held before somebody else's edit can land
 
 ```yaml
