@@ -720,15 +720,30 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// equal ranks; otherwise, `previous` the last of its twins included,
     /// only the moved note is written.
     ///
+    /// **A neighbour nobody has placed**, a note carrying no rank, which
+    /// the manual order stands before every ranked one, is no bound to
+    /// mint against. The move then ranks every such note in the account,
+    /// archived and trashed ones included, in the id order the views show
+    /// them, below the lowest rank the account holds, with the moved note
+    /// directly after `previous` when nobody placed it, else directly
+    /// before `next`: the checklist's way with a line that has no rank.
+    /// In the manual order each keeps its place against every other note,
+    /// so only the moved one moves, and the next drop there is an
+    /// ordinary one; a rank write is an edit, so the Last edited sort
+    /// reads every note ranked as edited at the drop. A ranked `previous`
+    /// before such a `next` does not ascend, and the note lands after
+    /// `previous` as above.
+    ///
     /// **The three notes, their ranks, the order and every row the move
     /// writes are one transaction** ([`SyncEngine::checked_write`]): what
     /// the move reads is what it writes against, and a fault midway
-    /// stores no row. A twin open in an editor is ranked in its session
-    /// inside the closure; a rollback does not undo that, so the rank
-    /// lands with the note's next write, as after any failed write to an
-    /// open note. A note named here that this device does not hold
-    /// is the answer — the moved note first, then `previous`, then
-    /// `next` — read in that same transaction, and nothing is written.
+    /// stores no row. A note it ranks that is open in an editor, a twin
+    /// or one nobody placed, is ranked in its session inside the closure;
+    /// a rollback does not undo that, so the rank lands with the note's
+    /// next write, as after any failed write to an open note. A note
+    /// named here that this device does not hold is the answer — the
+    /// moved note first, then `previous`, then `next` — read in that same
+    /// transaction, and nothing is written.
     ///
     /// [`SyncEngine::checked_write`]: keepclone_sync::SyncEngine::checked_write
     pub fn move_note(
@@ -915,16 +930,71 @@ impl Placing<'_, '_> {
     ) -> Result<(), AccountError> {
         let lower = self.rank_of(previous)?;
         let upper = self.rank_of(next)?;
-        match (previous, lower, upper) {
-            (Some(previous), Some(lower), Some(upper)) if lower >= upper => {
-                self.move_after(note_id, previous, &lower)
+        match (previous, &lower, &upper) {
+            (Some(previous), Neighbour::Ranked(lower), upper)
+                if !upper.ranked_above(lower) =>
+            {
+                self.move_after(note_id, previous, lower)
             }
-            (_, lower, upper) => self.write_rank_between(
-                note_id,
-                lower.as_deref(),
-                upper.as_deref(),
-            ),
+            (_, Neighbour::Unplaced, _)
+            | (_, Neighbour::End, Neighbour::Unplaced) => {
+                self.place_among_unplaced(note_id, previous, next)
+            }
+            _ => self.write_rank_between(note_id, lower.rank(), upper.rank()),
         }
+    }
+
+    /// Ranks every note nobody has placed, the moved one among them,
+    /// below every rank in the account: directly after `previous` when
+    /// nobody placed it, else directly before `next`. The checklist's
+    /// way with a line that has no rank (D16): such a note has nothing to
+    /// place against, so it is ranked with the note placed beside it.
+    ///
+    /// **The run is the whole account's**, archived and trashed notes
+    /// included, in id order, the order every manual view shows it in:
+    /// in the manual order each note keeps its place against every
+    /// other, and one the view hides does not come back ahead of the run.
+    fn place_among_unplaced(
+        &mut self,
+        note_id: &str,
+        previous: Option<&str>,
+        next: Option<&str>,
+    ) -> Result<(), AccountError> {
+        let (mut run, lowest) = self.unplaced_run(note_id)?;
+        let at = |id: Option<&str>| {
+            id.and_then(|id| run.iter().position(|placed| placed == id))
+        };
+        let slot = at(previous)
+            .map(|found| found + 1)
+            .or_else(|| at(next))
+            .unwrap_or(0);
+        run.insert(slot, note_id.to_owned());
+        let ranks = spread(None, lowest.as_deref(), run.len())?;
+        for (id, rank) in run.iter().zip(ranks) {
+            self.write_rank(id, rank)?;
+        }
+        Ok(())
+    }
+
+    /// Every note but the moved one that nobody has placed, in id order,
+    /// and the lowest rank any other note carries.
+    fn unplaced_run(
+        &mut self,
+        moved_id: &str,
+    ) -> Result<(Vec<String>, Option<String>), AccountError> {
+        let mut run = Vec::new();
+        let mut ranks = Vec::new();
+        for (id, note) in self.checked.notes()? {
+            if id == moved_id {
+                continue;
+            }
+            match rank_in(&note) {
+                Some(rank) => ranks.push(rank),
+                None => run.push(id),
+            }
+        }
+        run.sort();
+        Ok((run, ranks.into_iter().min()))
     }
 
     /// Lands the note directly after `previous`, which carries `rank`,
@@ -1061,20 +1131,52 @@ impl Placing<'_, '_> {
         Ok(())
     }
 
-    /// The rank the named note carries as its row reads, `None` for no
-    /// neighbour and for a neighbour nobody has placed yet.
+    /// What the named neighbour gives a rank to be minted against, as its
+    /// row reads: the end of the order when no note is named, and
+    /// [`Neighbour::Unplaced`] for a note nobody has placed, which is no
+    /// bound at all, so the move ranks it ([`Self::place_among_unplaced`]).
     fn rank_of(
         &mut self,
         note_id: Option<&str>,
-    ) -> Result<Option<String>, AccountError> {
+    ) -> Result<Neighbour, AccountError> {
         let Some(note_id) = note_id else {
-            return Ok(None);
+            return Ok(Neighbour::End);
         };
         let note = self
             .checked
             .note(note_id)?
             .ok_or(AccountError::NoSuchNote)?;
-        Ok(rank_in(&note))
+        Ok(rank_in(&note).map_or(Neighbour::Unplaced, Neighbour::Ranked))
+    }
+}
+
+/// One side of a move's gap.
+enum Neighbour {
+    /// No note: the end of the order.
+    End,
+    /// A note carrying no rank, which the manual order stands before
+    /// every ranked note.
+    Unplaced,
+    Ranked(String),
+}
+
+impl Neighbour {
+    /// The bound a rank is minted against, `None` for none.
+    fn rank(&self) -> Option<&str> {
+        match self {
+            Self::Ranked(rank) => Some(rank),
+            Self::End | Self::Unplaced => None,
+        }
+    }
+
+    /// Whether this neighbour stands after a note ranked `lower` in the
+    /// manual order: the end does, a note nobody placed never does.
+    fn ranked_above(&self, lower: &str) -> bool {
+        match self {
+            Self::End => true,
+            Self::Unplaced => false,
+            Self::Ranked(upper) => upper.as_str() > lower,
+        }
     }
 }
 

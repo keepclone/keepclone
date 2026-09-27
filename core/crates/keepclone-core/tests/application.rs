@@ -1513,6 +1513,251 @@ fn settle(account: &TwoDevices, here: &mut Shell, there: &mut Shell) {
     sync(here);
 }
 
+/// Notes titled `titles` that carry no rank, as a record this build did
+/// not write can leave them, in the order a view shows them: by id.
+fn unplaced_notes(device: &mut Device, titles: &[&str]) -> Vec<String> {
+    let mut note_ids: Vec<String> = titles
+        .iter()
+        .map(|title| {
+            let note_id = titled_note(device, title);
+            device.set_note_meta(&note_id, MetaKey::Rank, None).unwrap();
+            note_id
+        })
+        .collect();
+    note_ids.sort();
+    note_ids
+}
+
+/// Whether the note carries a rank on this device, read under the shell.
+fn carries_a_rank(shell: Shell, note_id: &str) -> (Shell, bool) {
+    let mut account = shell.into_account();
+    let meta = account.note(note_id).unwrap().meta;
+    let ranked = matches!(meta.get(&MetaKey::Rank), Some(MetaValue::Text(_)));
+    (keepclone_core::Application::new(account), ranked)
+}
+
+fn set_archived(shell: &mut Shell, note_id: &str, archived: bool) {
+    let note_id = note_id.to_owned();
+    send(shell, Command::SetArchived { note_id, archived });
+}
+
+#[test]
+fn a_drop_between_two_notes_nobody_placed_lands_between_them() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let low = ranked_note(&mut device, "low", "g");
+    let high = ranked_note(&mut device, "high", "u");
+    let unplaced = unplaced_notes(&mut device, &["one", "two", "three"]);
+    let moved = ranked_note(&mut device, "moved", "c");
+    let mut shell = keepclone_core::Application::new(device);
+    let [first, second, third] = [&unplaced[0], &unplaced[1], &unplaced[2]];
+
+    let answer =
+        send(&mut shell, moved_between(&moved, Some(first), Some(second)));
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    assert_eq!(answer, Reply::Done);
+    let expected = [first, &moved, second, third, &low, &high];
+    assert_eq!(after, expected.map(String::clone).to_vec());
+}
+
+#[test]
+fn a_drop_before_the_first_note_nobody_placed_lands_first() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let low = ranked_note(&mut device, "low", "g");
+    let high = ranked_note(&mut device, "high", "u");
+    let unplaced = unplaced_notes(&mut device, &["one", "two"]);
+    let moved = ranked_note(&mut device, "moved", "c");
+    let mut shell = keepclone_core::Application::new(device);
+    let [first, second] = [&unplaced[0], &unplaced[1]];
+
+    let answer = send(&mut shell, moved_between(&moved, None, Some(first)));
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    assert_eq!(answer, Reply::Done);
+    let expected = [&moved, first, second, &low, &high];
+    assert_eq!(after, expected.map(String::clone).to_vec());
+}
+
+/// The pinned section holds only notes nobody placed, so the drop after
+/// the last of them names no next note. Where it landed shows once the
+/// notes are unpinned and stand in one section with the ranked ones.
+#[test]
+fn a_drop_after_the_last_note_nobody_placed_stands_before_every_ranked_one() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let low = ranked_note(&mut device, "low", "g");
+    let high = ranked_note(&mut device, "high", "u");
+    let unplaced = unplaced_notes(&mut device, &["one", "two"]);
+    let moved = ranked_note(&mut device, "moved", "x");
+    for note_id in [&unplaced[0], &unplaced[1], &moved] {
+        pinned(&mut device, note_id);
+    }
+    let mut shell = keepclone_core::Application::new(device);
+    let [first, second] = [&unplaced[0], &unplaced[1]];
+
+    let answer = send(&mut shell, moved_between(&moved, Some(second), None));
+    let pinned_after =
+        fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    for note_id in [first, second, &moved] {
+        let note_id = note_id.clone();
+        send(
+            &mut shell,
+            Command::SetPinned {
+                note_id,
+                pinned: false,
+            },
+        );
+    }
+    let unpinned = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    assert_eq!(answer, Reply::Done);
+    let expected = [first, second, &moved, &low, &high].map(String::clone);
+    assert_eq!(pinned_after, expected.to_vec());
+    assert_eq!(unpinned, expected.to_vec());
+}
+
+/// A ranked `previous` before a note nobody placed does not ascend in
+/// the manual order, where such a note leads: a view a pass changed
+/// under the drag. The note lands after `previous`, as B077 lands any
+/// pair out of order, and not past every rank.
+#[test]
+fn a_drop_after_a_ranked_note_before_one_nobody_placed_lands_after_it() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let low = ranked_note(&mut device, "low", "g");
+    let middle = ranked_note(&mut device, "middle", "k");
+    let high = ranked_note(&mut device, "high", "u");
+    let unplaced = unplaced_notes(&mut device, &["one", "two"]);
+    let moved = ranked_note(&mut device, "moved", "c");
+    let mut shell = keepclone_core::Application::new(device);
+    let [first, second] = [&unplaced[0], &unplaced[1]];
+
+    let answer =
+        send(&mut shell, moved_between(&moved, Some(&low), Some(first)));
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    assert_eq!(answer, Reply::Done);
+    let expected = [first, second, &low, &moved, &middle, &high];
+    assert_eq!(after, expected.map(String::clone).to_vec());
+}
+
+fn without(order: &[String], note_id: &str) -> Vec<String> {
+    order.iter().filter(|id| *id != note_id).cloned().collect()
+}
+
+#[test]
+fn ranking_the_notes_nobody_placed_moves_no_other_note_in_any_view() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let low = ranked_note(&mut device, "low", "g");
+    let filed = ranked_note(&mut device, "filed", "p");
+    ranked_note(&mut device, "high", "u");
+    let titles = ["one", "two", "three", "four", "five"];
+    let unplaced = unplaced_notes(&mut device, &titles);
+    for note_id in [&unplaced[1], &unplaced[3], &filed, &low] {
+        archived(&mut device, note_id);
+    }
+    let moved = ranked_note(&mut device, "moved", "c");
+    let mut shell = keepclone_core::Application::new(device);
+    let notes = |shell: &mut Shell| {
+        fresh_ids(shell, ViewSort::Manual, ViewFilter::Notes)
+    };
+    let archive = |shell: &mut Shell| {
+        fresh_ids(shell, ViewSort::Manual, ViewFilter::Archive)
+    };
+    let (notes_before, archive_before) =
+        (notes(&mut shell), archive(&mut shell));
+
+    let dropped = moved_between(&moved, Some(&unplaced[0]), Some(&unplaced[2]));
+    let answer = send(&mut shell, dropped);
+    let (notes_after, archive_after) = (notes(&mut shell), archive(&mut shell));
+
+    assert_eq!(answer, Reply::Done);
+    assert_eq!(
+        without(&notes_after, &moved),
+        without(&notes_before, &moved)
+    );
+    assert_eq!(archive_after, archive_before);
+    assert_eq!(notes_after[1], moved);
+}
+
+/// The run is the account's, never the view's: a note the view hides
+/// and nobody placed, archived or in the trash, is ranked with the
+/// others, so it does not lead them once it is back.
+#[test]
+fn a_hidden_note_nobody_placed_keeps_its_place_between_its_neighbours() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let low = ranked_note(&mut device, "low", "g");
+    let titles = ["one", "two", "three", "four"];
+    let unplaced = unplaced_notes(&mut device, &titles);
+    let [first, filed, binned, last] =
+        [&unplaced[0], &unplaced[1], &unplaced[2], &unplaced[3]];
+    archived(&mut device, filed);
+    trashed(&mut device, binned, 1_700_000_000);
+    let moved = ranked_note(&mut device, "moved", "c");
+    let mut shell = keepclone_core::Application::new(device);
+
+    send(&mut shell, moved_between(&moved, Some(first), Some(last)));
+    set_archived(&mut shell, filed, false);
+    let restored = Command::Restore {
+        note_id: binned.clone(),
+    };
+    send(&mut shell, restored);
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    let expected = [first, &moved, filed, binned, last, &low];
+    assert_eq!(after, expected.map(String::clone).to_vec());
+}
+
+/// The note moved is the last of the run by id: left in the run, it
+/// would also be ranked at its own place, after the others.
+#[test]
+fn a_note_nobody_placed_dropped_among_others_lands_where_it_was_dropped() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let low = ranked_note(&mut device, "low", "g");
+    let titles = ["one", "two", "three", "four"];
+    let unplaced = unplaced_notes(&mut device, &titles);
+    let mut shell = keepclone_core::Application::new(device);
+    let [first, second, third, moved] =
+        [&unplaced[0], &unplaced[1], &unplaced[2], &unplaced[3]];
+
+    let answer =
+        send(&mut shell, moved_between(moved, Some(first), Some(second)));
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    assert_eq!(answer, Reply::Done);
+    let expected = [first, moved, second, third, &low];
+    assert_eq!(after, expected.map(String::clone).to_vec());
+}
+
+#[test]
+fn a_drop_between_ranked_notes_ranks_none_nobody_placed() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let low = ranked_note(&mut device, "low", "g");
+    let high = ranked_note(&mut device, "high", "u");
+    let unplaced = unplaced_notes(&mut device, &["one"]);
+    let moved = ranked_note(&mut device, "moved", "c");
+    let mut shell = keepclone_core::Application::new(device);
+
+    let answer =
+        send(&mut shell, moved_between(&moved, Some(&low), Some(&high)));
+    let after = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let (_, ranked) = carries_a_rank(shell, &unplaced[0]);
+
+    assert_eq!(answer, Reply::Done);
+    let expected = [&unplaced[0], &low, &moved, &high].map(String::clone);
+    assert_eq!(after, expected.to_vec());
+    assert!(
+        !ranked,
+        "a note nobody placed was ranked by an ordinary drop"
+    );
+}
+
 // ---- the trash window ---------------------------------------------------
 
 #[test]
