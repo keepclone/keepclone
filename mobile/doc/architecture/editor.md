@@ -78,7 +78,9 @@ automatic:  the answer says the core changed the text beyond the
             and renumbered the lines below — or an operation reshaped
             the checklist's rows, which only the answer can say
 refused:    the core would not take the operation, so the field is
-            showing a character the note does not have
+            showing a character the note does not have — until the
+            read, which sends typing refused for its view again where
+            the note did not move under it
 remote:     a NoteChanged this editor did not send — another device's
             edit landed, or another surface on this device wrote the
             note: the label sheet opened from a chip or the more sheet
@@ -265,14 +267,17 @@ in it.
 
 - **`refresh()` does not take the view**, because it writes no text. Only
   `_show` does, where the field and the number move together.
-- **`Failure.viewOutOfDate` is a reconcile and never a retry.** The view
-  it names is gone and no wait brings it back; reading the note again is
-  the whole answer, and it cannot loop, because that read hands over the
-  view the next operation names. A line- or gap-indexed operation — a
-  tick, a heading, a drag — against a moved view takes the same refusal:
-  the core holds no copy of the text this shell drew, so a line number
-  computed against it cannot be rebased, and no keystroke is ever
-  line-indexed.
+- **`Failure.viewOutOfDate` is a reconcile, and the refused command is
+  never sent as it was.** The view it names is gone and no wait brings
+  it back; reading the note again is the answer, and it cannot loop,
+  because that read hands over the view the next operation names. What
+  was typed is not lost with it: where the note did not move under the
+  typing, the read's view carries it in again, once ("Typing refused
+  for its view is sent again where the note did not move", below). A
+  line- or gap-indexed operation — a tick, a heading, a drag — against a
+  moved view takes the same refusal and only the read: the core holds
+  no copy of the text this shell drew, so a line number computed
+  against it cannot be rebased, and no keystroke is ever line-indexed.
 
 **What this does not close** is a *content* divergence rather than a
 moved offset. A return on a line holding only a list marker deletes the
@@ -296,6 +301,91 @@ What a real keyboard does is the maintainer's by-hand gate: the emulator
 that `U009` ran on never opened a composing region at all — every value
 it reported carried `composing: [-1, -1]`, which by the chain above can
 never restart input.
+
+### Typing refused for its view is sent again where the note did not move
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/open_note_editor.dart
+    - mobile/lib/notes/editor/note_editor_screen.dart
+```
+
+A view is **retired** when the core drops the note's log: a close and
+reopen (the copy review's late `CloseNote`), a `Command.start`, a fork
+reset. Every operation sent from the first refused one to the read
+names that same view, so every one is refused too — a burst, with
+`NoteNotOpen` at its front where the session was closed under it. The
+core is right to refuse (no log relates a retired view to the
+document), and the read that answers it would draw the note without
+the burst: the field is the only record of what was typed. Keep never
+takes back a character a person typed.
+
+So the editor keeps, for the body (rows included) and for the title,
+the text the first typed value refused `ViewOutOfDate` or `NoteNotOpen`
+since the last draw was counted in, and every typed operation refused
+after it, in the order sent. When the reconcile's read stands:
+
+```yaml
+the read's text is that text, in every field the burst touched:
+  nothing moved under it. The read's view is taken without writing
+  the field, and the refused operations are sent again against it,
+  in order and as they were sent: each was counted in that text with
+  the ones before it applied, which is what the new view holds. So a
+  backspace is still a backspace, a burst at two places touches
+  nothing between them (a row there keeps its tick and its id), and
+  the undo steps are the ones the typing made. The read after the
+  answer draws, and finds nothing to write; the caret and the
+  keyboard's region are never touched
+it is not:
+  the note moved — a fork reset, a pass while the note was closed, a
+  replacement whose delete was taken and its insert refused. Nothing
+  is sent into it: an offset counted in text that moved writes the
+  person's words into another device's. The read is drawn, and the
+  screen says "This note changed while you typed. What you typed last
+  could not be placed." with Copy, which puts what the refused
+  operations inserted on the clipboard, the title's before the
+  body's; a burst that only deleted is said without it
+the read hands over the view the last resend named:
+  a core refusing the view it handed over. Said as moved, and nothing
+  is sent a third time: that is the whole bound, with no timer and no
+  count
+```
+
+```text
+SD  a burst refused for a retired view, the note unmoved
+
+ person      shell (field "Oat milk", view 0)          core
+  "!" ──▶ Edit(v0, Insert 8 "!") ──────────────────▶ floor 3: refused
+  "?" ──▶ Edit(v0, Insert 9 "?") ──────────────────▶ refused
+          burst counted in "Oat milk" (body)
+  gap     reconcile: Note ─────────────────────────▶ "Oat milk", v3
+          equal: view := 3, field untouched ("Oat milk!?")
+          Edit(v3, Insert 8 "!") ──────────────────▶ Edited
+          Edit(v3, Insert 9 "?") ──────────────────▶ Edited
+          Note ────────────────────────────────────▶ "Oat milk!?", v3
+          nothing to write
+```
+
+What is sent again is only what the keystroke path drew ahead: a value
+of the body, the title or a row, and a row's return. A button's act, a
+backspace at a row's start (drawn nothing ahead), a caret move, an undo
+or a meta write keeps the read and nothing more. A burst holding a
+value refused for any other reason is repainted as any refusal is: its
+text is in the field and not in the note, so the field is no longer a
+burst over what the refused view counted. A note now in the trash says
+the trash's sentence, and a gone note the gone note's.
+
+**A read that lands on a locked editor draws nothing.** The lock keeps
+the fields as they show, the burst included, so what was lost stays
+there to be copied out ("A read no second read cures ... locks the
+editor", below); drawing the read would clear the lock and write the
+note over the only copy. Nothing is sent past the lock either.
+
+**The sentence is the only copy once the field is drawn.** It is a
+snackbar with an action, so it stays until dismissed, on the app's
+messenger even after the editor closes; a later sentence that replaces
+it, a greyed control's say, takes the typing with it.
 
 ## The controller paints the region the keyboard is composing
 
@@ -593,13 +683,17 @@ The screen must **reopen rather than wedge**: a `NoteNotOpen` sets the
 `notOpen` reconcile, which sends `OpenNote` again, re-reads the note and
 carries on. Once: a read refused `NoteNotOpen` by the reconcile that
 just reopened is not cured by another reopen, and locks the editor as
-any refusal of its read does (below). A refused edit is recovered from
-the same way whatever the failure — `OffsetOutOfRange`, `NoSuchLine`,
-`ViewOutOfDate` and the rest are re-read, with nothing written, and a
-refused `ResolveCaret` leaves the field's caret. What a re-read cannot
-answer ends the asking instead: `NoSuchNote` naming the editor's own
-note closes the screen, and any other refusal of the read itself locks
-the editor where it stands.
+any refusal of its read does (below). The keystrokes the restart
+refused are kept: `NoteNotOpen` before the reopen, `ViewOutOfDate` after
+it, since the reopened log starts past every view drawn before, and the
+reopen's read sends them again where the note did not move ("Typing
+refused for its view is sent again where the note did not move",
+above). Any other refused edit is re-read, with nothing written —
+`OffsetOutOfRange`, `NoSuchLine`, a line-indexed `ViewOutOfDate` and the
+rest — and a refused `ResolveCaret` leaves the field's caret. What a
+re-read cannot answer ends the asking instead: `NoSuchNote` naming the
+editor's own note closes the screen, and any other refusal of the read
+itself locks the editor where it stands.
 
 ## A note in the trash is locked by the read that says so
 
