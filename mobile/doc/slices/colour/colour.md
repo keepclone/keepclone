@@ -1,7 +1,8 @@
 # `colour` — a note's colour, and the sheet it is picked from
 
 What a note's stored hex paints in light and in dark, the one rung a
-control takes over it, and the palette sheet a colour is picked from.
+control — or a picture not drawn yet — takes over it, and the palette
+sheet a colour is picked from.
 `ADR-0033` is the decision: a note stores one `#RRGGBB`, the light
 value, and each brightness renders it; Default is no colour at all.
 

@@ -941,6 +941,8 @@ scaffold         the scheme's surface         surfaceOf(colour)
 app bar          the scheme's                 paints nothing
 bottom strip     paints nothing               paints nothing
 pills, circles   surfaceContainerHighest      controlSurfaceOf(fill)
+picture tile     surfaceContainerHighest,     controlSurfaceOf(fill),
+ waiting/broken   glyph onSurfaceVariant       glyph onSurface
 label chips      no fill                      no fill
 row in the hand  the scaffold's ground        the fill
 sheets           the app's surface            the app's surface
@@ -951,7 +953,11 @@ the controls': `controlSurfaceOf` is the largest step that keeps
 `onSurface` on it clear of 4.5:1 over all eleven swatches in both
 brightnesses (`test/notes/colour/note_palette_contrast_test.dart`), so
 a bar that took a tone as well would leave a control nothing to stand
-out with. No scoped `Theme` carries the colour: it would reach the
+out with. A picture tile that is not drawn yet stands on the same rung
+([A tile, and what it shows](pictures.md#a-tile-and-what-it-shows)):
+it sits on the note directly,
+stacks no third surface, and is a control here, since a tap opens the
+viewer. No scoped `Theme` carries the colour: it would reach the
 sheets opened from the screen too, and the palette's swatches would sit
 on the colour they are compared against. The sheets — Colour, Add,
 More, the label sheet — stay on the app's surface.

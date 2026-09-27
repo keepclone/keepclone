@@ -46,7 +46,10 @@ const _knownControlMisses = {55, 60, 65, 70, 75};
 /// The icon on a control over a coloured note is `onSurface` on
 /// `controlSurfaceOf`, and the step is as large as it may be while that
 /// icon stays readable: the claim is checked over the app's own two
-/// schemes, for every swatch a note can wear.
+/// schemes, for every swatch a note can wear. The pair has a second
+/// reader: a picture tile that is not drawn yet wears the same surface,
+/// and a broken one draws its glyph in `onSurface` on it, so a step
+/// that grows past the ceiling costs that glyph too.
 ///
 /// A colour outside the swatches paints a dark derived at a fixed
 /// lightness, which is the largest at which `onSurface` still clears
@@ -59,7 +62,8 @@ void main() {
     ('dark', AppTheme.dark),
   ]) {
     final colours = theme.colorScheme;
-    test('in $name, an icon on a control over every swatch clears 4.5:1', () {
+    test("in $name, an icon on a control, and a broken picture's glyph, "
+        'over every swatch clear 4.5:1', () {
       for (final swatch in NotePalette.swatches) {
         final fill = NotePalette.surfaceOf(swatch.value, colours.brightness)!;
         final control = NotePalette.controlSurfaceOf(fill, colours);

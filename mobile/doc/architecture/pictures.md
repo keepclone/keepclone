@@ -135,10 +135,28 @@ as after** and `NoteCardMetrics` never hears about a download.
 | What the load answers | What the tile draws |
 |---|---|
 | the bytes | the picture, `BoxFit.cover` |
-| nothing yet, in flight | a flat `surfaceContainerHighest` box — never a spinner |
+| nothing yet, in flight | a flat box on the note's rung (below) — never a spinner |
 | `blobNotYetStored`, `pictureUnreadable`, offline, anything else | the same box |
 | `blobDeleted` | the same box, logged nothing; the core drops the picture from the list |
 | `blobAddressMismatch` | `Icons.broken_image_outlined`, "This image cannot be displayed", logged severe |
+
+**A tile that is not a picture yet wears the note's rung.** On a
+coloured note the box is `NotePalette.controlSurfaceOf(fill)`, the one
+step ADR-0033 leaves over a coloured note, and the broken glyph is
+`onSurface`, the pair the palette's contrast test holds at 4.5:1 for
+every swatch in both brightnesses (`onSurfaceVariant` there falls to
+about 3.4:1, Fog in dark). On Default the box is the scheme's
+`surfaceContainerHighest` and the glyph `onSurfaceVariant`. A grey
+box on a coloured note would be a hole cut out of the colour; Keep
+draws a loading tile in a shade of the note instead. A tile stands on
+the note directly, so it stacks no third surface, and in the editor it
+is a control: a tap opens the viewer.
+
+The tile is **handed** that surface (`AttachmentTile.surface`, through
+the editor's `NoteCollage` and `AttachmentGrid`, and the card's
+`ReservedAttachmentBoxes`), null for Default: this slice may not reach
+`colour/`, and the editor and the card already resolve the note's
+fill. The surface is paint and never a term in the box.
 
 **A picture the account deleted is not drawn at all** (ADR-0014, "What
 a device draws"). On a device holding no bytes for it, the core leaves
