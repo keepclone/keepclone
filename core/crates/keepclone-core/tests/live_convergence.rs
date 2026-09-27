@@ -27,7 +27,7 @@ use keepclone_core::{
     Account, LabelEntry, LabelPurge, MetaKey, MetaValue, NoteOperation,
 };
 use keepclone_sync::NativeHttp;
-use live_support::{LiveAccount, TestClock, UNREACHABLE_URL};
+use live_support::{LiveAccount, LiveDevice, TestClock, UNREACHABLE_URL};
 use serde_json::Value;
 
 type Device = Account<NativeHttp, TestClock>;
@@ -46,6 +46,8 @@ struct Pair {
     phone: Device,
     laptop_clock: TestClock,
     phone_clock: TestClock,
+    /// The two database files; last, so they go after the accounts.
+    _files: [LiveDevice; 2],
 }
 
 impl Pair {
@@ -53,11 +55,16 @@ impl Pair {
         let live = LiveAccount::create().await;
         let laptop_clock = TestClock::at(DAY_ZERO);
         let phone_clock = TestClock::at(DAY_ZERO);
+        let laptop_file = live.enrol("laptop").await;
+        let laptop = laptop_file.open_on(&laptop_clock);
+        let phone_file = live.enrol("phone").await;
+        let phone = phone_file.open_on(&phone_clock);
         Self {
-            laptop: live.enrol("laptop").await.open_on(&laptop_clock),
-            phone: live.enrol("phone").await.open_on(&phone_clock),
+            laptop,
+            phone,
             laptop_clock,
             phone_clock,
+            _files: [laptop_file, phone_file],
         }
     }
 
@@ -423,13 +430,15 @@ async fn a_device_renamed_on_one_device_reaches_the_other() {
 async fn a_fresh_device_finds_the_labels_and_devices_through_the_settings() {
     let live = LiveAccount::create().await;
     let clock = TestClock::at(DAY_ZERO);
-    let mut laptop = live.enrol("laptop").await.open_on(&clock);
+    let laptop_device = live.enrol("laptop").await;
+    let mut laptop = laptop_device.open_on(&clock);
     let work = laptop.create_label("work").unwrap().unwrap();
     laptop.rename_device("laptop", "ThinkPad").unwrap();
     clock.advance(CADENCE);
     pass(&mut laptop).await;
 
-    let mut fresh = live.enrol("fresh").await.open_on(&clock);
+    let fresh_device = live.enrol("fresh").await;
+    let mut fresh = fresh_device.open_on(&clock);
     let outcome = fresh.bootstrap().await.unwrap();
 
     assert_eq!(outcome, PassOutcome::Completed);
@@ -530,6 +539,8 @@ struct Stale {
     laptop: Device,
     phone: Device,
     id: String,
+    /// The two database files; last, so they go after the accounts.
+    _files: [LiveDevice; 2],
 }
 
 async fn a_laptop_offline_since_day_zero(phone_away_days: i64) -> Stale {
@@ -538,7 +549,8 @@ async fn a_laptop_offline_since_day_zero(phone_away_days: i64) -> Stale {
     let phone_clock = TestClock::at(DAY_ZERO);
     let laptop_device = live.enrol("laptop").await;
     let mut laptop = laptop_device.open_on(&laptop_clock);
-    let mut phone = live.enrol("phone").await.open_on(&phone_clock);
+    let phone_device = live.enrol("phone").await;
+    let mut phone = phone_device.open_on(&phone_clock);
     let id = written_note(&mut laptop, &["list"]);
     pass(&mut laptop).await;
     pass(&mut phone).await;
@@ -564,6 +576,7 @@ async fn a_laptop_offline_since_day_zero(phone_away_days: i64) -> Stale {
         laptop: laptop_device.open_on(&laptop_clock),
         phone,
         id,
+        _files: [laptop_device, phone_device],
     }
 }
 
@@ -604,7 +617,9 @@ fn checkpoint_seq(log: &[Value], record_id: &str) -> Option<i64> {
 #[tokio::test]
 #[ignore = "needs a backend: KEEPCLONE_SERVER_URL"]
 async fn a_device_back_after_the_horizon_keeps_its_edit_as_a_copy() {
+    // The files first: a pattern's bindings drop last to first.
     let Stale {
+        _files,
         live: _live,
         mut laptop,
         mut phone,
@@ -638,7 +653,9 @@ async fn a_device_back_after_the_horizon_keeps_its_edit_as_a_copy() {
 #[tokio::test]
 #[ignore = "needs a backend: KEEPCLONE_SERVER_URL"]
 async fn a_device_behind_within_the_horizon_merges_with_no_copy() {
+    // The files first: a pattern's bindings drop last to first.
     let Stale {
+        _files,
         live: _live,
         mut laptop,
         mut phone,
@@ -671,8 +688,10 @@ async fn an_edit_flushed_after_a_purge_elsewhere_comes_back_as_a_copy() {
     let live = LiveAccount::create().await;
     let laptop_clock = TestClock::at(DAY_ZERO);
     let phone_clock = TestClock::at(DAY_ZERO);
-    let mut laptop = live.enrol("laptop").await.open_on(&laptop_clock);
-    let mut phone = live.enrol("phone").await.open_on(&phone_clock);
+    let laptop_device = live.enrol("laptop").await;
+    let mut laptop = laptop_device.open_on(&laptop_clock);
+    let phone_device = live.enrol("phone").await;
+    let mut phone = phone_device.open_on(&phone_clock);
     let id = written_note(&mut laptop, &["list"]);
     pass(&mut laptop).await;
     pass(&mut phone).await;

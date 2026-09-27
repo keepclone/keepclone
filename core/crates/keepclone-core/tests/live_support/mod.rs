@@ -16,9 +16,9 @@
 #[path = "../support/mod.rs"]
 mod support;
 
-use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use keepclone_core::{
     Account, Clock, DEVICE_TOKEN_ENTRY, Enrolment, KEYRING_ENTRY, ServerConfig,
@@ -29,7 +29,7 @@ use keepclone_crypto::record_envelope::open_record;
 use keepclone_sync::{Carries, Http, Method, NativeHttp, Request};
 use serde_json::{Value, json};
 
-pub use support::FakeSecureStore;
+pub use support::{FakeSecureStore, TemporaryDatabase};
 
 const APP_VERSION: &str = "live-test";
 /// A port nothing listens on: a device offline.
@@ -90,8 +90,8 @@ impl LiveAccount {
     pub async fn create() -> Self {
         let url = server_url();
         let secrets = FakeSecureStore::new();
-        let location = temporary_location("first");
-        let mut lifecycle = enrolment(&location, &secrets);
+        let database = temporary_database("first");
+        let mut lifecycle = enrolment(database.path(), &secrets);
         let created = lifecycle
             .create_account(&url)
             .await
@@ -116,8 +116,8 @@ impl LiveAccount {
     /// `name` is what the test calls it, and names its database file.
     pub async fn enrol(&self, name: &str) -> LiveDevice {
         let secrets = FakeSecureStore::new();
-        let location = temporary_location(name);
-        enrolment(&location, &secrets)
+        let database = Rc::new(temporary_database(name));
+        enrolment(database.path(), &secrets)
             .enrol(&self.url, &self.api_key, Some(&self.recovery_code))
             .await
             .expect("the server enrols the device");
@@ -128,7 +128,7 @@ impl LiveAccount {
             url: self.url.clone(),
             token,
             keyring_json: self.keyring_json.clone(),
-            location,
+            database,
             secrets,
         }
     }
@@ -150,7 +150,7 @@ impl LiveAccount {
             url: self.url.clone(),
             token,
             keyring_json: self.keyring_json.clone(),
-            location: device.location.clone(),
+            database: Rc::clone(&device.database),
             secrets: device.secrets.clone(),
         }
     }
@@ -162,19 +162,21 @@ pub struct LiveDevice {
     url: String,
     token: String,
     keyring_json: String,
-    location: String,
+    /// Shared with the same device enrolled again, so the file goes when
+    /// the last of them is done.
+    database: Rc<TemporaryDatabase>,
     secrets: FakeSecureStore,
 }
 
 impl LiveDevice {
     pub fn open(&self) -> Account {
-        let storage = Storage::open(&self.location).unwrap();
+        let storage = Storage::open(self.database.path()).unwrap();
         Account::open(storage, &self.keyring_json, self.server(&self.url))
             .unwrap()
     }
 
     pub fn open_at(&self, base_url: &str) -> Account {
-        let storage = Storage::open(&self.location).unwrap();
+        let storage = Storage::open(self.database.path()).unwrap();
         Account::open(storage, &self.keyring_json, self.server(base_url))
             .unwrap()
     }
@@ -189,7 +191,7 @@ impl LiveDevice {
         clock: &TestClock,
         base_url: &str,
     ) -> Account<NativeHttp, TestClock> {
-        let storage = Storage::open(&self.location).unwrap();
+        let storage = Storage::open(self.database.path()).unwrap();
         Account::open_with(
             storage,
             &self.keyring_json,
@@ -203,7 +205,7 @@ impl LiveDevice {
     /// This device's lifecycle, for a test about signing out or opening
     /// the account the way a shell does.
     pub fn enrolment(&self) -> Enrolment<NativeHttp, FakeSecureStore> {
-        enrolment(&self.location, &self.secrets)
+        enrolment(self.database.path(), &self.secrets)
     }
 
     pub fn secrets(&self) -> &FakeSecureStore {
@@ -211,7 +213,7 @@ impl LiveDevice {
     }
 
     pub fn storage(&self) -> Storage {
-        let mut storage = Storage::open(&self.location).unwrap();
+        let mut storage = Storage::open(self.database.path()).unwrap();
         storage.migrate().unwrap();
         storage
     }
@@ -227,13 +229,13 @@ impl LiveDevice {
     /// The same device's database, copied as it is now: a second process
     /// that owes exactly what this one owes.
     pub fn copied(&self) -> LiveDevice {
-        let location = temporary_location("copy");
-        std::fs::copy(&self.location, &location).unwrap();
+        let database = temporary_database("copy");
+        std::fs::copy(self.database.path(), database.path()).unwrap();
         LiveDevice {
             url: self.url.clone(),
             token: self.token.clone(),
             keyring_json: self.keyring_json.clone(),
-            location,
+            database: Rc::new(database),
             secrets: self.secrets.clone(),
         }
     }
@@ -243,7 +245,7 @@ impl LiveDevice {
     /// searches them with a name it expects to find as its control.
     /// Read it with the account closed: what is uncommitted is not here.
     pub fn stored_bytes(&self) -> Vec<u8> {
-        std::fs::read(&self.location).expect("the device's database file")
+        std::fs::read(self.database.path()).expect("the device's database file")
     }
 
     /// Every row the server holds, opened with the account's keys: the
@@ -322,19 +324,8 @@ async fn call(
     serde_json::from_slice(&response.body).ok()
 }
 
-static NEXT_FILE: AtomicU32 = AtomicU32::new(0);
-
-pub fn temporary_location(name: &str) -> String {
-    let number = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-    let path: PathBuf = std::env::temp_dir().join(format!(
-        "keepclone-live-{}-{name}-{number}.sqlite",
-        std::process::id()
-    ));
-    // The write-ahead log and its index are files beside the database,
-    // and a stale one left by an earlier run would be read as this
-    // database's own, so all three go.
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
-    }
-    path.to_str().unwrap().to_owned()
+/// A database file for the device the test calls `name`, removed with
+/// its log when the last holder is done.
+pub fn temporary_database(name: &str) -> TemporaryDatabase {
+    TemporaryDatabase::new(&format!("keepclone-live-{name}"))
 }

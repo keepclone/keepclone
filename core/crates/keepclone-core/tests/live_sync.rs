@@ -45,8 +45,10 @@ async fn pass(account: &mut Account) {
 #[ignore = "needs a backend: KEEPCLONE_SERVER_URL"]
 async fn concurrent_edits_of_different_keys_reach_both_devices() {
     let live = LiveAccount::create().await;
-    let mut laptop = live.enrol("laptop").await.open();
-    let mut phone = live.enrol("phone").await.open();
+    let laptop_device = live.enrol("laptop").await;
+    let mut laptop = laptop_device.open();
+    let phone_device = live.enrol("phone").await;
+    let mut phone = phone_device.open();
     set(&mut laptop, "theme", "light");
     pass(&mut laptop).await;
     pass(&mut phone).await;
@@ -67,8 +69,10 @@ async fn concurrent_edits_of_different_keys_reach_both_devices() {
 #[ignore = "needs a backend: KEEPCLONE_SERVER_URL"]
 async fn concurrent_edits_of_one_key_leave_one_value_on_both_devices() {
     let live = LiveAccount::create().await;
-    let mut laptop = live.enrol("laptop").await.open();
-    let mut phone = live.enrol("phone").await.open();
+    let laptop_device = live.enrol("laptop").await;
+    let mut laptop = laptop_device.open();
+    let phone_device = live.enrol("phone").await;
+    let mut phone = phone_device.open();
     set(&mut laptop, "theme", "light");
     pass(&mut laptop).await;
     pass(&mut phone).await;
@@ -88,7 +92,8 @@ async fn concurrent_edits_of_one_key_leave_one_value_on_both_devices() {
 #[ignore = "needs a backend: KEEPCLONE_SERVER_URL"]
 async fn a_fresh_device_reads_the_settings_from_a_checkpoint_and_its_tail() {
     let live = LiveAccount::create().await;
-    let mut laptop = live.enrol("laptop").await.open();
+    let laptop_device = live.enrol("laptop").await;
+    let mut laptop = laptop_device.open();
     set(&mut laptop, "theme", "dark");
     pass(&mut laptop).await;
     set(&mut laptop, "language", "de");
@@ -147,8 +152,10 @@ async fn a_replayed_push_stores_nothing_new_and_retires_its_row() {
 #[ignore = "needs a backend: KEEPCLONE_SERVER_URL"]
 async fn a_record_deleted_on_one_device_is_gone_on_the_other() {
     let live = LiveAccount::create().await;
-    let mut laptop = live.enrol("laptop").await.open();
-    let mut phone = live.enrol("phone").await.open();
+    let laptop_device = live.enrol("laptop").await;
+    let mut laptop = laptop_device.open();
+    let phone_device = live.enrol("phone").await;
+    let mut phone = phone_device.open();
     set(&mut laptop, "theme", "dark");
     pass(&mut laptop).await;
     pass(&mut phone).await;

@@ -21,6 +21,9 @@
 //! unset or the server does not answer.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../keepclone-storage/tests/support/temporary_database.rs"]
+mod temporary_database;
+
 use keepclone_core::application::{
     Command, CoreEvent, Failure, PassEnded, Reply,
 };
@@ -80,28 +83,20 @@ fn server_url() -> String {
         .to_owned()
 }
 
-static NEXT_FILE: std::sync::atomic::AtomicU32 =
-    std::sync::atomic::AtomicU32::new(0);
-
-/// A database file of its own, for one device. The write-ahead log and
-/// its index are files beside it, and a stale one left by an earlier run
-/// would be read as this database's own, so all three go.
-fn location(name: &str) -> String {
-    let number = NEXT_FILE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "keepclone-live-session-{}-{name}-{number}.sqlite",
-        std::process::id()
-    ));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
-    }
-    path.to_str().unwrap().to_owned()
+/// A database file of its own, for the device the test calls `name`:
+/// test support, with the standard library alone behind it.
+fn database(name: &str) -> temporary_database::TemporaryDatabase {
+    let prefix = format!("keepclone-live-session-{name}");
+    temporary_database::TemporaryDatabase::new(&prefix)
 }
 
 /// One device's session over the platform's HTTP client and clock —
 /// the defaulted constructor, which is the whole claim.
-fn session(name: &str, secrets: &Keychain) -> Session<Keychain> {
-    let storage = Storage::open(&location(name)).unwrap();
+fn session(
+    database: &temporary_database::TemporaryDatabase,
+    secrets: &Keychain,
+) -> Session<Keychain> {
+    let storage = Storage::open(database.path()).unwrap();
     Session::new(storage, secrets.clone()).expect("the database opens")
 }
 
@@ -110,7 +105,8 @@ fn session(name: &str, secrets: &Keychain) -> Session<Keychain> {
 async fn the_facade_alone_gets_a_device_from_an_address_to_an_open_account() {
     let url = server_url();
     let secrets = Keychain::default();
-    let mut shell = session("first", &secrets);
+    let first = database("first");
+    let mut shell = session(&first, &secrets);
 
     let (reply, events) = shell.dispatch(1, Command::Start).await;
     assert!(matches!(reply, Reply::Started), "{reply:?}");
@@ -216,7 +212,8 @@ async fn the_facade_alone_gets_a_device_from_an_address_to_an_open_account() {
 async fn the_kit_a_device_shows_is_what_the_next_device_joins_with() {
     let url = server_url();
     let secrets = Keychain::default();
-    let mut shell = session("kit", &secrets);
+    let kit = database("kit");
+    let mut shell = session(&kit, &secrets);
 
     let (reply, _) = shell
         .dispatch(
@@ -269,7 +266,8 @@ async fn the_kit_a_device_shows_is_what_the_next_device_joins_with() {
 
     // A second device, joining on what the kit carries.
     let joining = Keychain::default();
-    let mut arrival = session("second", &joining);
+    let second = database("second");
+    let mut arrival = session(&second, &joining);
     let (reply, _) = arrival
         .dispatch(
             1,

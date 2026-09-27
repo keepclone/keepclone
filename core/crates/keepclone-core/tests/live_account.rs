@@ -24,27 +24,28 @@ use keepclone_core::{
 };
 use keepclone_sync::NativeHttp;
 use live_support::{
-    FakeSecureStore, TestClock, enrolment, server_url, temporary_location,
+    FakeSecureStore, TemporaryDatabase, TestClock, enrolment, server_url,
+    temporary_database,
 };
 
 /// One device with nothing on it yet: a database location and an empty
 /// secret store, which is all a shell has before anyone types an
 /// address.
 struct Device {
-    location: String,
+    database: TemporaryDatabase,
     secrets: FakeSecureStore,
 }
 
 impl Device {
     fn new(name: &str) -> Self {
         Self {
-            location: temporary_location(name),
+            database: temporary_database(name),
             secrets: FakeSecureStore::new(),
         }
     }
 
     fn lifecycle(&self) -> Enrolment<NativeHttp, FakeSecureStore> {
-        enrolment(&self.location, &self.secrets)
+        enrolment(self.database.path(), &self.secrets)
     }
 
     /// The account this device is enrolled on, opened and bootstrapped
@@ -64,7 +65,7 @@ impl Device {
 
     fn storage(&self) -> keepclone_core::Storage {
         let mut storage =
-            keepclone_core::Storage::open(&self.location).unwrap();
+            keepclone_core::Storage::open(self.database.path()).unwrap();
         storage.migrate().unwrap();
         storage
     }
