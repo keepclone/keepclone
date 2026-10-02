@@ -105,6 +105,9 @@ no test task: `backend/tool/smoke_test.py` over HTTP,
 
 - **The user is an experienced developer.** Skip the basics. Explain language
   mechanics only where they bear on the code.
+- **Write plainly.** Literal words, no metaphors, no internal name without a
+  short explanation, few words, one idea per sentence. This holds for
+  everything an agent writes: chat, tasks, results and docs.
 - **Answer in structure, not in prose.** YAML blocks, tables and short lists
   read faster than paragraphs; keep prose for what structure cannot carry —
   a trade-off, a diagnosis, a "why not". They read YAML and code fluently.
@@ -226,6 +229,18 @@ roady task path F048
   them in front of a session here is the cairn plugin, which is why one
   is typed `/cairn:task-create` and not `/task-create`.
   Accepting a task is the maintainer's step and has no skill.
+- **Fold in small findings; file only what matters.** A finding in code
+  the task already touches, fixable with its own test inside the task's
+  boundaries, is fixed in the task and named in one line of its result.
+  One that loses data, freezes the app or blocks a task of the working
+  milestone is filed there. Any other real one is filed with
+  `--milestone none`, saying where it should go. A nit gets one line
+  under "Noticed" in the result, not a task.
+- **A filed task is written for its main stakeholder** — the person
+  using the app, or the maintainer or a developer for docs, tooling and
+  tests. The title says the effect in plain words; the abstract says
+  what goes wrong, for whom and why it matters, in at most three
+  sentences, with a small example where it helps.
 - **Long-term knowledge leaves the task.** ADRs, architecture and
   developer docs in *this* repository hold what outlives the work; the
   plan, log and result stay in the task directory, in the store.
