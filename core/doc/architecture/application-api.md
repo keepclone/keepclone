@@ -892,6 +892,10 @@ were computed against, and one naming a view the core no longer holds —
 or one indexed by a line, which cannot be rebased — is `ViewOutOfDate`,
 with nothing written. There is no retry: the shell reads the note again.
 
+These rules are a decision on record
+([ADR-0043](../../../doc/adr/0043-an-edit-is-counted-in-the-note-the-app-showed.md)),
+binding every shell; what follows here is their detail.
+
 **`view` counts the changes to the open note's text that the shell did
 not make**, in the order the core applied them: one per import that moved
 an offset, one per commit an `Edit` made beyond its first (the marker a

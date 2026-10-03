@@ -311,6 +311,10 @@ trap:
     - mobile/lib/notes/editor/note_editor_screen.dart
 ```
 
+Every shell owes this resend, to the same condition
+([ADR-0043](../../../doc/adr/0043-an-edit-is-counted-in-the-note-the-app-showed.md)
+r6 and r7); this section is how the Flutter shell does it.
+
 A view is **retired** when the core drops the note's log: a close and
 reopen (the copy review's late `CloseNote`), a `Command.start`, a fork
 reset. Every operation sent from the first refused one to the read
