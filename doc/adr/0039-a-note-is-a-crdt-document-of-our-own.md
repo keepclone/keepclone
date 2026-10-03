@@ -10,10 +10,12 @@ built_note: >-
   attributes, a checklist line's key and its placement (parent and
   rank as one value), the one-level view, the empty body, every
   operation, grouped local undo, deltas and checkpoints; the facade
-  edits it and the core's sync carries it (F098). Not built: no shell
-  renders it (F099, F100).
+  edits it and the core's sync carries it (F098), and the phone's
+  shell renders it (F100). Not built: the browser's shell (F099); a
+  change of place still moves the edited time and is an undo step in
+  an open note (r22, U023).
 decided: 2026-09-16
-revised: [2026-09-16, 2026-09-17]
+revised: [2026-09-16, 2026-09-17, 2026-10-03]
 rationale:
   - id: r1
     kind: preference
@@ -166,6 +168,15 @@ rationale:
       one level of nesting: an operation on a nested row treats it as one
       item, whatever the data keeps under it, and the X on a top-level
       row removes it with every item nested under it on screen.
+  - id: r22
+    kind: preference
+    owner: user
+    claim: >-
+      A note's edited time says when what the note holds last changed:
+      its text, pictures, labels, colour, pin or archive. A change of
+      its place in the manual order is not an edit, as a drag in Keep
+      leaves a note's edited time alone, and a place written into an
+      open note is no step of its undo.
 alternatives:
   - name: Keep AppFlowy's JSON canonical, with a strict schema both editors are checked against
     rejected_because: >-
@@ -263,7 +274,8 @@ note:
   title:       plain text CRDT, one line; a pasted newline becomes a space, marks are refused
   meta:        registers, last-writer-wins by Lamport clock then peer id: pinned, archived,
                colour, rank (ADR-0015), trashed_at, created_at, show_checkboxes;
-               updated_at is the max of both sides
+               updated_at, the edited time, is the newest change but a change
+               of rank (r22), the max of both sides
   labels:      add-wins set of label ids (ADR-0017)
   attachments: add-wins set of blob references (ADR-0034's list, as a set)
   body:        one rich text CRDT; every line ends in its \n; an empty body holds no lines
@@ -490,6 +502,20 @@ the reason ADR-0007 gave: the two share a function, and an edge would
 need reasoning this record does not make.
 
 ## Revisions
+
+- **2026-10-03** — **A change of place is not an edit** (r22), the
+  maintainer's call. Every write moved the edited time, so a
+  drag, and every note a drop re-placed, came to the top of the Last
+  edited sort and read as edited just now; a note open during the drop
+  gained an undo step that sent its card to the front. Keep leaves the
+  edited time alone on a drag; that is the one part checked against
+  Keep. Pin, archive, colour and labels go on moving it, the
+  maintainer's choice, unchecked against Keep. `updated_at` is no
+  longer the newest change's timestamp alone (D8 in
+  `core/doc/architecture/document.md`). Stamping a rank change with
+  the note's older time is not shown to be enough: Loro merges a
+  peer's changes within one second under the first one's timestamp,
+  and an edit typed just after a drag has to keep its own time.
 
 - **2026-09-17** — The note reaches the facade and syncs through the core
   (`F098`), with a checkpoint cut at the horizon; the convergence table's
