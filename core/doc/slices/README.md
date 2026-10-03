@@ -62,7 +62,7 @@ both — the facade, and the sync engine, which seals rows and stores them
 The registry's source roots hold `.rs`, `.js`, `.html` and `.toml`
 alongside the generated `.dart`. All of it is owned — a file landing in
 a place no slice claims is the finding worth having — and only the Dart
-is read. The Dart under `mobile/packages/keepclone_core/lib/` is
+and each crate's `Cargo.toml` are read. The Dart under `mobile/packages/keepclone_core/lib/` is
 generated and imports `package:flutter_rust_bridge` alone, so the scan
 finds no crossing there either.
 
