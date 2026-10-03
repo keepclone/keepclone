@@ -30,7 +30,8 @@ flutter:     mobile/.fvmrc — 3.41.9
 rust:        core/rust-toolchain.toml — 1.98.1 with
              aarch64-linux-android and x86_64-linux-android
 cargo-ndk:   4.1.2, installed outside the repository (doc/toolbox.md)
-ndk:         28.2.13676358, named through ANDROID_NDK_HOME rather than
+ndk:         the one flutter.ndkVersion names (app/build.gradle.kts),
+             set as ANDROID_NDK_HOME in the shell rather than
              discovered — cargo-ndk otherwise takes the highest NDK under
              $ANDROID_HOME/ndk, which is the right answer by accident
 abis:        arm64-v8a and x86_64. armeabi-v7a is neither pinned nor
@@ -247,8 +248,7 @@ same command works. Nothing about this is specific to this app: a stock
 ## Running it
 
 ```sh
-cd core && ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 \
-  cargo ndk -t arm64-v8a -t x86_64 \
+cd core && cargo ndk -t arm64-v8a -t x86_64 \
     -o ../mobile/android/app/src/main/jniLibs \
     build --release -p keepclone-flutter
 cd mobile && fvm flutter build apk --release \

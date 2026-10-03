@@ -281,12 +281,14 @@ cairn friction list     # what is waiting to be judged
 
 ## Commits
 
-Keep the commit message short. Do not commit, instead propose a commit message
-to the user. You MUST NOT git push.
+Keep the commit message short. Do not commit unless the maintainer has given
+permission in this session; without it, propose a commit message. A session
+with that permission — a lead, for example — may pass it on to the agents it
+launches, for this repository and the roadmap store. You MUST NOT git push.
 
 ```yml
 commits:
-  commit: never
+  commit: with-permission
   push: never
   propose_commit_message: true
   format: '<type>(<scope>): <subject><\n\n<body>\n\n<footer>'

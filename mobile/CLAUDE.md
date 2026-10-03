@@ -152,7 +152,7 @@ in the root `CLAUDE.md`. Dart specifics:
 * **Assertions:** use `package:checks` (`check(x).equals(y)`), not the
   default matchers. Note `deepEquals` for collections — `equals` on a Map
   or List compares identity and will pass or fail for the wrong reason.
-* **Unit tests:** `package:test`. **Widget tests:** `package:flutter_test`.
+* **Unit and widget tests:** `package:flutter_test`.
 * **`fvm flutter test` must pass with no core library present.** It is
   what a fresh checkout runs, and it runs before anything has been
   cross-built. Inject what the core would answer; never open the native

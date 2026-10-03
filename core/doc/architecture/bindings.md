@@ -17,12 +17,12 @@ bindings/flutter:   flutter_rust_bridge 2.13.0; crate-type cdylib +
 
 ## What is committed, and why
 
-Both generated halves — `frb_generated.rs` and the four Dart files — are
-tracked. `cargo test` and the package's
+Both generated halves — `frb_generated.rs` and the Dart files under
+`lib/src/rust/` — are tracked. `cargo test` and the package's
 `fvm flutter test` then need no generator installed, and the pin lives
 in the generated headers where a mismatch is visible in a diff. The
 cost is a gate line: a task that touches `api.rs` proves regenerating
-changes nothing by hashing the five files before and after (`md5sum`,
+changes nothing by hashing the generated files before and after (`md5sum`,
 because `git status` cannot see a change inside an untracked path).
 `pkg/`, wasm-pack's output, is ignored: it is a build, not a seam.
 
@@ -46,11 +46,11 @@ flutter:
           # names another file; fails, not skips, when it is not built
   regen:  cd mobile/packages/keepclone_core \
               && flutter_rust_bridge_codegen generate
-  phone:  cd core && ANDROID_NDK_HOME=… cargo ndk -t arm64-v8a -t x86_64 \
+  phone:  cd core && cargo ndk -t arm64-v8a -t x86_64 \
               -o ../mobile/android/app/src/main/jniLibs \
               build --release -p keepclone-flutter
-  lint:   cd core && ANDROID_NDK_HOME=… \
-              cargo ndk -t x86_64 clippy -p keepclone-flutter -- -D warnings
+  lint:   cd core && cargo ndk -t x86_64 \
+              clippy -p keepclone-flutter -- -D warnings
           # the only line that compiles src/android.rs at all
 ```
 

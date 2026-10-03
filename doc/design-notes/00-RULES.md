@@ -8,6 +8,11 @@ client. One file, `YYYY-MM-DD-<slug>.md`, with an `Area` field from
 [`../areas.yml`](../areas.yml) and an `Outcome` block naming what it
 produced and what stayed open.
 
+A note records what was thought in its session; its argument and its
+outcome are not rewritten afterwards. Fixing a reference whose target
+moved, or a small slip found later, is fine. When its premises change,
+its line here says so and names the note that replaces it.
+
 - [`2026-08-20-one-conflict-algorithm.md`](2026-08-20-one-conflict-algorithm.md)
   — why concurrent-edit resolution is one algorithm, why the inbound
   case is not one of its cases, and what a copy loses when the note it

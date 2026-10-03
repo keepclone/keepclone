@@ -63,8 +63,12 @@ reads like a connection error is usually a daemon that is not running,
 not a broken test. The build downloads and pins its own JDK, so there is
 nothing else to install.
 
+Gradle answers `UP-TO-DATE` from its cache and runs nothing; a baseline
+uses `./gradlew test --rerun-tasks`.
+
 ```sh
 cd backend && ./gradlew test
+cd backend && ./gradlew test --rerun-tasks
 ```
 
 ### `python3 -m unittest discover -s bin/tests`
@@ -150,8 +154,12 @@ run (a Ctrl-C of `cargo test`, a `SIGKILL`, an abort) drops no guard
 and leaves its files in either place, and the prefix says which suite
 left them; those two are where to look when a disk fills.
 
+For a count, a baseline or a mutation run, add `--no-fail-fast`: the
+plain run stops at the first failing test binary.
+
 ```sh
 cd core && cargo test
+cd core && cargo test --no-fail-fast
 cd core && cargo test -p keepclone-crypto
 cd core && cargo test -p keepclone-core --test golden_path
 ```
@@ -479,13 +487,15 @@ says where each is; the command is run from the package because that
 is where the generator looks for it. Run after any edit to `api.rs`,
 and commit what it wrote — the output is tracked, so `cargo test` needs
 no generator installed and the done gate can ask whether regenerating
-changes anything:
+changes anything. It asks by hashing the generated files from the
+repository root before and after a second run: the two outputs match
+when nothing moved. `git status` cannot answer it while the task's own
+regeneration is still uncommitted.
 
 ```sh
 cd mobile/packages/keepclone_core && flutter_rust_bridge_codegen generate
-cd mobile/packages/keepclone_core && flutter_rust_bridge_codegen generate \
-  && git -C ../../.. status --porcelain core/bindings/flutter \
-       mobile/packages | grep -v '^??' | wc -l        # 0 when nothing moved
+find core/bindings/flutter/src/frb_generated.rs \
+  mobile/packages/keepclone_core/lib/src/rust -type f -exec md5sum {} +
 ```
 
 The generator formats what it writes on both sides itself: a bare
@@ -574,6 +584,18 @@ cd core && cargo build -p keepclone-flutter
 cd mobile/packages/keepclone_core && fvm flutter test
 cd mobile/packages/keepclone_core && fvm flutter analyze
 cd mobile/packages/keepclone_core && fvm dart format .
+```
+
+### `cd mobile && fvm flutter pub get`
+
+**Who** both · **Reference** [`mobile/CLAUDE.md`](../mobile/CLAUDE.md)
+
+Resolves the shell's packages. In a fresh worktree run it first:
+`fvm dart format .` before it warns once per file that it cannot
+resolve `flutter_lints`, and still exits 0.
+
+```sh
+cd mobile && fvm flutter pub get
 ```
 
 ### `cd mobile && fvm flutter analyze`
@@ -732,10 +754,11 @@ cargo ndk --version
 
 Cross-builds the Flutter binding for the shipped ABIs and copies each
 `.so` into the app's `jniLibs/`, which Gradle packs and nothing else
-generates. `armeabi-v7a` is measured but not shipped. `ANDROID_NDK_HOME`
-names the NDK rather than letting `cargo-ndk` take the highest one it
-finds under the SDK, so the build does not move when another NDK is
-installed beside it.
+generates. `armeabi-v7a` is measured but not shipped. `cargo ndk` needs
+`ANDROID_NDK_HOME` set in your shell to the NDK Flutter builds with (the
+one under `$ANDROID_HOME/ndk/` that `flutter.ndkVersion` names) rather
+than letting it take the highest one it finds under the SDK, so the
+build does not move when another NDK is installed beside it.
 
 **`jniLibs/` is stale until this is run.** Gradle does not drive cargo,
 so a Rust change that has not been through this line is simply not in
@@ -744,8 +767,7 @@ edit costs about 11 s to reach the device and restarts the app; Flutter's
 hot reload is Dart-only.
 
 ```sh
-cd core && ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 \
-  cargo ndk -t arm64-v8a -t x86_64 \
+cd core && cargo ndk -t arm64-v8a -t x86_64 \
     -o ../mobile/android/app/src/main/jniLibs \
     build --release -p keepclone-flutter
 file ../mobile/android/app/src/main/jniLibs/arm64-v8a/libkeepclone_flutter.so
@@ -762,11 +784,10 @@ Lints the half of the binding crate the host never compiles.
 past it and `cargo fmt` does not format it: a warning in it survives
 every host line and surfaces only in a cross build. `cargo ndk` takes a
 cargo subcommand, so one ABI is enough to put the Android `cfg` in front
-of clippy.
+of clippy. It reads the same `ANDROID_NDK_HOME` as the row above.
 
 ```sh
-cd core && ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 \
-  cargo ndk -t x86_64 clippy -p keepclone-flutter -- -D warnings
+cd core && cargo ndk -t x86_64 clippy -p keepclone-flutter -- -D warnings
 ```
 
 ### `cd mobile && fvm flutter build apk --release`
@@ -977,8 +998,7 @@ named `keyring` and `device_token` under flutter_secure_storage's
 prefix, each holding ciphertext.
 
 ```sh
-cd core && ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 \
-  cargo ndk -t arm64-v8a -t x86_64 \
+cd core && cargo ndk -t arm64-v8a -t x86_64 \
     -o ../mobile/android/app/src/main/jniLibs build --release -p keepclone-flutter
 cd mobile && fvm flutter build apk --release \
   --target-platform android-arm64,android-x64
@@ -997,6 +1017,38 @@ that pid, which is hot restart without a terminal to type `R` into.
 cd mobile && fvm flutter run -d emulator-5554 --debug --pid-file=/tmp/run.pid
 kill -USR2 $(cat /tmp/run.pid)
 ```
+
+### Driving the emulator by hand
+
+**Who** both · **Reference**
+[`mobile/tool/golden_path_check.py`](../mobile/tool/golden_path_check.py)
+
+What a by-hand device step needs to know; each of these cost a session
+time to find.
+
+- **Name the device.** With a phone attached as well, a plain `adb` call
+  fails with "more than one device/emulator". Give every call
+  `-s emulator-5554`, or the phone's serial.
+- **Offline means removing the reverse.** The app reaches the stack
+  through `adb reverse tcp:8080 tcp:8080`, which switching Wi-Fi and
+  data off does not cut. Remove it with `adb reverse --remove tcp:8080`
+  and put it back afterwards; a connection the app already holds can go
+  on syncing for a while.
+- **The emulator's network throttle does nothing here.**
+  `adb emu network speed gprs` reports success and an upload still runs
+  at full speed. A slow link needs `tc` on the emulator's `eth0` under
+  `adb root`.
+- **`adb shell input text` is unreliable.** The first character typed
+  right after focusing a field is often lost, `#` starts a comment in
+  the device shell, and non-ASCII characters throw. Wait after the tap,
+  send `#` as `KEYCODE_POUND`, and check what the field holds.
+- **Host load causes ANRs.** With the load average above about 10, the
+  app and System UI answer late, taps are lost and ANR dialogs appear,
+  and the golden path's messages then name the server rather than the
+  load. Wait for the load to fall and run again.
+- **Gboard floats while a hardware keyboard is in use**, so a "keyboard
+  open" frame shows no inset. Dock it under Gboard → Physical keyboard →
+  Show on-screen keyboard, and take such frames with taps only.
 
 ### `cd mobile && python3 tool/golden_path_check.py`
 
