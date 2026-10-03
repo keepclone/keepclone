@@ -161,7 +161,8 @@ slice:
       type: list<path>
       description: >
         Repo-relative paths to the pages describing this slice, its own page
-        first. Tracked files, checked: a registry pointing at a page that
+        first. Checked against the working tree, tracked or not, as long as
+        git does not ignore the file: a registry pointing at a page that
         moved is the failure this field is worth having at all.
 
 ###############################################################################
