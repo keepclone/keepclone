@@ -1,17 +1,4 @@
 {
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "if command -v cairn >/dev/null 2>&1; then cairn guard bash; fi"
-          }
-        ]
-      }
-    ]
-  },
   "enabledPlugins": {
     "cairn@cairn": true
   }
