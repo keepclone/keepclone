@@ -8,8 +8,8 @@ built: partial
 built_note: >-
   minting, the manual order and the drag that writes it all ship; the
   rebalance in "Rebalancing" is not built and no task exists for it;
-  "Every note has a rank" is not built either: a note can lack one,
-  and the core repairs none at intake (U023)
+  "Every note has a rank" is not built either: the core's rank is
+  optional, and a pulled note without a valid one is admitted (T112)
 decided: 2026-08-01
 revised: [2026-10-03]
 rationale:
@@ -38,9 +38,10 @@ rationale:
     owner: user
     claim: >-
       Every note has a rank, as a guarantee of the data model rather
-      than a case every reader handles: each path that creates a note
-      writes one in the commit that creates it, and the core gives one
-      to a pulled note that arrives without a rank it can mint against.
+      than a case every reader handles: the rank is a type only a rank
+      the core can mint against fills, so each path that creates a note
+      must write one, and a pulled note without one is a bug, logged as
+      an error and held, never repaired.
 alternatives:
   - name: Integer ranks renumbered on insert
     rejected_because: >-
@@ -59,11 +60,15 @@ alternatives:
     rejected_because: >-
       The stored note still breaks the rule, so every reader has to
       apply the same stand-in, which is the second case again.
-  - name: Hold a note without a rank as a record that cannot be applied
+  - name: Give a pulled note without a valid rank one at intake
     rejected_because: >-
-      The person loses sight of a note over its place in one order.
+      Only a writer other than this core can produce such a note, and
+      none exists; repairing it is a write no command asked for, sent
+      back from every device, and a second rule beside every other
+      field of the note, where a broken note is a bug to see, not to
+      hide.
 depends_on:
-  - ADR-0039#r22
+  - ADR-0024
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0015
 binds:
@@ -97,17 +102,19 @@ user prefers.
 
 A note carries a rank from the commit that creates it: a new note, a
 conflict copy, a note an importer brings in, wherever each places it.
-The core is the only writer of notes, so this holds for every note it
-writes, and concurrent writes of one register still leave one rank.
+The rank is a type that only `rank_between` or a check of a stored
+value can make, and the note's rank is not optional, so a path that
+creates a note without one does not compile. Concurrent writes of the
+register still leave one rank.
 
-A pulled note can break it only if another program wrote it. A note
-whose rank is missing, or one the core would never mint (empty, outside
-`a`-`z`, ending in `a`), is given a rank before every ranked note
-when the pull is applied. That is a write
-no command asked for, sent back once from each device that pulls the
-note, all of them converging on one rank. It costs nothing in any other
-sort only because a change of place is not an edit
-([ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md) r22).
+A pulled note whose rank is missing, or one the core would never mint
+(empty, outside `a`-`z`, ending in `a`), can only come from a writer
+other than this core, and none exists: it is a bug. It is logged as an
+error and the record is held, as
+[ADR-0024](0024-unapplicable-records-are-quarantined.md) holds any
+record this device cannot apply; the note domain is what declares a
+missing rank such a record. The person does not see that note, or its
+newer versions, until the bug is fixed.
 
 The rule covers notes. A checklist line's rank stays minted lazily, as
 [ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md) describes.
@@ -146,7 +153,8 @@ rank write leaves the edited time alone (ADR-0039 r22).
   note without one (F026); the core admitted one, stood it first, and
   made one itself beside a rank it cannot mint against, so every
   reader of the order carried a case the old rule said would not
-  exist. No other build of this app exists, so only another program
-  can write such a note; the maintainer wants the rule kept in the
-  data model, an importer included. The alternatives considered move to
-  `alternatives`.
+  exist. The maintainer wants the rule kept by the type, an importer
+  included, and a pulled note that breaks it treated as the bug it is,
+  the same way as a note any other field of which is broken: no other
+  build of this app exists, so only another program could write one.
+  The alternatives considered move to `alternatives`.

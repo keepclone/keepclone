@@ -63,7 +63,7 @@ record's `## Revisions` section and in git.
 | [0012](0012-blind-append-only-log.md) | The change log records only what the server must know | System | Accepted, built |
 | [0013](0013-deletion-via-tombstone-and-purge.md) | Deletion converges through trashed state; purge is a separate act | System | Accepted, built |
 | [0014](0014-attachments-as-content-addressed-blobs.md) | Attachments are content-addressed blobs, each belonging to one note | System | Accepted, built |
-| [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | System | Accepted, partly built; minting, the manual order and the drag that writes it all ship; the rebalance in "Rebalancing" is not built and no task exists for it; nor is "Every note has a rank" (U023) |
+| [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | System | Accepted, partly built; minting, the manual order and the drag that writes it all ship; the rebalance in "Rebalancing" is not built and no task exists for it; nor is "Every note has a rank" (T112) |
 | [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | System | Accepted, partly built; the server's retention and the core's horizon are built, the history view is F089's |
 | [0017](0017-labels-are-entities.md) | Labels are entities locally; label sync is deferred | System | Superseded by [0018](0018-records-on-the-wire.md) |
 | [0018](0018-records-on-the-wire.md) | Records on the wire; notes, labels and settings are all records | System | Accepted, partly built; every record syncs from the core as a document, no shell syncs through it yet |
