@@ -20,12 +20,15 @@ What the core *is* — one boundary, two bindings — is
 | [`bindings-wasm`](bindings-wasm/bindings-wasm.md) | `bindings/wasm/` | the `wasm-bindgen` crate, and the page and worker that check it in a browser |
 | [`playground`](playground/playground.md) | `playground/` | the note document in a page for review, and the driver that runs the maintainer's scenarios headless |
 
-A slice is a crate. The cut is Cargo's, which is what makes it the one
-component whose registry is a map rather than a rule: `cairn arch check`
-opens `.dart` and `.kt` files and no others, so nothing here reads a `use`
-line. `may_depend_on` records what `Cargo.toml` already enforces — a crate
-cannot reach one its manifest does not name — and a reader gets the graph
-without opening eight manifests.
+A slice is a crate, and the cut is Cargo's: `cairn arch check` reads the
+core's edges from its manifests, not its source. Every path or
+`workspace = true` dependency in a `Cargo.toml` — `[dev-dependencies]`
+aside — is a crossing to the crate it names, written at the manifest's
+line; no `.rs` file is opened, so nothing here reads a `use` line. A crate
+cannot reach one its manifest does not name, which is what makes the
+manifest the record. `may_depend_on` is the rule over it — a dependency
+no edge permits is an error, an edge no manifest carries a notice — and a
+reader gets the graph without opening eight manifests.
 
 ## The edges
 

@@ -200,6 +200,13 @@ dependency:
         slice's screen through the files it names — and on the server it
         is one class.
 
+        A Rust edge is read from `Cargo.toml`, whose grain is the crate, so
+        a Rust `via` names the reached crate's root file
+        (`core/crates/keepclone-crypto/src/lib.rs`, or its `[lib] path`)
+        or a glob covering it (`core/crates/keepclone-crypto/**`). A `via`
+        naming any other file of the crate is gone through by nothing and
+        is reported unused.
+
         An entry naming nothing that exists is a finding. A class is
         resolved against the files the target slice owns under the package
         its name spells, so a port that was renamed or moved is caught on
@@ -261,16 +268,30 @@ imports:
     import that stays inside its own slice is not a crossing and is not
     recorded.
 
-    Language follows the file extension rather than a field here: `.dart`
+    Language follows the file name rather than a field here: `.dart`
     takes the Dart rules and `.kt` the Kotlin ones, so a third component in
     either language is one `registries:` block above and no code change.
     Both are read only at the start of a line, which is what stops a fully
     qualified name in a comment becoming an edge nobody wrote.
 
-    Any other extension is owned and not opened. The core's `.rs`, `.js`
-    and `.html` fall into a slice, so "which slice is this?" is answered
-    for them, but no import is read: its `may_depend_on` is the map, and
-    Cargo's crate graph is what enforces it.
+    Rust is read from its manifests, not its source. Every `Cargo.toml`
+    under a source root is read with `tomllib`, and each path or
+    `workspace = true` dependency in `[dependencies]`,
+    `[build-dependencies]` or either under `[target.'<cfg>']` resolves to
+    the depended-on crate's root file — its `[lib] path`, else
+    `src/lib.rs`. The crossing is written at the manifest's line and
+    reaches that file. A `workspace = true` entry resolves through the
+    workspace root, which may lie outside every source root.
+    `[dev-dependencies]` are not read, for the reason the test roots are
+    exempt. No `.rs` file is opened and no `use` line read: rustc refuses
+    a crate the manifest does not name, so the manifest is the record. A
+    manifest that will not parse, or a dependency that resolves to no
+    crate this tree holds, contributes nothing, and the edge it carried
+    shows as unused.
+
+    Any other extension is owned and not opened. The core's `.js` and
+    `.html` fall into a slice, so "which slice is this?" is answered for
+    them, but no import is read.
 
   reported: >
     error   — an import crossing a boundary no `via` covers and no
