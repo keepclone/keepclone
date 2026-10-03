@@ -74,6 +74,14 @@ is no `depended_on_by`.
 from `cairn adr for <path>`, because the alternative — a list on every
 slice — makes adding one decision an edit to eight files.
 
+**Edges run one way.** Two slices that reach each other, directly or
+through a third, are a design smell, and the rule is to remove it: one
+slice owns the concept and the other reaches it through a port. T077 did
+this for the shell's editor and sync, and the server's `account/` and
+`auth/` cut came out of a package cycle
+([`slices.md`](../../../backend/doc/architecture/slices.md)). A cycle
+stays only for a real reason, written on the slice's page.
+
 ## Why there is nothing below this
 
 The registry is the only persisted level between the component and the
