@@ -36,8 +36,8 @@ registries:
     change, and no second schema.
 
     `source_roots` and `test_roots` are both covered by `owns`: every path
-    git tracks under either has to fall into exactly one slice, or it is
-    reported as unowned. They differ in one thing, stated once here:
+    the working tree holds under either has to fall into exactly one slice,
+    or it is reported as unowned. They differ in one thing, stated once here:
     **`may_depend_on` governs the source roots and not the test roots.** A
     test constructs the collaborators of the thing it exercises — that is
     what a test is — and turning each of those constructions into a
@@ -120,8 +120,9 @@ slice:
       min_items: 1
       description: >
         Repo-relative globs for the files that belong to this slice. Every
-        tracked path under the registry's roots must match exactly one
-        slice's `owns`, so these together are a partition of the component.
+        path under the registry's roots must match exactly one slice's
+        `owns`, so these together are a partition of the component. A file
+        git ignores is under no root, and a file written this session is.
 
         Unlike a record's `binds`, a glob here may name a path that does not
         exist yet — the generated tree, a test package the slice has not
@@ -262,11 +263,11 @@ imports:
 
   description: >
     `may_depend_on` is only a rule because something compares it against the
-    imports that actually exist. `cairn arch check` reads every tracked
-    source file under each registry's `source_roots`, extracts its imports,
-    resolves each to a repo-relative path, and asks which slice owns it. An
-    import that stays inside its own slice is not a crossing and is not
-    recorded.
+    imports that actually exist. `cairn arch check` reads every source
+    file the working tree holds under each registry's `source_roots`,
+    extracts its imports, resolves each to a repo-relative path, and asks
+    which slice owns it. An import that stays inside its own slice is not a
+    crossing and is not recorded.
 
     Language follows the file name rather than a field here: `.dart`
     takes the Dart rules and `.kt` the Kotlin ones, so a third component in
