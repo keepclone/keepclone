@@ -223,7 +223,10 @@ roady task path F048
 - **Follow the skill that matches the activity.** A skill is referred
   to by its **name**, never by a path: `roady skills list` has one per
   task activity — `task-create`, `task-prepare`, `task-execute`,
-  `task-split`, `task-update` — and `cairn skills list` the sessions
+  `task-review`, `task-split`, `task-update` — beside `milestone-lead`
+  for a session that drives a milestone through subagents and
+  `rfc-review` for a question put to the maintainer (`roady rfc`), and
+  `cairn skills list` the sessions
   upstream of them, of which `design-sparring` is the one a task
   usually comes out of. `skills path <name>` prints the file. What puts
   them in front of a session here is the cairn plugin, which is why one
