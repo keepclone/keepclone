@@ -63,10 +63,11 @@ alternatives:
       it out of here leaves no escrow branch to audit.
   - name: sodium
     rejected_because: >-
-      The stronger primitive, but far less exercised in the Dart
-      ecosystem, and it obtains native code through build hooks — a
-      build-time dependency for Android, web and Linux desktop, against
-      the preference for pinned toolchains.
+      The audited C library and the stronger primitive, but no
+      maintained Rust build of it targets the browser's plain
+      WebAssembly, so the browser would need a build of its own or a
+      second implementation, and this record's trade is one
+      implementation.
   - name: Scheduled key rotation
     rejected_because: >-
       Rotation cannot un-expose what is already stored, epochs are
@@ -269,10 +270,17 @@ calls that one implementation
 ([ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md)).
 
 The alternative, `sodium`, wraps the audited C library and is the stronger
-primitive, but it is far less exercised in the Dart ecosystem and obtains
-native code through build hooks — a build-time dependency for Android, web and
-Linux desktop, against [ADR-0010](0010-toolchains-pinned-in-repo.md)'s
-preference for pinned toolchains.
+primitive. Compiling C is no cost of its own here: the core already compiles
+SQLite's C for every target. The browser is what rules it out. The core runs
+there as plain WebAssembly (`wasm32-unknown-unknown`); the maintained Rust
+build of libsodium, `libsodium-sys-stable`, reaches WebAssembly only through
+WASI, and `sodiumoxide` is unmaintained. Sodium would mean a libsodium build
+of our own for the browser or a second implementation in it, and one
+implementation is the point. What RustCrypto costs in return is the audit:
+its ChaCha20-Poly1305 was reviewed by NCC Group in 2020, and its Argon2 has
+no audit and is held to the C library's vector below instead. libsodium's
+Argon2 fixes `p` at 1, so the pin below also keeps every wrap one it could
+open.
 
 **The parameters are stored in the key material rather than compiled in.**
 The settled cost is `m=64 MiB, t=2, p=1`, and no phone measured it. A low-end
@@ -287,8 +295,8 @@ splits its memory into `p` lanes that can run on separate threads. The core
 computes them one after another on every device: the `argon2` crate's
 `parallel` feature is off, and the browser's unlock runs in one Web Worker
 with no threads to give it. Lanes in sequence cost a device about what one
-lane costs — 116 ms at `p=1` and 96 ms at `p=4`, in one release run of the
-core on a laptop — so more lanes buy the device nothing. An attacker with
+lane costs — about 95 ms at both `p=1` and `p=4`, over repeated release runs
+of the core on a laptop — so more lanes buy the device nothing. An attacker with
 parallel hardware runs the lanes side by side and holds the 64 MiB for a
 fraction of the time per guess, and memory held over time is what an attack
 pays for, so more lanes make each guess cheaper for them. Turning threads on
@@ -313,6 +321,13 @@ otherwise silently make every existing keyring unopenable.
   The pure-Dart timings went with the library. What the old trap taught
   holds past Argon2: a benchmark that does not run the way the product
   runs can measure a different code path.
+
+  Sodium stays rejected for a reason of its own too. It was rejected as
+  little used in Dart and as a native build against pinned toolchains;
+  no Dart code encrypts now, and the core compiles C for every target
+  already. What rules it out is that no maintained Rust build of
+  libsodium targets the browser's plain WebAssembly, so it would cost
+  the one implementation this record chose.
 
 - **2026-09-16** — [ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md) moves the
   implementation to Rust: the same primitives, still one implementation,
