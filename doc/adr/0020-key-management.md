@@ -7,7 +7,7 @@ status: accepted
 built: partial
 built_note: sharing and key rotation are designed and deliberately not built
 decided: 2026-08-02
-revised: [2026-09-16]
+revised: [2026-09-16, 2026-10-07]
 rationale:
   - id: r1
     kind: logical
@@ -43,12 +43,14 @@ rationale:
   - id: r5
     kind: empirical
     claim: >-
-      Pure-Dart Argon2id is not unusably slow: about 590 ms at
-      m=64 MiB, t=2, p=1 on a 2019 six-core laptop and about 170 ms at
-      the OWASP minimum. Parallelism is pinned to 1 because the library
-      runs lanes on spawned isolates, which hangs under `flutter_test`
-      and has no counterpart on web.
-    evidence: ../encryption.md
+      Argon2id's parallelism stays at 1 because the core computes the
+      lanes one after another on every device, the browser's single
+      worker included. More lanes then cost a device about the same
+      time and make each guess cheaper for an attacker who runs them in
+      parallel; and since every device opens every wrap, a cost tuned
+      where lanes run in parallel would be paid in full by the slowest
+      reader.
+    evidence: ../../core/doc/architecture/crypto.md
 alternatives:
   - name: Encrypting records directly under an account key
     rejected_because: >-
@@ -261,11 +263,10 @@ withholding or rollback, which remain unsolved.
 
 ## Library
 
-`package:cryptography` for Argon2id, the AEAD and X25519, behind a narrow
-in-repo interface so the dependency is swappable in one file — the same move
-`SyncCodec` already makes. `package:crypto` stays: HKDF is built on it and the
-record-id derivation is a cross-client contract ADR-0018 deliberately wrote out
-rather than delegating.
+The primitives are implemented once, in Rust, in
+`core/crates/keepclone-crypto` over the RustCrypto crates, and every shell
+calls that one implementation
+([ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md)).
 
 The alternative, `sodium`, wraps the audited C library and is the stronger
 primitive, but it is far less exercised in the Dart ecosystem and obtains
@@ -273,50 +274,52 @@ native code through build hooks — a build-time dependency for Android, web and
 Linux desktop, against [ADR-0010](0010-toolchains-pinned-in-repo.md)'s
 preference for pinned toolchains.
 
-**The question that gated this is answered: pure-Dart Argon2id is not
-unusably slow.** At the settled parameters it costs ~590 ms on a 2019 six-core
-laptop, and ~170 ms at the OWASP minimum. That rules out the failure mode that
-would have forced a native binding — a multi-second unlock — and nothing finer
-than that should be read into it.
+**The parameters are stored in the key material rather than compiled in.**
+The settled cost is `m=64 MiB, t=2, p=1`, and no phone measured it. A low-end
+Android may be a few times slower than a laptop, which stays affordable
+because this design makes the passphrase an enrolment-time secret rather than
+a daily one. A measurement on a device can raise or lower the setting later
+without invalidating a single existing wrap. Memory is what resists a GPU, and
+64 MiB is over three times the OWASP minimum.
 
-What it is *not*: a measurement on the target. It is not a phone, and not a
-release AOT build. A low-end Android could plausibly be a few times slower,
-which stays affordable only because this design makes the passphrase an
-enrolment-time secret rather than a daily one. **The parameters are stored in
-the key material rather than compiled in**, so the real number can be measured
-on a device later and the setting raised or lowered without invalidating a
-single existing wrap. That is the safety net that makes shipping on an
-approximate figure reasonable.
+**Parallelism stays at 1, and this is the trap worth remembering.** Argon2
+splits its memory into `p` lanes that can run on separate threads. The core
+computes them one after another on every device: the `argon2` crate's
+`parallel` feature is off, and the browser's unlock runs in one Web Worker
+with no threads to give it. Lanes in sequence cost a device about what one
+lane costs — 116 ms at `p=1` and 96 ms at `p=4`, in one release run of the
+core on a laptop — so more lanes buy the device nothing. An attacker with
+parallel hardware runs the lanes side by side and holds the 64 MiB for a
+fraction of the time per guess, and memory held over time is what an attack
+pays for, so more lanes make each guess cheaper for them. Turning threads on
+in one shell does not escape this: every device opens every wrap, so a cost
+chosen where lanes run in parallel is one the slowest reader pays alone, at
+about `p` times the time. A reader opens whatever `p` a wrap names; keeping
+it at 1 is the writer's job.
 
-**Parallelism is pinned to 1, and this is the trap worth remembering.** `p=4`
-first measured about twice as *fast* as `p=1`, which looked like free strength.
-It is not free: `package:cryptography` runs Argon2 lanes on **spawned
-isolates**, so the speedup was real parallelism — and that code path hangs
-under `flutter_test` and has no counterpart on Flutter web, where there is no
-`Isolate.spawn`. The benchmark missed it because `dart run` spawns isolates
-happily; only the test suite, running the same code the app runs, surfaced it.
-
-The lesson generalises past Argon2: **a benchmark harness that is not the
-runtime can exercise a different code path than the product does.** Settled at
-`m=64 MiB, t=2, p=1` (~590 ms on the same laptop). Memory is what resists a
-GPU, and 64 MiB is over three times the OWASP minimum, so giving up lanes costs
-nothing that matters.
-
-**The implementation is correct**, pinned against the Argon2 C library's own
-vectors (`test/core/argon2id_vector_test.dart`). That test earns its place
-whatever one thinks of the library: it fails loudly if an upgrade ever changes
-the output, which would otherwise silently make every existing keyring
-unopenable.
+**The implementation is pinned** against the Argon2 C library's own vector
+at the settled cost (`core/crates/keepclone-crypto/tests/argon2id.rs`). That
+test fails loudly if an upgrade ever changes the output, which would
+otherwise silently make every existing keyring unopenable.
 
 ## Revisions
+
+- **2026-10-07** — r5 gives the reason `p` stays 1 in the core (`D032`).
+  It rested the pin on `package:cryptography`, which ran lanes on isolates
+  that hung under `flutter_test` and did not exist on web. No app runs
+  that library, and the core opens a wrap of any `p`. The pin keeps a
+  reason of its own: lanes run one after another on every device, so more
+  of them cost the device the same and make an attacker's guess cheaper.
+  The pure-Dart timings went with the library. What the old trap taught
+  holds past Argon2: a benchmark that does not run the way the product
+  runs can measure a different code path.
 
 - **2026-09-16** — [ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md) moves the
   implementation to Rust: the same primitives, still one implementation,
   which is the trade made here against sodium, now kept in a language both
   shells consume. r5's no-isolate finding stops bearing on the unlock,
   which runs in a Web Worker in the browser; `p=1` stays because nothing
-  needs the lanes. The *Library* section below describes the Dart client
-  being replaced.
+  needs the lanes.
 
 - **2026-09-15** — The web caveat above is a decision now rather than a
   caveat: [ADR-0037](0037-web-is-a-supported-target.md) makes web a

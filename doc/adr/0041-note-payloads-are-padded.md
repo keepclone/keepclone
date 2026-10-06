@@ -7,7 +7,8 @@ status: accepted
 built: full
 built_note: >-
   in the core's record envelope (`keepclone-crypto`), for every row the
-  sync engine seals; the Dart client pads nothing (ADR-0038)
+  sync engine seals; no shell seals a record itself, so every shell's
+  rows are padded
 decided: 2026-09-16
 revised: [2026-09-17]
 rationale:

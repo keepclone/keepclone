@@ -85,12 +85,13 @@ creates it and uploads it, and the server stores an opaque JSON document:
 The Argon2id parameters above are the settled ones: `m` is 65536 KiB, which
 is 64 MiB, with `t: 2` and `p: 1`.
 
-**`p` must stay 1**, and not as a cost decision: `package:cryptography` runs
-Argon2 lanes on spawned isolates, which hangs under `flutter_test` and has no
-counterpart on Flutter web. A client that writes a wrap with a higher `p`
-therefore produces key material the Flutter client cannot open. Memory is the
+**`p` stays 1.** The core computes Argon2's lanes one after another on every
+device, so more lanes would cost a device about the same time and make each
+guess cheaper for an attacker who runs them in parallel. Every device opens
+every wrap, so the writer sets the cost for the slowest reader.
+[ADR-0020](adr/0020-key-management.md)'s r5 has the reasoning. Memory is the
 parameter that actually resists a GPU, and 64 MiB is over three times the
-OWASP minimum, so single-lane costs nothing that matters.
+OWASP minimum.
 
 The `recovery` wrap always exists. The `passphrase` wrap appears only once a
 user sets one, and adding it rewraps the keyring — it does not change any key
@@ -326,14 +327,13 @@ note ([ADR-0014](adr/0014-attachments-as-content-addressed-blobs.md)).
 One identifier names the whole combination, because a suite is what gets
 migrated, not an individual algorithm.
 
-Argon2id runs at **m=64 MiB, t=2, p=1**, which cost ~590 ms on a 2019 six-core
-laptop — enough to show the pure-Dart implementation is usable, and not a
-measurement on any phone. Those parameters live in the key material rather than
-in the code precisely so a real device measurement can change them later
-without invalidating a single existing wrap.
+Argon2id runs at **m=64 MiB, t=2, p=1**, which no phone has measured. Those
+parameters live in the key material rather than in the code precisely so a
+real device measurement can change them later without invalidating a single
+existing wrap.
 
-Why `p` is pinned to 1 is stated beside the key-material example above; it
-binds every client, not just this one. The suite is implemented in Rust,
+Why `p` stays 1 is stated beside the key-material example above; it binds
+every writer, not just this one. The suite is implemented in Rust,
 `core/crates/keepclone-crypto` (ADR-0038), and held to the committed
 vectors a second implementation produced.
 

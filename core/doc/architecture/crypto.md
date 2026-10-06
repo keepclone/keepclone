@@ -102,17 +102,20 @@ trap:
   binds:
     - core/crates/keepclone-crypto/src/kdf.rs
     - core/crates/keepclone-crypto/src/vault.rs
+    - core/crates/keepclone-core/src/account/keys.rs
 ```
 
-`doc/encryption.md` pins `p` to 1, and not as a cost decision:
-`package:cryptography` runs Argon2 lanes on spawned isolates, which hangs
-under `flutter_test` and has no counterpart on Flutter web, so a wrap
-with a higher `p` is one the Dart client cannot open. RustCrypto's
-`argon2` has no such limit, and it would be easy to let a Rust writer
-draw a "better" cost. Do not: every client reads every wrap, so a cost
-one reader cannot run is a key it cannot open, and the parameters live
-in the key material precisely so a measured device can change them
-later without invalidating one existing wrap. This crate reads `m`, `t`
-and `p` from the wrap it is handed, refuses nothing about `p`, and
-carries no default cost; the one place a cost is chosen is the caller
-that writes a wrap.
+`doc/encryption.md` keeps `p` at 1, for the reason ADR-0020's r5 gives.
+This crate depends on `argon2` with its default features, and
+`parallel`, which runs lanes on threads through `rayon`, is not among
+them: every device computes the lanes one after another, the browser's
+single worker included. More lanes then cost a device about what one
+costs, and make each guess cheaper for an attacker who runs them side by
+side. It would be easy to turn `parallel` on in one shell and let that
+writer draw a "better" cost. Do not: every device opens every wrap, so a
+cost tuned where lanes run in parallel is one the slowest reader pays
+alone, at about `p` times the time. The parameters live in the key
+material so a measured device can change them later without
+invalidating one existing wrap. This crate reads `m`, `t` and `p` from
+the wrap it is handed, refuses nothing about `p`, and carries no default
+cost; the one place a cost is chosen is the caller that writes a wrap.

@@ -22,8 +22,8 @@ use crate::secret::SecretString;
 
 /// The settled Argon2id cost (`doc/encryption.md`). It is written into
 /// the wrap, so raising it later invalidates nothing already stored;
-/// `p` stays 1 because the Dart client runs lanes on isolates and cannot
-/// open a wrap written with more.
+/// `p` stays 1 because every device computes the lanes one after another,
+/// where more of them only make a guess cheaper (ADR-0020 r5).
 const SETTLED_COST: PassphraseCost = PassphraseCost {
     memory_kib: 65536,
     iterations: 2,
