@@ -613,6 +613,12 @@ Nothing but the clock ends the wait. It lives in memory on the engine,
 as a 404's does: a restarted app asks for the picture again at once,
 one fresh attempt, and a stall then starts the four minutes over.
 
+**The wait is the schedule's, not the person's.** ADR-0032's 2026-10-06
+revision has *Sync now*, and a retry on the picture's tile, end the
+wait and try at once, keeping its length, so a picture that stalls again
+waits twice as long before the schedule retries it. Neither is built:
+`B114` and `F153`.
+
 ### An entry's hash is the one string on a record that becomes a URL
 
 ```yaml

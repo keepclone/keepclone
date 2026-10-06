@@ -1100,7 +1100,11 @@ schedule on every `StatusChanged` — which it does anyway — re-arms
 without storing anything about the pass. `pass_in_flight` is there
 for the one caller that waits: a "Sync now" coalesced into a running
 record pass gets no `PassFinished` of its own, so it waits for a
-schedule that says none is in flight. A shell killed mid-pass reads
+schedule that says none is in flight. It is served by that pass alone:
+an edit typed after the pass sealed goes on the next pass, five seconds
+after the running one started, and the status says it waits until
+then. The shell keeps that window small by showing the button busy
+while the status reports activity (ADR-0032 r2026-10-06). A shell killed mid-pass reads
 the schedule on start and finds both due: nothing about a pass in
 flight is durable.
 

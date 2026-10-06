@@ -4,9 +4,15 @@ kind: decision
 title: Sync is reported on two axes — what it is doing, and whether it can
 area: client
 status: accepted
-built: full
+built: partial
+built_note: >-
+  the 2026-10-06 revision is not built: the headline still reads only
+  what this device owes the server, Sync now runs no picture transfer and
+  ends no picture's wait (B114), a stall still reads as offline (B149),
+  and the sync screen and the note's picture tile do not say what is
+  missing or offer a retry (F153)
 decided: 2026-08-19
-revised: [2026-09-14, 2026-09-16, 2026-09-24, 2026-09-26]
+revised: [2026-09-14, 2026-09-16, 2026-09-24, 2026-09-26, 2026-10-06]
 rationale:
   - id: r1
     kind: logical
@@ -68,6 +74,23 @@ rationale:
       status. The status is one value compared by value so that a
       five-second republish does not rebuild the tree; a field that moves
       with the clock would defeat that for every surface at once.
+  - id: r9
+    kind: preference
+    claim: >-
+      A person asks two questions of sync, in this order: is what I made
+      here on the server, and does this device have everything. Nothing
+      says "synced" unless both are yes, because a missing picture under
+      "Everything is synced" leaves the person with no reason and nothing
+      to do.
+    owner: user
+  - id: r10
+    kind: preference
+    claim: >-
+      Sync now is the person's own try, and it is never refused or
+      delayed: it tries everything now, a picture the schedule is waiting
+      on included. The waits that protect a slow link are the schedule's,
+      not the person's.
+    owner: user
 alternatives:
   - name: More values on the one state enum — syncing, offline, broken
     rejected_because: >-
@@ -122,6 +145,25 @@ alternatives:
       The core counts none, and a number moving with each note's first
       edit would republish a status compared by value (section 7).
       Whether anything waits is the fact the person reads.
+  - name: An upload-now button and a download-now button
+    rejected_because: >-
+      The person's two use cases differ only in which comes first, and
+      the core already uploads before it downloads and fetches the
+      picture on screen first; a second button adds a choice the order
+      already makes.
+  - name: A tap that leaves a stalled picture's wait standing
+    rejected_because: >-
+      The person who taps wants to try anyway; a wait they cannot end,
+      on a screen that offers Sync now, is the app overruling them.
+  - name: A change of network ends the picture waits
+    rejected_because: >-
+      The core is told nothing about connectivity and reads offline from
+      the passes alone; this would add a signal for one purpose.
+  - name: A tap during a running sync runs one more sync after it
+    rejected_because: >-
+      The button shows busy while something moves, so a tap joins only
+      a pass with nothing to move; an edit typed in that window goes on
+      the next pass, 5 seconds on, and the screen says it waits.
 depends_on: [ADR-0024, ADR-0028]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0032
@@ -255,7 +297,8 @@ make every surface rebuild on somebody else's timer.
 
 | Health | Activity | Glyph | Sentence |
 | --- | --- | --- | --- |
-| healthy | idle, nothing owed | cloud with a check | Everything is synced |
+| healthy | idle, nothing owed, every picture here | cloud with a check | Everything is synced |
+| healthy | idle, nothing owed, pictures not here yet | not the check | says pictures are not here yet, and why |
 | healthy | idle, changes queued | cloud with an up arrow | *n* change(s) waiting to be sent |
 | healthy | idle, no row queued, work owed | cloud with an up arrow | Changes waiting to be sent |
 | healthy | downloading | cloud with a down arrow, pulsing | Downloading new data from the server |
@@ -426,6 +469,37 @@ running attempt is indistinguishable from a finished one.
   2026-09-16 entry, and the first 2026-09-14 entry before it, let it
   settle. A picture refused as too large is not owed and still lets it
   settle, as that entry decided.
+
+- **2026-10-06** — "Synced" means both ways, and Sync now tries
+  everything (tasks `U020`, `U022`; built by `B114`, `B149`, `F153`).
+
+  The healthy idle cell said "Everything is synced" whenever this device
+  owed the server nothing, whatever it still lacked. Online, with 19
+  pictures not downloaded, the screen read "Everything is synced" over
+  "19 pictures are not on this device yet", and the note showed a grey
+  box with no reason. The sync screen offered Sync now, which tried no
+  picture, and a stalled picture waited up to an hour whatever the
+  person did.
+
+  So the screen answers two questions, in this order (r9): is what I
+  made here on the server, and does this device have everything. No
+  surface says or shows "synced" unless both are yes. Where pictures
+  are missing, the screen says how many, why in plain words, and what
+  helps, and names the notes that hold them; a picture whose download
+  failed can be retried from its note. A picture that can never arrive
+  stays the tile's to say, as a picture too large is.
+
+  Sync now tries everything now (r10): notes, then pictures up, then
+  pictures down, every picture's wait ended. The doubling wait after a
+  stall still governs the retries the schedule makes. The button shows
+  busy while the status reports activity, by §4's rule of work, so it
+  does not flicker with every empty pass; a tap in an empty pass joins
+  it, as built.
+
+  **What it reverses.** The healthy idle cell no longer depends on
+  outbound work alone. A picture not on this device moves the headline
+  and the glyph off the check; until now only the screen's picture line
+  said it.
 
 ## Relations
 
