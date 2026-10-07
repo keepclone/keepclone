@@ -24,8 +24,8 @@ may_depend_on:
       - core/crates/keepclone-storage/src/lib.rs
     why: >-
       `Storage::transaction`, inside which the engine reads and writes the
-      sync tables migrations 0002 and 0003 create, and the `rusqlite` the
-      storage crate re-exports.
+      sync tables `keepclone-storage`'s migrations create, and the
+      `rusqlite` the storage crate re-exports.
 
 approved_exceptions: []
 
