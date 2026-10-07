@@ -1086,20 +1086,46 @@ cd core && KEEPCLONE_SERVER_URL=http://localhost:8091 \
 [`mobile/doc/architecture/android-build.md`](../mobile/doc/architecture/android-build.md)
 
 The one question no host run answers: whether the `.so` Gradle packed
-answers real commands on a device. The probe `mobile/lib/main.dart`
-draws is what asks them — the phase on launch, `ServerInfo`, an account
-made and adopted, and the account opened — and `10.0.2.2` is the
-emulator's route to the stack on `:8080`.
+answers real commands on a device. The app's own screens are what ask
+them — the core starting, a connection tested, an account made and
+opened — and `10.0.2.2` is the emulator's route to the stack on
+`:8080`. An account made here stays on that stack.
+
+**What each step shows when the core answered.**
+
+- **First launch, with the app's data gone:** the connect screen —
+  "keepclone", "Connect this device to your server to sync your
+  notes.", a Server address field and Test connection. The start
+  screen ("Starting…") comes first and is gone before a screenshot
+  catches it. `install -r` keeps the account the app already had, so
+  `pm clear` comes first, and it signs the device out.
+- **Test connection at `http://10.0.2.2:8080`:** "Connected. This
+  server can create new accounts.", the API key and recovery code
+  fields, and "Create a new account instead".
+- **Create a new account instead, then Create account:** the Notes
+  list, empty, under "Save your recovery kit?"; Not now closes it. Add
+  a note and go back, and the list shows it.
+- **Force-stop, then launch:** the same list with the same note,
+  reached without a tap, and the kit question over it again: it is
+  asked at every launch until the kit is saved. Nothing between the
+  launch and the list stays long enough to catch.
 
 **Three things it is the only check for.** That the packed **release**
-library answers at all. That the enrolment's two secrets go through the
-real Android keystore and come back: force-stop the app, launch it
-again, and the phase has to settle at `enrolled, not open`, which it can
-only do if `SecureStoreAdapter` read both entries. And that a library
-older than the branch's `api.rs` **stops** the app rather than answering
-— `flutter_rust_bridge` compares a content hash baked into both halves
-and throws `Bad state: Content hash on Dart side (…) is different from
-Rust side (…)`.
+library answers at all: the "Connected" line and the list are its
+answers. That the enrolment's two secrets go through the real Android
+keystore and come back: after the force-stop, the list with the note is
+reached only if `SecureStoreAdapter` read both entries. A secret that
+did not come back shows a sentence about the phone's keystore on the
+start screen, or the connect screen, instead. The golden path
+force-stops and relaunches too, but on a debug build, which it needs
+for `run-as`; this is the same relaunch on the build that ships, with
+its compiled Dart and its own manifest. And that a library whose
+binding hash differs from the Dart side's **stops** the app rather than
+answering — `flutter_rust_bridge` compares a content hash baked into
+both halves and throws `Bad state: Content hash on Dart side (…) is
+different from Rust side (…)`, which the `logcat` line finds. The hash
+does not move with every change to the binding, so an older library
+whose hash still matches runs unnoticed (the debug row has the case).
 
 `run-as` refuses a release build, so reading the store's own file needs
 `adb root` (and `adb unroot` afterwards); what it shows is two entries
@@ -1111,11 +1137,15 @@ cd core && cargo ndk -t arm64-v8a -t x86_64 \
     -o ../mobile/android/app/src/main/jniLibs build --release -p keepclone-flutter
 cd mobile && fvm flutter build apk --release \
   --target-platform android-arm64,android-x64
-adb install -r mobile/build/app/outputs/flutter-apk/app-release.apk
-adb shell am start -n dev.keepclone.keepclone/.MainActivity
-adb exec-out screencap -p > /tmp/phase.png
-adb shell am force-stop dev.keepclone.keepclone   # then start again: enrolled
-adb logcat -d -v brief | grep -i "content hash"   # silent unless stale
+adb -s <serial> install -r mobile/build/app/outputs/flutter-apk/app-release.apk
+adb -s <serial> shell pm clear dev.keepclone.keepclone   # signs the device out
+adb -s <serial> shell am start -W -n dev.keepclone.keepclone/.MainActivity
+adb -s <serial> exec-out screencap -p > /tmp/connect.png
+# connect, create an account, add a note; then:
+adb -s <serial> shell am force-stop dev.keepclone.keepclone
+adb -s <serial> shell am start -W -n dev.keepclone.keepclone/.MainActivity
+adb -s <serial> exec-out screencap -p > /tmp/relaunched.png   # the note
+adb -s <serial> logcat -d -v brief | grep -i "content hash"   # silent unless stale
 ```
 
 A Dart-only hot restart is the fourth, and it needs a debug run rather
