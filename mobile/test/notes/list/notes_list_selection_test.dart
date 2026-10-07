@@ -283,6 +283,13 @@ Future<void> _overflow(WidgetTester tester, String entry) async {
   await tester.pumpAndSettle();
 }
 
+/// Opens the colour sheet over the selection.
+Future<void> _openTheColourSheet(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Colour'));
+  await tester.pumpAndSettle();
+  expect(find.byTooltip('Sage'), findsOneWidget);
+}
+
 /// What the selection bar's overflow offers, closed again afterwards.
 Future<List<String>> _overflowOffers(WidgetTester tester) async {
   await tester.tap(find.byTooltip('More options'));
@@ -730,6 +737,99 @@ void main() {
         written.map((c) => c.colour).toSet(),
       ).deepEquals({'#E2F6D3', '#B4DDD3'});
       expect(find.text('Colour'), findsOneWidget);
+    });
+
+    testWidgets('a colour refused for one note closes the sheet, says so '
+        'where it can be seen, and leaves that note selected', (tester) async {
+      // `b` deleted on another device before the redraw pruned it: the
+      // core answers its write NoSuchNote.
+      final keep = _Keep([_Note('a'), _Note('b')])..refusing.add('b');
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b']);
+      await _openTheColourSheet(tester);
+
+      await tester.tap(find.byTooltip('Mint'));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Sage', skipOffstage: false), findsNothing);
+      expect(
+        find.text('1 note could not be coloured. Try again.').hitTestable(),
+        findsOneWidget,
+      );
+      check(_isSelected(tester, 'b')).isTrue();
+      check(_isSelected(tester, 'a')).isFalse();
+    });
+
+    testWidgets('a colour the core does not answer closes the sheet and '
+        'says so where it can be seen', (tester) async {
+      final keep = _Keep([_Note('a')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a']);
+      await _openTheColourSheet(tester);
+      keep.gone = true;
+
+      await tester.tap(find.byTooltip('Mint'));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Sage', skipOffstage: false), findsNothing);
+      expect(
+        find
+            .text('The app could not reach its own core. Try again.')
+            .hitTestable(),
+        findsOneWidget,
+      );
+      check(_isSelected(tester, 'a')).isTrue();
+    });
+
+    testWidgets('two refused colours close the sheet once, not the list', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a'), _Note('b')])..refusing.add('b');
+      final withheld = _Withholding(
+        keep.core,
+        (command) => command is Command_SetColour,
+      );
+      await _pumpOver(tester, withheld);
+      await _select(tester, ['a', 'b']);
+      await _openTheColourSheet(tester);
+
+      await tester.tap(find.byTooltip('Mint'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Sage'));
+      await tester.pump();
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Sage', skipOffstage: false), findsNothing);
+      expect(find.byType(NotesListScreen), findsOneWidget);
+      check(_isSelected(tester, 'b')).isTrue();
+    });
+
+    testWidgets('a refusal that lands after the sheet was put away leaves '
+        'open what was opened since', (tester) async {
+      final keep = _Keep([_Note('a'), _Note('b')])..refusing.add('b');
+      final withheld = _Withholding(
+        keep.core,
+        (command) => command is Command_SetColour,
+      );
+      await _pumpOver(tester, withheld);
+      await _select(tester, ['a', 'b']);
+      await _openTheColourSheet(tester);
+      await tester.tap(find.byTooltip('Mint'));
+      await tester.pump();
+      await tester.tapAt(const Offset(5, 100));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(ListTile, 'Delete'), findsOneWidget);
+      expect(
+        find.text('1 note could not be coloured. Try again.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('it seeds its tick from the colour the selection wears', (

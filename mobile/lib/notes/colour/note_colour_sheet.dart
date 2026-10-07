@@ -1,6 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'note_palette.dart';
+
+/// Sends [colour] wherever the sheet's opener sends it, and answers
+/// whether it took.
+typedef NoteColourChosen = Future<bool> Function(String? colour);
 
 /// Opens the palette with [selected] ticked, and reports every tap to
 /// [onChosen].
@@ -9,6 +15,11 @@ import 'note_palette.dart';
 /// reason the sheet reports rather than pops: choosing a colour is a
 /// comparison, and a sheet that closed on the first tap would make the
 /// person reopen it to see the next one against the notes.
+///
+/// **A choice [onChosen] answers false closes it**, so the opener's
+/// sentence saying why is not drawn under it. Only while it is still
+/// the top route: one already put away, or under something opened
+/// since, closes nothing, and two refusals close it once.
 ///
 /// It takes a colour and reports a choice rather than reaching for a
 /// note, so the list's selection bar applies what it reports to every
@@ -19,7 +30,7 @@ import 'note_palette.dart';
 Future<void> showNoteColourSheet(
   BuildContext context, {
   required String? selected,
-  required ValueChanged<String?> onChosen,
+  required NoteColourChosen onChosen,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -38,7 +49,7 @@ class _NoteColourSheet extends StatefulWidget {
   const _NoteColourSheet({required this.selected, required this.onChosen});
 
   final String? selected;
-  final ValueChanged<String?> onChosen;
+  final NoteColourChosen onChosen;
 
   @override
   State<_NoteColourSheet> createState() => _NoteColourSheetState();
@@ -47,9 +58,17 @@ class _NoteColourSheet extends StatefulWidget {
 class _NoteColourSheetState extends State<_NoteColourSheet> {
   late String? _selected = widget.selected;
 
-  void _choose(String? colour) {
+  Future<void> _choose(String? colour) async {
     setState(() => _selected = colour);
-    widget.onChosen(colour);
+    final took = await widget.onChosen(colour);
+    if (took || !mounted) {
+      return;
+    }
+    // A popped route stays mounted through its exit animation, and is
+    // no longer current from the pop on.
+    if (ModalRoute.of(context)?.isCurrent ?? false) {
+      Navigator.of(context).pop();
+    }
   }
 
   /// Whether [value] is the colour the notes are wearing.
@@ -90,7 +109,7 @@ class _NoteColourSheetState extends State<_NoteColourSheet> {
                     name: 'Default',
                     surface: null,
                     selected: _isSelected(null),
-                    onTap: () => _choose(null),
+                    onTap: () => unawaited(_choose(null)),
                   ),
                   for (final swatch in NotePalette.swatches)
                     _Swatch(
@@ -101,7 +120,7 @@ class _NoteColourSheetState extends State<_NoteColourSheet> {
                       // identity and the only thing stored.
                       surface: NotePalette.surfaceOf(swatch.value, brightness),
                       selected: _isSelected(swatch.value),
-                      onTap: () => _choose(swatch.value),
+                      onTap: () => unawaited(_choose(swatch.value)),
                     ),
                 ],
               ),

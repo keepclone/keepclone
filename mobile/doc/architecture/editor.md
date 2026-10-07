@@ -795,7 +795,11 @@ a composition open:     does not hold the lock back, since no write-back
 
 The screen follows the flip: live to trashed takes the focus off every
 field (the keyboard goes), closes the formatting strip and the `#`
-picker, and says "This note was moved to Trash." once, with Restore. A
+picker, closes every popup over the editor as the lock does (below) —
+the colour sheet would cover the sentence, and each later swatch would
+be refused `NoteInTrash` in silence — and says "This note was moved to
+Trash." once, with Restore. A "Delete note?" still up closes as
+dismissed, so nothing is trashed a second time. A
 note opened in the trash says nothing, and coming back out — a restore
 here or anywhere — unlocks silently with the keyboard down until a tap.
 A snackbar's Restore restores in place and keeps the editor open; the
@@ -1037,8 +1041,9 @@ the other questions, each answered as dismissed. It stops at the first
 route that is not a popup: the picture viewer, a page, stays, since a
 locked note's pictures are still looked at and the viewer drops its
 Delete by itself. A popup over the viewer — its Delete's question —
-closes with the rest. Every meta write through the session still reads
-the lock, for a tap already in flight when it lands. **Before the
+closes with the rest. A trash pulled from another device closes them
+through the same routine (above). Every meta write through the session
+still reads the lock, for a tap already in flight when it lands. **Before the
 first draw the lock is not said on its own**: the screen shows "This
 note could not be opened." with Try again in place of the note, a
 greyed control says nothing, and Try again is the person's retry. Only
@@ -1267,7 +1272,10 @@ colour the read after the write answers, never the swatch tapped, and
 a remote `NoteChanged` re-reads it like any other field; the sheet
 moves its own tick and does not follow a remote change while it is up.
 A trashed note greys `Colour` with the writing controls, and the core
-refuses a `SetColour` on it all the same.
+refuses a `SetColour` on it all the same. The editor never closes the
+sheet on a pick's answer, as the batch bar does on a refused run: a
+refused `SetColour` ends in the lock, the trash or the note gone, and
+each of those closes every popup over the editor before it speaks.
 
 ### A chip paints the canvas colour, and no chip property reaches it
 

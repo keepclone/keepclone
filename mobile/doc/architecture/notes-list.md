@@ -561,6 +561,18 @@ routes: the list stays visible under them, so neither goes through
 `_pushAndDrainOnReturn`. Each applies live and stays open, and each tap
 is a run of its own.
 
+**A colour run that is not clean closes the colour sheet.** Its run is
+`_run` itself, so its sentence is the list's, said on the list's
+`Scaffold` — and a modal sheet covers that snackbar. A run the core
+refused for any note, or did not answer, therefore answers the sheet
+"did not take", and the sheet pops itself: the sentence is on screen
+and the refused notes stay selected for a retry. Only the colour sheet
+closes, and only while it is the top route: a sheet already put away,
+or under something opened since, closes nothing, and two refused taps
+close it once. A clean run leaves it open. No later tap colours only
+the refused notes, since the sheet is gone by then. The label sheet
+says its own refusals inside itself (below).
+
 ### The label sheet's marks are the core's answer
 
 The batch bar's `Label` opens the label sheet over the selected ids.

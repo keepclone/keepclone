@@ -13,7 +13,8 @@ lib/notes/colour/
                            the control surface over a coloured note
   note_colour_sheet.dart   the sheet: Default and the eleven, the
                            current one ticked; it reports each tap and
-                           stays open
+                           stays open, unless the opener answers that
+                           the colour did not take
 ```
 
 ## What it owns, and what it deliberately does not

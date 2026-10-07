@@ -267,7 +267,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// The note went into the trash while it was open — another device
   /// put it there, since this one pops when it trashes. The fields are
   /// already read-only; the keyboard goes, the strip and the picker
-  /// close, and the move is said once. Coming back out says nothing.
+  /// close, every popup over the editor closes as the lock's does, and
+  /// the move is said once. Coming back out says nothing.
   void _followTheTrash() {
     if (!_editor.isOpen) {
       return;
@@ -279,6 +280,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     }
     FocusScope.of(context).unfocus();
     _formatting = false;
+    _closePopupsOverTheEditor();
     sayItWasMovedToTrash(context, restore: _restoreHere);
   }
 
@@ -325,18 +327,18 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     }
     FocusScope.of(context).unfocus();
     _formatting = false;
-    _closePopupsOverTheLock();
+    _closePopupsOverTheEditor();
     _sayItCannotBeRead();
   }
 
   /// Pops the popups above the editor's route, top first, as a tap
   /// outside each would: a sheet left up would act on a note the
-  /// editor refuses, and would hide the lock's sentence. It stops at
-  /// the first page — the picture viewer stays, since a locked note's
-  /// pictures are still looked at, and drops its Delete by itself — and
-  /// never reaches below the editor. Each popup's opener reads the pop
-  /// as a dismissal.
-  void _closePopupsOverTheLock() {
+  /// editor refuses — locked, or in the trash — and would hide the
+  /// sentence saying so. It stops at the first page — the picture
+  /// viewer stays, since such a note's pictures are still looked at,
+  /// and drops its Delete by itself — and never reaches below the
+  /// editor. Each popup's opener reads the pop as a dismissal.
+  void _closePopupsOverTheEditor() {
     final route = ModalRoute.of(context);
     if (route == null || !route.isActive || route.isCurrent) {
       return;
@@ -822,11 +824,17 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// The palette over this one note, the current colour ticked. Each
   /// pick is sent as it is made and the sheet stays up; the screen
   /// repaints on the colour the core reads back, never on the tap.
+  /// A pick never closes it from here: a refused colour leads to the
+  /// lock, the trash or the note gone, and each closes every popup over
+  /// the editor itself.
   void _openColours() => unawaited(
     showNoteColourSheet(
       context,
       selected: _editor.colour,
-      onChosen: (colour) => unawaited(_editor.setColour(colour)),
+      onChosen: (colour) {
+        unawaited(_editor.setColour(colour));
+        return Future.value(true);
+      },
     ),
   );
 

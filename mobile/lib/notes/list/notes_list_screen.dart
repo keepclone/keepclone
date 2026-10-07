@@ -548,17 +548,20 @@ class _NotesListScreenState extends State<NotesListScreen> {
   }
 
   /// Opens the palette over the selection. Each tap writes to every
-  /// note selected at that moment; the sheet stays open.
+  /// note selected at that moment, and the sheet stays open while every
+  /// one takes it. A run refused or unanswered closes the sheet, so the
+  /// sentence [_run] says is not under it.
   Future<void> _colourSelection() => showNoteColourSheet(
     context,
     selected: sharedColourOf(_view.cards, _selection.ids),
-    onChosen: (colour) => unawaited(
-      _run(
+    onChosen: (colour) async {
+      final outcome = await _run(
         _selection.ids.toList(growable: false),
         (noteId) => widget.core.setColour(noteId: noteId, colour: colour),
         done: 'coloured',
-      ),
-    ),
+      );
+      return outcome?.isClean ?? false;
+    },
   );
 
   /// Opens the label sheet over the selection, on this screen's own

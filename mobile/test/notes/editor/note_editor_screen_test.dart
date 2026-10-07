@@ -853,6 +853,37 @@ void main() {
       expect(find.text(_movedToTrash), findsNothing);
     });
 
+    testWidgets('the colour sheet open when the trash lands closes, the '
+        'sentence is said where it can be seen, and no colour is sent', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await tester.tap(find.bySemanticsLabel('Colour'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Sand'), findsOneWidget);
+
+      await _trashElsewhere(tester, note);
+      await _tapIfStillUp(tester, find.byTooltip('Sand'));
+
+      expect(find.byTooltip('Sand', skipOffstage: false), findsNothing);
+      expect(find.text(_movedToTrash).hitTestable(), findsOneWidget);
+      check(note.client.commands.whereType<Command_SetColour>()).isEmpty();
+    });
+
+    testWidgets('a trash with nothing open over the editor closes nothing', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+
+      await _trashElsewhere(tester, note);
+
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+      expect(find.text(_movedToTrash), findsOneWidget);
+      expect(find.text('write a note', skipOffstage: false), findsOneWidget);
+    });
+
     testWidgets('a note opened in the trash says nothing about moving', (
       tester,
     ) async {
@@ -1608,19 +1639,20 @@ void main() {
       expect(find.text(_trashNotice), findsNothing);
     });
 
-    testWidgets('a note trashed elsewhere while it asks is not trashed '
-        'again, and stays open and locked', (tester) async {
+    testWidgets('a note trashed elsewhere while it asks closes the question, '
+        'is not trashed again, and stays open and locked', (tester) async {
       final note = _Note(body: 'milk');
       await _pumpPushed(tester, note);
       await _deleteFromTheMoreSheet(tester);
 
       await _trashElsewhere(tester, note);
-      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
-      await tester.pumpAndSettle();
+      await _tapIfStillUp(tester, find.widgetWithText(TextButton, 'Delete'));
 
+      expect(find.text('Delete note?', skipOffstage: false), findsNothing);
       check(note.client.commands.whereType<Command_Trash>()).isEmpty();
       expect(find.byType(NoteEditorScreen), findsOneWidget);
       check(_bodyField(tester).readOnly).isTrue();
+      expect(find.text(_movedToTrash).hitTestable(), findsOneWidget);
       expect(find.text(_trashNotice), findsNothing);
     });
 
@@ -2201,7 +2233,9 @@ final class _Note {
   /// Where a held caret resolves to, in scalars, or null to refuse it.
   int? resolvesTo;
 
-  /// The trash stamp the next read answers; a restore clears it.
+  /// The trash stamp the next read answers; a restore clears it. While
+  /// it is set a `SetColour` is refused `NoteInTrash`, as the core
+  /// refuses it.
   int? trashedAt;
 
   /// The last edit's Unix seconds the next read answers.
@@ -2314,6 +2348,9 @@ final class _Note {
       null => _restored(),
     },
     Command_Edit() => _edited(),
+    Command_SetColour() when trashedAt != null => const Reply.refused(
+      failure: Failure.noteInTrash(noteId: _noteId),
+    ),
     Command_HoldCaret() => const Reply.caretHeld(anchorId: 1),
     Command_ResolveCaret() => _resolved(),
     Command_LabelsMatching(:final query) => Reply.labels(

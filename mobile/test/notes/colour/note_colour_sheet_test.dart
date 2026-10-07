@@ -4,8 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/notes/colour/note_colour_sheet.dart';
 import 'package:keepclone/notes/colour/note_palette.dart';
 
-/// Opens the sheet over [selected] and answers every colour it reports.
-Future<List<String?>> _open(WidgetTester tester, String? selected) async {
+/// Opens the sheet over [selected] and answers every colour it reports,
+/// as taken unless [takes] says otherwise.
+Future<List<String?>> _open(
+  WidgetTester tester,
+  String? selected, {
+  bool Function(String? colour)? takes,
+}) async {
   final chosen = <String?>[];
   await tester.pumpWidget(
     MaterialApp(
@@ -15,7 +20,10 @@ Future<List<String?>> _open(WidgetTester tester, String? selected) async {
             onPressed: () => showNoteColourSheet(
               context,
               selected: selected,
-              onChosen: chosen.add,
+              onChosen: (colour) async {
+                chosen.add(colour);
+                return takes?.call(colour) ?? true;
+              },
             ),
             child: const Text('open'),
           ),
@@ -88,5 +96,23 @@ void main() {
     ]);
     check(_ticked(tester, 'Sage')).isTrue();
     expect(find.text('Colour'), findsOneWidget);
+  });
+
+  testWidgets('a colour that did not take closes it, and nothing under it', (
+    tester,
+  ) async {
+    final mint = NotePalette.swatches.firstWhere((s) => s.name == 'Mint');
+    final chosen = await _open(
+      tester,
+      null,
+      takes: (colour) => colour != mint.value,
+    );
+
+    await tester.tap(find.byTooltip('Mint'));
+    await tester.pumpAndSettle();
+
+    check(chosen).deepEquals([mint.value]);
+    expect(find.text('Colour', skipOffstage: false), findsNothing);
+    expect(find.text('open'), findsOneWidget);
   });
 }

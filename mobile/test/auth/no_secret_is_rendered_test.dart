@@ -283,8 +283,11 @@ Future<void> _walkTheBatchBar(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Coral'));
   await tester.pumpAndSettle();
   _nothingShows(tester);
-  await tester.tapAt(const Offset(10, 10));
-  await tester.pumpAndSettle();
+  // A refused colour closes the sheet by itself.
+  if (find.byTooltip('Coral').evaluate().isNotEmpty) {
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+  }
 
   await _walkTheLabelSheet(tester);
 
