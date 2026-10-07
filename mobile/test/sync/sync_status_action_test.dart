@@ -51,7 +51,7 @@ void main() {
       await _pump(tester, aStatus(lastSyncedAt: 1, hasUndeliveredWork: true));
 
       check(_icon(tester).icon).equals(Icons.cloud_upload_outlined);
-      check(tester.widget<Badge>(find.byType(Badge)).isLabelVisible).isFalse();
+      _checkMarkWithNoNumber(tester);
     });
 
     testWidgets('a picture owed shows the arrow', (tester) async {
@@ -137,15 +137,89 @@ void main() {
     });
   });
 
-  testWidgets('the badge counts what is queued, and hides at nothing', (
-    tester,
-  ) async {
-    await _pump(tester, aStatus(queued: 3));
-    check(tester.widget<Badge>(find.byType(Badge)).isLabelVisible).isTrue();
-    expect(find.text('3'), findsOneWidget);
+  group('the badge marks work owed, and counts it where rows hold it', () {
+    testWidgets('it counts what is queued, and hides at nothing', (
+      tester,
+    ) async {
+      await _pump(tester, aStatus(queued: 3));
+      check(_badge(tester).isLabelVisible).isTrue();
+      expect(find.text('3'), findsOneWidget);
 
-    await _pump(tester, aStatus(lastSyncedAt: 1));
-    check(tester.widget<Badge>(find.byType(Badge)).isLabelVisible).isFalse();
+      await _pump(tester, aStatus(lastSyncedAt: 1));
+      check(_badge(tester).isLabelVisible).isFalse();
+    });
+
+    testWidgets('an edit typed offline marks the crossed-out cloud, with no '
+        'number', (tester) async {
+      await _pump(
+        tester,
+        aStatus(
+          health: Health.blocked,
+          isOffline: true,
+          lastSyncedAt: 1,
+          hasUndeliveredWork: true,
+        ),
+      );
+
+      check(_icon(tester).icon).equals(Icons.cloud_off_outlined);
+      _checkMarkWithNoNumber(tester);
+    });
+
+    testWidgets('a picture owed alone marks it, with no number', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        aStatus(lastSyncedAt: 1, notesWithPicturesOwed: const ['note-1']),
+      );
+
+      _checkMarkWithNoNumber(tester);
+    });
+
+    testWidgets('nothing owed hides it, whatever the health', (tester) async {
+      await _pump(
+        tester,
+        aStatus(health: Health.blocked, isOffline: true, lastSyncedAt: 1),
+      );
+      check(_badge(tester).isLabelVisible).isFalse();
+
+      await _pump(
+        tester,
+        aStatus(health: Health.broken, remedy: Remedy.report),
+      );
+      check(_badge(tester).isLabelVisible).isFalse();
+    });
+
+    testWidgets('a full account counts the rows it holds back', (tester) async {
+      await _pump(
+        tester,
+        aStatus(
+          health: Health.broken,
+          loudness: Loudness.alarm,
+          accountState: AccountState.full,
+          remedy: Remedy.freeSpace,
+          queued: 2,
+        ),
+      );
+
+      check(_badge(tester).isLabelVisible).isTrue();
+      expect(find.text('2'), findsOneWidget);
+    });
+
+    testWidgets('the mark and the number are grey, whatever the loudness', (
+      tester,
+    ) async {
+      final grey = _theme.colorScheme.onSurfaceVariant;
+
+      await _pump(tester, aStatus(lastSyncedAt: 1, hasUndeliveredWork: true));
+      check(_badge(tester).backgroundColor).equals(grey);
+
+      await _pump(
+        tester,
+        aStatus(health: Health.broken, loudness: Loudness.alarm, queued: 2),
+      );
+      check(_badge(tester).backgroundColor).equals(grey);
+    });
   });
 
   testWidgets('the name is stable and the sentence rides beside it', (
@@ -260,6 +334,19 @@ Future<void> _pump(
 }
 
 Icon _icon(WidgetTester tester) => tester.widget<Icon>(find.byType(Icon));
+
+Badge _badge(WidgetTester tester) => tester.widget<Badge>(find.byType(Badge));
+
+/// The badge is up as Material's small badge: a dot with no label, so
+/// no number is drawn for work no row holds.
+void _checkMarkWithNoNumber(WidgetTester tester) {
+  check(_badge(tester).isLabelVisible).isTrue();
+  check(_badge(tester).label).isNull();
+  expect(
+    find.descendant(of: find.byType(Badge), matching: find.byType(Text)),
+    findsNothing,
+  );
+}
 
 /// How far the pulse has faded the icon: 1 is standing still.
 double _opacity(WidgetTester tester) => tester

@@ -53,9 +53,8 @@ class SyncStatusAction extends StatelessWidget {
       icon: Semantics(
         label: 'Sync status',
         value: sentence ?? '',
-        child: Badge(
-          isLabelVisible: (status?.queued ?? 0) > 0,
-          label: Text('${status?.queued ?? 0}'),
+        child: _OwedMark(
+          status: status,
           child: _WhileWorking(
             working:
                 status != null &&
@@ -115,6 +114,40 @@ class SyncStatusAction extends StatelessWidget {
       Loudness.warn => colours.tertiary,
       Loudness.alarm => colours.error,
     };
+  }
+}
+
+/// The badge over the glyph: up while anything made here has not
+/// reached the account, with the number of queued rows where there are
+/// any (ADR-0032's 2026-10-07 revision).
+///
+/// **The flag and not the rows decides whether it is up.** Offline, with
+/// the app in front, no pass seals, so an edit typed there is in no row
+/// and `queued` stays 0; a picture not uploaded yet is in no row either.
+/// The flag is set for both, and whenever a row is queued. It has no
+/// count, so where no row is queued the badge is Material's small one: a
+/// dot, no number.
+///
+/// **Grey, whatever the loudness.** It is a fact a person looks up
+/// before closing the app, not a call for attention; the glyph's colour
+/// is what says how loud to be.
+class _OwedMark extends StatelessWidget {
+  const _OwedMark({required this.status, required this.child});
+
+  final Status? status;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colours = Theme.of(context).colorScheme;
+    final queued = status?.queued ?? 0;
+    return Badge(
+      isLabelVisible: status?.hasUndeliveredWork ?? false,
+      label: queued > 0 ? Text('$queued') : null,
+      backgroundColor: colours.onSurfaceVariant,
+      textColor: colours.surface,
+      child: child,
+    );
   }
 }
 

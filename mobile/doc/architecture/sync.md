@@ -502,10 +502,17 @@ otherwise:               "Everything is synced" (or "Nothing is
 The glyph reads the flag alone, since the core sets it whenever a row
 is queued: two predicates for one fact is how a glyph and its line
 drift. The arrow stands still while idle; the pulse is the activity's.
-A picture owed keeps the arrow too, until it is up. **The badge reads
-`queued` alone**: it is a count, and the flag has none to give.
-Offline the pair agrees: the headline says the changes are saved on
-this device.
+A picture owed keeps the arrow too, until it is up.
+
+**The badge reads the flag, and counts only rows** (`ADR-0032`'s
+2026-10-07 revision). It is shown while the flag is set, whatever the
+health: with the number of queued rows where there are any, and with
+no number where none is, since the flag has no count to give. Offline
+in front, that is a mark with no number over the crossed-out cloud
+from the first keystroke, which turns into the row count once leaving
+the app has sealed the edits. The mark is grey, the scheme's
+`onSurfaceVariant` for the dot and the number alike: it is a fact to
+look up, not a call for attention.
 
 ## A picture not uploaded yet has a section of its own
 
@@ -535,12 +542,13 @@ without the person; an owed picture moves on its own. Among the set-aside
 cards it would ask for an act nobody needs to take, and "nothing is set
 aside" would read wrong beside it.
 
-**In the headline, the tooltip and the glyph as a fact, never as a
-number.** Through the flag, a picture on its way keeps them on
-"Changes waiting to be sent" and the up arrow (`ADR-0032`'s 2026-09-26
-revision). It is not on the badge, which counts rows, and the core
-gives no count to say: a number of pictures would republish the status
-once per picture a pass sends. A card says no number either.
+**In the headline, the tooltip, the glyph and the badge as a fact,
+never as a number.** Through the flag, a picture on its way keeps them
+on "Changes waiting to be sent" and the up arrow (`ADR-0032`'s
+2026-09-26 revision), and puts the badge up, with no number where no
+row is queued (the 2026-10-07 revision). The core gives no count to
+say: a number of pictures would republish the status once per picture
+a pass sends. A card says no number either.
 
 The list comes from the status on every build, as the too-large notes
 do, so an upload or a picture deleted in the editor takes its card

@@ -12,7 +12,7 @@ built_note: >-
   and the sync screen and the note's picture tile do not say what is
   missing or offer a retry (F153)
 decided: 2026-08-19
-revised: [2026-09-14, 2026-09-16, 2026-09-24, 2026-09-26, 2026-10-06]
+revised: [2026-09-14, 2026-09-16, 2026-09-24, 2026-09-26, 2026-10-06, 2026-10-07]
 rationale:
   - id: r1
     kind: logical
@@ -164,6 +164,12 @@ alternatives:
       The button shows busy while something moves, so a tap joins only
       a pass with nothing to move; an edit typed in that window goes on
       the next pass, 5 seconds on, and the screen says it waits.
+  - name: The badge on queued rows alone
+    rejected_because: >-
+      Offline, with the app in front, no pass seals, so rows alone leave
+      the badge empty over every edit made there and fill it only once
+      the app has been left: the same edits counted or not by whether
+      the person went away.
 depends_on: [ADR-0024, ADR-0028]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0032
@@ -221,7 +227,8 @@ cost almost nothing to add.
 
 Queued work is not a health question. Three changes waiting on a working
 connection are `healthy`; what says they are waiting is the glyph and the
-sentence, and the count on the badge where rows are queued.
+sentence, and the badge, which marks it and counts it where rows are
+queued.
 
 **2. How loud to be is a third value, derived from the first two and from
 time.**
@@ -307,7 +314,9 @@ make every surface rebuild on somebody else's timer.
 | broken | any | sync-problem | update the app, free space, report it, or try again |
 
 Work owed is `has_undelivered_work`: an edit no pass has sealed yet, or
-a picture not uploaded yet.
+a picture not uploaded yet. The badge is shown while work is owed, with
+the number of queued rows where there are any and no number where none
+is.
 
 Colour is never the only carrier: every cell's sentence is on the tooltip
 and on the button's semantics value, beside the stable name `Sync status`
@@ -500,6 +509,29 @@ running attempt is indistinguishable from a finished one.
   outbound work alone. A picture not on this device moves the headline
   and the glyph off the check; until now only the screen's picture line
   said it.
+
+- **2026-10-07** — The badge marks work owed, and counts it where rows
+  hold it (task `B148`).
+
+  Offline, with the app in front, a pass that cannot reach the server
+  seals nothing, so an edit typed there is in no row and `queued`
+  stays 0. The badge counted rows, so it stayed empty over those edits
+  under the crossed-out cloud, which says sync is not happening and
+  nothing of what waits; only the flush on leaving the foreground
+  sealed them and let a number appear.
+
+  So the badge is shown while `has_undelivered_work` is set: with the
+  number of queued rows where there are any, and with no number where
+  none is. The flag feeds the badge too; it still feeds nothing of
+  health or of the ladder in §2. No number is said for what no row
+  holds, for the reason the 2026-09-26 entry gives.
+
+  **What it reverses.** The 2026-09-26 entry left the badge on rows.
+  The flag cannot tell an edit from a picture, so a picture on its way
+  wears the mark too, as it already keeps the glyph off the check.
+  Online the mark stands beside the arrow for up to a cadence after
+  typing, saying the same thing twice; one rule for every health is
+  the price of the mark saying it where the glyph cannot.
 
 ## Relations
 
