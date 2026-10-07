@@ -56,6 +56,23 @@ enum ReconcileReason {
   notOpen,
 }
 
+/// What the core made of the act a way out asked for: the trash, a
+/// delete forever, a restore. The screen leaves on all three; only the
+/// last is said to be not done, over the screen beneath, since the note
+/// is then where it was and nothing else on screen would say so.
+enum WayOutAnswer {
+  /// The core did what was asked.
+  taken,
+
+  /// The core refused it: the note is already where it was going, or
+  /// the account will not take it. Nothing more is said.
+  refused,
+
+  /// The core did not answer — after the first draw, its actor stopped
+  /// — or answered what the command cannot have. Nothing was done.
+  notAnswered,
+}
+
 /// One note being written, as the screen's view state.
 ///
 /// **It holds no rule.** It never decides what a list marker is, what a
@@ -258,6 +275,10 @@ class OpenNoteEditor extends ChangeNotifier {
   /// carries nothing written, so that is all it does.
   var _loggedHoldTrouble = false;
 
+  /// Whether a way out that met trouble has been logged. A way out
+  /// neither locks nor throws, so that is all it does.
+  var _loggedWayOutTrouble = false;
+
   /// The note as the core last answered it, or null before it opens.
   Note? get note => _note;
 
@@ -449,7 +470,9 @@ class OpenNoteEditor extends ChangeNotifier {
   ///
   /// Answers true only when the core took the trash: a refused one —
   /// the account closed, a write that failed — leaves the note where it
-  /// was, and the screen says no discard.
+  /// was, and the screen says no discard; so does one the core did not
+  /// answer. **Throws nothing**: a `CloseNote` or a trash the core does
+  /// not answer is logged ([_asked]), and the screen pops all the same.
   Future<bool> leave() async {
     if (_left) {
       return false;
@@ -470,7 +493,7 @@ class OpenNoteEditor extends ChangeNotifier {
     if (!empty) {
       return false;
     }
-    return _asked(() => _core.trash(noteId));
+    return await _asked(() => _core.trash(noteId)) == WayOutAnswer.taken;
   }
 
   /// Whether the fields show neither a title nor a body, whitespace
@@ -511,7 +534,8 @@ class OpenNoteEditor extends ChangeNotifier {
   ///
   /// A read that brings no note keeps it: nothing says it is empty. A
   /// refusal — the note purged elsewhere, or its session dropped by a
-  /// restart — says nothing more. Anything else is logged by its case
+  /// restart — says nothing more. Anything else is logged as the way
+  /// out's trouble, once with the `CloseNote` that follows ([_asked]),
   /// rather than thrown out of a leave the screen's pop is waiting on.
   /// Asked only of a note that has been drawn: [leave] discards one
   /// never drawn unread.
@@ -525,11 +549,7 @@ class OpenNoteEditor extends ChangeNotifier {
     } on CoreRefused {
       return false;
     } on Object catch (went, stackTrace) {
-      _logger.severe(
-        'could not read a new note on the way out',
-        went,
-        stackTrace,
-      );
+      _wayOutInTrouble(went, stackTrace);
       return false;
     }
   }
@@ -542,7 +562,8 @@ class OpenNoteEditor extends ChangeNotifier {
   /// every way out goes through here. Its own flag says whether
   /// `CloseNote` was sent, so the one that says the screen is done —
   /// set by `dispose`, and by a leave that reads first — never
-  /// suppresses it.
+  /// suppresses it. A `CloseNote` the core does not answer is logged
+  /// by [_asked], and the way out goes on.
   Future<void> _closeSession() async {
     _closed = true;
     if (_sessionClosed) {
@@ -552,16 +573,35 @@ class OpenNoteEditor extends ChangeNotifier {
     await _asked(() => _core.closeNote(noteId));
   }
 
-  /// Sends [call], and answers whether the core took it.
-  Future<bool> _asked(Future<void> Function() call) async {
+  /// Sends a way out's [call], and answers what the core made of it.
+  ///
+  /// **A way out never throws and never locks**, whatever the core
+  /// answers: the screen pops once this returns, and a throw would keep
+  /// it up over a core that answers nothing again in this process, with
+  /// the next back the only way off it. The lock's sentence would only
+  /// flash, then outlive the editor over the screen beneath. So a
+  /// failure that is not a refusal is logged — once, and not at all
+  /// where the lock has logged one already — and answered.
+  Future<WayOutAnswer> _asked(Future<void> Function() call) async {
     try {
       await call();
-      return true;
+      return WayOutAnswer.taken;
     } on CoreRefused {
       // The session or the note is already in the state this was
       // taking it to.
-      return false;
+      return WayOutAnswer.refused;
+    } on Object catch (went, stackTrace) {
+      _wayOutInTrouble(went, stackTrace);
+      return WayOutAnswer.notAnswered;
     }
+  }
+
+  void _wayOutInTrouble(Object went, StackTrace stackTrace) {
+    if (_loggedWayOutTrouble || _trouble != null) {
+      return;
+    }
+    _loggedWayOutTrouble = true;
+    _logger.severe('the core did not answer the way out', went, stackTrace);
   }
 
   @override
@@ -1884,10 +1924,27 @@ class OpenNoteEditor extends ChangeNotifier {
   /// the way it came, through the read [_show] draws: [refresh] only
   /// repaints, and the `NoteChanged` a restore raises is this editor's
   /// own, which it does not answer.
-  Future<void> restore() async {
-    await _changed(() => _core.restore(noteId));
+  ///
+  /// Answers what the core made of the `Restore` itself, which the
+  /// more sheet's Restore says over the screen beneath when it leaves:
+  /// [WayOutAnswer.notAnswered] when the core did not answer it, or had
+  /// stopped answering before it ([trouble]: nothing was sent). A read
+  /// after a `Restore` the core took locks as any repaint does, and the
+  /// note is restored all the same. Throws nothing, as [_changed] does.
+  Future<WayOutAnswer> restore() async {
+    var taken = false;
+    final refused = await _changed(() async {
+      await _core.restore(noteId);
+      taken = true;
+    });
     _wants(ReconcileReason.automatic);
     _reconcileWhenReady();
+    if (taken) {
+      return WayOutAnswer.taken;
+    }
+    return refused == null && _trouble != null
+        ? WayOutAnswer.notAnswered
+        : WayOutAnswer.refused;
   }
 
   /// The active labels the `#` picker offers for [token], as the core
@@ -1905,21 +1962,20 @@ class OpenNoteEditor extends ChangeNotifier {
     }
   }
 
-  /// Puts the note in the trash, and answers whether the core took it:
-  /// false when it refused, which is what the screen's undo offer
-  /// follows. The screen pops after it, so nothing is re-read. A core
-  /// that does not answer throws. A pick held by [holdLeaveFor] is
-  /// waited for first, as [leave] waits: its pictures go on and are
-  /// trashed with the note, and its sentence is said before the
-  /// screen's notice replaces it.
-  Future<bool> trashIt() => _leaving(() => _core.trash(noteId));
+  /// Puts the note in the trash, and answers what the core made of it,
+  /// which is what the screen's undo offer follows. The screen pops
+  /// after it, so nothing is re-read. Throws nothing ([_asked]). A pick
+  /// held by [holdLeaveFor] is waited for first, as [leave] waits: its
+  /// pictures go on and are trashed with the note, and its sentence is
+  /// said before the screen's notice replaces it.
+  Future<WayOutAnswer> trashIt() => _leaving(() => _core.trash(noteId));
 
-  /// Deletes the note for good, after a held pick as [trashIt] does.
-  Future<void> deleteForever() async {
-    await _leaving(() => _core.deleteForever(noteId));
-  }
+  /// Deletes the note for good, after a held pick as [trashIt] does,
+  /// and answers what the core made of it. Throws nothing ([_asked]).
+  Future<WayOutAnswer> deleteForever() =>
+      _leaving(() => _core.deleteForever(noteId));
 
-  Future<bool> _leaving(Future<void> Function() asked) async {
+  Future<WayOutAnswer> _leaving(Future<void> Function() asked) async {
     // The screen pops after this and its `leave` must not discard as
     // well, so the way out is taken here rather than left to it.
     _left = true;

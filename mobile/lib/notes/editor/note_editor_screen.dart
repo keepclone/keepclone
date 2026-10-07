@@ -16,6 +16,7 @@ import 'package:keepclone/core/core_bindings.dart'
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/core_notes.dart';
 import 'package:keepclone/core/status_presence.dart';
+import 'package:logging/logging.dart';
 
 import '../colour/note_colour_sheet.dart';
 import '../colour/note_palette.dart';
@@ -39,6 +40,8 @@ import 'widgets/markup_toolbar.dart';
 import 'widgets/note_label_chips.dart';
 import 'widgets/raise_keyboard_on_tap.dart';
 import 'widgets/say_why_disabled.dart';
+
+final _logger = Logger('NoteEditorScreen');
 
 /// Writing one note, or reading one that is in the trash.
 ///
@@ -223,13 +226,17 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// A second back while this waits pops at once — `leave` answers it
   /// false — so the messenger and the route are taken first: the
   /// discard is still said, over whatever is underneath by then.
+  ///
+  /// Back and the more sheet's Restore leave on the first use whatever
+  /// the core answers: neither the editor's `leave` nor its `restore`
+  /// throws. A Restore the core did not answer is said over the screen
+  /// beneath; back says nothing more, since leaving is what it asked
+  /// for.
   Future<void> _leave({bool restoring = false}) async {
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     final route = ModalRoute.of(context);
-    if (restoring) {
-      await _editor.restore();
-    }
+    final restored = restoring ? await _editor.restore() : null;
     final discarded = await _editor.leave();
     if (_closingGone) {
       return;
@@ -244,6 +251,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     // otherwise be popped past, taking the screen beneath with it.
     if (route != null && route.isCurrent) {
       navigator.pop();
+    }
+    if (restored == WayOutAnswer.notAnswered) {
+      sayItWasNotRestored(messenger);
     }
   }
 
@@ -893,6 +903,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// its exit, so a second pop would take the screen beneath with it.
   /// Whoever popped, the person is beneath with the note trashed, so
   /// the notice follows either way.
+  ///
+  /// A `Trash` the core does not answer leaves too, and the screen
+  /// beneath says the note was not moved, with nothing to undo. A
+  /// window read it does not answer keeps the editor, since nothing was
+  /// asked yet, and says the same; a refused one asks to try again.
   Future<void> _trash() async {
     if (_editor.unreadable) {
       _sayItCannotBeRead();
@@ -904,8 +919,16 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     final int windowDays;
     try {
       windowDays = await widget.core.trashWindow();
-    } on Object {
+    } on CoreRefused {
       _say('The trash could not be read. Try again.');
+      return;
+    } on Object catch (went, stackTrace) {
+      _logger.severe(
+        'the core did not answer the trash window',
+        went,
+        stackTrace,
+      );
+      sayItWasNotMovedToTrash(messenger);
       return;
     }
     if (!mounted || _editor.gone) return;
@@ -915,13 +938,18 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       windowDays: windowDays,
     );
     if (!going || !_editable) return;
-    final taken = await _editor.trashIt();
+    final answer = await _editor.trashIt();
     if (_closingGone) return;
     if (route != null && route.isCurrent) {
       navigator.pop();
     }
-    if (taken) {
-      _sayMovedToTrash(messenger, core: widget.core, noteId: widget.noteId);
+    switch (answer) {
+      case WayOutAnswer.taken:
+        _sayMovedToTrash(messenger, core: widget.core, noteId: widget.noteId);
+      case WayOutAnswer.notAnswered:
+        sayItWasNotMovedToTrash(messenger);
+      case WayOutAnswer.refused:
+        break;
     }
   }
 
@@ -985,7 +1013,12 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       ..showSnackBar(SnackBar(content: Text(sentence)));
   }
 
+  /// Asks, then deletes for good and leaves, whatever the core answers.
+  /// A delete it did not answer is said over the screen beneath,
+  /// through the messenger taken before the question: a delete that did
+  /// nothing must not look like one that worked.
   Future<void> _confirmDeleteForever() async {
+    final messenger = ScaffoldMessenger.of(context);
     final going = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
@@ -1003,9 +1036,12 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       ),
     );
     if (going ?? false) {
-      await _editor.deleteForever();
+      final answer = await _editor.deleteForever();
       if (mounted && !_closingGone) {
         Navigator.of(context).pop();
+        if (answer == WayOutAnswer.notAnswered) {
+          sayItWasNotDeleted(messenger);
+        }
       }
     }
   }

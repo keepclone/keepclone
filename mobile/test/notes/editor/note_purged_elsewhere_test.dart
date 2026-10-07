@@ -215,6 +215,19 @@ void main() {
     });
   });
 
+  testWidgets('a note gone whose CloseNote meets a core that has stopped '
+      'closes the same way, and nothing escapes', (tester) async {
+    final world = _World(body: 'milk');
+    await world.openTheNote(tester);
+    world.stopsAtTheClose = true;
+
+    await world.passPurges(tester, keepingACopy: false);
+
+    expect(find.byType(NoteEditorScreen), findsNothing);
+    expect(find.text(_deleted), findsOneWidget);
+    check(world.closes).equals(1);
+  });
+
   testWidgets('a note gone before its first read closes the same way', (
     tester,
   ) async {
@@ -261,6 +274,12 @@ final class _World {
   /// opens and its read answers a reply no read can have, which ends
   /// any loop as trouble.
   var goneAnswersLeft = 20;
+
+  /// Whether the core's actor stops at the next `CloseNote`: that
+  /// command and every one after it throws `CoreUnavailable(stopped)`
+  /// where its reply would be, as the bridge's typed calls meet it.
+  var stopsAtTheClose = false;
+  var _stopped = false;
 
   late final FakeCoreClient core = FakeCoreClient(answering: _answer);
   late final _Withholding client = _Withholding(core);
@@ -363,7 +382,18 @@ final class _World {
     failure: Failure.noteNotOpen(noteId: _noteId),
   );
 
-  Reply _answer(Command command) => switch (command) {
+  Reply _answer(Command command) {
+    _stopped = _stopped || (stopsAtTheClose && command is Command_CloseNote);
+    if (_stopped) {
+      throw const CoreUnavailable(
+        kind: CoreUnavailableKind.stopped,
+        message: 'the thread that owned the session is gone',
+      );
+    }
+    return _answering(command);
+  }
+
+  Reply _answering(Command command) => switch (command) {
     Command_Status() => Reply.status(status: status),
     Command_Notices() => Reply.notices(notices: _notices),
     Command_HeldRows() => const Reply.heldRows(held: [], quarantined: []),

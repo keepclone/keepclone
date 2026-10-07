@@ -95,6 +95,40 @@ void sayItWasDeletedForever(
     );
 }
 
+/// What the screen under a closed editor says when the core did not
+/// answer the delete forever that closed it: the note is still in the
+/// trash, and without this a delete that did nothing would look like
+/// one that worked. Taken as the messenger, as [sayItWasDeletedForever]
+/// is, for the same reason.
+void sayItWasNotDeleted(ScaffoldMessengerState messenger) => _sayOver(
+  messenger,
+  'The app could not reach its own core, so the note was not deleted.',
+);
+
+/// What the screen under a closed editor says when the core did not
+/// answer the more sheet's Restore that closed it: the note is still in
+/// the trash.
+void sayItWasNotRestored(ScaffoldMessengerState messenger) => _sayOver(
+  messenger,
+  'The app could not reach its own core, so the note was not restored.',
+);
+
+/// What Delete says when the core did not answer: over the screen
+/// beneath when the `Trash` got no answer, and over the editor, which
+/// stays, when the trash window's read got none. No "Try again":
+/// nothing in the app starts a stopped core again.
+void sayItWasNotMovedToTrash(ScaffoldMessengerState messenger) => _sayOver(
+  messenger,
+  'The app could not reach its own core, so the note was not moved to '
+  'the trash.',
+);
+
+void _sayOver(ScaffoldMessengerState messenger, String sentence) {
+  messenger
+    ..removeCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(sentence)));
+}
+
 String _deletedForeverSentence({required bool actLost}) => actLost
     ? 'This note was deleted forever. $_actLost'
     : 'This note was deleted forever.';

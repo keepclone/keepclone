@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart' hide Card;
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/editor/note_editor_screen.dart';
+import 'package:logging/logging.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
@@ -522,7 +523,7 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Formatting'));
       await tester.pumpAndSettle();
 
-      note.stops = _allButClose;
+      note.stops = _everyCommand;
       await tester.enterText(find.byType(TextField).last, 'milk!');
       await tester.pumpAndSettle();
 
@@ -539,7 +540,7 @@ void main() {
       final note = _Note(body: 'milk');
       await _pump(tester, note);
 
-      note.stops = _allButClose;
+      note.stops = _everyCommand;
       note.client.raise(_remoteChange);
       await tester.pumpAndSettle();
 
@@ -553,7 +554,7 @@ void main() {
       final note = _Note(body: 'milk');
       await _pump(tester, note);
 
-      note.stops = _allButClose;
+      note.stops = _everyCommand;
       await tester.tap(find.byTooltip('Pin'));
       await tester.pumpAndSettle();
 
@@ -565,7 +566,7 @@ void main() {
         'again', (tester) async {
       final note = _Note(body: 'milk');
       await _pump(tester, note);
-      note.stops = _allButClose;
+      note.stops = _everyCommand;
       note.client.raise(_remoteChange);
       await tester.pumpAndSettle();
       await _outlastTheSnackBar(tester);
@@ -597,13 +598,126 @@ void main() {
       final note = _Note(body: 'milk');
       await _pump(tester, note);
 
-      note.stops = _allButClose;
+      note.stops = _everyCommand;
       await _openTheMoreSheet(tester);
 
       expect(find.text(_coreStopped), findsOneWidget);
       expect(find.byType(BottomSheet, skipOffstage: false), findsNothing);
       expect(find.text('Delete', skipOffstage: false), findsNothing);
       check(_bodyField(tester).readOnly).isTrue();
+    });
+  });
+
+  group('a way out the core does not answer leaves on its first use', () {
+    testWidgets('back leaves at once, says nothing, and sends CloseNote '
+        'once', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      note.stops = _everyCommand;
+      final before = note.client.commands.length;
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text('write a note'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      check(
+        note.client.commands.skip(before).whereType<Command_CloseNote>(),
+      ).length.equals(1);
+    });
+
+    testWidgets('back on a wordless new note leaves, and does not say it '
+        'was discarded', (tester) async {
+      final note = _Note();
+      await _pumpPushed(tester, note);
+      note.stops = _everyCommand;
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text('Empty note discarded'), findsNothing);
+    });
+
+    testWidgets('Delete forever leaves on the first tap, and the screen '
+        'beneath says the note was not deleted', (tester) async {
+      final note = _Note(body: 'milk', trashedAt: 1);
+      await _pumpPushed(tester, note);
+      await _openTheMoreSheet(tester);
+      await tester.tap(find.text('Delete forever'));
+      await tester.pumpAndSettle();
+      note.stops = _everyCommand;
+
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text('write a note'), findsOneWidget);
+      expect(find.text(_notDeleted), findsOneWidget);
+    });
+
+    testWidgets("the more sheet's Restore leaves, and the screen beneath "
+        "says the note was not restored, not the lock's sentence", (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk', trashedAt: 1);
+      await _pumpPushed(tester, note);
+      await _openTheMoreSheet(tester);
+      note.stops = _everyCommand;
+
+      await tester.tap(find.widgetWithText(ListTile, 'Restore'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text(_notRestored), findsOneWidget);
+      expect(find.textContaining(_coreStopped), findsNothing);
+    });
+
+    testWidgets('Delete whose Trash gets no answer leaves, and the screen '
+        'beneath says the note was not moved, with no Undo', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _deleteFromTheMoreSheet(tester);
+      note.stops = _everyCommand;
+
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_Trash>()).length.equals(1);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text(_notMovedToTrash), findsOneWidget);
+      expect(find.text(_trashNotice), findsNothing);
+      expect(find.text('Undo'), findsNothing);
+    });
+
+    testWidgets('Delete whose window read gets no answer stays, asks '
+        'nothing, says the core sentence with no Try again, and logs it', (
+      tester,
+    ) async {
+      final severe = <LogRecord>[];
+      final listening = Logger.root.onRecord.listen((record) {
+        if (record.loggerName == 'NoteEditorScreen' &&
+            record.level == Level.SEVERE) {
+          severe.add(record);
+        }
+      });
+      addTearDown(listening.cancel);
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _openTheMoreSheet(tester);
+      note.stops = _everyCommand;
+
+      await tester.tap(find.widgetWithText(ListTile, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+      expect(find.text('Delete note?'), findsNothing);
+      expect(find.text(_notMovedToTrash), findsOneWidget);
+      expect(find.textContaining('Try again'), findsNothing);
+      check(note.client.commands.whereType<Command_Trash>()).isEmpty();
+      check(severe).length.equals(1);
+      check(severe.single.error).isA<CoreUnavailable>();
     });
   });
 
@@ -1755,9 +1869,16 @@ const _stopped = CoreUnavailable(
   message: 'the thread that owned the session is gone',
 );
 
-/// Every command but the way out's: a stopped core fails `CloseNote`
-/// too, and what leaving does then is `B153`'s, not these tests'.
-bool _allButClose(Command command) => command is! Command_CloseNote;
+/// Every command: a stopped core answers none, `CloseNote` included.
+bool _everyCommand(Command command) => true;
+
+const _notDeleted =
+    'The app could not reach its own core, so the note was not deleted.';
+const _notRestored =
+    'The app could not reach its own core, so the note was not restored.';
+const _notMovedToTrash =
+    'The app could not reach its own core, so the note was not moved to the '
+    'trash.';
 
 /// Another device's edit landing on a note whose read the core now
 /// refuses as a fault, for ever as far as the screen can tell.

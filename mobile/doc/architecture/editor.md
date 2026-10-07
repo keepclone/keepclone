@@ -525,7 +525,8 @@ flag of its own, never the one that says the screen is finished, which
 `dispose` sets while a `leave` may still be reading (the next section).
 Whether the way out was the back gesture, the trash, a delete forever,
 a restore or a note found gone from the account, the session is closed
-once.
+once. A `CloseNote` the core does not answer is logged, and the way out
+goes on (the section on a way out, below the lock's).
 
 ## A new note's pictures are read before it is closed, after the pick answers
 
@@ -958,8 +959,9 @@ locks, the act lost where it carried one:
   the reconcile's OpenNote, Note and ResolveCaret; refresh; readAgain
   (answers null) and labelsMatching (answers none); every button act —
   _operation (checklist, marks, headings), _rewind (undo, redo),
-  _changed (pin, archive, colour, labels, restore; answers null).
-  None of them throws: the screen calls them unawaited
+  _changed (pin, archive, colour, labels; answers null) and restore
+  (answers not answered). None of them throws: the screen calls them
+  unawaited
 locks, and still throws:
   a picture's attach or remove — the pick says what did not go on,
   per picture, after the lock has said why, and the rest of the pick
@@ -970,8 +972,10 @@ locks on CoreUnavailable alone:
   editor left editable would send the next keystroke into it and lose
   it; anything else a hold meets carries nothing written and is logged
   once at warning
-does not lock:
-  the ways out (leave, the trash, delete forever) — B153's
+does not lock, and does not throw:
+  the ways out — leave's CloseNote and a new note's discard, the
+  trash, delete forever. Logged once at severe, and the screen leaves
+  (the next section)
 ```
 
 The lock by trouble is logged once at severe, with the error, whose
@@ -1047,6 +1051,67 @@ does not close the editor here; in-app sign-out already pops every
 route, and an editor left over the connect screen by the server's drop
 is `B069`'s.
 
+## A way out leaves on its first use, and throws nothing, when the core does not answer
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/open_note_editor.dart
+    - mobile/lib/notes/editor/note_editor_screen.dart
+```
+
+**Every way out leaves on its first use, whatever the core answers.**
+Back, Delete, Delete forever and the more sheet's Restore each send a
+command and pop once it has answered. After the first draw a core that
+does not answer has stopped: its actor's thread is gone, and no later
+command in this process is answered. A way out that threw there would
+skip its pop, and the person would press back a second time to leave a
+screen that said nothing. So `_asked`, which every way out's command
+goes through — `CloseNote`, a new note's discard, the trash, the
+delete — answers taken, refused or not answered (`WayOutAnswer`) and
+throws nothing. A failure that is not a refusal is logged once at
+severe, through its `toString`, and not at all where the lock has
+logged one already; a new note's read before its discard is logged
+the same way, so a stopped core met by the read and then the
+`CloseNote` is one record. Catching around each call in the screen instead
+would be four places to forget, and the gone close's and `dispose`'s
+`leave()` are not awaited by anyone who could catch.
+
+**A way out does not lock.** The screen is going: the lock's sentence
+would show for a frame, then stay up over the screen beneath, about an
+editor that is no longer there.
+
+**What the person asked for and did not get is said over the screen
+beneath**, through the messenger the screen took before it popped.
+Without it, a delete forever that did nothing would look, once the
+editor has gone, exactly like one that worked.
+
+```yaml
+back:                 nothing more: leaving is what it asked for, and
+                      an act lost before it was said by the lock. A new
+                      note whose discard got no answer is not said to
+                      be discarded
+Delete:               "The app could not reach its own core, so the
+                      note was not moved to the trash." — no notice, no
+                      Undo (the window's read: "The more sheet's
+                      Delete asks first")
+Delete forever:       "The app could not reach its own core, so the
+                      note was not deleted."
+the more sheet's Restore:
+                      "The app could not reach its own core, so the
+                      note was not restored." It goes through the
+                      button acts' path, which locks and says the
+                      lock's sentence first; the sentence beneath
+                      replaces it. A Restore not sent because the core
+                      had stopped before it is said the same. One the
+                      core took is restored, though the read after it
+                      met a stopped core: `restore` answers the
+                      `Restore`, not the read
+a refused act:        leaves, nothing new said
+the gone close:       its own sentence; its CloseNote with no answer is
+                      logged
+```
+
 ## The more sheet says when the note last moved
 
 The sheet is headed as the old client's was: "Edited 3 hours ago" on a
@@ -1107,6 +1172,10 @@ Undo with no answer:        the editor's "The app could not reach its
                             own core. Try again."
 a Trash the core refused:   the editor leaves, and offers nothing to
                             undo
+a Trash with no answer:     the editor leaves, and the screen beneath
+                            says "The app could not reach its own
+                            core, so the note was not moved to the
+                            trash.", with nothing to undo
 a gone close popped first:  its own "This note was deleted forever.",
                             and no notice
 back pressed while the Trash is out:
@@ -1136,9 +1205,17 @@ dismissal:                  the list's rules — it replaces whatever is
 ```
 
 ```yaml
-the window cannot be read:  nothing asked, nothing sent; the list's
+the window's read refused:  nothing asked, nothing sent; the list's
                             sentence, "The trash could not be read.
                             Try again."
+the window's read with no answer:
+                            nothing asked, nothing sent, and the editor
+                            stays, since nothing was asked of the note
+                            yet; "The app could not reach its own
+                            core, so the note was not moved to the
+                            trash." — no "Try again": nothing in the
+                            app starts a stopped core again. Logged at
+                            severe, by the screen
 trashed elsewhere while it asks:
                             Delete sends nothing and the editor stays,
                             locked — the lock has said so, with

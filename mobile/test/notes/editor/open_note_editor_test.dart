@@ -2290,7 +2290,7 @@ void main() {
         'lost, and the next keystroke sends nothing', () async {
       final core = _Core(body: 'milk');
       final editor = await _opened(core);
-      core.stopsAnswering(_allButClose);
+      core.stopsAnswering(_everyCommand);
 
       _types(editor, 'milk!', composing: const TextRange(start: 0, end: 5));
       await _settle();
@@ -2513,28 +2513,28 @@ void main() {
     });
 
     test('the lock is logged once at severe, however many asks meet the '
-        'stopped core after it', () async {
+        'stopped core after it, the way out included', () async {
       final severe = _logged(Level.SEVERE);
       final core = _Core(body: 'milk');
       final editor = await _opened(core);
-      core.stopsAnswering(_allButClose);
+      core.stopsAnswering(_everyCommand);
 
       _types(editor, 'milk!');
       await _settle();
       await editor.refresh();
       await editor.readAgain();
       await editor.labelsMatching('zur');
+      await _leave(editor);
 
       check(severe).length.equals(1);
       check(severe.single.error).isA<CoreUnavailable>();
-      await _leave(editor);
     });
 
     test("the lock sends nothing more: another device's edit reads "
         'nothing, and a colour writes nothing', () async {
       final core = _Core(body: 'milk');
       final editor = await _opened(core);
-      core.stopsAnswering(_allButClose);
+      core.stopsAnswering(_everyCommand);
       _types(editor, 'milk!');
       await _settle();
       final before = core.client.commands.length;
@@ -2562,6 +2562,167 @@ void main() {
 
       check(editor.trouble).isNull();
       check(editor.acceptsEdits).isTrue();
+      await _leave(editor);
+    });
+  });
+
+  group('a way out the core does not answer throws nothing and locks '
+      'nothing', () {
+    test('leaving sends one CloseNote, answers no discard, and is logged '
+        'once at severe', () async {
+      final severe = _logged(Level.SEVERE);
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering(_everyCommand);
+
+      check(await editor.leave()).isFalse();
+
+      check(_closes(core)).equals(1);
+      check(editor.trouble).isNull();
+      check(severe).length.equals(1);
+      check(severe.single.error).isA<CoreUnavailable>();
+      editor.dispose();
+    });
+
+    test('a drawn wordless new note left on a stopped core is logged once '
+        'at severe, its read and its close together', () async {
+      final severe = _logged(Level.SEVERE);
+      final core = _Core();
+      final editor = await _made(core);
+      core.stopsAnswering(_everyCommand);
+      final before = core.client.commands.length;
+
+      check(await editor.leave()).isFalse();
+
+      check(
+        _leavingSent(core, before).map(_kind),
+      ).deepEquals(['Note', 'CloseNote']);
+      check(severe).length.equals(1);
+      check(severe.single.error).isA<CoreUnavailable>();
+      editor.dispose();
+    });
+
+    test('a drawn wordless new note whose core stops at the close sends '
+        'its trash, and answers no discard', () async {
+      final core = _Core();
+      final editor = await _made(core);
+      core.stopsAnswering(_stopsAt(_isClose));
+      final before = core.client.commands.length;
+
+      check(await editor.leave()).isFalse();
+
+      check(
+        _leavingSent(core, before).map(_kind),
+      ).deepEquals(['Note', 'CloseNote', 'Trash']);
+      editor.dispose();
+    });
+
+    test('the trash answers not answered, after one CloseNote, and is '
+        'logged once', () async {
+      final severe = _logged(Level.SEVERE);
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.stopsAnswering(_everyCommand);
+      final before = core.client.commands.length;
+
+      check(await editor.trashIt()).equals(WayOutAnswer.notAnswered);
+      await editor.leave();
+
+      check(
+        _leavingSent(core, before).map(_kind),
+      ).deepEquals(['CloseNote', 'Trash']);
+      check(editor.unreadable).isFalse();
+      check(severe).length.equals(1);
+      editor.dispose();
+    });
+
+    test('a delete forever answers not answered, after one '
+        'CloseNote', () async {
+      final core = _Core(body: 'milk')..trashedAt = 1;
+      final editor = await _opened(core);
+      core.stopsAnswering(_everyCommand);
+      final before = core.client.commands.length;
+
+      check(await editor.deleteForever()).equals(WayOutAnswer.notAnswered);
+      await editor.leave();
+
+      final sent = _leavingSent(core, before);
+      check(sent).length.equals(2);
+      check(sent.first).isA<Command_CloseNote>();
+      check(sent.last).isA<Command_DeleteForever>();
+      check(editor.unreadable).isFalse();
+      editor.dispose();
+    });
+
+    test('a restore answers not answered, and locks as a button '
+        'does', () async {
+      final core = _Core(body: 'milk')..trashedAt = 1;
+      final editor = await _opened(core);
+      core.stopsAnswering(_everyCommand);
+
+      check(await editor.restore()).equals(WayOutAnswer.notAnswered);
+
+      check(editor.trouble).isA<CoreUnavailable>();
+      await _leave(editor);
+    });
+
+    test('a restore on an editor the core stopped under before answers '
+        'not answered, and sends no Restore', () async {
+      final core = _Core(body: 'milk')..trashedAt = 1;
+      final editor = await _opened(core);
+      core.stopsAnswering(_everyCommand);
+      core.raiseRemoteChange();
+      await _settle();
+      check(editor.trouble).isA<CoreUnavailable>();
+
+      check(await editor.restore()).equals(WayOutAnswer.notAnswered);
+
+      check(core.client.commands.whereType<Command_Restore>()).isEmpty();
+      await _leave(editor);
+    });
+
+    test('a restore the core took answers taken, though the read after it '
+        'met a core that had stopped', () async {
+      final core = _Core(body: 'milk')..trashedAt = 1;
+      final editor = await _opened(core);
+      core.stopsAnswering(_stopsAt((command) => command is Command_Note));
+
+      check(await editor.restore()).equals(WayOutAnswer.taken);
+
+      check(editor.trouble).isA<CoreUnavailable>();
+      await _leave(editor);
+    });
+
+    test('a trash the core refuses answers refused', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.refusesTheNextOf(_isTrash, _fault);
+
+      check(await editor.trashIt()).equals(WayOutAnswer.refused);
+
+      editor.dispose();
+    });
+
+    test('a delete forever the core refuses answers refused', () async {
+      final core = _Core(body: 'milk')..trashedAt = 1;
+      final editor = await _opened(core);
+      core.refusesTheNextOf(
+        (command) => command is Command_DeleteForever,
+        _fault,
+      );
+
+      check(await editor.deleteForever()).equals(WayOutAnswer.refused);
+
+      editor.dispose();
+    });
+
+    test('a restore the core refuses answers refused', () async {
+      final core = _Core(body: 'milk')..trashedAt = 1;
+      final editor = await _opened(core);
+      core.refusesTheNextOf((command) => command is Command_Restore, _fault);
+
+      check(await editor.restore()).equals(WayOutAnswer.refused);
+
       await _leave(editor);
     });
   });
@@ -2896,9 +3057,15 @@ const _stopped = CoreUnavailable(
   message: 'the thread that owned the session is gone',
 );
 
-/// Every command but the way out's: a stopped core fails `CloseNote`
-/// too, and what leaving does then is `B153`'s, not these tests'.
-bool _allButClose(Command command) => command is! Command_CloseNote;
+/// Every command: a stopped core answers none, `CloseNote` included.
+bool _everyCommand(Command command) => true;
+
+/// The core stops at the first command [first] matches and answers
+/// nothing from then on, as a stopped actor answers no later command.
+bool Function(Command) _stopsAt(bool Function(Command) first) {
+  var stopped = false;
+  return (command) => stopped = stopped || first(command);
+}
 
 bool _isClose(Command command) => command is Command_CloseNote;
 
