@@ -305,4 +305,14 @@ void main() {
       ).equals('Record of an unknown type · short');
     });
   });
+
+  group('the refusals', () {
+    test('a note in the trash is said as such, not as a retry', () {
+      final said = refusalSentenceFor(
+        const Failure.noteInTrash(noteId: 'note-1'),
+      );
+
+      check(said).equals('That note is in the trash.');
+    });
+  });
 }

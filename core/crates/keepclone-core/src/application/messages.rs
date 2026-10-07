@@ -336,6 +336,25 @@ pub enum Command {
     KeepCopyContent {
         copy_id: String,
     },
+    /// The copy review's "keep the note" (ADR-0027's keep-one): the copy
+    /// goes to the trash and the notice ends, in one write, and the note
+    /// the notice names is left as it is. The copy keeps its pictures, as
+    /// any trash does, so a [`Command::Restore`] of it brings it back
+    /// whole and without a notice. The trash is no undo step of an editor
+    /// open on the copy.
+    ///
+    /// Refused, with nothing written and nothing raised, as
+    /// [`Command::KeepCopyContent`] is and in its order:
+    /// [`Failure::NoSuchNotice`] when no notice names the copy; then for
+    /// the note and after it for the copy, [`Failure::NoSuchNote`] when
+    /// it is not on this device and [`Failure::NoteInTrash`] when it is
+    /// in the trash, the id naming which. So a note trashed or deleted
+    /// on another device since the review read it is never left in the
+    /// trash beside its copy. [`Failure::Internal`] for a record that
+    /// would not read or write.
+    KeepNote {
+        copy_id: String,
+    },
     /// Every setting, with the type saying which half is the account's
     /// and which this device's.
     Settings,

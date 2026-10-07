@@ -27,6 +27,9 @@ src/account/notes.rs   notes: create, list, a session opened and closed,
                  each step of a pass stored
 src/account/labels.rs  labels (purge strips notes), device names,
                  ForkNotice
+src/account/copies.rs  the copy review's two keep-ones, each checked
+                 and written in one transaction: the copy's content
+                 onto the note, or the copy to the trash
 src/account/keys.rs    the passphrase, the recovery kit and its flag
 src/account/devices.rs the account's devices and API keys, the server's
                  list joined with the names record
@@ -64,7 +67,8 @@ src/application/status.rs    ADR-0032's two axes, the severity, the
                  loudness ladder and the two remedies, the activity
                  latch and its floor, stale and stuck
 src/application/rows.rs      the held rows, the quarantine, the retry
-                 each offers, and the copies a fork kept
+                 each offers, and the copies a fork kept with the three
+                 ways a review of one ends
 src/application/settings.rs  the account's settings and this device's,
                  typed and bounded, and what a shorter trash window
                  would take

@@ -109,6 +109,8 @@ what is not moving:
   RetryHeld(record_id)  -> Done, or NoHeldRow
   Notices               -> Notices { notices }
   AcknowledgeNotice(id) -> Done, or NoSuchNotice
+  KeepCopyContent(id)   -> Done, or NoSuchNotice, NoSuchNote, NoteInTrash
+  KeepNote(id)          -> Done, or NoSuchNotice, NoSuchNote, NoteInTrash
 settings:
   Settings              -> Settings { account, device }
   SetTrashWindowDays(d) -> Done, or OutOfRange
@@ -1636,11 +1638,12 @@ review screen that could not word it is worse than none.
 
 ### Keeping a copy's content is one command, and moves the pictures
 
-A review ends one of two ways besides closing: `AcknowledgeNotice`
-keeps both notes, and `KeepCopyContent { copy_id }` writes the copy's
+A review ends one of three ways besides closing: `AcknowledgeNotice`
+keeps both notes, `KeepCopyContent { copy_id }` writes the copy's
 content onto the note the notice names and puts the copy in the trash
-(ADR-0027's keep-one, the old client's *Keep mine*). Deleting the copy
-is `Trash` then `AcknowledgeNotice` from the shell.
+(ADR-0027's keep-one, the old client's *Keep mine*), and
+`KeepNote { copy_id }` puts the copy in the trash and leaves the note
+(the other keep-one, below).
 
 ```text
 SD  KeepCopyContent { copy_id }
@@ -1717,6 +1720,43 @@ the note had drops off it and its delete is queued (§5), the one this
 device could not read at the fork included (D020). Nothing is sealed
 and nothing downloaded. The moved pictures are added one commit each,
 so the note draws them in the copy's order (ADR-0034).
+
+### Keeping the note is one command too, so a moved note is read
+
+`KeepNote { copy_id }` is the review's other keep-one: the copy goes to
+the trash, the notice ends, and the note is not written.
+
+```text
+SD  KeepNote { copy_id }
+
+  one transaction (SyncEngine::checked_write), BEGIN IMMEDIATE:
+  1 the ledger: a notice naming copy_id?      no ─▶ NoSuchNotice
+  2 the notice's note, then the copy, off their rows:
+      not on this device  ─▶ NoSuchNote { that id }
+      in the trash        ─▶ NoteInTrash { that id }
+  3 the copy stamped trashed now, outside undo (its session if open,
+    else stored); its pictures stay
+  4 the copy's record, the notice removed (CheckedWrite::end_notice);
+    committed
+  ─▶ Done; ViewChanged per view that moved; NoteChanged { Local } for
+     the copy where an editor holds it open; StatusChanged where the
+     status moved. Nothing for the note
+```
+
+**One command, not `Trash` then `AcknowledgeNotice`.** `Trash` reads
+only the note it names, and a second one answers `Done`: sent by the
+shell, it would trash the copy beside a note another device had trashed
+meanwhile, leaving both in the trash, and answer `Done` over a copy
+already in the trash. The rule that no keep-one lands beside a note
+that is gone or in the trash is the same on every platform, so it is
+the core's (P001), checked as `KeepCopyContent` checks it and in its
+order, in the transaction that writes. The refusals mean what they
+mean there, and the shell answers both keep-ones with one arm. The
+sync crate's part is `CheckedWrite::end_notice`, which ends a notice
+inside the caller's transaction and decides nothing.
+
+`Restore` of the copy brings it back whole, its pictures with it, and
+without a notice.
 
 ## Settings, typed all the way down
 
@@ -1995,7 +2035,8 @@ NoteChanged { note_id, origin }:
   one per open note a step of a pass or a lifecycle flush moved,
   refused ones included, after the ViewChanged events, in id order;
   and one for each note a command writes that an editor holds open
-  (the note and then the copy, for KeepCopyContent)
+  (the note and then the copy, for KeepCopyContent; the copy alone,
+  for KeepNote)
 NoticeRaised { notice }:
   one per copy this shell has not been told about, after each step of
   a record pass, refused ones included, and on a Start

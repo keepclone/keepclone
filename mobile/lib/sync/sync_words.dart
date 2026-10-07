@@ -242,6 +242,7 @@ String refusalSentenceFor(Failure failure) => switch (failure) {
   Failure_NoHeldRow() => 'There is nothing left to retry on this record.',
   Failure_NoSuchNotice() => 'This copy has already been dealt with.',
   Failure_NoSuchNote() => 'That note is no longer here.',
+  Failure_NoteInTrash() => 'That note is in the trash.',
   _ => 'That could not be done. Try again.',
 };
 

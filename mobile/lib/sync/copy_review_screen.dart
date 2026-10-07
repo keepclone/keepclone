@@ -30,18 +30,19 @@ const _padding = EdgeInsets.all(16);
 /// apply-this-change: a merge nobody can use confidently is worse than
 /// three clear buttons, and neither of these versions is wrong.
 ///
-/// **Each outcome is core commands, and a keep-one lands on the note.**
-/// *Keep both* acknowledges the notice; *Keep the note* trashes the copy
-/// and then acknowledges it; *Keep the copy* is `KeepCopyContent`, which
-/// writes the copy's content onto the note, trashes the copy and ends
-/// the notice in one write. The note is never trashed and no Dart
-/// composes one note onto the other: the note carries every other
-/// device's edits and the account's history, so the copy is always what
-/// goes, and its undo is the trash's restore of the copy. Where the copy
-/// stands alone, its note gone or in the trash, none of the three is
-/// drawn: its way out is the acknowledgement, under a label that names
-/// no second note. Where the note is in the trash it can also be
-/// restored, and the screen stays to draw the comparison that brings.
+/// **Each outcome is one core command, and a keep-one lands on the note.**
+/// *Keep both* acknowledges the notice; *Keep the note* is `KeepNote`,
+/// which trashes the copy and ends the notice in one write; *Keep the
+/// copy* is `KeepCopyContent`, which writes the copy's content onto the
+/// note, trashes the copy and ends the notice in one write. The note is
+/// never trashed and no Dart composes one note onto the other: the note
+/// carries every other device's edits and the account's history, so the
+/// copy is always what goes, and its undo is the trash's restore of the
+/// copy. Where the copy stands alone, its note gone or in the trash,
+/// none of the three is drawn: its way out is the acknowledgement, under
+/// a label that names no second note. Where the note is in the trash it
+/// can also be restored, and the screen stays to draw the comparison
+/// that brings.
 ///
 /// **It reads both notes itself.** `Command.Note` is asked of an open
 /// note, so this opens both, reads both, and closes on the way out —
@@ -52,7 +53,10 @@ const _padding = EdgeInsets.all(16);
 /// **Only a note out of the trash is there to compare.** A trashed note
 /// still opens and reads, and trashing the copy of one would leave both
 /// in the trash. It reads both again whenever another device changes
-/// either, so an answer drawn once does not go stale while it is open.
+/// either, so an answer drawn once does not go stale while it is open;
+/// and where a keep-one is pressed before that change has reached it,
+/// the core refuses the keep-one naming the note that moved, and the
+/// screen reads both again.
 ///
 /// **A notice already gone closes it.** Answered on another device, or
 /// forgotten with a copy deleted for good, the notice is the thing every
@@ -101,9 +105,9 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   /// Another device changed one of the two notes.
   ///
   /// Only `Remote`: a local change while this screen is open is one of
-  /// its own writes — the copy's `Trash`, or the two `NoteChanged` that
-  /// `KeepCopyContent` raises — and each of those leaves the screen. The
-  /// one that stays, the note's `Restore`, reads both itself.
+  /// its own writes — the copy's `NoteChanged` that `KeepNote` raises, or
+  /// the two that `KeepCopyContent` raises — and each of those leaves the
+  /// screen. The one that stays, the note's `Restore`, reads both itself.
   void _onEvent(CoreEvent event) {
     if (event is! CoreEvent_NoteChanged) return;
     if (event.origin is! Origin_Remote) return;
@@ -217,7 +221,7 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
       onAcknowledge: _acting ? null : _acknowledge,
       onKeepBoth: _acting ? null : _keepBoth,
       onKeepTheCopy: _acting ? null : _keepTheCopy,
-      onKeepTheNote: _acting ? null : _deleteTheCopy,
+      onKeepTheNote: _acting ? null : _keepTheNote,
       onRestoreTheNote: _acting ? null : _restoreTheNote,
     );
   }
@@ -238,25 +242,17 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
     afterwards: _comparedOf(_account) == null ? null : _sayBothKept,
   );
 
-  /// The trash first and the acknowledgement second: a copy trashed with
-  /// the notice still standing is a banner the person can act on again,
-  /// where the reverse is a copy nothing explains.
-  Future<void> _deleteTheCopy() => _finish(() async {
-    await _core.trash(widget.notice.copyId);
-    await _acknowledgeUnlessGone();
-  }, afterwards: _sayCopyTrashed);
-
-  /// After the trash has landed, a notice already gone is what was
-  /// asked: the copy is in the trash and nothing raises it again. So it
-  /// ends as *Keep the note* does, with its Undo, and not as a refusal
-  /// that would hide a trash the person may want to take back.
-  Future<void> _acknowledgeUnlessGone() async {
-    try {
-      await widget.presence.acknowledge(widget.notice.copyId);
-    } on CoreRefused catch (refused) {
-      if (refused.failure is! Failure_NoSuchNotice) rethrow;
-    }
-  }
+  /// One command, as *Keep the copy* is: the core trashes the copy and
+  /// ends the notice together, and refuses before writing where either
+  /// note has gone or is in the trash, so the copy is never trashed
+  /// beside a note in the trash. A refusal naming either note means one
+  /// of them moved since they were read, so the answer is to read them
+  /// again.
+  Future<void> _keepTheNote() => _finish(
+    () => widget.presence.keepNote(widget.notice.copyId),
+    afterwards: _sayCopyTrashed,
+    rereadOn: _namesEitherNote,
+  );
 
   /// One command: the core writes the copy onto the note, trashes the
   /// copy and ends the notice together, while both notes are still open
@@ -305,8 +301,13 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   /// context is gone, and [afterwards] speaks on the page beneath.
   ///
   /// A `NoSuchNotice` leaves too, since there is nothing left here to
-  /// end. Every other refusal, and a core that will not answer, is said
-  /// and the screen stays, its ways out live again.
+  /// end. A refusal [rereadOn] names is answered by reading both notes
+  /// again. Every other refusal, and a core that will not answer, is
+  /// said and the screen stays, its ways out live again.
+  ///
+  /// Where back left the screen while the command was on its way, every
+  /// refusal is said on the page beneath, a re-read one included: there
+  /// is no screen left to redraw, and the choice pressed did not happen.
   Future<void> _finish(
     Future<void> Function() outcome, {
     void Function(ScaffoldMessengerState messenger)? afterwards,
@@ -318,20 +319,14 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
     try {
       await outcome();
     } on CoreRefused catch (refused) {
-      if (refused.failure is Failure_NoSuchNotice) {
-        return _leaveDealtWith(navigator, messenger, refused.failure);
+      final failure = refused.failure;
+      if (failure is Failure_NoSuchNotice) {
+        return _leaveDealtWith(navigator, messenger, failure);
       }
-      if (!mounted) return;
-      if (rereadOn(refused.failure)) return _reread();
-      _refused(
-        messenger,
-        SnackBar(content: Text(refusalSentenceFor(refused.failure))),
-      );
-      return;
+      if (mounted && rereadOn(failure)) return _reread();
+      return _refused(messenger, refusalSentenceFor(failure));
     } on Object {
-      if (!mounted) return;
-      _refused(messenger, const SnackBar(content: Text(coreIsGone)));
-      return;
+      return _refused(messenger, coreIsGone);
     }
     // Only the pop is the screen's: one left by back while the command
     // was on its way still landed, and the page beneath says so.
@@ -358,9 +353,12 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
     if (mounted) setState(() => _acting = false);
   }
 
-  void _refused(ScaffoldMessengerState messenger, SnackBar said) {
-    setState(() => _acting = false);
-    _say(messenger, said);
+  /// Said over the review, its ways out live again, or on the page
+  /// beneath where back has left it, through the messenger read before
+  /// the await.
+  void _refused(ScaffoldMessengerState messenger, String sentence) {
+    if (mounted) setState(() => _acting = false);
+    _say(messenger, SnackBar(content: Text(sentence)));
   }
 
   /// The note out of the trash, and the screen stays: it does not hear
@@ -378,16 +376,11 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
       await _core.restore(widget.notice.noteId);
     } on CoreRefused catch (refused) {
       if (mounted && _namesEitherNote(refused.failure)) return _reread();
-      return _restoreRefused(messenger, refusalSentenceFor(refused.failure));
+      return _refused(messenger, refusalSentenceFor(refused.failure));
     } on Object {
-      return _restoreRefused(messenger, coreIsGone);
+      return _refused(messenger, coreIsGone);
     }
     if (mounted) await _reread();
-  }
-
-  void _restoreRefused(ScaffoldMessengerState messenger, String sentence) {
-    if (mounted) setState(() => _acting = false);
-    _say(messenger, SnackBar(content: Text(sentence)));
   }
 }
 

@@ -1,7 +1,7 @@
 //! What is not moving, as rows a screen lists: the outbox gate's three
 //! reasons (ADR-0028), the quarantine (ADR-0024), the retry each offers,
 //! and the copies a device behind the horizon kept (ADR-0027), with the
-//! two ways the review of one ends.
+//! three ways the review of one ends.
 //!
 //! The rows are restated here rather than handed over as the facade's,
 //! for the same reason `PassOutcome` is: [`super::messages`] carries no
@@ -16,7 +16,7 @@ use super::messages::{
 };
 use super::notes::refused;
 use super::{Application, refusal};
-use crate::account::{self, KeptCopy};
+use crate::account::{self, KeptCopy, KeptNote};
 
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     pub(super) fn held_rows(&mut self) -> Reply {
@@ -110,6 +110,27 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 Failure::NoSuchNote { note_id }
             }
             Ok(KeptCopy::InTrash { note_id }) => {
+                Failure::NoteInTrash { note_id }
+            }
+            Err(error) => return refused(error, copy_id),
+        };
+        Reply::Refused { failure }
+    }
+
+    /// Trashes the copy and ends its notice, leaving the note as it is
+    /// ([`Command::KeepNote`]). The checks are
+    /// [`Self::keep_copy_content`]'s, in the transaction that writes
+    /// ([`Account::keep_note`]), and none of them writes.
+    pub(super) fn keep_note(&mut self, copy_id: &str) -> Reply {
+        let failure = match self.account.keep_note(copy_id) {
+            Ok(KeptNote::Kept) => return Reply::Done,
+            Ok(KeptNote::NoSuchNotice) => Failure::NoSuchNotice {
+                copy_id: copy_id.to_owned(),
+            },
+            Ok(KeptNote::NoSuchNote { note_id }) => {
+                Failure::NoSuchNote { note_id }
+            }
+            Ok(KeptNote::InTrash { note_id }) => {
                 Failure::NoteInTrash { note_id }
             }
             Err(error) => return refused(error, copy_id),

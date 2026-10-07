@@ -293,8 +293,8 @@ void main() {
       expect(find.byType(CopyReviewScreen), findsNothing);
     });
 
-    testWidgets('Keep the note trashes the copy and then acknowledges, in '
-        'that order', (tester) async {
+    testWidgets('Keep the note sends the one command that writes, for the '
+        'copy, and leaves', (tester) async {
       final world = _World(
         notices: const [_notice],
         notes: {'copy-1': aNote(), 'note-1': aNote()},
@@ -303,18 +303,21 @@ void main() {
 
       await world.choose(tester, keepTheNoteLabel);
 
-      final trashed = world.core.commands.indexOf(
-        const Command.trash(noteId: 'copy-1'),
-      );
-      final acknowledged = world.core.commands.indexOf(
-        const Command.acknowledgeNotice(copyId: 'copy-1'),
-      );
-      check(trashed).isGreaterOrEqual(0);
-      check(trashed).isLessThan(acknowledged);
+      check(
+        world.core.commands.whereType<Command_KeepNote>(),
+      ).deepEquals([const Command.keepNote(copyId: 'copy-1')]);
+      check(
+        world.core.commands.whereType<Command_Trash>(),
+        because: 'the core trashes the copy, in the write that checks',
+      ).isEmpty();
+      check(
+        world.core.commands.whereType<Command_AcknowledgeNotice>(),
+      ).isEmpty();
       check(
         world.core.commands,
         because: "ADR-0013's window is the undo",
       ).not((it) => it.contains(const Command.deleteForever(noteId: 'copy-1')));
+      expect(find.byType(CopyReviewScreen), findsNothing);
     });
 
     testWidgets('a note that is no longer there leaves the copy and one '
@@ -821,8 +824,9 @@ void main() {
         await world.choose(tester, way.label);
 
         expect(find.byType(CopyReviewScreen), findsNothing);
-        expect(find.text(way.said), findsOneWidget);
-        expect(find.text(undoLabel), way.undo ? findsOneWidget : findsNothing);
+        expect(find.text(_dealtWithSentence), findsOneWidget);
+        expect(find.text(copyMovedToTrash), findsNothing);
+        expect(find.text(undoLabel), findsNothing);
         expect(
           find.text(copyNoticeSentence(NoticeCause.horizon)),
           findsNothing,
@@ -1164,48 +1168,141 @@ void main() {
       expect(find.text(_dealtWithSentence), findsOneWidget);
       expect(find.text(copyMovedToTrash), findsNothing);
     });
+
+    testWidgets('a note put in the trash before Keep the note lands leaves '
+        'the copy alone, with nothing said over it', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+        refusingKeepNote: const Failure.noteInTrash(noteId: 'note-1'),
+      );
+      await world.pumpReview(tester);
+      world.notes['note-1'] = aNote(trashedAt: 1700000000);
+
+      await world.choose(tester, keepTheNoteLabel);
+
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+      expect(find.text(copyOfTrashedNoteExplanation), findsOneWidget);
+      expect(find.text(keepTheNoteLabel), findsNothing);
+      expect(find.text(acknowledgeCopyAloneLabel), findsOneWidget);
+      check(_pressable(tester, acknowledgeCopyAloneLabel)).isTrue();
+      expect(find.byType(SnackBar), findsNothing);
+      check(world.core.commands.whereType<Command_Trash>()).isEmpty();
+    });
+
+    testWidgets('a note deleted for good before Keep the note lands leaves '
+        'the copy alone, with nothing said over it', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+        refusingKeepNote: const Failure.noSuchNote(noteId: 'note-1'),
+      );
+      await world.pumpReview(tester);
+      world.notes.remove('note-1');
+
+      await world.choose(tester, keepTheNoteLabel);
+
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+      expect(find.text(copyAloneExplanation), findsOneWidget);
+      expect(find.text(acknowledgeCopyAloneLabel), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('a copy put in the trash before Keep the note lands leaves '
+        'the notice alone, with no trash said and no Undo', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+        refusingKeepNote: const Failure.noteInTrash(noteId: 'copy-1'),
+      );
+      await world.pumpReview(tester);
+      world.notes['copy-1'] = aNote(trashedAt: 1700000000);
+
+      await world.choose(tester, keepTheNoteLabel);
+
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+      expect(find.text(copyIsGoneExplanation), findsOneWidget);
+      expect(find.text(dismissTheNoticeLabel), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('a copy deleted for good before Keep the note lands closes '
+        'the review as one already dealt with', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+      world
+        ..notes.remove('copy-1')
+        ..notices = const [];
+
+      await world.choose(tester, keepTheNoteLabel);
+
+      expect(find.byType(CopyReviewScreen), findsNothing);
+      expect(find.text(_dealtWithSentence), findsOneWidget);
+      expect(find.text(copyMovedToTrash), findsNothing);
+      expect(find.text(undoLabel), findsNothing);
+    });
+
+    testWidgets('a note found in the trash after the review was left is '
+        'said on the page beneath', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+        refusingKeepNote: const Failure.noteInTrash(noteId: 'note-1'),
+      );
+      await world.pumpReview(tester);
+      world.replies.holdNext(const Command.keepNote(copyId: 'copy-1'));
+      await world.choose(tester, keepTheNoteLabel);
+
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+      await world.replies.release(tester);
+
+      expect(find.byType(CopyReviewScreen), findsNothing);
+      expect(find.text('That note is in the trash.'), findsOneWidget);
+      expect(find.text(copyMovedToTrash), findsNothing);
+      check(
+        world.opens,
+        because: 'a screen that has gone reads nothing again',
+      ).equals(2);
+    });
+
+    testWidgets('a refusal of Keep both after the review was left is said '
+        'on the page beneath', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+        refusingAcknowledge: const Failure.signedOut(),
+      );
+      await world.pumpReview(tester);
+      world.replies.holdNext(const Command.acknowledgeNotice(copyId: 'copy-1'));
+      await world.choose(tester, keepBothLabel);
+
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+      await world.replies.release(tester);
+
+      expect(find.byType(CopyReviewScreen), findsNothing);
+      expect(find.text(_signedOutSentence), findsOneWidget);
+    });
   });
 }
 
 const _dealtWithSentence = 'This copy has already been dealt with.';
 const _signedOutSentence = 'This device is no longer signed in to the account.';
 
-/// Each way out of the review, the notes that draw it, and what the page
-/// beneath says once the core has answered that the notice is gone.
+/// Each way out of the review and the notes that draw it.
 ///
-/// *Keep the note* is the one that says its own words: its trash landed
-/// before the acknowledgement was refused, and that is what was asked.
+/// Every one is refused before it writes once the notice is gone, so
+/// none says what it would have done and none offers an Undo.
 final _waysOut = [
-  (
-    label: keepBothLabel,
-    notes: _bothNotes,
-    said: _dealtWithSentence,
-    undo: false,
-  ),
-  (
-    label: keepTheCopyLabel,
-    notes: _bothNotes,
-    said: _dealtWithSentence,
-    undo: false,
-  ),
-  (
-    label: keepTheNoteLabel,
-    notes: _bothNotes,
-    said: copyMovedToTrash,
-    undo: true,
-  ),
-  (
-    label: acknowledgeCopyAloneLabel,
-    notes: () => {'copy-1': aNote()},
-    said: _dealtWithSentence,
-    undo: false,
-  ),
-  (
-    label: dismissTheNoticeLabel,
-    notes: () => <String, Note>{},
-    said: _dealtWithSentence,
-    undo: false,
-  ),
+  (label: keepBothLabel, notes: _bothNotes),
+  (label: keepTheCopyLabel, notes: _bothNotes),
+  (label: keepTheNoteLabel, notes: _bothNotes),
+  (label: acknowledgeCopyAloneLabel, notes: () => {'copy-1': aNote()}),
+  (label: dismissTheNoticeLabel, notes: () => <String, Note>{}),
 ];
 
 Map<String, Note> _bothNotes() => {'copy-1': aNote(), 'note-1': aNote()};
@@ -1232,6 +1329,7 @@ final class _World {
     this.refusingAcknowledge,
     this.goneOnAcknowledge = false,
     this.refusingKeepCopy,
+    this.refusingKeepNote,
     this.refusingRestore,
     this.unreadable = const {},
   }) : notes = {...notes};
@@ -1252,10 +1350,11 @@ final class _World {
   /// `AcknowledgeNotice` gets no answer at all: the core is gone.
   final bool goneOnAcknowledge;
 
-  /// What `KeepCopyContent` and `Restore` are refused with, where they
-  /// are, whatever the notes; a refusal writes nothing, so neither
-  /// changes [notes].
+  /// What `KeepCopyContent`, `KeepNote` and `Restore` are refused with,
+  /// where they are, whatever the notes; a refusal writes nothing, so
+  /// none changes [notes].
   final Failure? refusingKeepCopy;
+  final Failure? refusingKeepNote;
   final Failure? refusingRestore;
 
   /// The notes the core will not answer for at all — not "no such
@@ -1277,6 +1376,7 @@ final class _World {
       ),
       Command_AcknowledgeNotice(:final copyId) => _acknowledge(copyId),
       Command_KeepCopyContent(:final copyId) => _keepCopy(copyId),
+      Command_KeepNote(:final copyId) => _keepNote(copyId),
       Command_Restore(:final noteId) => _restore(noteId),
       _ => const Reply.done(),
     },
@@ -1328,6 +1428,7 @@ final class _World {
   void checkNothingElseWritten() {
     check(core.commands.whereType<Command_Trash>()).isEmpty();
     check(core.commands.whereType<Command_KeepCopyContent>()).isEmpty();
+    check(core.commands.whereType<Command_KeepNote>()).isEmpty();
     check(core.commands.whereType<Command_Restore>()).isEmpty();
     check(core.commands.whereType<Command_DeleteForever>()).isEmpty();
   }
@@ -1353,6 +1454,15 @@ final class _World {
   /// Refused, as [_acknowledge] is, for a copy no notice names.
   Reply _keepCopy(String copyId) {
     final refusal = refusingKeepCopy;
+    if (refusal != null) return Reply.refused(failure: refusal);
+    return _acknowledge(copyId);
+  }
+
+  /// The copy is in the trash and the notice has ended — of which only
+  /// the notice is read back here. Refused, as [_acknowledge] is, for a
+  /// copy no notice names.
+  Reply _keepNote(String copyId) {
+    final refusal = refusingKeepNote;
     if (refusal != null) return Reply.refused(failure: refusal);
     return _acknowledge(copyId);
   }

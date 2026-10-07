@@ -123,6 +123,17 @@ extension CoreSync on CoreClient {
   Future<void> keepCopyContent(String copyId) =>
       doing(Command.keepCopyContent(copyId: copyId));
 
+  /// Puts the copy [copyId] in the trash and ends its notice, leaving
+  /// the note the notice names as it is — one write, so the copy is
+  /// never trashed beside a note that has gone or is in the trash.
+  ///
+  /// Throws [CoreRefused] as [keepCopyContent] does, in its order:
+  /// `NoSuchNotice`, or `NoSuchNote` or `NoteInTrash` naming the note or
+  /// the copy; a refusal writes nothing. `NoteChanged` with origin
+  /// `Local` follows for the copy where a session holds it open.
+  Future<void> keepNote(String copyId) =>
+      doing(Command.keepNote(copyId: copyId));
+
   Future<Settings> settings() => reading(
     const Command.settings(),
     (reply) => switch (reply) {

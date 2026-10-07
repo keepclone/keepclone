@@ -138,4 +138,15 @@ class SyncPresence extends ChangeNotifier implements StatusPresence {
       await readNotices();
     }
   }
+
+  /// Trashes the copy and ends the notice, leaving the note. It reads
+  /// the notices again and throws what the core refused, as
+  /// [acknowledge] does.
+  Future<void> keepNote(String copyId) async {
+    try {
+      await core.keepNote(copyId);
+    } finally {
+      await readNotices();
+    }
+  }
 }

@@ -38,7 +38,7 @@ pub use attachments::{
     AttachmentStanding, BytesStart, TransferNext, TransferStepped,
     UndeliveredAttachments,
 };
-pub use copies::KeptCopy;
+pub use copies::{KeptCopy, KeptNote};
 pub use devices::{ApiKeyListing, DeviceListing, MintedApiKey};
 pub use keys::RecoveryKit;
 pub use labels::{ForkNotice, LabelPurge};

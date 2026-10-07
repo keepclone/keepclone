@@ -267,16 +267,20 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// The notes a command writes, for the [`CoreEvent::NoteChanged`]
     /// each raises where an editor holds it open: the one it names, or
     /// for a kept copy the note its notice names and then the copy. The
-    /// notice is read before the write, which ends it.
+    /// notice is read before the write, which ends it. A kept note
+    /// writes the copy alone.
     fn notes_written(&mut self, command: &Command) -> Vec<String> {
-        if let Command::KeepCopyContent { copy_id } = command {
-            let note_id = self.noticed_note(copy_id).ok().flatten();
-            return note_id.into_iter().chain([copy_id.clone()]).collect();
+        match command {
+            Command::KeepCopyContent { copy_id } => {
+                let note_id = self.noticed_note(copy_id).ok().flatten();
+                note_id.into_iter().chain([copy_id.clone()]).collect()
+            }
+            Command::KeepNote { copy_id } => vec![copy_id.clone()],
+            _ => editor::note_id_of(command)
+                .map(str::to_owned)
+                .into_iter()
+                .collect(),
         }
-        editor::note_id_of(command)
-            .map(str::to_owned)
-            .into_iter()
-            .collect()
     }
 
     /// One event per open note a pass's step moved, after the views'. The
@@ -403,6 +407,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Command::KeepCopyContent { copy_id } => {
                 self.keep_copy_content(&copy_id)
             }
+            Command::KeepNote { copy_id } => self.keep_note(&copy_id),
             Command::SetTrashWindowDays { days } => {
                 self.set_trash_window_days(days)
             }
@@ -714,6 +719,7 @@ fn moves_the_account(command: &Command) -> bool {
             | Command::RetryHeld { .. }
             | Command::AcknowledgeNotice { .. }
             | Command::KeepCopyContent { .. }
+            | Command::KeepNote { .. }
             | Command::SetTrashWindowDays { .. }
             | Command::SetSnapshotCadenceSeconds { .. }
             | Command::MarkRecoveryKitSaved

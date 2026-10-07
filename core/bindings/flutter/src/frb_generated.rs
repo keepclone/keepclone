@@ -737,6 +737,7 @@ let _: SecretString = passphrase;
  },keepclone_core::application::messages::Command::TransferPass => {},keepclone_core::application::messages::Command::HeldRows => {},keepclone_core::application::messages::Command::RetryHeld { record_id } => { let _: String = record_id;
  },keepclone_core::application::messages::Command::Notices => {},keepclone_core::application::messages::Command::AcknowledgeNotice { copy_id } => { let _: String = copy_id;
  },keepclone_core::application::messages::Command::KeepCopyContent { copy_id } => { let _: String = copy_id;
+ },keepclone_core::application::messages::Command::KeepNote { copy_id } => { let _: String = copy_id;
  },keepclone_core::application::messages::Command::Settings => {},keepclone_core::application::messages::Command::SetTrashWindowDays { days } => { let _: u32 = days;
  },keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds { seconds } => { let _: u32 = seconds;
  },keepclone_core::application::messages::Command::MarkRecoveryKitSaved => {},keepclone_core::application::messages::Command::SetNoteSort { sort } => { let _: keepclone_core::application::messages::ViewSort = sort;
@@ -1949,72 +1950,76 @@ impl SseDecode for keepclone_core::application::messages::Command {
                 return keepclone_core::application::messages::Command::KeepCopyContent{copy_id: var_copyId};
             }
             51 => {
-                return keepclone_core::application::messages::Command::Settings;
+                let mut var_copyId = <String>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Command::KeepNote{copy_id: var_copyId};
             }
             52 => {
+                return keepclone_core::application::messages::Command::Settings;
+            }
+            53 => {
                 let mut var_days = <u32>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::SetTrashWindowDays{days: var_days};
             }
-            53 => {
+            54 => {
                 let mut var_seconds = <u32>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds: var_seconds};
             }
-            54 => {
+            55 => {
                 return keepclone_core::application::messages::Command::MarkRecoveryKitSaved;
             }
-            55 => {
+            56 => {
                 let mut var_sort = <keepclone_core::application::messages::ViewSort>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::SetNoteSort{sort: var_sort};
             }
-            56 => {
+            57 => {
                 let mut var_layout = <keepclone_core::application::messages::NoteLayout>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::SetNoteLayout{layout: var_layout};
             }
-            57 => {
+            58 => {
                 let mut var_days = <u32>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::TrashDueUnder{days: var_days};
             }
-            58 => {
+            59 => {
                 return keepclone_core::application::messages::Command::Labels;
             }
-            59 => {
+            60 => {
                 let mut var_noteIds = <Vec<String>>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::LabelsCarried{note_ids: var_noteIds};
             }
-            60 => {
+            61 => {
                 let mut var_query = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::LabelsMatching{query: var_query};
             }
-            61 => {
+            62 => {
                 let mut var_name = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::CreateLabel{name: var_name};
             }
-            62 => {
+            63 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 let mut var_name = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RenameLabel{label_id: var_labelId, name: var_name};
             }
-            63 => {
+            64 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::TrashLabel{label_id: var_labelId};
             }
-            64 => {
+            65 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RestoreLabel{label_id: var_labelId};
             }
-            65 => {
+            66 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::PurgeLabel{label_id: var_labelId};
             }
-            66 => {
+            67 => {
                 return keepclone_core::application::messages::Command::Devices;
             }
-            67 => {
+            68 => {
                 let mut var_deviceId = <String>::sse_decode(deserializer);
                 let mut var_name = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RenameDevice{device_id: var_deviceId, name: var_name};
             }
-            68 => {
+            69 => {
                 let mut var_deviceRowId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RevokeDevice{device_row_id: var_deviceRowId};
             }
@@ -4645,39 +4650,41 @@ keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id} => { 
 copy_id.into_into_dart().into_dart()].into_dart() }
 keepclone_core::application::messages::Command::KeepCopyContent{copy_id} => { [50.into_dart(),
 copy_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Settings => { [51.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::SetTrashWindowDays{days} => { [52.into_dart(),
+keepclone_core::application::messages::Command::KeepNote{copy_id} => { [51.into_dart(),
+copy_id.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::Command::Settings => { [52.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::SetTrashWindowDays{days} => { [53.into_dart(),
 days.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds} => { [53.into_dart(),
+keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds} => { [54.into_dart(),
 seconds.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::MarkRecoveryKitSaved => { [54.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::SetNoteSort{sort} => { [55.into_dart(),
+keepclone_core::application::messages::Command::MarkRecoveryKitSaved => { [55.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::SetNoteSort{sort} => { [56.into_dart(),
 sort.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::SetNoteLayout{layout} => { [56.into_dart(),
+keepclone_core::application::messages::Command::SetNoteLayout{layout} => { [57.into_dart(),
 layout.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::TrashDueUnder{days} => { [57.into_dart(),
+keepclone_core::application::messages::Command::TrashDueUnder{days} => { [58.into_dart(),
 days.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Labels => { [58.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::LabelsCarried{note_ids} => { [59.into_dart(),
+keepclone_core::application::messages::Command::Labels => { [59.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::LabelsCarried{note_ids} => { [60.into_dart(),
 note_ids.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::LabelsMatching{query} => { [60.into_dart(),
+keepclone_core::application::messages::Command::LabelsMatching{query} => { [61.into_dart(),
 query.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::CreateLabel{name} => { [61.into_dart(),
+keepclone_core::application::messages::Command::CreateLabel{name} => { [62.into_dart(),
 name.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RenameLabel{label_id,name} => { [62.into_dart(),
+keepclone_core::application::messages::Command::RenameLabel{label_id,name} => { [63.into_dart(),
 label_id.into_into_dart().into_dart(),
 name.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::TrashLabel{label_id} => { [63.into_dart(),
+keepclone_core::application::messages::Command::TrashLabel{label_id} => { [64.into_dart(),
 label_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RestoreLabel{label_id} => { [64.into_dart(),
+keepclone_core::application::messages::Command::RestoreLabel{label_id} => { [65.into_dart(),
 label_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::PurgeLabel{label_id} => { [65.into_dart(),
+keepclone_core::application::messages::Command::PurgeLabel{label_id} => { [66.into_dart(),
 label_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Devices => { [66.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RenameDevice{device_id,name} => { [67.into_dart(),
+keepclone_core::application::messages::Command::Devices => { [67.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::RenameDevice{device_id,name} => { [68.into_dart(),
 device_id.into_into_dart().into_dart(),
 name.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RevokeDevice{device_row_id} => { [68.into_dart(),
+keepclone_core::application::messages::Command::RevokeDevice{device_row_id} => { [69.into_dart(),
 device_row_id.into_into_dart().into_dart()].into_dart() }
  _ => { unimplemented!(""); }}
     }
@@ -7061,39 +7068,41 @@ keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id} => { 
  }
 keepclone_core::application::messages::Command::KeepCopyContent{copy_id} => { <i32>::sse_encode(50, serializer); <String>::sse_encode(copy_id, serializer);
  }
-keepclone_core::application::messages::Command::Settings => { <i32>::sse_encode(51, serializer);  }
-keepclone_core::application::messages::Command::SetTrashWindowDays{days} => { <i32>::sse_encode(52, serializer); <u32>::sse_encode(days, serializer);
+keepclone_core::application::messages::Command::KeepNote{copy_id} => { <i32>::sse_encode(51, serializer); <String>::sse_encode(copy_id, serializer);
  }
-keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds} => { <i32>::sse_encode(53, serializer); <u32>::sse_encode(seconds, serializer);
+keepclone_core::application::messages::Command::Settings => { <i32>::sse_encode(52, serializer);  }
+keepclone_core::application::messages::Command::SetTrashWindowDays{days} => { <i32>::sse_encode(53, serializer); <u32>::sse_encode(days, serializer);
  }
-keepclone_core::application::messages::Command::MarkRecoveryKitSaved => { <i32>::sse_encode(54, serializer);  }
-keepclone_core::application::messages::Command::SetNoteSort{sort} => { <i32>::sse_encode(55, serializer); <keepclone_core::application::messages::ViewSort>::sse_encode(sort, serializer);
+keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds} => { <i32>::sse_encode(54, serializer); <u32>::sse_encode(seconds, serializer);
  }
-keepclone_core::application::messages::Command::SetNoteLayout{layout} => { <i32>::sse_encode(56, serializer); <keepclone_core::application::messages::NoteLayout>::sse_encode(layout, serializer);
+keepclone_core::application::messages::Command::MarkRecoveryKitSaved => { <i32>::sse_encode(55, serializer);  }
+keepclone_core::application::messages::Command::SetNoteSort{sort} => { <i32>::sse_encode(56, serializer); <keepclone_core::application::messages::ViewSort>::sse_encode(sort, serializer);
  }
-keepclone_core::application::messages::Command::TrashDueUnder{days} => { <i32>::sse_encode(57, serializer); <u32>::sse_encode(days, serializer);
+keepclone_core::application::messages::Command::SetNoteLayout{layout} => { <i32>::sse_encode(57, serializer); <keepclone_core::application::messages::NoteLayout>::sse_encode(layout, serializer);
  }
-keepclone_core::application::messages::Command::Labels => { <i32>::sse_encode(58, serializer);  }
-keepclone_core::application::messages::Command::LabelsCarried{note_ids} => { <i32>::sse_encode(59, serializer); <Vec<String>>::sse_encode(note_ids, serializer);
+keepclone_core::application::messages::Command::TrashDueUnder{days} => { <i32>::sse_encode(58, serializer); <u32>::sse_encode(days, serializer);
  }
-keepclone_core::application::messages::Command::LabelsMatching{query} => { <i32>::sse_encode(60, serializer); <String>::sse_encode(query, serializer);
+keepclone_core::application::messages::Command::Labels => { <i32>::sse_encode(59, serializer);  }
+keepclone_core::application::messages::Command::LabelsCarried{note_ids} => { <i32>::sse_encode(60, serializer); <Vec<String>>::sse_encode(note_ids, serializer);
  }
-keepclone_core::application::messages::Command::CreateLabel{name} => { <i32>::sse_encode(61, serializer); <String>::sse_encode(name, serializer);
+keepclone_core::application::messages::Command::LabelsMatching{query} => { <i32>::sse_encode(61, serializer); <String>::sse_encode(query, serializer);
  }
-keepclone_core::application::messages::Command::RenameLabel{label_id,name} => { <i32>::sse_encode(62, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Command::CreateLabel{name} => { <i32>::sse_encode(62, serializer); <String>::sse_encode(name, serializer);
+ }
+keepclone_core::application::messages::Command::RenameLabel{label_id,name} => { <i32>::sse_encode(63, serializer); <String>::sse_encode(label_id, serializer);
 <String>::sse_encode(name, serializer);
  }
-keepclone_core::application::messages::Command::TrashLabel{label_id} => { <i32>::sse_encode(63, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Command::TrashLabel{label_id} => { <i32>::sse_encode(64, serializer); <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Command::RestoreLabel{label_id} => { <i32>::sse_encode(64, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Command::RestoreLabel{label_id} => { <i32>::sse_encode(65, serializer); <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Command::PurgeLabel{label_id} => { <i32>::sse_encode(65, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Command::PurgeLabel{label_id} => { <i32>::sse_encode(66, serializer); <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Command::Devices => { <i32>::sse_encode(66, serializer);  }
-keepclone_core::application::messages::Command::RenameDevice{device_id,name} => { <i32>::sse_encode(67, serializer); <String>::sse_encode(device_id, serializer);
+keepclone_core::application::messages::Command::Devices => { <i32>::sse_encode(67, serializer);  }
+keepclone_core::application::messages::Command::RenameDevice{device_id,name} => { <i32>::sse_encode(68, serializer); <String>::sse_encode(device_id, serializer);
 <String>::sse_encode(name, serializer);
  }
-keepclone_core::application::messages::Command::RevokeDevice{device_row_id} => { <i32>::sse_encode(68, serializer); <String>::sse_encode(device_row_id, serializer);
+keepclone_core::application::messages::Command::RevokeDevice{device_row_id} => { <i32>::sse_encode(69, serializer); <String>::sse_encode(device_row_id, serializer);
  }
  _ => { unimplemented!(""); }}
     }

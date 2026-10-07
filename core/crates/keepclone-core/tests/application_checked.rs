@@ -1,8 +1,8 @@
-//! The four commands that read before they write — `DeleteForever`,
-//! `MoveNote`, `PurgeLabel`, `KeepCopyContent` — against a page a parked
-//! record pass has out, answered on either side of the command: each
-//! reads its check in the transaction that writes, so the check and the
-//! act see one state, whichever landed first (ADR-0038 r8).
+//! The five commands that read before they write — `DeleteForever`,
+//! `MoveNote`, `PurgeLabel`, `KeepCopyContent`, `KeepNote` — against a
+//! page a parked record pass has out, answered on either side of the
+//! command: each reads its check in the transaction that writes, so the
+//! check and the act see one state, whichever landed first (ADR-0038 r8).
 //!
 //! A call here is held by not polling it: the fake server answers the
 //! moment a call is polled.
@@ -11,8 +11,8 @@
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
-use keepclone_core::application::{Command, CoreEvent, Failure, Reply};
-use keepclone_core::{Application, MetaKey};
+use keepclone_core::application::{Command, CoreEvent, Failure, Note, Reply};
+use keepclone_core::{Application, MetaKey, MetaValue};
 use two_devices::{
     CADENCE, Device, Shell, TwoDevices, a_note_behind_the_horizon,
     create_label, create_note, ended, labels, pass, send, send_as, status,
@@ -328,4 +328,109 @@ fn keeping_a_copy_after_its_note_is_deleted_names_it_and_writes_nothing() {
         panic!("the copy was not read");
     };
     assert_eq!(note.trashed_at, None, "the copy is as it was");
+}
+
+// ---- KeepNote and a trashed note --------------------------------------------
+
+/// A copy this device kept of a note behind the horizon, both read as
+/// the review reads them, and the other device trashing that note;
+/// answers the shell, the note and the copy.
+fn a_copys_note_trashed_elsewhere(
+    devices: &TwoDevices,
+) -> (Shell, String, String) {
+    let (mut shell, mut ahead, note_id, copy_id) = a_kept_copy(devices);
+    for read in [&note_id, &copy_id] {
+        open_and_read(&mut shell, read);
+    }
+    pass(&mut ahead);
+    let stamp = Some(MetaValue::Integer(1_700_000_000));
+    ahead
+        .set_note_meta(&note_id, MetaKey::TrashedAt, stamp)
+        .unwrap();
+    devices.clock.advance(CADENCE);
+    pass(&mut ahead);
+    (shell, note_id, copy_id)
+}
+
+/// The note behind the horizon and the copy this device kept of it, with
+/// the device ahead; answers the shell, that device, the note and the
+/// copy.
+fn a_kept_copy(devices: &TwoDevices) -> (Shell, Device, String, String) {
+    let mut behind = devices.device();
+    let mut ahead = devices.device();
+    let note_id = a_note_behind_the_horizon(devices, &mut behind, &mut ahead);
+    let mut shell = Application::new(behind);
+    let (_, events) = two_devices::sync_as(&mut shell, 1);
+    let copy_id = events
+        .iter()
+        .find_map(|event| match event {
+            CoreEvent::NoticeRaised { notice } => Some(notice.copy_id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    (shell, ahead, note_id, copy_id)
+}
+
+fn open_and_read(shell: &mut Shell, note_id: &str) -> Note {
+    let open = Command::OpenNote {
+        note_id: note_id.to_owned(),
+    };
+    assert_eq!(send(shell, open), Reply::Done);
+    let read = Command::Note {
+        note_id: note_id.to_owned(),
+    };
+    match send(shell, read) {
+        Reply::NoteRead { note } => note,
+        other => panic!("the note did not read: {other:?}"),
+    }
+}
+
+fn has_notice(shell: &mut Shell, copy_id: &str) -> bool {
+    let Reply::Notices { notices } = send(shell, Command::Notices) else {
+        panic!("the notices were refused");
+    };
+    notices.iter().any(|notice| notice.copy_id == copy_id)
+}
+
+#[test]
+fn keeping_the_note_before_it_is_trashed_elsewhere_trashes_the_copy() {
+    let devices = TwoDevices::new();
+    let (mut shell, _, copy_id) = a_copys_note_trashed_elsewhere(&devices);
+    let keep = Command::KeepNote {
+        copy_id: copy_id.clone(),
+    };
+
+    let reply = beside_the_page(&mut shell, keep, First::Command);
+
+    assert_eq!(reply, Reply::Done);
+    assert!(!has_notice(&mut shell, &copy_id), "the review is answered");
+    let copy = open_and_read(&mut shell, &copy_id);
+    assert!(copy.trashed_at.is_some(), "the copy is not in the trash");
+}
+
+#[test]
+fn keeping_the_note_after_it_is_trashed_elsewhere_names_it_and_writes_nothing()
+{
+    let devices = TwoDevices::new();
+    let (mut shell, note_id, copy_id) =
+        a_copys_note_trashed_elsewhere(&devices);
+    let keep = Command::KeepNote {
+        copy_id: copy_id.clone(),
+    };
+
+    let reply = beside_the_page(&mut shell, keep, First::Page);
+
+    assert_eq!(
+        reply,
+        Reply::Refused {
+            failure: Failure::NoteInTrash {
+                note_id: note_id.clone()
+            }
+        }
+    );
+    assert!(has_notice(&mut shell, &copy_id), "the notice is as it was");
+    let copy = open_and_read(&mut shell, &copy_id);
+    assert_eq!(copy.trashed_at, None, "both notes are in the trash");
+    let note = open_and_read(&mut shell, &note_id);
+    assert!(note.trashed_at.is_some(), "the other device's trash landed");
 }

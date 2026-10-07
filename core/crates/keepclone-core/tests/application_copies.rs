@@ -1,7 +1,9 @@
-//! The copy review's "keep the copy's content" through the application
-//! API: the note a device behind the horizon forked is written until it
-//! reads as the copy, the copy goes to the trash without its pictures,
-//! and the notice ends (ADR-0027, ADR-0014 §4 and §5).
+//! The copy review's two keep-ones through the application API (ADR-0027,
+//! ADR-0014 §4 and §5). "Keep the copy's content": the note a device
+//! behind the horizon forked is written until it reads as the copy, the
+//! copy goes to the trash without its pictures, and the notice ends.
+//! "Keep the note": the copy goes to the trash as it is, the notice ends,
+//! and the note is not written.
 #![allow(clippy::unwrap_used)]
 
 #[path = "support/two_devices.rs"]
@@ -423,6 +425,189 @@ fn a_copy_of_a_note_deleted_elsewhere_is_refused_naming_the_note() {
     assert_eq!(reply, no_such_note(&note_id));
     assert!(events.is_empty(), "{events:?}");
     assert_eq!(notices(&mut shell), listed);
+}
+
+// ---- keep the note --------------------------------------------------------
+
+fn keep_note_command(copy_id: &str) -> Command {
+    Command::KeepNote {
+        copy_id: copy_id.to_owned(),
+    }
+}
+
+fn delete_forever(shell: &mut Shell, note_id: &str) {
+    trash(shell, note_id);
+    let command = Command::DeleteForever {
+        note_id: note_id.to_owned(),
+    };
+    assert_eq!(send(shell, command), Reply::Done);
+}
+
+#[test]
+fn keeping_the_note_trashes_the_copy_whole_and_leaves_the_note_as_it_was() {
+    let Pair {
+        mut shell,
+        note_id,
+        copy_id,
+        copy_pictures,
+        ..
+    } = a_note_and_its_copy();
+    let note = read_closed(&mut shell, &note_id);
+    let copy = read_closed(&mut shell, &copy_id);
+
+    let reply = send(&mut shell, keep_note_command(&copy_id));
+
+    assert_eq!(reply, Reply::Done);
+    assert!(notices(&mut shell).is_empty(), "the notice did not end");
+    let kept = read_closed(&mut shell, &note_id);
+    assert_eq!(content(&kept), content(&note));
+    assert_eq!(kept.updated_at, note.updated_at, "the note was written");
+    let trashed = read_closed(&mut shell, &copy_id);
+    assert!(trashed.trashed_at.is_some(), "the copy is not in the trash");
+    assert_eq!(
+        content(&Note {
+            trashed_at: None,
+            ..trashed.clone()
+        }),
+        content(&copy)
+    );
+    assert_eq!(hashes(&trashed), copy_pictures);
+}
+
+#[test]
+fn a_second_keep_the_note_is_told_the_notice_is_gone() {
+    let Pair {
+        mut shell, copy_id, ..
+    } = a_note_and_its_copy();
+    send(&mut shell, keep_note_command(&copy_id));
+
+    let again = send(&mut shell, keep_note_command(&copy_id));
+
+    assert_eq!(
+        again,
+        refused(Failure::NoSuchNotice {
+            copy_id: copy_id.clone()
+        })
+    );
+}
+
+#[test]
+fn keep_the_note_over_an_answered_notice_is_refused_and_trashes_nothing() {
+    let mut pair = a_note_and_its_copy();
+    let acknowledge = Command::AcknowledgeNotice {
+        copy_id: pair.copy_id.clone(),
+    };
+    assert_eq!(send(&mut pair.shell, acknowledge), Reply::Done);
+
+    let (reply, events) =
+        send_as(&mut pair.shell, 4, keep_note_command(&pair.copy_id));
+
+    assert_eq!(
+        reply,
+        refused(Failure::NoSuchNotice {
+            copy_id: pair.copy_id.clone()
+        })
+    );
+    assert!(events.is_empty(), "{events:?}");
+    let copy = read_closed(&mut pair.shell, &pair.copy_id);
+    assert_eq!(copy.trashed_at, None, "the copy was trashed");
+}
+
+#[test]
+fn keep_the_note_over_a_note_in_the_trash_is_refused_and_writes_nothing() {
+    let mut pair = a_note_and_its_copy();
+    trash(&mut pair.shell, &pair.note_id);
+    let note = read_closed(&mut pair.shell, &pair.note_id);
+    let copy = read_closed(&mut pair.shell, &pair.copy_id);
+
+    let (reply, events) =
+        send_as(&mut pair.shell, 4, keep_note_command(&pair.copy_id));
+
+    assert_eq!(reply, in_trash(&pair.note_id));
+    assert!(events.is_empty(), "{events:?}");
+    assert_untouched(&mut pair, (&note, &copy));
+}
+
+#[test]
+fn keep_the_note_over_a_note_deleted_for_good_is_refused_naming_the_note() {
+    let mut pair = a_note_and_its_copy();
+    delete_forever(&mut pair.shell, &pair.note_id);
+    let copy = read_closed(&mut pair.shell, &pair.copy_id);
+
+    let (reply, events) =
+        send_as(&mut pair.shell, 4, keep_note_command(&pair.copy_id));
+
+    assert_eq!(reply, no_such_note(&pair.note_id));
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(notices(&mut pair.shell).len(), 1);
+    let after = read_closed(&mut pair.shell, &pair.copy_id);
+    assert_eq!(content(&after), content(&copy));
+}
+
+#[test]
+fn keep_the_note_over_a_copy_in_the_trash_is_refused_naming_the_copy() {
+    let mut pair = a_note_and_its_copy();
+    trash(&mut pair.shell, &pair.copy_id);
+    let note = read_closed(&mut pair.shell, &pair.note_id);
+    let copy = read_closed(&mut pair.shell, &pair.copy_id);
+
+    let (reply, events) =
+        send_as(&mut pair.shell, 4, keep_note_command(&pair.copy_id));
+
+    assert_eq!(reply, in_trash(&pair.copy_id));
+    assert!(events.is_empty(), "{events:?}");
+    assert_untouched(&mut pair, (&note, &copy));
+}
+
+/// A copy this device holds no more takes its notice with it
+/// (`store::forget_record`), so the notice is what is missing.
+#[test]
+fn keep_the_note_over_a_copy_deleted_for_good_is_told_the_notice_is_gone() {
+    let mut pair = a_note_and_its_copy();
+    delete_forever(&mut pair.shell, &pair.copy_id);
+    let note = read_closed(&mut pair.shell, &pair.note_id);
+
+    let (reply, events) =
+        send_as(&mut pair.shell, 4, keep_note_command(&pair.copy_id));
+
+    assert_eq!(
+        reply,
+        refused(Failure::NoSuchNotice {
+            copy_id: pair.copy_id.clone()
+        })
+    );
+    assert!(events.is_empty(), "{events:?}");
+    let after = read_closed(&mut pair.shell, &pair.note_id);
+    assert_eq!(content(&after), content(&note));
+}
+
+#[test]
+fn keeping_the_note_tells_the_open_copy_alone() {
+    let Pair {
+        mut shell,
+        note_id,
+        copy_id,
+        ..
+    } = a_note_and_its_copy();
+    read(&mut shell, &note_id);
+    read(&mut shell, &copy_id);
+
+    let (reply, events) = send_as(&mut shell, 7, keep_note_command(&copy_id));
+
+    assert_eq!(reply, Reply::Done);
+    let origin = Origin::Local { command_id: 7 };
+    let changed: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::NoteChanged { note_id, origin: o } if *o == origin => {
+                Some(note_id.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(changed, [copy_id.as_str()]);
+    let trashed = read(&mut shell, &copy_id);
+    assert!(trashed.trashed_at.is_some(), "the open copy is not trashed");
 }
 
 // ---- with the review's editors open on both -------------------------------

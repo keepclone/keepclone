@@ -279,6 +279,13 @@ impl CheckedWrite<'_> {
         self.writing.copy_onto_note(self.db, note, copy, dropped)
     }
 
+    /// Ends the notice for `copy_id`, as
+    /// [`SyncEngine::acknowledge_fork_notice`] does, inside this
+    /// transaction. Whether the notice may end is the caller's check.
+    pub fn end_notice(&mut self, copy_id: &str) -> Result<(), SyncError> {
+        store::remove_notice(self.db, copy_id)
+    }
+
     /// The note's stored bytes, when this device holds it.
     fn note_row(&self, note_id: &str) -> Result<Option<Vec<u8>>, SyncError> {
         if !self.holds_note(note_id)? {
