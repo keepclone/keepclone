@@ -974,9 +974,15 @@ would not store, "The app could not reach its own core, so this note
 cannot be edited." for trouble (a read's refusal wins over the other
 two, and a write's over trouble), with "What you typed last could not
 be kept." when an act was lost since the last draw. A
-tap on the note or a greyed control says it again, and so do the more
-sheet's Delete and Labels, which the lock does not swap out as the
-trash's does.
+tap on the note or a greyed control says it again. More is greyed
+with the rest, since every entry on its sheet would only say the lock:
+a tap says the sentence and sends no read for the sheet's heading. A
+More tap whose own read for the heading locks the editor opens no
+sheet either — the sentence has just been said, and the sheet would
+cover it — and neither does one whose read was still out when a lock
+from elsewhere landed. The sheet's Delete and Labels still check the
+lock themselves; after the first draw no sheet is left to reach them
+(below), and before it they are what says the lock.
 
 **The lock closes every popup open over the editor before it says its
 sentence.** A sheet, a menu or a question left up would act on a note
@@ -1018,8 +1024,11 @@ The stamps are read from the core each time the sheet opens, not taken
 off the last note drawn: a keystroke the core took as asked re-reads
 nothing, so the drawn note can be hours older than the edit just typed,
 and a new note would still have none. The branch is still the drawn
-note's, as the lock is. The heading is worked out against the screen's
-clock when the sheet opens and not redrawn while it is up.
+note's, as the lock is. A read the core refuses locks nothing and heads
+the sheet from the drawn note; a read that locks the editor opens no
+sheet (above), and on a note already locked the read is not sent. The
+heading is worked out against the screen's clock when the sheet opens
+and not redrawn while it is up.
 
 ## The more sheet's Delete asks first
 

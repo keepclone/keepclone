@@ -264,12 +264,45 @@ void main() {
       expect(find.bySemanticsLabel('Add'), findsOneWidget);
     });
 
-    testWidgets("the more sheet's Delete says the lock and trashes "
-        'nothing', (tester) async {
+    testWidgets('More on the locked note is greyed: a tap says the lock, '
+        'opens no sheet and reads nothing', (tester) async {
       final note = _Note(body: 'milk');
-      await _pumpPushed(tester, note);
+      await _pump(tester, note);
       await _lockElsewhere(tester, note);
       await _outlastTheSnackBar(tester);
+      final reads = _reads(note);
+
+      await _openTheMoreSheet(tester);
+
+      check(_button(tester, 'More').onPressed).isNull();
+      expect(find.text(_cannotBeRead), findsOneWidget);
+      expect(find.byType(BottomSheet, skipOffstage: false), findsNothing);
+      check(_reads(note)).equals(reads);
+    });
+
+    testWidgets('a More tap whose read was out when a lock landed opens no '
+        "sheet over the lock's sentence", (tester) async {
+      final note = _Note(body: 'milk');
+      final gate = _Gate(note.client);
+      await _pumpPushed(tester, note, core: gate);
+      gate.holdsReads = true;
+      await tester.tap(find.bySemanticsLabel('More'));
+      await tester.pump();
+
+      gate.holdsReads = false;
+      await _lockElsewhere(tester, note);
+      gate.release();
+      await tester.pumpAndSettle();
+
+      expect(find.text(_cannotBeRead).hitTestable(), findsOneWidget);
+      expect(find.byType(BottomSheet, skipOffstage: false), findsNothing);
+    });
+
+    testWidgets("on a note whose first read was refused, the more sheet's "
+        'Delete says the lock and trashes nothing', (tester) async {
+      final note = _Note(body: 'milk')..refusesEveryRead(_fault);
+      await _pumpPushed(tester, note);
+      expect(find.text(_couldNotOpen), findsOneWidget);
 
       await _deleteFromTheMoreSheet(tester);
 
@@ -279,18 +312,18 @@ void main() {
       expect(find.byType(NoteEditorScreen), findsOneWidget);
     });
 
-    testWidgets("the more sheet's Labels says the lock and writes "
-        'nothing', (tester) async {
-      final note = _Note(body: 'milk');
+    testWidgets("on a note whose first read was refused, the more sheet's "
+        'Labels says the lock and opens no label sheet', (tester) async {
+      final note = _Note(body: 'milk')..refusesEveryRead(_fault);
       await _pump(tester, note);
-      await _lockElsewhere(tester, note);
-      await _outlastTheSnackBar(tester);
+      expect(find.text(_couldNotOpen), findsOneWidget);
 
       await _openLabelsFromTheMoreSheet(tester);
 
       expect(find.text('Label note'), findsNothing);
       expect(find.text(_cannotBeRead), findsOneWidget);
       check(note.client.commands.whereType<Command_LabelsCarried>()).isEmpty();
+      check(_labelWrites(note)).isEmpty();
     });
 
     testWidgets('the colour sheet open when the lock lands closes, and the '
@@ -555,6 +588,20 @@ void main() {
       await _typeInTheBody(tester, 'milk!');
 
       expect(find.text(_coreStopped), findsOneWidget);
+      check(_bodyField(tester).readOnly).isTrue();
+    });
+
+    testWidgets("a More tap whose stamp read meets it opens no sheet over "
+        "the lock's sentence", (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+
+      note.stops = _allButClose;
+      await _openTheMoreSheet(tester);
+
+      expect(find.text(_coreStopped), findsOneWidget);
+      expect(find.byType(BottomSheet, skipOffstage: false), findsNothing);
+      expect(find.text('Delete', skipOffstage: false), findsNothing);
       check(_bodyField(tester).readOnly).isTrue();
     });
   });
@@ -1233,6 +1280,26 @@ void main() {
       expect(find.text('Deleted 2 days ago'), findsOneWidget);
       expect(find.textContaining('Edited'), findsNothing);
     });
+
+    testWidgets('a stamp read the core refuses heads the sheet from the '
+        'drawn note, and locks nothing', (tester) async {
+      final note = _Note(
+        body: 'milk',
+        updatedAt: _secondsBefore(const Duration(hours: 3, minutes: 5)),
+      );
+      await _pump(tester, note, now: () => _clock);
+
+      note
+        ..updatedAt = _secondsBefore(Duration.zero)
+        ..refusesReads = _fault
+        ..readRefusalsLeft = 1;
+      await _openTheMoreSheet(tester);
+
+      check(note.readRefusalsLeft).equals(0);
+      expect(find.text('Edited 3 hours ago'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Delete'), findsOneWidget);
+      check(_bodyField(tester).readOnly).isFalse();
+    });
   });
 
   group("the more sheet's Delete asks first", () {
@@ -1566,6 +1633,9 @@ Future<int> _focusTheBody(WidgetTester tester, _Note note) async {
   await tester.pumpAndSettle();
   return _editsSince(note, 0);
 }
+
+/// How many times the note has been read so far.
+int _reads(_Note note) => note.client.commands.whereType<Command_Note>().length;
 
 int _editsSince(_Note note, int before) =>
     note.client.commands.whereType<Command_Edit>().length - before;

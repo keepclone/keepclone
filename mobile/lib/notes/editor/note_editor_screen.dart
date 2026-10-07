@@ -823,6 +823,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       canFormat: _caretInBody,
       readOnly: !_editable,
       finishing: _editor.finishing,
+      locked: _lockedAfterTheDraw,
       trashed: _editor.trashed,
       readStamps: _readStamps,
       now: widget.now ?? DateTime.now,
@@ -842,8 +843,21 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     );
   }
 
-  Future<NoteStamps> _readStamps() async {
-    final note = await _editor.readAgain() ?? _editor.note;
+  /// Whether the drawn note is locked: the core no longer reads it, or
+  /// would not store a write. Before the first draw [_CouldNotOpen]
+  /// stands in for the lock, and More stays as it is.
+  bool get _lockedAfterTheDraw => _editor.isOpen && _editor.unreadable;
+
+  /// The stamps for the more sheet's heading, or null when the read
+  /// locked the editor and the sheet would cover the lock's sentence. A
+  /// read the core refuses locks nothing and heads the sheet from the
+  /// drawn note.
+  Future<NoteStamps?> _readStamps() async {
+    final read = await _editor.readAgain();
+    if (_lockedAfterTheDraw) {
+      return null;
+    }
+    final note = read ?? _editor.note;
     return (updatedAt: note?.updatedAt, trashedAt: note?.trashedAt);
   }
 

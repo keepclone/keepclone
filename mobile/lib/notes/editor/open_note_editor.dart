@@ -1916,8 +1916,9 @@ class OpenNoteEditor extends ChangeNotifier {
   /// The note as the core has it now, drawing nothing from it: what
   /// the more sheet's heading reads, since a keystroke the core took as
   /// asked re-reads nothing and [note] can be older than the last edit.
-  /// Null when the core refuses the read, and when it does not answer,
-  /// which locks the editor; the caller falls back on [note].
+  /// Null when the core refuses the read, which leaves the editor as it
+  /// was, and when it does not answer, which locks it. The caller tells
+  /// the two apart by [unreadable].
   Future<Note?> readAgain() async {
     if (_gone) {
       return null;

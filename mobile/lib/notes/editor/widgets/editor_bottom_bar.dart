@@ -21,6 +21,7 @@ class EditorBottomBar extends StatelessWidget {
     required this.readOnly,
     required this.trashed,
     this.finishing = false,
+    required this.locked,
     required this.readStamps,
     required this.now,
     required this.showsCheckboxes,
@@ -59,6 +60,12 @@ class EditorBottomBar extends StatelessWidget {
   /// Restore and Labels would act on a note the screen has let go of.
   final bool finishing;
 
+  /// Whether the drawn note is locked because the core no longer reads
+  /// it or would not store a write. More is greyed with the writing
+  /// controls then, and its heading's read is not sent: every entry on
+  /// its sheet would only say the lock again.
+  final bool locked;
+
   /// Whether the note is in the trash, which makes the more sheet the
   /// trash's: Restore and Delete forever.
   final bool trashed;
@@ -68,8 +75,9 @@ class EditorBottomBar extends StatelessWidget {
   /// keystroke. The sheet is headed with the one its branch has
   /// something to say about: a trashed note by how long it has been in
   /// the trash, which is what decides whether it is about to go on its
-  /// own.
-  final Future<NoteStamps> Function() readStamps;
+  /// own. Null when that read locked the editor: the lock has just said
+  /// why, so no sheet opens over its sentence.
+  final Future<NoteStamps?> Function() readStamps;
 
   /// The clock the heading is said against, read when the sheet opens.
   /// Nothing redraws it while the sheet is up: the words are coarse and
@@ -154,8 +162,8 @@ class EditorBottomBar extends StatelessWidget {
           icon: Icons.more_vert,
           name: 'More',
           surface: controlSurface,
-          onPressed: finishing ? null : () => _openMoreSheet(context),
-          onDisabledTap: null,
+          onPressed: finishing || locked ? null : () => _openMoreSheet(context),
+          onDisabledTap: locked ? onDisabledTap : null,
         ),
       ],
     );
@@ -216,10 +224,11 @@ class EditorBottomBar extends StatelessWidget {
   }
 
   Future<void> _openMoreSheet(BuildContext context) async {
-    final heading = _heading(await readStamps(), now());
-    if (!context.mounted) {
+    final stamps = await readStamps();
+    if (stamps == null || !context.mounted) {
       return;
     }
+    final heading = _heading(stamps, now());
     return showModalBottomSheet<void>(
       context: context,
       builder: (sheet) => SafeArea(
