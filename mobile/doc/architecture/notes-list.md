@@ -694,6 +694,14 @@ signed-out or full one, or the core-gone one for a throw — before the
 editor is pushed, so it shows over the editor, which opens on the bare
 note all the same.
 
+A second tap on `+` is ignored while a new note is being made and its
+editor is open: from the tap until the editor's route returns, so the
+push animation, while `+` can still be reached, is covered too. Without
+it two quick taps make two notes and stack two editors. Nothing is said
+and `+` is drawn as before, as for the layout toggle and the label
+sheet. Every way the path ends releases it — a refusal, a throw, an
+editor left or closed by itself — so the next tap makes a note.
+
 ### A new note's label goes on before its editor opens
 
 ```yaml

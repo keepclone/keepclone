@@ -130,6 +130,13 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// `Label` while the first read is out would open a second sheet.
   var _labelling = false;
 
+  /// A new note is being made or its editor is open: a second tap on
+  /// `+` meanwhile is ignored rather than queued, since it would make a
+  /// second note and stack a second editor on the first. Held until the
+  /// editor's route returns, so the push animation, while `+` can still
+  /// be reached, is covered too.
+  var _writingANewNote = false;
+
   /// The settings could not be read, so no view was ever asked for.
   var _couldNotStart = false;
 
@@ -322,28 +329,36 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// once the editor had sent `OpenNote`, it would be a step of that
   /// session's undo, and Undo would take the label off. A label the core
   /// will not put on is said, and the editor opens on the bare note.
+  ///
+  /// One at a time ([_writingANewNote]), released on every way out.
   Future<void> _writeANewNote() async {
-    final labelId = _showing.labelId;
-    final String noteId;
+    if (_writingANewNote) return;
+    _writingANewNote = true;
     try {
-      noteId = await widget.core.createNote();
-    } on CoreRefused catch (refused) {
-      _sayWhyNot(refused.failure);
-      return;
-    } on Object {
-      _say(_coreIsGone);
-      return;
+      final labelId = _showing.labelId;
+      final String noteId;
+      try {
+        noteId = await widget.core.createNote();
+      } on CoreRefused catch (refused) {
+        _sayWhyNot(refused.failure);
+        return;
+      } on Object {
+        _say(_coreIsGone);
+        return;
+      }
+      if (labelId != null) await _labelTheNewNote(noteId, labelId);
+      if (!mounted) return;
+      await _pushAndDrainOnReturn(
+        NoteEditorScreen(
+          core: widget.core,
+          noteId: noteId,
+          justCreated: true,
+          presence: _presence,
+        ),
+      );
+    } finally {
+      _writingANewNote = false;
     }
-    if (labelId != null) await _labelTheNewNote(noteId, labelId);
-    if (!mounted) return;
-    await _pushAndDrainOnReturn(
-      NoteEditorScreen(
-        core: widget.core,
-        noteId: noteId,
-        justCreated: true,
-        presence: _presence,
-      ),
-    );
   }
 
   /// Puts [labelId] on the note just made, and says it when that fails.

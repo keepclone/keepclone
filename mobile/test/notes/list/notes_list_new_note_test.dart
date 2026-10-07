@@ -23,7 +23,30 @@ const _work = 'l-work';
 /// for the core's: the new note is in Notes, and in Work's view once
 /// `AddLabel` put it there, and in neither once trashed.
 final class _Keep {
-  _Keep({this.labelRefusal, this.goneAtLabel = false});
+  _Keep({
+    this.labelRefusal,
+    this.goneAtLabel = false,
+    this.firstCreateRefusal,
+    this.goneAtFirstCreate = false,
+    this.goneAtFirstRead = false,
+  });
+
+  /// Whether the editor's first read of the note is refused as a note
+  /// gone from the account, so that editor closes itself. Every later
+  /// read is answered.
+  final bool goneAtFirstRead;
+
+  var _reads = 0;
+
+  /// What the first `CreateNote` is refused with, or null to take it.
+  /// Every later one is taken.
+  final Failure? firstCreateRefusal;
+
+  /// Whether the first `CreateNote` finds the core gone, so the send
+  /// throws. Every later one is taken.
+  final bool goneAtFirstCreate;
+
+  var _creates = 0;
 
   /// What `AddLabel` is refused with, or null to take it.
   final Failure? labelRefusal;
@@ -94,13 +117,7 @@ final class _Keep {
       ),
     Command_CreateNote() => _create(),
     Command_AddLabel(:final noteId, :final labelId) => _label(noteId, labelId),
-    Command_Note() => Reply.noteRead(
-      note: noteSaying(
-        '',
-        title: _written ? 'Shopping' : '',
-        labels: [if (_labelled) 'Work'],
-      ),
-    ),
+    Command_Note() => _read(),
     Command_Edit() => _write(),
     Command_Trash() => _trash(),
     _ => const Reply.done(),
@@ -113,9 +130,27 @@ final class _Keep {
   }
 
   Reply _create() {
+    if (++_creates == 1) {
+      if (goneAtFirstCreate) throw StateError('the core is gone');
+      final refusal = firstCreateRefusal;
+      if (refusal != null) return Reply.refused(failure: refusal);
+    }
     _created = true;
     _changed();
     return const Reply.noteCreated(noteId: _made);
+  }
+
+  Reply _read() {
+    if (++_reads == 1 && goneAtFirstRead) {
+      return const Reply.refused(failure: Failure.noSuchNote(noteId: _made));
+    }
+    return Reply.noteRead(
+      note: noteSaying(
+        '',
+        title: _written ? 'Shopping' : '',
+        labels: [if (_labelled) 'Work'],
+      ),
+    );
   }
 
   Reply _label(String noteId, String labelId) {
@@ -168,13 +203,14 @@ final class _Keep {
   }
 }
 
-/// [_Keep]'s core, with the answer to `AddLabel` held until [label]
-/// completes.
-final class _Holding implements CoreClient {
+/// [_Keep]'s core, with the answer to every command of type [T] held
+/// until [release] completes. The command itself reaches [_Keep] at
+/// once and is counted there.
+final class _Holding<T extends Command> implements CoreClient {
   _Holding(this._keep);
 
   final _Keep _keep;
-  final label = Completer<void>();
+  final release = Completer<void>();
 
   @override
   Stream<CoreEvent> get events => _keep.core.events;
@@ -182,8 +218,8 @@ final class _Holding implements CoreClient {
   @override
   Sent send(Command command) {
     final sent = _keep.core.send(command);
-    if (command is! Command_AddLabel) return sent;
-    return Sent(sent.commandId, label.future.then((_) => sent.reply));
+    if (command is! T) return sent;
+    return Sent(sent.commandId, release.future.then((_) => sent.reply));
   }
 }
 
@@ -234,6 +270,19 @@ Finder get _card => find.descendant(
   matching: find.text('Shopping'),
 );
 
+/// Every editor pushed, one under another included: an opaque route
+/// under another is offstage, and a default finder skips it.
+Finder get _editors => find.byType(NoteEditorScreen, skipOffstage: false);
+
+/// Two taps on `+`, a frame apart: the second lands while the path the
+/// first started is still out.
+Future<void> _plusTwice(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('New note'));
+  await tester.pump();
+  await tester.tap(find.byTooltip('New note'));
+  await tester.pump();
+}
+
 int _indexOf(List<Command> commands, Command command) =>
     commands.indexOf(command);
 
@@ -265,7 +314,7 @@ void main() {
       tester,
     ) async {
       final keep = _Keep();
-      final holding = _Holding(keep);
+      final holding = _Holding<Command_AddLabel>(keep);
       await _pump(tester, keep, over: holding);
       await _choose(tester, 'Work');
 
@@ -277,7 +326,7 @@ void main() {
       ).not((it) => it.contains(const Command.openNote(noteId: _made)));
       expect(find.byType(NoteEditorScreen), findsNothing);
 
-      holding.label.complete();
+      holding.release.complete();
       await tester.pumpAndSettle();
 
       expect(find.byType(NoteEditorScreen), findsOneWidget);
@@ -387,5 +436,72 @@ void main() {
         expect(find.text(sentence), findsOneWidget);
       });
     }
+  });
+
+  group('+ tapped twice in quick succession', () {
+    testWidgets('while the note is being made, makes one note and opens one '
+        'editor', (tester) async {
+      final keep = _Keep();
+      final holding = _Holding<Command_CreateNote>(keep);
+      await _pump(tester, keep, over: holding);
+
+      await _plusTwice(tester);
+      holding.release.complete();
+      await tester.pumpAndSettle();
+
+      expect(_editors, findsOneWidget);
+      check(keep.commands.whereType<Command_CreateNote>()).length.equals(1);
+    });
+
+    testWidgets("in a label's view, while the label is being put on, makes "
+        'one note, labels it once and opens one editor', (tester) async {
+      final keep = _Keep();
+      final holding = _Holding<Command_AddLabel>(keep);
+      await _pump(tester, keep, over: holding);
+      await _choose(tester, 'Work');
+
+      await _plusTwice(tester);
+      holding.release.complete();
+      await tester.pumpAndSettle();
+
+      expect(_editors, findsOneWidget);
+      check(keep.commands.whereType<Command_CreateNote>()).length.equals(1);
+      check(keep.commands.whereType<Command_AddLabel>()).length.equals(1);
+    });
+  });
+
+  group('after a + that has ended, the next + makes a note and opens it', () {
+    final endings = {
+      'refused': () => _Keep(firstCreateRefusal: const Failure.accountFull()),
+      'lost to a gone core': () => _Keep(goneAtFirstCreate: true),
+      'whose editor closed itself on a gone note': () =>
+          _Keep(goneAtFirstRead: true),
+    };
+    for (final MapEntry(key: how, value: keepOf) in endings.entries) {
+      testWidgets('one $how', (tester) async {
+        final keep = keepOf();
+        await _pump(tester, keep);
+        await _plus(tester);
+        expect(_editors, findsNothing);
+
+        await _plus(tester);
+
+        check(keep.commands.whereType<Command_CreateNote>()).length.equals(2);
+        expect(_editors, findsOneWidget);
+      });
+    }
+
+    testWidgets('one whose editor was left with back', (tester) async {
+      final keep = _Keep();
+      await _pump(tester, keep);
+      await _plus(tester);
+      await _back(tester);
+      expect(_editors, findsNothing);
+
+      await _plus(tester);
+
+      check(keep.commands.whereType<Command_CreateNote>()).length.equals(2);
+      expect(_editors, findsOneWidget);
+    });
   });
 }
