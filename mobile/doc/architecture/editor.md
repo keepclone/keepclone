@@ -684,9 +684,21 @@ What follows from it:
   `attachPictures` neither counts it nor logs it — the trash or gone
   sentence is the one the person needs, and a picture sentence would
   replace it.
+- **The more sheet's Delete waits as back does.** `trashIt` and
+  `deleteForever` say `finishing`, wait for a held pick, and only then
+  close the session and send `Trash` or `DeleteForever`. Every picture
+  that can go on goes on and is trashed with the note, so Undo brings
+  it back; the pick's sentence is said first, and "Note moved to
+  trash" with its Undo replaces it. Sent at once, the trash would
+  close the session under the rest of the pick: the pictures not yet
+  sent would go without a word, and a sentence about the one in
+  flight could land after the notice and take its Undo away. Keep
+  shows no such window: it puts a picked picture on the note at once
+  and uploads it behind (as reported, not verified here).
 - **A gone note waits for no pick**: it is closed at once, as ever.
 - A picker that never answers holds the session open until it does; a
-  second back still pops.
+  second back still pops. It holds the trash the same way: back pops,
+  and the trash is sent, and its notice said, when the pick answers.
 
 ## `Command.start` closes every editor session
 
@@ -1087,6 +1099,12 @@ back pressed while the Trash is out:
                             nothing more, since its route is no longer
                             the current one, and the notice follows
                             the taken trash all the same
+a pick out when Delete is answered:
+                            the editor locks and waits for the pick,
+                            then closes and trashes; the pick's
+                            sentence comes first and the notice
+                            replaces it ("Back waits for the pick the
+                            person made", above)
 dismissal:                  the list's rules — it replaces whatever is
                             up, persist: false so it goes by itself
 ```

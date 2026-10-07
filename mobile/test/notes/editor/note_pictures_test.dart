@@ -140,7 +140,13 @@ final class _Note {
     Command_Edit() when !_held => const Reply.refused(
       failure: Failure.noteNotOpen(noteId: _noteId),
     ),
+    Command_Edit() when trashedAt != null => const Reply.refused(
+      failure: Failure.noteInTrash(noteId: _noteId),
+    ),
     Command_Edit(:final operation) => _edit(operation),
+    Command_TrashWindow() => const Reply.trashWindow(days: 7),
+    Command_Trash() => _trashing(1),
+    Command_Restore() => _trashing(null),
     Command_HoldCaret() => const Reply.caretHeld(anchorId: 1),
     Command_ResolveCaret() => const Reply.refused(
       failure: Failure.noSuchAnchor(anchorId: 1),
@@ -156,6 +162,11 @@ final class _Note {
 
   Reply _holding(bool held) {
     _held = held;
+    return const Reply.done();
+  }
+
+  Reply _trashing(int? at) {
+    trashedAt = at;
     return const Reply.done();
   }
 
@@ -211,6 +222,7 @@ final class _InOrder implements CoreClient {
   var _sent = 0;
   Future<void> _turn = Future.value();
   final _heldAttaches = Queue<Completer<void>>();
+  Completer<void>? _heldTrash;
 
   /// Every command handed to the core, in the order it took them.
   List<Command> get commands => _inner.commands;
@@ -224,6 +236,9 @@ final class _InOrder implements CoreClient {
     _heldAttaches.add(held);
     return held;
   }
+
+  /// Holds the next `Trash` at its turn until the answer is completed.
+  Completer<void> holdTheTrash() => _heldTrash = Completer<void>();
 
   @override
   Stream<CoreEvent> get events => _inner.events;
@@ -240,6 +255,11 @@ final class _InOrder implements CoreClient {
       operation: Operation_AttachPicture(),
     ) when _heldAttaches.isNotEmpty) {
       await _heldAttaches.removeFirst().future;
+    }
+    if (command is Command_Trash) {
+      final held = _heldTrash;
+      _heldTrash = null;
+      await held?.future;
     }
     return _inner.send(command).reply;
   }
@@ -383,6 +403,65 @@ List<PickedPicture> get _three => [
   _picked(30, 40),
   _picked(20, 20),
 ];
+
+/// What the screen beneath says once the editor has trashed the note.
+const _trashNotice = 'Note moved to trash';
+
+/// Add image with the picker's answer held, the more sheet's Delete,
+/// then the question's Delete pressed while the pick's first attach is
+/// out and held at the core: the Trash meets an attach in flight and
+/// the rest of the pick not yet sent. The question does not stop the
+/// pick, so the picker answers while it is up.
+Future<Completer<void>> _trashWhileAnAttachIsHeld(
+  WidgetTester tester,
+  _Note note,
+  List<Picked> gallery, {
+  bool typing = false,
+}) async {
+  final picker = _Picker(gallery: gallery, holdsItsAnswer: true);
+  await _pumpOver(tester, note, picker: picker);
+  await _startAddingImages(tester);
+  if (typing) {
+    await tester.showKeyboard(find.byType(TextField).last);
+    await _frames(tester);
+  }
+  await tester.tap(find.bySemanticsLabel('More'));
+  await _frames(tester);
+  await tester.tap(find.widgetWithText(ListTile, 'Delete'));
+  await _frames(tester);
+  final held = note.holdsTheNextAttach();
+  picker.answer();
+  await _frames(tester);
+  await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+  await _frames(tester);
+  return held;
+}
+
+/// Add image with the picker's answer held, then the more sheet's
+/// Delete and Delete in its question, all before the picker answers:
+/// the Trash meets a pick still being decoded, with nothing sent yet.
+Future<void> _trashBeforeThePickerAnswers(
+  WidgetTester tester,
+  _Note note,
+  _Picker picker,
+) async {
+  await _pumpOver(tester, note, picker: picker);
+  await _startAddingImages(tester);
+  await tester.tap(find.bySemanticsLabel('More'));
+  await _frames(tester);
+  await tester.tap(find.widgetWithText(ListTile, 'Delete'));
+  await _frames(tester);
+  await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+  await _frames(tester);
+}
+
+/// Whether one `Trash` reached the core, after `CloseNote` did.
+bool _trashedAfterTheClose(_Note note) {
+  final commands = note.client.commands;
+  final close = commands.indexWhere((each) => each is Command_CloseNote);
+  final trash = commands.indexWhere((each) => each is Command_Trash);
+  return _trashes(note) == 1 && close >= 0 && trash > close;
+}
 
 void main() {
   group('bringing a picture in', () {
@@ -1025,6 +1104,177 @@ void main() {
       expect(find.text('This note was moved to Trash.'), findsOneWidget);
       expect(find.textContaining('could not be attached'), findsNothing);
       check(_severe(records)).isEmpty();
+    });
+  });
+
+  group('a Trash while a pick is out waits for the pick', () {
+    testWidgets('all three pictures go on before the session closes, then '
+        'the note is trashed and the screen beneath offers Undo', (
+      tester,
+    ) async {
+      final records = _recorded();
+      final note = _Note();
+      final held = await _trashWhileAnAttachIsHeld(tester, note, _three);
+
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text('make a note'), findsOneWidget);
+      expect(find.text(_trashNotice), findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, 'Undo'), findsOneWidget);
+      check(note.pictures).length.equals(3);
+      check(_closedAfterTheAttaches(note)).isTrue();
+      check(_trashedAfterTheClose(note)).isTrue();
+      check(_severe(records)).isEmpty();
+    });
+
+    testWidgets('a picture refused too large in flight is said first, and '
+        'the notice with Undo replaces it', (tester) async {
+      final note = _Note()..refusesAttachNumbered[1] = _tooLarge;
+      final trash = note.client.holdTheTrash();
+      final held = await _trashWhileAnAttachIsHeld(tester, note, _three);
+
+      held.complete();
+      await _frames(tester);
+      expect(find.text('That picture is too large to attach.'), findsOneWidget);
+      trash.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('That picture is too large to attach.'), findsNothing);
+      expect(find.text(_trashNotice), findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, 'Undo'), findsOneWidget);
+      check(note.pictures).length.equals(2);
+      check(_trashedAfterTheClose(note)).isTrue();
+    });
+
+    testWidgets('a picture the decoder cannot read is said first, and the '
+        'notice with Undo replaces it', (tester) async {
+      final note = _Note();
+      final trash = note.client.holdTheTrash();
+      final held = await _trashWhileAnAttachIsHeld(tester, note, [
+        _picked(40, 30),
+        const UnreadablePicture(),
+        _picked(20, 20),
+      ]);
+
+      held.complete();
+      await _frames(tester);
+      expect(
+        find.text('That picture is in a format this app cannot show.'),
+        findsOneWidget,
+      );
+      trash.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text(_trashNotice), findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, 'Undo'), findsOneWidget);
+      check(note.pictures).length.equals(2);
+      check(_trashedAfterTheClose(note)).isTrue();
+    });
+
+    testWidgets('a picture that cannot be read, decoded after the Delete, '
+        'leaves the notice and its Undo showing', (tester) async {
+      final note = _Note();
+      final picker = _Picker(
+        gallery: const [UnreadablePicture()],
+        holdsItsAnswer: true,
+      );
+      await _trashBeforeThePickerAnswers(tester, note, picker);
+
+      picker.answer();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text(_trashNotice), findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, 'Undo'), findsOneWidget);
+      expect(
+        find.text('That picture is in a format this app cannot show.'),
+        findsNothing,
+      );
+      check(_trashedAfterTheClose(note)).isTrue();
+    });
+
+    testWidgets('while it waits for the picker, More opens no sheet', (
+      tester,
+    ) async {
+      final note = _Note();
+      final picker = _Picker(gallery: _three, holdsItsAnswer: true);
+      await _trashBeforeThePickerAnswers(tester, note, picker);
+
+      await tester.tap(find.bySemanticsLabel('More'));
+      await _frames(tester);
+
+      expect(find.widgetWithText(ListTile, 'Delete'), findsNothing);
+      picker.answer();
+      await tester.pumpAndSettle();
+      check(note.pictures).length.equals(3);
+      check(_trashedAfterTheClose(note)).isTrue();
+    });
+
+    testWidgets('while it waits the fields are read-only, and typing is '
+        'neither shown nor sent', (tester) async {
+      final note = _Note();
+      final held = await _trashWhileAnAttachIsHeld(
+        tester,
+        note,
+        _three,
+        typing: true,
+      );
+
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'milk and eggs',
+          selection: TextSelection.collapsed(offset: 13),
+        ),
+      );
+      await _frames(tester);
+
+      final body = tester.widget<TextField>(find.byType(TextField).last);
+      check(body.controller!.text).equals('milk');
+      check(body.readOnly).isTrue();
+      held.complete();
+      await tester.pumpAndSettle();
+      check(
+        note.operations.where((each) => each is! Operation_AttachPicture),
+      ).isEmpty();
+      check(_trashedAfterTheClose(note)).isTrue();
+    });
+
+    testWidgets('back while it waits pops the editor once, and the notice '
+        'still follows the trash', (tester) async {
+      final note = _Note();
+      final held = await _trashWhileAnAttachIsHeld(tester, note, _three);
+
+      await _pressBack(tester);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('make a note'), findsOneWidget);
+      expect(find.text(_trashNotice), findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, 'Undo'), findsOneWidget);
+      check(note.pictures).length.equals(3);
+      check(
+        note.client.commands.whereType<Command_CloseNote>(),
+      ).length.equals(1);
+      check(_trashedAfterTheClose(note)).isTrue();
+    });
+
+    testWidgets('Undo brings the note back with all three pictures', (
+      tester,
+    ) async {
+      final note = _Note();
+      final held = await _trashWhileAnAttachIsHeld(tester, note, _three);
+      held.complete();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_Restore>()).length.equals(1);
+      check(note.trashedAt).isNull();
+      check(note.pictures).length.equals(3);
     });
   });
 

@@ -399,12 +399,14 @@ class OpenNoteEditor extends ChangeNotifier {
   /// forever from this screen. From then on the screen takes nothing
   /// more from the person: a keystroke, a colour or a label sent now
   /// would never be drawn, and one refused would never be said. It
-  /// stays true while [leave] waits for a held pick.
+  /// stays true while [leave], [trashIt] or [deleteForever] waits for
+  /// a held pick.
   bool get finishing => _left;
 
   /// Holds the way out for [pick], which completes once the pick has
   /// answered in full — every picture attached or refused, and what
-  /// did not go on said. [leave] waits for it before closing.
+  /// did not go on said. [leave], [trashIt] and [deleteForever] wait
+  /// for it before closing.
   ///
   /// Answers false and holds nothing once the way out has begun, or
   /// while the note takes no edits: no pick is started then. [pick]
@@ -1906,9 +1908,13 @@ class OpenNoteEditor extends ChangeNotifier {
   /// Puts the note in the trash, and answers whether the core took it:
   /// false when it refused, which is what the screen's undo offer
   /// follows. The screen pops after it, so nothing is re-read. A core
-  /// that does not answer throws.
+  /// that does not answer throws. A pick held by [holdLeaveFor] is
+  /// waited for first, as [leave] waits: its pictures go on and are
+  /// trashed with the note, and its sentence is said before the
+  /// screen's notice replaces it.
   Future<bool> trashIt() => _leaving(() => _core.trash(noteId));
 
+  /// Deletes the note for good, after a held pick as [trashIt] does.
   Future<void> deleteForever() async {
     await _leaving(() => _core.deleteForever(noteId));
   }
@@ -1917,6 +1923,11 @@ class OpenNoteEditor extends ChangeNotifier {
     // The screen pops after this and its `leave` must not discard as
     // well, so the way out is taken here rather than left to it.
     _left = true;
+    _notify();
+    if (!_gone && _picks.isNotEmpty) {
+      _closed = true;
+      await _picksAnswered();
+    }
     await _closeSession();
     return _asked(asked);
   }
