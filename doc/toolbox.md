@@ -308,6 +308,53 @@ cd core && cargo test --release -p keepclone-core \
     --test-threads=1
 ```
 
+### `cd core && cargo ndk -t arm64-v8a test --release -p keepclone-core --test keystroke_over_a_session --no-run`
+
+**Who** both · **Reference**
+[`core/doc/architecture/application-api.md`](../core/doc/architecture/application-api.md#what-a-reprojection-costs)
+
+The row above on a phone: the same test file, built for Android and run
+over `adb`, one measurement at a time. It is how a figure measured on
+the host is checked on the device it is about, as `T094` checked a
+view at 1,000 and 10,000 notes. `arm64-v8a` and `aarch64-linux-android`
+are the phone's; `x86_64` and `x86_64-linux-android` the emulator's,
+which runs the same lines and proves the spelling, but measures the
+host's CPU rather than a phone's. Its figures move with the host's
+load: at a load average near 30, a first view of 1,000 notes took 2 s,
+ten times what `T094`'s emulator run gave.
+
+`cargo ndk` needs `ANDROID_NDK_HOME` set in your shell to the NDK
+Flutter builds with, the one `flutter.ndkVersion` names, as the
+`cargo ndk` row below says.
+
+**`cargo ndk` does not say where the binary is.** A plain
+`cargo test --no-run` names it in an `Executable` line; through
+`cargo ndk` that line does not appear. The binary is
+`target/<triple>/release/deps/keystroke_over_a_session-<hash>`, and the
+`ls -t` line lists the newest first: that one, without `.d`, is the
+build just made. The hash differs per triple.
+
+`TMPDIR` is where the test puts its database files, and
+`/data/local/tmp` is a directory the `adb` shell can write. Each arm
+removes its own file when it ends, so a run leaves only the binary,
+which the last line removes. `--ignored`, `--exact` and the test's name
+pick one measurement; `--test-threads=1` for the reason the row above
+gives.
+
+```sh
+cd core && cargo ndk -t arm64-v8a test --release -p keepclone-core \
+    --test keystroke_over_a_session --no-run
+ls -t target/aarch64-linux-android/release/deps/keystroke_over_a_session-*
+adb -s <serial> push \
+    target/aarch64-linux-android/release/deps/keystroke_over_a_session-<hash> \
+    /data/local/tmp/keystroke_over_a_session
+adb -s <serial> shell chmod 755 /data/local/tmp/keystroke_over_a_session
+adb -s <serial> shell env TMPDIR=/data/local/tmp \
+    /data/local/tmp/keystroke_over_a_session what_a_view_costs_at_scale \
+    --ignored --exact --nocapture --test-threads=1
+adb -s <serial> shell rm /data/local/tmp/keystroke_over_a_session
+```
+
 ### `cd core && wasm-pack build bindings/wasm --release --target web`
 
 **Who** both · **Reference** [`core/CLAUDE.md`](../core/CLAUDE.md)
@@ -831,6 +878,66 @@ $ANDROID_HOME/build-tools/35.0.0/aapt dump permissions \
 adb install -r build/app/outputs/flutter-apk/app-release.apk
 adb logcat -d -s keepclone:*
 adb logcat -d -s flutter:*
+```
+
+### `cd mobile && fvm flutter build apk --debug`
+
+**Who** both · **Reference**
+[`mobile/tool/golden_path_check.py`](../mobile/tool/golden_path_check.py),
+[`mobile/doc/architecture/android-build.md`](../mobile/doc/architecture/android-build.md)
+
+The APK a device walk installs: the golden path, and a task's device
+steps that check what the app does. It is the build whose private files
+`run-as` can read, which is how the golden path reads the core's SQLite
+file: `run-as` works only on a debuggable app. It proves nothing about
+speed, size or the shipped manifest; that is the release row's.
+
+**The core in it is the release library.** Gradle packs whatever
+`jniLibs/` holds, for a debug build as for a release one, and the
+`cargo ndk` row writes it there with `--release`. What is debug is the
+Dart, a kernel blob in `assets/` with no `libapp.so`, and the manifest's
+debuggable flag, which `aapt dump badging` prints as
+`application-debuggable`. Gradle strips the library's symbols, so the
+packed file is smaller than the one in `jniLibs/`. The release build is
+signed with the same debug key, so `install -r` puts either over the
+other and the app keeps its account. **It does not go back:** a core
+opening the database migrates it to its own version, an older core
+refuses a file ahead of it (`StorageError::SchemaAhead`), and an older
+APK installed afterwards stops at launch on
+`a start was refused: CoreUnavailable(notStarted …)` and shows "keepclone
+could not open its notes on this phone." Installing the newer APK again
+brings the account back.
+
+**`jniLibs/` belongs to the checkout.** `mobile/.gitignore` ignores it,
+so a new worktree has none, and an older checkout holds whatever its own
+last `cargo ndk` run wrote. Run that row in the same checkout first, and
+again after every change under `core/`: this build neither runs it nor
+sees whether it ran. The `ls` line says when the library was written.
+The `unzip` line says whether one was packed: `arm64-v8a/` and
+`x86_64/` each list `libflutter.so`, `libdartjni.so` and
+`libkeepclone_flutter.so`, and `arm64-v8a/` also the debug engine's
+`libVkLayer_khronos_validation.so`.
+
+**A library older than the bindings does not always show.** Each half
+of the binding holds a content hash, and when the two differ the app
+stops at launch with
+`Content hash on Dart side (…) is different from Rust side (…)`, which
+the `logcat` line finds. Not every regeneration moves the hash: it
+stayed the same when `Reply::Edited` gained a field (`9b6f86b7`), so a
+library older than that change passes the check.
+
+`--target-platform` for the reason the release row gives; the golden
+path builds the one ABI of the device it walks, which is quicker.
+
+```sh
+cd mobile && fvm flutter build apk --debug \
+  --target-platform android-arm64,android-x64
+ls -l android/app/src/main/jniLibs/*/libkeepclone_flutter.so
+unzip -Z1 build/app/outputs/flutter-apk/app-debug.apk 'lib/*'
+adb -s <serial> install -r build/app/outputs/flutter-apk/app-debug.apk
+adb -s <serial> shell am start -n dev.keepclone.keepclone/.MainActivity
+adb -s <serial> shell run-as dev.keepclone.keepclone ls -l files
+adb -s <serial> logcat -d -v brief | grep -i "content hash"   # silent unless stale
 ```
 
 ---
