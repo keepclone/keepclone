@@ -2,11 +2,11 @@
 //! note as the screen that is editing it draws.
 //!
 //! **A session is the shell's to open and to close.** It holds the undo
-//! stack, the typing step and the carets the shell asked the core to
-//! keep; nothing else does. There is no reaper, as there is none for a
-//! view: a shell that never closes a note keeps that session alive for
-//! the process's life, and a [`Command::Start`] is the one thing that
-//! drops them all.
+//! stack, the typing step, the carets the shell asked the core to keep
+//! and the one its newest edit answered; nothing else does. There is no
+//! reaper, as there is none for a view: a shell that never closes a note
+//! keeps that session alive for the process's life, and a
+//! [`Command::Start`] is the one thing that drops them all.
 //!
 //! **A session's views outlive it only as numbers never issued again.**
 //! Closing a note, a `Start` and a fork reset each retire every view the
@@ -47,12 +47,17 @@ use crate::account::{
 /// What the editor's commands hold between them.
 ///
 /// One struct rather than two fields on [`Application`], so the shared
-/// file takes one line: the anchors a shell asked the core to keep, and
-/// the counter their tokens come from.
+/// file takes one line: the anchors a shell asked the core to keep and
+/// those its edits answered, and the counter their tokens come from.
 #[derive(Default)]
 pub(super) struct Editors {
     held: BTreeMap<u32, HeldCaret>,
     next_anchor: u32,
+    /// The token of the caret each open note's newest edit answered
+    /// ([`Reply::Edited`]'s `anchor_id`), held in `held` beside the
+    /// shell's own. One per note, so an answer the shell never spends
+    /// is dropped by the next rather than kept for the session's life.
+    answered: BTreeMap<String, u32>,
     /// What each open note has absorbed that the shell has not drawn.
     /// It goes with the session: `close_note` drops one and
     /// `close_every_editor` drops them all, each through
@@ -87,6 +92,24 @@ impl Editors {
     fn retire(&mut self, note_id: &str) {
         if let Some(log) = self.logs.remove(note_id) {
             self.floor = self.floor.max(log.view().saturating_add(1));
+        }
+    }
+
+    /// Keeps the anchor and answers the token that spends it.
+    fn hold(&mut self, note_id: &str, anchor: Anchor) -> u32 {
+        self.next_anchor += 1;
+        let held = HeldCaret {
+            note_id: note_id.to_owned(),
+            anchor,
+        };
+        self.held.insert(self.next_anchor, held);
+        self.next_anchor
+    }
+
+    /// Drops the caret the note's last edit answered, spent or not.
+    fn drop_answered(&mut self, note_id: &str) {
+        if let Some(anchor_id) = self.answered.remove(note_id) {
+            self.held.remove(&anchor_id);
         }
     }
 
@@ -148,6 +171,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// is retired, so none holds after the note is opened again.
     pub(super) fn close_note(&mut self, note_id: &str) -> Reply {
         self.editors.held.retain(|_, held| held.note_id != note_id);
+        self.editors.answered.remove(note_id);
         self.editors.retire(note_id);
         match self.account.close_note(note_id) {
             Ok(()) => Reply::Done,
@@ -163,6 +187,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// survives, so no number drawn before is issued again.
     pub(super) fn close_every_editor(&mut self) -> Result<(), AccountError> {
         self.editors.held.clear();
+        self.editors.answered.clear();
         self.editors.retire_all();
         self.account.close_open_notes()
     }
@@ -308,13 +333,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Ok(anchor) => anchor,
             Err(error) => return refused(error, note_id),
         };
-        self.editors.next_anchor += 1;
-        let anchor_id = self.editors.next_anchor;
-        let held = HeldCaret {
-            note_id: note_id.to_owned(),
-            anchor,
-        };
-        self.editors.held.insert(anchor_id, held);
+        let anchor_id = self.editors.hold(note_id, anchor);
         Reply::CaretHeld { anchor_id }
     }
 
@@ -403,9 +422,31 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             changed: edit.changed,
             automatic: edit.automatic,
             caret: edit.caret.map(count),
+            anchor_id: self.hold_answered(note_id, edit.caret),
             can_undo: history.can_undo,
             can_redo: history.can_redo,
         }
+    }
+
+    /// Holds the caret an edit answered, in place of the note's last
+    /// answered one, and answers its token.
+    ///
+    /// **Anchored where it was computed**: in the document as the
+    /// operation left it, with no view and no mapping, so a change that
+    /// lands after the answer carries it and one absorbed before the
+    /// operation, which `caret` already counts, does not move it again.
+    /// An anchor that cannot be taken answers no token and refuses
+    /// nothing, since the edit is already written.
+    fn hold_answered(
+        &mut self,
+        note_id: &str,
+        caret: Option<usize>,
+    ) -> Option<u32> {
+        self.editors.drop_answered(note_id);
+        let anchor = self.account.note_anchor(note_id, caret?).ok()?;
+        let anchor_id = self.editors.hold(note_id, anchor);
+        self.editors.answered.insert(note_id.to_owned(), anchor_id);
+        Some(anchor_id)
     }
 
     /// Step one of every editor command: writes down what the note

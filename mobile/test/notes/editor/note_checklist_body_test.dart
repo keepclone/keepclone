@@ -1236,8 +1236,186 @@ void main() {
     });
   });
 
+  _theCaretAnOperationAnswersRidesItsMarker();
   _theDragFeelsLikeKeep();
 }
+
+/// B111: another device's edit lands between the answer to a return, a
+/// join or a row value with a line break and the read that draws it.
+/// The fake's note is what that read sees, the remote edit included;
+/// [_Checklist.carry] is what the core's marker did with the answer.
+void _theCaretAnOperationAnswersRidesItsMarker() {
+  group('the caret an operation answers stays on its row when another '
+      'device edits before the note is read back', () {
+    testWidgets('a return, then a line added above: the new row has the '
+        'caret and the focus', (tester) async {
+      final core = _Checklist(_named(_milkBreadEggs))
+        ..onEdit = ((operation) => operation is Operation_SplitLine
+            ? _named([
+                ('tea', 't'),
+                ..._milkBreadEggs.take(2),
+                ('', 'n'),
+                _eggs,
+              ])
+            : null)
+        ..caretFor = ((operation) =>
+            operation is Operation_SplitLine ? 11 : null)
+        ..carry = ((answered) => answered + 4)
+        ..rebase = ((held) => held + 4);
+      await _pump(tester, core);
+      await _caretIn(tester, 'bread', 5);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      final rows = _fields(tester).skip(1).toList();
+      check(
+        rows.map((row) => row.controller!.text),
+      ).deepEquals(['tea', 'milk', 'bread', '', 'eggs']);
+      check(rows[3].focusNode!.hasFocus).isTrue();
+      check(
+        rows[3].controller!.selection,
+      ).equals(const TextSelection.collapsed(offset: 0));
+    });
+
+    testWidgets('a join, then a line removed above: the joined row has the '
+        'caret at the seam and the focus', (tester) async {
+      final core = _Checklist(_named([..._milkBreadEggs, ('jam', 'j')]))
+        ..onEdit = ((operation) => operation is Operation_JoinWithPrevious
+            ? _named([('breadeggs', 'b'), ('jam', 'j')])
+            : null)
+        ..caretFor = ((operation) =>
+            operation is Operation_JoinWithPrevious ? 10 : null)
+        ..carry = ((answered) => answered - 5)
+        ..rebase = ((held) => held - 5);
+      await _pump(tester, core);
+      await _caretIn(tester, 'eggs', 0);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pumpAndSettle();
+
+      final joined = _field(tester, 'breadeggs');
+      check(joined.focusNode!.hasFocus).isTrue();
+      check(
+        joined.controller!.selection,
+      ).equals(const TextSelection.collapsed(offset: 5));
+      check(_field(tester, 'jam').focusNode!.hasFocus).isFalse();
+    });
+
+    testWidgets('a row value with a line break, then a line added above: '
+        'the tail row has the caret', (tester) async {
+      final core = _Checklist(_named(_milkBreadEggs))
+        ..onEdit = ((operation) => operation is Operation_SplitLine
+            ? _named([
+                ('tea', 't'),
+                ('milk', 'm'),
+                ('bre', 'b'),
+                ('ad', 'a'),
+                _eggs,
+              ])
+            : null)
+        ..caretFor = ((operation) => switch (operation) {
+          Operation_SplitLine(:final at) => at + 1,
+          _ => null,
+        })
+        ..carry = ((answered) => answered + 4)
+        ..rebase = ((held) => held + 4);
+      await _pump(tester, core);
+      await _caretIn(tester, 'bread', 3);
+
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'bre\nad',
+          selection: TextSelection.collapsed(offset: 4),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final tail = _field(tester, 'ad');
+      check(tail.focusNode!.hasFocus).isTrue();
+      check(
+        tail.controller!.selection,
+      ).equals(const TextSelection.collapsed(offset: 0));
+    });
+
+    testWidgets('a line that landed before the return was served, which the '
+        'answer counts: the new row has the caret', (tester) async {
+      final core = _Checklist(_named(_milkBreadEggs))
+        ..onEdit = ((operation) => operation is Operation_SplitLine
+            ? _named([
+                ('tea', 't'),
+                ..._milkBreadEggs.take(2),
+                ('', 'n'),
+                _eggs,
+              ])
+            : null)
+        ..caretFor = ((operation) =>
+            operation is Operation_SplitLine ? 15 : null)
+        ..rebase = ((held) => held + 4);
+      await _pump(tester, core);
+      await _caretIn(tester, 'bread', 5);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      final rows = _fields(tester).skip(1).toList();
+      check(rows[3].controller!.text).equals('');
+      check(rows[3].focusNode!.hasFocus).isTrue();
+    });
+
+    testWidgets('a marker the core refuses: the bare answer is drawn, and '
+        'the new row has the caret', (tester) async {
+      final core = _returnAnsweredAt11()..refusesAnswered = true;
+
+      await _returnAfterBread(tester, core);
+
+      _newRowHasTheCaret(tester);
+    });
+
+    testWidgets('an answer with no marker: the bare answer is drawn, and '
+        'the new row has the caret', (tester) async {
+      final core = _returnAnsweredAt11()..holdsAnswered = false;
+
+      await _returnAfterBread(tester, core);
+
+      _newRowHasTheCaret(tester);
+    });
+  });
+}
+
+/// A return at the end of `bread` answered at 11, the new row's start,
+/// with no other device's edit. The held anchor is forced into `milk`,
+/// so only the bare answer can put the caret on the new row.
+_Checklist _returnAnsweredAt11() => _Checklist(_named(_milkBreadEggs))
+  ..onEdit = ((operation) => operation is Operation_SplitLine
+      ? _named([..._milkBreadEggs.take(2), ('', 'n'), _eggs])
+      : null)
+  ..caretFor = ((operation) => operation is Operation_SplitLine ? 11 : null)
+  ..rebase = ((_) => 0);
+
+Future<void> _returnAfterBread(WidgetTester tester, _Checklist core) async {
+  await _pump(tester, core);
+  await _caretIn(tester, 'bread', 5);
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  await tester.pumpAndSettle();
+}
+
+void _newRowHasTheCaret(WidgetTester tester) {
+  final rows = _fields(tester).skip(1).toList();
+  check(
+    rows.map((row) => row.controller!.text),
+  ).deepEquals(['milk', 'bread', '', 'eggs']);
+  check(rows[2].focusNode!.hasFocus).isTrue();
+  check(
+    rows[2].controller!.selection,
+  ).equals(const TextSelection.collapsed(offset: 0));
+  check(rows[0].focusNode!.hasFocus).isFalse();
+}
+
+/// `milk` / `bread` / `eggs`, each row keyed by its own id, so a line
+/// arriving above moves the rows and not their fields.
+const _milkBreadEggs = [('milk', 'm'), ('bread', 'b'), _eggs];
+const _eggs = ('eggs', 'e');
 
 /// `L1`, `L2`, `Won`, `L4xx`: the maintainer's note, a row under the
 /// one being typed in.
@@ -2069,8 +2247,30 @@ final class _Checklist {
 
   static int _unmoved(int held) => held;
 
+  /// What landed after an edit answered did to the caret it answered,
+  /// which the core holds behind the answer's token. Apart from
+  /// [rebase], so a test that forces the held anchor somewhere leaves
+  /// the answered caret where the answer put it.
+  int Function(int answered) carry = _unmoved;
+
   /// Where every anchor was held, in the order they were asked for.
   final heldAt = <int>[];
+
+  /// The token of the newest answer's caret, and that caret: one per
+  /// note, replaced by every answer and spent by resolving, as the
+  /// core keeps it. Tokens count from [_answeredTokens] so they never
+  /// name a held anchor.
+  ({int token, int caret})? _answered;
+  var _answers = 0;
+  static const _answeredTokens = 1000;
+
+  /// Whether the core could hold the caret it answers. When it could
+  /// not, the answer carries the caret and no token.
+  var holdsAnswered = true;
+
+  /// Whether an answered token is refused when resolved, as one an
+  /// undo's answer replaced is.
+  var refusesAnswered = false;
 
   List<Operation> get edits => client.commands
       .whereType<Command_Edit>()
@@ -2086,9 +2286,7 @@ final class _Checklist {
     Command_Note() => Reply.noteRead(note: note),
     Command_Edit(:final operation) => _edited(operation),
     Command_HoldCaret(:final at) => _held(at),
-    Command_ResolveCaret(:final anchorId) => Reply.caretAt(
-      at: rebase(heldAt[anchorId - 1]),
-    ),
+    Command_ResolveCaret(:final anchorId) => _resolved(anchorId),
     _ => const Reply.done(),
   };
 
@@ -2097,13 +2295,30 @@ final class _Checklist {
     if (next != null) {
       note = next;
     }
+    final caret = caretFor?.call(operation);
+    _answered = caret == null || !holdsAnswered
+        ? null
+        : (token: _answeredTokens + ++_answers, caret: caret);
     return Reply.edited(
       changed: true,
       automatic: false,
-      caret: caretFor?.call(operation),
+      caret: caret,
+      anchorId: _answered?.token,
       canUndo: true,
       canRedo: false,
     );
+  }
+
+  Reply _resolved(int anchorId) {
+    if (anchorId <= _answeredTokens) {
+      return Reply.caretAt(at: rebase(heldAt[anchorId - 1]));
+    }
+    final answered = _answered;
+    if (answered == null || answered.token != anchorId || refusesAnswered) {
+      return Reply.refused(failure: Failure.noSuchAnchor(anchorId: anchorId));
+    }
+    _answered = null;
+    return Reply.caretAt(at: carry(answered.caret));
   }
 
   Reply _held(int at) {

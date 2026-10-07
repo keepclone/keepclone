@@ -1355,6 +1355,20 @@ that row the focus; an anchor carried across somebody else's edit
 moves the caret but takes the focus only from another row, so a remote
 edit never raises the keyboard.
 
+**The answer's caret is drawn through its token.** The note read back is
+a round trip after the answer, and another device's edit can land in
+between: a line added above moves the new row down, and the bare offset
+would then sit inside the item above. So `Reply.edited` also carries
+`anchorId`, a marker the core holds at that caret, and `_answered` keeps
+it beside `_answeredCaret` by the same rule. The reconcile resolves it
+and draws where it stands; only where there is no token, or the core
+refuses it, is the bare offset drawn. It is never held again with
+`HoldCaret` against `_view`: the answer already counts what the core
+absorbed before the operation, and the hold would move it by that a
+second time (`core/doc/architecture/application-api.md`, "The caret an
+edit answers is counted in the document, not in the view the edit
+named").
+
 The `X` is the one operation that answers no caret. The shell holds an
 anchor where Keep puts it — the end of the row drawn above, or the start
 of the row that is first once this one and the rows drawn under it are

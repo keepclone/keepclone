@@ -74,6 +74,7 @@
         "changed": true,
         "automatic": false,
         "caret": null,
+        "anchorId": null,
         "canUndo": true,
         "canRedo": false
       },
@@ -105,6 +106,7 @@
         "changed": true,
         "automatic": false,
         "caret": 4,
+        "anchorId": 1,
         "canUndo": true,
         "canRedo": false
       },

@@ -1037,12 +1037,14 @@ let _: String = mime;
             changed,
             automatic,
             caret,
+            anchor_id,
             can_undo,
             can_redo,
         } => {
             let _: bool = changed;
             let _: bool = automatic;
             let _: Option<u32> = caret;
+            let _: Option<u32> = anchor_id;
             let _: bool = can_undo;
             let _: bool = can_redo;
         }
@@ -3631,12 +3633,14 @@ impl SseDecode for keepclone_core::application::messages::Reply {
                 let mut var_changed = <bool>::sse_decode(deserializer);
                 let mut var_automatic = <bool>::sse_decode(deserializer);
                 let mut var_caret = <Option<u32>>::sse_decode(deserializer);
+                let mut var_anchorId = <Option<u32>>::sse_decode(deserializer);
                 let mut var_canUndo = <bool>::sse_decode(deserializer);
                 let mut var_canRedo = <bool>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Reply::Edited {
                     changed: var_changed,
                     automatic: var_automatic,
                     caret: var_caret,
+                    anchor_id: var_anchorId,
                     can_undo: var_canUndo,
                     can_redo: var_canRedo,
                 };
@@ -6119,6 +6123,7 @@ impl flutter_rust_bridge::IntoDart
                 changed,
                 automatic,
                 caret,
+                anchor_id,
                 can_undo,
                 can_redo,
             } => [
@@ -6126,6 +6131,7 @@ impl flutter_rust_bridge::IntoDart
                 changed.into_into_dart().into_dart(),
                 automatic.into_into_dart().into_dart(),
                 caret.into_into_dart().into_dart(),
+                anchor_id.into_into_dart().into_dart(),
                 can_undo.into_into_dart().into_dart(),
                 can_redo.into_into_dart().into_dart(),
             ]
@@ -8456,6 +8462,7 @@ impl SseEncode for keepclone_core::application::messages::Reply {
                 changed,
                 automatic,
                 caret,
+                anchor_id,
                 can_undo,
                 can_redo,
             } => {
@@ -8463,6 +8470,7 @@ impl SseEncode for keepclone_core::application::messages::Reply {
                 <bool>::sse_encode(changed, serializer);
                 <bool>::sse_encode(automatic, serializer);
                 <Option<u32>>::sse_encode(caret, serializer);
+                <Option<u32>>::sse_encode(anchor_id, serializer);
                 <bool>::sse_encode(can_undo, serializer);
                 <bool>::sse_encode(can_redo, serializer);
             }

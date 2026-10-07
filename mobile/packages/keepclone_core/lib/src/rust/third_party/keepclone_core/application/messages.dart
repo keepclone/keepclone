@@ -1833,7 +1833,20 @@ sealed class Reply with _$Reply {
   const factory Reply.edited({
     required bool changed,
     required bool automatic,
+
+    /// Counted in the note as the operation left it, which already
+    /// counts every change the core absorbed before it — not in the
+    /// view the operation named.
     int? caret,
+
+    /// The token of a caret the core holds at `caret`, spent by
+    /// [`Command::ResolveCaret`] as a held one is: where that caret
+    /// stands once somebody else's edit has landed after this
+    /// answer. `None` when `caret` is, and when the core could not
+    /// hold it. The core keeps one per open note: the next edit's
+    /// answer replaces it, and the token then answers
+    /// [`Failure::NoSuchAnchor`].
+    int? anchorId,
     required bool canUndo,
     required bool canRedo,
   }) = Reply_Edited;

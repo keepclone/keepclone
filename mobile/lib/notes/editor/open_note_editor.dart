@@ -161,6 +161,12 @@ class OpenNoteEditor extends ChangeNotifier {
   /// here it would outlive the text it was counted in.
   int? _answeredCaret;
 
+  /// The token of the marker the core holds at [_answeredCaret], set by
+  /// the same answer and by the same rule. Another device's edit can
+  /// land between the answer and the read that draws it, and only the
+  /// marker moves with that edit; the bare offset does not.
+  int? _answeredAnchorId;
+
   /// Whether the newest operation sent was a `CaretMoved`, so a second
   /// one would end a typing step that is already over.
   var _lastSentCaretMove = false;
@@ -806,6 +812,7 @@ class OpenNoteEditor extends ChangeNotifier {
     }
     if (showsCheckboxes) {
       _answeredCaret = decidesCaret ? edited.caret : null;
+      _answeredAnchorId = decidesCaret ? edited.anchorId : null;
     }
   }
 
@@ -927,9 +934,10 @@ class OpenNoteEditor extends ChangeNotifier {
         await _core.openNote(noteId);
         // Every caret of the note went with the session that held it.
         _anchorId = null;
+        _answeredAnchorId = null;
       }
       final note = await _core.note(noteId);
-      final answered = _answeredCaret;
+      final answered = await _answeredNow();
       final caret = await _resolvedCaret();
       // An act refused while the read was out can have locked the
       // editor on what the core would not store. The answer is the
@@ -1065,6 +1073,25 @@ class OpenNoteEditor extends ChangeNotifier {
         _ => '',
       },
   ].join();
+
+  /// Where the caret the newest operation decided stands now, or null
+  /// when it decided none: its marker resolved, which carries it across
+  /// an edit that landed after the answer, or the bare answer where
+  /// there is no marker or the core refuses it. The token is spent
+  /// either way.
+  Future<int?> _answeredNow() async {
+    final answered = _answeredCaret;
+    final anchorId = _answeredAnchorId;
+    _answeredAnchorId = null;
+    if (answered == null || anchorId == null) {
+      return answered;
+    }
+    try {
+      return await _core.resolveCaret(noteId: noteId, anchorId: anchorId);
+    } on CoreRefused {
+      return answered;
+    }
+  }
 
   /// Where the caret the core was holding is now, or null when there is
   /// no anchor to spend.

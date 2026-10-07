@@ -4,11 +4,7 @@ kind: decision
 title: An edit is counted in the note as the app showed it, and the app keeps a caret only as a marker the core holds
 area: client
 status: accepted
-built: partial
-built_note: >-
-  The caret an edit answers is a bare offset with no marker behind it,
-  so a remote edit landing before the app reads the note back moves it
-  (B111).
+built: full
 decided: 2026-10-03
 rationale:
   - id: r1

@@ -81,7 +81,7 @@ the editor:
   OpenNote(note_id)     -> Done
   CloseNote(note_id)    -> Done
   Note(note_id)         -> NoteRead { note }
-  Edit(note_id, op)     -> Edited { changed, automatic, caret,
+  Edit(note_id, op)     -> Edited { changed, automatic, caret, anchor_id,
                                     can_undo, can_redo }, or NoteInTrash
   Undo(note_id)         -> Edited { .. }, or NoteInTrash
   Redo(note_id)         -> Edited { .. }, or NoteInTrash
@@ -698,9 +698,11 @@ SD  a note being written, and what the shell holds
                                   (document.md, "A note reopened for
                                   editing takes its history in as
                                   updates")
-  Edit(id, op) ───▶ Edited { changed, automatic, caret,
+  Edit(id, op) ───▶ Edited { changed, automatic, caret, anchor_id,
                              can_undo, can_redo }
-       │                          stored at once; sealed by the next pass
+       │                          stored at once; sealed by the next pass;
+       │                          anchor_id holds `caret`, replacing the
+       │                          last edit's
   HoldCaret(id, 8) ▶ CaretHeld { anchor_id: 1 }
        │            (a pass pulls somebody else's insertion)
        │            NoteChanged { id, Remote }
@@ -767,6 +769,13 @@ shell can only hand that number back. The token is spent by resolving:
 there is no release command, because a shell would forget to send it and
 the anchor would then live as long as the session. `CloseNote` drops
 every caret of that note.
+
+**An `Edited` that answers a caret holds it too**, and `anchor_id` is
+its token, spent the same way. The core keeps one per open note: the
+next edit's answer replaces it, with a caret or without one, so a token
+the shell never spends is dropped rather than kept. An anchor the core
+cannot take answers `anchor_id: None` and refuses nothing — the edit is
+already written. Undo and redo answer through the same path.
 
 **A shell that never sends `CloseNote` keeps that session, its undo
 stack and its carets for the process's life**, and the note is sealed by
@@ -1023,6 +1032,33 @@ same view lands wrong. No single-operation test sees it; the two-operation
 tests in `application_view.rs` do. The typed tie reads the document (a
 line's start), so it is decided in `editor.rs` before the operation
 runs and handed through, never recomputed after.
+
+#### The caret an edit answers is counted in the document, not in the view the edit named
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/editor.rs
+    - mobile/lib/notes/editor/open_note_editor.dart
+```
+
+`Edited.caret` is where the operation left the caret in the document as
+it now stands: a change absorbed before the operation was rebased under
+it, so the offset already counts that change. Holding it with
+`HoldCaret(caret, view)` against the view the edit named maps it through
+that change a second time — `tea\n` absorbed, then a return at the end
+of `bread` answers 15, and the hold reads 15 in the old view and lands
+at 19, inside `eggs`. Drawn bare instead, it is moved by any change that
+lands between the answer and the shell's read: the same return, with
+`tea\n` arriving just after it, draws 11 inside `bread`.
+
+So the core anchors the caret where it computed it, in the same step,
+and `Edited.anchor_id` is the token
+([ADR-0043](../../../doc/adr/0043-an-edit-is-counted-in-the-note-the-app-showed.md)
+r5: a caret the app keeps across a remote edit is a marker the core
+holds). A shell draws what that token resolves to, and the bare offset
+only where there is no token or it is refused. No mapping from the
+document back into a view exists, and none is needed.
 
 ### Every pass seals the note an editor holds open
 

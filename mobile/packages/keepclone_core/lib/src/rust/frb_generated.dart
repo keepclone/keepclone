@@ -2864,8 +2864,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           changed: dco_decode_bool(raw[1]),
           automatic: dco_decode_bool(raw[2]),
           caret: dco_decode_opt_box_autoadd_u_32(raw[3]),
-          canUndo: dco_decode_bool(raw[4]),
-          canRedo: dco_decode_bool(raw[5]),
+          anchorId: dco_decode_opt_box_autoadd_u_32(raw[4]),
+          canUndo: dco_decode_bool(raw[5]),
+          canRedo: dco_decode_bool(raw[6]),
         );
       case 13:
         return Reply_CaretHeld(anchorId: dco_decode_u_32(raw[1]));
@@ -4957,12 +4958,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_changed = sse_decode_bool(deserializer);
         var var_automatic = sse_decode_bool(deserializer);
         var var_caret = sse_decode_opt_box_autoadd_u_32(deserializer);
+        var var_anchorId = sse_decode_opt_box_autoadd_u_32(deserializer);
         var var_canUndo = sse_decode_bool(deserializer);
         var var_canRedo = sse_decode_bool(deserializer);
         return Reply_Edited(
           changed: var_changed,
           automatic: var_automatic,
           caret: var_caret,
+          anchorId: var_anchorId,
           canUndo: var_canUndo,
           canRedo: var_canRedo,
         );
@@ -7034,6 +7037,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         changed: final changed,
         automatic: final automatic,
         caret: final caret,
+        anchorId: final anchorId,
         canUndo: final canUndo,
         canRedo: final canRedo,
       ):
@@ -7041,6 +7045,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_bool(changed, serializer);
         sse_encode_bool(automatic, serializer);
         sse_encode_opt_box_autoadd_u_32(caret, serializer);
+        sse_encode_opt_box_autoadd_u_32(anchorId, serializer);
         sse_encode_bool(canUndo, serializer);
         sse_encode_bool(canRedo, serializer);
       case Reply_CaretHeld(anchorId: final anchorId):

@@ -11513,7 +11513,7 @@ return devices(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  started,TResult Function( String viewId)?  viewOpened,TResult Function()?  viewClosed,TResult Function( int count,  int pinnedCount,  int archivedCount)?  counted,TResult Function( List<Card> cards)?  window,TResult Function( String noteId)?  noteCreated,TResult Function()?  done,TResult Function()?  accepted,TResult Function( PassOutcome outcome)?  passFinished,TResult Function( int days)?  trashWindow,TResult Function( Failure failure)?  refused,TResult Function( Note note)?  noteRead,TResult Function( bool changed,  bool automatic,  int? caret,  bool canUndo,  bool canRedo)?  edited,TResult Function( int anchorId)?  caretHeld,TResult Function( int at)?  caretAt,TResult Function( Uint8List bytes)?  bytes,TResult Function( Phase phase)?  phase,TResult Function( ServerDescription server)?  serverDescribed,TResult Function( String accountId,  SecretString apiKey)?  accountCreated,TResult Function( String accountId,  String deviceId)?  enrolled,TResult Function( PassOutcome bootstrap)?  opened,TResult Function( bool set_)?  passphrase,TResult Function( bool alreadyRestored)?  keysRestored,TResult Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)?  recoveryKit,TResult Function( List<ApiKey> keys)?  apiKeys,TResult Function( String keyId,  SecretString apiKey)?  apiKeyMinted,TResult Function( Status status)?  status,TResult Function( Schedule schedule)?  schedule,TResult Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)?  heldRows,TResult Function( List<Notice> notices)?  notices,TResult Function( Settings settings)?  settings,TResult Function( int count)?  trashDueUnder,TResult Function( List<Label> labels)?  labels,TResult Function( List<CarriedLabel> labels)?  labelsCarried,TResult Function( String labelId)?  labelCreated,TResult Function( List<Device> devices)?  devices,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  started,TResult Function( String viewId)?  viewOpened,TResult Function()?  viewClosed,TResult Function( int count,  int pinnedCount,  int archivedCount)?  counted,TResult Function( List<Card> cards)?  window,TResult Function( String noteId)?  noteCreated,TResult Function()?  done,TResult Function()?  accepted,TResult Function( PassOutcome outcome)?  passFinished,TResult Function( int days)?  trashWindow,TResult Function( Failure failure)?  refused,TResult Function( Note note)?  noteRead,TResult Function( bool changed,  bool automatic,  int? caret,  int? anchorId,  bool canUndo,  bool canRedo)?  edited,TResult Function( int anchorId)?  caretHeld,TResult Function( int at)?  caretAt,TResult Function( Uint8List bytes)?  bytes,TResult Function( Phase phase)?  phase,TResult Function( ServerDescription server)?  serverDescribed,TResult Function( String accountId,  SecretString apiKey)?  accountCreated,TResult Function( String accountId,  String deviceId)?  enrolled,TResult Function( PassOutcome bootstrap)?  opened,TResult Function( bool set_)?  passphrase,TResult Function( bool alreadyRestored)?  keysRestored,TResult Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)?  recoveryKit,TResult Function( List<ApiKey> keys)?  apiKeys,TResult Function( String keyId,  SecretString apiKey)?  apiKeyMinted,TResult Function( Status status)?  status,TResult Function( Schedule schedule)?  schedule,TResult Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)?  heldRows,TResult Function( List<Notice> notices)?  notices,TResult Function( Settings settings)?  settings,TResult Function( int count)?  trashDueUnder,TResult Function( List<Label> labels)?  labels,TResult Function( List<CarriedLabel> labels)?  labelsCarried,TResult Function( String labelId)?  labelCreated,TResult Function( List<Device> devices)?  devices,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case Reply_Started() when started != null:
 return started();case Reply_ViewOpened() when viewOpened != null:
@@ -11528,7 +11528,7 @@ return passFinished(_that.outcome);case Reply_TrashWindow() when trashWindow != 
 return trashWindow(_that.days);case Reply_Refused() when refused != null:
 return refused(_that.failure);case Reply_NoteRead() when noteRead != null:
 return noteRead(_that.note);case Reply_Edited() when edited != null:
-return edited(_that.changed,_that.automatic,_that.caret,_that.canUndo,_that.canRedo);case Reply_CaretHeld() when caretHeld != null:
+return edited(_that.changed,_that.automatic,_that.caret,_that.anchorId,_that.canUndo,_that.canRedo);case Reply_CaretHeld() when caretHeld != null:
 return caretHeld(_that.anchorId);case Reply_CaretAt() when caretAt != null:
 return caretAt(_that.at);case Reply_Bytes() when bytes != null:
 return bytes(_that.bytes);case Reply_Phase() when phase != null:
@@ -11569,7 +11569,7 @@ return devices(_that.devices);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  started,required TResult Function( String viewId)  viewOpened,required TResult Function()  viewClosed,required TResult Function( int count,  int pinnedCount,  int archivedCount)  counted,required TResult Function( List<Card> cards)  window,required TResult Function( String noteId)  noteCreated,required TResult Function()  done,required TResult Function()  accepted,required TResult Function( PassOutcome outcome)  passFinished,required TResult Function( int days)  trashWindow,required TResult Function( Failure failure)  refused,required TResult Function( Note note)  noteRead,required TResult Function( bool changed,  bool automatic,  int? caret,  bool canUndo,  bool canRedo)  edited,required TResult Function( int anchorId)  caretHeld,required TResult Function( int at)  caretAt,required TResult Function( Uint8List bytes)  bytes,required TResult Function( Phase phase)  phase,required TResult Function( ServerDescription server)  serverDescribed,required TResult Function( String accountId,  SecretString apiKey)  accountCreated,required TResult Function( String accountId,  String deviceId)  enrolled,required TResult Function( PassOutcome bootstrap)  opened,required TResult Function( bool set_)  passphrase,required TResult Function( bool alreadyRestored)  keysRestored,required TResult Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)  recoveryKit,required TResult Function( List<ApiKey> keys)  apiKeys,required TResult Function( String keyId,  SecretString apiKey)  apiKeyMinted,required TResult Function( Status status)  status,required TResult Function( Schedule schedule)  schedule,required TResult Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)  heldRows,required TResult Function( List<Notice> notices)  notices,required TResult Function( Settings settings)  settings,required TResult Function( int count)  trashDueUnder,required TResult Function( List<Label> labels)  labels,required TResult Function( List<CarriedLabel> labels)  labelsCarried,required TResult Function( String labelId)  labelCreated,required TResult Function( List<Device> devices)  devices,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  started,required TResult Function( String viewId)  viewOpened,required TResult Function()  viewClosed,required TResult Function( int count,  int pinnedCount,  int archivedCount)  counted,required TResult Function( List<Card> cards)  window,required TResult Function( String noteId)  noteCreated,required TResult Function()  done,required TResult Function()  accepted,required TResult Function( PassOutcome outcome)  passFinished,required TResult Function( int days)  trashWindow,required TResult Function( Failure failure)  refused,required TResult Function( Note note)  noteRead,required TResult Function( bool changed,  bool automatic,  int? caret,  int? anchorId,  bool canUndo,  bool canRedo)  edited,required TResult Function( int anchorId)  caretHeld,required TResult Function( int at)  caretAt,required TResult Function( Uint8List bytes)  bytes,required TResult Function( Phase phase)  phase,required TResult Function( ServerDescription server)  serverDescribed,required TResult Function( String accountId,  SecretString apiKey)  accountCreated,required TResult Function( String accountId,  String deviceId)  enrolled,required TResult Function( PassOutcome bootstrap)  opened,required TResult Function( bool set_)  passphrase,required TResult Function( bool alreadyRestored)  keysRestored,required TResult Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)  recoveryKit,required TResult Function( List<ApiKey> keys)  apiKeys,required TResult Function( String keyId,  SecretString apiKey)  apiKeyMinted,required TResult Function( Status status)  status,required TResult Function( Schedule schedule)  schedule,required TResult Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)  heldRows,required TResult Function( List<Notice> notices)  notices,required TResult Function( Settings settings)  settings,required TResult Function( int count)  trashDueUnder,required TResult Function( List<Label> labels)  labels,required TResult Function( List<CarriedLabel> labels)  labelsCarried,required TResult Function( String labelId)  labelCreated,required TResult Function( List<Device> devices)  devices,}) {final _that = this;
 switch (_that) {
 case Reply_Started():
 return started();case Reply_ViewOpened():
@@ -11584,7 +11584,7 @@ return passFinished(_that.outcome);case Reply_TrashWindow():
 return trashWindow(_that.days);case Reply_Refused():
 return refused(_that.failure);case Reply_NoteRead():
 return noteRead(_that.note);case Reply_Edited():
-return edited(_that.changed,_that.automatic,_that.caret,_that.canUndo,_that.canRedo);case Reply_CaretHeld():
+return edited(_that.changed,_that.automatic,_that.caret,_that.anchorId,_that.canUndo,_that.canRedo);case Reply_CaretHeld():
 return caretHeld(_that.anchorId);case Reply_CaretAt():
 return caretAt(_that.at);case Reply_Bytes():
 return bytes(_that.bytes);case Reply_Phase():
@@ -11621,7 +11621,7 @@ return devices(_that.devices);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  started,TResult? Function( String viewId)?  viewOpened,TResult? Function()?  viewClosed,TResult? Function( int count,  int pinnedCount,  int archivedCount)?  counted,TResult? Function( List<Card> cards)?  window,TResult? Function( String noteId)?  noteCreated,TResult? Function()?  done,TResult? Function()?  accepted,TResult? Function( PassOutcome outcome)?  passFinished,TResult? Function( int days)?  trashWindow,TResult? Function( Failure failure)?  refused,TResult? Function( Note note)?  noteRead,TResult? Function( bool changed,  bool automatic,  int? caret,  bool canUndo,  bool canRedo)?  edited,TResult? Function( int anchorId)?  caretHeld,TResult? Function( int at)?  caretAt,TResult? Function( Uint8List bytes)?  bytes,TResult? Function( Phase phase)?  phase,TResult? Function( ServerDescription server)?  serverDescribed,TResult? Function( String accountId,  SecretString apiKey)?  accountCreated,TResult? Function( String accountId,  String deviceId)?  enrolled,TResult? Function( PassOutcome bootstrap)?  opened,TResult? Function( bool set_)?  passphrase,TResult? Function( bool alreadyRestored)?  keysRestored,TResult? Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)?  recoveryKit,TResult? Function( List<ApiKey> keys)?  apiKeys,TResult? Function( String keyId,  SecretString apiKey)?  apiKeyMinted,TResult? Function( Status status)?  status,TResult? Function( Schedule schedule)?  schedule,TResult? Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)?  heldRows,TResult? Function( List<Notice> notices)?  notices,TResult? Function( Settings settings)?  settings,TResult? Function( int count)?  trashDueUnder,TResult? Function( List<Label> labels)?  labels,TResult? Function( List<CarriedLabel> labels)?  labelsCarried,TResult? Function( String labelId)?  labelCreated,TResult? Function( List<Device> devices)?  devices,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  started,TResult? Function( String viewId)?  viewOpened,TResult? Function()?  viewClosed,TResult? Function( int count,  int pinnedCount,  int archivedCount)?  counted,TResult? Function( List<Card> cards)?  window,TResult? Function( String noteId)?  noteCreated,TResult? Function()?  done,TResult? Function()?  accepted,TResult? Function( PassOutcome outcome)?  passFinished,TResult? Function( int days)?  trashWindow,TResult? Function( Failure failure)?  refused,TResult? Function( Note note)?  noteRead,TResult? Function( bool changed,  bool automatic,  int? caret,  int? anchorId,  bool canUndo,  bool canRedo)?  edited,TResult? Function( int anchorId)?  caretHeld,TResult? Function( int at)?  caretAt,TResult? Function( Uint8List bytes)?  bytes,TResult? Function( Phase phase)?  phase,TResult? Function( ServerDescription server)?  serverDescribed,TResult? Function( String accountId,  SecretString apiKey)?  accountCreated,TResult? Function( String accountId,  String deviceId)?  enrolled,TResult? Function( PassOutcome bootstrap)?  opened,TResult? Function( bool set_)?  passphrase,TResult? Function( bool alreadyRestored)?  keysRestored,TResult? Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)?  recoveryKit,TResult? Function( List<ApiKey> keys)?  apiKeys,TResult? Function( String keyId,  SecretString apiKey)?  apiKeyMinted,TResult? Function( Status status)?  status,TResult? Function( Schedule schedule)?  schedule,TResult? Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)?  heldRows,TResult? Function( List<Notice> notices)?  notices,TResult? Function( Settings settings)?  settings,TResult? Function( int count)?  trashDueUnder,TResult? Function( List<Label> labels)?  labels,TResult? Function( List<CarriedLabel> labels)?  labelsCarried,TResult? Function( String labelId)?  labelCreated,TResult? Function( List<Device> devices)?  devices,}) {final _that = this;
 switch (_that) {
 case Reply_Started() when started != null:
 return started();case Reply_ViewOpened() when viewOpened != null:
@@ -11636,7 +11636,7 @@ return passFinished(_that.outcome);case Reply_TrashWindow() when trashWindow != 
 return trashWindow(_that.days);case Reply_Refused() when refused != null:
 return refused(_that.failure);case Reply_NoteRead() when noteRead != null:
 return noteRead(_that.note);case Reply_Edited() when edited != null:
-return edited(_that.changed,_that.automatic,_that.caret,_that.canUndo,_that.canRedo);case Reply_CaretHeld() when caretHeld != null:
+return edited(_that.changed,_that.automatic,_that.caret,_that.anchorId,_that.canUndo,_that.canRedo);case Reply_CaretHeld() when caretHeld != null:
 return caretHeld(_that.anchorId);case Reply_CaretAt() when caretAt != null:
 return caretAt(_that.at);case Reply_Bytes() when bytes != null:
 return bytes(_that.bytes);case Reply_Phase() when phase != null:
@@ -12357,12 +12357,23 @@ as Note,
 
 
 class Reply_Edited extends Reply {
-  const Reply_Edited({required this.changed, required this.automatic, this.caret, required this.canUndo, required this.canRedo}): super._();
+  const Reply_Edited({required this.changed, required this.automatic, this.caret, this.anchorId, required this.canUndo, required this.canRedo}): super._();
   
 
  final  bool changed;
  final  bool automatic;
+/// Counted in the note as the operation left it, which already
+/// counts every change the core absorbed before it — not in the
+/// view the operation named.
  final  int? caret;
+/// The token of a caret the core holds at `caret`, spent by
+/// [`Command::ResolveCaret`] as a held one is: where that caret
+/// stands once somebody else's edit has landed after this
+/// answer. `None` when `caret` is, and when the core could not
+/// hold it. The core keeps one per open note: the next edit's
+/// answer replaces it, and the token then answers
+/// [`Failure::NoSuchAnchor`].
+ final  int? anchorId;
  final  bool canUndo;
  final  bool canRedo;
 
@@ -12376,16 +12387,16 @@ $Reply_EditedCopyWith<Reply_Edited> get copyWith => _$Reply_EditedCopyWithImpl<R
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Reply_Edited&&(identical(other.changed, changed) || other.changed == changed)&&(identical(other.automatic, automatic) || other.automatic == automatic)&&(identical(other.caret, caret) || other.caret == caret)&&(identical(other.canUndo, canUndo) || other.canUndo == canUndo)&&(identical(other.canRedo, canRedo) || other.canRedo == canRedo));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Reply_Edited&&(identical(other.changed, changed) || other.changed == changed)&&(identical(other.automatic, automatic) || other.automatic == automatic)&&(identical(other.caret, caret) || other.caret == caret)&&(identical(other.anchorId, anchorId) || other.anchorId == anchorId)&&(identical(other.canUndo, canUndo) || other.canUndo == canUndo)&&(identical(other.canRedo, canRedo) || other.canRedo == canRedo));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,changed,automatic,caret,canUndo,canRedo);
+int get hashCode => Object.hash(runtimeType,changed,automatic,caret,anchorId,canUndo,canRedo);
 
 @override
 String toString() {
-  return 'Reply.edited(changed: $changed, automatic: $automatic, caret: $caret, canUndo: $canUndo, canRedo: $canRedo)';
+  return 'Reply.edited(changed: $changed, automatic: $automatic, caret: $caret, anchorId: $anchorId, canUndo: $canUndo, canRedo: $canRedo)';
 }
 
 
@@ -12396,7 +12407,7 @@ abstract mixin class $Reply_EditedCopyWith<$Res> implements $ReplyCopyWith<$Res>
   factory $Reply_EditedCopyWith(Reply_Edited value, $Res Function(Reply_Edited) _then) = _$Reply_EditedCopyWithImpl;
 @useResult
 $Res call({
- bool changed, bool automatic, int? caret, bool canUndo, bool canRedo
+ bool changed, bool automatic, int? caret, int? anchorId, bool canUndo, bool canRedo
 });
 
 
@@ -12413,11 +12424,12 @@ class _$Reply_EditedCopyWithImpl<$Res>
 
 /// Create a copy of Reply
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? changed = null,Object? automatic = null,Object? caret = freezed,Object? canUndo = null,Object? canRedo = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? changed = null,Object? automatic = null,Object? caret = freezed,Object? anchorId = freezed,Object? canUndo = null,Object? canRedo = null,}) {
   return _then(Reply_Edited(
 changed: null == changed ? _self.changed : changed // ignore: cast_nullable_to_non_nullable
 as bool,automatic: null == automatic ? _self.automatic : automatic // ignore: cast_nullable_to_non_nullable
 as bool,caret: freezed == caret ? _self.caret : caret // ignore: cast_nullable_to_non_nullable
+as int?,anchorId: freezed == anchorId ? _self.anchorId : anchorId // ignore: cast_nullable_to_non_nullable
 as int?,canUndo: null == canUndo ? _self.canUndo : canUndo // ignore: cast_nullable_to_non_nullable
 as bool,canRedo: null == canRedo ? _self.canRedo : canRedo // ignore: cast_nullable_to_non_nullable
 as bool,

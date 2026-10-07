@@ -1110,6 +1110,186 @@ fn a_caret_of_another_note_is_no_such_anchor() {
     );
 }
 
+// ---- the caret an edit answers -------------------------------------------
+
+/// `milk` / `bread` / `eggs` with the boxes shown, open here and on the
+/// other device.
+fn a_shared_checklist(shell: &mut Shell, there: &mut Device) -> String {
+    let note_id = opened(shell);
+    write_lines(shell, &note_id, &["milk", "bread", "eggs"]);
+    edited(shell, &note_id, Operation::ShowCheckboxes);
+    sync_as(shell, 1);
+    pass(there);
+    note_id
+}
+
+/// The other device adds `tea` as the first line and sends it.
+fn tea_added_there(there: &mut Device, note_id: &str) {
+    there.open_note(note_id).unwrap();
+    let tea = NoteOperation::InsertText {
+        at: 0,
+        text: "tea\n".to_owned(),
+    };
+    there.edit_note(note_id, tea).unwrap();
+    there.close_note(note_id).unwrap();
+    pass(there);
+}
+
+/// The caret and its token an edit answered.
+fn answered(reply: &Reply) -> (Option<u32>, Option<u32>) {
+    match reply {
+        Reply::Edited {
+            caret, anchor_id, ..
+        } => (*caret, *anchor_id),
+        other => panic!("that was not an edit: {other:?}"),
+    }
+}
+
+fn no_such_anchor(anchor_id: u32) -> Reply {
+    Reply::Refused {
+        failure: Failure::NoSuchAnchor { anchor_id },
+    }
+}
+
+/// B111: a return at the end of `bread` answers the new row's start,
+/// then `tea` lands above before the shell reads the note back. The
+/// token carries the caret to the new row; the bare offset would put
+/// it inside `bread`.
+#[test]
+fn the_caret_a_return_answers_is_carried_across_an_insertion_after_it() {
+    let account = TwoDevices::new();
+    let mut there = account.device();
+    let mut shell = account.shell();
+    let note_id = a_shared_checklist(&mut shell, &mut there);
+    tea_added_there(&mut there, &note_id);
+
+    let split = edited(&mut shell, &note_id, Operation::SplitLine { at: 10 });
+    sync_as(&mut shell, 1);
+
+    let (caret, anchor_id) = answered(&split);
+    assert_eq!(caret, Some(11));
+    assert_eq!(
+        drawn(&read(&mut shell, &note_id)),
+        "tea\nmilk\nbread\n\neggs"
+    );
+    assert_eq!(
+        resolve(&mut shell, &note_id, anchor_id.unwrap()),
+        Reply::CaretAt { at: 15 }
+    );
+}
+
+/// The same insertion absorbed before the return: the answer already
+/// counts it, so the token resolves to the caret answered and is not
+/// moved through `tea` a second time.
+#[test]
+fn the_caret_a_return_answers_after_an_absorbed_insertion_moves_once() {
+    let account = TwoDevices::new();
+    let mut there = account.device();
+    let mut shell = account.shell();
+    let note_id = a_shared_checklist(&mut shell, &mut there);
+    let view = current_view(&mut shell, &note_id);
+    tea_added_there(&mut there, &note_id);
+    sync_as(&mut shell, 1);
+
+    let split = send(
+        &mut shell,
+        Command::Edit {
+            note_id: note_id.clone(),
+            operation: Operation::SplitLine { at: 10 },
+            view,
+        },
+    );
+
+    let (caret, anchor_id) = answered(&split);
+    assert_eq!(caret, Some(15));
+    assert_eq!(
+        resolve(&mut shell, &note_id, anchor_id.unwrap()),
+        Reply::CaretAt { at: 15 }
+    );
+}
+
+/// One answered caret per note: the next answer replaces it, so a
+/// token the shell never spends is not kept for the session's life.
+#[test]
+fn an_answered_token_is_refused_once_the_next_edit_has_answered() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    write_lines(&mut shell, &note_id, &["milk"]);
+
+    let split = edited(&mut shell, &note_id, Operation::SplitLine { at: 4 });
+    let typed = edited(&mut shell, &note_id, typed_at(5, "x"));
+
+    let (_, first) = answered(&split);
+    let (_, second) = answered(&typed);
+    assert_eq!(
+        resolve(&mut shell, &note_id, first.unwrap()),
+        no_such_anchor(first.unwrap())
+    );
+    assert_eq!(
+        resolve(&mut shell, &note_id, second.unwrap()),
+        Reply::CaretAt { at: 6 }
+    );
+}
+
+#[test]
+fn closing_the_note_drops_the_caret_its_last_edit_answered() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let typed = edited(&mut shell, &note_id, typed_at(0, "milk"));
+    let (_, anchor_id) = answered(&typed);
+
+    send(
+        &mut shell,
+        Command::CloseNote {
+            note_id: note_id.clone(),
+        },
+    );
+    send(
+        &mut shell,
+        Command::OpenNote {
+            note_id: note_id.clone(),
+        },
+    );
+
+    let anchor_id = anchor_id.unwrap();
+    assert_eq!(
+        resolve(&mut shell, &note_id, anchor_id),
+        no_such_anchor(anchor_id)
+    );
+}
+
+/// A title typed answers no caret, so no token, and the caret the edit
+/// before it answered is dropped all the same.
+#[test]
+fn an_edit_that_answers_no_caret_answers_no_token() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let typed = edited(&mut shell, &note_id, typed_at(0, "milk"));
+
+    let title = Operation::TitleInsert {
+        at: 0,
+        text: "Shopping".to_owned(),
+    };
+    let titled = edited(&mut shell, &note_id, title);
+
+    assert_eq!(answered(&titled), (None, None));
+    let (_, before) = answered(&typed);
+    assert_eq!(
+        resolve(&mut shell, &note_id, before.unwrap()),
+        no_such_anchor(before.unwrap())
+    );
+}
+
+fn typed_at(at: u32, text: &str) -> Operation {
+    Operation::InsertText {
+        at,
+        text: text.to_owned(),
+    }
+}
+
 // ---- pictures through the vocabulary -------------------------------------
 
 /// P2.10: an attachment is an edit of the note, so it takes the same

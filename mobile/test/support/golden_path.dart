@@ -143,6 +143,7 @@ Reply _reply(Map<String, Object?> it) => switch (_tag(it)) {
     changed: _bool(it, 'changed'),
     automatic: _bool(it, 'automatic'),
     caret: _maybeInt(it, 'caret'),
+    anchorId: _maybeInt(it, 'anchorId'),
     canUndo: _bool(it, 'canUndo'),
     canRedo: _bool(it, 'canRedo'),
   ),
