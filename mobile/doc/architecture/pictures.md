@@ -163,8 +163,10 @@ a device draws"). On a device holding no bytes for it, the core leaves
 it out of `Card.attachments` and the editor's `Note.attachments` once it
 knows, and the card and the note move with a `ViewChanged` and a
 `NoteChanged` — so the collage is packed from the shorter list and the
-card's predicted height stays exact, and the viewer steps to the picture
-in its place. The shell draws what it is handed; a `blobDeleted` load is
+card's predicted height stays exact. The viewer steps to the picture in
+its place only when the one gone was on screen; one gone from before it
+leaves the picture on screen where it is ([The viewer](#the-viewer)).
+The shell draws what it is handed; a `blobDeleted` load is
 only the moment before the list drops the picture, and draws the box.
 A device that holds the bytes draws the picture until the edit that
 removed it arrives.
@@ -298,3 +300,38 @@ The route is rebuilt from the open editor, so the picture deleted goes
 from the viewer and from the grid under it together, a mark that moved
 moves here too, and the viewer closes itself when the note has nothing
 left to look at. No share, no save.
+
+**The viewer follows the picture on screen, not its position.** The
+list can change under it with nobody here touching it: another device
+adds a picture, which the collage puts first, or deletes one, which the
+core leaves out once it learns of it. On every rebuild the viewer looks
+for the hash that was on screen in the new list and, when its index
+moved, jumps the pager there without an animation and without a
+sentence; the count in the app bar is what changes. A zoomed picture
+stays zoomed. Only when the picture on screen went itself does the one
+now at its index show, or the last one when it was last, unzoomed. A
+jump ends a swipe in progress, so the pager jumps only when the index
+changed.
+
+### A `PageView` matches its pages by index, not by key
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/pictures/attachment_viewer.dart
+```
+
+Each page is keyed by its picture's hash, and that alone does not keep
+a page's state when its picture moves. Without a
+`findChildIndexCallback` the sliver under `PageView.builder` matches
+the old children to the new ones by index: a picture that moved gets a
+new `_Page`, and its `TransformationController` — the zoom — is lost,
+while the viewer's own `_zoomed` still holds the pager still for it. The
+picture shows unzoomed and the pager never turns again. So the viewer
+hands the pager a `findChildIndexCallback` that finds a key's hash in
+the current list.
+
+The pager also reports the viewer's own `jumpToPage` through
+`onPageChanged`. Treated as a turn, it would clear `_zoomed` for a
+picture that is still zoomed, and a drag would turn the page away from
+it. A report of the page the viewer already shows is not a turn.

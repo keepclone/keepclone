@@ -32,6 +32,12 @@ final class _Note {
     });
   }
 
+  /// The note read again with [added] first, as the collage orders a
+  /// picture another device attached: newest first.
+  void putFirst(CardAttachment added) {
+    _redraw(() => pictures = [added, ...pictures]);
+  }
+
   Widget viewer({required int at, bool deletable = true}) => StatefulBuilder(
     builder: (context, setState) {
       _redraw = setState;
@@ -251,6 +257,83 @@ void main() {
     });
   });
 
+  group('a list that changes before the picture on screen', () {
+    testWidgets('a picture before it going keeps it on screen, counting one '
+        'fewer', (tester) async {
+      final note = _Note([picture('m1'), picture('m2'), picture('m3')]);
+      await _open(tester, note, at: 1);
+
+      note.leaveOut('m1');
+      await tester.pumpAndSettle();
+
+      expect(_onScreen('m2'), findsOneWidget);
+      expect(find.text('Image 1 of 2'), findsOneWidget);
+    });
+
+    testWidgets('a picture added before it keeps it on screen, counting one '
+        'more', (tester) async {
+      final note = _Note([picture('m1'), picture('m2'), picture('m3')]);
+      await _open(tester, note, at: 1);
+
+      note.putFirst(picture('m0'));
+      await tester.pumpAndSettle();
+
+      expect(_onScreen('m2'), findsOneWidget);
+      expect(find.text('Image 3 of 4'), findsOneWidget);
+    });
+
+    testWidgets('a swipe after the list changed goes to the picture next to '
+        'the one on screen', (tester) async {
+      final note = _Note([picture('m1'), picture('m2'), picture('m3')]);
+      await _open(tester, note, at: 1);
+      note.putFirst(picture('m0'));
+      await tester.pumpAndSettle();
+
+      await tester.fling(find.byType(PageView), const Offset(600, 0), 1500);
+      await tester.pumpAndSettle();
+
+      expect(_onScreen('m1'), findsOneWidget);
+      expect(find.text('Image 2 of 4'), findsOneWidget);
+    });
+
+    testWidgets('a zoomed picture that moved stays zoomed and holds the '
+        'pager', (tester) async {
+      final note = _Note([picture('m1'), picture('m2'), picture('m3')]);
+      await _open(tester, note, at: 1);
+      await _pinchOpen(tester);
+
+      note.leaveOut('m1');
+      await tester.pumpAndSettle();
+      await tester.fling(find.byType(PageView), const Offset(-600, 0), 1500);
+      await tester.pumpAndSettle();
+
+      expect(_onScreen('m2'), findsOneWidget);
+      check(_scaleOf(tester, 'm2')).isGreaterThan(1.01);
+      expect(find.text('Image 1 of 2'), findsOneWidget);
+    });
+
+    testWidgets('a zoomed picture that moved turns the page once zoomed '
+        'out', (tester) async {
+      final note = _Note([
+        picture('m1'),
+        picture('m2'),
+        picture('m3'),
+        picture('m4'),
+      ]);
+      await _open(tester, note, at: 1);
+      await _pinchOpen(tester);
+      note.leaveOut('m1');
+      await tester.pumpAndSettle();
+
+      await _pinchClosed(tester);
+      await tester.fling(find.byType(PageView), const Offset(-600, 0), 1500);
+      await tester.pumpAndSettle();
+
+      expect(_onScreen('m3'), findsOneWidget);
+      expect(find.text('Image 2 of 3'), findsOneWidget);
+    });
+  });
+
   testWidgets('a note that takes no edits offers no deletion', (tester) async {
     await _open(tester, _Note([picture('v1')]), deletable: false);
 
@@ -297,14 +380,40 @@ void main() {
   });
 }
 
+/// The page of [hash], only if it is the one a tap reaches: a
+/// `PageView` builds a neighbour too.
+Finder _onScreen(String hash) => find.byKey(ValueKey(hash)).hitTestable();
+
+/// How far the page of [hash] is zoomed in.
+double _scaleOf(WidgetTester tester, String hash) {
+  final zoomable = find.descendant(
+    of: find.byKey(ValueKey(hash)),
+    matching: find.byType(InteractiveViewer),
+  );
+  final zoom = tester.widget<InteractiveViewer>(zoomable);
+  return zoom.transformationController!.value.getMaxScaleOnAxis();
+}
+
 /// Two fingers spreading apart over the page on screen.
-Future<void> _pinchOpen(WidgetTester tester) async {
+Future<void> _pinchOpen(WidgetTester tester) =>
+    _pinch(tester, from: 20, to: 120);
+
+/// Two fingers closing together over the page on screen, as far as the
+/// opening spread them.
+Future<void> _pinchClosed(WidgetTester tester) =>
+    _pinch(tester, from: 120, to: 20);
+
+Future<void> _pinch(
+  WidgetTester tester, {
+  required double from,
+  required double to,
+}) async {
   final centre = tester.getCenter(find.byType(PageView));
-  final first = await tester.startGesture(centre - const Offset(20, 0));
-  final second = await tester.startGesture(centre + const Offset(20, 0));
+  final first = await tester.startGesture(centre - Offset(from, 0));
+  final second = await tester.startGesture(centre + Offset(from, 0));
   await tester.pump();
-  await first.moveTo(centre - const Offset(120, 0));
-  await second.moveTo(centre + const Offset(120, 0));
+  await first.moveTo(centre - Offset(to, 0));
+  await second.moveTo(centre + Offset(to, 0));
   await tester.pump();
   await first.up();
   await second.up();

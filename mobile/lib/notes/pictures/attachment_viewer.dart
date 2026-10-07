@@ -52,6 +52,9 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
     _closeIfThereIsNothingToLookAt();
   }
 
+  /// Follows the picture on screen, not its position: a picture added
+  /// or gone before it moves its index, and the person is still looking
+  /// at it. Only when it went itself does the one in its place show.
   @override
   void didUpdateWidget(AttachmentViewer oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -59,16 +62,42 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
     final shown = _at < oldWidget.attachments.length
         ? oldWidget.attachments[_at].hash
         : null;
-    if (_at >= widget.attachments.length) {
-      // The last page went and the list shortened under it: show what
-      // is last now rather than an index that names nothing.
-      _at = widget.attachments.length - 1;
-      if (_pages.hasClients) _pages.jumpToPage(_at);
+    final now = _indexOfHash(shown);
+    if (now != null) {
+      _showPage(now);
+      return;
     }
+    // The picture on screen went: the one in its place shows, or the one
+    // last now when it was last, rather than an index that names nothing.
+    _showPage(_at.clamp(0, widget.attachments.length - 1));
     // The page that went took its zoom with it, and the one standing in
     // its place starts unzoomed: a pager still held for it would never
     // turn again.
-    if (widget.attachments[_at].hash != shown) _zoomed = false;
+    _zoomed = false;
+  }
+
+  /// Where [hash] is in the list now; null once it is not in it.
+  int? _indexOfHash(String? hash) {
+    final index = widget.attachments.indexWhere((each) => each.hash == hash);
+    return index < 0 ? null : index;
+  }
+
+  /// Moves the pager to [index] without a turn of its own. Only when the
+  /// index changed: a jump ends the drag of a swipe in progress.
+  void _showPage(int index) {
+    if (index == _at) return;
+    _at = index;
+    if (_pages.hasClients) _pages.jumpToPage(index);
+  }
+
+  /// A page the person turned to. The pager reports the viewer's own
+  /// jump here too, which is no turn: the picture, and its zoom, stayed.
+  void _turned(int index) {
+    if (index == _at) return;
+    setState(() {
+      _at = index;
+      _zoomed = false;
+    });
   }
 
   /// Pops once the note has nothing left to look at, after the frame,
@@ -115,10 +144,11 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
         controller: _pages,
         physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
         itemCount: count,
-        onPageChanged: (index) => setState(() {
-          _at = index;
-          _zoomed = false;
-        }),
+        onPageChanged: _turned,
+        // Matches a page to its picture by key, not by index, so a page
+        // whose picture moved keeps its state, and with it its zoom.
+        findChildIndexCallback: (key) =>
+            key is ValueKey<String> ? _indexOfHash(key.value) : null,
         itemBuilder: (context, index) => _Page(
           key: ValueKey(widget.attachments[index].hash),
           attachment: widget.attachments[index],
