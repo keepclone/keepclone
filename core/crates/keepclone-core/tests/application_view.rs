@@ -11,16 +11,23 @@
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
-use keepclone_core::NoteOperation;
+// Only the fault a fork reset sets off is used here.
+#[allow(dead_code)]
+#[path = "support/unreadable_note.rs"]
+mod unreadable_note;
+
 use keepclone_core::application::{
     Command, CoreEvent, Failure, Heading, LifecycleEvent, Mark, Note,
     Operation, Origin, PassEnded, Reply,
 };
+use keepclone_core::{Application, NoteOperation};
 use std::ops::Range;
 use two_devices::{
-    CADENCE, DAY, Device, Shell, TwoDevices, block_on, create_note, ended,
-    lifecycle, operate, pass, pass_ended, send, send_as, sync, sync_as,
+    CADENCE, DAY, Device, Shell, TwoDevices, a_database_file, block_on,
+    create_note, ended, lifecycle, operate, pass, pass_ended, send, send_as,
+    sync, sync_as,
 };
+use unreadable_note::StoredRows;
 
 /// A note the shell is writing, another device holding the same note,
 /// and a pass that lands what the other typed while the shell's field
@@ -1123,6 +1130,84 @@ fn a_reset_reopens_the_note_in_the_step_of_the_page_that_reset_it() {
     assert_eq!(there, expected, "the reset row holds no pre-reset change");
 }
 
+/// A reset whose reopen fails ends the session in that step, as a
+/// deletion does: the editor is told once that the note moved, a read or
+/// a keystroke is refused as not open, and the note opened again is the
+/// reset row, where no view drawn before the reset is answered.
+#[test]
+fn a_reset_that_would_not_reopen_closes_the_note_until_it_is_opened_again() {
+    let account = TwoDevices::new();
+    let database = a_database_file();
+    let rows = StoredRows::open(database.path());
+    let shell = Application::new(account.device_at(database.path()));
+    let mut window = a_window_at_zero_over(&account, shell);
+    let note_id = window.note_id.clone();
+    rows.break_note_once_reset(&note_id);
+
+    let (_, events) = sync_as(&mut window.shell, 1);
+    rows.heal_note(&note_id);
+    let read = send(
+        &mut window.shell,
+        Command::Note {
+            note_id: note_id.clone(),
+        },
+    );
+    let typed = window.edit(0, typing(3, "Z"));
+    window.opened();
+
+    let moved = CoreEvent::NoteChanged {
+        note_id: note_id.clone(),
+        origin: Origin::Remote,
+    };
+    let told = events.iter().filter(|event| **event == moved).count();
+    assert_eq!(told, 1, "{events:?}");
+    let finished = pass_ended(&events);
+    assert!(
+        matches!(finished, PassEnded::Refused { .. }),
+        "{finished:?}"
+    );
+    let not_open = Reply::Refused {
+        failure: Failure::NoteNotOpen { note_id },
+    };
+    assert_eq!(read, not_open);
+    assert_eq!(typed, not_open);
+    assert_eq!(window.body(), pulled(), "the note is the pulled version");
+    assert_the_old_view_is_spent(&mut window, 0);
+}
+
+/// Opened again while its row still does not read, the note is refused,
+/// and no read is served from the document the reset replaced.
+#[test]
+fn a_reset_note_that_still_does_not_read_is_refused_when_opened_again() {
+    let account = TwoDevices::new();
+    let database = a_database_file();
+    let rows = StoredRows::open(database.path());
+    let shell = Application::new(account.device_at(database.path()));
+    let mut window = a_window_at_zero_over(&account, shell);
+    let note_id = window.note_id.clone();
+    rows.break_note_once_reset(&note_id);
+    sync_as(&mut window.shell, 1);
+
+    let opened = send(
+        &mut window.shell,
+        Command::OpenNote {
+            note_id: note_id.clone(),
+        },
+    );
+    let read = send(
+        &mut window.shell,
+        Command::Note {
+            note_id: note_id.clone(),
+        },
+    );
+
+    assert!(matches!(opened, Reply::Refused { .. }), "{opened:?}");
+    let not_open = Reply::Refused {
+        failure: Failure::NoteNotOpen { note_id },
+    };
+    assert_eq!(read, not_open);
+}
+
 /// Every call the pass in flight still makes, sent and answered.
 fn finish(shell: &mut Shell) -> Vec<CoreEvent> {
     let mut events = Vec::new();
@@ -1147,6 +1232,11 @@ fn a_window_a_fork_will_reset(account: &TwoDevices) -> (Window, u32) {
 /// The same, with the note written by the other device and pulled
 /// before the shell first opens it, so the view the shell draws is 0.
 fn a_window_drawn_at_zero_a_fork_will_reset(account: &TwoDevices) -> Window {
+    a_window_at_zero_over(account, account.shell())
+}
+
+/// The same, on the shell given.
+fn a_window_at_zero_over(account: &TwoDevices, mut shell: Shell) -> Window {
     let mut other = account.device();
     let note_id = other.create_note().unwrap();
     other.close_note(&note_id).unwrap();
@@ -1154,7 +1244,6 @@ fn a_window_drawn_at_zero_a_fork_will_reset(account: &TwoDevices) -> Window {
     pass(&mut other);
     operate(&mut other, &note_id, [insert(0, "oat ")]);
     pass(&mut other);
-    let mut shell = account.shell();
     sync(&mut shell);
     let mut window = Window {
         shell,

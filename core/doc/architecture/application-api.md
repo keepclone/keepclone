@@ -1419,8 +1419,9 @@ seal:          Sealer::export_of reads the copy in place; a cutting
                seal decodes the row, because it changes what it exports
 refresh:       Account::nothing_reached asks the engine whether the
                row is present, not deleted, byte for byte the copy's,
-               and the copy at the session's version, and whether no
-               reset waits; yes reads, imports and writes nothing
+               and the copy at the session's version (a note the step
+               reset is reopened before this is asked); yes reads,
+               imports and writes nothing
 transfer walk: one per pass, inside the free's transaction; the
                uploads and the download order read what it returned
 the counts:    blobs::not_on_device, over the same walk
@@ -2052,10 +2053,14 @@ one it purged is closed, one it moved is marked, and a pull that
 applied nothing marks nothing. A refresh that succeeds is followed by
 the strip of purged label ids (under "Labels"), which marks an open
 note it takes one off. A refresh that fails on one open note still
-refreshes the others and is not retried; a note the pull reset that
-would not read keeps its reset, so the first refresh that reads it
-re-opens it, and closing it drops the reset, because a note opened
-again is read as it is stored. A failed refresh does not stop the
+refreshes the others and is not retried. **A note the pull reset that
+will not re-open is closed in that step**, as one it purged is: it is
+marked, so `NoteChanged { Remote }` follows, a read or an edit after it
+is `NoteNotOpen`, and the shell's `OpenNote` reads the reset row as it
+is stored — or is refused while the row still will not read, and holds
+nothing open. No session is left over the document the reset replaced,
+which every write would have been refused from, and nothing waits for
+a later refresh. A failed refresh does not stop the
 pass: its steps go on, and its end is `PassFinished { Refused }` with
 the engine's own error, else the first refresh failure in id order —
 a flush's reply is the same refusal. The marks the events drain are
@@ -2105,7 +2110,10 @@ tombstone drops its session: a read or an edit after that step answers
 `NoteNotOpen`, and the `OpenNote` a shell sends to recover answers
 `NoSuchNote`. One event, then refusals, and no second event type; the
 last refusal is the one that says the note is gone
-(`tests/application_rows.rs` pins the sequence).
+(`tests/application_rows.rs` pins the sequence). A note a fork reset
+that will not re-open goes the same way up to the `OpenNote`, which
+answers `Done` on the reset row once it reads, with every view drawn
+before refused (`tests/application_view.rs`).
 
 **The page's step is where what is kept ends.** The copy of a note
 that owes an edit (`DeletedElsewhere`) is read from the stored document

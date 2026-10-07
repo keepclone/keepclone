@@ -337,13 +337,8 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
 
     /// Closes the session: what it owes is sealed on the next pass, and
     /// its undo stack is gone.
-    ///
-    /// A reset a refresh could not apply to it goes too: opened again,
-    /// the note is read as it is stored, and an editor told it was reset
-    /// would drop what it counted against that very document.
     pub fn close_note(&mut self, note_id: &str) -> Result<(), AccountError> {
         self.open_notes.remove(note_id);
-        self.unapplied_resets.remove(note_id);
         Ok(self.engine.close(note_id)?)
     }
 
@@ -477,27 +472,53 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// knows which notes those are. A note nothing arrived for is not one
     /// of them, so a pass that brought nothing tells no editor to redraw.
     ///
-    /// **A note that fails is passed over, not the notes after it.** The
-    /// engine hands out a reset once, so a reset note that would not read
-    /// keeps its reset here and is opened afresh by the first refresh
-    /// that reads it. The reset of a note no session holds goes: the
-    /// engine names every note a fork reset, open or not, and one opened
-    /// later is read as it is stored. Answers the first failure in id
-    /// order, once every note was tried.
+    /// **A note that fails is passed over, not the notes after it.**
+    /// Answers the first failure in id order, once every note was tried.
+    ///
+    /// The engine hands out each reset once, and every one is applied in
+    /// this refresh ([`Account::reopen_reset_note`]): a reset note either
+    /// reopens on the reset row or loses its session, so nothing waits
+    /// for a later refresh. The reset of a note no session holds goes:
+    /// the engine names every note a fork reset, open or not, and one
+    /// opened later is read as it is stored.
     pub(super) fn refresh_open_notes(&mut self) -> Result<(), AccountError> {
-        let taken = self.engine.take_reset_records();
-        self.unapplied_resets.extend(taken);
+        let resets = self.engine.take_reset_records();
         let now = self.seconds();
         let ids: Vec<String> = self.open_notes.keys().cloned().collect();
         let mut refreshed = Ok(());
         for id in ids {
-            let answered = self.refresh_open_note(&id, now);
+            let answered = if resets.contains(&id) {
+                self.reopen_reset_note(&id)
+            } else {
+                self.refresh_open_note(&id, now)
+            };
             refreshed = refreshed.and(answered);
         }
-        let open_notes = &self.open_notes;
-        self.unapplied_resets
-            .retain(|id| open_notes.contains_key(id));
         refreshed
+    }
+
+    /// Opens a note a fork reset afresh on the reset row, and reports it
+    /// changed and reset; one the same pull deleted is closed and
+    /// reported changed.
+    ///
+    /// **A reset that will not reopen ends the session**, as a deletion
+    /// does: the note is reported changed, and a read or an edit after
+    /// it answers [`AccountError::NoteNotOpen`] until the note is opened
+    /// again, on the row as it is stored. The session is dropped before
+    /// the row is read, so no failure leaves one over the document the
+    /// reset replaced: a change made there depends on history the reset
+    /// row no longer holds, and every write from it would be refused
+    /// (`core/doc/architecture/sync.md`, "A local edit's import never
+    /// waits"). The read's failure is answered all the same.
+    fn reopen_reset_note(&mut self, id: &str) -> Result<(), AccountError> {
+        self.open_notes.remove(id);
+        self.changed_open_notes.insert(id.to_owned());
+        let Some(stored) = self.engine.read_note(id)? else {
+            return Ok(());
+        };
+        self.open_session(id, stored)?;
+        self.reset_open_notes.insert(id.to_owned());
+        Ok(())
     }
 
     fn refresh_open_note(
@@ -513,13 +534,6 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             self.changed_open_notes.insert(id.to_owned());
             return Ok(());
         };
-        if self.unapplied_resets.contains(id) {
-            self.open_session(id, stored)?;
-            self.unapplied_resets.remove(id);
-            self.reset_open_notes.insert(id.to_owned());
-            self.changed_open_notes.insert(id.to_owned());
-            return Ok(());
-        }
         let Some(session) = self.open_notes.get_mut(id) else {
             return Ok(());
         };
@@ -533,17 +547,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(())
     }
 
-    /// Whether the refresh may pass the open note over: no reset waits
-    /// for it, and the engine's kept copy still describes its row and
-    /// stands at the session's version
+    /// Whether the refresh may pass the open note over: the engine's kept
+    /// copy still describes its row and stands at the session's version
     /// ([`keepclone_sync::SyncEngine::kept_note_is_current`]). The copy
     /// is exactly the decode of the row it describes, so the row holds
     /// what the copy holds, and at the session's version that is nothing
-    /// the session lacks — whoever wrote the row, and however.
-    ///
-    /// A waiting reset is refused first as a guard: the reset rewrote the
-    /// row with changes the session lacks, which the bytes and the
-    /// version already refuse, so no test can tell it from its absence.
+    /// the session lacks — whoever wrote the row, and however. A note a
+    /// fork reset never comes here: the refresh reopens it first.
     ///
     /// **Nothing is read, imported or written then**, and the copy stays
     /// in its slot: a write with nothing to import applies nothing, a
@@ -552,9 +562,6 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// (`core/doc/architecture/application-api.md`, "A tick reads the
     /// open note from the kept copy").
     fn nothing_reached(&mut self, id: &str) -> Result<bool, AccountError> {
-        if self.unapplied_resets.contains(id) {
-            return Ok(false);
-        }
         let Some(session) = self.open_notes.get(id) else {
             return Ok(false);
         };
@@ -568,7 +575,9 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// A note a step deleted is in here, and its session is gone: a read
     /// or an edit then answers [`AccountError::NoteNotOpen`], and opening
     /// it again [`AccountError::NoSuchNote`]. One report that it moved,
-    /// refusals after it, and no second kind of event.
+    /// refusals after it, and no second kind of event. A note a fork
+    /// reset that would not reopen is in here the same way, and opening
+    /// it again reads the reset row as it is stored.
     pub fn take_changed_open_notes(&mut self) -> Vec<String> {
         std::mem::take(&mut self.changed_open_notes)
             .into_iter()

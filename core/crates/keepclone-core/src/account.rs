@@ -112,10 +112,6 @@ pub struct Account<
     /// The open notes a fork reset, for the editor above to drop what it
     /// counted against the document that is gone.
     reset_open_notes: BTreeSet<String>,
-    /// The open notes a fork reset that a refresh could not re-open,
-    /// because the note would not read: the engine hands out each reset
-    /// once, so the next refresh applies them from here.
-    unapplied_resets: BTreeSet<String>,
     /// How many notes the strip after a pull has read since the account
     /// opened ([`Account::notes_read_after_pulls`]).
     notes_read_after_pulls: u64,
@@ -179,7 +175,6 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             open_notes: BTreeMap::new(),
             changed_open_notes: BTreeSet::new(),
             reset_open_notes: BTreeSet::new(),
-            unapplied_resets: BTreeSet::new(),
             notes_read_after_pulls: 0,
         })
     }
@@ -371,10 +366,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
 
     /// Where a step left the pass, and the open notes brought up to what
     /// it stored — **in the step that stored it**, with no wait between:
-    /// a fork reset reopens its note's session before any keystroke can
-    /// merge into the reset row, and a tombstone drops the session
-    /// (`core/doc/architecture/sync.md`, "A local edit's import never
-    /// waits").
+    /// a fork reset reopens its note's session, or ends it, before any
+    /// keystroke can merge into the reset row, and a tombstone drops the
+    /// session (`core/doc/architecture/sync.md`, "A local edit's import
+    /// never waits").
     fn record_stepped(
         &mut self,
         purged_before: Option<BTreeSet<String>>,
@@ -415,7 +410,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     ///
     /// A refresh that fails is not retried, but it has still refreshed
     /// every open note it could, and an open note a fork reset that it
-    /// could not read keeps its reset for the next step's refresh
+    /// could not reopen has lost its session
     /// ([`Account::refresh_open_notes`]). The strip does not run after a
     /// failed refresh and is not retried either: a purge the pull brought
     /// is one there was by the next pass, so a note it missed is read

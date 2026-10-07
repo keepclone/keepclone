@@ -503,8 +503,10 @@ document descends from the row it is merged into:
   shrink is a fork reset, and the step of the pass whose page reset the
   note reopens the session from the reset row, with no wait between the
   page's transaction and the reopen, so no keystroke can merge in
-  between. A refresh that fails keeps the reset for the next step's
-  refresh, and until then the window is open (B157).
+  between. A reset that will not reopen ends the session in that same
+  step, as a tombstone does: nothing is left that holds the document
+  the reset replaced, and the note opened again is read from the reset
+  row.
 - **A note no session holds, an account record, and the engine's own
   repairs** each decode the row, edit it and merge it in one call or
   one transaction.
@@ -727,8 +729,8 @@ SD  a device back after more than the horizon
                                                seq arrived before it)
  seal ─▶ the copy's first row is a checkpoint ─▶ push
  Account::sync_pass ─▶ a reset note a shell holds open is reopened
-                      (one that would not read keeps its reset until a
-                       refresh reads it)
+                      (one that would not read is closed, and reported
+                       changed)
 ```
 
 **Step 2 seals the copy's pictures again**, in the same transaction:

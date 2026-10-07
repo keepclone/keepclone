@@ -12,8 +12,8 @@ mod unreadable_note;
 
 use keepclone_core::account_api::PassOutcome;
 use keepclone_core::{
-    Account, AccountError, Heading, LabelEntry, LabelPurge, NoteOperation,
-    ServerConfig, Storage,
+    Account, AccountError, Heading, LabelEntry, LabelPurge, MetaKey, MetaValue,
+    NoteOperation, ServerConfig, Storage,
 };
 use keepclone_crypto::keyring::Keyring;
 use support::{
@@ -452,19 +452,99 @@ fn a_refresh_failing_on_one_reset_note_still_reopens_the_others() {
     assert_eq!(text_of(&mut scene.laptop, &other), "list milk eggs");
 }
 
+/// **A reset that will not reopen ends the session**, as a tombstone
+/// does: nothing is left that holds the document from before the reset,
+/// so nothing typed after it can reach the reset row or the other device.
 #[test]
-fn a_reset_note_that_would_not_read_is_reopened_once_it_reads() {
+fn an_edit_after_a_reset_that_would_not_reopen_is_refused_as_not_open() {
     let mut scene = ResetScene::new();
     let (failing, _) = scene.two_open_notes_a_pull_resets();
     scene.rows.break_note_once_reset(&failing);
     let _ = scene.pass();
-    scene.laptop.take_reset_open_notes();
     scene.rows.heal_note(&failing);
 
-    pass(&mut scene.laptop);
+    let typed = scene.laptop.edit_note(
+        &failing,
+        NoteOperation::InsertText {
+            at: 4,
+            text: " bread".to_owned(),
+        },
+    );
 
-    assert_eq!(scene.laptop.take_reset_open_notes(), vec![failing.clone()]);
+    assert!(matches!(typed, Err(AccountError::NoteNotOpen)), "{typed:?}");
     assert_eq!(text_of(&mut scene.laptop, &failing), "list milk eggs");
+    pass(&mut scene.laptop);
+    scene.phone.pass();
+    assert_eq!(scene.phone.note_text(&failing), "list milk eggs");
+}
+
+/// The step whose reopen failed reports the note changed and not reset,
+/// and leaves it closed: the shell answers that by opening it again, and
+/// what it opens is the reset row.
+#[test]
+fn a_reset_note_that_would_not_reopen_is_closed_and_reported_changed() {
+    let mut scene = ResetScene::new();
+    let (failing, other) = scene.two_open_notes_a_pull_resets();
+    scene.rows.break_note_once_reset(&failing);
+
+    let answered = scene.pass();
+
+    assert!(
+        matches!(answered, Err(AccountError::Record(_))),
+        "{answered:?}"
+    );
+    assert!(!scene.laptop.holds_note_open(&failing));
+    let changed = scene.laptop.take_changed_open_notes();
+    assert!(changed.contains(&failing), "{changed:?}");
+    assert_eq!(scene.laptop.take_reset_open_notes(), vec![other]);
+    let history = scene.laptop.note_history(&failing);
+    assert!(matches!(history, Err(AccountError::NoteNotOpen)));
+    scene.rows.heal_note(&failing);
+    scene.laptop.open_note(&failing).unwrap();
+    assert_eq!(text_of(&mut scene.laptop, &failing), "list milk eggs");
+}
+
+/// A register written from outside the editor in the same window — a
+/// pin from the list — goes to the reset row, not to the document the
+/// reset replaced.
+#[test]
+fn a_pin_after_a_reset_that_would_not_reopen_lands_on_the_reset_note() {
+    let mut scene = ResetScene::new();
+    let (failing, _) = scene.two_open_notes_a_pull_resets();
+    scene.rows.break_note_once_reset(&failing);
+    let _ = scene.pass();
+    scene.rows.heal_note(&failing);
+
+    let pinned = Some(MetaValue::Bool(true));
+    scene
+        .laptop
+        .set_note_meta(&failing, MetaKey::Pinned, pinned)
+        .unwrap();
+
+    pass(&mut scene.laptop);
+    scene.phone.pass();
+    let there = scene.phone.note(&failing);
+    assert_eq!(there.plaintext(), "list milk eggs");
+    assert_eq!(
+        there.meta.get(&MetaKey::Pinned),
+        Some(&MetaValue::Bool(true))
+    );
+}
+
+/// Opening the note while its row still does not read is refused, and
+/// leaves nothing open that a read could be served from.
+#[test]
+fn a_reset_note_that_still_does_not_read_is_not_opened_again() {
+    let mut scene = ResetScene::new();
+    let (failing, _) = scene.two_open_notes_a_pull_resets();
+    scene.rows.break_note_once_reset(&failing);
+    let _ = scene.pass();
+
+    let opened = scene.laptop.open_note(&failing);
+
+    assert!(opened.is_err(), "{opened:?}");
+    assert!(!scene.laptop.holds_note_open(&failing));
+    assert!(scene.laptop.note(&failing).is_err());
 }
 
 #[test]
@@ -493,21 +573,25 @@ fn a_reset_the_refresh_applied_is_not_applied_again() {
     assert!(scene.laptop.take_reset_open_notes().is_empty());
 }
 
+/// Nothing waits for a later refresh: a note whose reopen failed and
+/// that the shell opened again is not reported reset by the next pass,
+/// and what was typed into it since stays.
 #[test]
-fn a_note_closed_while_its_reset_waits_opens_as_it_is_stored() {
+fn a_reset_that_would_not_reopen_is_not_applied_by_a_later_pass() {
     let mut scene = ResetScene::new();
     let (failing, _) = scene.two_open_notes_a_pull_resets();
-    scene.rows.break_note_once_refetched(&failing);
+    scene.rows.break_note_once_reset(&failing);
     let _ = scene.pass();
     scene.laptop.take_reset_open_notes();
-    scene.laptop.close_note(&failing).unwrap();
     scene.rows.heal_note(&failing);
     scene.laptop.open_note(&failing).unwrap();
+    type_text(&mut scene.laptop, &failing, 0, "shopping ");
 
     pass(&mut scene.laptop);
 
     assert!(scene.laptop.take_reset_open_notes().is_empty());
-    assert_eq!(text_of(&mut scene.laptop, &failing), "list milk eggs");
+    let typed = "shopping list milk eggs";
+    assert_eq!(text_of(&mut scene.laptop, &failing), typed);
 }
 
 #[test]
