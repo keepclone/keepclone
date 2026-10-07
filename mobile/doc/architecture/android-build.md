@@ -125,6 +125,9 @@ dependency checker errors below 23 and warns below 24. If this product
 ever wants Android 6, it needs a way of setting the floor the migration
 does not match, and a note saying why.
 
+Which Android versions the app supports because of this is recorded
+on the Android line of [`doc/prototype.md`](../../../doc/prototype.md).
+
 ## Flutter's Gradle plugin widens `abiFilters`, and Gradle takes the union
 
 ```yaml

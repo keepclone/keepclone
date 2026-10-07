@@ -70,7 +70,13 @@ how it's built.
       one when it is dragged up or down. Hiding the boxes drops the ticks and
       the nesting for good, the way Keep does, and leaves every line where
       the sinking put it
-- [x] Android, from `mobile/`, verified on a device
+- [x] Android, from `mobile/`, verified on a device. It needs Android 7.0
+      (API 24) or later, and Android 6 is out. The Flutter tool sets that
+      floor, not a preference: it rewrites a lower `minSdk` in the app's
+      Gradle file on every build. The floor is `flutter.minSdkVersion` in
+      `mobile/android/app/build.gradle.kts`, which follows the Flutter
+      that `mobile/.fvmrc` pins, so a Flutter upgrade can raise it
+      ([how](../mobile/doc/architecture/android-build.md#the-flutter-tool-rewrites-a-minsdk-below-24-in-this-file))
 
 ### Planned, not built yet
 - [ ] Live delivery (WebSocket/SSE + push wake-up); clients poll every 5s
