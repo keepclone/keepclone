@@ -105,6 +105,10 @@ final class _Note {
   /// What a `RemoveAttachment` throws instead of answering.
   Object? removeThrows;
 
+  /// What every read of the note is refused with, from when it is set:
+  /// a refusal no read cures, which locks the editor.
+  Failure? refusesReads;
+
   /// What every `AttachPicture` throws instead of answering, from when
   /// it is set: `CoreUnavailable` for a core whose actor has stopped,
   /// as the bridge's typed calls meet it.
@@ -126,6 +130,9 @@ final class _Note {
     Command_CloseNote() => _holding(false),
     Command_Note() when !_held => const Reply.refused(
       failure: Failure.noteNotOpen(noteId: _noteId),
+    ),
+    Command_Note() when refusesReads != null => Reply.refused(
+      failure: refusesReads!,
     ),
     Command_Note() => Reply.noteRead(
       note: noteSaying(body, attachments: pictures, trashedAt: trashedAt),
@@ -560,6 +567,48 @@ void main() {
       expect(find.byType(AttachmentViewer), findsOneWidget);
       expect(find.bySemanticsLabel('Delete this image'), findsNothing);
       expect(find.text('Notes in Trash cannot be edited.'), findsNothing);
+    });
+
+    testWidgets('a lock that lands while the viewer is up leaves it up, '
+        'with its Delete gone', (tester) async {
+      final note = _Note(pictures: [pictureOf('p1')]);
+      await _pump(tester, note);
+      await tester.tap(find.byType(AttachmentTile));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Delete this image'), findsOneWidget);
+
+      note.refusesReads = const Failure.internal(message: 'would not read');
+      note.client.raise(
+        const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AttachmentViewer), findsOneWidget);
+      expect(find.bySemanticsLabel('Delete this image'), findsNothing);
+    });
+
+    testWidgets("a lock that lands while the viewer's Delete asks closes "
+        'the question and leaves the viewer up', (tester) async {
+      final note = _Note(pictures: [pictureOf('p1')]);
+      await _pump(tester, note);
+      await tester.tap(find.byType(AttachmentTile));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Delete this image'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete this image?'), findsOneWidget);
+
+      note.refusesReads = const Failure.internal(message: 'would not read');
+      note.client.raise(
+        const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Delete this image?', skipOffstage: false),
+        findsNothing,
+      );
+      expect(find.byType(AttachmentViewer), findsOneWidget);
+      check(note.operations.whereType<Operation_RemoveAttachment>()).isEmpty();
     });
   });
 

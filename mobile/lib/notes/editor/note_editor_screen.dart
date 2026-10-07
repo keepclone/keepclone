@@ -286,9 +286,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// The core will no longer read the note — a fault, the account
   /// closed under it, or the core not answering at all — or would not
   /// store what was done to it, so the editor locked where it stands.
-  /// The keyboard goes, the strip closes and the reason is said once;
-  /// back is the way out. Before the first draw [_CouldNotOpen] says it
-  /// instead, with its Try again.
+  /// The keyboard goes, the strip closes, every sheet, menu and question
+  /// open over the editor closes, and the reason is said once, with
+  /// nothing over it; back is the way out. Before the first draw
+  /// [_CouldNotOpen] says it instead, with its Try again.
   void _followTheLock() {
     if (!_editor.isOpen || !mounted) {
       return;
@@ -300,7 +301,25 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     }
     FocusScope.of(context).unfocus();
     _formatting = false;
+    _closePopupsOverTheLock();
     _sayItCannotBeRead();
+  }
+
+  /// Pops the popups above the editor's route, top first, as a tap
+  /// outside each would: a sheet left up would act on a note the
+  /// editor refuses, and would hide the lock's sentence. It stops at
+  /// the first page — the picture viewer stays, since a locked note's
+  /// pictures are still looked at, and drops its Delete by itself — and
+  /// never reaches below the editor. Each popup's opener reads the pop
+  /// as a dismissal.
+  void _closePopupsOverTheLock() {
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive || route.isCurrent) {
+      return;
+    }
+    Navigator.of(
+      context,
+    ).popUntil((top) => top == route || top is! PopupRoute<Object?>);
   }
 
   /// Whether the person can change anything here: the note takes edits

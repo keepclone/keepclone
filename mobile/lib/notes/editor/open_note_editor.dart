@@ -2121,8 +2121,9 @@ class OpenNoteEditor extends ChangeNotifier {
 
   /// A write, then the note read again; a refusal is answered, after
   /// the read or the lock it leads to ([_afterRefusal]). A locked note
-  /// is not written — a sheet left open over the lock still sends —
-  /// and answers its refusal, or null where the core did not answer.
+  /// is not written — a tap already in flight when the lock lands, or
+  /// one from a sheet opened after it — and answers its refusal, or
+  /// null where the core did not answer.
   /// Null is therefore "written, or locked meanwhile": the lock says
   /// why. Throws nothing.
   Future<Failure?> _changed(Future<void> Function() asked) async {

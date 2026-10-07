@@ -293,19 +293,72 @@ void main() {
       check(note.client.commands.whereType<Command_LabelsCarried>()).isEmpty();
     });
 
-    testWidgets('a colour picked in a sheet left open under the lock writes '
-        'nothing', (tester) async {
+    testWidgets('the colour sheet open when the lock lands closes, and the '
+        'sentence is said where it can be seen', (tester) async {
       final note = _Note(body: 'milk');
       await _pump(tester, note);
       await tester.tap(find.bySemanticsLabel('Colour'));
       await tester.pumpAndSettle();
+      expect(find.byTooltip('Sand'), findsOneWidget);
 
       await _lockElsewhere(tester, note);
-      await tester.tap(find.byTooltip('Sand'));
-      await tester.pumpAndSettle();
 
+      expect(find.text(_cannotBeRead).hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Sand', skipOffstage: false), findsNothing);
+      await _tapIfStillUp(tester, find.byTooltip('Sand'));
       check(note.client.commands.whereType<Command_SetColour>()).isEmpty();
       check(note.readRefusalsLeft).equals(19);
+    });
+
+    testWidgets('the label sheet open when the lock lands closes, and no '
+        'label is written after it', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await _openLabelsFromTheMoreSheet(tester);
+      expect(find.text('Label note'), findsOneWidget);
+
+      await _lockElsewhere(tester, note);
+      await _tapIfStillUp(
+        tester,
+        find.widgetWithText(CheckboxListTile, 'Home'),
+      );
+
+      check(_labelWrites(note)).isEmpty();
+      expect(find.text('Label note', skipOffstage: false), findsNothing);
+      expect(find.text(_cannotBeRead).hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('a sheet open when the account closes closes the same way, '
+        'and the signed-out sentence is said', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await _openLabelsFromTheMoreSheet(tester);
+      expect(find.text('Label note'), findsOneWidget);
+
+      note.closeTheAccount();
+      note.client.raise(_remoteChange);
+      await tester.pumpAndSettle();
+      await _tapIfStillUp(
+        tester,
+        find.widgetWithText(CheckboxListTile, 'Home'),
+      );
+
+      expect(find.text('Label note', skipOffstage: false), findsNothing);
+      expect(find.text(_signedOut).hitTestable(), findsOneWidget);
+      check(_labelWrites(note)).isEmpty();
+    });
+
+    testWidgets('a lock with nothing open over the editor closes nothing', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+
+      await _lockElsewhere(tester, note);
+
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+      expect(find.text(_cannotBeRead), findsOneWidget);
+      expect(find.text('write a note', skipOffstage: false), findsOneWidget);
     });
 
     testWidgets('a keystroke refused because the account closed says the '
@@ -1451,6 +1504,22 @@ const _movedToTrash = 'This note was moved to Trash.';
 const _cannotBeEdited = 'Notes in Trash cannot be edited.';
 const _couldNotOpen = 'This note could not be opened.';
 const _cannotBeRead = 'This note could not be read, so it cannot be edited.';
+const _signedOut =
+    'This device is no longer signed in, so this note cannot be edited.';
+
+/// A tap on a sheet's control after the lock, made only where the
+/// sheet is still up to take it: a sheet that stayed would write.
+Future<void> _tapIfStillUp(WidgetTester tester, Finder control) async {
+  if (control.evaluate().isEmpty) return;
+  await tester.tap(control);
+  await tester.pumpAndSettle();
+}
+
+/// Every label put on or taken off the note, whatever the answer.
+List<Command> _labelWrites(_Note note) => [
+  for (final command in note.client.commands)
+    if (command is Command_AddLabel || command is Command_RemoveLabel) command,
+];
 
 /// A refusal no read cures: a record that would not read.
 const _fault = Failure.internal(message: 'a record would not read');
@@ -1796,6 +1865,18 @@ final class _Note {
     readRefusalsLeft = 20;
   }
 
+  /// Whether the account is closed: every command but a read and the
+  /// way out's is refused `NoAccount`, as the core refuses them.
+  var _accountClosed = false;
+
+  /// The account closed under the note, from now on: its reads are
+  /// refused as [refusesEveryRead] says, and every other command but
+  /// `CloseNote` as [_accountClosed] does.
+  void closeTheAccount() {
+    _accountClosed = true;
+    refusesEveryRead(const Failure.noAccount());
+  }
+
   final String title;
   final bool canUndo;
 
@@ -1835,6 +1916,11 @@ final class _Note {
   Reply _answer(Command command) {
     if (stops case final which? when which(command)) {
       throw _stopped;
+    }
+    if (_accountClosed &&
+        command is! Command_Note &&
+        command is! Command_CloseNote) {
+      return const Reply.refused(failure: Failure.noAccount());
     }
     return _answering(command);
   }

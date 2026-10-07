@@ -976,10 +976,21 @@ two, and a write's over trouble), with "What you typed last could not
 be kept." when an act was lost since the last draw. A
 tap on the note or a greyed control says it again, and so do the more
 sheet's Delete and Labels, which the lock does not swap out as the
-trash's does. A write the editor's session would send from a sheet left
-open when the lock landed — a colour from the palette — is not sent:
-every meta write through the session reads the lock. The label sheet
-writes over the screen's client (above) and does not. **Before the
+trash's does.
+
+**The lock closes every popup open over the editor before it says its
+sentence.** A sheet, a menu or a question left up would act on a note
+the editor refuses — the label sheet writes over the screen's client
+(above), past the session's lock — and a modal sheet covers the
+snackbar the sentence is said in. So the screen pops the popup routes
+above its own, top first, as a tap outside each would: the label and
+colour sheets, the more sheet, the checklist menu, "Delete note?" and
+the other questions, each answered as dismissed. It stops at the first
+route that is not a popup: the picture viewer, a page, stays, since a
+locked note's pictures are still looked at and the viewer drops its
+Delete by itself. A popup over the viewer — its Delete's question —
+closes with the rest. Every meta write through the session still reads
+the lock, for a tap already in flight when it lands. **Before the
 first draw the lock is not said on its own**: the screen shows "This
 note could not be opened." with Try again in place of the note, a
 greyed control says nothing, and Try again is the person's retry. Only
