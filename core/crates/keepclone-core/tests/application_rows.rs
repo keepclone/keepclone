@@ -329,10 +329,13 @@ fn text_typed_in_an_open_note_purged_elsewhere_is_kept_as_a_copy() {
 }
 
 /// What an editor open on the purged note reads, and all it reads: the
-/// pass reports the note moved and drops its session, so a read or a
-/// keystroke queued behind the pass is refused as not open, and opening
-/// it again is refused for good. The shell stops asking on that last
-/// one and closes (`mobile/doc/architecture/editor.md`).
+/// pass reports the note moved, and the step that applied its tombstone
+/// dropped its session. So a read or a keystroke sent after that step is
+/// refused as not open, and opening it again is refused for good. The
+/// shell stops asking on that last one and closes
+/// (`mobile/doc/architecture/editor.md`). `application_record.rs`'s
+/// `a_keystroke_after_the_step_that_purges_its_note_is_kept_nowhere`
+/// pins both sides of the step.
 #[test]
 fn an_editor_open_on_a_note_purged_elsewhere_is_told_it_moved_then_refused() {
     let devices = TwoDevices::new();
