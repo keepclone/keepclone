@@ -2818,8 +2818,15 @@ fn title_and_ids(
 /// merged label, with nothing to undo yet; the note's id and the
 /// survivor's.
 fn an_open_note_carrying_a_merged_label() -> (Shell, String, String) {
-    let account = TwoDevices::new();
-    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    an_open_note_carrying_a_merged_label_of(&TwoDevices::new())
+}
+
+/// [`an_open_note_carrying_a_merged_label`] on `account`, whose clock
+/// the test then holds.
+fn an_open_note_carrying_a_merged_label_of(
+    account: &TwoDevices,
+) -> (Shell, String, String) {
+    let (mut laptop, survivor, alias) = a_merged_label(account);
     let note_id = a_note_carrying(&mut laptop, &[&survivor, &alias]);
     laptop.open_note(&note_id).unwrap();
     (keepclone_core::Application::new(laptop), note_id, survivor)
@@ -3128,7 +3135,7 @@ fn redo(note_id: &str) -> Command {
 }
 
 #[test]
-fn undoing_a_removal_after_a_purge_puts_no_id_of_the_label_back() {
+fn undoing_a_removal_after_a_purge_puts_no_id_back_and_answers_unchanged() {
     let (mut shell, note_id, survivor) = an_open_note_carrying_a_merged_label();
     assert_eq!(send(&mut shell, remove(&note_id, &survivor)), Reply::Done);
     purged(&mut shell, &survivor);
@@ -3136,7 +3143,14 @@ fn undoing_a_removal_after_a_purge_puts_no_id_of_the_label_back() {
     let undone = send(&mut shell, undo(&note_id));
 
     assert!(
-        matches!(undone, Reply::Edited { changed: true, .. }),
+        matches!(
+            undone,
+            Reply::Edited {
+                changed: false,
+                can_undo: false,
+                ..
+            }
+        ),
         "the spent step answered {undone:?}"
     );
     let carried = stored_ids(shell, &note_id);
@@ -3177,7 +3191,7 @@ fn an_open_note_and_a_label() -> (Shell, String, String) {
 }
 
 #[test]
-fn redoing_an_add_after_a_purge_puts_no_id_of_the_label_back() {
+fn redoing_an_add_after_a_purge_puts_no_id_back_and_answers_unchanged() {
     let (mut shell, note_id, label_id) = an_open_note_and_a_label();
     let add = Command::AddLabel {
         note_id: note_id.clone(),
@@ -3190,36 +3204,91 @@ fn redoing_an_add_after_a_purge_puts_no_id_of_the_label_back() {
     let redone = send(&mut shell, redo(&note_id));
 
     assert!(
-        matches!(redone, Reply::Edited { changed: true, .. }),
+        matches!(
+            redone,
+            Reply::Edited {
+                changed: false,
+                can_redo: false,
+                ..
+            }
+        ),
         "the spent step answered {redone:?}"
     );
     let carried = stored_ids(shell, &note_id);
     assert!(carried.is_empty(), "the redo put back {carried:?}");
 }
 
-#[test]
-fn the_undo_after_a_spent_one_reaches_the_edit_before_it_and_no_id() {
-    let (mut shell, note_id, survivor) = an_open_note_carrying_a_merged_label();
+/// A title edit, then the label taken off and purged, the clock moved
+/// on so the press stamps a later time than the steps it takes back.
+fn a_title_edit_below_a_step_a_purge_spent() -> (Shell, String) {
+    let account = TwoDevices::new();
+    let (mut shell, note_id, survivor) =
+        an_open_note_carrying_a_merged_label_of(&account);
     title_typed(&mut shell, &note_id, "oat ");
     assert_eq!(send(&mut shell, remove(&note_id, &survivor)), Reply::Done);
     purged(&mut shell, &survivor);
-    send(&mut shell, undo(&note_id));
+    account.clock.advance(CADENCE);
+    (shell, note_id)
+}
+
+#[test]
+fn one_undo_skips_a_step_a_purge_spent_and_takes_the_edit_below_it() {
+    let (mut shell, note_id) = a_title_edit_below_a_step_a_purge_spent();
 
     let undone = send(&mut shell, undo(&note_id));
 
     let (_, title, carried) = title_and_ids(shell, &note_id);
-    assert_eq!(title, "milk");
+    assert_eq!(title, "milk", "one press left the title edit");
     assert!(carried.is_empty(), "the undo put back {carried:?}");
     assert!(
         matches!(
             undone,
             Reply::Edited {
+                changed: true,
                 can_undo: false,
                 ..
             }
         ),
-        "the title edit was not the next step: {undone:?}"
+        "the press answered {undone:?}"
     );
+}
+
+/// What one press answered, and the title and ids the note read after.
+type Pressed = (bool, String, BTreeSet<String>);
+
+/// Redoes until the button greys, each press with what it answered and
+/// what the note read after it.
+fn redo_all(mut shell: Shell, note_id: &str) -> Vec<Pressed> {
+    let mut presses = Vec::new();
+    loop {
+        let (changed, can_redo) = match send(&mut shell, redo(note_id)) {
+            Reply::Edited {
+                changed, can_redo, ..
+            } => (changed, can_redo),
+            other => panic!("the redo answered {other:?}"),
+        };
+        let (next, title, carried) = title_and_ids(shell, note_id);
+        presses.push((changed, title, carried));
+        if !can_redo {
+            return presses;
+        }
+        shell = next;
+    }
+}
+
+#[test]
+fn every_redo_after_a_skipped_step_that_answers_changed_changes_the_note() {
+    let (mut shell, note_id) = a_title_edit_below_a_step_a_purge_spent();
+    send(&mut shell, undo(&note_id));
+
+    let presses = redo_all(shell, &note_id);
+
+    let none = BTreeSet::new();
+    let expected = vec![
+        (true, "oat milk".to_owned(), none.clone()),
+        (false, "oat milk".to_owned(), none),
+    ];
+    assert_eq!(presses, expected, "the redo the skip left last is spent");
 }
 
 #[test]

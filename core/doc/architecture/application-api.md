@@ -1841,8 +1841,11 @@ ids back onto the note on every device. The person's own last edit
 stays the next undo, and its redo brings back no id either. A step of
 the person's that holds the purged ids — the label taken off before the
 purge — is undone as Loro restores it, and the account strips the
-purged ids again in the same write: the press answers changed and
-shows nothing (`document.md`, the own-write trap).
+purged ids again in the same write. A step that held nothing else is
+spent: the same press goes on to the step below, so every Undo and
+Redo that answers `changed` changes the note. A spent step with
+nothing below answers unchanged and greys the button (`document.md`,
+*Loro's undo answers done for a step that changes nothing*).
 
 **A purge made elsewhere reaches a key it never saw.** A label put on,
 or brought back by an undo, on a device that had not pulled the purge

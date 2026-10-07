@@ -550,21 +550,79 @@ impl<D: Document> Session<D> {
 
     // ---- undo, anchors and sync --------------------------------------
 
-    /// Reverts this device's newest step, then keeps ticked items whole
+    /// One press of Undo: reverts this device's newest step, and goes on
+    /// to the step below while the note reads as before the press.
+    /// Answers whether the note changed.
+    ///
+    /// A step is spent when what it wrote has been taken over since: by
+    /// another device, or by a write of this session outside undo. Loro
+    /// still counts it as done (`core/doc/architecture/document.md`,
+    /// "Loro's undo answers done for a step that changes nothing"), so
+    /// a press that stopped there would answer done and show nothing. A
+    /// spent step's write stays in the document; only the press moves on.
+    /// A spent step with nothing below costs one press that answers
+    /// `false`, and [`Session::can_undo`] then reads false.
+    ///
+    /// After every step it keeps ticked items whole
     /// ([`Session::keep_ticked_items_whole`]): a step taken back can tick
     /// an item again that a row added since sits under unticked.
     pub fn undo(&mut self) -> Result<bool, DocumentError> {
-        self.caret_moved();
-        let undone = self.document.undo()?;
-        self.keep_ticked_items_whole()?;
-        Ok(undone)
+        self.undo_keeping_off(&BTreeSet::new())
     }
 
+    /// One press of Redo, as [`Session::undo`] presses Undo.
     pub fn redo(&mut self) -> Result<bool, DocumentError> {
+        self.redo_keeping_off(&BTreeSet::new())
+    }
+
+    /// [`Session::undo`], taking every id in `ids` back off the note
+    /// after each step ([`Session::strip_labels`]): a step restores what
+    /// it took off as it was, purged labels included (ADR-0018), and a
+    /// step that restored only those is spent and skipped.
+    pub fn undo_keeping_off(
+        &mut self,
+        ids: &BTreeSet<String>,
+    ) -> Result<bool, DocumentError> {
+        self.press(ids, D::undo, D::can_undo)
+    }
+
+    /// [`Session::redo`], keeping `ids` off as
+    /// [`Session::undo_keeping_off`] does.
+    pub fn redo_keeping_off(
+        &mut self,
+        ids: &BTreeSet<String>,
+    ) -> Result<bool, DocumentError> {
+        self.press(ids, D::redo, D::can_redo)
+    }
+
+    /// Steps until the note reads differently from before the press,
+    /// the CRDT answers it took no step, or nothing is left to step.
+    fn press(
+        &mut self,
+        kept_off: &BTreeSet<String>,
+        step: fn(&mut D) -> Result<bool, DocumentError>,
+        can_step: fn(&D) -> bool,
+    ) -> Result<bool, DocumentError> {
         self.caret_moved();
-        let redone = self.document.redo()?;
-        self.keep_ticked_items_whole()?;
-        Ok(redone)
+        let before = self.drawn();
+        loop {
+            let stepped = step(&mut self.document)?;
+            self.keep_ticked_items_whole()?;
+            self.strip_labels(kept_off)?;
+            let changed = self.drawn() != before;
+            if changed || !stepped || !can_step(&self.document) {
+                return Ok(changed);
+            }
+        }
+    }
+
+    /// The note as a screen can draw it: its edited time left out,
+    /// since every step stamps one, a spent step's included.
+    fn drawn(&self) -> Note {
+        Note {
+            updated_at: None,
+            ..self.note()
+        }
     }
 
     pub fn can_undo(&self) -> bool {

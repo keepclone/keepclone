@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use keepclone_document::{
-    Anchor, Document, DocumentError, Edit, Heading, Labels, LoroDocument,
-    MapRecord, Mark, MetaKey, MetaValue, Note, RankError, Session, Settings,
-    TextChange, Timestamp, editor, rank_between,
+    Anchor, Document, DocumentError, Edit, Heading, LoroDocument, MapRecord,
+    Mark, MetaKey, MetaValue, Note, RankError, Session, Settings, TextChange,
+    Timestamp, editor, rank_between,
 };
 use keepclone_sync::{
     CheckedWrite, Clock, Edited, Http, SyncError, new_random_id,
@@ -173,18 +173,14 @@ impl NoteOperation {
         session: &mut Session<LoroDocument>,
     ) -> Result<Edit, DocumentError> {
         use NoteOperation as Op;
-        let stepped = |changed| Edit {
-            changed,
-            ..Edit::default()
-        };
         match self {
             Op::TitleInsert { at, text } => session.title_insert(at, &text),
             Op::TitleDelete { spans } => session.title_delete_spans(&spans),
             Op::SetMeta { key, value } => session.set_meta(key, value),
             Op::AddLabel { id } => session.add_label(&id),
             Op::RemoveLabel { id } => session.remove_label(&id),
-            Op::Undo => session.undo().map(stepped),
-            Op::Redo => session.redo().map(stepped),
+            // What the matches above ran, and Undo and Redo, which
+            // Account::run_on_session presses with the purged ids.
             _ => Ok(Edit::unchanged()),
         }
     }
@@ -373,12 +369,14 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
 
     /// Runs one editor operation on an open note and stores the result.
     ///
-    /// **An undo or redo that changed the note takes purged labels back
-    /// off it**, in the same write and as no undo step: the step may have
-    /// held an id whose label was purged since, and restores it as it
-    /// was. A step holding nothing else is spent and still answers
-    /// changed. The labels are read before the rewind, so a read that
-    /// fails refuses the press before the session has moved.
+    /// **An undo or redo puts back no purged label**: after each step it
+    /// takes off, in the same write and as no undo step, every id that
+    /// ends at a purge ([`Session::undo_keeping_off`]). A step may have
+    /// held such an id, and restores it as it was; one holding nothing
+    /// else is spent, and the press goes on to the step below. `changed`
+    /// says whether the note changed. The labels are read before the
+    /// rewind, so a read that fails refuses the press before the session
+    /// has moved.
     ///
     /// Adding a label this device knows is purged writes nothing and
     /// answers unchanged ([`Account::set_note_label`] says why).
@@ -391,20 +389,17 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             self.open_session_of(note_id)?;
             return Ok(Edit::unchanged());
         }
-        let labels = match operation {
+        let purged = match operation {
             NoteOperation::Undo | NoteOperation::Redo => {
-                Some(self.labels_snapshot()?)
+                self.purged_label_ids()?
             }
-            _ => None,
+            _ => BTreeSet::new(),
         };
-        let edit = self.run_on_session(note_id, operation)?;
+        let edit = self.run_on_session(note_id, operation, &purged)?;
         let session = self
             .open_notes
-            .get_mut(note_id)
+            .get(note_id)
             .ok_or(AccountError::NoteNotOpen)?;
-        if let Some(labels) = labels.filter(|_| edit.changed) {
-            strip_purged_labels(session, &labels)?;
-        }
         self.engine.write_note(note_id, session.document())?;
         Ok(edit)
     }
@@ -419,10 +414,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         }
     }
 
+    /// Runs `operation` on the open note; an undo or redo puts back no
+    /// id in `purged`.
     fn run_on_session(
         &mut self,
         note_id: &str,
         operation: NoteOperation,
+        purged: &BTreeSet<String>,
     ) -> Result<Edit, AccountError> {
         let now = self.seconds();
         let session = self
@@ -430,7 +428,17 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             .get_mut(note_id)
             .ok_or(AccountError::NoteNotOpen)?;
         session.stamp_commits_at(now);
-        Ok(operation.run(session)?)
+        use NoteOperation as Op;
+        let pressed = |changed| Edit {
+            changed,
+            ..Edit::default()
+        };
+        let edit = match operation {
+            Op::Undo => session.undo_keeping_off(purged).map(pressed),
+            Op::Redo => session.redo_keeping_off(purged).map(pressed),
+            other => other.run(session),
+        };
+        Ok(edit?)
     }
 
     /// A caret to hold across a pass: hand it back to
@@ -1252,19 +1260,6 @@ fn rank_in(note: &Note) -> Option<String> {
         Some(MetaValue::Text(rank)) => Some(rank.clone()),
         _ => None,
     }
-}
-
-/// Takes off the open note every id it carries that ends at a purge,
-/// outside undo ([`Session::strip_labels`]). Keyed on the purge and not
-/// on resolving to nothing: an id this device does not know may be a
-/// label it has not pulled yet.
-fn strip_purged_labels(
-    session: &mut Session<LoroDocument>,
-    labels: &Labels,
-) -> Result<(), DocumentError> {
-    let purged = labels.purged_among(&session.document().labels());
-    session.strip_labels(&purged)?;
-    Ok(())
 }
 
 /// `count` ranks in ascending order strictly between `lower` and

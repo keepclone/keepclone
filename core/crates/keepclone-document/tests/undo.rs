@@ -9,8 +9,8 @@
 mod support;
 
 use keepclone_document::{
-    Document, Heading, Line, LoroDocument, Mark, MetaKey, MetaValue, Session,
-    TYPING_STEP_MILLISECONDS,
+    Document, Heading, Line, LoroDocument, Mark, MetaKey, MetaValue, Note,
+    Session, TYPING_STEP_MILLISECONDS,
 };
 use support::*;
 
@@ -637,6 +637,138 @@ fn a_checkpoint_reopened_on_its_own_peer_undoes_only_what_came_after() {
         ["food", "bread", "map", "pins"]
     );
     assert!(!reopened.can_undo(), "the checkpoint is not undoable");
+}
+
+// ---- a press that would show nothing ------------------------------------
+//
+// Loro counts a step as done when it wrote an op, and the delete of a map
+// key that is already gone is one: a step whose every write was taken
+// over since is spent. A press skips it and takes the step below with it
+// (`core/doc/architecture/document.md`, "Loro's undo answers done for a
+// step that changes nothing").
+
+/// When the steps are written, in Unix seconds.
+const STEPS_AT: keepclone_document::Timestamp = 1_800_000_000;
+
+/// When the press is made: a minute after the steps, so a press whose
+/// spent write moved the edited time shows it.
+const PRESSED_AT: keepclone_document::Timestamp = STEPS_AT + 60;
+
+fn work() -> std::collections::BTreeSet<String> {
+    std::collections::BTreeSet::from(["work".to_owned()])
+}
+
+#[test]
+fn an_undo_skips_a_step_another_device_spent_and_takes_the_step_below() {
+    let mut devices = devices_with(&[plain("tea")]);
+    devices.phone.stamp_commits_at(STEPS_AT);
+    devices.phone.title_insert(0, "shop").unwrap();
+    let pinned = MetaValue::Bool(true);
+    devices.phone.set_meta(MetaKey::Pinned, pinned).unwrap();
+    deliver(&devices.phone, &mut devices.laptop);
+    devices.laptop.clear_meta(MetaKey::Pinned).unwrap();
+    deliver(&devices.laptop, &mut devices.phone);
+    devices.phone.stamp_commits_at(PRESSED_AT);
+
+    let undone = devices.phone.undo().unwrap();
+
+    assert!(undone);
+    assert_eq!(devices.phone.note().title, "", "the title edit stayed");
+    assert_eq!(devices.phone.note().meta.get(&MetaKey::Pinned), None);
+    assert!(!devices.phone.can_undo());
+}
+
+#[test]
+fn an_undo_skips_a_step_the_sessions_own_strip_spent() {
+    let mut session = session_with(&[plain("tea")]);
+    session.stamp_commits_at(STEPS_AT);
+    session.title_insert(0, "shop").unwrap();
+    session.add_label("work").unwrap();
+    session.strip_labels(&work()).unwrap();
+    session.stamp_commits_at(PRESSED_AT);
+
+    let undone = session.undo().unwrap();
+
+    assert!(undone);
+    assert_eq!(session.note().title, "", "the title edit stayed");
+    assert!(session.note().labels.is_empty());
+    assert!(!session.can_undo());
+}
+
+#[test]
+fn a_press_over_a_step_that_shows_takes_that_step_and_no_more() {
+    let mut session = session_with(&[plain("tea")]);
+    session.title_insert(0, "shop").unwrap();
+    session.add_label("work").unwrap();
+    session.title_insert(4, " list").unwrap();
+    session.strip_labels(&work()).unwrap();
+
+    let undone = session.undo().unwrap();
+
+    assert!(undone);
+    assert_eq!(session.note().title, "shop");
+    assert!(session.can_undo(), "the steps below are still there");
+}
+
+#[test]
+fn a_spent_step_with_nothing_below_answers_unchanged_though_it_wrote() {
+    let mut session = session_with(&[plain("tea")]);
+    session.stamp_commits_at(STEPS_AT);
+    session.add_label("work").unwrap();
+    session.strip_labels(&work()).unwrap();
+    let before = session.note();
+    session.stamp_commits_at(PRESSED_AT);
+
+    let undone = session.undo().unwrap();
+
+    let after = session.note();
+    assert!(!undone, "the press answered changed");
+    assert!(!session.can_undo());
+    assert_ne!(after.updated_at, before.updated_at, "nothing was written");
+    let drawn = |note: Note| Note {
+        updated_at: None,
+        ..note
+    };
+    assert_eq!(drawn(after), drawn(before));
+}
+
+/// A note carrying the label "work", with nothing to undo.
+fn labelled() -> Tested {
+    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    document.add_label("work").unwrap();
+    document.commit();
+    session_over(reopened(&document)).0
+}
+
+#[test]
+fn an_undo_keeping_ids_off_skips_the_step_that_only_put_them_back() {
+    let mut session = labelled();
+    session.stamp_commits_at(STEPS_AT);
+    session.title_insert(0, "shop").unwrap();
+    session.remove_label("work").unwrap();
+    session.stamp_commits_at(PRESSED_AT);
+
+    let undone = session.undo_keeping_off(&work()).unwrap();
+
+    assert!(undone);
+    assert_eq!(session.note().title, "", "the title edit stayed");
+    assert!(session.note().labels.is_empty(), "the press put work back");
+    assert!(!session.can_undo());
+}
+
+#[test]
+fn a_redo_keeping_ids_off_that_only_put_them_back_answers_unchanged() {
+    let mut session = session_with(&[plain("tea")]);
+    session.stamp_commits_at(STEPS_AT);
+    session.add_label("work").unwrap();
+    session.undo().unwrap();
+    session.stamp_commits_at(PRESSED_AT);
+
+    let redone = session.redo_keeping_off(&work()).unwrap();
+
+    assert!(!redone, "the press answered changed");
+    assert!(session.note().labels.is_empty(), "the press put work back");
+    assert!(!session.can_redo());
 }
 
 /// The row's id is its line's key, and the key comes back with the text

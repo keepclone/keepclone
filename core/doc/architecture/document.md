@@ -1354,9 +1354,9 @@ steps on both stacks stay, so neither costs the person an earlier
 undo or a redo they had. Loro transforms an undo over an excluded
 commit with the undo's side prior (`left_prior` in loro-internal
 1.16's `undo.rs`), so an older step on a map key the excluded commit
-also wrote keeps that commit's value: its undo writes the value again,
-answers changed and shows nothing, as a step spent by the strip below
-does.
+also wrote keeps that commit's value: its undo writes the value again
+and shows nothing. Such a step is spent, and the press skips it
+(*Loro's undo answers done for a step that changes nothing*, below).
 
 The copy review's keep is the fifth. `Session::write_content` makes an
 open note read as the copy it was forked into (`editor::write_content`,
@@ -1377,17 +1377,64 @@ The strip keeps undo from bringing a purged id back, but not a step
 the person made before the purge that holds one: taking the label off
 the note, or adding it and undoing that. Loro restores such a step as
 it was, and can neither drop one step nor filter what it restores. So
-after every undo and redo that changed the note, `Account::edit_note`
-asks the labels record which ids the note carries end at a purge —
-own entry or alias chain (`Labels::purged_among`) — and strips those,
-outside undo and in the same write. The record is read before the
-rewind: a read that fails refuses the press with the session unmoved,
-where one failing after it would leave the undo done, the press
-refused, and the restored id written by the next edit. A step that held only such ids is
-spent: the press answers changed, shows nothing, and the next press
-reaches the step below. The strip is keyed on `purged`, not on
-resolving to nothing: an id this device does not know may be a label
-another device made that has not been pulled yet, and it stays.
+for every undo and redo `Account::edit_note` asks the labels record
+which ids end at a purge — own entry or alias chain
+(`Labels::purged_among`) — and hands them to
+`Session::undo_keeping_off` / `redo_keeping_off`, which strips those
+the note carries after every step, outside undo and in the same write.
+The record is read before the rewind: a read that fails refuses the
+press with the session unmoved, where one failing after it would leave
+the undo done, the press refused, and the restored id written by the
+next edit. A step that held only such ids is spent, and the same press
+takes the step below. The strip is keyed on `purged`, not on resolving
+to nothing: an id this device does not know may be a label another
+device made that has not been pulled yet, and it stays.
+
+### Loro's undo answers done for a step that changes nothing
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/session.rs
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-core/src/account/notes.rs
+```
+
+`UndoManager::undo` answers `true`, and pushes a redo item, for any
+step that wrote an op — and Loro's own loop past an empty step only
+skips one that writes none. A map delete of a key that is already gone
+is an op: the transform over a later write keeps it under
+`left_prior = true` (loro-internal 1.16 `undo.rs` `fn undo`,
+`MapDelta::transform`). So a step is *spent* when everything it wrote
+was taken over since — another device cleared the register the step
+set, the session's strip took off the label the step put on, a step
+restored a purged id that the account strips again — and undoing it
+answers done, writes, and shows nothing. Neither the version nor the
+frontiers can tell: both move on a spent step.
+
+So one press in `Session` is a loop: step, keep ticked items whole,
+strip the ids the caller keeps off, and compare the note with the
+note before the press, `updated_at` left out because every step
+stamps one. It stops at the first step that changed the note, when
+Loro answers it took no step, or when the stack is empty, and answers
+whether the note changed. A test clock that never moves would hide a
+comparison that kept `updated_at`; the tests stamp the press later
+than the steps.
+
+```yaml
+what the loop does not undo:   a skipped step's write stays in the
+                               document and syncs, in the same write as
+                               the step below: Loro cannot drop a
+                               committed change
+a spent step at a stack's end: one press, answering unchanged, and the
+                               button greys: knowing a step is spent
+                               takes running it
+the redo stack after a skip:   the skipped step's redo item sits below
+                               the real one, so the last Redo can be
+                               such a press
+the armed backspace:           one document.undo(), never the loop: it
+                               takes back exactly the automatic edit
+```
 
 ### A purge strips only the keys its device has seen
 

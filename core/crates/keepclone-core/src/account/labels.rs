@@ -170,9 +170,12 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     }
 
     /// Every id the labels record says a note may no longer carry: each
-    /// entry, alias or not, whose chain ends at a purge. Read before a
-    /// pull, for [`Account::strip_purged_after_pull`] to tell whether
-    /// the pull purged anything.
+    /// entry, alias or not, whose chain ends at a purge. Keyed on the
+    /// purge and not on resolving to nothing: an id this device does not
+    /// know may be a label it has not pulled yet. Read before a pull, for
+    /// [`Account::strip_purged_after_pull`] to tell whether the pull
+    /// purged anything, and before an undo or redo, for the press to keep
+    /// them off ([`Account::edit_note`]).
     pub(super) fn purged_label_ids(
         &mut self,
     ) -> Result<BTreeSet<String>, AccountError> {
