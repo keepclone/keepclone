@@ -217,22 +217,34 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// "Is the caret in the body", whichever body is drawn.
   bool get _caretInBody => _bodyFocus.hasFocus || _rowsFocus.hasFocus;
 
+  /// Leaves once [OpenNoteEditor.leave] has answered, saying so when the
+  /// note was discarded.
+  ///
+  /// A second back while this waits pops at once — `leave` answers it
+  /// false — so the messenger and the route are taken first: the
+  /// discard is still said, over whatever is underneath by then.
   Future<void> _leave({bool restoring = false}) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
     if (restoring) {
       await _editor.restore();
     }
     final discarded = await _editor.leave();
-    // The route stays mounted through its exit animation, so a gone
-    // close that popped it while this awaited would be popped past.
-    if (!mounted || _closingGone) {
+    if (_closingGone) {
       return;
     }
     if (discarded) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Empty note discarded')));
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Empty note discarded')),
+      );
     }
-    Navigator.of(context).pop();
+    // The route stays mounted through its exit animation, so one popped
+    // while this awaited — by a second back, or a gone close — would
+    // otherwise be popped past, taking the screen beneath with it.
+    if (route != null && route.isCurrent) {
+      navigator.pop();
+    }
   }
 
   void _sayItCannotBeEdited() =>

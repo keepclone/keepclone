@@ -916,6 +916,75 @@ void main() {
         note.client.commands.whereType<Command_CloseNote>().length,
       ).equals(1);
     });
+
+    testWidgets('an empty one, back pressed twice and its read answered '
+        'once the editor is gone: one trash, and it still says so', (
+      tester,
+    ) async {
+      final note = _Note();
+      final gate = _Gate(note.client);
+      final pops = _Pops();
+      await _pumpPushed(tester, note, core: gate, pops: pops);
+      gate.holdsReads = true;
+
+      await _pressBackTwice(tester);
+      await tester.pumpAndSettle();
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      check(note.client.commands.whereType<Command_Trash>()).isEmpty();
+      gate.release();
+      await tester.pumpAndSettle();
+
+      check(pops.count).equals(1);
+      expect(find.text('write a note'), findsOneWidget);
+      check(note.client.commands.whereType<Command_Trash>()).length.equals(1);
+      check(
+        note.client.commands.whereType<Command_CloseNote>(),
+      ).length.equals(1);
+      expect(find.text('Empty note discarded'), findsOneWidget);
+    });
+
+    testWidgets('an empty one, back pressed twice and its read answered '
+        'while the editor slides out: one pop, and it says so', (tester) async {
+      final note = _Note();
+      final gate = _Gate(note.client);
+      final pops = _Pops();
+      await _pumpPushed(tester, note, core: gate, pops: pops);
+      gate.holdsReads = true;
+
+      await _pressBackTwice(tester);
+      check(pops.count).equals(1);
+      gate.release();
+      await tester.pumpAndSettle();
+
+      check(pops.count).equals(1);
+      expect(find.text('write a note'), findsOneWidget);
+      check(note.client.commands.whereType<Command_Trash>()).length.equals(1);
+      check(
+        note.client.commands.whereType<Command_CloseNote>(),
+      ).length.equals(1);
+      expect(find.text('Empty note discarded'), findsOneWidget);
+    });
+
+    testWidgets('one whose words only the core holds, back pressed twice '
+        'while its read is out: kept, and nothing said', (tester) async {
+      final note = _Note();
+      final gate = _Gate(note.client);
+      final pops = _Pops();
+      await _pumpPushed(tester, note, core: gate, pops: pops);
+      note.body = 'milk';
+      gate.holdsReads = true;
+
+      await _pressBackTwice(tester);
+      gate.release();
+      await tester.pumpAndSettle();
+
+      check(pops.count).equals(1);
+      check(note.client.commands.whereType<Command_Trash>()).isEmpty();
+      check(
+        note.client.commands.whereType<Command_CloseNote>(),
+      ).length.equals(1);
+      expect(find.byType(SnackBar), findsNothing);
+    });
   });
 
   testWidgets('a hash under the caret offers to make the label first', (
@@ -1866,15 +1935,36 @@ Future<void> _pumpPushed(
   WidgetTester tester,
   _Note note, {
   CoreClient? core,
+  _Pops? pops,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
+      navigatorObservers: [?pops],
       home: _Host(core: core ?? note.client, noteId: _noteId),
     ),
   );
   await tester.tap(find.text('write a note'));
   await tester.pumpAndSettle();
   addTearDown(note.client.close);
+}
+
+/// Counts the routes popped, so a test sees a second pop that would
+/// take the screen beneath along with the editor.
+final class _Pops extends NavigatorObserver {
+  var count = 0;
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    count += 1;
+  }
+}
+
+/// Back pressed twice with no frame between: the second press lands
+/// while the first leave still waits on the core.
+Future<void> _pressBackTwice(WidgetTester tester) async {
+  await tester.binding.handlePopRoute();
+  await tester.binding.handlePopRoute();
+  await tester.pump();
 }
 
 class _Host extends StatelessWidget {
@@ -2074,11 +2164,25 @@ final class _Note {
     return _answering(command);
   }
 
+  /// Whether a session holds the note. The core answers no read of a
+  /// note no session holds, and neither does this.
+  var _held = false;
+
+  Reply _holding(bool held) {
+    _held = held;
+    return const Reply.done();
+  }
+
   Reply _answering(Command command) => switch (command) {
     Command_TrashWindow() =>
       refusesTrashWindow
           ? const Reply.refused(failure: Failure.internal(message: 'no'))
           : Reply.trashWindow(days: trashWindowDays),
+    Command_OpenNote() => _holding(true),
+    Command_CloseNote() => _holding(false),
+    Command_Note() when !_held => const Reply.refused(
+      failure: Failure.noteNotOpen(noteId: _noteId),
+    ),
     Command_Note() => _read(),
     Command_Trash() => switch (refusesTrash) {
       final refusal? => Reply.refused(failure: refusal),

@@ -1065,6 +1065,33 @@ void main() {
       expect(find.text('Empty note discarded'), findsOneWidget);
     });
 
+    testWidgets('a new note with no words, back pressed twice mid-pick and '
+        'every picture refused: the pick and the discard are both said', (
+      tester,
+    ) async {
+      final note = _Note(body: '')..refusesEveryAttach = _tooLarge;
+      final picker = _Picker(gallery: _three, holdsItsAnswer: true);
+      await _pumpMade(tester, note, picker: picker);
+      await _startAddingImages(tester);
+
+      await _pressBack(tester);
+      await _pressBack(tester);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      check(_trashes(note)).equals(0);
+      picker.answer();
+      await tester.pumpAndSettle();
+      expect(find.text('3 pictures are too large to attach.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      expect(find.text('make a note'), findsOneWidget);
+      check(_trashes(note)).equals(1);
+      check(
+        note.client.commands.whereType<Command_CloseNote>(),
+      ).length.equals(1);
+      expect(find.text('Empty note discarded'), findsOneWidget);
+    });
+
     testWidgets('the bar shows while a pick is out, and is gone once it has '
         'answered', (tester) async {
       final note = _Note();

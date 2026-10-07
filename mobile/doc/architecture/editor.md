@@ -611,6 +611,17 @@ The pop waits with it: back during an attach holds the route until the
 attach, one read and `CloseNote` have answered — the same kind of wait
 as the `CloseNote` it already awaits.
 
+**A second back during that wait pops at once, and the discard is
+still said.** `leave()` answers a second call false at once, so that
+back pops; the first call goes on behind the pop and trashes the note
+if it is empty. The screen takes its messenger and its route before it
+waits, so "Empty note discarded" lands over whatever is underneath;
+Keep, as reported, says it however fast back is pressed. The first
+call's own pop is skipped once its route is no longer current: the
+route stays mounted through its exit animation, so `mounted` alone
+would let that pop take the list with it ("A note gone from the account
+closes the editor", below).
+
 ## Back waits for the pick the person made
 
 ```yaml
@@ -677,7 +688,9 @@ What follows from it:
 - **The sentence goes through the messenger taken before the pick**, so
   it lands on whatever screen is up when the pick answers. A second back
   pops at once (`leave()` answers a second call false); the pick then
-  finishes behind the pop and its sentence is said over the list.
+  finishes behind the pop and its sentence is said over the list,
+  followed by "Empty note discarded" when the pick left a new note
+  empty (the section above).
 - **A picture the note stopped taking is not a fault.** The note was
   trashed, found gone or its session closed while the pick was out:
   `attachPicture` throws `NoteTakesNoPictures` without sending, and
@@ -838,8 +851,10 @@ animation. A `NoSuchNote` for the reopen queued ahead of their
 a second pop from them would take the list with it — a black screen
 with nowhere for the sentence to land. So `_leave`, `_trash` and
 `_confirmDeleteForever` read the screen's closing flag, not only
-`mounted`, before they pop. `_trash` also pops only while its route is
-the current one, because back can pop it while the `Trash` is out.
+`mounted`, before they pop. `_leave` and `_trash` also pop only while
+their route is the current one, because back can pop it while they
+wait: a second back while `_leave`'s `leave()` is out, any back while
+the `Trash` is out.
 
 The editor learns nothing of a copy: where the pass kept
 one, its `NoticeRaised` is `SyncRunning`'s, which runs while the editor
@@ -1105,6 +1120,17 @@ a pick out when Delete is answered:
                             sentence comes first and the notice
                             replaces it ("Back waits for the pick the
                             person made", above)
+a sign-out's pop while the Trash is out:
+                            cannot happen. The account screen's
+                            popUntil(isFirst), after its SignOut
+                            answers, can close an editor opened while
+                            the sign-out ran (back during it is not
+                            stopped). But the core runs SignOut to its
+                            end before it takes another command
+                            (session.rs: SignOut does not park), so
+                            the TrashWindow Delete asks first waits
+                            behind it, and no Trash is out when the
+                            pop comes
 dismissal:                  the list's rules — it replaces whatever is
                             up, persist: false so it goes by itself
 ```
