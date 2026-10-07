@@ -176,7 +176,7 @@ decision_that_outlives_its_task: doc/adr/
 frame_many_decisions_fall_out_of: doc/principles/
 thinking_that_has_not_settled:   doc/design-notes/
 what_was_built:                  doc/architecture.md and the component docs
-the_work:                        doc/roadmap/tasks/
+the_work:                        the roadmap store (`roady roadmap store`)
 ```
 
 A decision argued inside a task and left in its description is invisible

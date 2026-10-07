@@ -75,5 +75,5 @@ it closes quietly.
   ([`doc/encryption.md`](../encryption.md)); nothing is implemented.
 - **Multi-user collaboration** and a hosted multi-tenant mode.
 
-The client half of this work is tracked with the rest of the backlog in
-[`doc/roadmap/`](../../../keepclone-roadmap/ROADMAP.md).
+The client half of this work is tracked with the rest of the backlog
+on the roadmap (`roady roadmap store` prints where it is).

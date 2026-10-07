@@ -10,7 +10,7 @@
 records:
   adr:        doc/adr          # the decisions, and their schema
   areas:      doc/areas.yml    # the vocabulary both kinds of record share
-  principles: doc/principles   # empty: the concept is kept, records are earned
+  principles: doc/principles   # the frames decisions fall out of
 
 architecture:
   slices: doc/architecture/slices/schema.yml

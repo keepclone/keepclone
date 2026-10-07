@@ -180,10 +180,10 @@ no test task: `backend/tool/smoke_test.py` over HTTP,
 ## Decisions (ADRs)
 
 Settled decisions live in `doc/adr/`, one numbered file each, indexed in
-`doc/adr/README.md`; `doc/principles/` is where a frame this project's
-decisions fall out of would go, and holds none yet. Read the index
-before starting work — every change has to leave the recorded decisions
-intact, whatever part of the system it touches.
+`doc/adr/README.md`; the frames they fall out of are in `doc/principles/`,
+indexed in its `README.md`. Read the index before starting work — every
+change has to leave the recorded decisions intact, whatever part of the
+system it touches.
 
 - **`doc/adr/00-RULES.md` governs both directories** — how a record is
   edited and what that obliges elsewhere, the four edges, the rule that a

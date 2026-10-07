@@ -93,7 +93,8 @@ how it's built.
       `F099`
 - [ ] iOS (nice-to-have, not a priority)
 
-The whole backlog, ordered, is in [`roadmap/`](../../keepclone-roadmap/ROADMAP.md).
+The whole backlog, ordered, is on the roadmap, a directory beside
+this repository: `roady roadmap store` prints where it is.
 
 ### Explicitly out of scope
 Voice memos, drawings/canvas, reminders, collaborative editing. Scale isn't
