@@ -1639,20 +1639,21 @@ void main() {
       expect(find.text(_trashNotice), findsNothing);
     });
 
-    testWidgets('a note trashed elsewhere while it asks closes the question, '
-        'is not trashed again, and stays open and locked', (tester) async {
+    testWidgets('a note trashed elsewhere while it asks closes the question '
+        'as dismissed, says the trash where it can be seen, and stays open '
+        'and locked', (tester) async {
       final note = _Note(body: 'milk');
       await _pumpPushed(tester, note);
       await _deleteFromTheMoreSheet(tester);
+      expect(find.text('Delete note?'), findsOneWidget);
 
       await _trashElsewhere(tester, note);
-      await _tapIfStillUp(tester, find.widgetWithText(TextButton, 'Delete'));
 
       expect(find.text('Delete note?', skipOffstage: false), findsNothing);
+      expect(find.text(_movedToTrash).hitTestable(), findsOneWidget);
       check(note.client.commands.whereType<Command_Trash>()).isEmpty();
       expect(find.byType(NoteEditorScreen), findsOneWidget);
       check(_bodyField(tester).readOnly).isTrue();
-      expect(find.text(_movedToTrash).hitTestable(), findsOneWidget);
       expect(find.text(_trashNotice), findsNothing);
     });
 

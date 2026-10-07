@@ -799,7 +799,8 @@ picker, closes every popup over the editor as the lock does (below) —
 the colour sheet would cover the sentence, and each later swatch would
 be refused `NoteInTrash` in silence — and says "This note was moved to
 Trash." once, with Restore. A "Delete note?" still up closes as
-dismissed, so nothing is trashed a second time. A
+dismissed: it would cover that sentence, and ask to trash a note that
+is already in the trash. A
 note opened in the trash says nothing, and coming back out — a restore
 here or anywhere — unlocks silently with the keyboard down until a tap.
 A snackbar's Restore restores in place and keeps the editor open; the
