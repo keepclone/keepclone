@@ -506,6 +506,64 @@ void main() {
     });
   });
 
+  group('a note the core could not save locks in place and says why', () {
+    testWidgets('a character the core would not store says so once, with '
+        'the character lost, and the field keeps it', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await _focusTheBody(tester, note);
+
+      note.refusesTheNextEdit = _fault;
+      await tester.enterText(find.byType(TextField).last, 'milk!');
+      await tester.pumpAndSettle();
+
+      expect(find.text(_couldNotBeSavedActLost), findsOneWidget);
+      check(_bodyField(tester).readOnly).isTrue();
+      check(_titleField(tester).readOnly).isTrue();
+      check(_bodyField(tester).focusNode!.hasFocus).isFalse();
+      check(_bodyField(tester).controller!.text).equals('milk!');
+    });
+
+    testWidgets('a tap on the locked note and on a greyed control says it '
+        'again', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await _focusTheBody(tester, note);
+      note.refusesTheNextEdit = _fault;
+      await tester.enterText(find.byType(TextField).last, 'milk!');
+      await tester.pumpAndSettle();
+      await _outlastTheSnackBar(tester);
+
+      await tester.tap(find.byType(TextField).last);
+      await tester.pumpAndSettle();
+      expect(find.text(_couldNotBeSavedActLost), findsOneWidget);
+      await _outlastTheSnackBar(tester);
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(_couldNotBeSavedActLost), findsOneWidget);
+    });
+
+    testWidgets('a caret move the core would not store says so without a '
+        'lost character', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await _focusTheBody(tester, note);
+
+      note.refusesTheNextEdit = _fault;
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'milk',
+          selection: TextSelection.collapsed(offset: 2),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(_couldNotBeSaved), findsOneWidget);
+      check(_bodyField(tester).readOnly).isTrue();
+    });
+  });
+
   group('a note trashed on another device locks in place', () {
     testWidgets('the fields refuse input and let go of the focus', (
       tester,
@@ -1401,6 +1459,11 @@ const _coreStopped =
     'The app could not reach its own core, so this note cannot be edited.';
 const _coreStoppedActLost =
     '$_coreStopped What you typed last could not be kept.';
+
+const _couldNotBeSaved =
+    'This note could not be saved, so it cannot be edited.';
+const _couldNotBeSavedActLost =
+    '$_couldNotBeSaved What you typed last could not be kept.';
 
 /// What every command answers once the actor's thread is gone.
 const _stopped = CoreUnavailable(

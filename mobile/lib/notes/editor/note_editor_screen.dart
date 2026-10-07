@@ -284,10 +284,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   /// The core will no longer read the note — a fault, the account
-  /// closed under it, or the core not answering at all — so the editor
-  /// locked where it stands. The
-  /// keyboard goes, the strip closes and the reason is said once; back
-  /// is the way out. Before the first draw [_CouldNotOpen] says it
+  /// closed under it, or the core not answering at all — or would not
+  /// store what was done to it, so the editor locked where it stands.
+  /// The keyboard goes, the strip closes and the reason is said once;
+  /// back is the way out. Before the first draw [_CouldNotOpen] says it
   /// instead, with its Try again.
   void _followTheLock() {
     if (!_editor.isOpen || !mounted) {
@@ -329,13 +329,15 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     }
   }
 
-  /// The lock's sentence, by its cause: the core's refusal when there
-  /// is one, the core not answering when there is not.
+  /// The lock's sentence, by its cause: the core's refusal of the read
+  /// when there is one, then an act it would not store, then the core
+  /// not answering.
   void _sayItCannotBeRead() {
     if (_editor.unreadable) {
       sayItCannotBeRead(
         context,
         refusal: _editor.readRefusal,
+        notSaved: _editor.writeRefusal != null,
         actLost: _editor.refusedAnAct,
       );
     }

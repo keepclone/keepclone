@@ -1159,31 +1159,30 @@ void main() {
       await _leave(editor);
     });
 
-    test('a keystroke refused Internal or OffsetOutOfRange is repainted '
-        'and not sent again', () async {
-      for (final failure in const [
-        Failure.internal(message: 'no'),
-        Failure.offsetOutOfRange(at: 9, end: 9, length: 8),
-      ]) {
-        final core = _Core(body: 'Oat milk')..writes = true;
-        final editor = await _opened(core);
-        core.refusesTheNextEdit(failure);
-
-        _types(editor, 'Oat milk!');
-        await _settle();
-
-        check(editor.body.text).equals('Oat milk');
-        check(core.operationsSent).length.equals(1);
-        check(editor.takeUnplacedTyping()).isNull();
-        await _leave(editor);
-      }
-    });
-
-    test('a burst holding a keystroke refused otherwise is repainted, and '
-        'nothing is sent again', () async {
+    test('a keystroke refused OffsetOutOfRange is repainted and not sent '
+        'again', () async {
       final core = _Core(body: 'Oat milk')..writes = true;
       final editor = await _opened(core);
-      core.refusesTheNextEdit(const Failure.internal(message: 'no'));
+      core.refusesTheNextEdit(
+        const Failure.offsetOutOfRange(at: 9, end: 9, length: 8),
+      );
+
+      _types(editor, 'Oat milk!');
+      await _settle();
+
+      check(editor.body.text).equals('Oat milk');
+      check(core.operationsSent).length.equals(1);
+      check(editor.takeUnplacedTyping()).isNull();
+      await _leave(editor);
+    });
+
+    test('a burst holding a keystroke refused OffsetOutOfRange is '
+        'repainted, and nothing is sent again', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      core.refusesTheNextEdit(
+        const Failure.offsetOutOfRange(at: 9, end: 9, length: 8),
+      );
 
       _types(editor, 'Oat milk!');
       core.retiresTheViews();
@@ -2483,6 +2482,326 @@ void main() {
       await _leave(editor);
     });
   });
+
+  group('a write the core will not store locks the editor', () {
+    test('a keystroke refused as a fault locks the editor, keeps what was '
+        'typed, and sends nothing more', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.refusesTheNextEdit(_fault);
+      _types(editor, 'milk!', composing: const TextRange(start: 0, end: 5));
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.writeRefusal).isA<Failure_Internal>();
+      check(editor.refusedAnAct).isTrue();
+      check(editor.body.text).equals('milk!');
+      check(editor.body.value.composing).equals(TextRange.empty);
+      check(core.readsSince(before)).equals(0);
+      final edits = _edits(core).length;
+      _types(editor, 'milk!?');
+      await _settle();
+      check(_edits(core)).length.equals(edits);
+      check(editor.body.text).equals('milk!');
+      check(core.readsSince(before)).equals(0);
+      await _leave(editor);
+    });
+
+    test('a title character refused as a fault locks the editor, and the '
+        'title keeps it', () async {
+      final core = _Core(body: 'milk')..title = 'Shopping';
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.refusesTheNextEdit(_fault);
+      _titles(editor, 'Shopping!');
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.refusedAnAct).isTrue();
+      check(editor.title.text).equals('Shopping!');
+      check(core.readsSince(before)).equals(0);
+      await _leave(editor);
+    });
+
+    test('a checklist row refused as a fault locks the editor, and the row '
+        'keeps it', () async {
+      final core = _Core(body: 'milk\nbread')..checklist = true;
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.refusesTheNextEdit(_fault);
+      _typesInRow(editor.rows[0]!, 'milk!');
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.refusedAnAct).isTrue();
+      check(editor.rows[0]!.controller.text).equals('milk!');
+      check(core.readsSince(before)).equals(0);
+      await _leave(editor);
+    });
+
+    test('a mark refused as a fault answers, locks the editor and is said '
+        'lost', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+
+      core.refusesTheNextEdit(_fault);
+      await editor.toggleMark(Mark.bold);
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.writeRefusal).isA<Failure_Internal>();
+      check(editor.refusedAnAct).isTrue();
+      await _leave(editor);
+    });
+
+    test('a checklist operation refused as a fault answers, locks the '
+        'editor and is said lost', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.refusesTheNextEdit(_fault);
+      await editor.appendItem();
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.refusedAnAct).isTrue();
+      check(core.readsSince(before)).equals(0);
+      await _leave(editor);
+    });
+
+    test('an undo refused as a fault answers, locks the editor, reads '
+        'nothing and is said lost', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.refusesTheNextOf((command) => command is Command_Undo, _fault);
+      await editor.undo();
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.refusedAnAct).isTrue();
+      check(core.readsSince(before)).equals(0);
+      await _leave(editor);
+    });
+
+    test('a pin refused as a fault answers, locks the editor, reads '
+        'nothing and is said lost', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.refusesTheNextOf((command) => command is Command_SetPinned, _fault);
+      await editor.setPinned(pinned: true);
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.refusedAnAct).isTrue();
+      check(core.readsSince(before)).equals(0);
+      await _leave(editor);
+    });
+
+    test("a picture's attach refused as a fault is answered to the pick, "
+        'and locks the editor', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.refusesTheNextEdit(_fault);
+      check(await _attaches(editor)).isA<Failure_Internal>();
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.refusedAnAct).isTrue();
+      check(core.readsSince(before)).equals(0);
+      await _leave(editor);
+    });
+
+    test('a caret move refused as a fault locks the editor with nothing '
+        'said lost', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+
+      core.refusesTheNextEdit(_fault);
+      _types(editor, 'milk', caret: 2);
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.refusedAnAct).isFalse();
+      await _leave(editor);
+    });
+
+    test('a keystroke in flight behind the refused one, taken or refused '
+        'too, leaves the lock as it is and sends nothing more', () async {
+      for (final second in [null, _fault]) {
+        final core = _Core(body: 'milk');
+        final editor = await _opened(core);
+        final before = core.client.commands.length;
+        core.refusesTheNextOf((command) => command is Command_Edit, _fault);
+        if (second != null) {
+          core.refusesTheNextOf((command) => command is Command_Edit, second);
+        }
+        core.withholds((command) => command is Command_Edit);
+
+        _types(editor, 'milk!');
+        _types(editor, 'milk!?');
+        await _settle();
+        core.releaseWhatIsHeld();
+        await _settle();
+
+        check(editor.acceptsEdits).isFalse();
+        check(editor.body.text).equals('milk!?');
+        check(_edits(core)).length.equals(2);
+        check(core.readsSince(before)).equals(0);
+        await _leave(editor);
+      }
+    });
+
+    test('a read in flight when a button act locks the editor neither '
+        'takes the lock away nor draws its answer', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core
+        ..body = 'milk and eggs'
+        ..withholds((command) => command is Command_Note);
+      core.raiseRemoteChange();
+      await _settle();
+
+      core.refusesTheNextOf((command) => command is Command_SetPinned, _fault);
+      await editor.setPinned(pinned: true);
+      check(editor.unreadable).isTrue();
+      core.releaseWhatIsHeld();
+      await _settle();
+
+      check(editor.unreadable).isTrue();
+      check(editor.refusedAnAct).isTrue();
+      check(editor.body.text).equals('milk');
+      check(editor.shownBody).equals('milk');
+      await _leave(editor);
+    });
+
+    test('a refusal no case here names locks the same', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.refusesTheNextEdit(const Failure.offline());
+      _types(editor, 'milk!');
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.writeRefusal).isA<Failure_Offline>();
+      check(editor.body.text).equals('milk!');
+      check(core.readsSince(before)).equals(0);
+      await _leave(editor);
+    });
+
+    test('a keystroke refused for what a read cures is read, and the '
+        'editor takes the note the read draws', () async {
+      for (final failure in const [
+        Failure.viewOutOfDate(noteId: _noteId, view: 0, held: 1),
+        Failure.noteNotOpen(noteId: _noteId),
+        Failure.offsetOutOfRange(at: 9, end: 9, length: 4),
+        Failure.noteInTrash(noteId: _noteId),
+      ]) {
+        final inTrash = failure is Failure_NoteInTrash;
+        final core = _Core(body: 'milk');
+        final editor = await _opened(core);
+        final before = core.client.commands.length;
+
+        // The core refuses NoteInTrash because the note is in the
+        // trash, so the read that follows says so.
+        core
+          ..refusesTheNextEdit(failure)
+          ..trashedAt = inTrash ? 1 : null;
+        _types(editor, 'milk!');
+        await _settle();
+
+        check(core.readsSince(before)).isGreaterThan(0);
+        check(editor.unreadable).isFalse();
+        check(editor.writeRefusal).isNull();
+        check(editor.trashed).equals(inTrash);
+        check(editor.acceptsEdits).equals(!inTrash);
+        await _leave(editor);
+      }
+    });
+
+    test('a resend refused as a fault locks the editor, and nothing is '
+        'sent again', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      core.retiresTheViews();
+
+      _types(editor, 'Oat milk!');
+      core.refusesTheNextEdit(_fault);
+      await _settle();
+
+      check(core.operationsSent).length.equals(2);
+      check(editor.acceptsEdits).isFalse();
+      check(editor.body.text).equals('Oat milk!');
+      check(editor.takeUnplacedTyping()).isNull();
+      await _leave(editor);
+    });
+
+    test('a burst in which one keystroke is refused as a fault and the '
+        'rest for their view locks, and the field keeps all of it', () async {
+      const retired = Failure.viewOutOfDate(noteId: _noteId, view: 0, held: 1);
+      for (final (first, then) in const [
+        (_fault, retired),
+        (retired, _fault),
+      ]) {
+        final core = _Core(body: 'Oat milk');
+        final editor = await _opened(core);
+        final before = core.client.commands.length;
+        bool isEdit(Command command) => command is Command_Edit;
+        core
+          ..refusesTheNextOf(isEdit, first)
+          ..refusesTheNextOf(isEdit, then)
+          ..refusesTheNextOf(isEdit, retired);
+
+        _types(editor, 'Oat milk!');
+        _types(editor, 'Oat milk!?');
+        _types(editor, 'Oat milk!?.');
+        await _settle();
+
+        check(editor.acceptsEdits).isFalse();
+        check(editor.body.text).equals('Oat milk!?.');
+        check(editor.shownBody).equals('Oat milk!?.');
+        check(core.readsSince(before)).equals(0);
+        check(_edits(core)).length.equals(3);
+        check(editor.takeUnplacedTyping()).isNull();
+        await _leave(editor);
+      }
+    });
+
+    test('the lock is logged once at severe, by its case and without the '
+        "core's message", () async {
+      final severe = _logged(Level.SEVERE);
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      bool isEdit(Command command) => command is Command_Edit;
+      core
+        ..refusesTheNextOf(isEdit, _fault)
+        ..refusesTheNextOf(isEdit, _fault)
+        ..withholds(isEdit);
+
+      _types(editor, 'milk!');
+      _types(editor, 'milk!?');
+      core.releaseWhatIsHeld();
+      await _settle();
+
+      check(severe).length.equals(1);
+      check(severe.single.message)
+        ..contains('Internal')
+        ..not((it) => it.contains('a record would not read'));
+      check(severe.single.error).isNull();
+      await _leave(editor);
+    });
+  });
 }
 
 /// A refusal no read cures: a record that would not read.
@@ -2762,6 +3081,24 @@ final class _Core {
 
   void refusesTheNextEdit(Failure failure) => _refusal = failure;
 
+  /// Refusals for the next commands [which] matches, one each, in the
+  /// order they were set and ahead of everything else this answers: an
+  /// undo or a pin refused, or one burst refused for two reasons.
+  void refusesTheNextOf(
+    bool Function(Command command) which,
+    Failure failure,
+  ) => _refusals.add((which: which, failure: failure));
+
+  final _refusals = <({bool Function(Command) which, Failure failure})>[];
+
+  Reply? _refusedInTurn(Command command) {
+    if (_refusals.firstOrNull case final next? when next.which(command)) {
+      _refusals.removeAt(0);
+      return Reply.refused(failure: next.failure);
+    }
+    return null;
+  }
+
   Failure? _readRefusal;
   Failure? _holdRefusal;
 
@@ -2933,6 +3270,9 @@ final class _Core {
   Reply _answer(Command command) {
     if (stops case final which? when which(command)) {
       throw _stopped;
+    }
+    if (_refusedInTurn(command) case final refused?) {
+      return refused;
     }
     if (writes) {
       if (_refusedAsTheCoreRefuses(command) case final refused?) {

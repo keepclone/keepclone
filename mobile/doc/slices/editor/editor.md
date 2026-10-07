@@ -50,8 +50,9 @@ device while it is open locks in place; one deleted for good there is
 the core's `NoSuchNote`, and the screen closes on it
 ([editor.md](../../architecture/editor.md#a-note-gone-from-the-account-closes-the-editor));
 one the core will no longer read — a fault, the account closed under
-it, the core not answering at all — locks in place and says why
-([editor.md](../../architecture/editor.md#a-read-no-second-read-cures-or-a-core-that-does-not-answer-locks-the-editor)).
+it, the core not answering at all — or will not store what was done
+to it locks in place and says why
+([editor.md](../../architecture/editor.md#a-read-no-second-read-cures-a-write-the-core-will-not-store-or-a-core-that-does-not-answer-locks-the-editor)).
 
 ## Why `input/` is a directory and not three functions in the screen
 

@@ -80,7 +80,10 @@ automatic:  the answer says the core changed the text beyond the
 refused:    the core would not take the operation, so the field is
             showing a character the note does not have — until the
             read, which sends typing refused for its view again where
-            the note did not move under it
+            the note did not move under it. A refusal no read cures
+            sets no reconcile: it locks the editor, with no read
+            ("A read no second read cures, a write the core will not
+            store ... locks the editor", below)
 remote:     a NoteChanged this editor did not send — another device's
             edit landed, or another surface on this device wrote the
             note: the label sheet opened from a chip or the more sheet
@@ -375,16 +378,20 @@ What is sent again is only what the keystroke path drew ahead: a value
 of the body, the title or a row, and a row's return. A button's act, a
 backspace at a row's start (drawn nothing ahead), a caret move, an undo
 or a meta write keeps the read and nothing more. A burst holding a
-value refused for any other reason is repainted as any refusal is: its
-text is in the field and not in the note, so the field is no longer a
-burst over what the refused view counted. A note now in the trash says
-the trash's sentence, and a gone note the gone note's.
+value refused for another reason a read cures (`OffsetOutOfRange`) is
+repainted as such a refusal is: its text is in the field and not in the
+note, so the field is no longer a burst over what the refused view
+counted. A burst holding a value refused for a reason no read cures (a
+storage fault, `Internal`) is not read at all: the editor locks, and
+the field keeps every keystroke of the burst. A note now in the trash
+says the trash's sentence, and a gone note the gone note's.
 
 **A read that lands on a locked editor draws nothing.** The lock keeps
 the fields as they show, the burst included, so what was lost stays
-there to be copied out ("A read no second read cures ... locks the
-editor", below); drawing the read would clear the lock and write the
-note over the only copy. Nothing is sent past the lock either.
+there to be copied out ("A read no second read cures, a write the core
+will not store ... locks the editor", below); drawing the read would
+clear the lock and write the note over the only copy. Nothing is sent
+past the lock either.
 
 **The sentence is the only copy once the field is drawn.** It is a
 snackbar with an action, so it stays until dismissed, on the app's
@@ -692,12 +699,13 @@ refused are kept: `NoteNotOpen` before the reopen, `ViewOutOfDate` after
 it, since the reopened log starts past every view drawn before, and the
 reopen's read sends them again where the note did not move ("Typing
 refused for its view is sent again where the note did not move",
-above). Any other refused edit is re-read, with nothing written —
-`OffsetOutOfRange`, `NoSuchLine`, a line-indexed `ViewOutOfDate` and the
-rest — and a refused `ResolveCaret` leaves the field's caret. What a
-re-read cannot answer ends the asking instead: `NoSuchNote` naming the
-editor's own note closes the screen, and any other refusal of the read
-itself locks the editor where it stands.
+above). Any other refused edit a read cures is re-read, with nothing
+written — `OffsetOutOfRange`, `NoSuchLine`, `NoSuchGap`, a line-indexed
+`ViewOutOfDate` — and a refused `ResolveCaret` leaves the field's caret.
+What a re-read cannot answer ends the asking instead: `NoSuchNote`
+naming the editor's own note closes the screen, an edit refused for a
+reason no read cures locks the editor with no read, and any other
+refusal of the read itself locks the editor where it stands.
 
 ## A note in the trash is locked by the read that says so
 
@@ -737,7 +745,7 @@ a value after the lock: not sent; the field is written back to what the
 a keystroke in flight:  a trash pulled while one is out is drawn once it
                         is answered. A keystroke the core refuses with
                         NoteInTrash, because the note is already
-                        trashed, is a refusal like any other: the
+                        trashed, is a refusal a read cures: the
                         reconcile drops it from the field and draws the
                         lock with it
 a composition open:     does not hold the lock back, since no write-back
@@ -830,7 +838,7 @@ the core took"). Rescuing it would move the editor onto another note
 for what one round trip holds; the loss is said instead of kept. Google
 Keep makes no copy of a note deleted elsewhere at all.
 
-## A read no second read cures, or a core that does not answer, locks the editor
+## A read no second read cures, a write the core will not store, or a core that does not answer, locks the editor
 
 ```yaml
 trap:
@@ -854,9 +862,14 @@ failure:**
 
 ```yaml
 a refused act (an edit, undo, a mark, a picture, a meta write):
-  one read, whatever the failure — the field shows something the note
-  does not have, and the read decides. NoSuchNote(this) closes (above);
-  NoteNotOpen reopens. Bounded by what the person does
+  NoSuchNote(this) closes (above); NoteNotOpen reopens. A refusal a
+  read cures — ViewOutOfDate, OffsetOutOfRange, NoSuchLine, NoSuchGap,
+  NoteInTrash, NoSuchNote naming another note — is one read: the field
+  shows something the note does not have, and the read decides. The
+  account's — NoAccount, AccountNotOpen, SignedOut — is one read too,
+  which is refused the same way and locks as a refused read does.
+  Anything else locks with no read (the third cause, below), a failure
+  the core adds later included. Bounded by what the person does
 a refused read (open, the reconcile, refresh):
   NoSuchNote(this) closes; NoteNotOpen reopens, unless the refused read
   was the reopening reconcile's (or open()'s) own; anything else locks.
@@ -884,8 +897,9 @@ the failure's case and never its message. No timer, no count: the bound
 is that a refused read is never followed by the same read.
 
 Any new path that reads the note must send its refusal through
-`_readRefused`, not `_afterRefusal`; the acts' path wants a read, and a
-read that wants a read is where the loop comes from.
+`_readRefused`, not `_afterRefusal`; the acts' path wants a read for
+the refusals a read cures, and a read that wants a read is where the
+loop comes from.
 
 **The second cause is trouble: a failure that is not a refusal.** The
 core not answering (`CoreUnavailable` — after the draw, `Stopped`: the
@@ -893,11 +907,12 @@ actor's thread is gone, every later command answers the same, and
 nothing in the shell starts it again) or answering what the command
 cannot have (`CoreAnsweredOtherwise`, a shell and core out of step,
 the same every time). Neither is cured by asking again, which is what
-the lock rests on, so both causes lock the same way: `unreadable` is
-true while `readRefusal` **or** `trouble` is set, and it is the one
-predicate `acceptsEdits`, the reconcile gate, the session's meta writes
-and the screen read. `_show` clears both. Which of the editor's asks
-lock on trouble after the draw:
+the lock rests on, so every cause locks the same way: `unreadable` is
+true while `readRefusal`, `writeRefusal` (the third cause, below)
+**or** `trouble` is set, and it is the one predicate `acceptsEdits`,
+the reconcile gate, the session's meta writes and the screen read.
+`_show` clears all three. Which of the editor's asks lock on trouble
+after the draw:
 
 ```yaml
 locks, the act lost where it carried one:
@@ -926,14 +941,39 @@ The lock by trouble is logged once at severe, with the error, whose
 one kept. Before the first draw trouble is what it was: "This note
 could not be opened." with Try again.
 
+**The third cause is a write the core will not store: an act refused
+for a reason no read cures.** The core moves the open session before
+it writes the row (`edit_note` in the core's `account/notes.rs`), so an
+edit whose write fails — a full disk, a database that will not write,
+`B050`'s refusal of an import that would wait on history, a record that
+will not decode, all `Internal` — leaves the session holding what the
+row lacks. A read answers the session, so it would show the unstored
+text as kept, and closing the note drops the session and the text with
+it. A cause that sticks refuses every later keystroke the same way. So
+any refused act that is not a read's to cure, nor the account's (the
+first table), locks the editor at once: `writeRefusal` holds the first
+such refusal, **no read is asked**, and the fields keep what they show
+— the unstored text too — selectable, with no region. The shell does
+not branch on `Internal` by name: the lock is the default arm, so a
+failure the core adds later locks too. It is logged once at severe, by
+the failure's case and never its message, which is the core's and may
+name a record. A reconcile read already out when the lock lands draws
+nothing and leaves the lock: it would answer the session's text and
+clear the lock with it. A `refresh` after the locking act repaints the
+runs and does not clear it. Leaving and opening the note again is the
+retry; a fault that has passed by then stores the next write, and what
+the session held is lost at the close unless it was copied out.
+
 The screen follows the lock as it follows the trash: the focus goes,
 the formatting strip closes, and the sentence is said once — "This
 device is no longer signed in, so this note cannot be edited." for
 `NoAccount`, `AccountNotOpen` and `SignedOut`, "This note could not be
-read, so it cannot be edited." for any other refusal, "The app could
-not reach its own core, so this note cannot be edited." for trouble
-(a refusal's sentence wins where both are set), with "What you typed
-last could not be kept." when an act was lost since the last draw. A
+read, so it cannot be edited." for any other refusal of a read, "This
+note could not be saved, so it cannot be edited." for a write the core
+would not store, "The app could not reach its own core, so this note
+cannot be edited." for trouble (a read's refusal wins over the other
+two, and a write's over trouble), with "What you typed last could not
+be kept." when an act was lost since the last draw. A
 tap on the note or a greyed control says it again, and so do the more
 sheet's Delete and Labels, which the lock does not swap out as the
 trash's does. A write the editor's session would send from a sheet left
