@@ -30,7 +30,28 @@ pub enum Exchange {
     Ended(PassOutcome),
     /// The server refused the request as a whole, and will again: 400,
     /// 409, 413, 422.
-    Refused(u16),
+    Refused(Refusal),
+}
+
+/// A refusal of a record call: its status, and the code its
+/// `{"error": ...}` body names.
+pub struct Refusal {
+    pub status: u16,
+    body: Vec<u8>,
+}
+
+impl Refusal {
+    /// The code the body names; `None` for a body that names none, which
+    /// a proxy's refusal is.
+    pub fn code(&self) -> Option<String> {
+        #[derive(serde::Deserialize)]
+        struct Body {
+            error: String,
+        }
+        serde_json::from_slice::<Body>(&self.body)
+            .ok()
+            .map(|body| body.error)
+    }
 }
 
 /// How a blob call came out.
@@ -133,7 +154,10 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             429 | 500..=599 => {
                 Exchange::Ended(PassOutcome::ServerUnavailable { status })
             }
-            _ if REFUSED.contains(&status) => Exchange::Refused(status),
+            _ if REFUSED.contains(&status) => Exchange::Refused(Refusal {
+                status,
+                body: response.body,
+            }),
             _ => return Err(SyncError::UnexpectedStatus { status }),
         })
     }

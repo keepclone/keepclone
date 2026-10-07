@@ -76,20 +76,24 @@ impl Writing<'_> {
         Ok(())
     }
 
-    /// The record deleted here ([`SyncEngine::delete_record`]).
+    /// The record deleted here ([`SyncEngine::delete_record`]): its
+    /// pictures' deletes kept until the server takes the record's, then
+    /// [`store::delete_here`]. A record already deleted here is left as
+    /// it is, its delete already owed.
     pub(crate) fn tombstone(
         &self,
         db: &Connection,
         record_id: &str,
     ) -> Result<(), SyncError> {
-        let Some(mut record) = store::record(db, record_id)? else {
+        let Some(record) = store::record(db, record_id)? else {
             return Ok(());
         };
-        blobs::queue_deletes_of_note(db, self.walker(), record_id)?;
-        store::forget_record(db, record_id)?;
-        record.tombstoned = true;
-        record.due_at = None;
-        store::save_record(db, &record)
+        if record.tombstoned {
+            return Ok(());
+        }
+        let owed = blobs::Owed::OnceTheNoteIsDeleted;
+        blobs::queue_deletes_of_note(db, self.walker(), record_id, owed)?;
+        store::delete_here(db, &record)
     }
 
     /// A copy review's keep-the-copy ([`SyncEngine::write_copy_onto_note`]).

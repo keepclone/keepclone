@@ -784,9 +784,11 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Deletes the note for good, if it stands in the trash as its row
     /// reads in the transaction that writes the tombstone
     /// ([`SyncEngine::checked_write`]): no restore lands between the
-    /// stamp read and the delete. A restore this device has not pulled
-    /// yet is ADR-0013's to answer: an edit reaching a purged note comes
-    /// back as a copy.
+    /// stamp read and the delete. A restore this device has not applied
+    /// yet is the server's to answer: the delete names the newest row of
+    /// the note this device applied, the server refuses it over a newer
+    /// one, and the note is fetched back as the account has it, with no
+    /// notice (ADR-0013).
     ///
     /// [`SyncEngine::checked_write`]: keepclone_sync::SyncEngine::checked_write
     pub fn delete_forever(
@@ -808,8 +810,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
 
     /// Deletes for good every note whose time in the trash is up, as
     /// [`Self::delete_forever`] deletes one: the tombstone, its pictures'
-    /// deletes queued, and the record's delete owed to the next pass
-    /// (ADR-0013). Answers the ids swept, in id order.
+    /// deletes kept until the server takes the note's, and the record's
+    /// delete owed to the next pass, refused like that one's over a row
+    /// this device never applied (ADR-0013). Answers the ids swept, in id
+    /// order.
     ///
     /// **The window, the stamps and the tombstones are one transaction**
     /// ([`SyncEngine::checked_write`]): a restore or a window change a

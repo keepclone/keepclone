@@ -113,7 +113,7 @@ nobody to replay it.*
 
 | Endpoint | Purpose |
 |---|---|
-| `DELETE /sync/records/{recordId}` | whole record: all rows plus tombstone |
+| `DELETE /sync/records/{recordId}?applied_seq=n` | whole record: all rows plus tombstone, refused `record_changed` over a live row above `n` |
 | `POST /sync/snapshots:purge` | specific rows: `{"seqs": [...]}` |
 
 Both are atomic server-side, so a client crash cannot leave a half-deleted

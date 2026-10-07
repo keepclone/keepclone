@@ -14,7 +14,15 @@
 //!
 //! A push for a record the log holds a tombstone for is refused
 //! `record_deleted` on every row, after the shape and before the position
-//! and the room, as the backend orders it. A purge can be made to land
+//! and the room, as the backend orders it.
+//!
+//! A record's `DELETE` names `applied_seq`, and is answered as the
+//! backend answers it: 400 `applied_seq_invalid` without a number of at
+//! least 0; 409 `record_changed`, dropping nothing, while the record holds
+//! a live row above it; otherwise the live rows go, counted, and a
+//! tombstone replaces any older one at the next seq — and a record with
+//! no live row left, a retry among them, answers 0 and spends no seq. Its
+//! answer can be lost after it is carried out. A purge can be made to land
 //! just before the next push is answered: another device deleting the
 //! note between this device's pull and its push. The tombstones can be
 //! collected, as the backend's maintenance collects them once every
@@ -110,6 +118,9 @@ struct State {
     push_status: Option<u16>,
     storage_read_status: Option<u16>,
     lose_next_push_answer: bool,
+    /// The next record delete is carried out and its answer never
+    /// arrives.
+    lose_next_record_delete_answer: bool,
     /// A record another device deletes for good just before the next
     /// push is answered.
     purge_before_next_push: Option<String>,
@@ -405,6 +416,18 @@ impl FakeServer {
         self.0.borrow_mut().lose_next_push_answer = true;
     }
 
+    /// The next record delete is carried out and its answer never
+    /// arrives: the device sends it again.
+    pub fn lose_next_record_delete_answer(&self) {
+        self.0.borrow_mut().lose_next_record_delete_answer = true;
+    }
+
+    /// Another device that has read every row deletes `record_id` for
+    /// good, now.
+    pub fn purge(&self, record_id: &str) {
+        self.0.borrow_mut().purge(record_id);
+    }
+
     /// Another device deletes `record_id` for good between this device's
     /// pull and its push: the purge lands just before the next push is
     /// answered.
@@ -615,6 +638,12 @@ impl Http for FakeServer {
             state.lose_next_push_answer = false;
             return Ok(answer(503, json!({"error": "lost"})));
         }
+        let a_record_delete = request.method == Method::Delete
+            && path.starts_with("/sync/records/");
+        if a_record_delete && state.lose_next_record_delete_answer {
+            state.lose_next_record_delete_answer = false;
+            return Err(Unreachable::AfterHeaders);
+        }
         Ok(response)
     }
 }
@@ -635,7 +664,7 @@ impl State {
             (Method::Post, "/sync/records:fetch") => self.fetch(body),
             (Method::Get, "/account/storage") => self.storage(),
             (Method::Delete, path) if path.starts_with("/sync/records/") => {
-                self.purge(&path["/sync/records/".len()..])
+                self.purge_named(&path["/sync/records/".len()..])
             }
             (method, path) if path.starts_with(BLOBS) => {
                 self.blob_route(method, &path[BLOBS.len()..])
@@ -1230,10 +1259,38 @@ impl State {
         )
     }
 
+    /// A record's `DELETE`, `rest` the path after `/sync/records/`: the
+    /// id, then `?applied_seq=n`.
+    fn purge_named(&mut self, rest: &str) -> Response {
+        let (record_id, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let applied_seq = query
+            .strip_prefix("applied_seq=")
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|seq| *seq >= 0);
+        let Some(applied_seq) = applied_seq else {
+            return answer(400, json!({"error": "applied_seq_invalid"}));
+        };
+        let changed = self.log.iter().any(|row| {
+            row.record_id == record_id && !row.deleted && row.seq > applied_seq
+        });
+        if changed {
+            return answer(409, json!({"error": "record_changed"}));
+        }
+        self.purge(record_id)
+    }
+
+    /// Every live row of the record goes and a tombstone replaces any
+    /// older one; a record with no live row left is answered 0 and spends
+    /// no seq, as the backend answers a retry.
     fn purge(&mut self, record_id: &str) -> Response {
         let before = self.log.len();
-        self.log.retain(|row| row.record_id != record_id);
+        self.log
+            .retain(|row| row.record_id != record_id || row.deleted);
         let purged = before - self.log.len();
+        if purged == 0 {
+            return answer(200, json!({"purged_count": 0}));
+        }
+        self.log.retain(|row| row.record_id != record_id);
         self.last_seq += 1;
         let seq = self.last_seq;
         self.log.push(StoredRow {

@@ -14,6 +14,12 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 
 /**
+ * The `applied_seq` of a device that has applied every row there is: its
+ * delete is never refused as `record_changed`.
+ */
+const val APPLIED_EVERY_ROW = Long.MAX_VALUE
+
+/**
  * Drives the API the way the Flutter client does -- JSON in, JSON out, with
  * the API version declared on every call -- so tests exercise the real wire
  * contract, including its snake_case naming, rather than bypassing
@@ -100,9 +106,29 @@ class ApiTestClient(
     fun pull(token: String, cursor: String? = null): MvcResult =
         postJson("/sync/pull", mapOf("cursor" to mapOf("value" to cursor)), token)
 
-    fun purgeRecord(token: String, recordId: String): MvcResult =
+    /**
+     * Deletes the record for good as a device that has applied its rows
+     * through [appliedSeq]; [APPLIED_EVERY_ROW] for a test whose claim is not
+     * about the refusal.
+     */
+    fun purgeRecord(
+        token: String,
+        recordId: String,
+        appliedSeq: Long,
+    ): MvcResult = purgeRecordNaming(token, recordId, appliedSeq.toString())
+
+    /**
+     * [purgeRecord] with `applied_seq` as the text a client sent, and none at
+     * all for null: what a test of a malformed one needs.
+     */
+    fun purgeRecordNaming(
+        token: String,
+        recordId: String,
+        appliedSeq: String?,
+    ): MvcResult =
         mockMvc.delete("/sync/records/{recordId}", recordId) {
             declareApiVersion()
+            appliedSeq?.let { param("applied_seq", it) }
             header("Authorization", "Bearer $token")
         }.andReturn()
 

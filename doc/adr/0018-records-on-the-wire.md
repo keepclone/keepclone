@@ -11,7 +11,7 @@ built_note: >-
   Android shell syncs through the core (F100), the browser's shell is
   not built (F099)
 decided: 2026-08-01
-revised: [2026-09-16, 2026-09-17, 2026-09-23]
+revised: [2026-09-16, 2026-09-17, 2026-09-23, 2026-10-07]
 rationale:
   - id: r1
     kind: logical
@@ -354,6 +354,21 @@ server would learn the shape of the data model permanently. Do not reach for
 it to make ad-hoc SQL nicer; build the decrypting replica instead.
 
 ## Revisions
+
+- **2026-10-07** — A record's delete names the `seq` its device applied,
+  and is refused over a newer row (`B182`). `DELETE /sync/records/{recordId}`
+  carries `applied_seq`, the newest row of the record its device holds
+  with nothing unread below it, and is refused `record_changed` while
+  the record has a live row above it; the device then fetches the
+  record back. It is the one write that names a position, and the
+  reasoning in "Why uniform append-only" does not reach it: every other
+  write merges, so a stale one converges and refusing it would detect a
+  conflict the merge resolves; a delete merges nothing and destroys
+  every row, so a stale one destroys a change its device never saw — a
+  restore made on another device. The server compares sequence numbers
+  it already holds and reads nothing of the record (ADR-0001); the
+  number is used by the call and stored nowhere (ADR-0012). No push
+  names a `seq` it supersedes (ADR-0027).
 
 - **2026-09-23** — The strip reaches a key put on concurrently (`B090`).
   A note's labels are an add-wins set whose every add is a fresh key

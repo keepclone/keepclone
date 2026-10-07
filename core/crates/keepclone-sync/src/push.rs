@@ -238,6 +238,15 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// checkpoint behind the newest, or as deleted keeps its rows queued:
     /// the same record is stored once there is room or after a pull, and
     /// a deleted one is ended by the tombstone a pull brings.
+    ///
+    /// **An ack contiguous with the cursor raises each record's
+    /// `applied_seq`** to the rows it stored, a record deleted while
+    /// they were out included: nothing of another device's sits between
+    /// the cursor and them, so the device holds every row up to them.
+    /// Without it a Delete forever tapped while the note's own trashing
+    /// is out would be refused by that trashing, and the note would come
+    /// back once. Any other ack raises nothing here; the pull that skips
+    /// those rows does, for a record not deleted.
     fn record_ack(
         &mut self,
         queued: &[OutboxRow],
@@ -246,23 +255,29 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ) -> Result<(), SyncError> {
         let own_sequences = &mut self.own_sequences;
         self.storage.transaction(|db| {
+            let mut cursor = store::cursor(db)?;
+            let contiguous = matches!(
+                (ack.first_seq, ack.last_seq),
+                (Some(first), Some(_)) if first == cursor.cursor + 1
+            );
             for row in queued {
                 let id = &row.client_change_id;
-                if ack.seq_by_client_change_id.contains_key(id) {
-                    retire(db, row)?;
+                let Some(&seq) = ack.seq_by_client_change_id.get(id) else {
+                    continue;
+                };
+                retire(db, row)?;
+                if contiguous {
+                    store::raise_applied_seq(db, &row.record_id, seq, true)?;
                 }
             }
             for (id, reason) in &refusals.for_good {
                 let hold = Some(HoldReason::RejectedPermanently);
                 store::set_hold(db, id, hold, Some(reason))?;
             }
-            let mut cursor = store::cursor(db)?;
-            match (ack.first_seq, ack.last_seq) {
+            match ack.last_seq {
                 // Contiguous with the cursor: nothing interleaved, so the
                 // cursor steps over this device's own rows.
-                (Some(first), Some(last)) if first == cursor.cursor + 1 => {
-                    cursor.cursor = last;
-                }
+                Some(last) if contiguous => cursor.cursor = last,
                 _ => own_sequences
                     .extend(ack.seq_by_client_change_id.values().copied()),
             }

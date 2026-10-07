@@ -744,9 +744,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         })
     }
 
-    /// Deletes a record from the account: nothing of it is sent any more,
-    /// and the next pass asks the server to purge it. A note leaving the
-    /// device owes the delete of every blob it names (ADR-0014 §5).
+    /// Deletes a record from the account: its document leaves this
+    /// device now, nothing of it is sent any more, and the next pass asks
+    /// the server to purge it, naming the newest row of it this device
+    /// applied. The server refuses over a row this device never applied —
+    /// another device's restore — and the record is then fetched back as
+    /// the account has it. A note's pictures are owed their deletes once
+    /// the server has taken the note's (ADR-0014 §5, ADR-0013).
     pub fn delete_record(&mut self, record_id: &str) -> Result<(), SyncError> {
         let (storage, writing) = self.split();
         storage.transaction(|db| writing.tombstone(db, record_id))

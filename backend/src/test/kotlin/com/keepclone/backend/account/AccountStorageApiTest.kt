@@ -1,5 +1,6 @@
 package com.keepclone.backend.account
 
+import com.keepclone.backend.support.APPLIED_EVERY_ROW
 import com.keepclone.backend.support.ApiTestClient
 import com.keepclone.backend.support.PostgresTest
 import org.assertj.core.api.Assertions.assertThat
@@ -84,7 +85,7 @@ class AccountStorageApiTest @Autowired constructor(
         val purged = push(deviceA, longPayload)
         push(deviceA, shortPayload)
 
-        api.purgeRecord(deviceA, purged)
+        api.purgeRecord(deviceA, purged, APPLIED_EVERY_ROW)
 
         // The tombstone the purge leaves behind is a row that costs nothing
         // and is counted as nothing: the count is over versions carrying

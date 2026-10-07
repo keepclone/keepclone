@@ -1,5 +1,5 @@
 //! The sync tables, read and written inside a transaction the caller
-//! holds. The schema is migrations 0002 to 0006 and 0008 in
+//! holds. The schema is migrations 0002 to 0006, 0008 and 0009 in
 //! `keepclone-storage`; what every column means is here.
 //!
 //! ```yaml
@@ -13,9 +13,14 @@
 //!                  knows of and of the deltas it pushed since; whether
 //!                  this device created the record; a note owing a
 //!                  compaction or a fetch of its rows; an account
-//!                  record owing a cut; and a note awaiting the log
+//!                  record owing a cut; a note awaiting the log
 //!                  read again after a rejoin (awaiting_reread, written
-//!                  and read only by the four functions that name it)
+//!                  and read only by the four functions that name it);
+//!                  the seq of the newest row of it this device applied
+//!                  (applied_seq) and, once deleted here, the lowest
+//!                  row of it the device held without applying
+//!                  (unapplied_seq): what its delete names
+//!                  ([`RecordRow::delete_names`])
 //! sync_outbox:     rows sealed and not yet stored, in position order;
 //!                  queued, or held with a reason; a checkpoint that
 //!                  cuts its record's history says so
@@ -60,14 +65,27 @@ pub struct RecordRow {
     /// A note checkpoint was stored: the local document may drop what
     /// the horizon leaves out once nothing of it is owed or open.
     pub compact_due: bool,
-    /// A fork reset the note from its checkpoint: every row the server
-    /// holds of it is fetched again, since rows pulled before the
-    /// checkpoint went with the state they were imported into.
+    /// Every row the server holds of the record is owed a fetch. On a
+    /// live note, a fork reset it from its checkpoint, and rows pulled
+    /// before the checkpoint went with the state they were imported
+    /// into. On a record deleted here, the server refused its delete
+    /// over a newer row ([fetch owed], [`RecordRow::is_fetch_owed`]).
     pub refetch_due: bool,
     /// A write removed a name from this account record: the next
     /// checkpoint it seals carries the state with nothing behind it, and
     /// its push takes the older rows off the server.
     pub cut_due: bool,
+    /// The seq of the newest row of the record this device has applied:
+    /// imported into the document, or written here and stored. `None`
+    /// for a record nothing of which has applied since it was created or
+    /// reset. Raised only where every row of the record below it is in
+    /// the document, held, or waiting (`apply.rs`, `push.rs`).
+    pub applied_seq: Option<i64>,
+    /// For a record deleted here: the lowest row of it that was held in
+    /// the quarantine or waiting on history when the delete forgot them,
+    /// which its delete may not name; 1, the first seq there is, for a
+    /// note deleted while it still owed a fork's refetch.
+    pub unapplied_seq: Option<i64>,
 }
 
 impl RecordRow {
@@ -89,14 +107,40 @@ impl RecordRow {
             compact_due: false,
             refetch_due: false,
             cut_due: false,
+            applied_seq: None,
+            unapplied_seq: None,
         }
+    }
+
+    /// The `applied_seq` this record's delete names: the newest row
+    /// applied, below the lowest one held without applying. Too low is
+    /// safe — the server refuses and the record is fetched back; too high
+    /// would let the server purge a row the device never saw.
+    pub fn delete_names(&self) -> i64 {
+        let applied = self.applied_seq.unwrap_or(0);
+        match self.unapplied_seq {
+            Some(unapplied) => applied.min(unapplied - 1).max(0),
+            None => applied,
+        }
+    }
+
+    /// Deleted here, its delete not yet answered: no document, nothing
+    /// owed, and the server's purge the next pass asks for.
+    pub fn is_deleted_here(&self) -> bool {
+        self.tombstoned && !self.refetch_due
+    }
+
+    /// Deleted here and refused over a newer row: the record's rows are
+    /// owed a fetch, which brings it back as the account has it.
+    pub fn is_fetch_owed(&self) -> bool {
+        self.tombstoned && self.refetch_due
     }
 }
 
 const RECORD_COLUMNS: &str = "record_id, type, document, exported_version, \
      delivered_version, has_checkpoint, due_at, tombstoned, \
      newest_min_write, checkpoint_bytes, deltas_bytes, created_here, \
-     compact_due, refetch_due, cut_due";
+     compact_due, refetch_due, cut_due, applied_seq, unapplied_seq";
 
 fn record_from(
     row: &Row<'_>,
@@ -117,6 +161,8 @@ fn record_from(
         compact_due: row.get(12)?,
         refetch_due: row.get(13)?,
         cut_due: row.get(14)?,
+        applied_seq: row.get(15)?,
+        unapplied_seq: row.get(16)?,
     })
 }
 
@@ -214,10 +260,12 @@ pub fn mark_cut_due(db: &Connection, record_id: &str) -> Result<(), SyncError> {
     Ok(())
 }
 
+/// Every record owing a fetch of its rows, in id order: a note a fork
+/// reset, and a record whose delete was refused over a newer row.
 pub fn records_to_refetch(db: &Connection) -> Result<Vec<String>, SyncError> {
     let mut statement = db.prepare(
         "SELECT record_id FROM sync_records WHERE refetch_due = 1 \
-         AND tombstoned = 0 ORDER BY record_id",
+         ORDER BY record_id",
     )?;
     let rows = statement.query_map([], |row| row.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -284,13 +332,120 @@ pub fn holds_records(db: &Connection) -> Result<bool, SyncError> {
     )?)
 }
 
-pub fn tombstoned_records(db: &Connection) -> Result<Vec<String>, SyncError> {
-    let mut statement = db.prepare(
-        "SELECT record_id FROM sync_records WHERE tombstoned = 1 \
-         ORDER BY record_id",
+/// Every record deleted here whose delete is owed, in id order, with the
+/// `applied_seq` that delete names ([`RecordRow::delete_names`]).
+pub fn deletes_owed(db: &Connection) -> Result<Vec<(String, i64)>, SyncError> {
+    let sql = format!(
+        "SELECT {RECORD_COLUMNS} FROM sync_records WHERE tombstoned = 1 \
+         AND refetch_due = 0 ORDER BY record_id"
+    );
+    let mut statement = db.prepare(&sql)?;
+    let rows = statement.query_map([], record_from)?;
+    let records: Vec<RecordRow> = rows.collect::<Result<_, _>>()?;
+    Ok(records
+        .into_iter()
+        .map(|record| {
+            let names = record.delete_names();
+            (record.record_id, names)
+        })
+        .collect())
+}
+
+/// The record deleted here, in the caller's transaction: what is owed,
+/// held or waiting of it goes, and the row stays tombstoned with no
+/// document and the two seqs its delete names. Every way a record is
+/// deleted on this device goes through here; a note's pictures are its
+/// caller's (`checked.rs`).
+///
+/// **Data leaves the device here, not on the server's answer**: the
+/// document goes now, and a refused delete brings the record back by a
+/// fetch rather than from anything kept (the maintainer, 2026-09-29).
+pub fn delete_here(
+    db: &Connection,
+    record: &RecordRow,
+) -> Result<(), SyncError> {
+    // A note a fork reset still owes the fetch of the rows the reset
+    // dropped, a restore below the checkpoint among them, and any of
+    // them may be unapplied: its delete names 0 whatever applied or is
+    // acked later, is refused over any live row, and fetches the note
+    // back once.
+    let unapplied = if record.refetch_due {
+        Some(1)
+    } else {
+        lowest_unapplied(db, &record.record_id)?
+    };
+    forget_record(db, &record.record_id)?;
+    let deleted = RecordRow {
+        tombstoned: true,
+        created_here: record.created_here,
+        applied_seq: record.applied_seq,
+        unapplied_seq: unapplied,
+        ..RecordRow::new(&record.record_id, &record.record_type)
+    };
+    save_record(db, &deleted)
+}
+
+/// The lowest row of the record held in the quarantine or waiting on
+/// history: rows the server holds that this device has not applied.
+fn lowest_unapplied(
+    db: &Connection,
+    record_id: &str,
+) -> Result<Option<i64>, SyncError> {
+    Ok(db.query_row(
+        "SELECT min(seq) FROM (\
+             SELECT seq FROM sync_quarantine WHERE record_id = ?1 \
+             UNION ALL SELECT seq FROM sync_waiting WHERE record_id = ?1)",
+        params![record_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// The row at `seq` of the record applied: its `applied_seq` rises to
+/// it. A record deleted here is left alone, since a row of it dropped
+/// unread may sit below (`apply.rs`); `including_deleted_here` is the
+/// one exception, an ack contiguous with the cursor (`push.rs`), where
+/// nothing of anyone else's can.
+pub fn raise_applied_seq(
+    db: &Connection,
+    record_id: &str,
+    seq: i64,
+    including_deleted_here: bool,
+) -> Result<(), SyncError> {
+    db.execute(
+        "UPDATE sync_records SET applied_seq = max(coalesce(applied_seq, 0), \
+             ?2) \
+         WHERE record_id = ?1 \
+             AND (tombstoned = 0 OR (?3 AND refetch_due = 0))",
+        params![record_id, seq, including_deleted_here],
     )?;
-    let rows = statement.query_map([], |row| row.get(0))?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    Ok(())
+}
+
+/// Whether the record is deleted here, its delete owed or refused; read
+/// without its document.
+pub fn is_tombstoned(
+    db: &Connection,
+    record_id: &str,
+) -> Result<bool, SyncError> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sync_records \
+             WHERE record_id = ?1 AND tombstoned = 1)",
+        params![record_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// The record's delete was refused over a newer row: [fetch owed].
+pub fn owe_fetch_of_deleted(
+    db: &Connection,
+    record_id: &str,
+) -> Result<(), SyncError> {
+    db.execute(
+        "UPDATE sync_records SET refetch_due = 1 \
+         WHERE record_id = ?1 AND tombstoned = 1",
+        params![record_id],
+    )?;
+    Ok(())
 }
 
 pub fn save_record(
@@ -302,9 +457,9 @@ pub fn save_record(
              exported_version, delivered_version, has_checkpoint, due_at, \
              tombstoned, newest_min_write, checkpoint_bytes, \
              deltas_bytes, created_here, compact_due, refetch_due, \
-             cut_due) \
+             cut_due, applied_seq, unapplied_seq) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, \
-             ?14, ?15) \
+             ?14, ?15, ?16, ?17) \
          ON CONFLICT (record_id) DO UPDATE SET type = excluded.type, \
              document = excluded.document, \
              exported_version = excluded.exported_version, \
@@ -317,7 +472,9 @@ pub fn save_record(
              created_here = excluded.created_here, \
              compact_due = excluded.compact_due, \
              refetch_due = excluded.refetch_due, \
-             cut_due = excluded.cut_due",
+             cut_due = excluded.cut_due, \
+             applied_seq = excluded.applied_seq, \
+             unapplied_seq = excluded.unapplied_seq",
         params![
             record.record_id,
             record.record_type,
@@ -334,6 +491,8 @@ pub fn save_record(
             record.compact_due,
             record.refetch_due,
             record.cut_due,
+            record.applied_seq,
+            record.unapplied_seq,
         ],
     )?;
     Ok(())

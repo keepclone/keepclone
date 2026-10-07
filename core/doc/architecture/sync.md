@@ -85,7 +85,7 @@ open, whose header is malformed, whose `type` it does not know, or whose
 
 ## The tables
 
-Steps 0002 to 0008 of `keepclone-storage`'s migration list;
+Steps 0002 to 0009 of `keepclone-storage`'s migration list;
 `src/store.rs` says what every column means, `src/blobs.rs` the
 blob tables' and `src/note_index.rs` the index's.
 
@@ -98,7 +98,11 @@ sync_records:    one row per record: its type, its document as local
                  (what the checkpoint rule compares), created_here,
                  compact_due, refetch_due, cut_due; awaiting_reread, a
                  note a rejoin owes a verdict on (step 0008;
-                 [below](#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains))
+                 [below](#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains));
+                 applied_seq, the newest row of the record applied here,
+                 and unapplied_seq, the lowest row a delete here forgot
+                 unread — what the record's delete names (step 0009;
+                 [below](#a-notes-delete-is-stored-state-not-a-step-of-the-pass))
 sync_outbox:     sealed rows in the order they were sealed: kind,
                  envelope, the version they export through, the
                  pulled_through_seq a checkpoint carries, cuts_history,
@@ -114,8 +118,10 @@ sync_notices:    the copies a fork made, until the shell acknowledges
                  them: copy id, note id, cause
 blobs,           a note's pictures on this device: what the account
 blob_contents,   holds at each address, the sealed bytes themselves, and
-blob_deletes:    the addresses this device owes a delete of. Step 0005,
-                 and column by column in `src/blobs.rs`
+blob_deletes:    the addresses this device owes a delete of, and for one
+                 of a note deleted here the note whose own delete it
+                 waits on (waits_on, step 0009). Step 0005, and column
+                 by column in `src/blobs.rs`
                  ([`attachments.md`](attachments.md))
 note_index,      what each closed note says, derived from its row: the
 note_index_      Note as JSON and its updated_at, and the addresses it
@@ -160,7 +166,11 @@ SD  sync_pass
                       this device owes; first, so on a full account the
                       room a delete frees is free before the edit's
                       version asks for it (ADR-0014 §5)
- 3 send deletes       DELETE /sync/records/{id} for each tombstoned record
+ 3 send deletes       DELETE /sync/records/{id}?applied_seq=n for each
+                      record deleted here; taken, it is forgotten and its
+                      pictures' deletes are owed, and sent at once;
+                      refused record_changed, it owes a fetch (step 5)
+                      ([below](#a-notes-delete-is-stored-state-not-a-step-of-the-pass))
  4 pull to drain      page by page; each page's effects and the cursor in
                       one transaction; a tombstone forgets its record,
                       after keeping an edit this device owes of a note
@@ -177,8 +187,12 @@ SD  sync_pass
                       record's waiting rows are imported again whenever a
                       row of it applies; every row but a tombstone clears
                       its record's rejoin mark, and a pull that drains
-                      ends each note still marked as a tombstone would
- 5 refetch            records:fetch every note a fork reset
+                      ends each note still marked as a tombstone would;
+                      a row of a record deleted here is dropped
+ 5 refetch            records:fetch every note a fork reset, and every
+                      record whose delete was refused: that one is
+                      forgotten and its rows applied as for a record
+                      never held, in one transaction, counted as received
  6 account records    adopt and republish; a purged id repaired; one
                       active label per name
  7 open records due   every record a shell holds open owes its edit now,
@@ -270,7 +284,9 @@ nothing a push does.
 records `upgrade_required` with the app version, and no pass runs until
 the version changes; 401 records `signed_out` until `set_token`; 429 and
 5xx end the pass with everything queued; 400, 409, 413 or 422 on a push
-hold the batch `refused-whole-request`; anything else is
+hold the batch `refused-whole-request`, and on a record's delete end the
+record here — save a 409 whose body names `record_changed`, which a
+refusal carries for the step to read (`Refusal::code`); anything else is
 `SyncError::UnexpectedStatus`. `Unreachable` ends the pass as offline:
 no route, a refused connection, a body cut off, or a request bound
 that expired
@@ -858,14 +874,101 @@ copy. What that loses is what one round trip over the bridge holds,
 and the editor closes saying so (ADR-0013, "What the copy keeps is what
 the core took"; `application-api.md`).
 
-`forget_record`'s other caller, `pass.rs`'s delete step, is this
-device's own delete forever answered by the server, and makes no copy:
-the person here asked for it. An account record's tombstone makes none
-either. A delta this device pushes after the tombstone reached the
-server — the purge landing between this device's pull and its push, or
-an exit flush that pushes without pulling — is refused `record_deleted`
-and stays owed, so the tombstone the next pull brings finds it here
-(the next section).
+`forget_record`'s other callers are this device's own delete:
+`store::delete_here`, which takes the document when the person deletes, and
+`pass.rs`'s delete step and `fetch.rs`'s refetch, which forget the row
+that is left once the server answers. None makes a copy: the person here
+asked for the delete, and a note whose delete is refused comes back from
+the account, not from anything kept
+([below](#a-notes-delete-is-stored-state-not-a-step-of-the-pass)). An
+account record's tombstone makes none either. A delta this device
+pushes after the tombstone reached the server — the purge landing
+between this device's pull and its push, or an exit flush that pushes
+without pulling — is refused `record_deleted` and stays owed, so the
+tombstone the next pull brings finds it here (the section after next).
+
+## A note's delete is stored state, not a step of the pass
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/pass.rs
+    - core/crates/keepclone-sync/src/checked.rs
+    - core/crates/keepclone-sync/src/apply.rs
+    - core/crates/keepclone-sync/src/fetch.rs
+    - core/crates/keepclone-sync/src/blobs.rs
+```
+
+A delete forever, or the trash's sweep, reaches the server only with
+this device's next pass, which on a phone can be hours later; another
+device's restore pushed in between would be among the rows the `DELETE`
+drops, with no copy anywhere. So the `DELETE` names `applied_seq` and
+the server refuses it over a newer row
+([`wire-contract.md`](../../../doc/architecture/wire-contract.md#a-records-delete-is-the-one-write-refused-over-a-newer-row)).
+The obvious way to build the device's side — keep the note until the
+answer, send the delete before the pull, act on the answer in the same
+step — is wrong twice: no step may hold the database while it waits on
+the network, and the app can be killed between any two steps, so a rule
+that holds only because one step runs before another does not hold.
+Each state is a row of the record, and each answer is one transaction
+that reads that row first:
+
+```text
+SC  a record's way out (each arrow one transaction; a call goes between
+    two, never inside one)
+
+ live --delete_record (Delete forever, sweep, a merged account
+        record)--> [deleted here]
+   tombstoned, refetch_due = 0, document empty, outbox, held and
+   waiting rows gone; applied_seq kept, unapplied_seq = the lowest
+   held or waiting row; its pictures' deletes kept, waiting on it
+ [deleted here] --DELETE answered-->
+   200 (any count), or a refusal but record_changed --> forgotten; its
+                                     pictures' deletes owed, sent at once
+   409 record_changed              --> [fetch owed]: refetch_due = 1
+ [fetch owed] --records:fetch answered-->
+   rows of it  --> forgotten, then applied as for a record never held:
+                   the note as the account has it, counted as received;
+                   its pictures' deletes dropped once a row of it applies
+   a tombstone, or nothing --> gone; its pictures' deletes owed
+ either state --a tombstone pulled--> gone; its pictures' deletes owed
+```
+
+**What the delete names may be too low, never too high.** Too low, the
+server refuses and the note is fetched back once more; too high, the
+server purges a row the device never saw. So `applied_seq` rises only
+where every row of the record below it is in the document, held, or
+waiting: a pulled row imported, a waiting or held row that applies
+later, a row an account record's cut let go, a pull's own-row skip
+(by change id or by `seq`), and an ack contiguous with the cursor. A
+fork's reset and a rebuild on a cut start it again from nothing, and a
+note deleted while it still owes the fork's refetch names 0: the rows
+the reset dropped are unread, a restore below the checkpoint perhaps
+among them, whatever applied after it. The
+delete names the lower of it and the row below the lowest it held
+unread, which the delete is the moment to read, since it forgets them.
+A row pulled for a record deleted here is dropped, not held, and raises
+nothing; the delete's answer decides, and a refusal's fetch brings every
+row. The one raise of a record already deleted here is the contiguous
+ack: a Delete forever tapped while the note's own trashing is in flight
+would otherwise be refused by that trashing. A non-contiguous ack raises
+nothing, because another device's row may sit between.
+
+**A note's pictures wait for its delete.** The server may refuse it, and
+the note has to come back with its pictures, so their deletes are kept
+with the note's id and not sent until the delete is taken — and then in
+the same pass, after the record deletes and before the pull
+(ADR-0014 §5). The free counts a kept delete as owed, so a picture whose
+only copy is this device's keeps its bytes until the note is back or
+gone for good ([`attachments.md`](attachments.md)).
+
+`fork.rs`'s `deleted_elsewhere` relies on the first state, not on any
+order: a record deleted here has no document, no outbox and no
+`due_at`, and refuses writes, so whatever tombstone reaches it finds no
+note to copy. The exit flush sends no delete; the next pass does. A
+note whose newer row this device holds in the quarantine is refused the
+same way, and its rows go back to the quarantine with the fetch; what the
+device shows and says meanwhile is not settled here.
 
 ## `record_deleted` is answered by a pull, and held only when the pull cannot end it
 
@@ -1248,8 +1351,9 @@ trait.
 `core/crates/keepclone-core/tests/live_sync.rs` (the settings record: the
 wire's own cases), `live_convergence.rs` (every record as a document:
 the convergence table, labels, device names, bootstrap, the horizon, an
-exit flush refused `record_deleted` coming back as a copy, and a rejoin
-after a purge whose tombstone was collected)
+exit flush refused `record_deleted` coming back as a copy, a delete
+refused `record_changed` over a restore, and a rejoin after a purge whose
+tombstone was collected)
 and `live_attachments.rs` (the blob store's three calls), over the
 shared `tests/live_support/`. Every test is `#[ignore]`, reads
 `KEEPCLONE_SERVER_URL` and fails when it is unset or the server does not

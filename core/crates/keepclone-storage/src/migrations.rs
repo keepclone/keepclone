@@ -164,6 +164,14 @@ const MIGRATIONS: &[&str] = &[
     // it yet.
     "ALTER TABLE sync_records \
         ADD COLUMN awaiting_reread INTEGER NOT NULL DEFAULT 0",
+    // 0009: what a record's delete names (keepclone-sync's store.rs and
+    // blobs.rs say what the columns mean): the newest row of each record
+    // this device has applied and, for one deleted here, the lowest row of
+    // it the device held without applying; and the record a picture's
+    // delete waits on, until the server has taken that record's delete.
+    "ALTER TABLE sync_records ADD COLUMN applied_seq INTEGER; \
+    ALTER TABLE sync_records ADD COLUMN unapplied_seq INTEGER; \
+    ALTER TABLE blob_deletes ADD COLUMN waits_on TEXT",
 ];
 
 /// The version a freshly migrated file carries.

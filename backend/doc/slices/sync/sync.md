@@ -33,6 +33,20 @@ that checkpoint's compaction already deleted deltas the new one lacks.
 **The position is never stored**; kept, it would record how far behind each
 writer was.
 
+**A record's delete is refused over a row its device never applied.**
+`purgeRecord` takes the `applied_seq` the device names and, under the
+account lock and before it deletes anything, asks `holdsLiveRowAbove` —
+`seq` and `deleted`, nothing else. A live row above it is
+`RecordChangedException`, a 409 `record_changed`, and nothing is
+dropped; the tombstone is never such a row, so a retried delete answers
+0 and spends no `seq`. The number is compared and dropped, stored and
+logged nowhere (`../../architecture/api.md`). `SyncController` maps
+that refusal, and the 400 `applied_seq_invalid`, onto the
+`{"error": ...}` body itself, with handlers of its own: mapped in
+`config/`'s `ApiExceptionHandler`, they would be the first arrow into
+this slice
+([ADR-0025](../../../../doc/adr/0025-backend-slices-own-their-tables.md)).
+
 **A push is idempotent**, on `(account_id, client_change_id)` with
 `on conflict do nothing returning`, and it answers with the `seq` range it
 occupied so a client can tell its own writes from a sibling's.

@@ -103,7 +103,11 @@ so "work laptop" is not something the server gets to read.
   the push can compact the record's deltas at or below it. The push uses it
   and nothing stores it: a dump holds no per-row trace of how current each
   writer was, and a host logging requests learns nothing from it that the
-  same device's pull cursor did not already tell it.
+  same device's pull cursor did not already tell it. A record's delete
+  carries `applied_seq`, the newest row of that record its device had
+  applied, so the server can refuse it over a newer one; it is compared
+  and dropped the same way, stored and logged nowhere, and says less than
+  the cursor the same device pulls with.
 - **When a change was made.** No timestamp is stored on a log row at all
   ([ADR-0012](adr/0012-blind-append-only-log.md)) — a per-write timestamp is
   a precise activity timeline (working hours, sleep, timezone, holidays) and

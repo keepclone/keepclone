@@ -328,6 +328,29 @@ data class PurgeResponse(
 )
 
 /**
+ * The query parameter a record's delete names the newest row of the record
+ * its device applied with: `DELETE /sync/records/{recordId}?applied_seq=n`.
+ * A parameter rather than a body, because a `DELETE`'s body has no meaning
+ * in HTTP and a proxy may drop it.
+ */
+const val APPLIED_SEQ = "applied_seq"
+
+/**
+ * A 409 on a record's delete: the record holds a live row above the
+ * `applied_seq` the delete named, a change its device never applied --
+ * most often a restore another device pushed. Nothing is dropped, and the
+ * device fetches the record back (`doc/adr/0018-records-on-the-wire.md`'s
+ * revision of 2026-10-07).
+ */
+const val RECORD_CHANGED = "record_changed"
+
+/**
+ * A 400 on a record's delete: `applied_seq` missing, not a number, or
+ * negative.
+ */
+const val APPLIED_SEQ_INVALID = "applied_seq_invalid"
+
+/**
  * Records to fetch by id, bypassing the cursor.
  *
  * The ids are opaque to the server. A client derives or remembers them; that

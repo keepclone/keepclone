@@ -84,14 +84,18 @@ fn only_a_tombstone(devices: &TwoDevices, note_id: &str) -> bool {
     rows.len() == 1 && rows[0].deleted && rows[0].content_json.is_none()
 }
 
-/// How many deletes of the record the account was sent.
+/// How many deletes of the record the account was sent, whatever seq
+/// each named.
 fn deletes_sent(devices: &TwoDevices, note_id: &str) -> usize {
     let path = format!("/sync/records/{note_id}");
     devices
         .server
         .requests()
         .iter()
-        .filter(|(method, sent)| *method == Method::Delete && *sent == path)
+        .filter(|(method, sent)| {
+            let sent_path = sent.split_once('?').map_or(&sent[..], |at| at.0);
+            *method == Method::Delete && sent_path == path
+        })
         .count()
 }
 

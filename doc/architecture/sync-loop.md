@@ -14,11 +14,15 @@ when to ask for a pass
 ```
 SyncEngine::sync_pass()
   1. retry quarantine   -> what earlier passes could not apply, oldest first
-  2. send deletes       -> a record deleted here is purged there
+  2. send deletes       -> a record deleted here is purged there, naming
+                           the newest row of it this device applied; one
+                           refused over a newer row is owed a refetch
   3. pull to drain      -> apply each row or hold it; the cursor persisted
                            with each page's effects; a note behind the
-                           horizon forks
-  4. refetch            -> the rows of every note a fork reset
+                           horizon forks; a row of a record deleted here
+                           is dropped
+  4. refetch            -> the rows of every note a fork reset, and of
+                           every record whose delete was refused
   5. account records    -> a losing labels or devices record merged into
                            the one the settings point at; one active
                            label per name
@@ -59,6 +63,17 @@ which pulls before it pushes. A record the pull does not end — its
 tombstone was already behind this device's cursor — is held
 `rejected-permanently` under that code, since the server refuses the
 same rows for as long as the tombstone lives.
+
+**A delete refused as `record_changed`** — the record holds a row this
+device never applied, a restore made elsewhere since it last pulled — is
+never sent again as it was. The record, already gone from this device
+with its document, owes a refetch instead: step 4 fetches its rows and
+applies them as for a record never held, so it comes back as the account
+has it, counted as received, with no notice. Each state on the way is a
+row of the record and not a place in this order, so a pass cut off
+anywhere resumes from it, and a row pulled meanwhile for the record is
+dropped: the delete's answer decides
+([`deletion.md`](deletion.md), [`core/doc/architecture/sync.md`](../../core/doc/architecture/sync.md#a-notes-delete-is-stored-state-not-a-step-of-the-pass)).
 
 ## When an edit is sealed
 

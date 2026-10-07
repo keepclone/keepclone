@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-09-13, 2026-09-14]
+revised: [2026-09-13, 2026-09-14, 2026-10-07]
 rationale:
   - id: r1
     kind: empirical
@@ -436,3 +436,15 @@ that makes deletion load-bearing is
 device is [ADR-0013](0013-deletion-via-tombstone-and-purge.md)'s deletion.
 The division of labour — the client decides, the server executes blind —
 is [ADR-0001](0001-server-never-reads-note-content.md)'s.
+
+## Revisions
+
+- **2026-10-07** — **A note deleted here owes its pictures' deletes once
+  its record's delete is accepted** (`B182`), not when it leaves the
+  device: the server may refuse that delete, and the note has to come
+  back with its pictures. Until then the deletes are kept and not sent,
+  and a picture whose only copy is here keeps its bytes (§8's free
+  counts a kept delete as owed). A note whose tombstone is pulled owes
+  them at once, as before: the account has already taken that delete.
+  §5's order — deletes before anything else sent — holds for every
+  delete that is owed.

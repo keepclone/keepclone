@@ -3,8 +3,9 @@
 //! (`doc/design-notes/2026-09-16-one-core-thin-shells.md`), labels and
 //! device names, a fresh device's bootstrap, a device back from behind
 //! the horizon, an edit sent after another device deleted its note for
-//! good, and a device enrolling again after a purge whose tombstone the
-//! backend collected while it was away.
+//! good, a delete refused over a restore this device never applied, and
+//! a device enrolling again after a purge whose tombstone the backend
+//! collected while it was away.
 //!
 //! Every test is `#[ignore]`d, because each needs a backend: bring up a
 //! stack of your own as `backend/README.md` says, never the shared one —
@@ -52,7 +53,11 @@ struct Pair {
 
 impl Pair {
     async fn new() -> Self {
-        let live = LiveAccount::create().await;
+        Self::new_on(&LiveAccount::create().await).await
+    }
+
+    /// Two devices of `live`, for a test that enrols another later.
+    async fn new_on(live: &LiveAccount) -> Self {
         let laptop_clock = TestClock::at(DAY_ZERO);
         let phone_clock = TestClock::at(DAY_ZERO);
         let laptop_file = live.enrol("laptop").await;
@@ -727,6 +732,44 @@ async fn an_edit_flushed_after_a_purge_elsewhere_comes_back_as_a_copy() {
     phone_clock.advance(CADENCE);
     pass(&mut phone).await;
     assert_eq!(text_of(&mut phone, &copy_id), "list bread");
+}
+
+/// The phone deletes the note for good and runs no pass; the laptop,
+/// not having heard, changes it — a restore, to the server — and pushes.
+/// The phone's delete names the newest row it applied, the backend
+/// refuses it `record_changed` and drops nothing, and the phone fetches
+/// the note back as the account has it, saying nothing.
+#[tokio::test]
+#[ignore = "needs a backend: KEEPCLONE_SERVER_URL"]
+async fn a_delete_refused_over_a_restore_leaves_the_note_on_both_devices() {
+    let live = LiveAccount::create().await;
+    let mut pair = Pair::new_on(&live).await;
+    let id = shared_note(&mut pair, &["milk"]).await;
+    pair.phone.delete_record(&id).unwrap();
+    in_note(&mut pair.laptop, &id, |laptop| {
+        type_text(laptop, &id, 4, " and eggs")
+    });
+    pair.laptop_clock.advance(CADENCE);
+    pass(&mut pair.laptop).await;
+
+    pair.phone_clock.advance(CADENCE);
+    pass(&mut pair.phone).await;
+
+    assert_eq!(text_of(&mut pair.phone, &id), "milk and eggs");
+    assert!(pair.phone.fork_notices().unwrap().is_empty());
+    let log = live.enrol("observer").await.log().await;
+    let under_id: Vec<&Value> =
+        log.iter().filter(|row| row["record_id"] == id).collect();
+    assert!(!under_id.is_empty());
+    assert!(
+        under_id.iter().all(|row| row["deleted"] == false),
+        "{under_id:?}"
+    );
+    pair.converge().await;
+    for device in [&mut pair.laptop, &mut pair.phone] {
+        assert_eq!(text_of(device, &id), "milk and eggs");
+        assert_eq!(device.notes().unwrap().len(), 1);
+    }
 }
 
 /// A note the editor holds open reaches the other device, over the wire

@@ -39,7 +39,9 @@ use crate::blobs::{self, BlobState};
 use crate::engine::{CheckpointPolicy, SyncEngine};
 use crate::http::{Answer, BlobExchange};
 use crate::note_index::{self, Walker};
-use crate::pass::{Out as RecordOut, RecordPlan, RecordStep};
+use crate::pass::{
+    AfterBlobDeletes, Out as RecordOut, Pulling, RecordPlan, RecordStep,
+};
 use crate::ports::{Clock, Http, Method, Request};
 use crate::status::{AccountState, PassOutcome};
 use crate::store;
@@ -465,28 +467,40 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 
     /// The deletes this device owes, first in a sync (ADR-0014 §5), read
     /// once as the stage starts: a picture removed while they go out is
-    /// deleted in the next pass.
+    /// deleted in the next pass. The stage runs twice: before the record
+    /// deletes, and after them for the pictures of a note whose delete
+    /// the server has just taken — still before the pull and the push.
     pub(crate) fn start_blob_deletes(
         &mut self,
         plan: RecordPlan,
+        then: AfterBlobDeletes,
     ) -> Result<RecordStep, SyncError> {
         let owed = self.storage.transaction(blobs::owed_deletes)?;
-        self.next_blob_delete(plan, owed.into())
+        self.next_blob_delete(plan, owed.into(), then)
     }
 
     fn next_blob_delete(
         &mut self,
         plan: RecordPlan,
         mut owed: VecDeque<String>,
+        then: AfterBlobDeletes,
     ) -> Result<RecordStep, SyncError> {
         let Some(address) = owed.pop_front() else {
-            return self.start_record_deletes(plan);
+            return match then {
+                AfterBlobDeletes::RecordDeletes => {
+                    self.start_record_deletes(plan)
+                }
+                AfterBlobDeletes::Pull => {
+                    self.pull_next_page(plan, Pulling::ForThePass)
+                }
+            };
         };
         let path = blob_path(&address)?;
         let request = self.blob_request(Method::Delete, &path, Vec::new());
         let out = RecordOut::BlobDelete {
             address,
             rest: owed,
+            then,
         };
         Ok(self.park_record(plan, out, request))
     }
@@ -502,6 +516,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         plan: RecordPlan,
         address: &str,
         rest: VecDeque<String>,
+        then: AfterBlobDeletes,
         answer: Answer,
     ) -> Result<RecordStep, SyncError> {
         match self.blob_answer(answer)? {
@@ -515,7 +530,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         }
         self.storage
             .transaction(|db| blobs::settle_delete(db, address))?;
-        self.next_blob_delete(plan, rest)
+        self.next_blob_delete(plan, rest, then)
     }
 
     /// A drawing is waiting on this address: one download now, and the

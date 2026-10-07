@@ -90,7 +90,9 @@ blobs:          one row per address this device has sealed or pulled:
                 state (pending | confirmed | deleted_on_account),
                 size_bytes, sealed_at, too_large
 blob_contents:  address -> bytes
-blob_deletes:   the addresses this device owes the account
+blob_deletes:   the addresses this device owes the account, and for a
+                note deleted here the note whose own delete each waits
+                on (waits_on)
 ```
 
 Rows rather than files beside the database: one code path natively and
@@ -392,7 +394,8 @@ the question from the record instead.
 SD  transfer_pass
 
  free      every row no note names any more, and the account is owed no
-           delete of, loses its row and its bytes
+           delete of — one waiting on its note's delete counts as owed —
+           loses its row and its bytes
  upload    what a note names and the account has not stored, oldest
            first; nothing at all while the account is full
  download  what the notes name and this device holds no bytes for, once
@@ -407,6 +410,18 @@ full account the room a delete frees has to be free before the edit's
 version asks for it. Two acts delete — a local write that drops an entry,
 and a note leaving the device — and applying a version from the account
 deletes nothing.
+
+**A note deleted here owes its pictures' deletes once the server takes
+the note's own**, not when it leaves the device: the server refuses that
+delete over a restore this device never saw, and the note then comes back
+naming the same pictures. Until then the deletes are kept, waiting on the
+note, and not sent; taken, they go in the same pass, after the record
+deletes and still before the pull and the push; a row of the note that
+applies again drops them. A pending picture keeps its only copy all the
+while, because the free counts a kept delete as owed. A note whose
+tombstone is pulled owes them at once, as before
+([`sync.md`](sync.md#a-notes-delete-is-stored-state-not-a-step-of-the-pass),
+ADR-0014's revision of 2026-10-07).
 
 What each answer to an upload does:
 

@@ -13,7 +13,11 @@
 //!                 bytes — the only copy there is — cannot be orphaned
 //! blob_deletes:   the addresses this device owes the server (ADR-0014
 //!                 §5). A delete is idempotent, so every device that
-//!                 forgets a note may queue the same ones
+//!                 forgets a note may queue the same ones. waits_on
+//!                 (step 0009) names the note deleted here whose own
+//!                 delete the server has not taken yet: such a delete is
+//!                 kept and not sent, since a refusal brings the note
+//!                 back and its pictures with it
 //! ```
 //!
 //! Every function here runs inside a transaction the caller holds.
@@ -338,18 +342,79 @@ pub fn queue_delete(db: &Connection, address: &str) -> Result<(), SyncError> {
     }
     db.execute(
         "INSERT INTO blob_deletes (address) VALUES (?1) \
-         ON CONFLICT (address) DO NOTHING",
+         ON CONFLICT (address) DO UPDATE SET waits_on = NULL",
         params![address],
     )?;
     Ok(())
 }
 
-/// Every address this device owes the account a delete of.
+/// The device will owe this address's delete once the server takes the
+/// delete of `note_id`, deleted here: kept until then, and not sent. An
+/// address already owed stays owed.
+fn queue_delete_waiting_on(
+    db: &Connection,
+    address: &str,
+    note_id: &str,
+) -> Result<(), SyncError> {
+    if !is_address(address) {
+        return Err(SyncError::NotABlobAddress {
+            address: address.to_owned(),
+        });
+    }
+    db.execute(
+        "INSERT INTO blob_deletes (address, waits_on) VALUES (?1, ?2) \
+         ON CONFLICT (address) DO NOTHING",
+        params![address, note_id],
+    )?;
+    Ok(())
+}
+
+/// Every address this device owes the account a delete of now: what
+/// step 2 sends. A delete waiting on its note's is not among them.
 pub fn owed_deletes(db: &Connection) -> Result<Vec<String>, SyncError> {
-    let mut statement =
-        db.prepare("SELECT address FROM blob_deletes ORDER BY address")?;
+    let mut statement = db.prepare(
+        "SELECT address FROM blob_deletes WHERE waits_on IS NULL \
+         ORDER BY address",
+    )?;
     let rows = statement.query_map(params![], |row| row.get(0))?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Every address a delete is kept for, owed now or waiting: what the
+/// free counts, since either may be all that says these bytes are the
+/// only copy of a picture a note still has, or will have again.
+fn kept_deletes(db: &Connection) -> Result<BTreeSet<String>, SyncError> {
+    let mut statement = db.prepare("SELECT address FROM blob_deletes")?;
+    let rows = statement.query_map(params![], |row| row.get(0))?;
+    Ok(rows.collect::<Result<BTreeSet<_>, _>>()?)
+}
+
+/// The server took the delete of `note_id`, or the account deleted it
+/// another way: the deletes of its pictures are owed now.
+pub fn owe_deletes_waiting_on(
+    db: &Connection,
+    note_id: &str,
+) -> Result<(), SyncError> {
+    db.execute(
+        "UPDATE blob_deletes SET waits_on = NULL WHERE waits_on = ?1",
+        params![note_id],
+    )?;
+    Ok(())
+}
+
+/// A row of `note_id` applied after its delete was refused: the note is
+/// back, and so are its pictures, so nothing waits on its delete any
+/// more. A picture the note no longer names was removed by an edit,
+/// whose own delete its writer owes (ADR-0014 §5).
+pub fn drop_deletes_waiting_on(
+    db: &Connection,
+    note_id: &str,
+) -> Result<(), SyncError> {
+    db.execute(
+        "DELETE FROM blob_deletes WHERE waits_on = ?1",
+        params![note_id],
+    )?;
+    Ok(())
 }
 
 /// The account carried the delete out: the debt is gone.
@@ -397,7 +462,9 @@ pub(crate) struct Freed {
 /// the only copy there is, and the debt is what says the removal has not
 /// reached the account. Once the account has answered that delete — or
 /// there was never one to send, because no note ever named the address —
-/// nothing can ask for the bytes again and they go with the row. The
+/// nothing can ask for the bytes again and they go with the row. A
+/// delete waiting on its note's counts as owed: the server may refuse
+/// that note's delete, and the note comes back naming these bytes. The
 /// free sends nothing and queues nothing, so a wrong answer here is
 /// never a delete on the account.
 pub(crate) fn free_unnamed(
@@ -406,7 +473,7 @@ pub(crate) fn free_unnamed(
 ) -> Result<Freed, SyncError> {
     let notes = notes_naming(db, walker)?;
     let named = notes.named();
-    let owed: BTreeSet<String> = owed_deletes(db)?.into_iter().collect();
+    let owed = kept_deletes(db)?;
     let mut count = 0;
     for row in all_rows(db)? {
         let still_owed =
@@ -504,12 +571,23 @@ fn addresses_of_note(
     Ok(note_index::addresses_named_by(&note))
 }
 
+/// When a leaving note's picture deletes are owed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Owed {
+    /// Now: the account has deleted the note.
+    Now,
+    /// Once the server takes this device's delete of the note, which it
+    /// may refuse over a change this device never saw.
+    OnceTheNoteIsDeleted,
+}
+
 /// A note is leaving this device: every blob it names is owed a delete
 /// (ADR-0014 §5), unless a note that stays names the same address.
 pub(crate) fn queue_deletes_of_note(
     db: &Connection,
     walker: Walker<'_>,
     note_id: &str,
+    owed: Owed,
 ) -> Result<(), SyncError> {
     let leaving = addresses_of_note(db, walker, note_id)?;
     if leaving.is_empty() {
@@ -517,8 +595,14 @@ pub(crate) fn queue_deletes_of_note(
     }
     let kept = addresses_other_notes_name(db, walker, note_id)?;
     for address in leaving {
-        if !kept.contains(&address) {
-            queue_delete(db, &address)?;
+        if kept.contains(&address) {
+            continue;
+        }
+        match owed {
+            Owed::Now => queue_delete(db, &address)?,
+            Owed::OnceTheNoteIsDeleted => {
+                queue_delete_waiting_on(db, &address, note_id)?;
+            }
         }
     }
     Ok(())

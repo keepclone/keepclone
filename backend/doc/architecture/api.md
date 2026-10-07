@@ -21,7 +21,7 @@ bridges them via one property in `application.yml`).
 | `POST /sync/push` | store rows — deltas and checkpoints — get back the `seq` range they occupied and what was refused, and compact the record of a stored checkpoint |
 | `POST /sync/pull` | get the rows after a cursor, less checkpoints a later checkpoint supersedes |
 | `POST /sync/records:fetch` | get named records by id as their newest checkpoint and stored deltas, for bootstrap, with what each one's history costs |
-| `DELETE /sync/records/{recordId}` | purge a record: all its rows, plus a tombstone |
+| `DELETE /sync/records/{recordId}?applied_seq=n` | purge a record: all its rows, plus a tombstone — refused while it holds a live row above `n` |
 | `POST /sync/snapshots:purge` | purge specific versions by `seq` |
 | `PUT /attachment/blobs/{hash}` | store an encrypted blob at the address its ciphertext hashes to |
 | `GET /attachment/blobs/{hash}` | get those bytes back, unchanged |
@@ -143,6 +143,26 @@ row, the position would be a history of how far behind each writer was and
 the flag a list of which records dropped a history, both readable from a
 dump (`doc/security.md`); in transit they say nothing the pull's own cursor
 and the push's own size did not.
+
+**A record's delete names the newest row of the record its device
+applied, and is the one write refused over a newer row.**
+`DELETE /sync/records/{recordId}?applied_seq=n`: under the account lock,
+a live row of the record above `n` answers **409** `record_changed` and
+drops nothing; otherwise every live row goes and a tombstone replaces any
+older one at the next `seq`, answered **200** `{"purged_count": k}`. A
+record with no live row left — a retry whose first answer was lost —
+answers `0` and spends no `seq`, because a tombstone is never a newer
+row. `n` missing, not a number, or negative is **400**
+`applied_seq_invalid`, raised by the controller, which reads the
+parameter as text so the refusal keeps the `{"error": ...}` shape; both
+refusals are mapped in `SyncController` itself, since `config/` may not
+point into `sync/` (ADR-0025). Every
+other write merges, so a stale one converges; a delete destroys, so a
+stale one would destroy a restore its device never saw
+([ADR-0018](../../../doc/adr/0018-records-on-the-wire.md)'s revision of
+2026-10-07, `doc/architecture/wire-contract.md`). The check reads `seq`
+and `deleted` and nothing else, `n` is stored and logged nowhere, and the
+storage ceiling is not asked.
 
 **A push that stores a checkpoint compacts its record, and both read paths
 send a record as its newest checkpoint and the deltas still stored.**

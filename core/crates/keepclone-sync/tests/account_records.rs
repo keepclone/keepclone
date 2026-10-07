@@ -891,6 +891,56 @@ fn a_labels_write_refused_as_deleted_reaches_the_adopted_record() {
     );
 }
 
+/// The creator merges its losing record and owes its delete; the tablet,
+/// still reading the record, writes into it first. The delete is refused
+/// as a note's is, the record fetched back, merged again, and deleted:
+/// nothing the tablet wrote is lost.
+#[test]
+fn a_losing_records_delete_is_refused_over_a_write_it_never_merged() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let mut phone = account.device();
+    let (from_laptop, from_phone) =
+        both_records_reach_the_server(&mut laptop, &mut phone, create_label);
+    let mut tablet = account.device();
+    tablet.pass();
+    let (adopted, losing) =
+        adopted_and_losing(&mut tablet, &from_laptop, &from_phone);
+    let creator = if losing == from_laptop {
+        &mut laptop
+    } else {
+        &mut phone
+    };
+    creator.settle();
+    assert!(creator.record(&losing).is_none(), "nothing was merged");
+    add_label(&mut tablet, &losing, "Trips");
+    tablet.settle();
+    account.server.clear_requests();
+
+    creator.settle();
+    creator.settle();
+    creator.settle();
+
+    let deletes = account
+        .server
+        .requests()
+        .iter()
+        .filter(|(method, path)| {
+            *method == Method::Delete && path.contains(&losing)
+        })
+        .count();
+    assert_eq!(deletes, 2, "refused once, then taken");
+    assert!(only_a_tombstone_is_left(&account, &losing));
+    let names: Vec<String> = entries_of(creator, &adopted)
+        .iter()
+        .map(|entry| format!("{entry:?}"))
+        .collect();
+    assert!(
+        names.iter().any(|shown| shown.contains("Trips")),
+        "{names:?}"
+    );
+}
+
 /// A record re-created here under an id whose tombstone this device has
 /// already pulled: the pull the refusal asks for cannot end it, and the
 /// server refuses the same rows for as long as the tombstone lives.

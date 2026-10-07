@@ -383,6 +383,34 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
         .update()
 
     /**
+     * Whether [recordId] holds a live row -- one that is not its tombstone --
+     * above [seq]: a change a device that applied the record through [seq]
+     * never saw.
+     *
+     * Reads `seq` and `deleted` and nothing else
+     * (`doc/adr/0001-server-never-reads-note-content.md`).
+     */
+    fun holdsLiveRowAbove(
+        accountId: UUID,
+        recordId: String,
+        seq: Long,
+    ): Boolean =
+        jdbc.sql(
+            """
+            select exists (
+                select 1 from sync_snapshots
+                where account_id = :accountId and record_id = :recordId
+                  and deleted = false and seq > :seq
+            )
+            """.trimIndent(),
+        )
+            .param("accountId", accountId)
+            .param("recordId", recordId)
+            .param("seq", seq)
+            .query(Boolean::class.java)
+            .single()
+
+    /**
      * Drops a note's content versions, leaving any existing tombstone alone.
      *
      * Excluding tombstones is what makes purging idempotent: a repeated

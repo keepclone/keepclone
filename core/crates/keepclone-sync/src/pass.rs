@@ -3,13 +3,18 @@
 //! ```text
 //! 1 retry the quarantine     oldest first, no network
 //! 2 send blob deletes        the pictures this device owes the account
-//! 3 send deletes             a record deleted here is purged there
+//! 3 send deletes             a record deleted here is purged there,
+//!                            unless the account holds a row of it this
+//!                            device never applied; then the blob
+//!                            deletes of the notes it took
 //! 4 pull to drain            page by page, each page's effects and the
 //!                            cursor in one transaction; a note behind the
 //!                            horizon forks; once drained, a note a
 //!                            rejoin's re-read never named ends as a
 //!                            tombstone ends it
-//! 5 fetch forked notes       every row the server holds of a reset note
+//! 5 fetch                    every row the server holds of a note a fork
+//!                            reset, and of a record whose delete step 3
+//!                            had refused
 //! 6 keep account records     republish a labels or devices record the
 //!                            settings do not point at; collapse labels
 //!                            sharing a name
@@ -41,7 +46,16 @@
 //! full account the room a delete frees has to be free before the
 //! edit's version asks for it (ADR-0014 §5). Uploads and downloads are
 //! not here at all — they run in `transfer.rs`, outside the record
-//! flush (§7).
+//! flush (§7). A note deleted here keeps its pictures' deletes back
+//! until the server has taken the note's own (`blobs.rs`).
+//!
+//! **A record's delete is stored state, not a step of this pass.** Each
+//! state of a record on its way out is a row (`store.rs`), each answer
+//! is applied in a transaction that reads that row first, and nothing
+//! here depends on which step ran before which: the app may be killed
+//! between any two, and a command may delete a record while any of them
+//! is out (`core/doc/architecture/sync.md`, "A note's delete is stored
+//! state, not a step of the pass").
 //!
 //! **Step 7 is why a note somebody is writing reaches their other
 //! devices.** The cadence is "sealed once this long has passed without
@@ -70,6 +84,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use crate::SyncError;
 use crate::apply::Reader;
+use crate::blobs;
 use crate::engine::{CheckpointPolicy, SyncEngine};
 use crate::http::{Answer, Exchange};
 use crate::ports::{Clock, Http, Method, Request};
@@ -77,7 +92,10 @@ use crate::push::{Delivery, PullAsked};
 use crate::seal::Checkpoints;
 use crate::status::{AccountState, PassMoved, PassOutcome};
 use crate::store::{self, OutboxRow};
-use crate::wire::{Cursor, PULL_PATH, PullRequest, PullResponse, RECORDS_PATH};
+use crate::wire::{
+    Cursor, PULL_PATH, PullRequest, PullResponse, RECORD_CHANGED,
+    record_delete_path,
+};
 
 const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
@@ -140,10 +158,11 @@ pub(crate) enum Out {
     BlobDelete {
         address: String,
         rest: VecDeque<String>,
+        then: AfterBlobDeletes,
     },
     RecordDelete {
         record_id: String,
-        rest: VecDeque<String>,
+        rest: VecDeque<(String, i64)>,
     },
     /// A pull page asked for from `cursor`.
     Page { cursor: i64, pulling: Pulling },
@@ -160,6 +179,14 @@ pub(crate) enum Out {
         asked: PullAsked,
         delivery: Delivery,
     },
+}
+
+/// What follows a run of blob deletes: the record deletes after step 2,
+/// the pull after the run step 3 made owed.
+#[derive(Clone, Copy)]
+pub(crate) enum AfterBlobDeletes {
+    RecordDeletes,
+    Pull,
 }
 
 /// Why a pull runs, which is what comes after it.
@@ -307,7 +334,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         match pass {
             RecordPass::Sync => {
                 self.retry_quarantine()?;
-                self.start_blob_deletes(plan)
+                self.start_blob_deletes(plan, AfterBlobDeletes::RecordDeletes)
             }
             RecordPass::ExitFlush if self.pulled_recently()? => {
                 self.seal_gate_and_push(plan, Checkpoints::Forbidden)
@@ -325,9 +352,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         answer: Answer,
     ) -> Result<RecordStep, SyncError> {
         match out {
-            Out::BlobDelete { address, rest } => {
-                self.blob_delete_answered(plan, &address, rest, answer)
-            }
+            Out::BlobDelete {
+                address,
+                rest,
+                then,
+            } => self.blob_delete_answered(plan, &address, rest, then, answer),
             Out::RecordDelete { record_id, rest } => {
                 self.record_delete_answered(plan, &record_id, rest, answer)
             }
@@ -447,26 +476,26 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             .transaction(|db| reader.retry_quarantine(db, resets))
     }
 
-    /// The deletes of the records this device deleted, read once as the
-    /// stage starts; a record deleted while they go out goes in the next
-    /// pass.
+    /// The deletes of the records this device deleted, each with the seq
+    /// it names, read once as the stage starts; a record deleted while
+    /// they go out goes in the next pass.
     pub(crate) fn start_record_deletes(
         &mut self,
         plan: RecordPlan,
     ) -> Result<RecordStep, SyncError> {
-        let owed = self.storage.transaction(store::tombstoned_records)?;
+        let owed = self.storage.transaction(store::deletes_owed)?;
         self.next_record_delete(plan, owed.into())
     }
 
     fn next_record_delete(
         &mut self,
         plan: RecordPlan,
-        mut owed: VecDeque<String>,
+        mut owed: VecDeque<(String, i64)>,
     ) -> Result<RecordStep, SyncError> {
-        let Some(record_id) = owed.pop_front() else {
-            return self.pull_next_page(plan, Pulling::ForThePass);
+        let Some((record_id, applied_seq)) = owed.pop_front() else {
+            return self.start_blob_deletes(plan, AfterBlobDeletes::Pull);
         };
-        let path = format!("{RECORDS_PATH}/{record_id}");
+        let path = record_delete_path(&record_id, applied_seq);
         let request = self.record_request(Method::Delete, &path, Vec::new());
         let out = Out::RecordDelete {
             record_id,
@@ -475,21 +504,39 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         Ok(self.park_record(plan, out, request))
     }
 
+    /// A delete's answer, in a transaction that reads the record again,
+    /// and the next delete. Taken — the server's 200, a retry answered
+    /// "nothing left", or any refusal but `record_changed`, which only an
+    /// id the server never stored gets — the record is gone and its
+    /// pictures' deletes are owed. `record_changed` leaves the record
+    /// owing a fetch, which step 5 sends; the delete is never sent again
+    /// as it was.
     fn record_delete_answered(
         &mut self,
         plan: RecordPlan,
         record_id: &str,
-        rest: VecDeque<String>,
+        rest: VecDeque<(String, i64)>,
         answer: Answer,
     ) -> Result<RecordStep, SyncError> {
-        match self.record_answer_of(answer)? {
+        let changed = match self.record_answer_of(answer)? {
             Exchange::Ended(ended) => return Ok(RecordStep::Ended(ended)),
-            // A refused id is one the server never stored.
-            Exchange::Answered(_) | Exchange::Refused(_) => {
-                self.storage
-                    .transaction(|db| store::forget_record(db, record_id))?;
+            Exchange::Answered(_) => false,
+            Exchange::Refused(refusal) => {
+                refusal.code().as_deref() == Some(RECORD_CHANGED)
             }
-        }
+        };
+        self.storage.transaction(|db| {
+            let deleted_here = store::record(db, record_id)?
+                .is_some_and(|record| record.is_deleted_here());
+            if !deleted_here {
+                return Ok(());
+            }
+            if changed {
+                return store::owe_fetch_of_deleted(db, record_id);
+            }
+            store::forget_record(db, record_id)?;
+            blobs::owe_deletes_waiting_on(db, record_id)
+        })?;
         self.next_record_delete(plan, rest)
     }
 
@@ -525,7 +572,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             Exchange::Ended(ended) => {
                 return self.pull_stopped(&plan, &pulling, ended);
             }
-            Exchange::Refused(status) => {
+            Exchange::Refused(refusal) => {
+                let status = refusal.status;
                 return Err(SyncError::UnexpectedStatus { status });
             }
         };

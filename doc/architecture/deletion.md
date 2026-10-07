@@ -24,9 +24,26 @@ grant it another seven days. **A note with no `trashed_at` is a live
 note**; absence is the only way a live note is expressed, so nothing else is
 read into it.
 
-**Purging** happens when a client observes the window has elapsed.
-`DELETE /sync/records/{recordId}` drops every row and writes a tombstone —
-`deleted = true`, no content — in one transaction. The tombstone goes once
+**Purging** happens when a client observes the window has elapsed, or
+someone taps Delete forever. The note leaves that device at once — its
+document now, and with the next transfer's free the bytes of each
+picture the account already holds that no other note shows; a picture
+whose only copy is on the device keeps its bytes until the server takes
+the delete, since a refused delete brings the note back naming it — and
+the device sends `DELETE /sync/records/{recordId}?applied_seq=n` with
+its next pass, naming the newest row of the note it applied. The server
+drops every row and writes a tombstone — `deleted = true`, no content —
+in one transaction, **unless the note holds a row above `n`**: a change
+the deleting device never applied, most often a restore another device
+made after it last pulled. That delete is refused `record_changed` and
+drops nothing, and the device fetches the note back as the account has it
+and shows it there, with no notice — the same note a restore pulled would
+have brought ([`wire-contract.md`](wire-contract.md#a-records-delete-is-the-one-write-refused-over-a-newer-row)).
+Keep never loses a note someone restored, because its trash is emptied
+by the one service that holds the note, and here only the server can
+decide as the delete arrives. A delete answered as already done, or a
+fetch that finds the note deleted by another device first, ends the note
+here with nothing more sent. The tombstone goes once
 every active device's cursor is past it, and an account with **no** device
 left is the same rule with an empty set: nobody is waiting, so it goes then
 too. That is why an inactive device is eventually signed out

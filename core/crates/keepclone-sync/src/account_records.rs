@@ -185,9 +185,12 @@ fn merge_into(
 }
 
 /// The merged record leaves the account: forgotten outright when the
-/// server holds no row of it, tombstoned otherwise so the next pass sends
-/// the DELETE. Nothing of its document is kept either way — it carries the
-/// names the adopted record now holds.
+/// server holds no row of it, deleted here otherwise as a note is
+/// ([`store::delete_here`]), so the next pass sends the DELETE and a
+/// write to it this device never applied refuses that DELETE. Nothing of
+/// its document is kept either way — it carries the names the adopted
+/// record now holds, and a refused delete fetches it back to be merged
+/// again.
 fn delete_from_account(
     db: &Connection,
     losing: &RecordRow,
@@ -195,16 +198,10 @@ fn delete_from_account(
     let never_sent = losing.created_here
         && !losing.has_checkpoint
         && losing.delivered_version.is_none();
-    store::forget_record(db, &losing.record_id)?;
     if never_sent {
-        return Ok(());
+        return store::forget_record(db, &losing.record_id);
     }
-    let tombstone = RecordRow {
-        tombstoned: true,
-        created_here: losing.created_here,
-        ..RecordRow::new(&losing.record_id, &losing.record_type)
-    };
-    store::save_record(db, &tombstone)
+    store::delete_here(db, losing)
 }
 
 /// A record the account has deleted, merged into the adopted one before

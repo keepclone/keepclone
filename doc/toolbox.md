@@ -933,8 +933,10 @@ a line edited, one line typed on both, a note open on both, the same and
 different checklist items dragged), a repair an import leaves, labels
 created and renamed on two devices, a device name, a fresh device's
 bootstrap, a device back after the horizon against one behind within
-it, and an edit sent from an exit flush after another device deleted the
-note for good, refused and kept as a copy. `live_account` drives the
+it, an edit sent from an exit flush after another device deleted the
+note for good, refused and kept as a copy, and a delete refused
+`record_changed` over a restore the deleting device never applied, the
+note fetched back onto both devices. `live_account` drives the
 lifecycle: an account created, enrolled on, opened and bootstrapped
 through the facade alone, a second device joined with the recovery code,
 a passphrase letting a third one in, a wrong secret leaving no session,

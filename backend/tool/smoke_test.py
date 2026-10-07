@@ -13,7 +13,8 @@ what lets a client skip its own writes -> confirm a cursor only returns what
 is new and never runs past what it handed over -> confirm a replayed push is
 idempotent and consumes no sequence -> purge a record and confirm the
 tombstone reaches the sibling and an edit pushed for it after is refused as
-deleted -> fetch a record by id -> purge an old
+deleted, and that a purge naming a seq below another device's change is
+refused and drops nothing -> fetch a record by id -> purge an old
 version and confirm the newest is refused -> confirm a push naming a version
 another device has replaced is refused by name and lands once it names the
 one that won -> store an attachment under the address its ciphertext hashes to,
@@ -523,7 +524,10 @@ def run(api: Api, web_url: str, storage_default_bytes: int | None) -> Checks:
     )
 
     print("6. deletion")
-    status, purged = api.request("DELETE", f"/sync/records/{record_id}", None, token_a)
+    # A delete names the newest row of the record its device applied:
+    # here device A's own, which nothing has changed since.
+    record_path = f"/sync/records/{record_id}?applied_seq={seq_one}"
+    status, purged = api.request("DELETE", record_path, None, token_a)
     check("purging a note is accepted", status == 200, f"status={status}")
     check(
         "it reports the versions it removed",
@@ -542,7 +546,7 @@ def run(api: Api, web_url: str, storage_default_bytes: int | None) -> Checks:
         json.dumps(tombstones),
     )
 
-    status, again_purged = api.request("DELETE", f"/sync/records/{record_id}", None, token_a)
+    status, again_purged = api.request("DELETE", record_path, None, token_a)
     check(
         "purging twice announces nothing further",
         again_purged["purged_count"] == 0,
@@ -559,6 +563,41 @@ def run(api: Api, web_url: str, storage_default_bytes: int | None) -> Checks:
         == ["record_deleted"]
         and not late_edit.get("seq_by_client_change_id"),
         json.dumps(late_edit),
+    )
+
+    # Device B restores a note device A deleted before it pulled that:
+    # A's delete names the row before the restore, and is refused.
+    raced_note = str(uuid.uuid4())
+    _, trashed = api.post(
+        "/sync/push", push_payload(raced_note, str(uuid.uuid4()), "{}"), token_a
+    )
+    _, restored = api.post(
+        "/sync/push", push_payload(raced_note, str(uuid.uuid4()), "{}"), token_b
+    )
+    raced_path = f"/sync/records/{raced_note}?applied_seq="
+    status, refused = api.request(
+        "DELETE", f"{raced_path}{trashed['first_seq']}", None, token_a
+    )
+    check(
+        "a delete over a change its device never applied is refused",
+        status == 409 and (refused or {}).get("error") == "record_changed",
+        f"status={status} {json.dumps(refused)}",
+    )
+    status, taken = api.request(
+        "DELETE", f"{raced_path}{restored['first_seq']}", None, token_a
+    )
+    check(
+        "nothing was dropped, and the delete naming that change takes both",
+        status == 200 and (taken or {}).get("purged_count") == 2,
+        f"status={status} {json.dumps(taken)}",
+    )
+    status, unnamed = api.request(
+        "DELETE", f"/sync/records/{raced_note}", None, token_a
+    )
+    check(
+        "a delete naming no applied_seq is refused as invalid",
+        status == 400 and (unnamed or {}).get("error") == "applied_seq_invalid",
+        f"status={status} {json.dumps(unnamed)}",
     )
 
     print("7. fetch by id")
@@ -904,7 +943,9 @@ def run(api: Api, web_url: str, storage_default_bytes: int | None) -> Checks:
     # ASCII, so its character count is its byte count -- which is the shape of
     # a real payload too (doc/encryption.md).
     payload = "a payload of a known size"
-    api.post("/sync/push", push_payload(sized_note, str(uuid.uuid4()), payload), token_a)
+    _, sized_ack = api.post(
+        "/sync/push", push_payload(sized_note, str(uuid.uuid4()), payload), token_a
+    )
     _, after_push = api.get("/account/storage", token_a)
     check(
         "a push moves the snapshot figures by exactly its own size",
@@ -934,7 +975,10 @@ def run(api: Api, web_url: str, storage_default_bytes: int | None) -> Checks:
         f"expected={json.dumps(after_push)} after={json.dumps(after_delete)}",
     )
 
-    api.request("DELETE", f"/sync/records/{sized_note}", None, token_a)
+    sized_seq = sized_ack["first_seq"]
+    api.request(
+        "DELETE", f"/sync/records/{sized_note}?applied_seq={sized_seq}", None, token_a
+    )
     _, after_purge = api.get("/account/storage", token_a)
     check(
         "a purge takes the snapshot figures back down",

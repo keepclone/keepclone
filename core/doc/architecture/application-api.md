@@ -251,7 +251,12 @@ DeleteForever refuses a note that is not in the trash:
   record pass applies between two commands included — lands between
   the two. A note the device does
   not hold is NoSuchNote, as for Trash and Restore. A shell says so for
-  one card and passes over it in an emptied trash
+  one card and passes over it in an emptied trash. A restore made on
+  another device and not pulled here yet is the server's to answer: the
+  delete is refused over it, and the note comes back to this device's
+  views where the account has it, with no notice — as the sweep's
+  deletes do (sync.md, "A note's delete is stored state, not a step of
+  the pass")
 A note in the trash takes no write but its two ways out:
   Edit (every Operation, CaretMoved and the pictures' included), Undo,
   Redo, SetPinned, SetArchived, SetColour, AddLabel and RemoveLabel

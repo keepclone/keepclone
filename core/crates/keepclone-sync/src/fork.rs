@@ -103,11 +103,12 @@ pub(crate) fn behind_horizon(
 /// of one in this device's trash: the person here put it there or saw it
 /// there, and the account agrees it is gone. That last also drops an
 /// edit that is only a trashing, as ADR-0013's 2026-08-12 revision says.
-/// This device's own delete owes nothing by construction: the pass
-/// sends its deletes before it pulls and forgets the record on the
-/// answer, so its tombstone comes back to a record already gone;
-/// `delete_record` drops its outbox and `due_at`, and a write to a
-/// tombstoned record is refused.
+/// A record deleted here owes nothing, whatever order the pass's steps
+/// ran in and whether or not its delete has been answered: the row
+/// `store::delete_here` leaves has no document, no outbox rows and no
+/// `due_at`, and a write to it is refused. So a tombstone that reaches
+/// it — this device's own coming back, or another device's taken first
+/// — finds no note to copy.
 pub(crate) fn deleted_elsewhere(
     db: &Connection,
     device: Device<'_>,

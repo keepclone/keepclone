@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-08-13, 2026-08-19, 2026-09-14, 2026-09-24, 2026-09-25, 2026-09-26]
+revised: [2026-08-13, 2026-08-19, 2026-09-14, 2026-09-24, 2026-09-25, 2026-09-26, 2026-10-07]
 rationale:
   - id: r1
     kind: logical
@@ -474,4 +474,18 @@ cost of a permanent trail. That trade was rejected.
   one keystroke, which undoes a delete forever. Refusing at once and
   opening the copy in the editor's place loses the same characters,
   sooner, and skips the review where keeping both or one is decided.
+
+- **2026-10-07** — **A purge is refused over a change its device has not
+  applied** (`B182`). A device deletes a note from itself at once — a
+  Delete forever, or the trash's sweep — and sends the `DELETE` with a
+  later pass; a restore another device pushes in between would be among
+  the rows it drops, with no copy anywhere. The `DELETE` now names the
+  newest row its device applied and the server refuses it while the
+  record holds a newer one; the device fetches the note back as the
+  account has it, and says nothing (the maintainer, 2026-09-29). A
+  notice was weighed: one after a tapped Delete forever and not after
+  the sweep is behaviour a person cannot predict, one after both is
+  noise, and what it would explain is two people disagreeing. A
+  retried `DELETE` answered as already deleted ends the note, and so
+  does a fetch that finds the account deleted it.
 

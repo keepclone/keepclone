@@ -86,6 +86,23 @@ pub const PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT: &str =
 /// owed as a note of its own (ADR-0013).
 pub const RECORD_DELETED: &str = "record_deleted";
 
+/// The query parameter a record's `DELETE` names the newest row of the
+/// record this device applied with. A parameter, because a `DELETE`'s
+/// body has no meaning in HTTP and a proxy may drop it.
+pub const APPLIED_SEQ: &str = "applied_seq";
+
+/// A record's `DELETE` refused with a 409: the record holds a live row
+/// above the `applied_seq` it named, a change this device never applied.
+/// Nothing was dropped, and the device fetches the record back rather
+/// than send the delete again.
+pub const RECORD_CHANGED: &str = "record_changed";
+
+/// The path of a record's delete, naming the seq the server may not find
+/// a live row of the record above.
+pub fn record_delete_path(record_id: &str, applied_seq: i64) -> String {
+    format!("{RECORDS_PATH}/{record_id}?{APPLIED_SEQ}={applied_seq}")
+}
+
 /// A delta claiming to cut its record's history, which only a checkpoint
 /// can do. Refused rather than ignored: a client that believed it had cut
 /// would leave the history it meant to drop on the server for good.

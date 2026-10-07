@@ -114,6 +114,12 @@ impl Reader<'_> {
     /// device's own row is not, and neither is a tombstone for a record
     /// this device had already let go of — that is its own delete coming
     /// back, and counting it would pulse the icon for work nobody did.
+    ///
+    /// **A row of a record deleted here is dropped**: not imported, not
+    /// held, not counted. The delete this device owes decides — taken,
+    /// the account agreed; refused, the fetch after it brings every row —
+    /// and the row's seq raises nothing, so the server still refuses a
+    /// delete that never saw it.
     pub fn apply_pulled(
         &self,
         db: &Connection,
@@ -125,10 +131,15 @@ impl Reader<'_> {
             return self.apply_tombstone(db, &row.record_id);
         }
         if own_sequences.remove(&row.seq) {
+            store::raise_applied_seq(db, &row.record_id, row.seq, false)?;
             return Ok(false);
         }
         if let Some(mine) = store::outbox_row(db, &row.client_change_id)? {
             retire(db, &mine)?;
+            store::raise_applied_seq(db, &row.record_id, row.seq, false)?;
+            return Ok(false);
+        }
+        if store::is_tombstoned(db, &row.record_id)? {
             return Ok(false);
         }
         let sealed = SealedRow {
@@ -148,6 +159,7 @@ impl Reader<'_> {
         }
         match self.open_and_import(db, &sealed, resets, false)? {
             Read::Applied => {
+                row_applied(db, &sealed)?;
                 self.import_waiting(db, &sealed.record_id, resets)?;
             }
             Read::Waiting { applied } => {
@@ -159,7 +171,8 @@ impl Reader<'_> {
             Read::Unapplied(reason) => {
                 store::hold_row(db, &self.held(&sealed, reason, None))?;
             }
-            Read::LetGo | Read::Reset => {}
+            Read::LetGo => row_applied(db, &sealed)?,
+            Read::Reset => {}
         }
         Ok(true)
     }
@@ -209,6 +222,7 @@ impl Reader<'_> {
                     Read::Waiting { applied } => settled |= applied,
                     Read::Applied | Read::LetGo => {
                         store::stop_waiting(db, row.seq)?;
+                        row_applied(db, &row)?;
                         settled = true;
                     }
                     Read::Reset => return Ok(false),
@@ -234,6 +248,10 @@ impl Reader<'_> {
     /// each note it never named: the tombstone the log no longer holds
     /// (`pass.rs`). Answers whether the record was held here and not
     /// deleted here, which is what counts it as received.
+    ///
+    /// A record deleted here ends the same way: whoever's delete the
+    /// account took, it took one, so the pictures' deletes kept waiting
+    /// on this device's are owed now.
     pub(crate) fn apply_tombstone(
         &self,
         db: &Connection,
@@ -253,8 +271,10 @@ impl Reader<'_> {
             self.settings_id,
             self.now_millis,
         )?;
-        blobs::queue_deletes_of_note(db, self.walker(), record_id)?;
+        let owed = blobs::Owed::Now;
+        blobs::queue_deletes_of_note(db, self.walker(), record_id, owed)?;
         store::forget_record(db, record_id)?;
+        blobs::owe_deletes_waiting_on(db, record_id)?;
         Ok(held_here)
     }
 
@@ -276,6 +296,7 @@ impl Reader<'_> {
             let still_held = match read {
                 Read::Applied => {
                     store::release(db, held.seq)?;
+                    row_applied(db, &sealed)?;
                     self.import_waiting(db, &held.record_id, resets)?
                 }
                 Read::Waiting { applied } => {
@@ -284,7 +305,12 @@ impl Reader<'_> {
                     applied
                         && self.import_waiting(db, &held.record_id, resets)?
                 }
-                Read::LetGo | Read::Reset => {
+                Read::LetGo => {
+                    store::release(db, held.seq)?;
+                    row_applied(db, &sealed)?;
+                    false
+                }
+                Read::Reset => {
                     store::release(db, held.seq)?;
                     false
                 }
@@ -547,6 +573,17 @@ fn advance_versions(
     }
     record.exported_version = Some(version);
     Ok(())
+}
+
+/// A row of its record applied: the record's `applied_seq` rises to it,
+/// and a note a refused delete brought back no longer keeps its
+/// pictures' deletes waiting. A row an account record's cut let go
+/// counts as applied: it was read, and its writer replays what it holds
+/// after its own rebuild (ADR-0040), so a delete past it destroys
+/// nothing only that row held.
+fn row_applied(db: &Connection, row: &SealedRow) -> Result<(), SyncError> {
+    store::raise_applied_seq(db, &row.record_id, row.seq, false)?;
+    blobs::drop_deletes_waiting_on(db, &row.record_id)
 }
 
 /// An outbox row the server has stored: gone from the outbox, what it

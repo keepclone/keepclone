@@ -54,7 +54,7 @@ and it blames no queued row.
 
 **A field the server checks only when a client sends it does not move the
 floor**; a field it requires refuses every build predating it, which is what
-the additive rule exists to prevent. A push row's `kind` and a
-checkpoint's `pulled_through_seq` ([`wire-contract.md`](wire-contract.md))
-are required at floor 1 all the same, because no build without them
-shipped.
+the additive rule exists to prevent. A push row's `kind`, a
+checkpoint's `pulled_through_seq` and a record delete's `applied_seq`
+([`wire-contract.md`](wire-contract.md)) are required at floor 1 all the
+same, because no build without them shipped.

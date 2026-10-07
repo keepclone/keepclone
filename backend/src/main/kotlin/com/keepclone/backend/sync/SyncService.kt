@@ -37,6 +37,18 @@ import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
 
 /**
+ * A record's delete refused because the record holds a live row above the
+ * `applied_seq` it named: a change its device never applied.
+ */
+class RecordChangedException : RuntimeException("record changed")
+
+/**
+ * A record's delete whose `applied_seq` is missing, not a number, or
+ * negative.
+ */
+class AppliedSeqInvalidException : RuntimeException("applied_seq invalid")
+
+/**
  * Stores pushed snapshots and hands back what other devices have pushed.
  *
  * It never parses `content_json`: the server's contribution is durability, a
@@ -407,17 +419,40 @@ class SyncService(
 
     /**
      * Purges one record: every version, plus a tombstone so siblings learn it
-     * is gone.
+     * is gone -- unless the record holds a live row above [appliedSeq], the
+     * newest row of it the deleting device had applied.
+     *
+     * **A delete is the one write refused over a newer row.** Every other
+     * write merges, so a stale one converges; a delete merges nothing and
+     * destroys every row, so a stale one would destroy a change its device
+     * never saw -- a restore another device pushed between that device's last
+     * pull and this call. Such a delete throws [RecordChangedException] and
+     * drops nothing; the device fetches the record back. The check compares
+     * sequence numbers the log already holds and reads no content
+     * (`doc/adr/0001-server-never-reads-note-content.md`), under the account
+     * lock, so a push either lands before it and refuses the delete or after
+     * it and is refused `record_deleted`. A tombstone is no newer row: a
+     * retried delete finds nothing live and answers 0, consuming no
+     * sequence. [appliedSeq] is compared and dropped -- stored nowhere and
+     * logged nowhere, since kept it would record how far behind each device
+     * was (`doc/adr/0012-blind-append-only-log.md`).
      *
      * Both halves happen in one transaction, so a client that dies mid-call
-     * cannot leave a record half-deleted. Correctness does not depend on this
-     * running at all -- devices converge on a note being trashed through
-     * ordinary snapshots, and this only reclaims the storage.
+     * cannot leave a record half-deleted. The storage ceiling is never asked:
+     * a delete is a way out (`doc/adr/0035-an-accounts-storage-is-bounded.md`).
      */
     @Transactional
-    fun purgeRecord(caller: AuthenticatedDevice, recordId: String): PurgeResponse {
+    fun purgeRecord(
+        caller: AuthenticatedDevice,
+        recordId: String,
+        appliedSeq: Long,
+    ): PurgeResponse {
         snapshots.lockAccount(caller.accountId)
 
+        val accountId = caller.accountId
+        if (snapshots.holdsLiveRowAbove(accountId, recordId, appliedSeq)) {
+            throw RecordChangedException()
+        }
         val removed = snapshots.deleteRecordVersions(caller.accountId, recordId)
         if (removed == 0) return PurgeResponse(purgedCount = 0)
 

@@ -496,6 +496,14 @@ fn run(storage: &mut Storage, sql: &str) {
         .unwrap();
 }
 
+/// What step 0009 added, taken off a migrated file again: a test of an
+/// earlier step rewinds the file past it first.
+const BEFORE_STEP_NINE: &str = "\
+     ALTER TABLE sync_records DROP COLUMN applied_seq; \
+     ALTER TABLE sync_records DROP COLUMN unapplied_seq; \
+     ALTER TABLE blob_deletes DROP COLUMN waits_on; \
+     PRAGMA user_version = 8;";
+
 /// The index's two tables and three triggers (migration 0007) come to a
 /// file the step before left, and its rows stay.
 #[test]
@@ -506,6 +514,7 @@ fn a_file_at_step_six_gains_the_note_index_and_keeps_its_rows() {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
         storage.set("device_name", "the laptop").unwrap();
+        run(&mut storage, BEFORE_STEP_NINE);
         run(
             &mut storage,
             "DROP TABLE note_index; DROP TABLE note_index_addresses; \
@@ -541,6 +550,7 @@ fn a_file_at_step_seven_gains_the_rejoin_mark_on_no_record() {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
         storage.set("device_name", "the laptop").unwrap();
+        run(&mut storage, BEFORE_STEP_NINE);
         run(
             &mut storage,
             "ALTER TABLE sync_records DROP COLUMN awaiting_reread; \
@@ -552,7 +562,6 @@ fn a_file_at_step_seven_gains_the_rejoin_mark_on_no_record() {
 
     assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
 
-    assert_eq!(LATEST_VERSION, 8);
     let marked = "sync_records WHERE awaiting_reread = 1";
     assert_eq!(row_count(&mut storage, marked), 0);
     run(&mut storage, "UPDATE sync_records SET awaiting_reread = 1");
@@ -562,6 +571,36 @@ fn a_file_at_step_seven_gains_the_rejoin_mark_on_no_record() {
         storage.get("device_name").unwrap().as_deref(),
         Some("the laptop")
     );
+}
+
+/// What a record's delete names and what a picture's delete waits on
+/// (migration 0009) come to a file the step before left as nothing known:
+/// its records and its owed deletes stay, and none waits.
+#[test]
+fn a_file_at_step_eight_gains_the_delete_columns_empty() {
+    let database = temporary_database();
+    let location = database.path();
+    {
+        let mut storage = Storage::open(location).unwrap();
+        storage.migrate().unwrap();
+        run(&mut storage, BEFORE_STEP_NINE);
+        a_note_and_its_entry(&mut storage);
+        run(
+            &mut storage,
+            "INSERT INTO blob_deletes (address) VALUES ('an-address')",
+        );
+    }
+    let mut storage = Storage::open(location).unwrap();
+
+    assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
+
+    assert_eq!(LATEST_VERSION, 9);
+    let unknown = "sync_records WHERE applied_seq IS NULL \
+         AND unapplied_seq IS NULL";
+    assert_eq!(row_count(&mut storage, unknown), 1);
+    assert_eq!(row_count(&mut storage, "note_index"), 1);
+    let owed_now = "blob_deletes WHERE waits_on IS NULL";
+    assert_eq!(row_count(&mut storage, owed_now), 1);
 }
 
 /// Clearing drops every table and runs the steps again, which empties

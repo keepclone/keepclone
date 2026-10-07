@@ -34,7 +34,9 @@ change to it ([ADR-0012](../adr/0012-blind-append-only-log.md),
   in `seq` already implied.
 - **No pull position, and no record of a cut.** A checkpoint push carries
   `pulled_through_seq`, the cursor its writer had pulled through, and may
-  carry `cuts_history`; the push uses both and stores neither. Stored, the
+  carry `cuts_history`; the push uses both and stores neither. A record's
+  delete carries `applied_seq` ([below](#a-records-delete-is-the-one-write-refused-over-a-newer-row)),
+  used by the call and stored nowhere either. Stored, a
   position would be a per-row history of how far behind each writer was
   and the flag a list of which records dropped a history, which a dump
   could read; in transit they say nothing the pull's own cursor and the
@@ -120,6 +122,43 @@ There is no claim about the version a push supersedes and no refusal for
 racing another writer. A record's rows are CRDT changes that merge wherever
 they land, so a write between a device's pull and its push is not something
 to refuse over.
+
+## A record's delete is the one write refused over a newer row
+
+```text
+DELETE /sync/records/{recordId}?applied_seq=<n>
+
+200 {"purged_count": k}       no live row above n: every live row goes,
+                              k counted, and a tombstone replaces any
+                              older one at the next seq; k = 0 when no
+                              live row was left — a retry — and then no
+                              tombstone and no seq
+409 {"error": "record_changed"}
+                              a live row of the record above n: nothing
+                              is dropped
+400 {"error": "applied_seq_invalid"}
+                              n missing, not a number, or negative
+```
+
+`applied_seq` is the newest row of the record the deleting device has
+applied — imported into its document, or written there and stored — and
+never one it holds unread: the device names a seq below the lowest row of
+the record it held in its quarantine or kept waiting on history. A delete
+merges nothing and destroys every row, so a stale one would destroy a
+change its device never saw: a restore another device pushed between this
+device's last pull and its delete. The server compares sequence numbers
+it already holds — `seq` and `deleted`, under the account lock — and
+reads nothing of the record
+([ADR-0001](../adr/0001-server-never-reads-note-content.md),
+[ADR-0018](../adr/0018-records-on-the-wire.md)). The tombstone is never a
+newer row, so a delete whose answer was lost and is sent again is answered
+`purged_count: 0`, and the device takes that as done. A refused delete is
+never sent again as it was: the device fetches the record back with
+`records:fetch` and holds it as the account has it
+([`deletion.md`](deletion.md#deletion), its "Purging" paragraph).
+A parameter rather than a body, because a `DELETE`'s body has no meaning
+in HTTP and a proxy may drop it. The storage ceiling is never asked
+([ADR-0035](../adr/0035-an-accounts-storage-is-bounded.md)).
 
 ## A checkpoint push compacts its record; reads send the newest checkpoint
 

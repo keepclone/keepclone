@@ -22,7 +22,9 @@ without any slice noticing.
 That is the failure this slice exists to prevent, and it is silent — the
 endpoint works, the refusal arrives as the wrong status with a body nothing
 parses. Every refusal a controller can raise has a case in
-`ApiExceptionHandler`; add both in one pass.
+`ApiExceptionHandler`; add both in one pass. The one exception is
+`sync/`, which nothing may point into (ADR-0025): `SyncController` maps
+its record delete's two refusals itself, in the same shape.
 
 **Filter order is load-bearing.** The version floor answers before
 authentication does, so a client too old to be understood is told to

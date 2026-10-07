@@ -2,6 +2,7 @@ package com.keepclone.backend.sync
 
 import com.keepclone.backend.auth.DeviceRepository
 import com.keepclone.backend.auth.InactiveDeviceSignOut
+import com.keepclone.backend.support.APPLIED_EVERY_ROW
 import com.keepclone.backend.support.ApiTestClient
 import com.keepclone.backend.support.PostgresTest
 import org.assertj.core.api.Assertions.assertThat
@@ -82,7 +83,7 @@ class TombstoneCollectionTest @Autowired constructor(
                "record_id":"$recordId","content_json":"{}",
                "kind":"delta"}]}""",
         )
-        api.purgeRecord(deviceA, recordId)
+        api.purgeRecord(deviceA, recordId, APPLIED_EVERY_ROW)
         return recordId
     }
 
