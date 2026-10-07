@@ -110,8 +110,10 @@ recorded on the row. **A held row freezes its record's checkpoints too**:
 a checkpoint names the position its writer had pulled through, and the
 server deletes the record's deltas at or below it
 ([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)), so
-a checkpoint sealed while a row of the record is held or waits inside the
-document would claim to cover a row it lacks.
+a checkpoint sealed while a row of the record is held, or waits beside
+it for a predecessor that has not arrived
+([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
+r7), would claim to cover a row it lacks.
 
 **An attachment is not a reason.** A note is pushed whether or not the
 server has its attachments' bytes yet, which move on a loop of their own
