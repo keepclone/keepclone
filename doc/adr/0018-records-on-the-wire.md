@@ -7,8 +7,9 @@ status: accepted
 built: partial
 built_note: >-
   every record is a document synced by the core — settings, labels and
-  device names as maps, the note as its document (F101, F098); no shell
-  syncs through the core yet (F099, F100)
+  device names as maps, the note as its document (F101, F098); the
+  Android shell syncs through the core (F100), the browser's shell is
+  not built (F099)
 decided: 2026-08-01
 revised: [2026-09-16, 2026-09-17, 2026-09-23]
 rationale:
