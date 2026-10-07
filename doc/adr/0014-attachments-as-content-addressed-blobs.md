@@ -448,3 +448,15 @@ is [ADR-0001](0001-server-never-reads-note-content.md)'s.
   them at once, as before: the account has already taken that delete.
   §5's order — deletes before anything else sent — holds for every
   delete that is owed.
+- **2026-10-07** — **A picture's delete waits on every note deleted here
+  that named it** (`B206`), also while another note still names it. §4
+  holds on the device that writes a note, not on every device that reads
+  it: a device holding the note's half of another device's
+  keep-the-copy before the copy's half reaches the account has two notes
+  naming one address for a while. Deleted forever one after the other,
+  the first names nothing once deleted; a wait on the second alone let
+  the second's taken delete remove the picture the first then came back
+  showing, and the marker (§5) keeps it gone for good. So no delete of
+  the address is sent while any such note's own delete is unanswered,
+  whichever act owed it, and a note that comes back takes the address's
+  delete back.

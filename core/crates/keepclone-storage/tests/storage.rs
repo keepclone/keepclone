@@ -496,8 +496,15 @@ fn run(storage: &mut Storage, sql: &str) {
         .unwrap();
 }
 
-/// What step 0009 added, taken off a migrated file again: a test of an
+/// What step 0010 changed, taken off a migrated file again: a test of an
 /// earlier step rewinds the file past it first.
+const BEFORE_STEP_TEN: &str = "\
+     DROP TABLE blob_delete_waits; \
+     ALTER TABLE blob_deletes ADD COLUMN waits_on TEXT; \
+     PRAGMA user_version = 9;";
+
+/// What step 0009 added, taken off a file at step 9 again: a test of an
+/// earlier step rewinds the file past it, after [`BEFORE_STEP_TEN`].
 const BEFORE_STEP_NINE: &str = "\
      ALTER TABLE sync_records DROP COLUMN applied_seq; \
      ALTER TABLE sync_records DROP COLUMN unapplied_seq; \
@@ -514,6 +521,7 @@ fn a_file_at_step_six_gains_the_note_index_and_keeps_its_rows() {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
         storage.set("device_name", "the laptop").unwrap();
+        run(&mut storage, BEFORE_STEP_TEN);
         run(&mut storage, BEFORE_STEP_NINE);
         run(
             &mut storage,
@@ -550,6 +558,7 @@ fn a_file_at_step_seven_gains_the_rejoin_mark_on_no_record() {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
         storage.set("device_name", "the laptop").unwrap();
+        run(&mut storage, BEFORE_STEP_TEN);
         run(&mut storage, BEFORE_STEP_NINE);
         run(
             &mut storage,
@@ -583,6 +592,7 @@ fn a_file_at_step_eight_gains_the_delete_columns_empty() {
     {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
+        run(&mut storage, BEFORE_STEP_TEN);
         run(&mut storage, BEFORE_STEP_NINE);
         a_note_and_its_entry(&mut storage);
         run(
@@ -594,13 +604,46 @@ fn a_file_at_step_eight_gains_the_delete_columns_empty() {
 
     assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
 
-    assert_eq!(LATEST_VERSION, 9);
     let unknown = "sync_records WHERE applied_seq IS NULL \
          AND unapplied_seq IS NULL";
     assert_eq!(row_count(&mut storage, unknown), 1);
     assert_eq!(row_count(&mut storage, "note_index"), 1);
-    let owed_now = "blob_deletes WHERE waits_on IS NULL";
-    assert_eq!(row_count(&mut storage, owed_now), 1);
+    assert_eq!(row_count(&mut storage, "blob_deletes"), 1);
+    assert_eq!(row_count(&mut storage, "blob_delete_waits"), 0);
+}
+
+/// What a picture's delete waits on moves from a column to rows of its
+/// own (migration 0010): both debts stay, the one that waited on a note
+/// is a wait on that note and nothing else, and the column goes. What
+/// the engine then sends of them is `keepclone-sync`'s `blobs.rs` test
+/// of the same step.
+#[test]
+fn a_file_at_step_nine_moves_each_wait_to_a_row_of_its_own() {
+    let database = temporary_database();
+    let location = database.path();
+    {
+        let mut storage = Storage::open(location).unwrap();
+        storage.migrate().unwrap();
+        run(&mut storage, BEFORE_STEP_TEN);
+        run(
+            &mut storage,
+            "INSERT INTO blob_deletes (address, waits_on) VALUES \
+                 ('an-owed-address', NULL), \
+                 ('a-waiting-address', 'a-note')",
+        );
+    }
+    let mut storage = Storage::open(location).unwrap();
+
+    assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
+
+    assert_eq!(LATEST_VERSION, 10);
+    assert_eq!(row_count(&mut storage, "blob_deletes"), 2);
+    let waiting = "blob_delete_waits WHERE address = 'a-waiting-address' \
+         AND waits_on = 'a-note'";
+    assert_eq!(row_count(&mut storage, waiting), 1);
+    assert_eq!(row_count(&mut storage, "blob_delete_waits"), 1);
+    let columns = "pragma_table_info('blob_deletes') WHERE name = 'waits_on'";
+    assert_eq!(row_count(&mut storage, columns), 0);
 }
 
 /// Clearing drops every table and runs the steps again, which empties

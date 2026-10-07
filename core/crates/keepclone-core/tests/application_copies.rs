@@ -14,8 +14,9 @@ use keepclone_core::application::{
     Reply, ViewFilter, ViewSort,
 };
 use keepclone_core::{Application, MetaKey, MetaValue, NoteOperation};
+use keepclone_sync::Method;
 use two_devices::{
-    CADENCE, Device, Shell, TwoDevices, a_note_behind_the_horizon, attach,
+    CADENCE, Device, Shell, TwoDevices, a_note_behind_the_horizon, attach, ids,
     open_view, operate, pass, send, send_as, set_meta, sync, titled_note,
     transfer, type_body,
 };
@@ -760,4 +761,88 @@ fn another_device_merges_the_write_with_its_own_edit() {
     // Typed at the start of the one line the write replaced: it lands at
     // the start of the run's first new line (`editor/content.rs`).
     assert_eq!(lines, ["fresh bread", "cheese"]);
+}
+
+/// How many deletes of the picture at `hash` the account was sent.
+fn picture_deletes(devices: &TwoDevices, hash: &str) -> usize {
+    let path = format!("/attachment/blobs/{hash}");
+    let requests = devices.server.requests();
+    requests
+        .iter()
+        .filter(|(method, sent)| *method == Method::Delete && *sent == path)
+        .count()
+}
+
+fn notes_view(shell: &mut Shell) -> Vec<String> {
+    let view_id = open_view(shell, ViewSort::Manual, ViewFilter::Notes);
+    ids(shell, &view_id)
+}
+
+/// How many pictures the notes on the device under the shell name that
+/// it holds no bytes for, and the shell again.
+fn missing(shell: Shell) -> (Shell, usize) {
+    let mut device = shell.into_account();
+    let missing = device.attachments_not_on_device().unwrap();
+    (Application::new(device), missing)
+}
+
+/// The keep's two rows split on their way to the account: the note's is
+/// stored and the copy's refused, as a per-record refusal can. The device
+/// ahead then holds the note and the copy both naming the copy's
+/// pictures, deletes both forever, the note first, and the note's delete
+/// is refused over a newer row while the copy's is taken.
+#[test]
+fn a_note_kept_from_its_copy_returns_with_its_pictures_after_both_go() {
+    let Pair {
+        devices,
+        ahead,
+        shell: mut behind,
+        note_id,
+        copy_id,
+        copy_pictures,
+        ..
+    } = a_note_and_its_copy();
+    let mut phone = Application::new(ahead);
+    sync(&mut phone);
+    transfer(&mut phone);
+    devices.server.refuse_record(&copy_id, "content_too_large");
+    keep(&mut behind, &copy_id);
+    close(&mut behind, &note_id);
+    devices.clock.advance(CADENCE);
+    sync(&mut behind);
+    sync(&mut phone);
+    assert_eq!(hashes(&read_closed(&mut phone, &note_id)), copy_pictures);
+    assert_eq!(hashes(&read_closed(&mut phone, &copy_id)), copy_pictures);
+    let mut device = behind.into_account();
+    type_body(&mut device, &note_id, 0, "fresh ");
+    let mut behind = Application::new(device);
+    devices.clock.advance(CADENCE);
+    sync(&mut behind);
+    devices.server.clear_requests();
+
+    delete_forever(&mut phone, &note_id);
+    delete_forever(&mut phone, &copy_id);
+    sync(&mut phone);
+    transfer(&mut phone);
+    sync(&mut behind);
+    transfer(&mut behind);
+    sync(&mut phone);
+    transfer(&mut phone);
+
+    let rows = devices.server.rows_of(&note_id);
+    assert!(rows.iter().all(|row| !row.deleted), "{rows:?}");
+    let rows = devices.server.rows_of(&copy_id);
+    assert!(rows.len() == 1 && rows[0].deleted, "the copy came back");
+    for hash in &copy_pictures {
+        assert_eq!(picture_deletes(&devices, hash), 0, "{hash}");
+        assert!(devices.server.blob(hash).is_some(), "{hash}");
+        assert!(!devices.server.blob_is_deleted(hash), "{hash}");
+    }
+    for shell in [&mut phone, &mut behind] {
+        assert!(notes_view(shell).contains(&note_id));
+        assert_eq!(hashes(&read_closed(shell, &note_id)), copy_pictures);
+    }
+    let (_, missing_on_phone) = missing(phone);
+    let (_, missing_behind) = missing(behind);
+    assert_eq!((missing_on_phone, missing_behind), (0, 0));
 }

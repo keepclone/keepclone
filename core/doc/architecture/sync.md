@@ -85,7 +85,7 @@ open, whose header is malformed, whose `type` it does not know, or whose
 
 ## The tables
 
-Steps 0002 to 0009 of `keepclone-storage`'s migration list;
+Steps 0002 to 0010 of `keepclone-storage`'s migration list;
 `src/store.rs` says what every column means, `src/blobs.rs` the
 blob tables' and `src/note_index.rs` the index's.
 
@@ -117,11 +117,11 @@ sync_cursor:     one row: the cursor, the account's state, the app version
 sync_notices:    the copies a fork made, until the shell acknowledges
                  them: copy id, note id, cause
 blobs,           a note's pictures on this device: what the account
-blob_contents,   holds at each address, the sealed bytes themselves, and
-blob_deletes:    the addresses this device owes a delete of, and for one
-                 of a note deleted here the note whose own delete it
-                 waits on (waits_on, step 0009). Step 0005, and column
-                 by column in `src/blobs.rs`
+blob_contents,   holds at each address, the sealed bytes themselves, the
+blob_deletes,    addresses this device owes a delete of, and each address
+blob_delete_     a note deleted here named with that note, whose own
+  waits:         delete holds back the address's (step 0010). Step 0005,
+                 and column by column in `src/blobs.rs`
                  ([`attachments.md`](attachments.md))
 note_index,      what each closed note says, derived from its row: the
 note_index_      Note as JSON and its updated_at, and the addresses it
@@ -921,17 +921,19 @@ SC  a record's way out (each arrow one transaction; a call goes between
         record)--> [deleted here]
    tombstoned, refetch_due = 0, document empty, outbox, held and
    waiting rows gone; applied_seq kept, unapplied_seq = the lowest
-   held or waiting row; its pictures' deletes kept, waiting on it
+   held or waiting row; a wait on every address it named
  [deleted here] --DELETE answered-->
    200 (any count), or a refusal but record_changed --> forgotten; its
-                                     pictures' deletes owed, sent at once
+                                     waits gone, and a picture's delete
+                                     no other wait holds sent at once
    409 record_changed              --> [fetch owed]: refetch_due = 1
  [fetch owed] --records:fetch answered-->
    rows of it  --> forgotten, then applied as for a record never held:
                    the note as the account has it, counted as received;
-                   its pictures' deletes dropped once a row of it applies
-   a tombstone, or nothing --> gone; its pictures' deletes owed
- either state --a tombstone pulled--> gone; its pictures' deletes owed
+                   once a row of it applies, its waits gone and the
+                   deletes of the addresses they named dropped
+   a tombstone, or nothing --> gone; its waits gone
+ either state --a tombstone pulled--> gone; its waits gone
 ```
 
 **What the delete names may be too low, never too high.** Too low, the
@@ -955,12 +957,22 @@ would otherwise be refused by that trashing. A non-contiguous ack raises
 nothing, because another device's row may sit between.
 
 **A note's pictures wait for its delete.** The server may refuse it, and
-the note has to come back with its pictures, so their deletes are kept
-with the note's id and not sent until the delete is taken — and then in
-the same pass, after the record deletes and before the pull
-(ADR-0014 §5). The free counts a kept delete as owed, so a picture whose
-only copy is this device's keeps its bytes until the note is back or
-gone for good ([`attachments.md`](attachments.md)).
+the note has to come back with its pictures, so the note deleted here
+leaves a wait on every address it named, and no delete of a waited
+address is sent until the note's delete is answered — the owed ones
+then in the same pass, after the record deletes and before the pull
+(ADR-0014 §5). A wait holds back every delete of its address, whichever
+act owed it: another note naming the same address may leave meanwhile,
+by its own delete, a pulled tombstone or an edit removing the picture,
+and the first note still comes back naming it. Two notes name one
+address only on a device holding both halves of another device's
+keep-the-copy before both reached the account (ADR-0014 §4); the
+waits are rows (`blob_delete_waits`) because each of the two may be
+waited on at once. A note that comes back drops the deletes of the
+addresses it waited on, whether or not its returned version still names
+them. The free counts a waited address as kept, so a picture whose only
+copy is this device's keeps its bytes until each note waiting on it is
+back or gone for good ([`attachments.md`](attachments.md)).
 
 `fork.rs`'s `deleted_elsewhere` relies on the first state, not on any
 order: a record deleted here has no document, no outbox and no

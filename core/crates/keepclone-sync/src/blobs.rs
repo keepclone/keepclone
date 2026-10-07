@@ -1,24 +1,35 @@
 //! The blob tables and the rules over them: what this device knows about
 //! each sealed attachment, the bytes themselves, and the addresses it owes
-//! the server a delete of. The schema is migration 0005 in
+//! the server a delete of. The schema is migrations 0005 and 0010 in
 //! `keepclone-storage`; what every column means is here.
 //!
 //! ```yaml
-//! blobs:          one row per address this device has sealed or pulled:
-//!                 whether the account holds it yet, how large it is,
-//!                 when it was sealed, and whether the server refused it
-//!                 as too large
-//! blob_contents:  the bytes, by address. A row and its bytes are written
-//!                 and removed in one transaction, so a pending blob's
-//!                 bytes — the only copy there is — cannot be orphaned
-//! blob_deletes:   the addresses this device owes the server (ADR-0014
-//!                 §5). A delete is idempotent, so every device that
-//!                 forgets a note may queue the same ones. waits_on
-//!                 (step 0009) names the note deleted here whose own
-//!                 delete the server has not taken yet: such a delete is
-//!                 kept and not sent, since a refusal brings the note
-//!                 back and its pictures with it
+//! blobs:             one row per address this device has sealed or
+//!                    pulled: whether the account holds it yet, how large
+//!                    it is, when it was sealed, and whether the server
+//!                    refused it as too large
+//! blob_contents:     the bytes, by address. A row and its bytes are
+//!                    written and removed in one transaction, so a pending
+//!                    blob's bytes — the only copy there is — cannot be
+//!                    orphaned
+//! blob_deletes:      the addresses this device owes the server (ADR-0014
+//!                    §5). A delete is idempotent, so every device that
+//!                    forgets a note may queue the same ones
+//! blob_delete_waits: (step 0010) an address a note deleted here named,
+//!                    and that note, until the server answers the note's
+//!                    own delete. While any wait names an address, its
+//!                    delete is kept and not sent, whatever act owed it:
+//!                    a refusal brings the note back naming the address,
+//!                    and the account keeps a marker there for good
 //! ```
+//!
+//! **A note deleted here waits on every address it named**, also one
+//! another note still names. Two notes name one address for a while on a
+//! device that holds both halves of another device's keep-the-copy before
+//! both have reached the account (ADR-0014 §4); deleted forever one after
+//! the other, the first names nothing once deleted, so a wait on the
+//! second alone would let its taken delete remove the picture the first
+//! comes back showing.
 //!
 //! Every function here runs inside a transaction the caller holds.
 
@@ -330,91 +341,106 @@ fn all_rows(db: &Connection) -> Result<Vec<BlobRow>, SyncError> {
 }
 
 /// The device owes the server this address's delete. Idempotent, because
-/// every device that forgets the note may queue the same one.
+/// every device that forgets the note may queue the same one. A wait on
+/// the address still holds it back ([`owed_deletes`]).
 ///
 /// A string that is not an address is refused: the debt is sent as a
 /// path, and a path is never built from one (ADR-0014 §2).
 pub fn queue_delete(db: &Connection, address: &str) -> Result<(), SyncError> {
-    if !is_address(address) {
-        return Err(SyncError::NotABlobAddress {
-            address: address.to_owned(),
-        });
-    }
+    refuse_a_non_address(address)?;
     db.execute(
         "INSERT INTO blob_deletes (address) VALUES (?1) \
-         ON CONFLICT (address) DO UPDATE SET waits_on = NULL",
+         ON CONFLICT (address) DO NOTHING",
         params![address],
     )?;
     Ok(())
 }
 
-/// The device will owe this address's delete once the server takes the
-/// delete of `note_id`, deleted here: kept until then, and not sent. An
-/// address already owed stays owed.
-fn queue_delete_waiting_on(
+/// No delete of `address` is sent until the server answers the delete of
+/// `note_id`, deleted here and naming it: a refusal brings the note back
+/// naming it.
+fn wait_on_note(
     db: &Connection,
     address: &str,
     note_id: &str,
 ) -> Result<(), SyncError> {
-    if !is_address(address) {
-        return Err(SyncError::NotABlobAddress {
-            address: address.to_owned(),
-        });
-    }
+    refuse_a_non_address(address)?;
     db.execute(
-        "INSERT INTO blob_deletes (address, waits_on) VALUES (?1, ?2) \
-         ON CONFLICT (address) DO NOTHING",
+        "INSERT INTO blob_delete_waits (address, waits_on) VALUES (?1, ?2) \
+         ON CONFLICT (address, waits_on) DO NOTHING",
         params![address, note_id],
     )?;
     Ok(())
 }
 
+fn refuse_a_non_address(address: &str) -> Result<(), SyncError> {
+    if is_address(address) {
+        return Ok(());
+    }
+    Err(SyncError::NotABlobAddress {
+        address: address.to_owned(),
+    })
+}
+
 /// Every address this device owes the account a delete of now: what
-/// step 2 sends. A delete waiting on its note's is not among them.
+/// step 2 sends. A delete any wait names is not among them, whichever
+/// act queued it.
 pub fn owed_deletes(db: &Connection) -> Result<Vec<String>, SyncError> {
     let mut statement = db.prepare(
-        "SELECT address FROM blob_deletes WHERE waits_on IS NULL \
+        "SELECT address FROM blob_deletes WHERE NOT EXISTS \
+             (SELECT 1 FROM blob_delete_waits \
+              WHERE blob_delete_waits.address = blob_deletes.address) \
          ORDER BY address",
     )?;
     let rows = statement.query_map(params![], |row| row.get(0))?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-/// Every address a delete is kept for, owed now or waiting: what the
-/// free counts, since either may be all that says these bytes are the
-/// only copy of a picture a note still has, or will have again.
+/// Every address a delete is kept for, or a wait names: what the free
+/// counts, since either may be all that says these bytes are the only
+/// copy of a picture a note still has, or will have again.
 fn kept_deletes(db: &Connection) -> Result<BTreeSet<String>, SyncError> {
-    let mut statement = db.prepare("SELECT address FROM blob_deletes")?;
+    let mut statement = db.prepare(
+        "SELECT address FROM blob_deletes \
+         UNION SELECT address FROM blob_delete_waits",
+    )?;
     let rows = statement.query_map(params![], |row| row.get(0))?;
     Ok(rows.collect::<Result<BTreeSet<_>, _>>()?)
 }
 
 /// The server took the delete of `note_id`, or the account deleted it
-/// another way: the deletes of its pictures are owed now.
+/// another way: its waits go, and a delete no other wait names is owed
+/// now.
 pub fn owe_deletes_waiting_on(
     db: &Connection,
     note_id: &str,
 ) -> Result<(), SyncError> {
+    forget_waits_on(db, note_id)
+}
+
+fn forget_waits_on(db: &Connection, note_id: &str) -> Result<(), SyncError> {
     db.execute(
-        "UPDATE blob_deletes SET waits_on = NULL WHERE waits_on = ?1",
+        "DELETE FROM blob_delete_waits WHERE waits_on = ?1",
         params![note_id],
     )?;
     Ok(())
 }
 
 /// A row of `note_id` applied after its delete was refused: the note is
-/// back, and so are its pictures, so nothing waits on its delete any
-/// more. A picture the note no longer names was removed by an edit,
+/// back, and so are its pictures, so no delete of an address it waited
+/// on is owed any more, whichever act queued it, and its waits go. A
+/// picture the returned note no longer names was removed by an edit,
 /// whose own delete its writer owes (ADR-0014 §5).
 pub fn drop_deletes_waiting_on(
     db: &Connection,
     note_id: &str,
 ) -> Result<(), SyncError> {
     db.execute(
-        "DELETE FROM blob_deletes WHERE waits_on = ?1",
+        "DELETE FROM blob_deletes WHERE address IN \
+             (SELECT address FROM blob_delete_waits WHERE waits_on = ?1)",
         params![note_id],
     )?;
-    Ok(())
+    forget_waits_on(db, note_id)
 }
 
 /// The account carried the delete out: the debt is gone.
@@ -462,10 +488,10 @@ pub(crate) struct Freed {
 /// the only copy there is, and the debt is what says the removal has not
 /// reached the account. Once the account has answered that delete — or
 /// there was never one to send, because no note ever named the address —
-/// nothing can ask for the bytes again and they go with the row. A
-/// delete waiting on its note's counts as owed: the server may refuse
-/// that note's delete, and the note comes back naming these bytes. The
-/// free sends nothing and queues nothing, so a wrong answer here is
+/// nothing can ask for the bytes again and they go with the row. An
+/// address a wait names counts as owed: the server may refuse the
+/// waiting note's delete, and the note comes back naming these bytes.
+/// The free sends nothing and queues nothing, so a wrong answer here is
 /// never a delete on the account.
 pub(crate) fn free_unnamed(
     db: &Connection,
@@ -583,6 +609,11 @@ pub(crate) enum Owed {
 
 /// A note is leaving this device: every blob it names is owed a delete
 /// (ADR-0014 §5), unless a note that stays names the same address.
+///
+/// Deleted here, the note also waits on every address it names, the
+/// ones another note still names included: it names nothing from then
+/// on, so a wait written now is the only record that it may come back
+/// naming them.
 pub(crate) fn queue_deletes_of_note(
     db: &Connection,
     walker: Walker<'_>,
@@ -595,14 +626,11 @@ pub(crate) fn queue_deletes_of_note(
     }
     let kept = addresses_other_notes_name(db, walker, note_id)?;
     for address in leaving {
-        if kept.contains(&address) {
-            continue;
+        if owed == Owed::OnceTheNoteIsDeleted {
+            wait_on_note(db, &address, note_id)?;
         }
-        match owed {
-            Owed::Now => queue_delete(db, &address)?,
-            Owed::OnceTheNoteIsDeleted => {
-                queue_delete_waiting_on(db, &address, note_id)?;
-            }
+        if !kept.contains(&address) {
+            queue_delete(db, &address)?;
         }
     }
     Ok(())
@@ -641,4 +669,57 @@ pub(crate) fn not_on_device(
         }
     }
     Ok(missing)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use keepclone_storage::Storage;
+
+    use super::*;
+
+    const OWED: &str =
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const WAITING: &str =
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    /// A file at step 9 holding one owed delete and one waiting on a note
+    /// deleted here, as step 0009 wrote them, migrated to the latest step.
+    fn a_file_at_step_nine_migrated() -> Storage {
+        let mut storage = Storage::open(":memory:").unwrap();
+        storage.migrate().unwrap();
+        let at_step_nine = format!(
+            "DROP TABLE blob_delete_waits; \
+             ALTER TABLE blob_deletes ADD COLUMN waits_on TEXT; \
+             INSERT INTO blob_deletes (address, waits_on) VALUES \
+                 ('{OWED}', NULL), ('{WAITING}', 'a-note'); \
+             PRAGMA user_version = 9;"
+        );
+        storage
+            .transaction(|db| {
+                db.execute_batch(&at_step_nine)?;
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+        storage.migrate().unwrap();
+        storage
+    }
+
+    fn owed(storage: &mut Storage) -> Vec<String> {
+        storage.transaction(owed_deletes).unwrap()
+    }
+
+    #[test]
+    fn a_file_at_step_nine_sends_its_owed_delete_and_holds_its_waiting_one() {
+        let mut storage = a_file_at_step_nine_migrated();
+
+        assert_eq!(owed(&mut storage), [OWED]);
+        let kept = storage.transaction(kept_deletes).unwrap();
+        assert_eq!(kept.into_iter().collect::<Vec<_>>(), [OWED, WAITING]);
+        storage
+            .transaction(|db| owe_deletes_waiting_on(db, "a-note"))
+            .unwrap();
+        assert_eq!(owed(&mut storage), [OWED, WAITING]);
+    }
 }

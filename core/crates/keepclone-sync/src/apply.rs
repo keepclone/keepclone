@@ -250,8 +250,8 @@ impl Reader<'_> {
     /// deleted here, which is what counts it as received.
     ///
     /// A record deleted here ends the same way: whoever's delete the
-    /// account took, it took one, so the pictures' deletes kept waiting
-    /// on this device's are owed now.
+    /// account took, it took one, so its waits go and a picture's delete
+    /// no other wait holds back is owed now.
     pub(crate) fn apply_tombstone(
         &self,
         db: &Connection,
@@ -576,11 +576,11 @@ fn advance_versions(
 }
 
 /// A row of its record applied: the record's `applied_seq` rises to it,
-/// and a note a refused delete brought back no longer keeps its
-/// pictures' deletes waiting. A row an account record's cut let go
-/// counts as applied: it was read, and its writer replays what it holds
-/// after its own rebuild (ADR-0040), so a delete past it destroys
-/// nothing only that row held.
+/// and a note a refused delete brought back takes back the deletes of
+/// the pictures it waited on, whoever queued them. A row an account
+/// record's cut let go counts as applied: it was read, and its writer
+/// replays what it holds after its own rebuild (ADR-0040), so a delete
+/// past it destroys nothing only that row held.
 fn row_applied(db: &Connection, row: &SealedRow) -> Result<(), SyncError> {
     store::raise_applied_seq(db, &row.record_id, row.seq, false)?;
     blobs::drop_deletes_waiting_on(db, &row.record_id)

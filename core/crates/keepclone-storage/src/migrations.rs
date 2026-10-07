@@ -172,6 +172,20 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE sync_records ADD COLUMN applied_seq INTEGER; \
     ALTER TABLE sync_records ADD COLUMN unapplied_seq INTEGER; \
     ALTER TABLE blob_deletes ADD COLUMN waits_on TEXT",
+    // 0010: what a picture's delete waits on, as rows (keepclone-sync's
+    // blobs.rs says what they mean): one address may wait on several
+    // notes deleted here, which one column cannot say. Each wait 0009
+    // recorded moves here, and blob_deletes is the debt alone again.
+    "CREATE TABLE blob_delete_waits (\
+        address TEXT NOT NULL, \
+        waits_on TEXT NOT NULL, \
+        PRIMARY KEY (address, waits_on)\
+    ); \
+    CREATE INDEX blob_delete_waits_note ON blob_delete_waits (waits_on); \
+    INSERT INTO blob_delete_waits (address, waits_on) \
+        SELECT address, waits_on FROM blob_deletes \
+        WHERE waits_on IS NOT NULL; \
+    ALTER TABLE blob_deletes DROP COLUMN waits_on",
 ];
 
 /// The version a freshly migrated file carries.

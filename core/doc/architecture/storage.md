@@ -214,9 +214,14 @@ and the drop of the `sync_records` flag that table stands for, 0007
 the index of what each note says (`note_index`,
 `note_index_addresses`) with the three triggers that empty it
 ([below](#a-derived-table-is-invalidated-by-the-database-never-by-its-writers)),
-and 0008 the mark a rejoin sets on each note the account had
+0008 the mark a rejoin sets on each note the account had
 (`sync_records.awaiting_reread`,
-[`sync.md`](sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains));
+[`sync.md`](sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains)),
+0009 what a record's delete names (`sync_records.applied_seq`,
+`sync_records.unapplied_seq`) and the note a picture's delete waited on
+(`blob_deletes.waits_on`), and 0010 those waits as rows of their own
+(`blob_delete_waits`, the column dropped,
+[`sync.md`](sync.md#a-notes-delete-is-stored-state-not-a-step-of-the-pass));
 0006 is the first step to use `DROP COLUMN`, which needs SQLite 3.35 at
 run time (the host's bundled build and `sqlite-wasm-rs`'s 3.53.0 both
 carry it); their SQL is here so one `user_version` orders every step,

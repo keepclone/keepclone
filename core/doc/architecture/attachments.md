@@ -82,17 +82,18 @@ envelopes have none there
 
 ## The bytes live in SQLite, on both targets
 
-Migration step 0005, described column by column in
+Migration steps 0005 and 0010, described column by column in
 `keepclone-sync/src/blobs.rs`:
 
 ```yaml
-blobs:          one row per address this device has sealed or pulled:
-                state (pending | confirmed | deleted_on_account),
-                size_bytes, sealed_at, too_large
-blob_contents:  address -> bytes
-blob_deletes:   the addresses this device owes the account, and for a
-                note deleted here the note whose own delete each waits
-                on (waits_on)
+blobs:             one row per address this device has sealed or
+                   pulled: state (pending | confirmed |
+                   deleted_on_account), size_bytes, sealed_at, too_large
+blob_contents:     address -> bytes
+blob_deletes:      the addresses this device owes the account
+blob_delete_waits: (address, waits_on): an address a note deleted here
+                   named, and that note; no delete of the address is
+                   sent while a wait names it
 ```
 
 Rows rather than files beside the database: one code path natively and
@@ -394,7 +395,7 @@ the question from the record instead.
 SD  transfer_pass
 
  free      every row no note names any more, and the account is owed no
-           delete of — one waiting on its note's delete counts as owed —
+           delete of — an address a wait names counts as owed —
            loses its row and its bytes
  upload    what a note names and the account has not stored, oldest
            first; nothing at all while the account is full
@@ -414,14 +415,20 @@ deletes nothing.
 **A note deleted here owes its pictures' deletes once the server takes
 the note's own**, not when it leaves the device: the server refuses that
 delete over a restore this device never saw, and the note then comes back
-naming the same pictures. Until then the deletes are kept, waiting on the
-note, and not sent; taken, they go in the same pass, after the record
-deletes and still before the pull and the push; a row of the note that
-applies again drops them. A pending picture keeps its only copy all the
-while, because the free counts a kept delete as owed. A note whose
-tombstone is pulled owes them at once, as before
+naming the same pictures. Until then the note waits on every address it
+named, and no delete of a waited address is sent, whichever act owed it;
+taken, the owed ones go in the same pass, after the record deletes and
+still before the pull and the push; a row of the note that applies again
+drops the deletes of the addresses it waited on. The wait is written
+also for an address another note still names: on a device holding both
+halves of another device's keep-the-copy, two notes name one address for
+a while (ADR-0014 §4), and the one deleted first names nothing once
+deleted, so the other's taken delete must not remove the picture it may
+come back showing. A pending picture keeps its only copy all the while,
+because the free counts a waited address as owed. A note whose tombstone
+is pulled owes them at once, unless a wait holds them
 ([`sync.md`](sync.md#a-notes-delete-is-stored-state-not-a-step-of-the-pass),
-ADR-0014's revision of 2026-10-07).
+ADR-0014's revisions).
 
 What each answer to an upload does:
 
@@ -713,12 +720,14 @@ tells the account nothing and queues nothing, so a wrong answer there
 is never a delete on the account.
 
 A **pending** row is the one whose bytes are the only copy there is, and
-it takes a second question before it may go: `blob_deletes` must not hold
-its address. Until the account has answered that delete the removal is
-still under way, and the address can be named again by an edit on its way
-in. Once the delete has been answered — or none was owed, because no note
-ever named the address — nothing can ask for the bytes again and they go
-with the row. Keeping them past that point is not caution: it is a
+it takes a second question before it may go: neither `blob_deletes` nor
+`blob_delete_waits` may hold its address. Until the account has answered
+that delete the removal is still under way, and the address can be named
+again by an edit on its way in; until a waiting note's delete is
+answered, that note may come back naming it. Once the delete has been
+answered — or none was owed, because no note ever named the address —
+nothing can ask for the bytes again and they go with the row. Keeping
+them past that point is not caution: it is a
 megabyte a device never gets back, since a blob no note names is never
 uploaded either.
 
