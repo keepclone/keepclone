@@ -9,7 +9,10 @@ import 'package:keepclone/notes/editor/note_editor_screen.dart';
 import 'package:keepclone/sync/copy_review_screen.dart';
 import 'package:keepclone/sync/copy_words.dart';
 import 'package:keepclone/sync/sync_running.dart';
+import 'package:keepclone/sync/sync_screen.dart';
+import 'package:keepclone/sync/widgets/run_covered.dart';
 import 'package:keepclone/sync/widgets/sync_banners.dart';
+import 'package:keepclone/sync/widgets/sync_status_action.dart';
 
 import '../../support/fake_core_client.dart';
 import '../../sync/covering_run.dart';
@@ -53,6 +56,28 @@ void main() {
     await tester.tap(find.text(reviewLabel));
     await tester.pumpAndSettle();
     expect(find.byType(CopyReviewScreen), findsOneWidget);
+  });
+
+  testWidgets('a pass that purged a note opened from the sync screen closes '
+      'the editor onto that screen, which leads to the copy through the '
+      "list's run", (tester) async {
+    final run = CoveringRun();
+    final world = _World(body: 'milk', status: _tooLargeHere);
+    await world.openTheNoteFromTheSyncScreen(tester, run: run.call);
+
+    await world.passPurges(tester, keepingACopy: true);
+
+    expect(find.byType(NoteEditorScreen), findsNothing);
+    expect(find.byType(SyncScreen), findsOneWidget);
+    expect(find.text(_deleted), findsOneWidget);
+    expect(
+      find.text(copyNoticeSentence(NoticeCause.deletedElsewhere)),
+      findsOneWidget,
+    );
+    await tester.tap(find.text(reviewLabel));
+    await tester.pumpAndSettle();
+    expect(find.byType(CopyReviewScreen), findsOneWidget);
+    check(run.runs, because: 'the sync screen, then the review').equals(2);
   });
 
   testWidgets('a note nothing was owed on closes with the sentence alone', (
@@ -204,11 +229,24 @@ void main() {
   });
 }
 
+/// A status naming the note as one holding a picture too large for the
+/// server, so the sync screen has a card with "Open note" on it.
+final _tooLargeHere = aStatus(
+  lastSyncedAt: 1,
+  notesWithPicturesTooLarge: const [
+    NoteWithPicturesTooLarge(noteId: _noteId, pictureCount: 1),
+  ],
+);
+
 /// The core under the list and the editor, as one account holds them.
 final class _World {
-  _World({this.body = ''});
+  _World({this.body = '', Status? status})
+    : status = status ?? aStatus(lastSyncedAt: 1);
 
   final String body;
+
+  /// What the core answers for `Status`.
+  final Status status;
 
   /// The trash stamp the note reads with, or null for a live note.
   int? trashedAt;
@@ -287,6 +325,26 @@ final class _World {
     WidgetTester tester, {
     bool justCreated = false,
   }) async {
+    await _pumpTheList(tester, _List(core: client, justCreated: justCreated));
+    await tester.tap(find.text('write a note'));
+    await tester.pumpAndSettle();
+  }
+
+  /// The indicator, then the sync screen's "Open note" on the note's
+  /// card, with [run] as the list's.
+  Future<void> openTheNoteFromTheSyncScreen(
+    WidgetTester tester, {
+    required RunCovered run,
+  }) async {
+    await _pumpTheList(tester, _List(core: client, run: run));
+    await tester.tap(find.byType(SyncStatusAction));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open note'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NoteEditorScreen), findsOneWidget);
+  }
+
+  Future<void> _pumpTheList(WidgetTester tester, _List list) async {
     addTearDown(core.close);
     await tester.pumpWidget(
       MaterialApp(
@@ -294,12 +352,10 @@ final class _World {
           core: client,
           now: () => timers.now,
           armTimer: timers.arm,
-          child: _List(core: client, justCreated: justCreated),
+          child: list,
         ),
       ),
     );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('write a note'));
     await tester.pumpAndSettle();
   }
 
@@ -308,8 +364,9 @@ final class _World {
   );
 
   Reply _answer(Command command) => switch (command) {
-    Command_Status() => Reply.status(status: aStatus(lastSyncedAt: 1)),
+    Command_Status() => Reply.status(status: status),
     Command_Notices() => Reply.notices(notices: _notices),
+    Command_HeldRows() => const Reply.heldRows(held: [], quarantined: []),
     Command_Schedule() => const Reply.schedule(
       schedule: Schedule(passInFlight: false),
     ),
@@ -355,20 +412,28 @@ final class _World {
   }
 }
 
-/// The list, reduced to what this needs: the banners' sliver and a way
-/// to push the editor the way the list does.
+/// The list, reduced to what this needs: the indicator, the banners'
+/// sliver and a way to push the editor the way the list does.
 class _List extends StatelessWidget {
-  const _List({required this.core, required this.justCreated});
+  const _List({
+    required this.core,
+    this.justCreated = false,
+    this.run = justRun,
+  });
 
   final CoreClient core;
   final bool justCreated;
 
+  /// How the list runs a route a sync surface pushes over it.
+  final RunCovered run;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      appBar: AppBar(actions: [SyncStatusAction(runCovered: run)]),
       body: CustomScrollView(
         slivers: [
-          const SyncBanners(runCovered: justRun),
+          SyncBanners(runCovered: run),
           SliverToBoxAdapter(
             child: Builder(
               builder: (context) => FilledButton(

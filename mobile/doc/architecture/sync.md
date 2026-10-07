@@ -255,6 +255,7 @@ main.dart  Phase.open
   └─ SyncRunning                          the timer, the observer, the
        └─ NotesListScreen                 presence
             ├─ AppBar action  SyncStatusAction   → SyncScreen
+            │     first sliver  CopyNoticeBanner   → CopyReviewScreen
             │     "Open note" on a too-large card  → NoteEditorScreen
             │     "Open note" on a not-uploaded card → NoteEditorScreen
             └─ first sliver   SyncBanners
@@ -286,6 +287,14 @@ under an editor it pushed itself
 cannot forget it and get a push with no pause; the surfaces decide
 nothing about what the host does with it, and a route that could not be
 opened is the host's to say.
+
+The sync screen is handed the same run by whichever of the two pushed
+it, and draws the list's `CopyNoticeBanner` at its top, whenever a
+notice stands. An editor opened from one of its cards closes back onto
+it when the note is deleted for good elsewhere, and the editor knows
+nothing of sync; the banner here is what leads to the copy. Its review
+goes through the run the screen was handed, so the list stays paused
+beneath both.
 
 A pushed route is **not** under `SyncRunning`: the navigator that pushes
 it is `MaterialApp`'s, above the phase. So the sync screen and the copy

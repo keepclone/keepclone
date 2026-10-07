@@ -74,7 +74,10 @@ class SyncStatusAction extends StatelessWidget {
     final navigator = Navigator.of(context);
     return runCovered(
       () => navigator.push(
-        MaterialPageRoute<void>(builder: (_) => SyncScreen(presence: presence)),
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              SyncScreen(presence: presence, runCovered: runCovered),
+        ),
       ),
     );
   }

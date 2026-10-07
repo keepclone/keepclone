@@ -77,7 +77,9 @@ handed. Both read the presence from the tree, so the list's own
 constructor carries nothing of sync; what they take from the list is
 how it runs a route over itself, and every push they make — the sync
 screen, the copy review — goes through it, so the list is paused
-beneath. Nothing here names the list. `editor` and `pictures` reach
+beneath. The sync screen is handed that run too, and pushes the copy
+review through it from the copy banner it draws at its top. Nothing
+here names the list. `editor` and `pictures` reach
 nothing here: the presence a pushed editor is handed is typed as
 `core`'s `StatusPresence`, which `SyncPresence` implements, so the edge
 between `sync` and `editor` runs one way, from here.

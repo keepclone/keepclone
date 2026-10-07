@@ -6,10 +6,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/core_sync.dart';
 import 'package:keepclone/notes/editor/note_editor_screen.dart';
+import 'package:keepclone/sync/copy_review_screen.dart';
+import 'package:keepclone/sync/copy_words.dart';
 import 'package:keepclone/sync/sync_presence.dart';
 import 'package:keepclone/sync/sync_screen.dart';
+import 'package:keepclone/sync/widgets/run_covered.dart';
 
 import '../support/fake_core_client.dart';
+import 'covering_run.dart';
 import 'status_fixture.dart';
 
 /// What a refusal carries, so a screen that rendered one would show it.
@@ -607,7 +611,89 @@ void main() {
       );
     });
   });
+
+  group('the copy banner the list draws', () {
+    final copyKept = find.text(
+      copyNoticeSentence(NoticeCause.deletedElsewhere),
+    );
+
+    testWidgets('a copy kept and not acknowledged is said at the top, above '
+        'the summary', (tester) async {
+      final world = _World(notices: const [_copyNotice]);
+
+      await world.pump(tester);
+
+      expect(copyKept, findsOneWidget);
+      final banner = tester.getTopLeft(copyKept).dy;
+      final summary = tester.getTopLeft(find.text('Sync now')).dy;
+      check(banner).isLessThan(summary);
+    });
+
+    testWidgets('with no copy kept there is no banner', (tester) async {
+      final world = _World();
+
+      await world.pump(tester);
+
+      expect(find.text(reviewLabel), findsNothing);
+      expect(find.text(notNowLabel), findsNothing);
+    });
+
+    testWidgets('a notice raised while the screen is up raises it', (
+      tester,
+    ) async {
+      final world = _World();
+      await world.pump(tester);
+      expect(copyKept, findsNothing);
+
+      world.notices = const [_copyNotice];
+      await world.presence.readNotices();
+      await tester.pump();
+
+      expect(copyKept, findsOneWidget);
+    });
+
+    testWidgets('Not now hides it for this run and tells the core '
+        'nothing', (tester) async {
+      final world = _World(notices: const [_copyNotice]);
+      await world.pump(tester);
+
+      await tester.tap(find.text(notNowLabel));
+      await tester.pump();
+
+      expect(copyKept, findsNothing);
+      check(
+        world.core.commands.whereType<Command_AcknowledgeNotice>(),
+        because: 'acknowledging destroys the only record of the copy',
+      ).isEmpty();
+    });
+
+    testWidgets('Review opens the copy review through the run this screen '
+        'was handed, for as long as the review is up', (tester) async {
+      final run = CoveringRun();
+      final world = _World(notices: const [_copyNotice]);
+      await world.pump(tester, run: run.call);
+
+      await tester.tap(find.text(reviewLabel));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+      check(run.runs).equals(1);
+      check(run.covering).isTrue();
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      check(run.covering).isFalse();
+    });
+  });
 }
+
+/// A copy kept of an edit owed on a note deleted for good elsewhere.
+const _copyNotice = Notice(
+  noteId: 'note-1',
+  copyId: 'copy-1',
+  cause: NoticeCause.deletedElsewhere,
+);
 
 const _picturesWaiting = 'Pictures waiting to go out';
 
@@ -627,9 +713,13 @@ final class _World {
     this.refusal,
     this.refusingHeldRows,
     this.syncNow,
+    this.notices = const [],
   }) : status = status ?? aStatus(lastSyncedAt: 1);
 
   Status status;
+
+  /// The copies kept and not yet acknowledged, as the core answers them.
+  List<Notice> notices;
   List<HeldRow> held;
   List<QuarantinedRow> quarantined;
   final DateTime? nextPassAt;
@@ -644,6 +734,7 @@ final class _World {
   late final FakeCoreClient core = FakeCoreClient(
     answering: (command) => switch (command) {
       Command_Status() => Reply.status(status: status),
+      Command_Notices() => Reply.notices(notices: notices),
       Command_Schedule() => Reply.schedule(
         schedule: Schedule(
           nextPassAt: nextPassAt?.millisecondsSinceEpoch,
@@ -671,11 +762,17 @@ final class _World {
     syncNow: syncNow ?? core.syncNow,
   );
 
-  Future<void> pump(WidgetTester tester) async {
+  /// The screen, handed [run] as the host's that pushed it.
+  Future<void> pump(WidgetTester tester, {RunCovered run = justRun}) async {
     addTearDown(core.close);
     addTearDown(presence.dispose);
     await presence.readStatus();
-    await tester.pumpWidget(MaterialApp(home: SyncScreen(presence: presence)));
+    await presence.readNotices();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SyncScreen(presence: presence, runCovered: run),
+      ),
+    );
     // A fixed pump and not `pumpAndSettle`: the countdown schedules a
     // frame every second, which `pumpAndSettle` would wait out until it
     // timed out.

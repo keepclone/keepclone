@@ -7,7 +7,9 @@ import '../core/core_client.dart';
 import '../core/core_sync.dart';
 import 'sync_presence.dart';
 import 'sync_words.dart';
+import 'widgets/copy_notice_banner.dart';
 import 'widgets/pictures_owed_section.dart';
+import 'widgets/run_covered.dart';
 import 'widgets/set_aside_card.dart';
 
 /// What sync is doing, why it cannot if it cannot, and what that costs
@@ -35,13 +37,26 @@ import 'widgets/set_aside_card.dart';
 /// notes are waiting for room — not a figure this shell would have to
 /// invent.
 ///
+/// **Above it all, the copy banner the list draws**, whenever a notice
+/// stands. An editor opened from a card here closes back onto this
+/// screen when its note is deleted for good elsewhere, and the copy of
+/// what was typed is then one tap away here, as on the list.
+///
 /// The presence is passed in rather than read from the context: this is
 /// a pushed route, and the root navigator sits above the widget that
 /// publishes it.
 class SyncScreen extends StatefulWidget {
-  const SyncScreen({required this.presence, super.key});
+  const SyncScreen({
+    required this.presence,
+    required this.runCovered,
+    super.key,
+  });
 
   final SyncPresence presence;
+
+  /// How the host that pushed this screen runs a route over itself; the
+  /// copy review goes through it, as it does from the list.
+  final RunCovered runCovered;
 
   @override
   State<SyncScreen> createState() => _SyncScreenState();
@@ -74,6 +89,12 @@ class _SyncScreenState extends State<SyncScreen> {
           ? const Center(child: CircularProgressIndicator())
           : CustomScrollView(
               slivers: [
+                SliverToBoxAdapter(
+                  child: CopyNoticeBanner(
+                    presence: widget.presence,
+                    runCovered: widget.runCovered,
+                  ),
+                ),
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                   sliver: SliverToBoxAdapter(
