@@ -148,7 +148,7 @@ const String keepTheCopyExplanation =
 const String keepTheNoteExplanation =
     'The copy goes to the trash, and the note stays as it is.';
 
-/// The one way out where the copy stands alone, its note gone or in the
+/// The way out where the copy stands alone, its note gone or in the
 /// trash, and what it does.
 ///
 /// **Not *Keep both*.** There is one note on screen, so "both" would
@@ -162,6 +162,14 @@ const String acknowledgeCopyAloneLabel = 'Got it';
 const String acknowledgeCopyAloneExplanation =
     'The copy stays as a note of its own, and the banner stops coming '
     'back.';
+
+/// What [copyOfTrashedNoteExplanation] asks for, drawn under *Got it*
+/// where the note is in the trash and nowhere else: only a trashed note
+/// can be restored. The review stays open and draws the two notes, so
+/// the comparison it then shows is the answer, and nothing is said.
+const String restoreTheNoteLabel = 'Restore the note';
+const String restoreTheNoteExplanation =
+    'The note comes out of the trash, and the two can be compared.';
 
 /// What is said once the review has closed on a keep-one, and the undo
 /// beside it: the trash's restore, which brings the copy back as a note

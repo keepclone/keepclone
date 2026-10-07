@@ -341,8 +341,8 @@ void main() {
       expect(find.text(keepBothExplanation), findsNothing);
     });
 
-    testWidgets('a note in the trash leaves the copy and its one button '
-        'only, and says the note is in the trash', (tester) async {
+    testWidgets('a note in the trash leaves the copy, Got it and the '
+        'restore, and says the note is in the trash', (tester) async {
       final world = _World(
         notes: {
           'copy-1': aNote(body: 'only mine'),
@@ -362,6 +362,8 @@ void main() {
       );
       expect(find.text(acknowledgeCopyAloneLabel), findsOneWidget);
       expect(find.text(acknowledgeCopyAloneExplanation), findsOneWidget);
+      expect(find.text(restoreTheNoteLabel), findsOneWidget);
+      expect(find.text(restoreTheNoteExplanation), findsOneWidget);
       expect(
         find.text(keepBothLabel),
         reason: 'one note is on screen, whatever the trash holds',
@@ -375,8 +377,8 @@ void main() {
       );
     });
 
-    testWidgets('beside a note in the trash, its one button ends the notice '
-        'and leaves the note where it is', (tester) async {
+    testWidgets('beside a note in the trash, Got it ends the notice and '
+        'leaves the note where it is', (tester) async {
       final world = _World(
         notices: const [_notice],
         notes: {
@@ -394,6 +396,154 @@ void main() {
       world.checkNothingElseWritten();
       expect(find.byType(CopyReviewScreen), findsNothing);
       expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('Restore the note sends Restore for the note, and the '
+        'review stays to show both notes and the three outcomes', (
+      tester,
+    ) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {
+          'copy-1': aNote(body: 'only mine'),
+          'note-1': aNote(body: 'theirs', trashedAt: 1700000000),
+        },
+      );
+      await world.pumpReview(tester);
+
+      await world.choose(tester, restoreTheNoteLabel);
+
+      check(
+        world.core.commands,
+      ).contains(const Command.restore(noteId: 'note-1'));
+      check(
+        world.core.commands.whereType<Command_AcknowledgeNotice>(),
+        because: 'the notice stands until one of the three is chosen',
+      ).isEmpty();
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+      expect(find.text('only mine'), findsOneWidget);
+      expect(find.text('theirs'), findsOneWidget);
+      expect(find.text(keepBothLabel), findsOneWidget);
+      expect(find.text(keepTheCopyLabel), findsOneWidget);
+      expect(find.text(keepTheNoteLabel), findsOneWidget);
+      expect(find.text(copyReviewChoice), findsOneWidget);
+      expect(find.text(copyOfTrashedNoteExplanation), findsNothing);
+      expect(
+        find.text(restoreTheNoteLabel, skipOffstage: false),
+        reason: 'below the screen counts too',
+        findsNothing,
+      );
+      expect(find.text(acknowledgeCopyAloneLabel), findsNothing);
+      expect(
+        find.byType(SnackBar),
+        reason: 'the comparison it draws is the answer',
+        findsNothing,
+      );
+    });
+
+    testWidgets('Restore the note is drawn under Got it', (tester) async {
+      final world = _World(
+        notes: {'copy-1': aNote(), 'note-1': aNote(trashedAt: 1700000000)},
+      );
+
+      await world.pumpReview(tester);
+
+      final gotIt = tester.getTopLeft(find.text(acknowledgeCopyAloneLabel));
+      final restore = tester.getTopLeft(find.text(restoreTheNoteLabel));
+      check(gotIt.dy).isLessThan(restore.dy);
+    });
+
+    testWidgets('a note purged before Restore the note lands leaves the '
+        'copy alone, with nothing said over it', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {
+          'copy-1': aNote(body: 'only mine'),
+          'note-1': aNote(trashedAt: 1700000000),
+        },
+      );
+      await world.pumpReview(tester);
+      world.notes.remove('note-1');
+
+      await world.choose(tester, restoreTheNoteLabel);
+
+      check(
+        world.core.commands,
+      ).contains(const Command.restore(noteId: 'note-1'));
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+      expect(find.text(copyAloneExplanation), findsOneWidget);
+      expect(find.text(acknowledgeCopyAloneLabel), findsOneWidget);
+      expect(
+        find.text(restoreTheNoteLabel, skipOffstage: false),
+        reason: 'below the screen counts too',
+        findsNothing,
+      );
+      expect(find.text(keepBothLabel), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('any other refusal of Restore the note is said, and the '
+        'screen stays', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote(trashedAt: 1700000000)},
+        refusingRestore: const Failure.signedOut(),
+      );
+      await world.pumpReview(tester);
+
+      await world.choose(tester, restoreTheNoteLabel);
+
+      expect(
+        find.text(refusalSentenceFor(const Failure.signedOut())),
+        findsOneWidget,
+      );
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+      expect(find.text(copyOfTrashedNoteExplanation), findsOneWidget);
+      check(
+        tester
+            .widget<OutlinedButton>(
+              find.widgetWithText(OutlinedButton, restoreTheNoteLabel),
+            )
+            .enabled,
+        because: 'it can be pressed again',
+      ).isTrue();
+    });
+
+    testWidgets('a refused Restore the note after back is said on the page '
+        'beneath', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote(trashedAt: 1700000000)},
+        refusingRestore: const Failure.signedOut(),
+      );
+      await world.pumpReview(tester);
+      world.replies.holdNext(const Command.restore(noteId: 'note-1'));
+      await world.choose(tester, restoreTheNoteLabel);
+
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+      await world.replies.release(tester);
+
+      expect(find.byType(CopyReviewScreen), findsNothing);
+      expect(
+        find.text(refusalSentenceFor(const Failure.signedOut())),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('beside a note that is gone, nothing offers to restore it', (
+      tester,
+    ) async {
+      final world = _World(notes: {'copy-1': aNote(body: 'only mine')});
+
+      await world.pumpReview(tester);
+
+      expect(find.text(acknowledgeCopyAloneLabel), findsOneWidget);
+      expect(
+        find.text(restoreTheNoteLabel, skipOffstage: false),
+        reason: 'below the screen counts too',
+        findsNothing,
+      );
     });
 
     testWidgets('a live note beside a live copy offers the comparison and '
@@ -418,6 +568,11 @@ void main() {
       expect(find.text(keepTheNoteExplanation), findsOneWidget);
       expect(find.text(copyOfTrashedNoteExplanation), findsNothing);
       expect(find.text(copyAloneExplanation), findsNothing);
+      expect(
+        find.text(restoreTheNoteLabel, skipOffstage: false),
+        reason: 'below the screen counts too',
+        findsNothing,
+      );
     });
 
     testWidgets('a copy in the trash leaves the notice and the way to stop '
@@ -1098,7 +1253,8 @@ final class _World {
   final bool goneOnAcknowledge;
 
   /// What `KeepCopyContent` and `Restore` are refused with, where they
-  /// are; a refusal writes nothing, so neither changes [notes].
+  /// are, whatever the notes; a refusal writes nothing, so neither
+  /// changes [notes].
   final Failure? refusingKeepCopy;
   final Failure? refusingRestore;
 
@@ -1121,7 +1277,7 @@ final class _World {
       ),
       Command_AcknowledgeNotice(:final copyId) => _acknowledge(copyId),
       Command_KeepCopyContent(:final copyId) => _keepCopy(copyId),
-      Command_Restore() => _refusedOrDone(refusingRestore),
+      Command_Restore(:final noteId) => _restore(noteId),
       _ => const Reply.done(),
     },
   );
@@ -1201,8 +1357,36 @@ final class _World {
     return _acknowledge(copyId);
   }
 
-  static Reply _refusedOrDone(Failure? refusal) =>
-      refusal == null ? const Reply.done() : Reply.refused(failure: refusal);
+  /// The note out of the trash, as the core writes it, so a read after
+  /// it answers the restored note. Refused, as the core refuses it, for
+  /// a note it does not hold — one purged since it was read.
+  Reply _restore(String noteId) {
+    final refusal = refusingRestore;
+    if (refusal != null) return Reply.refused(failure: refusal);
+    final note = notes[noteId];
+    if (note == null) {
+      return Reply.refused(failure: Failure.noSuchNote(noteId: noteId));
+    }
+    notes[noteId] = _outOfTheTrash(note);
+    return const Reply.done();
+  }
+
+  static Note _outOfTheTrash(Note note) => Note(
+    view: note.view,
+    title: note.title,
+    lines: note.lines,
+    labels: note.labels,
+    attachments: note.attachments,
+    showsCheckboxes: note.showsCheckboxes,
+    uncheckedRows: note.uncheckedRows,
+    checkedRows: note.checkedRows,
+    pinned: note.pinned,
+    archived: note.archived,
+    colour: note.colour,
+    updatedAt: note.updatedAt,
+    canUndo: note.canUndo,
+    canRedo: note.canRedo,
+  );
 
   /// One of the ways out, scrolled to first: three of them and two
   /// versions do not all fit a test's screen.

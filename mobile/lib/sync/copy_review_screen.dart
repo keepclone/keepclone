@@ -39,8 +39,9 @@ const _padding = EdgeInsets.all(16);
 /// device's edits and the account's history, so the copy is always what
 /// goes, and its undo is the trash's restore of the copy. Where the copy
 /// stands alone, its note gone or in the trash, none of the three is
-/// drawn: its one way out is the acknowledgement alone, under a label
-/// that names no second note.
+/// drawn: its way out is the acknowledgement, under a label that names
+/// no second note. Where the note is in the trash it can also be
+/// restored, and the screen stays to draw the comparison that brings.
 ///
 /// **It reads both notes itself.** `Command.Note` is asked of an open
 /// note, so this opens both, reads both, and closes on the way out —
@@ -101,7 +102,8 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   ///
   /// Only `Remote`: a local change while this screen is open is one of
   /// its own writes — the copy's `Trash`, or the two `NoteChanged` that
-  /// `KeepCopyContent` raises — and each of those leaves the screen.
+  /// `KeepCopyContent` raises — and each of those leaves the screen. The
+  /// one that stays, the note's `Restore`, reads both itself.
   void _onEvent(CoreEvent event) {
     if (event is! CoreEvent_NoteChanged) return;
     if (event.origin is! Origin_Remote) return;
@@ -216,6 +218,7 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
       onKeepBoth: _acting ? null : _keepBoth,
       onKeepTheCopy: _acting ? null : _keepTheCopy,
       onKeepTheNote: _acting ? null : _deleteTheCopy,
+      onRestoreTheNote: _acting ? null : _restoreTheNote,
     );
   }
 
@@ -359,6 +362,33 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
     setState(() => _acting = false);
     _say(messenger, said);
   }
+
+  /// The note out of the trash, and the screen stays: it does not hear
+  /// its own `Local` change, so it reads both notes again itself, and
+  /// the comparison it then draws is the answer.
+  ///
+  /// A refusal naming the note — purged since it was read — reads again
+  /// too, and draws the copy alone. Any other refusal is said; where
+  /// back left the screen while the command was on its way, the page
+  /// beneath says it, through the messenger read before the await.
+  Future<void> _restoreTheNote() async {
+    setState(() => _acting = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await _core.restore(widget.notice.noteId);
+    } on CoreRefused catch (refused) {
+      if (mounted && _namesEitherNote(refused.failure)) return _reread();
+      return _restoreRefused(messenger, refusalSentenceFor(refused.failure));
+    } on Object {
+      return _restoreRefused(messenger, coreIsGone);
+    }
+    if (mounted) await _reread();
+  }
+
+  void _restoreRefused(ScaffoldMessengerState messenger, String sentence) {
+    if (mounted) setState(() => _acting = false);
+    _say(messenger, SnackBar(content: Text(sentence)));
+  }
 }
 
 bool _never(Failure failure) => false;
@@ -400,8 +430,10 @@ Note? _comparedOf(Note? account) {
 ///
 /// The three outcomes are offered only where [_compared] is not null, so
 /// none of them stands beside a note in the trash or names a note that
-/// is not on screen. Where the copy stands alone the one way out is
-/// [onAcknowledge], which keeps the copy as the note it already is.
+/// is not on screen. Where the copy stands alone the way out is
+/// [onAcknowledge], which keeps the copy as the note it already is;
+/// beside a note in the trash, and only there, [onRestoreTheNote] is
+/// offered under it, since only a trashed note can be restored.
 class _Review extends StatelessWidget {
   const _Review({
     required this.cause,
@@ -411,6 +443,7 @@ class _Review extends StatelessWidget {
     required this.onKeepBoth,
     required this.onKeepTheCopy,
     required this.onKeepTheNote,
+    required this.onRestoreTheNote,
   });
 
   final NoticeCause cause;
@@ -420,8 +453,11 @@ class _Review extends StatelessWidget {
   final Future<void> Function()? onKeepBoth;
   final Future<void> Function()? onKeepTheCopy;
   final Future<void> Function()? onKeepTheNote;
+  final Future<void> Function()? onRestoreTheNote;
 
   Note? get _compared => _comparedOf(account);
+
+  bool get _noteInTrash => account?.trashedAt != null;
 
   /// Why the copy stands alone, or null where it does not.
   String? get _aloneBecause {
@@ -453,14 +489,23 @@ class _Review extends StatelessWidget {
             sideBySide: constraints.maxWidth >= _sideBySideFrom,
           ),
           const SizedBox(height: _gap),
-          if (compared == null)
+          if (compared == null) ...[
             _Outcome(
               label: acknowledgeCopyAloneLabel,
               explanation: acknowledgeCopyAloneExplanation,
               filled: true,
               onChosen: onAcknowledge,
-            )
-          else ...[
+            ),
+            if (_noteInTrash) ...[
+              const SizedBox(height: _gap),
+              _Outcome(
+                label: restoreTheNoteLabel,
+                explanation: restoreTheNoteExplanation,
+                filled: false,
+                onChosen: onRestoreTheNote,
+              ),
+            ],
+          ] else ...[
             _Outcome(
               label: keepBothLabel,
               explanation: keepBothExplanation,

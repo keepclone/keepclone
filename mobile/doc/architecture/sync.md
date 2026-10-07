@@ -322,18 +322,22 @@ note always stands alone in the review: its note answers `NoSuchNote`.
 and a dismissal must not do that.
 
 Beside two notes the review offers **three** outcomes, in the order the
-Dart client drew them; beside the copy alone it offers one. Each is
-a core command or a few:
+Dart client drew them; beside the copy alone it offers one, and beside
+a note in the trash a restore under it. Each is a core command or a
+few:
 
 ```yaml
-Keep both:     AcknowledgeNotice{copy_id}
-               then "Both notes kept", with no undo
-Keep the copy: KeepCopyContent{copy_id}
-               then "Copy moved to trash", Undo = Restore{copy_id}
-Keep the note: Trash{copy_id}, then AcknowledgeNotice{copy_id}
-               then "Copy moved to trash", Undo = Restore{copy_id}
-Got it:        AcknowledgeNotice{copy_id}, the copy alone only
-               then nothing said, and nothing to undo
+Keep both:        AcknowledgeNotice{copy_id}
+                  then "Both notes kept", with no undo
+Keep the copy:    KeepCopyContent{copy_id}
+                  then "Copy moved to trash", Undo = Restore{copy_id}
+Keep the note:    Trash{copy_id}, then AcknowledgeNotice{copy_id}
+                  then "Copy moved to trash", Undo = Restore{copy_id}
+Got it:           AcknowledgeNotice{copy_id}, the copy alone only
+                  then nothing said, and nothing to undo
+Restore the note: Restore{note_id}, the note in the trash only
+                  then the screen stays, reads both notes again and
+                  draws the comparison; nothing said, no undo
 ```
 
 Both keep-ones land on the note, never on the copy (`ADR-0027`'s
@@ -348,18 +352,18 @@ note* the trash goes first: a copy trashed with the notice still
 standing is a banner the person can act on again, where the reverse is
 a copy nothing explains.
 
-The screen closes on each outcome, and what it says is said on the page
-beneath, through the messenger it read before the command went — also
-where the person pressed back while the command was on its way, since
-the outcome landed all the same. The undo does not persist, as the
-list's does not: one still on screen long after would take back a
-decision long since made. It restores the copy as a note of its own and does not bring the
-notice back (`ADR-0027`'s 2026-09-24 revision); after *Keep the copy*
-the note keeps the copy's content and the pictures. A refused undo is
-said. *Keep both* is drawn only where two notes are on screen, and says
-"Both notes kept" only where two notes were on screen when it was
-pressed; the
-copy alone has its own button, which says nothing after it.
+The screen closes on each of the first four, and what it says is said
+on the page beneath, through the messenger it read before the command
+went — also where the person pressed back while the command was on its
+way, since the outcome landed all the same. The undo does not persist,
+as the list's does not: one still on screen long after would take back
+a decision long since made. It restores the copy as a note of its own
+and does not bring the notice back (`ADR-0027`'s 2026-09-24 revision);
+after *Keep the copy* the note keeps the copy's content and the
+pictures. A refused undo is said. *Keep both* is drawn only where two
+notes are on screen, and says "Both notes kept" only where two notes
+were on screen when it was pressed; the copy alone has its own button,
+which says nothing after it.
 
 A refusal of *Keep the copy* that names either note — `NoSuchNote` or
 `NoteInTrash`, one of them moved since it was read — reads both again
@@ -380,6 +384,15 @@ answered, so the banner stops offering a notice the core no longer
 holds. Any other refusal, and a core that does not answer, is said,
 and the screen stays with its ways out live.
 
+*Restore the note* is the one way out that stays. The comparison it
+brings back is what the person came for, so the screen reads both notes
+again itself and draws the three outcomes, with nothing said over them;
+trashing the note again is its undo. It does not touch the notice, so
+`NoSuchNotice` is never its answer. A refusal naming the note — it was
+purged since it was read — reads both again too and draws the copy
+alone. Any other refusal is said, and the screen stays; where back left
+the screen while the command was on its way, the page beneath says it.
+
 The screen reads the two notes itself: `Command.Note` is asked of an
 *open* note, so it opens both, reads both and closes both on the way
 out. What it draws is decided by what the two reads answered, and the
@@ -393,9 +406,10 @@ both read, neither
 the note answered
   NoSuchNote:           the copy alone, and Got it
 the note is
-  in the trash:         the copy alone, and Got it, beside a sentence
-                        saying the note is in the trash and that
-                        restoring it brings the comparison back
+  in the trash:         the copy alone, Got it, and Restore the note
+                        under it, beside a sentence saying the note is
+                        in the trash and that restoring it brings the
+                        comparison back
 the copy answered
   NoSuchNote, or is
   in the trash:         the copy is gone — nothing to compare and
@@ -413,10 +427,11 @@ read, and out of the trash. A trashed note still opens and reads, and
 trashing the copy of one would leave both notes in the trash, the note
 to expire first; writing the copy onto one would leave it there. A
 `DeletedElsewhere` notice never offers them, since its note always
-answers `NoSuchNote`. Wherever the copy stands alone, its one button is
-*Got it*, not *Keep both*: there is no second note on screen for "both"
-to be. It is the same acknowledgement, which keeps the copy as the
-ordinary note it already is, and the sentence under it says so; the
+answers `NoSuchNote`. Wherever the copy stands alone, its
+acknowledgement is *Got it*, not *Keep both*: there is no second note
+on screen for "both" to be. It is the same acknowledgement, which
+keeps the copy as the ordinary note it already is, and the sentence
+under it says so; the
 label only acknowledges what the screen has just said, as the Dart
 client's did on the same screen.
 
@@ -428,7 +443,8 @@ screen goes closes what it opens rather than leaving a session nothing
 will close. A `Local` change is not listened for: the commands this
 screen sends that change a note are its own — `Trash` of the copy, and
 `KeepCopyContent`, which raises one for each note it holds open — and
-each leaves the screen.
+each leaves the screen. The one that stays, `Restore` of the note, reads
+both again once it is answered, rather than waiting to hear itself.
 
 A dead or unreachable core reading as "no longer in your notes" is the
 whole reason the third row is narrowed to `NoSuchNote` by name.
