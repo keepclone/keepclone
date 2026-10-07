@@ -365,7 +365,9 @@ rows are not the same fact:
 
 ```yaml
 both read, neither
-  in the trash:         the comparison, and the three outcomes
+  in the trash:         the comparison, and the three outcomes, with
+                        a line under the lead naming the choice
+                        among them (copyReviewChoice)
 the note answered
   NoSuchNote:           the copy alone, and Got it
 the note is

@@ -207,6 +207,50 @@ void main() {
         findsNothing,
       );
     });
+
+    for (final notice in const [_notice, _deletedElsewhere]) {
+      testWidgets('beside two notes, the ${notice.cause.name} lead is '
+          'followed by the choice', (tester) async {
+        final world = _World(
+          notices: [notice],
+          notes: {'copy-1': aNote(), 'note-1': aNote()},
+        );
+
+        await world.pumpReview(tester, notice: notice);
+
+        final said = _textsInOrder(tester);
+        final lead = said.indexOf(copyReviewLead(notice.cause));
+        check(lead).isGreaterOrEqual(0);
+        check(said.indexOf(copyReviewChoice)).equals(lead + 1);
+      });
+    }
+
+    testWidgets('beside a note that is gone, the lead names no keep-one', (
+      tester,
+    ) async {
+      final world = _World(notes: {'copy-1': aNote(body: 'only mine')});
+
+      await world.pumpReview(tester);
+
+      expect(find.text(copyAloneExplanation), findsOneWidget);
+      expect(find.text(copyReviewChoice), findsNothing);
+    });
+
+    testWidgets('beside a note in the trash, the lead names no keep-one', (
+      tester,
+    ) async {
+      final world = _World(
+        notes: {
+          'copy-1': aNote(body: 'only mine'),
+          'note-1': aNote(body: 'theirs', trashedAt: 1700000000),
+        },
+      );
+
+      await world.pumpReview(tester);
+
+      expect(find.text(copyOfTrashedNoteExplanation), findsOneWidget);
+      expect(find.text(copyReviewChoice), findsNothing);
+    });
   });
 
   group('the review', () {
@@ -930,6 +974,12 @@ void main() {
     });
   });
 }
+
+/// Every plain sentence on screen, in the order the tree draws them, so
+/// a test can say which one comes directly after which.
+List<String?> _textsInOrder(WidgetTester tester) => [
+  for (final text in tester.widgetList<Text>(find.byType(Text))) text.data,
+];
 
 final class _World {
   _World({

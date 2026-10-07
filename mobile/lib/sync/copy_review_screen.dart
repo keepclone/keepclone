@@ -406,10 +406,8 @@ class _Review extends StatelessWidget {
             copyReviewLead(cause),
             style: Theme.of(context).textTheme.bodyMedium,
           ),
-          if (aloneBecause != null) ...[
-            const SizedBox(height: 8),
-            Text(aloneBecause),
-          ],
+          const SizedBox(height: 8),
+          Text(aloneBecause ?? copyReviewChoice),
           const SizedBox(height: _gap),
           _Versions(
             cause: cause,

@@ -53,6 +53,16 @@ String copyReviewLead(NoticeCause cause) => switch (cause) {
         'note rather than thrown away.',
 };
 
+/// What the review asks the person to decide, said under the lead.
+///
+/// Drawn only beside two notes, where the three outcomes are offered:
+/// "the one you want" is either keep-one, so it names all three. The
+/// copy alone is offered none of them, and its own sentence takes this
+/// line's place. One sentence for both causes, because the buttons do
+/// not change by cause. The words are the old client's.
+const String copyReviewChoice =
+    'Keep the one you want, or keep both as separate notes.';
+
 /// The whole of the degraded case: the copy alone, because the note it
 /// was made from is not in this account any more.
 ///
