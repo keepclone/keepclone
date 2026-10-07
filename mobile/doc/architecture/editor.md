@@ -545,7 +545,18 @@ text is judged, never trimmed. A picture is content (`ADR-0034`,
 `doc/architecture/records.md`), whatever its delivery: an owed or a
 refused-for-space entry keeps the note as a delivered one does. Keep
 does the same: a note made from the image entry and holding nothing
-else is a note.
+else is a note. "Empty note discarded" is said only when the core took
+the trash; a refused one — the account closed, a write that failed —
+pops the screen and says nothing more, since nothing was discarded.
+
+**A new note never drawn is discarded without a read**: its first read
+brought no note, or has not answered yet. Its fields took no input and
+no pick starts before the first draw, so nothing on this device put
+content into it, and the list makes a new note empty but for the label
+of the view it was made in, which is not content. Read on the way out,
+a refusal would keep it — a blank card in the list, after "This note
+could not be opened." had already said why. One gone from the account
+is only closed: there is nothing left to discard.
 
 The words are read off the fields first, and a note whose fields hold
 words is kept without a read; **the pictures are read off the core,
@@ -1001,8 +1012,10 @@ first draw the lock is not said on its own**: the screen shows "This
 note could not be opened." with Try again in place of the note, a
 greyed control says nothing, and Try again is the person's retry. Only
 the more sheet's Delete and Labels say the lock's sentence then — the
-refusal's, or the core's when the first read met trouble; what Delete
-should say before the first read is `B140`'s. The account being gone
+refusal's, or the core's when the first read met trouble — and Delete
+sends nothing: no trash window is read and no question is asked. Back
+is the way out, and it discards a new note unread (the section on a
+new note's pictures). The account being gone
 does not close the editor here; in-app sign-out already pops every
 route, and an editor left over the connect screen by the server's drop
 is `B069`'s.

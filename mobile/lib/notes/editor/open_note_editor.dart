@@ -439,8 +439,15 @@ class OpenNoteEditor extends ChangeNotifier {
   /// waited for first**: nothing is drawn meanwhile, and nothing is
   /// sent but the pick's own pictures. A new note with no words is read
   /// before it is closed, since the core answers no read of a note no
-  /// session holds. A [gone] note is closed and nothing more, pick or
-  /// no pick: there is nothing left to discard.
+  /// session holds. **A new note never drawn is not read**: its fields
+  /// took no input and no pick starts before the first draw, so nothing
+  /// on this device put content in it, and a read refused once would
+  /// keep it as an empty card. A [gone] note is closed and nothing
+  /// more, pick or no pick: there is nothing left to discard.
+  ///
+  /// Answers true only when the core took the trash: a refused one —
+  /// the account closed, a write that failed — leaves the note where it
+  /// was, and the screen says no discard.
   Future<bool> leave() async {
     if (_left) {
       return false;
@@ -456,13 +463,12 @@ class OpenNoteEditor extends ChangeNotifier {
       return false;
     }
     _closed = true;
-    final empty = await _readHoldsNothing();
+    final empty = !isOpen || await _readHoldsNothing();
     await _closeSession();
     if (!empty) {
       return false;
     }
-    await _asked(() => _core.trash(noteId));
-    return true;
+    return _asked(() => _core.trash(noteId));
   }
 
   /// Whether the fields show neither a title nor a body, whitespace
@@ -505,6 +511,8 @@ class OpenNoteEditor extends ChangeNotifier {
   /// refusal — the note purged elsewhere, or its session dropped by a
   /// restart — says nothing more. Anything else is logged by its case
   /// rather than thrown out of a leave the screen's pop is waiting on.
+  /// Asked only of a note that has been drawn: [leave] discards one
+  /// never drawn unread.
   Future<bool> _readHoldsNothing() async {
     await Future.wait(_picturesInFlight.toList());
     try {

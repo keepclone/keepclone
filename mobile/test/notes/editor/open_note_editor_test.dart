@@ -1718,6 +1718,89 @@ void main() {
     });
   });
 
+  group('a new note that never opened is discarded unread', () {
+    test('a first read refused as a fault, then back: closed and trashed, '
+        'with no read, and said to be discarded', () async {
+      final core = _Core()..refusesEveryRead(_fault);
+      final editor = await _made(core);
+      check(editor.isOpen).isFalse();
+      final before = core.client.commands.length;
+
+      check(await editor.leave()).isTrue();
+
+      check(
+        _leavingSent(core, before).map(_kind),
+      ).deepEquals(['CloseNote', 'Trash']);
+      editor.dispose();
+    });
+
+    test('a trash refused as well, as the core refuses every command once '
+        'the account has closed, is not said to be a discard', () async {
+      final core = _Core()..refusesEveryRead(const Failure.noAccount());
+      final editor = await _made(core);
+      core
+        ..refusesTheNextOf(_isClose, const Failure.noAccount())
+        ..refusesTheNextOf(_isTrash, const Failure.noAccount());
+      final before = core.client.commands.length;
+
+      check(await editor.leave()).isFalse();
+
+      check(
+        _leavingSent(core, before).map(_kind),
+      ).deepEquals(['CloseNote', 'Trash']);
+      editor.dispose();
+    });
+
+    test('while the first read is out, no pick is held and no picture is '
+        'taken, so nothing can have put content into it', () async {
+      final core = _Core();
+      core.withholds((command) => command is Command_Note);
+      final editor = OpenNoteEditor(
+        core: core.client,
+        noteId: _noteId,
+        justCreated: true,
+      );
+      final opening = editor.open();
+      await _settle();
+
+      check(editor.holdLeaveFor(Completer<void>().future)).isFalse();
+      await check(_attaches(editor)).throws<NoteTakesNoPictures>();
+      check(core.client.commands.whereType<Command_Edit>()).isEmpty();
+
+      core.releaseWhatIsHeld();
+      await opening;
+      await _leave(editor);
+    });
+
+    test('a note this screen did not make, never drawn, is closed and '
+        'nothing more', () async {
+      final core = _Core()..refusesEveryRead(_fault);
+      final editor = await _opened(core);
+      check(editor.isOpen).isFalse();
+      final before = core.client.commands.length;
+
+      check(await editor.leave()).isFalse();
+
+      check(_leavingSent(core, before).map(_kind)).deepEquals(['CloseNote']);
+      editor.dispose();
+    });
+  });
+
+  test('a drawn empty new note whose trash is refused is not said to be '
+      'discarded', () async {
+    final core = _Core();
+    final editor = await _made(core);
+    core.refusesTheNextOf(_isTrash, _fault);
+    final before = core.client.commands.length;
+
+    check(await editor.leave()).isFalse();
+
+    check(
+      _leavingSent(core, before).map(_kind),
+    ).deepEquals(['Note', 'CloseNote', 'Trash']);
+    editor.dispose();
+  });
+
   group('leaving waits for a pick the screen holds', () {
     test('no CloseNote is sent until the pick has answered, and its '
         'pictures sent meanwhile reach the core, with no read', () async {
@@ -2816,6 +2899,10 @@ const _stopped = CoreUnavailable(
 /// Every command but the way out's: a stopped core fails `CloseNote`
 /// too, and what leaving does then is `B153`'s, not these tests'.
 bool _allButClose(Command command) => command is! Command_CloseNote;
+
+bool _isClose(Command command) => command is Command_CloseNote;
+
+bool _isTrash(Command command) => command is Command_Trash;
 
 /// The editor's own log records at [level], from now until the test
 /// ends.

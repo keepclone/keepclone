@@ -299,7 +299,7 @@ void main() {
     });
 
     testWidgets("on a note whose first read was refused, the more sheet's "
-        'Delete says the lock and trashes nothing', (tester) async {
+        'Delete says the lock, and asks and trashes nothing', (tester) async {
       final note = _Note(body: 'milk')..refusesEveryRead(_fault);
       await _pumpPushed(tester, note);
       expect(find.text(_couldNotOpen), findsOneWidget);
@@ -308,6 +308,7 @@ void main() {
 
       expect(find.text('Delete note?'), findsNothing);
       expect(find.text(_cannotBeRead), findsOneWidget);
+      check(note.client.commands.whereType<Command_TrashWindow>()).isEmpty();
       check(note.client.commands.whereType<Command_Trash>()).isEmpty();
       expect(find.byType(NoteEditorScreen), findsOneWidget);
     });
@@ -854,6 +855,53 @@ void main() {
       await tester.pumpAndSettle();
 
       check(note.client.commands.whereType<Command_Trash>()).isEmpty();
+      expect(find.text('Empty note discarded'), findsNothing);
+    });
+
+    testWidgets('an empty one whose trash is refused leaves, and says '
+        'nothing', (tester) async {
+      final note = _Note()..refusesTrash = _fault;
+      await _pumpPushed(tester, note);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_Trash>()).length.equals(1);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text('Empty note discarded'), findsNothing);
+    });
+
+    testWidgets('one that could not be opened is discarded unread, and it '
+        'says so', (tester) async {
+      final note = _Note()..refusesEveryRead(_fault);
+      await _pumpPushed(tester, note);
+      expect(find.text(_couldNotOpen), findsOneWidget);
+      final reads = note.client.commands.whereType<Command_Note>().length;
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_Trash>()).length.equals(1);
+      check(
+        note.client.commands.whereType<Command_Note>(),
+      ).length.equals(reads);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text('Empty note discarded'), findsOneWidget);
+    });
+
+    testWidgets('one that could not be opened, its trash refused as the '
+        'account closed, leaves and says nothing more', (tester) async {
+      final note = _Note()
+        ..refusesEveryRead(const Failure.noAccount())
+        ..refusesTrash = const Failure.noAccount();
+      await _pumpPushed(tester, note);
+      expect(find.text(_couldNotOpen), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_Trash>()).length.equals(1);
+      expect(find.byType(NoteEditorScreen), findsNothing);
       expect(find.text('Empty note discarded'), findsNothing);
     });
 
