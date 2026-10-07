@@ -1056,8 +1056,13 @@ Undo:                       Restore; a restored note is back where it
                             was, and nothing more is said
 Undo on a note deleted forever meanwhile:
                             NoSuchNote; "This note was deleted forever."
-Undo refused otherwise:     "That note could not be restored. Try
-                            again."
+Undo after the account closed under this device:
+                            NoAccount or AccountNotOpen; the list's
+                            "This device is no longer signed in to
+                            the account."
+Undo refused otherwise:     "That note could not be restored. It is
+                            still in the trash." — no "Try again":
+                            the Undo cannot be pressed twice
 Undo with no answer:        the editor's "The app could not reach its
                             own core. Try again."
 a Trash the core refused:   the editor leaves, and offers nothing to

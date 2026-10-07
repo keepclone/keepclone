@@ -5,8 +5,10 @@ import 'package:keepclone/core/core_bindings.dart'
     show
         Failure,
         Failure_AccountFull,
+        Failure_AccountNotOpen,
         Failure_LabelNameEmpty,
         Failure_LabelNameInUse,
+        Failure_NoAccount,
         Failure_NoSuchLabel,
         Failure_NoSuchNote,
         Failure_SignedOut,
@@ -937,6 +939,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// The Undo is a `Restore`, which reaches every device like any
   /// other; the closed session is not reopened for it. Only what went
   /// wrong is said: a restored note is back on the screen beneath.
+  ///
+  /// A `Restore` is a local write, so the account refusals it meets are
+  /// the phase gate's, once the account has closed under this device —
+  /// never the server's `SignedOut` or `AccountFull`. The Undo cannot
+  /// be pressed again, so nothing is asked to be tried again.
   static Future<void> _undoTheTrash(
     ScaffoldMessengerState messenger,
     CoreClient core,
@@ -951,7 +958,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         sayItWasDeletedForever(messenger, actLost: false);
         return;
       }
-      sentence = 'That note could not be restored. Try again.';
+      sentence = switch (refused.failure) {
+        Failure_NoAccount() ||
+        Failure_AccountNotOpen() ||
+        Failure_SignedOut() =>
+          'This device is no longer signed in to the account.',
+        _ => 'That note could not be restored. It is still in the trash.',
+      };
     } on Object {
       sentence = _coreIsGone;
     }

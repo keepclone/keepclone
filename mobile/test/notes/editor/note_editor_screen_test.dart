@@ -1455,8 +1455,36 @@ void main() {
       expect(find.text(_trashNotice), findsNothing);
     });
 
-    testWidgets('Undo the core refuses otherwise says the note could not be '
-        'restored', (tester) async {
+    testWidgets('Undo on a device whose account closed meanwhile says it '
+        'is no longer signed in', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _trashFromTheEditor(tester);
+
+      note.closeTheAccount();
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_Restore>()).length.equals(1);
+      expect(find.text(_noLongerSignedIn), findsOneWidget);
+      expect(find.textContaining('Try again'), findsNothing);
+    });
+
+    testWidgets('Undo refused because the account is not open says the '
+        'device is no longer signed in', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pumpPushed(tester, note);
+      await _trashFromTheEditor(tester);
+
+      note.refusesRestore = const Failure.accountNotOpen();
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(_noLongerSignedIn), findsOneWidget);
+    });
+
+    testWidgets('Undo the core refuses otherwise says the note is still in '
+        'the trash, and asks for nothing to be tried again', (tester) async {
       final note = _Note(body: 'milk');
       await _pumpPushed(tester, note);
       await _trashFromTheEditor(tester);
@@ -1465,10 +1493,8 @@ void main() {
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
 
-      expect(
-        find.text('That note could not be restored. Try again.'),
-        findsOneWidget,
-      );
+      expect(find.text(_stillInTheTrash), findsOneWidget);
+      expect(find.textContaining('Try again'), findsNothing);
     });
 
     testWidgets('Undo the core does not answer says the core could not be '
@@ -1573,6 +1599,11 @@ const _couldNotOpen = 'This note could not be opened.';
 const _cannotBeRead = 'This note could not be read, so it cannot be edited.';
 const _signedOut =
     'This device is no longer signed in, so this note cannot be edited.';
+
+/// The list's words for an account closed under the device.
+const _noLongerSignedIn = 'This device is no longer signed in to the account.';
+const _stillInTheTrash =
+    'That note could not be restored. It is still in the trash.';
 
 /// A tap on a sheet's control after the lock, made only where the
 /// sheet is still up to take it: a sheet that stayed would write.
