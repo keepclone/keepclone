@@ -365,7 +365,20 @@ A refusal of *Keep the copy* that names either note — `NoSuchNote` or
 `NoteInTrash`, one of them moved since it was read — reads both again
 and draws what the reads now answer, the copy alone or the notice
 alone, with nothing said over it: the redrawn explanation is the
-sentence. Any other refusal is said, and the screen stays.
+sentence.
+
+`NoSuchNotice` from any way out — the notice answered on another
+device, or forgotten with a copy deleted for good — closes the review,
+since what it exists to end has already ended. The page beneath says
+"This copy has already been dealt with.", also after back: the choice
+pressed did not happen, and a silent close would let the person think
+it did. *Keep the note* is the exception: its `Trash` landed first, so
+a notice gone at the acknowledgement is exactly what was asked, and it
+ends as a *Keep the note* does, with its Undo. The presence reads the
+notices again whatever `AcknowledgeNotice` or `KeepCopyContent`
+answered, so the banner stops offering a notice the core no longer
+holds. Any other refusal, and a core that does not answer, is said,
+and the screen stays with its ways out live.
 
 The screen reads the two notes itself: `Command.Note` is asked of an
 *open* note, so it opens both, reads both and closes both on the way

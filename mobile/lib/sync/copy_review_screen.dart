@@ -52,6 +52,12 @@ const _padding = EdgeInsets.all(16);
 /// still opens and reads, and trashing the copy of one would leave both
 /// in the trash. It reads both again whenever another device changes
 /// either, so an answer drawn once does not go stale while it is open.
+///
+/// **A notice already gone closes it.** Answered on another device, or
+/// forgotten with a copy deleted for good, the notice is the thing every
+/// way out exists to end, so a `NoSuchNotice` leaves the screen. The
+/// page beneath says the copy was already dealt with: the choice pressed
+/// did not happen, and a silent close would let the person think it did.
 class CopyReviewScreen extends StatefulWidget {
   const CopyReviewScreen({
     required this.presence,
@@ -234,8 +240,20 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   /// where the reverse is a copy nothing explains.
   Future<void> _deleteTheCopy() => _finish(() async {
     await _core.trash(widget.notice.copyId);
-    await widget.presence.acknowledge(widget.notice.copyId);
+    await _acknowledgeUnlessGone();
   }, afterwards: _sayCopyTrashed);
+
+  /// After the trash has landed, a notice already gone is what was
+  /// asked: the copy is in the trash and nothing raises it again. So it
+  /// ends as *Keep the note* does, with its Undo, and not as a refusal
+  /// that would hide a trash the person may want to take back.
+  Future<void> _acknowledgeUnlessGone() async {
+    try {
+      await widget.presence.acknowledge(widget.notice.copyId);
+    } on CoreRefused catch (refused) {
+      if (refused.failure is! Failure_NoSuchNotice) rethrow;
+    }
+  }
 
   /// One command: the core writes the copy onto the note, trashes the
   /// copy and ends the notice together, while both notes are still open
@@ -282,6 +300,10 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   ///
   /// The messenger is read before the await: after the pop this
   /// context is gone, and [afterwards] speaks on the page beneath.
+  ///
+  /// A `NoSuchNotice` leaves too, since there is nothing left here to
+  /// end. Every other refusal, and a core that will not answer, is said
+  /// and the screen stays, its ways out live again.
   Future<void> _finish(
     Future<void> Function() outcome, {
     void Function(ScaffoldMessengerState messenger)? afterwards,
@@ -293,6 +315,9 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
     try {
       await outcome();
     } on CoreRefused catch (refused) {
+      if (refused.failure is Failure_NoSuchNotice) {
+        return _leaveDealtWith(navigator, messenger, refused.failure);
+      }
       if (!mounted) return;
       if (rereadOn(refused.failure)) return _reread();
       _refused(
@@ -309,6 +334,18 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
     // was on its way still landed, and the page beneath says so.
     if (mounted) navigator.pop();
     afterwards?.call(messenger);
+  }
+
+  /// Said also where the person pressed back while the command was on
+  /// its way: the page beneath is where they now are, and the choice
+  /// they pressed did not happen.
+  void _leaveDealtWith(
+    NavigatorState navigator,
+    ScaffoldMessengerState messenger,
+    Failure failure,
+  ) {
+    if (mounted) navigator.pop();
+    _say(messenger, SnackBar(content: Text(refusalSentenceFor(failure))));
   }
 
   /// The redrawn screen is the sentence: the copy alone where the note

@@ -10,6 +10,7 @@ import 'package:keepclone/sync/copy_review_screen.dart';
 import 'package:keepclone/sync/copy_words.dart';
 import 'package:keepclone/sync/sync_presence.dart';
 import 'package:keepclone/sync/sync_running.dart';
+import 'package:keepclone/sync/sync_words.dart';
 import 'package:keepclone/sync/widgets/run_covered.dart';
 import 'package:keepclone/sync/widgets/sync_banners.dart';
 
@@ -653,24 +654,59 @@ void main() {
       ).contains(const Command.closeNote(noteId: 'note-1'));
     });
 
-    testWidgets('a refused acknowledgement is said, and the screen stays', (
-      tester,
-    ) async {
+    for (final way in _waysOut) {
+      testWidgets('${way.label} over a notice already dealt with elsewhere '
+          'closes the review, says so, and leaves the banner', (tester) async {
+        final world = _World(notices: const [_notice], notes: way.notes());
+        await world.pumpList(tester);
+        await tester.tap(find.text(reviewLabel));
+        await tester.pumpAndSettle();
+        world.notices = const [];
+
+        await world.choose(tester, way.label);
+
+        expect(find.byType(CopyReviewScreen), findsNothing);
+        expect(find.text(way.said), findsOneWidget);
+        expect(find.text(undoLabel), way.undo ? findsOneWidget : findsNothing);
+        expect(
+          find.text(copyNoticeSentence(NoticeCause.horizon)),
+          findsNothing,
+        );
+        check(world.presence.notices).isEmpty();
+      });
+    }
+
+    testWidgets('an acknowledgement refused for another reason is said, '
+        'and the review stays with its ways out live', (tester) async {
       final world = _World(
         notices: const [_notice],
         notes: {'copy-1': aNote(), 'note-1': aNote()},
-        refusingAcknowledge: true,
+        refusingAcknowledge: const Failure.signedOut(),
       );
       await world.pumpReview(tester);
 
-      await tester.tap(find.text(keepBothLabel));
-      await tester.pumpAndSettle();
+      await world.choose(tester, keepBothLabel);
 
-      expect(
-        find.text('This copy has already been dealt with.'),
-        findsOneWidget,
-      );
+      expect(find.text(_signedOutSentence), findsOneWidget);
       expect(find.byType(CopyReviewScreen), findsOneWidget);
+      check(_pressable(tester, keepBothLabel)).isTrue();
+      check(world.presence.notices).deepEquals(const [_notice]);
+    });
+
+    testWidgets('a core that does not answer the acknowledgement is said, '
+        'and the review stays with its ways out live', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+        goneOnAcknowledge: true,
+      );
+      await world.pumpReview(tester);
+
+      await world.choose(tester, keepBothLabel);
+
+      expect(find.text(coreIsGone), findsOneWidget);
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+      check(_pressable(tester, keepBothLabel)).isTrue();
     });
   });
 
@@ -954,25 +990,78 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
     });
 
-    testWidgets('a notice already dealt with is said, and the screen stays', (
-      tester,
-    ) async {
+    testWidgets('a notice found already dealt with after the review was '
+        'left is said on the page beneath', (tester) async {
       final world = _World(
         notices: const [_notice],
         notes: {'copy-1': aNote(), 'note-1': aNote()},
-        refusingKeepCopy: const Failure.noSuchNotice(copyId: 'copy-1'),
       );
       await world.pumpReview(tester);
-
+      world.notices = const [];
+      world.replies.holdNext(const Command.keepCopyContent(copyId: 'copy-1'));
       await world.choose(tester, keepTheCopyLabel);
 
-      expect(
-        find.text('This copy has already been dealt with.'),
-        findsOneWidget,
-      );
-      expect(find.byType(CopyReviewScreen), findsOneWidget);
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+      await world.replies.release(tester);
+
+      expect(find.byType(CopyReviewScreen), findsNothing);
+      expect(find.text(_dealtWithSentence), findsOneWidget);
+      expect(find.text(copyMovedToTrash), findsNothing);
     });
   });
+}
+
+const _dealtWithSentence = 'This copy has already been dealt with.';
+const _signedOutSentence = 'This device is no longer signed in to the account.';
+
+/// Each way out of the review, the notes that draw it, and what the page
+/// beneath says once the core has answered that the notice is gone.
+///
+/// *Keep the note* is the one that says its own words: its trash landed
+/// before the acknowledgement was refused, and that is what was asked.
+final _waysOut = [
+  (
+    label: keepBothLabel,
+    notes: _bothNotes,
+    said: _dealtWithSentence,
+    undo: false,
+  ),
+  (
+    label: keepTheCopyLabel,
+    notes: _bothNotes,
+    said: _dealtWithSentence,
+    undo: false,
+  ),
+  (
+    label: keepTheNoteLabel,
+    notes: _bothNotes,
+    said: copyMovedToTrash,
+    undo: true,
+  ),
+  (
+    label: acknowledgeCopyAloneLabel,
+    notes: () => {'copy-1': aNote()},
+    said: _dealtWithSentence,
+    undo: false,
+  ),
+  (
+    label: dismissTheNoticeLabel,
+    notes: () => <String, Note>{},
+    said: _dealtWithSentence,
+    undo: false,
+  ),
+];
+
+Map<String, Note> _bothNotes() => {'copy-1': aNote(), 'note-1': aNote()};
+
+/// Whether the way out labelled [label] can be pressed.
+bool _pressable(WidgetTester tester, String label) {
+  final button = find.ancestor(
+    of: find.text(label),
+    matching: find.bySubtype<ButtonStyleButton>(),
+  );
+  return tester.widget<ButtonStyleButton>(button).onPressed != null;
 }
 
 /// Every plain sentence on screen, in the order the tree draws them, so
@@ -985,7 +1074,8 @@ final class _World {
   _World({
     this.notices = const [],
     Map<String, Note> notes = const {},
-    this.refusingAcknowledge = false,
+    this.refusingAcknowledge,
+    this.goneOnAcknowledge = false,
     this.refusingKeepCopy,
     this.refusingRestore,
     this.unreadable = const {},
@@ -996,7 +1086,16 @@ final class _World {
   /// What the core answers for each note; a test changes an entry to
   /// stand for another device's edit.
   final Map<String, Note> notes;
-  final bool refusingAcknowledge;
+
+  /// What `AcknowledgeNotice`, and `KeepCopyContent` that ends the
+  /// notice the same way, are refused with whatever [notices] holds, as
+  /// `SignedOut` is. Never `NoSuchNotice`: the core refuses that only
+  /// for a copy no notice names, so a test takes the notice out of
+  /// [notices] instead, and the presence's re-read sees the same core.
+  final Failure? refusingAcknowledge;
+
+  /// `AcknowledgeNotice` gets no answer at all: the core is gone.
+  final bool goneOnAcknowledge;
 
   /// What `KeepCopyContent` and `Restore` are refused with, where they
   /// are; a refusal writes nothing, so neither changes [notes].
@@ -1017,8 +1116,9 @@ final class _World {
       ),
       Command_OpenNote(:final noteId) => _open_(noteId),
       Command_Note(:final noteId) => _read(noteId),
-      Command_AcknowledgeNotice() when refusingAcknowledge =>
-        const Reply.refused(failure: Failure.noSuchNotice(copyId: 'copy-1')),
+      Command_AcknowledgeNotice() when goneOnAcknowledge => throw StateError(
+        'the core is gone',
+      ),
       Command_AcknowledgeNotice(:final copyId) => _acknowledge(copyId),
       Command_KeepCopyContent(:final copyId) => _keepCopy(copyId),
       Command_Restore() => _refusedOrDone(refusingRestore),
@@ -1080,6 +1180,8 @@ final class _World {
   /// acknowledgement the fake took for a notice that was never raised
   /// would pass a test the core fails.
   Reply _acknowledge(String copyId) {
+    final refusal = refusingAcknowledge;
+    if (refusal != null) return Reply.refused(failure: refusal);
     if (!notices.any((notice) => notice.copyId == copyId)) {
       return Reply.refused(failure: Failure.noSuchNotice(copyId: copyId));
     }
