@@ -855,6 +855,24 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         );
     }
 
+    /// Ends every picture's wait now: each address told "not yet" and
+    /// each whose body stalled is asked for on the next transfer pass, and
+    /// by a drawing, as though its wait had run out. What a person's
+    /// *Sync now* asks for (ADR-0032, ADR-0014 §6).
+    ///
+    /// **The length of each wait stays**, so a picture that fails again
+    /// waits twice what it last waited, as the schedule's own retry would
+    /// have made it. An address whose bytes did not hash, and a picture
+    /// the account refused as too large, are not waits and stay as they
+    /// are: neither can arrive by asking again.
+    pub fn end_picture_waits(&mut self) {
+        let now = self.clock.now_millis();
+        let waits = self.wanted_blobs.values_mut();
+        for wait in waits.chain(self.stalled_blobs.values_mut()) {
+            wait.ask_again_at = now;
+        }
+    }
+
     /// Whether a stall put this address off and the wait is not over.
     fn stall_put_off(&self, address: &str) -> bool {
         let now = self.clock.now_millis();

@@ -147,7 +147,10 @@ class SyncClock {
   Future<void> passNow() => _askedFor(core.syncPass);
 
   /// *Sync now*: [passNow], sending `SyncNow`, which also makes a full
-  /// account's storage read due on the pass.
+  /// account's storage read due on the pass and a transfer due at once,
+  /// every picture's wait ended. The schedule read as it lands names
+  /// that transfer, and it is sent as any due one is, through the same
+  /// guard. Completes when the record pass is over, not the transfer.
   Future<void> syncNow() => _askedFor(core.syncNow);
 
   Future<void> _askedFor(Future<void> Function() send) async {

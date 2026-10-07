@@ -127,14 +127,24 @@ pub enum Command {
     /// the tap alone; a pass the schedule made due, and the one a shell
     /// sends after [`LifecycleEvent::Foreground`], are `SyncPass`.
     ///
-    /// What it adds is on a full account: the account's storage is read
-    /// on the pass it asks for, not at most once a minute, so room freed
-    /// on another device is used at once. The figure is judged as any
-    /// read's is — room since the baseline ends the full state and what
-    /// waited goes out in the same push; none keeps the account full.
-    /// Sent while a pass is in flight, the read is that pass's when it
-    /// has not pushed yet, else the next pass's. On an account that is
-    /// not full it sends what `SyncPass` sends, and reads nothing.
+    /// It also tries every picture now. Each picture's wait ends — one
+    /// the account had nothing at yet, one whose download stalled — and
+    /// keeps its length, so one that fails again waits twice as long. A
+    /// transfer is then due at once: the schedule read after this
+    /// command names it ([`Schedule::next_transfer_at`]), and the shell
+    /// sends [`Command::TransferPass`] as it sends any due one. A
+    /// transfer in flight is not cut off; the next is due as it ends. A
+    /// picture whose bytes did not hash, or refused as too large, is not
+    /// tried again.
+    ///
+    /// On a full account the account's storage is read on the pass it
+    /// asks for, not at most once a minute, so room freed on another
+    /// device is used at once. The figure is judged as any read's is —
+    /// room since the baseline ends the full state and what waited goes
+    /// out in the same push; none keeps the account full. Sent while a
+    /// pass is in flight, the read is that pass's when it has not pushed
+    /// yet, else the next pass's. On an account that is not full the
+    /// pass sends what `SyncPass` sends, and reads nothing.
     SyncNow,
     /// How long the trash keeps a note, in days (ADR-0013). Asked of the
     /// core rather than compiled into a shell.

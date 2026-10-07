@@ -338,6 +338,34 @@ void main() {
       });
     });
 
+    test('the transfer a tap makes due is sent at once, after the tap and '
+        'through the same guard', () {
+      return _run((timers, core, clock) async {
+        // The core answers the tap's schedule read with a transfer due
+        // now; the tap's command is held, so anything sent beside it
+        // would be seen here.
+        final held = core.holdingPass = Completer<void>();
+        core.schedules = [
+          _in(timers, transfer: 0, passInFlight: true),
+          _nothing,
+        ];
+        final startedAt = timers.now;
+
+        final tapped = clock.syncNow();
+        await timers.settle(_drain);
+        final transfersWhileTapOut = core.transfers;
+        core.holdingPass = null;
+        held.complete();
+        await timers.settle(_drain);
+        await tapped;
+
+        check(transfersWhileTapOut, because: 'never beside it').equals(0);
+        check(core.taps).equals(1);
+        check(core.transfers).equals(1);
+        check(timers.now, because: 'no time passed').equals(startedAt);
+      });
+    });
+
     test('a Sync now the core refused reaches whoever tapped', () {
       return _run((timers, core, clock) async {
         core.refusingPass = true;

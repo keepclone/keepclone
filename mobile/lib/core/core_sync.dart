@@ -30,6 +30,11 @@ extension CoreSync on CoreClient {
   /// once-a-minute floor, so room freed elsewhere is used at once.
   /// Answered and coalesced as [syncPass] is; a pass already in flight
   /// that has not pushed yet reads for it.
+  ///
+  /// It also tries every picture now: the core ends each picture's wait,
+  /// keeping its length, and makes a transfer due at once, so the
+  /// schedule read after it names one and [transferPass] is sent as any
+  /// due transfer is. Nothing here sends it.
   Future<void> syncNow() async {
     await reading(
       const Command.syncNow(),

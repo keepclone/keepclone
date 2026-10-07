@@ -1,8 +1,9 @@
 //! The transfer pass parked at the network, through the application: a
 //! command dispatched while each of its calls is out is answered, and the
 //! pass then ends as one no command interrupted; one pass in flight; a
-//! cancel on the way to the background; and what a command that writes
-//! a note between two steps leaves.
+//! cancel on the way to the background; what a command that writes a
+//! note between two steps leaves; and the transfer a person's *Sync now*
+//! makes due, with every picture's wait ended.
 //!
 //! A call here is held by not polling it: the fake server answers the
 //! moment a call is polled, so a call not yet polled is one whose answer
@@ -13,13 +14,13 @@
 mod two_devices;
 
 use keepclone_core::application::{
-    Activity, Call, Command, CoreEvent, LifecycleEvent, Note, Operation,
-    PassEnded, PassOutcome, Reply,
+    Activity, Call, Command, CoreEvent, Health, LifecycleEvent, Note,
+    Operation, PassEnded, PassOutcome, Reply,
 };
 use keepclone_sync::Method;
 use two_devices::{
     CADENCE, PNG_HEADER, Shell, TwoDevices, answer_every_call, attach,
-    block_on, create_note, lifecycle, pass, pass_ended, schedule, send,
+    block_on, create_note, ended, lifecycle, pass, pass_ended, schedule, send,
     send_as, status, sync, titled_note, transfer, transferred,
 };
 
@@ -583,4 +584,178 @@ fn a_record_pass_between_two_steps_runs_and_the_transfer_lands_after_it() {
     assert!(devices.server.blob(&hash).is_some());
     assert!(!devices.server.rows_of(&note_id).is_empty());
     assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
+}
+
+// ---- a person's Sync now -------------------------------------------
+
+/// A `SyncNow` driven the way a binding drives it: the tap answered, and
+/// the record pass it started sent and answered to its end. The transfer
+/// it makes due is not sent here; the schedule names it.
+fn sync_now(shell: &mut Shell) -> Vec<CoreEvent> {
+    let (reply, mut events) = send_as(shell, 7, Command::SyncNow);
+    assert_eq!(reply, Reply::Accepted);
+    while !ended(&events, 7) {
+        let Some(call) = shell.take_call() else { break };
+        events.extend(shell.arrived(block_on(call)));
+    }
+    events
+}
+
+/// Whether a download of `address` was asked for since the requests
+/// were last cleared.
+fn asked_for(devices: &TwoDevices, address: &str) -> bool {
+    devices
+        .server
+        .blob_requests()
+        .iter()
+        .any(|(method, path)| *method == Method::Get && path.ends_with(address))
+}
+
+/// Two pictures this shell waits on, each now there to be had: one the
+/// account held nothing at when it was asked for (a 404's wait), and one
+/// whose download stalled (a stall's put-off). Answers the two addresses,
+/// the first first.
+fn two_pictures_waited_on(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> (String, String) {
+    let mut sent_up = devices.device();
+    let older = titled_note(&mut sent_up, "a holiday");
+    let stalled = attach(&mut sent_up, &older, 10, 10).hash;
+    pass(&mut sent_up);
+    block_on(sent_up.transfer_pass()).unwrap();
+    // The newer note's picture is asked for first, so the stall that ends
+    // the pass comes after the 404.
+    devices.clock.advance(60_000);
+    let mut not_sent_yet = devices.device();
+    let newer = titled_note(&mut not_sent_yet, "a birthday");
+    let not_yet = attach(&mut not_sent_yet, &newer, 10, 10).hash;
+    pass(&mut not_sent_yet);
+    sync(shell);
+    devices.server.stall_body_of(&stalled);
+    devices.server.clear_requests();
+    transfer(shell);
+    let asked = (asked_for(devices, &not_yet), asked_for(devices, &stalled));
+    assert_eq!(asked, (true, true), "both were tried and both wait");
+    devices.server.unstall_blobs();
+    block_on(not_sent_yet.transfer_pass()).unwrap();
+    (not_yet, stalled)
+}
+
+/// What the transfer sent after `before` asked for, on a shell waiting on
+/// [`two_pictures_waited_on`]: whether it asked for the picture told
+/// "not yet", and for the one that stalled. No time passes.
+fn the_transfer_after(before: impl FnOnce(&mut Shell)) -> (bool, bool) {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let (not_yet, stalled) = two_pictures_waited_on(&devices, &mut shell);
+    before(&mut shell);
+    devices.server.clear_requests();
+
+    transfer(&mut shell);
+
+    (asked_for(&devices, &not_yet), asked_for(&devices, &stalled))
+}
+
+/// The tap is the person's own try (ADR-0032): it ends every picture's
+/// wait, and the transfer it makes due asks for each now.
+#[test]
+fn the_transfer_after_sync_now_asks_for_every_picture_waited_on() {
+    let asked = the_transfer_after(|shell| {
+        sync_now(shell);
+    });
+
+    assert_eq!(asked, (true, true));
+}
+
+/// The schedule's own tries keep the waits: a due pass, the return to
+/// the front and a scheduled transfer are not a person asking.
+#[test]
+fn a_transfer_after_anything_but_a_tap_asks_for_no_picture_waited_on() {
+    let after_a_due_pass = the_transfer_after(|shell| {
+        sync(shell);
+    });
+    let after_the_return = the_transfer_after(|shell| {
+        lifecycle(shell, LifecycleEvent::Foreground);
+    });
+    let on_its_own = the_transfer_after(|_| {});
+
+    assert_eq!(after_a_due_pass, (false, false));
+    assert_eq!(after_the_return, (false, false));
+    assert_eq!(on_its_own, (false, false));
+}
+
+/// A due pass leaves the next transfer 5 s after the last one started;
+/// a tap makes it due at the clock's now.
+#[test]
+fn sync_now_makes_a_transfer_due_at_once_and_a_due_pass_does_not() {
+    let devices = TwoDevices::new();
+    let mut due = a_shell_that_has_read_the_cap(&devices);
+    let mut tapped = a_shell_that_has_read_the_cap(&devices);
+    let transferred_at = devices.clock.millis();
+    devices.clock.advance(1_000);
+
+    sync(&mut due);
+    sync_now(&mut tapped);
+
+    let now = devices.clock.millis();
+    let after_the_pass = schedule(&mut due).next_transfer_at;
+    assert_eq!(after_the_pass, Some(transferred_at + INTERVAL));
+    assert_eq!(schedule(&mut tapped).next_transfer_at, Some(now));
+}
+
+/// One transfer in flight: a tap while one is out cuts nothing off and
+/// starts none, and the next is due the moment the running one ends.
+#[test]
+fn sync_now_while_a_transfer_is_out_makes_the_next_due_as_it_ends() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    an_open_note_with_a_picture(&mut shell);
+    let call = a_transfer_with_its_call_out(&mut shell, 2);
+    let blob_calls = devices.server.blob_requests().len();
+
+    let tapped = sync_now(&mut shell);
+    let during = schedule(&mut shell).next_transfer_at;
+    let blob_calls_during = devices.server.blob_requests().len();
+    let mut finished = shell.arrived(block_on(call));
+    finished.extend(answer_every_call(&mut shell));
+    let after = schedule(&mut shell).next_transfer_at;
+
+    assert_eq!(during, None);
+    assert_eq!(blob_calls_during, blob_calls, "no second transfer started");
+    let transfer_ended = pass_ended(&finished);
+    assert!(matches!(transfer_ended, PassEnded::Transfer { .. }));
+    assert_eq!(pass_ends(&tapped) + pass_ends(&finished), 2, "{tapped:?}");
+    assert_eq!(after, Some(devices.clock.millis()));
+}
+
+/// A picture that did not go up leaves the status `Blocked` while the
+/// notes sync; the transfer the tap makes due, once it completes, says
+/// the device is fine again.
+#[test]
+fn the_transfer_a_tap_makes_due_clears_a_failed_transfer_once_it_ends() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    an_open_note_with_a_picture(&mut shell);
+    devices.clock.advance(CADENCE);
+    assert_eq!(sync(&mut shell), PassOutcome::Completed);
+    devices.server.set_unreachable(true);
+    transfer(&mut shell);
+    devices.server.set_unreachable(false);
+    // No time passes after the failed transfer, so the next one the
+    // schedule would name on its own is still 5 s away.
+    assert_eq!(sync(&mut shell), PassOutcome::Completed);
+    let before = status(&mut shell);
+
+    sync_now(&mut shell);
+    let due_at = schedule(&mut shell).next_transfer_at;
+    let (_, events) = transfer(&mut shell);
+    let after = status(&mut shell);
+
+    assert_eq!(before.health, Health::Blocked);
+    assert_eq!(due_at, Some(devices.clock.millis()));
+    assert_eq!(transferred(&events).uploaded, 1);
+    assert_eq!(after.health, Health::Healthy);
+    assert!(!after.is_offline);
+    assert!(!after.last_attempt_failed);
 }

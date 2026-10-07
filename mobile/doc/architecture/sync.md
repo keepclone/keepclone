@@ -35,6 +35,10 @@ SD  a pass, from the app opening to the next one being due
                              ──────────────────────────────▶ SyncNow
                                          status()  ────────▶ Status
                    reArm() ─────────────────────────────────▶ Schedule
+                   (a transfer due now: armed at zero)
+                   ⏰ fires  ──────────────────────────────▶ TransferPass
+                                         status()  ────────▶ Status
+                   reArm() ─────────────────────────────────▶ Schedule
 
   hidden ────────▶ cancel() ─────────────────────────────▶ Lifecycle
   detached ──────▶ cancel() ─────────────────────────────▶ Lifecycle
@@ -52,9 +56,12 @@ both cancel, because nothing is due until the app is back (`ADR-0021`).
 are passes somebody asked for and go through the same guard, but only
 *Sync now* is a person asking: it sends `SyncNow`, which on a full
 account reads the account's storage on that pass, so room freed on
-another device is used at once. Coming back to the front sends
-`SyncPass`, as a due pass does, and a full account's storage is read on
-the core's once-a-minute floor.
+another device is used at once, and which tries every picture now: the
+core ends each picture's wait and makes a transfer due at once, and the
+schedule read after the tap names it, so the clock sends `TransferPass`
+through the same guard with no code of its own for it. Coming back to
+the front sends `SyncPass`, as a due pass does: a full account's storage
+is read on the core's once-a-minute floor, and no picture's wait ends.
 
 `Schedule` carries three absolute instants and no duration:
 `next_pass_at`, `next_transfer_at` and `next_status_change_at`, each
@@ -104,7 +111,8 @@ pass, the only source that cannot lie about a private server: a device
 on wifi with no route to its own server is connected and unreachable. A
 shell that notices the network came back asks for a pass, a `SyncPass`
 through the clock's guard; *Sync now*'s `SyncNow` is the same pass with
-a full account's storage read on it.
+a full account's storage read on it, and a transfer due at once with
+every picture's wait ended.
 
 ## `Command.Start`'s replay is gone before an open-phase surface exists
 
@@ -202,6 +210,14 @@ storage"; one that joined a pass past its push stops first, and the
 next pass, within the interval, reads. A pass that ended refused is said by
 the sync screen's status line; the snackbar is kept for a `SyncNow`
 the core refused outright and a core that is gone.
+
+**The spinner waits for the record pass, not for the pictures.** The
+transfer the tap made due is sent as the tap's schedule read lands, and
+goes on after the button settles; a stall can hold it for two minutes.
+The status read after the transfer ends is what says how the pictures
+went, as for any transfer, and a transfer that ends refused is said
+there and not in the snackbar. What the button shows while pictures
+move is `F153`'s.
 
 ## Health is rendered before activity
 

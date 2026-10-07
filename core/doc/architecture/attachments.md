@@ -460,7 +460,9 @@ stalled after its headers** (`Unreachable::AfterHeaders`) ends the pass
 as unreachable and puts that address off for a wait of its own, four
 minutes doubling to an hour, in which neither a pass nor a drawing asks
 for it ([below](#a-stalled-downloads-put-off-has-to-outlast-the-stall)).
-No headers at all is about the route, and puts nothing off.
+No headers at all is about the route, and puts nothing off. A person's
+*Sync now* ends both waits and keeps their length; a refused address
+is no wait, and stays refused.
 
 **The pass is steps, with the network between them.** Its first step
 is the free and its walk, one transaction, and the first request; each
@@ -624,15 +626,19 @@ drawings_too:           `download_blob` inside the wait answers the
                         asks each time it is drawn
 ```
 
-Nothing but the clock ends the wait. It lives in memory on the engine,
-as a 404's does: a restarted app asks for the picture again at once,
-one fresh attempt, and a stall then starts the four minutes over.
+The clock and a person's *Sync now* end the wait; no pass the schedule
+sends does. It lives in memory on the engine, as a 404's does: a
+restarted app asks for the picture again at once, one fresh attempt,
+and a stall then starts the four minutes over.
 
 **The wait is the schedule's, not the person's.** ADR-0032's 2026-10-06
-revision has *Sync now*, and a retry on the picture's tile, end the
-wait and try at once, keeping its length, so a picture that stalls again
-waits twice as long before the schedule retries it. Neither is built:
-`B114` and `F153`.
+revision has *Sync now* end the wait and try at once, keeping its
+length, so a picture that stalls again waits twice as long before the
+schedule retries it. `SyncEngine::end_picture_waits` does that for a
+stall's wait and a 404's alike, and `SyncNow` calls it and makes a
+transfer due (`application-api.md`). The return to the front and a
+scheduled transfer end no wait: they are not a person asking. The same
+revision's retry on the picture's tile is not built: `F153`.
 
 ### An entry's hash is the one string on a record that becomes a URL
 

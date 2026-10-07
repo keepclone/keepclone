@@ -353,6 +353,14 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         self.engine.transfer_cancel();
     }
 
+    /// Ends every picture's wait, keeping its length: what a person's
+    /// *Sync now* asks for. A picture told "not yet" and one whose
+    /// download stalled are asked for on the next transfer pass; one
+    /// whose bytes did not hash, or refused as too large, is not.
+    pub fn end_picture_waits(&mut self) {
+        self.engine.end_picture_waits();
+    }
+
     /// What a step moved, the open notes naming it marked, and where the
     /// pass stands.
     fn stepped(

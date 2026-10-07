@@ -13,7 +13,7 @@ use keepclone_document::{
 use keepclone_sync::wire::DEFAULT_MAX_BLOB_BYTES;
 use keepclone_sync::{
     AccountState, BlobState, Carries, CheckpointPolicy, Downloaded,
-    FIRST_STALL_WAIT_MILLIS, Method, PassOutcome, SyncError,
+    FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS, Method, PassOutcome, SyncError,
     TRANSFER_BUDGET_MILLIS, TransferStep,
 };
 use support::*;
@@ -1164,6 +1164,139 @@ fn a_download_that_got_no_answer_puts_nothing_off() {
 
     assert_eq!(unanswered.ended, PassOutcome::Unreachable);
     assert!(downloads_asked(&account.server)[0].ends_with(&first));
+}
+
+// ---- a person's Sync now ends the waits -----------------------------
+
+/// A laptop's picture whose note the phone has pulled while the account
+/// held no bytes for it: the phone's pass was told "not yet" and waits.
+/// Answers the laptop, the phone and the address.
+fn a_phone_told_not_yet(account: &Account) -> (Device, Device, String) {
+    let mut laptop = account.device();
+    let note_id = laptop.create_note("a holiday");
+    let address = attach(&mut laptop, &note_id, b"the picture");
+    laptop.settle();
+    let mut phone = account.device();
+    phone.pass();
+    transfer(&mut phone);
+    (laptop, phone, address)
+}
+
+/// The tap is the person's own try (ADR-0032): a picture inside its
+/// stall's put-off is asked for on the next pass once the waits end.
+#[test]
+fn a_stalled_picture_is_asked_for_on_the_next_pass_once_the_waits_end() {
+    let account = Account::new();
+    let (mut phone, first, _) = a_phone_owing_two_downloads(&account);
+    account.server.stall_body_of(&first);
+    transfer(&mut phone);
+    account.server.unstall_blobs();
+    account.server.clear_requests();
+    transfer(&mut phone);
+    let asked_inside_the_wait = asked_for(&account.server, &first);
+
+    phone.engine.end_picture_waits();
+    transfer(&mut phone);
+
+    assert!(!asked_inside_the_wait);
+    assert!(holds(&mut phone, &first));
+}
+
+/// ADR-0014 §6: a 404's wait ends at once when the person asks to sync.
+#[test]
+fn a_picture_told_not_yet_is_asked_for_on_the_next_pass_once_the_waits_end() {
+    let account = Account::new();
+    let (mut laptop, mut phone, address) = a_phone_told_not_yet(&account);
+    transfer(&mut laptop);
+    account.server.clear_requests();
+    transfer(&mut phone);
+    let asked_inside_the_wait = asked_for(&account.server, &address);
+
+    phone.engine.end_picture_waits();
+    transfer(&mut phone);
+
+    assert!(!asked_inside_the_wait);
+    assert!(holds(&mut phone, &address));
+}
+
+/// Ending a wait keeps its length: a picture that stalls again waits
+/// twice its first put-off, as the schedule's own retry would make it.
+#[test]
+fn a_picture_that_stalls_again_after_the_waits_end_waits_twice_as_long() {
+    let account = Account::new();
+    let (mut phone, first, _) = a_phone_owing_two_downloads(&account);
+    account.server.stall_body_of(&first);
+    transfer(&mut phone);
+    phone.engine.end_picture_waits();
+    transfer(&mut phone);
+    account.clock.advance(FIRST_STALL_WAIT_MILLIS);
+    account.server.clear_requests();
+    transfer(&mut phone);
+    let asked_after_the_first_length = asked_for(&account.server, &first);
+
+    account.clock.advance(FIRST_STALL_WAIT_MILLIS);
+    account.server.clear_requests();
+    transfer(&mut phone);
+
+    assert!(!asked_after_the_first_length);
+    assert!(asked_for(&account.server, &first));
+}
+
+#[test]
+fn a_picture_told_not_yet_again_after_the_waits_end_waits_twice_as_long() {
+    let account = Account::new();
+    let (_laptop, mut phone, address) = a_phone_told_not_yet(&account);
+    phone.engine.end_picture_waits();
+    transfer(&mut phone);
+    account.clock.advance(FIRST_WAIT_MILLIS);
+    account.server.clear_requests();
+    transfer(&mut phone);
+    let asked_after_the_first_length = asked_for(&account.server, &address);
+
+    account.clock.advance(FIRST_WAIT_MILLIS);
+    account.server.clear_requests();
+    transfer(&mut phone);
+
+    assert!(!asked_after_the_first_length);
+    assert!(asked_for(&account.server, &address));
+}
+
+/// Bytes that did not hash are no wait: asking again cannot fix them.
+#[test]
+fn ending_the_waits_asks_again_for_no_picture_whose_bytes_did_not_hash() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let note_id = laptop.create_note("a holiday");
+    let address = attach(&mut laptop, &note_id, b"the picture");
+    laptop.settle();
+    let mut phone = account.device();
+    phone.pass();
+    account.server.store_blob_at(&address, b"not those bytes");
+    transfer(&mut phone);
+    let asked_once = asked_for(&account.server, &address);
+
+    phone.engine.end_picture_waits();
+    account.server.clear_requests();
+    transfer(&mut phone);
+
+    assert!(asked_once);
+    assert!(!asked_for(&account.server, &address));
+}
+
+#[test]
+fn ending_the_waits_sends_no_picture_refused_as_too_large() {
+    let account = Account::new();
+    let mut device = account.device();
+    let note_id = device.create_note("a holiday");
+    account.server.set_max_blob_bytes(8);
+    attach(&mut device, &note_id, b"a picture past the ceiling");
+    device.settle();
+    transfer(&mut device);
+
+    device.engine.end_picture_waits();
+    transfer(&mut device);
+
+    assert_eq!(uploads_of(&account.server), 1, "marked, not sent again");
 }
 
 fn uploads_of(server: &FakeServer) -> usize {

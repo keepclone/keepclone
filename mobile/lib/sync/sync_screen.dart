@@ -279,6 +279,10 @@ class _NextPassState extends State<_NextPass> {
 /// account's storage on the pass, so room freed elsewhere is used at
 /// once rather than within the minute.
 ///
+/// The press also tries every picture now, in a transfer the clock sends
+/// as the press lands. The spinner does not wait for it: the pictures go
+/// on after it stops, and the status says how they went.
+///
 /// **It re-reads nothing.** The clock reports the status through the
 /// presence before it hands the pass back, so a read here would ask
 /// again for what has already arrived.

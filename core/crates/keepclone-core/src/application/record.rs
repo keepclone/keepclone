@@ -7,8 +7,9 @@
 //!           call — and Accepted at once; the request is parked for the
 //!           binding to take (`calls.rs`)
 //! SyncNow   a full account's storage read made due on the next push,
-//!           then SyncPass: a person's tap reads without the floor
-//!           (READ_WHILE_FULL_EVERY_MILLIS)
+//!           every picture's wait ended and a transfer due at once, then
+//!           SyncPass: a person's tap reads without the floor
+//!           (READ_WHILE_FULL_EVERY_MILLIS) and tries every picture now
 //! arrived   the next step: its transactions, the open notes brought up
 //!           to what it stored, its events and its activity, and the
 //!           next call or the end: PassFinished, last
@@ -85,17 +86,28 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     /// [`super::Command::SyncNow`]: a full account's storage read made
-    /// due on the next push, and then exactly what `SyncPass` does.
+    /// due on the next push, every picture's wait ended and a transfer
+    /// made due at once, and then exactly what `SyncPass` does.
     ///
     /// What is asked for belongs to no one pass: the engine forgets when
     /// the storage was last read, and whichever push comes next reads.
     /// So a tap that joins a running pass is served by that pass's push
     /// when it has not happened yet, and by the next pass's otherwise.
+    ///
+    /// **The transfer is made due, not started here**, as the return to
+    /// the front makes one due: the schedule read after this command
+    /// names it at once, and the shell sends it as it sends any. So this
+    /// command still ends in at most one `PassFinished`, the record
+    /// pass's. A transfer in flight is not cut off — an upload half sent
+    /// would be lost — and asks for the pictures it has not reached yet;
+    /// the next is due as it ends.
     pub(super) fn sync_now(
         &mut self,
         command_id: u32,
     ) -> (Reply, Vec<CoreEvent>) {
         self.account.read_storage_on_next_push();
+        self.account.end_picture_waits();
+        self.sync.last_transfer_at = None;
         self.sync_pass(command_id)
     }
 

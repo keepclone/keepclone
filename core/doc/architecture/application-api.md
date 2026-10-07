@@ -92,9 +92,10 @@ the account:
   SyncPass              -> Accepted, at once; its end is the event
                            PassFinished { command_id, ended }
   SyncNow               -> the same: a SyncPass a person asked for,
-                           which on a full account reads the storage
-                           on that pass rather than on the minute's
-                           floor
+                           which also ends every picture's wait and
+                           makes a transfer due at once, and on a full
+                           account reads the storage on that pass
+                           rather than on the minute's floor
   TrashWindow           -> TrashWindow { days }
 sync:
   Status                -> Status { status }
@@ -223,17 +224,29 @@ SyncPass, SyncNow and TransferPass answer Accepted, and their end is an event:
   PassFinished of its own, which is why Schedule carries
   pass_in_flight — a "Sync now" coalesced into a running record pass
   waits on it, not on an event it never gets
-SyncNow is a SyncPass with the storage read asked for:
+SyncNow is a SyncPass with the storage read and every picture asked for:
   on a full account the push reads GET /account/storage on the pass it
   asks for, rather than at most once a minute. The figure is judged as
   any read's (ADR-0028 §3): room since the baseline ends the full state
   and what waited goes in the same push; none keeps it full. It forgets
   when the storage was last read, and that belongs to no one pass: a
   tap coalesced into a running pass is served by that pass's push, or
-  by the next pass's once it has pushed. A shell sends SyncNow for the
-  tap alone; a due pass, and the pass it sends after
-  Lifecycle(Foreground), are SyncPass: coming back to the front is not
-  a person asking, and waits for the floor
+  by the next pass's once it has pushed. It also ends every picture's
+  wait — a download told "not yet" (ADR-0014 §6) and one whose body
+  stalled — keeping its length, so a picture that fails again waits
+  twice what it last waited; and it forgets when the last transfer
+  started, so the schedule read after it names a transfer due at once
+  and the shell sends TransferPass as it sends any due one. The
+  transfer is made due rather than started inside the command, as
+  Lifecycle(Foreground) makes one due: one rule on every shell, and
+  still one PassFinished per accepted pass command. A transfer in
+  flight is not cut off — an upload half sent would be lost — and asks
+  for the pictures whose wait ended that it has not reached yet; the
+  next is due the moment it ends. A picture whose bytes did not hash,
+  or refused as too large, is no wait and is not tried again. A shell
+  sends SyncNow for the tap alone; a due pass, and the pass it sends
+  after Lifecycle(Foreground), are SyncPass: coming back to the front
+  is not a person asking, waits for the floor, and ends no wait
 Failure names the states a list can actually meet and stops:
   NoSuchView, NoSuchNote, Offline, ServerUnavailable, UpgradeRequired,
   SignedOut, AccountFull, and Internal for a record that would not read
@@ -1135,7 +1148,8 @@ Schedule:
 **The schedule is how a shell learns a pass ended.** Either pass
 answers `Accepted` and goes on at the network; while it does, the
 schedule names none of its kind, and its end names the next one, five
-seconds after the one that ended started. The end raises
+seconds after the one that ended started — at once for a transfer
+that a `SyncNow` arrived during. The end raises
 `StatusChanged` before its `PassFinished`, so a shell that re-reads the
 schedule on every `StatusChanged` — which it does anyway — re-arms
 without storing anything about the pass. `pass_in_flight` is there
@@ -1176,10 +1190,12 @@ the record pass and the transfer — which are the only source that
 cannot lie: a device on wifi with no route to a private server is
 connected and unreachable. A shell that knows the network came back
 asks for a pass, a `SyncPass` — what "sync now" is too, as `SyncNow`,
-which adds only a full account's storage read on the pass. Either is
-the record pass only: "sync now" runs no transfer, so an `Unreachable`
-transfer's offline clears when the transfer's own schedule next runs
-one, within five seconds in the foreground.
+which adds a full account's storage read on the pass and makes a
+transfer due at once with every picture's wait ended. A `SyncPass` is
+the record pass only, so an `Unreachable` transfer's offline clears
+when the transfer's own schedule next runs one, within five seconds in
+the foreground; after a `SyncNow` that transfer is the one the tap made
+due, and its end is what the status reads.
 
 ## The status: two axes, already classified
 
