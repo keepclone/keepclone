@@ -1168,11 +1168,24 @@ time to find.
 - **Name the device.** With a phone attached as well, a plain `adb` call
   fails with "more than one device/emulator". Give every call
   `-s emulator-5554`, or the phone's serial.
-- **Offline means removing the reverse.** The app reaches the stack
-  through `adb reverse tcp:8080 tcp:8080`, which switching Wi-Fi and
-  data off does not cut. Remove it with `adb reverse --remove tcp:8080`
-  and put it back afterwards; a connection the app already holds can go
-  on syncing for a while.
+- **Offline means switching the radios off, on a device joined at its
+  network address.** The address a device joined at decides which switch cuts
+  the app, and it is fixed when the device joins. At `127.0.0.1:8080`
+  through `adb reverse tcp:8080 tcp:8080`, adb carries the traffic over
+  the USB cable: switching Wi-Fi and data off does nothing, and
+  `adb reverse --remove tcp:8080` stops new connections but not the one
+  the app already holds, which goes on syncing. So a device a check
+  takes offline is joined at its network address first:
+  `http://10.0.2.2:8080` on the emulator, the host's LAN address on a
+  phone. A device joined on the reverse signs out and joins again with
+  its recovery kit. Then `adb -s <serial> shell svc wifi disable` and
+  `adb -s <serial> shell svc data disable` take it offline, and the same
+  two with `enable` bring it back; adb stays up over USB throughout. The
+  app's Sync screen then reads "Offline. Your changes are saved on this
+  device." at once, and "Everything is synced" a few seconds after the
+  radios are back. Do not cut a connection with `adb reconnect`: it took
+  a phone off `adb devices` until USB debugging was allowed on the phone
+  again.
 - **The emulator's network throttle does nothing here.**
   `adb emu network speed gprs` reports success and an upload still runs
   at full speed. A slow link needs `tc` on the emulator's `eth0` under
