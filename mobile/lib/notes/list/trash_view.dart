@@ -187,6 +187,12 @@ class _TrashMasonryState extends State<_TrashMasonry> {
   /// The card's own margin is the whole of the gap, as on the list.
   static const _spacing = 0.0;
 
+  /// A long press here does nothing, but it has to be claimed: with no
+  /// long-press recognizer on the card, the tap's wins on release
+  /// however long the press, and opens the note. The trash has no
+  /// selection to put the card in until B083.
+  static void _claimedForNothing(LongPressStartDetails details) {}
+
   @override
   Widget build(BuildContext context) {
     return SliverLayoutBuilder(
@@ -223,6 +229,7 @@ class _TrashMasonryState extends State<_TrashMasonry> {
                   preview: metrics.planFor(card),
                   attachments: metrics.attachmentsFor(card),
                   onTap: () => widget.onTap(card),
+                  onLongPressStart: _claimedForNothing,
                 ),
                 TrashCardActions(
                   title: card.title,

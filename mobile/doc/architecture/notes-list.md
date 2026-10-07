@@ -371,8 +371,11 @@ sort, and in the archive or a label view, the press selects and nothing
 lifts — and nothing says so, as in Keep. The other sorts are the notes'
 own dates and title, with nothing for a drag to write; the archive and
 a label view are the one order seen through a filter, where a drop
-would name neighbours nobody can see. In the trash a press neither
-selects nor lifts: its cards are drawn without a long press at all.
+would name neighbours nobody can see. In the trash a long press does
+nothing: no selection, no lift and no note opened. The trash claims
+the card's long press with a callback that does nothing, because a
+card with no long-press recognizer lets its tap win on release,
+however long the press.
 
 ```text
 SC  one drag, two columns, Others; f is dragged over e

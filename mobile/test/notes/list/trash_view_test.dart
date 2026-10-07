@@ -882,6 +882,23 @@ void main() {
       }
       expect(find.text('a'), findsOneWidget);
     });
+
+    testWidgets('a long press held still and released opens nothing and '
+        'sends nothing', (tester) async {
+      final trash = _Trash([_Note('a')]);
+      await _pump(tester, trash.core);
+      final from = trash.core.commands.length;
+
+      await tester.longPress(find.text('a'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('Trash')),
+        findsOneWidget,
+      );
+      check(trash.core.commands.skip(from)).isEmpty();
+    });
   });
 
   group('Empty trash', () {
