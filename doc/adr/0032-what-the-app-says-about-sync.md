@@ -325,24 +325,29 @@ loudness ladder above decides only the colour.
 
 ## Cost accepted
 
-- **A failed attempt is calm until the first window.** It used to be amber
-  at once. The retry is five seconds away and a transient refusal that
-  clears on the next tick is not worth a warning, so it now escalates on
-  the same clock as being offline. The screen says it immediately, and the
-  glyph says sync is not happening.
+- **A failed attempt is calm until the first window.** The retry is five
+  seconds away and a transient refusal that clears on the next tick is not
+  worth a warning, so it escalates on the same clock as being offline. The
+  screen says it immediately, and the glyph says sync is not happening.
+- **Offline is one sentence, whether or not anything waits.** "Offline.
+  Your changes are saved on this device." is the headline, the tooltip
+  and the semantics value alike, before the first edit as after it,
+  because it says what holds for anything done on the device. Whether
+  something waits is the badge's mark and the sync screen's outbound
+  line. So someone who changed nothing reads of changes, and a screen
+  reader hears the sentence without the mark.
 - **The icon can lag the truth by up to a second.** That is the floor, and
   it is what the floor is for. It cannot lag a *failure*, because health is
   rendered first.
 - **Downloading will rarely be seen.** Most pulls deliver nothing. The
   state earns its place at first enrolment and on a slow link, which is
   exactly where the checkmark was least trustworthy.
-- **The account screen is one tap further from the sync icon**, and it no
-  longer answers any of this itself. It kept a Sync tile and its own
-  `Sync now` while this screen was being built; both came off once the
-  screen was there, because the same facts on two pages, refreshed on two
-  schedules, is the defect §2 exists to prevent one layer up. The account
-  screen still reads the pending count in its sign-out dialog, which is not
-  a report of sync but the price of signing out.
+- **The account screen answers none of this.** Sync is said by the icon
+  and on the page it opens, not on the account screen, because the same
+  facts on two pages, refreshed on two schedules, is the defect §2
+  exists to prevent one layer up. Its sign-out dialog says that changes
+  not on the server yet are lost; that is the price of signing out, not
+  a report of sync.
 - **A picture on its way keeps the icon off the check.** An owed
   picture is work the account does not have, so the arrow stands until
   it is up — longer on a slow link. The sync screen lists it under
