@@ -832,7 +832,9 @@ Empty trash:                    n DeleteForever through actOnEach, over
                                 same, still paused view; a note gone elsewhere
                                 is counted as no longer there, a note
                                 the core refuses as restored is passed
-                                over in silence, and the rest go
+                                over in silence, one refused over a
+                                change this device cannot read is
+                                counted and said, and the rest go
 one tap, one send:              while a restore, a delete or an Empty
                                 trash is out, every card's buttons and
                                 Empty trash are off
@@ -853,8 +855,24 @@ no longer holds it. What lands between that read and the command is the
 core's refusal: one card says "Restored on another device — not
 deleted."; Empty trash deletes the rest and says nothing of it, since
 the person asked for the trash to be empty and it is. A restore not yet
-pulled is ADR-0013's: the edit comes back as a copy, and the person is
-told.
+pulled is the server's: it refuses the delete, and the note comes back
+to this device as the account has it, with no notice (ADR-0013).
+
+**Nor does it delete forever a note it holds a change of that it
+cannot read yet** — written under a key this device has not fetched, or
+by a newer build. That change may be a restore, so the core answers
+`NoteHasUnreadChange`, writes nothing, and the note stays in the trash
+as this device last read it
+(`core/doc/architecture/application-api.md`, *A Delete forever waits
+for a change this device cannot read*). One card says "Not deleted:
+another device changed this note, and this device cannot read that
+change yet." Empty trash says it too, since the trash the person asked
+to empty is not: "1 note was not deleted: another device changed it,
+and this device cannot read that change yet.", or the plural. Mixed
+with another refusal, the run says what it would say without it: a
+signed-out device is told that, and otherwise every refused note counts
+as "could not be deleted. Try again." No sentence names a remedy; the
+sync screen names the cause of each held change and what clears it.
 
 ### A trashed card's actions are packed, not predicted
 

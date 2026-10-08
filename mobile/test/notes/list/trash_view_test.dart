@@ -82,6 +82,9 @@ final class _Trash {
   final refusing = <String>{};
   Failure? refusingWith;
 
+  /// Notes this device holds a newer row of that it cannot read yet.
+  final heldUnread = <String>{};
+
   var _opened = 0;
   final filters = <String, ViewFilter>{};
   final closed = <String>[];
@@ -149,12 +152,18 @@ final class _Trash {
     return const Reply.viewClosed();
   }
 
-  /// The core's rule: a note outside the trash is refused and kept,
-  /// and no view is told anything.
+  /// The core's rules: a note outside the trash, and then one this device
+  /// holds an unread row of, is refused and kept, and no view is told
+  /// anything.
   Reply _deleteForever(String noteId) {
     final held = notes.where((note) => note.id == noteId);
     if (held.isNotEmpty && !held.first.trashed) {
       return Reply.refused(failure: Failure.noteNotInTrash(noteId: noteId));
+    }
+    if (heldUnread.contains(noteId)) {
+      return Reply.refused(
+        failure: Failure.noteHasUnreadChange(noteId: noteId),
+      );
     }
     return _write(noteId, notes.remove);
   }
@@ -649,6 +658,30 @@ void main() {
       );
     });
 
+    testWidgets('a note changed elsewhere in a way this device cannot read '
+        'is kept, and says why', (tester) async {
+      final trash = _Trash([_Note('a'), _Note('b')])..heldUnread.add('a');
+      await _pump(tester, trash.core);
+      final from = trash.core.commands.length;
+
+      await tester.tap(_action('Delete forever', 'a'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Delete forever'));
+      await tester.pumpAndSettle();
+
+      check(
+        trash.sentSince<Command_DeleteForever>(from).map((c) => c.noteId),
+      ).deepEquals(['a']);
+      expect(
+        find.text(
+          'Not deleted: another device changed this note, and this device '
+          'cannot read that change yet.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('trash-cell-a')), findsOneWidget);
+    });
+
     testWidgets('a delete confirmed after the screen went sends nothing', (
       tester,
     ) async {
@@ -1091,6 +1124,88 @@ void main() {
       );
       expect(find.textContaining('core-words'), findsNothing);
       expect(find.byType(NoteCard), findsNWidgets(2));
+    });
+
+    testWidgets('a note changed elsewhere unread stays, the rest go, and '
+        'why is said', (tester) async {
+      final trash = _Trash([_Note('a'), _Note('b'), _Note('c')])
+        ..heldUnread.add('b');
+      await _pump(tester, trash.core);
+      final from = trash.core.commands.length;
+
+      await _emptyTheTrash(tester);
+      await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
+      await tester.pumpAndSettle();
+
+      check(
+        trash.sentSince<Command_DeleteForever>(from).map((c) => c.noteId),
+      ).deepEquals(['a', 'b', 'c']);
+      check(trash.notes.map((note) => note.id)).deepEquals(['b']);
+      expect(
+        find.text(
+          '1 note was not deleted: another device changed it, and this '
+          'device cannot read that change yet.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('trash-cell-b')), findsOneWidget);
+    });
+
+    testWidgets('two notes changed elsewhere unread are counted in one '
+        'sentence', (tester) async {
+      final trash = _Trash([_Note('a'), _Note('b'), _Note('c')])
+        ..heldUnread.addAll(['a', 'c']);
+      await _pump(tester, trash.core);
+
+      await _emptyTheTrash(tester);
+      await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          '2 notes were not deleted: another device changed them, and this '
+          'device cannot read those changes yet.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(NoteCard), findsNWidgets(2));
+    });
+
+    testWidgets('a note changed elsewhere unread beside a signed-out '
+        'refusal says the device is signed out', (tester) async {
+      final trash = _Trash([_Note('a'), _Note('b'), _Note('c')])
+        ..heldUnread.add('a')
+        ..refusing.add('c')
+        ..refusingWith = const Failure.signedOut();
+      await _pump(tester, trash.core);
+
+      await _emptyTheTrash(tester);
+      await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('This device is no longer signed in to the account.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('cannot read'), findsNothing);
+    });
+
+    testWidgets('a note changed elsewhere unread beside one refused '
+        'otherwise counts both as not deleted', (tester) async {
+      final trash = _Trash([_Note('a'), _Note('b'), _Note('c')])
+        ..heldUnread.add('a')
+        ..refusing.add('c')
+        ..refusingWith = const Failure.internal(message: 'core-words');
+      await _pump(tester, trash.core);
+
+      await _emptyTheTrash(tester);
+      await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('2 notes could not be deleted. Try again.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a destination chosen during the run is left open and '

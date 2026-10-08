@@ -107,6 +107,7 @@ class TrashActions extends ChangeNotifier {
       _tell(switch (refused.failure) {
         core.Failure_NoSuchNote() => _noLongerHere,
         core.Failure_NoteNotInTrash() => _restoredElsewhere,
+        core.Failure_NoteHasUnreadChange() => _changedUnread,
         core.Failure_SignedOut() => _signedOut,
         _ => 'That note could not be $done. Try again.',
       });
@@ -128,7 +129,8 @@ class TrashActions extends ChangeNotifier {
   /// person confirmed. A note restored after that read is the core's to
   /// refuse, with `NoteNotInTrash`: it stays, the rest go, and nothing is
   /// said about it — the person asked to empty the trash, and the trash
-  /// is empty.
+  /// is empty. A note refused with `NoteHasUnreadChange` stays too, and
+  /// is said: it is still in the trash the person asked to empty.
   ///
   /// The resume is in a `finally` and runs whatever happened meanwhile:
   /// a destination chosen during the run is opened on this same view,
@@ -167,8 +169,18 @@ class TrashActions extends ChangeNotifier {
     }
     final count = refused.length;
     final notes = count == 1 ? '1 note' : '$count notes';
+    final were = count == 1 ? 'was' : 'were';
     if (failures.every((failure) => failure is core.Failure_NoSuchNote)) {
-      return '$notes ${count == 1 ? 'was' : 'were'} no longer in the trash.';
+      return '$notes $were no longer in the trash.';
+    }
+    if (failures.every(
+      (failure) => failure is core.Failure_NoteHasUnreadChange,
+    )) {
+      return count == 1
+          ? '1 note was not deleted: another device changed it, and this '
+                'device cannot read that change yet.'
+          : '$count notes were not deleted: another device changed them, '
+                'and this device cannot read those changes yet.';
     }
     return '$notes could not be deleted. Try again.';
   }
@@ -205,3 +217,12 @@ const _noLongerHere = 'That note is no longer in the trash.';
 /// longer trashed: a restore that reached this device after the view was
 /// read. The note is kept, and the card leaves on the next redraw.
 const _restoredElsewhere = 'Restored on another device — not deleted.';
+
+/// What one card's Delete forever says when the core refused it because
+/// this device holds a change of the note it cannot read yet: that change
+/// may be a restore. The note stays in the trash as this device last read
+/// it. No remedy is named: it depends on the cause (a key arrives by
+/// itself, a newer format needs an update), and the sync screen says it.
+const _changedUnread =
+    'Not deleted: another device changed this note, and this device cannot '
+    'read that change yet.';
