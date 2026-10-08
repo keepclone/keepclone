@@ -164,6 +164,36 @@ cd core && cargo test -p keepclone-crypto
 cd core && cargo test -p keepclone-core --test golden_path
 ```
 
+### `awk … core/crates/keepclone-sync/src/*.rs core/crates/keepclone-sync/src/*/*.rs`
+
+**Who** both · **Reference**
+[`core/doc/slices/sync/sync.md`](../core/doc/slices/sync/sync.md)
+
+Asks whether the sync crate still names no record's model
+([ADR-0023](adr/0023-records-route-to-their-domain.md)'s 2026-10-09
+entry), which `cairn arch check` cannot see: it reads manifests, not
+`.rs` files. Each line prints a hit as `file:line: text`; all three
+print nothing on a clean tree. Each file is read only up to its first
+`#[cfg(test)]`, because every test module in the crate is its file's
+tail and a test may build a note.
+
+```sh
+# a kind named as a string, in Rust or in SQL; header.rs owns the names
+awk 'FNR == 1 { t = 0 } /#\[cfg\(test\)\]/ { t = 1 } !t && FILENAME !~ /\/header\.rs$/ && /[\042\047](note|labels|devices|settings)[\042\047]/ { print FILENAME ":" FNR ": " $0 }' core/crates/keepclone-sync/src/*.rs core/crates/keepclone-sync/src/*/*.rs
+# a note register or attachment read or written
+awk 'FNR == 1 { t = 0 } /#\[cfg\(test\)\]/ { t = 1 } !t && FILENAME !~ /\/header\.rs$/ && /MetaKey::|MetaValue::|AttachmentRef|rank_between|\.attachments([^_[:alnum:]]|$)|\.meta\./ { print FILENAME ":" FNR ": " $0 }' core/crates/keepclone-sync/src/*.rs core/crates/keepclone-sync/src/*/*.rs
+# a RecordType variant named outside the type-to-document mapping
+awk 'FNR == 1 { t = 0 } /#\[cfg\(test\)\]/ { t = 1 } !t && FILENAME !~ /\/(header|records|engine)\.rs$/ && /RecordType::(Note|Labels|Devices|Settings)/ { print FILENAME ":" FNR ": " $0 }' core/crates/keepclone-sync/src/*.rs core/crates/keepclone-sync/src/*/*.rs
+```
+
+The file names are matched from their `/`: `records.rs` alone, without
+the slash, also matches `account_records.rs` and hides it. The third
+line skips `records.rs` and `engine.rs` whole, since the mapping lives
+there, so a kind named elsewhere in those two files is the gap a reader
+covers. The facade's reads (`CheckedWrite::note`, `note_meta`,
+`HeldNote`) hand a `Note` on and are not hits; `updated_at` is not a
+register either.
+
 ### `cd core && cargo run -p keepclone-document --release --example state_size`
 
 **Who** both · **Reference**

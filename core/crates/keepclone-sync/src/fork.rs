@@ -28,7 +28,7 @@ use keepclone_crypto::blob_envelope::{open_blob, seal_blob};
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_envelope::RecordSealError;
 use keepclone_document::{
-    AttachmentRef, Document, LoroDocument, MetaKey, MetaValue, rank_between,
+    Document, LoroDocument, mark_as_copy, rank_before_all, rewrite_attachments,
 };
 use keepclone_storage::rusqlite::Connection;
 
@@ -65,14 +65,15 @@ pub(crate) fn behind_horizon(
     let mut reset = LoroDocument::blank(device.peer);
     if reset.import(arriving.document).is_err() {
         let reason = error_types::MALFORMED_PAYLOAD;
-        return unapplied(reason, Some(RecordType::Note));
+        return unapplied(reason, Some(arriving.record_type));
     }
     if owes_an_edit(db, &note)? {
         let kept = Kept {
             document: device.note_rows.note(device.peer, &note.document)?,
             note_id: &note.record_id,
+            record_type: &note.record_type,
             cause: HORIZON_CAUSE,
-            sealed_again: addresses_of(&reset),
+            sealed_again: reset.attachment_hashes(),
         };
         keep_as_copy(db, device, kept, now_millis)?;
     }
@@ -115,21 +116,23 @@ pub(crate) fn deleted_elsewhere(
     note: &RecordRow,
     now_millis: i64,
 ) -> Result<(), SyncError> {
-    let is_a_note = note.record_type == RecordType::Note.wire_name()
+    let forks = RecordType::from_wire(&note.record_type)
+        .is_some_and(RecordType::forks)
         && !note.document.is_empty();
-    if !is_a_note || !owes_an_edit(db, note)? {
+    if !forks || !owes_an_edit(db, note)? {
         return Ok(());
     }
     let held = device.note_rows.note(device.peer, &note.document)?;
-    if matches!(held.meta(MetaKey::TrashedAt), Some(MetaValue::Integer(_))) {
+    if held.is_trashed() {
         return Ok(());
     }
     let state = held.export_checkpoint()?;
     let document = LoroDocument::from_checkpoint(device.peer, &state)?;
     let kept = Kept {
-        sealed_again: addresses_of(&document),
+        sealed_again: document.attachment_hashes(),
         document,
         note_id: &note.record_id,
+        record_type: &note.record_type,
         cause: DELETED_ELSEWHERE_CAUSE,
     };
     keep_as_copy(db, device, kept, now_millis)
@@ -153,19 +156,13 @@ fn owes_an_edit(db: &Connection, note: &RecordRow) -> Result<bool, SyncError> {
         || !store::outbox_rows_of(db, &note.record_id)?.is_empty())
 }
 
-fn addresses_of(document: &LoroDocument) -> Vec<String> {
-    document
-        .attachments()
-        .into_iter()
-        .map(|entry| entry.hash)
-        .collect()
-}
-
 /// What a copy is made of: the document it starts from, the note it is a
-/// copy of and why, and the addresses it has to be given its own for.
+/// copy of, that note's type, which the copy takes, and why, and the
+/// addresses it has to be given its own for.
 struct Kept<'a> {
     document: LoroDocument,
     note_id: &'a str,
+    record_type: &'a str,
     cause: &'static str,
     sealed_again: Vec<String>,
 }
@@ -186,23 +183,14 @@ fn keep_as_copy(
     let sealed_again = &kept.sealed_again;
     let keyring = device.keyring;
     reseal_shared_pictures(db, keyring, &mut copy, sealed_again, now_millis)?;
-    let marks = [
-        (MetaKey::ForkedFrom, kept.note_id.to_owned()),
-        (MetaKey::CopyCause, kept.cause.to_owned()),
-    ];
-    for (key, value) in marks {
-        copy.set_meta(key, MetaValue::Text(value))?;
-    }
-    if let Some(rank) = rank_above_every_note(db, device)? {
-        copy.set_meta(MetaKey::Rank, MetaValue::Text(rank))?;
-    }
-    copy.commit();
+    let rank = rank_above_every_note(db, device)?;
+    mark_as_copy(&mut copy, kept.note_id, kept.cause, rank)?;
     let copy_id = new_random_id().map_err(RecordSealError::Random)?;
     let row = RecordRow {
         document: copy.export_local()?,
         due_at: Some(now_millis),
         created_here: true,
-        ..RecordRow::new(&copy_id, RecordType::Note.wire_name())
+        ..RecordRow::new(&copy_id, kept.record_type)
     };
     store::save_record(db, &row)?;
     store::add_notice(
@@ -252,35 +240,23 @@ fn reseal_shared_pictures(
     sealed_again: &[String],
     now_millis: i64,
 ) -> Result<(), SyncError> {
-    let entries = copy.attachments();
-    if !entries
+    let shares_one = copy
+        .attachment_hashes()
         .iter()
-        .any(|entry| sealed_again.contains(&entry.hash))
-    {
+        .any(|hash| sealed_again.contains(hash));
+    if !shares_one {
         return Ok(());
     }
-    for entry in &entries {
-        copy.remove_attachment(&entry.hash)?;
-    }
-    for entry in entries {
-        let hash = if sealed_again.contains(&entry.hash) {
-            let Some(sealed) = resealed(db, keyring, &entry.hash)? else {
-                continue;
-            };
-            blobs::store_sealed(
-                db,
-                &sealed.address,
-                &sealed.bytes,
-                now_millis,
-            )?;
-            sealed.address
-        } else {
-            entry.hash.clone()
+    rewrite_attachments(copy, |hash| {
+        if !sealed_again.iter().any(|shared| shared == hash) {
+            return Ok(Some(hash.to_owned()));
+        }
+        let Some(sealed) = resealed(db, keyring, hash)? else {
+            return Ok(None);
         };
-        copy.add_attachment(&AttachmentRef { hash, ..entry })?;
-        copy.commit();
-    }
-    Ok(())
+        blobs::store_sealed(db, &sealed.address, &sealed.bytes, now_millis)?;
+        Ok::<_, SyncError>(Some(sealed.address))
+    })
 }
 
 /// The picture at `address`, opened and sealed again under a content key
@@ -318,19 +294,15 @@ fn rank_above_every_note(
         kept: None,
         fills: true,
     };
-    let mut lowest: Option<String> = None;
+    let mut ranks = Vec::new();
     for held in note_index::notes(db, walker)? {
         let rank = match held.note {
-            Some(note) => note.meta.get(&MetaKey::Rank).cloned(),
+            Some(note) => note.rank(),
             None => open_rank(db, device, &held.note_id)?,
         };
-        if let Some(MetaValue::Text(rank)) = rank
-            && lowest.as_ref().is_none_or(|current| rank < *current)
-        {
-            lowest = Some(rank);
-        }
+        ranks.extend(rank);
     }
-    Ok(rank_between(None, lowest.as_deref()).ok())
+    Ok(rank_before_all(ranks.iter().map(String::as_str)).ok())
 }
 
 /// The rank of a note a shell holds open, decoded from its row.
@@ -338,10 +310,10 @@ fn open_rank(
     db: &Connection,
     device: Device<'_>,
     note_id: &str,
-) -> Result<Option<MetaValue>, SyncError> {
+) -> Result<Option<String>, SyncError> {
     let Some(row) = store::record(db, note_id)? else {
         return Ok(None);
     };
     let note = device.note_rows.note(device.peer, &row.document)?;
-    Ok(note.meta(MetaKey::Rank))
+    Ok(note.rank())
 }

@@ -23,7 +23,9 @@ src/seal.rs      owed edits sealed as a checkpoint or a delta; the gate;
 src/push.rs      the push, its refusals, the echo, a full account
 src/compact.rs   a note's local history cut back to the horizon
 src/apply.rs     a pulled row applied or quarantined; the retry
-src/header.rs    the sealed body: header JSON, then document bytes
+src/header.rs    the sealed body: header JSON, then document bytes;
+                 RecordType, and the class questions the engine asks
+                 of it
 src/records.rs   RecordDocument: a record's type mapped to its document
 src/peer.rs      the CRDT peer id, one per account per device
 src/change_id.rs a random v4 id: a change id or a new record's id
@@ -55,10 +57,24 @@ record holds.** A record's document is reached through `SyncSurface`
 alone, so `loro` is named nowhere here — `grep -rn "loro" Cargo.toml` and
 `grep -rn "loro::" .` over the crate return nothing, which is what holds
 that line, since `cairn arch check` does not open `.rs` files. What a
-settings key, a label entry or a note register means is the document
-crate's views (`Settings`, `Labels`, `MetaKey`); the engine reads them
-where a pass acts on them — a pointer to adopt, a cadence, a copy's
-`forked_from` — and defines none.
+settings key or a label entry means is the document crate's views
+(`Settings`, `Labels`); the engine reads them where a pass acts on them
+— a pointer to adopt, a cadence, a name to collapse — and defines none.
+
+**It names no record's model.** Outside `header.rs`, the crate's source
+names no kind as a string, compares no record's type with a named kind,
+and reads or writes no note register or attachment: how a class of
+record is treated is `RecordType`'s methods, and what a note holds — its
+attachment hashes, its trash stamp, its rank, a copy's marks and
+rewritten pictures — is the document crate's functions. The facade's
+reads (`CheckedWrite::note`, `note_meta`, `HeldNote`) hand the document
+crate's `Note` on without reading it. The type-to-document mapping in
+`records.rs` and `engine.rs` is the one place a `RecordType` variant is
+named; an `Edited` variant, which types an edit by the document it
+carries, is named where that edit is handed in (a label repair in
+`account_records.rs`, a command's writes in `checked.rs`).
+The grep in `doc/toolbox.md` holds that line (ADR-0023's latest
+revision).
 
 ## Where the cut runs
 

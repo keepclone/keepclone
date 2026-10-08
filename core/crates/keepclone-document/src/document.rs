@@ -164,6 +164,31 @@ pub trait Document {
         }
     }
 
+    /// Every attachment's hash, in the note's attachment order, as the
+    /// entries carry them: whether one is a well-formed address is the
+    /// reader's to judge.
+    fn attachment_hashes(&self) -> Vec<String> {
+        self.attachments()
+            .into_iter()
+            .map(|entry| entry.hash)
+            .collect()
+    }
+
+    /// Whether the note is in the trash: its `trashed_at` register holds
+    /// a stamp.
+    fn is_trashed(&self) -> bool {
+        matches!(self.meta(MetaKey::TrashedAt), Some(MetaValue::Integer(_)))
+    }
+
+    /// The note's rank (ADR-0015), `None` when its register holds no
+    /// text.
+    fn rank(&self) -> Option<String> {
+        match self.meta(MetaKey::Rank) {
+            Some(MetaValue::Text(rank)) => Some(rank),
+            _ => None,
+        }
+    }
+
     // ---- title and registers -----------------------------------------
 
     /// Inserts `text` verbatim; the one-line rule is the editor's.

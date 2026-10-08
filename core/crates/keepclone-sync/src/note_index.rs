@@ -38,6 +38,7 @@ use keepclone_storage::rusqlite::{Connection, params};
 
 use crate::SyncError;
 use crate::engine::{KeptDocuments, NoteRowDecodes};
+use crate::header::RecordType;
 use crate::store;
 
 /// Who walks the notes: this device's peer id, where a decode is
@@ -95,11 +96,12 @@ pub struct HeldNote {
 }
 
 /// The listing's rows: every note held and not deleted, in id order,
-/// with its entry's JSON when it has one.
+/// with its entry's JSON when it has one. `?1` is the notes' wire name
+/// ([`RecordType::MANY`]).
 const LISTED: &str = "SELECT sync_records.record_id, note_index.note \
      FROM sync_records LEFT JOIN note_index \
          ON note_index.record_id = sync_records.record_id \
-     WHERE sync_records.type = 'note' AND sync_records.tombstoned = 0 \
+     WHERE sync_records.type = ?1 AND sync_records.tombstoned = 0 \
          AND length(sync_records.document) > 0 \
      ORDER BY sync_records.record_id";
 
@@ -108,7 +110,7 @@ const NAMING: &str = "SELECT sync_records.record_id, \
          note_index.record_id IS NOT NULL, note_index.updated_at \
      FROM sync_records LEFT JOIN note_index \
          ON note_index.record_id = sync_records.record_id \
-     WHERE sync_records.type = 'note' AND sync_records.tombstoned = 0 \
+     WHERE sync_records.type = ?1 AND sync_records.tombstoned = 0 \
          AND length(sync_records.document) > 0 \
      ORDER BY sync_records.record_id";
 
@@ -123,7 +125,8 @@ pub(crate) fn notes(
     walker: Walker<'_>,
 ) -> Result<Vec<HeldNote>, SyncError> {
     let mut statement = db.prepare(LISTED)?;
-    let rows = statement.query_map([], |row| {
+    let notes = params![RecordType::MANY.wire_name()];
+    let rows = statement.query_map(notes, |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
     })?;
     let listed: Vec<(String, Option<String>)> =
@@ -159,7 +162,8 @@ pub(crate) fn naming(
     leaving_out: Option<&str>,
 ) -> Result<Vec<Naming>, SyncError> {
     let mut statement = db.prepare(NAMING)?;
-    let rows = statement.query_map([], |row| {
+    let notes = params![RecordType::MANY.wire_name()];
+    let rows = statement.query_map(notes, |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, bool>(1)?,
@@ -231,9 +235,8 @@ fn naming_of(note: &LoroDocument) -> Naming {
 
 /// [`addresses_of`], read off a document without building its note.
 pub(crate) fn addresses_named_by(note: &LoroDocument) -> Vec<String> {
-    note.attachments()
+    note.attachment_hashes()
         .into_iter()
-        .map(|entry| entry.hash)
         .filter(|hash| is_address(hash))
         .collect()
 }
@@ -245,9 +248,8 @@ pub(crate) fn addresses_named_by(note: &LoroDocument) -> Vec<String> {
 /// a string that is not an address names no blob anywhere (ADR-0014 §2),
 /// so this device neither asks the account for it nor owes it anything.
 pub(crate) fn addresses_of(note: &Note) -> Vec<String> {
-    note.attachments
-        .iter()
-        .map(|entry| entry.hash.clone())
+    note.attachment_hashes()
+        .into_iter()
         .filter(|hash| is_address(hash))
         .collect()
 }

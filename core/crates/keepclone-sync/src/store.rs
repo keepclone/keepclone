@@ -277,14 +277,19 @@ pub fn records_to_refetch(db: &Connection) -> Result<Vec<String>, SyncError> {
 /// here. A note made here and never stored, or a copy a fork made, has
 /// no `delivered_version` and is this device's own to send.
 ///
-/// Notes only: for an account record an absence is not a deletion to
-/// act on (ADR-0013's 2026-08-12 entry, ADR-0027 §3).
+/// Only the types whose absence is a deletion
+/// ([`RecordType::absence_is_delete`]): notes.
 pub fn await_reread(db: &Connection) -> Result<(), SyncError> {
-    db.execute(
-        "UPDATE sync_records SET awaiting_reread = 1 WHERE type = ?1 \
-         AND delivered_version IS NOT NULL AND tombstoned = 0",
-        params![RecordType::Note.wire_name()],
-    )?;
+    let absent_is_deleted = RecordType::ALL
+        .into_iter()
+        .filter(|record_type| record_type.absence_is_delete());
+    for record_type in absent_is_deleted {
+        db.execute(
+            "UPDATE sync_records SET awaiting_reread = 1 WHERE type = ?1 \
+             AND delivered_version IS NOT NULL AND tombstoned = 0",
+            params![record_type.wire_name()],
+        )?;
+    }
     Ok(())
 }
 

@@ -506,11 +506,11 @@ fn import(
     let outcome = match document.import(arriving.document) {
         Ok(outcome) => outcome,
         Err(DocumentError::BehindCheckpoint) => {
-            // Only a record that has cut refuses this way, and only an
-            // account record cuts, so a note's is the ordinary hold. A
-            // checkpoint reaches here as a delta does: a whole history
-            // written without the cut reaches behind this record's root.
-            if record_type == RecordType::Note || existing.is_none() {
+            // Only a record that has cut refuses this way, so one whose
+            // type never cuts is the ordinary hold. A checkpoint reaches
+            // here as a delta does: a whole history written without the
+            // cut reaches behind this record's root.
+            if !record_type.cuts() || existing.is_none() {
                 return held(error_types::BEHIND_CHECKPOINT, record_type);
             }
             let record_id = arriving.record_id.to_owned();
@@ -520,7 +520,7 @@ fn import(
             let Some(record) = existing else {
                 return held(error_types::MALFORMED_PAYLOAD, record_type);
             };
-            return Ok(if record_type == RecordType::Note {
+            return Ok(if record_type.forks() {
                 Imported::NoteBehindHorizon(record)
             } else {
                 Imported::RecordBehindCut(record)
@@ -602,8 +602,8 @@ pub fn retire(db: &Connection, row: &OutboxRow) -> Result<(), SyncError> {
             record.has_checkpoint = true;
             record.checkpoint_bytes = Some(size);
             record.deltas_bytes = 0;
-            record.compact_due =
-                record.record_type == RecordType::Note.wire_name();
+            record.compact_due = RecordType::from_wire(&record.record_type)
+                .is_some_and(RecordType::compacts_to_horizon);
         }
         RowKind::Delta => {
             record.deltas_bytes = record.deltas_bytes.saturating_add(size);

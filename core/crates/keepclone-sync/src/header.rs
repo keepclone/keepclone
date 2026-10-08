@@ -10,7 +10,14 @@
 //! record *is*; whether a row is a checkpoint or a delta is `kind`, beside
 //! the record id on the wire, because the server needs that to compact.
 //! The three generations are ADR-0026's rungs.
+//!
+//! **How the engine treats a record differs only by its class** — a
+//! note, which an account holds many of, or one of the singleton account
+//! records — and every such question is a method on [`RecordType`] here,
+//! each with its reason (ADR-0023's 2026-10-09 entry). The rest of the
+//! crate asks the method and names no kind.
 
+use keepclone_document::Settings;
 use serde::{Deserialize, Serialize};
 
 /// The payload generation this build writes, and the newest it reads.
@@ -46,6 +53,88 @@ impl RecordType {
             "devices" => Some(Self::Devices),
             "note" => Some(Self::Note),
             _ => None,
+        }
+    }
+
+    /// Every type this build knows, in declaration order.
+    pub const ALL: [Self; 4] =
+        [Self::Settings, Self::Labels, Self::Devices, Self::Note];
+
+    /// The one type an account holds many of: what a listing of the
+    /// notes, or a walk of them, selects by its wire name.
+    pub const MANY: Self = Self::Note;
+
+    /// The types found through a pointer in the settings record, which
+    /// a pass adopts and republishes into (ADR-0018).
+    pub const NAMED_BY_SETTINGS: [Self; 2] = [Self::Labels, Self::Devices];
+
+    /// Whether an account holds many records of this type rather than
+    /// one.
+    pub fn is_many(self) -> bool {
+        match self {
+            Self::Note => true,
+            Self::Settings | Self::Labels | Self::Devices => false,
+        }
+    }
+
+    /// Whether a log that no longer names a record of this type means
+    /// the account deleted it. An account record is never deleted by an
+    /// absence (ADR-0013's 2026-08-12 entry, ADR-0027 §3).
+    pub fn absence_is_delete(self) -> bool {
+        match self {
+            Self::Note => true,
+            Self::Settings | Self::Labels | Self::Devices => false,
+        }
+    }
+
+    /// Whether a record of this type cuts its history to its state. An
+    /// account record does; a note keeps its history back to the
+    /// horizon instead (ADR-0040).
+    pub fn cuts(self) -> bool {
+        match self {
+            Self::Note => false,
+            Self::Settings | Self::Labels | Self::Devices => true,
+        }
+    }
+
+    /// Whether a record of this type that this device cannot bring in
+    /// line keeps what the device owed as a copy of its own (ADR-0027's
+    /// keep-both): a note behind the horizon, or deleted for good
+    /// elsewhere. An account record rebuilds on the cut instead, and its
+    /// deletion is a merge into the adopted record.
+    pub fn forks(self) -> bool {
+        match self {
+            Self::Note => true,
+            Self::Settings | Self::Labels | Self::Devices => false,
+        }
+    }
+
+    /// Whether a stored checkpoint of this type lets the device drop the
+    /// history the horizon leaves out. An account record keeps all of
+    /// its history, which its cut already bounds (ADR-0040).
+    pub fn compacts_to_horizon(self) -> bool {
+        match self {
+            Self::Note => true,
+            Self::Settings | Self::Labels | Self::Devices => false,
+        }
+    }
+
+    /// Whether a record of this type names pictures, whose blobs its
+    /// leaving owes a delete (ADR-0014).
+    pub fn names_pictures(self) -> bool {
+        match self {
+            Self::Note => true,
+            Self::Settings | Self::Labels | Self::Devices => false,
+        }
+    }
+
+    /// The id of the record of this type the settings point at, `None`
+    /// for a type no pointer names.
+    pub fn adopted_id(self, settings: &Settings) -> Option<String> {
+        match self {
+            Self::Labels => settings.labels_record_id(),
+            Self::Devices => settings.devices_record_id(),
+            Self::Settings | Self::Note => None,
         }
     }
 }

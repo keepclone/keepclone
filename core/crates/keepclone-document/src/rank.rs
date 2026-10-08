@@ -114,6 +114,26 @@ pub fn rank_between(
     Ok(rank.into_iter().filter_map(char::from_u32).collect())
 }
 
+/// A rank sorting before every one of `ranks`: [`rank_between`] with no
+/// lower bound and the lowest of them as the upper one, and `"n"` for
+/// none.
+///
+/// ```
+/// use keepclone_document::rank::rank_before_all;
+/// assert_eq!(rank_before_all(["u", "n"]).unwrap(), "g");
+/// assert_eq!(rank_before_all([]).unwrap(), "n");
+/// ```
+///
+/// # Errors
+///
+/// [`RankError`] when the lowest is a rank nothing sorts before: one
+/// written outside `a`-`z` or ending in `a`.
+pub fn rank_before_all<'a>(
+    ranks: impl IntoIterator<Item = &'a str>,
+) -> Result<String, RankError> {
+    rank_between(None, ranks.into_iter().min())
+}
+
 /// Whether `rank` may be handed to [`rank_between`] as a bound: empty,
 /// or written in `a`-`z` and not ending in `a`.
 pub fn is_insertable(rank: &str) -> bool {

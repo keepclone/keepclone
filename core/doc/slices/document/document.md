@@ -7,12 +7,19 @@ src/model.rs         the note as plain values: Line, Heading, Key,
                      view), Anchor, AttachmentRef, MetaKey; Note and
                      every type it holds derive serde, for the sync
                      crate's index of what each note says
-src/rank.rs          ADR-0015's rank_between, ported from the Dart client
+src/rank.rs          ADR-0015's rank_between, ported from the Dart client;
+                     rank_before_all, a rank above every other
 src/document.rs      trait Document: reads, primitive writes on the body,
                      a key minted from a newline, commit, undo groups,
-                     anchors, the sync surface; trait SyncSurface, which
-                     every Document is and a map record is too;
+                     anchors, the sync surface, and the reads a sync
+                     layer takes of a note (attachment hashes, trash
+                     stamp, rank); trait SyncSurface, which every
+                     Document is and a map record is too;
                      DocumentError, ImportOutcome
+src/copy.rs          what a fork's copy carries: mark_as_copy, and
+                     rewrite_attachments under addresses its caller
+                     gives, with exactly the commits the copy's history
+                     is made of
 src/editor.rs        the editing rules over &mut D, one commit each;
   editor/text.rs       characters, marks, the bullet, the title,
                        registers, the sets
@@ -33,7 +40,8 @@ src/loro/            LoroDocument, the one implementation, and body.rs,
                      timestamp the caller passes; the only module that
                      names `loro`
 tests/               operations, checklist, rank, session, undo,
-                     convergence, sync_surface, document, map_record;
+                     convergence, sync_surface, document, map_record,
+                     copy;
                      support/ builds
                      notes and pairs of devices
 examples/state_size  ADR-0039's size gate, printed as a table
@@ -64,8 +72,9 @@ No shell yet. `may_depend_on` is empty because the crate depends on no
 other slice. The facade (`application`) reaches the note through
 `LoroDocument` and `Session`, and the account records through `MapRecord`
 and the `Settings`, `Labels` and `Devices` views. The `sync` slice reaches
-`SyncSurface` over `MapRecord` and `LoroDocument`, and the views a pass
-acts on; the
+`SyncSurface` over `MapRecord` and `LoroDocument`, the views a pass
+acts on, a note's attachment hashes, trash stamp and rank, and the copy
+functions a fork writes with; the
 `playground` slice reaches the note, as a developer tool for reviewing
 it.
 

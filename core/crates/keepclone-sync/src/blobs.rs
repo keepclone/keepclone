@@ -588,9 +588,9 @@ fn addresses_of_note(
     let Some(row) = store::record(db, note_id)? else {
         return Ok(Vec::new());
     };
-    if row.document.is_empty()
-        || row.record_type != RecordType::Note.wire_name()
-    {
+    let names_pictures = RecordType::from_wire(&row.record_type)
+        .is_some_and(RecordType::names_pictures);
+    if row.document.is_empty() || !names_pictures {
         return Ok(Vec::new());
     }
     let note = walker.rows.note(walker.peer, &row.document)?;

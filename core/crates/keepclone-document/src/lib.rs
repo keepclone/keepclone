@@ -17,11 +17,14 @@
 //!           account record as a map of scalars
 //! account   Settings, Labels, Devices: what an account record's entries
 //!           mean, over MapRecord
+//! copy      what a copy of a note carries: its marks, and its pictures
+//!           written again under new addresses
 //! ```
 //!
 //! The specification is `core/doc/architecture/document.md`.
 
 pub mod account;
+pub mod copy;
 pub mod document;
 pub mod editor;
 mod loro;
@@ -35,6 +38,7 @@ pub use self::loro::{
     peers_in_version, same_version,
 };
 pub use account::{Devices, LabelEntry, Labels, Settings};
+pub use copy::{mark_as_copy, rewrite_attachments};
 pub use document::{
     Document, DocumentError, ImportOutcome, LineWrite, SyncSurface, TextChange,
     TextEdit, TextField,
@@ -45,5 +49,5 @@ pub use model::{
     LineAttribute, Mark, Marks, MetaKey, MetaValue, Note, Order, RichText,
     Span, Timestamp, order,
 };
-pub use rank::{RankError, rank_between};
+pub use rank::{RankError, rank_before_all, rank_between};
 pub use session::{Clock, Session, TYPING_STEP_MILLISECONDS};

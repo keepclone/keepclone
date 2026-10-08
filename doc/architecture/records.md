@@ -70,10 +70,13 @@ note document, the other three are maps.
 
 Held, not skipped, because the cursor is forward-only: a record passed over is
 a record lost, and the upgrade that would understand it never sees it again
-([ADR-0024](../adr/0024-unapplicable-records-are-quarantined.md)). The kind also
-selects the feature that owns the record — in both directions, through one
-gateway — rather than a branch in the sync layer
-([ADR-0023](../adr/0023-records-route-to-their-domain.md)). Both are built.
+([ADR-0024](../adr/0024-unapplicable-records-are-quarantined.md)). The type
+also selects how the core's one sync engine treats the record — a note, or
+one of the singleton account records — through `RecordType`'s methods, and
+what a record holds is read through the document crate; there is no gateway
+and no per-domain handler
+([ADR-0023](../adr/0023-records-route-to-their-domain.md)'s latest
+revision). Both are built.
 
 The three types that are not notes have their own page:
 [`account-records.md`](account-records.md).

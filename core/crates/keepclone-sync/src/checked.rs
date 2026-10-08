@@ -159,7 +159,8 @@ impl CheckedWrite<'_> {
         Ok(row.is_some_and(|row| {
             !row.tombstoned
                 && !row.document.is_empty()
-                && row.record_type == RecordType::Note.wire_name()
+                && RecordType::from_wire(&row.record_type)
+                    .is_some_and(RecordType::is_many)
         }))
     }
 

@@ -113,7 +113,25 @@ pub enum Edited<'a> {
     Note(&'a LoroDocument),
 }
 
-impl Edited<'_> {
+impl<'a> Edited<'a> {
+    /// An edited account record, typed by `record_type`.
+    ///
+    /// # Errors
+    ///
+    /// [`SyncError::TypeMismatch`] for a type whose document is not a
+    /// map: a note.
+    pub fn of_map(
+        record_type: RecordType,
+        edited: &'a MapRecord,
+    ) -> Result<Self, SyncError> {
+        Ok(match record_type {
+            RecordType::Settings => Self::Settings(edited),
+            RecordType::Labels => Self::Labels(edited),
+            RecordType::Devices => Self::Devices(edited),
+            RecordType::Note => return Err(SyncError::TypeMismatch),
+        })
+    }
+
     pub fn record_type(&self) -> RecordType {
         match self {
             Self::Settings(_) => RecordType::Settings,
@@ -608,12 +626,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         record_type: RecordType,
         edited: &MapRecord,
     ) -> Result<(), SyncError> {
-        let edited = match record_type {
-            RecordType::Settings => Edited::Settings(edited),
-            RecordType::Labels => Edited::Labels(edited),
-            RecordType::Devices => Edited::Devices(edited),
-            RecordType::Note => return Err(SyncError::TypeMismatch),
-        };
+        let edited = Edited::of_map(record_type, edited)?;
         self.write_records(&[(record_id, edited)])
     }
 

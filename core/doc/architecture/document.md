@@ -23,9 +23,12 @@ CD  the crate, and what reaches what
   model      Note, Line, Heading, Key, LineAttribute, RichText, Mark,
              Order, Checklist (a view), Anchor, MetaKey/MetaValue,
              AttachmentRef                             plain values
-  rank       rank_between, RankError: ADR-0015's rank strings
+  rank       rank_between, rank_before_all, RankError: ADR-0015's
+             rank strings
   document   trait Document: reads, primitive writes on the body,
              commit, undo groups, the sync surface     no editing rule
+  copy       mark_as_copy, rewrite_attachments: what a fork's copy
+             carries, as raw trait calls               no editing rule
   editor     every operation below, over &mut D        the rules, once
   marker     markers after leading spaces, their arithmetic
   session    Session<D>: pending toggle, armed automatic edit, the
@@ -1147,6 +1150,39 @@ remove_attachment(hash):  every add of that hash, not committed;
                           (ADR-0014 §5)
 ```
 
+### What the sync crate reads of a note, and writes on a copy
+
+The sync crate names no register and no attachment entry
+([ADR-0023](../../../doc/adr/0023-records-route-to-their-domain.md)'s
+2026-10-09 entry). What it needs of a note is asked here:
+
+```yaml
+Document::attachment_hashes / Note::attachment_hashes:
+                          every entry's hash, in attachment order, as
+                          carried; whether one is an address is sync's
+                          to judge, since an address is a blob's
+Document::is_trashed:     trashed_at holds an integer
+Document::rank / Note::rank:
+                          the rank register's text, None otherwise
+rank_before_all(ranks):   rank_between(None, the lowest), "n" for none
+mark_as_copy(document, of, cause, rank):
+                          forked_from, copy_cause, then rank when there
+                          is one, set; one commit
+rewrite_attachments(document, readdress):
+                          every entry removed, then each added back under
+                          the hash readdress gives it, one commit each;
+                          an entry it answers None for gets no add and no
+                          commit
+```
+
+**The copy functions make raw trait calls, not the editor's.** The
+editor skips a value already held and finishes an `Edit` for a shell;
+a copy's change history is part of what it is, because an attachment
+entry's place in the list is the order its tags were written in
+(ADR-0034). So these make exactly the calls listed, in that order, and
+decide nothing: when to fork, the cause, the rank above every note and
+which pictures are sealed again stay in the sync crate's `fork.rs`.
+
 ### Anchors: a caret across an import
 
 **A shell never keeps a raw offset across an import** (D14). It asks
@@ -2240,7 +2276,7 @@ paste:  a paste with line breaks at an item's end copies the item's
   horizon in.
 - **The notes list's order.** `rank` is a register and ADR-0015 stands;
   `rank_between` is public so the facade can mint it with the same
-  function.
+  function, and `rank_before_all` so a fork's copy can go first.
 - **Line identity beyond the checklist.** No block, no id per line, no
   movable list, no move primitive, no `updated_at` register. A key names
   a checklist line to the lines placed under it, exists only while

@@ -182,9 +182,10 @@ impl<S: SyncSurface> Surface for S {
     }
 }
 
-/// Writes `replayed` back through the view that owns the record type.
-/// A note has no view here; it never rebuilds.
-fn replay(
+/// Writes `replayed` back through the view that owns the record type:
+/// what a rebuild and an adopted record's merge both write. A note has
+/// no view here; it never rebuilds.
+pub(crate) fn replay(
     record_type: RecordType,
     record: MapRecord,
     replayed: &ReplayedEntries,

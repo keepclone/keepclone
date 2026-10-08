@@ -757,4 +757,22 @@ impl Note {
     pub fn checklist(&self) -> Checklist {
         Checklist::of(&self.lines, &self.newline_keys)
     }
+
+    /// Every attachment's hash, in attachment order, as the entries carry
+    /// them; [`crate::Document::attachment_hashes`] read off the value.
+    pub fn attachment_hashes(&self) -> Vec<String> {
+        self.attachments
+            .iter()
+            .map(|entry| entry.hash.clone())
+            .collect()
+    }
+
+    /// The note's rank (ADR-0015), `None` when its register holds no
+    /// text; [`crate::Document::rank`] read off the value.
+    pub fn rank(&self) -> Option<String> {
+        match self.meta.get(&MetaKey::Rank) {
+            Some(MetaValue::Text(rank)) => Some(rank.clone()),
+            _ => None,
+        }
+    }
 }

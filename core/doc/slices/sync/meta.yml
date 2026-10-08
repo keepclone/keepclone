@@ -18,7 +18,9 @@ may_depend_on:
       `SyncSurface` — a version, a delta since one, a checkpoint at the
       horizon, a local export, an import — over `MapRecord` and
       `LoroDocument`; the `Settings` and `Labels` views a pass acts on;
-      the registers a fork's copy carries. Never the CRDT behind them.
+      a note's attachment hashes, trash stamp and rank, and the marks
+      and rewritten pictures a fork's copy carries. Never the CRDT
+      behind them.
   - slice: storage
     via:
       - core/crates/keepclone-storage/src/lib.rs

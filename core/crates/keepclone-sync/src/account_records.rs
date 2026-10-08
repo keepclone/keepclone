@@ -42,7 +42,7 @@
 //! writes `purged` back over it — a write that removes a name, so the
 //! record owes a cut and the rename's own history leaves the account.
 
-use keepclone_document::{Devices, Labels, MapRecord, SyncSurface};
+use keepclone_document::{Labels, MapRecord, SyncSurface};
 use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
@@ -52,6 +52,7 @@ use crate::engine::{
 use crate::fetch::stored_settings;
 use crate::header::RecordType;
 use crate::ports::{Clock, Http};
+use crate::records;
 use crate::store::{self, RecordRow};
 
 impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
@@ -67,13 +68,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             else {
                 return Ok(());
             };
-            let labels = settings.labels_record_id();
-            let adopted = labels.as_deref();
-            republish(db, peer, rows, RecordType::Labels, adopted, now)?;
-            let devices = settings.devices_record_id();
-            let adopted = devices.as_deref();
-            republish(db, peer, rows, RecordType::Devices, adopted, now)?;
-            if let Some(labels) = labels {
+            for record_type in RecordType::NAMED_BY_SETTINGS {
+                let adopted = record_type.adopted_id(&settings);
+                let adopted = adopted.as_deref();
+                republish(db, peer, rows, record_type, adopted, now)?;
+            }
+            if let Some(labels) = settings.labels_record_id() {
                 keep_labels(db, peer, rows, &labels, now)?;
             }
             Ok(())
@@ -149,35 +149,10 @@ fn merge_into(
     } else {
         MapRecord::from_local(peer, &record.document)?
     };
-    let at = now / 1000;
-    let written = match record_type {
-        RecordType::Labels => {
-            let mut labels = Labels::over(into);
-            labels.replay(&replayed, at)?;
-            merge_edit(
-                db,
-                peer,
-                rows,
-                adopted,
-                &Edited::Labels(labels.record()),
-                now,
-                Kept::none(),
-            )?
-        }
-        _ => {
-            let mut devices = Devices::over(into);
-            devices.replay(&replayed, at)?;
-            merge_edit(
-                db,
-                peer,
-                rows,
-                adopted,
-                &Edited::Devices(devices.record()),
-                now,
-                Kept::none(),
-            )?
-        }
-    };
+    let merged = records::replay(record_type, into, &replayed, now / 1000)?;
+    let edited = Edited::of_map(record_type, &merged)?;
+    let written =
+        merge_edit(db, peer, rows, adopted, &edited, now, Kept::none())?;
     if written {
         store::mark_cut_due(db, adopted)?;
     }
@@ -227,11 +202,7 @@ pub(crate) fn merge_deleted_into_adopted(
     let Some(settings) = stored_settings(db, peer, settings_id)? else {
         return Ok(());
     };
-    let adopted = match record_type {
-        RecordType::Labels => settings.labels_record_id(),
-        RecordType::Devices => settings.devices_record_id(),
-        RecordType::Note | RecordType::Settings => return Ok(()),
-    };
+    let adopted = record_type.adopted_id(&settings);
     let Some(adopted) = adopted.filter(|id| id != record_id) else {
         return Ok(());
     };

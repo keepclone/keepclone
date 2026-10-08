@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-05
-revised: [2026-08-10, 2026-09-16]
+revised: [2026-08-10, 2026-09-16, 2026-10-09]
 rationale:
   - id: r1
     kind: empirical
@@ -42,6 +42,15 @@ rationale:
       are serialised, while what a domain wants before the shell renders
       is that domain's property. The handler is the same chokepoint one
       step later, in the layer that has the answer.
+  - id: r6
+    kind: logical
+    claim: >-
+      In the core, how a record is treated differs only by its class —
+      a note, or a singleton account record — and that is engine
+      policy, so the engine answers it once, on RecordType. What a
+      record contains is the document crate's, and sync reads it only
+      through that crate's functions; with no domain module beside
+      sync, a handler would have nothing to hold.
 alternatives:
   - name: A switch on the kind inside the sync layer
     rejected_because: >-
@@ -61,6 +70,7 @@ refines: [ADR-0016, ADR-0018, ADR-0038]
 #   cairn adr graph ADR-0023
 binds:
   - core/crates/keepclone-sync/src/apply.rs
+  - core/crates/keepclone-sync/src/header.rs
   - core/crates/keepclone-sync/src/records.rs
   - core/doc/architecture/sync.md
 detail:
@@ -176,6 +186,48 @@ depends on where the apply or the assembly lives; collapsing the registry
 back into two switches is a mechanical edit.
 
 ## Revisions
+
+- **2026-10-09** — The core has one engine over two classes of record,
+  and no gateway. This replaces the 2026-09-16 entry below, which said
+  the seam — one handler per domain, in both directions, behind one
+  gateway — is unchanged in the Rust core (`RFC002`, `T115`).
+
+  `keepclone-sync` is the only code that reads records off the wire,
+  and the domains are not modules beside it: they are views of the
+  document crate (`Settings`, `Labels`, `Devices`, the note). What sync
+  has to know per record is how it treats the record's class: a note,
+  many per account, or a singleton account record. Whether an absence
+  is a delete, whether a record it cannot import forks or rebuilds,
+  whether it cuts or compacts to the horizon, whether it names
+  pictures — that is engine policy, so it is answered in the engine,
+  once, as methods on `RecordType`, each with its reason. What a note
+  contains — its attachments, its trash stamp, its rank, the marks a
+  copy carries — is answered and written by functions of the document
+  crate. So the core has no gateway and no per-domain handler, and its
+  type dispatch is not called one.
+
+  The design this record rejected is still rejected. Its "switch on
+  the kind inside the sync layer" was the sync layer knowing every
+  feature's model; sync names none. Outside `header.rs` it names no
+  kind as a string, compares no record's type with a named kind, and
+  reads or writes no note register or attachment, and a grep over the
+  crate's source says so (`doc/toolbox.md`), because `cairn arch
+  check` reads manifests and not `.rs` files. r5 put per-kind
+  properties on the handler because that was the layer with the
+  answer. In the core the answer is the engine's own, so the layer
+  with it is sync, and `RecordType` is where it sits.
+
+  Where another record speaks of this record's gateway, handler,
+  registry or routing seam — ADR-0016's `RecordGateway.markDirty` and
+  the assembler it installs, ADR-0018's gateway and `RecordHandler`
+  in its revisions, ADR-0024 §6, ADR-0026 §5, ADR-0027 §3, ADR-0030's
+  routing seam, ADR-0033's gateway carrying a colour twice,
+  ADR-0034's `RecordGateway.unknownFieldsIn`, and the `sync: gateway`
+  line of ADR-0038's diagram — in the core it means this dispatch:
+  `RecordType`'s methods and the type-to-document mapping in
+  `records.rs`. A third class of record, sharing between accounts for
+  one, reopens the question; a trait the classes implement is the
+  shape to weigh then.
 
 - **2026-09-16** — [ADR-0022](0022-features-are-modules.md) is superseded by
   [ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md), and the edge
