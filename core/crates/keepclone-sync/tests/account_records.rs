@@ -686,6 +686,55 @@ fn the_writer_of_a_dropped_delta_replays_it_after_its_own_rebuild() {
     assert!(!server_holds(&account, &labels_id, "Taxes"));
 }
 
+/// The phone adds "Home" and the tablet "Trips" after reading it. The
+/// phone purges "Work" and seals the cut, whose push fails; "Trips" lands
+/// first and survives below the cut, and "Home"'s delta goes with the
+/// cut. The laptop, which created the labels and has not read since,
+/// reads "Trips", which waits on "Home", then the cut, and rebuilds on it.
+///
+/// Nothing of the record waits after the rebuild: the laptop's next edit
+/// of it is sealed as the checkpoint its policy asks for, which a row
+/// waiting beside the record would forbid. No refetch follows a rebuild:
+/// "Trips" is the tablet's to replay after its own.
+#[test]
+fn a_rebuild_drops_a_row_waiting_beside_the_record_it_rebuilds() {
+    let account = Account::new();
+    let (mut laptop, mut phone) = (account.device(), account.device());
+    let mut tablet = account.device();
+    let (labels_id, work) = create_label(&mut laptop, "Work");
+    laptop.settle();
+    phone.pass();
+    let home = add_label(&mut phone, &labels_id, "Home");
+    phone.settle();
+    tablet.pass();
+    let mut phone = phone.with_policy(AlwaysCheckpoint);
+    purge_label(&mut phone, &labels_id, &work);
+    account.server.answer_pushes_with(Some(503));
+    phone.settle();
+    account.server.answer_pushes_with(None);
+    let trips = add_label(&mut tablet, &labels_id, "Trips");
+    tablet.settle();
+    phone.exit();
+    assert_eq!(kinds_of(&account, &labels_id), ["delta", "checkpoint"]);
+    laptop.pass();
+    let mut laptop = laptop.with_policy(AlwaysCheckpoint);
+
+    let garden = add_label(&mut laptop, &labels_id, "Garden");
+    laptop.settle();
+
+    let kinds = kinds_of(&account, &labels_id);
+    assert_eq!(kinds.last().map(String::as_str), Some("checkpoint"));
+    tablet.settle();
+    laptop.settle();
+    assert_nothing_is_kept_sealed(&mut laptop);
+    let labels = Labels::over(laptop.record(&labels_id).unwrap());
+    assert_eq!(labels.entry(&work), Some(LabelEntry::Purged));
+    for (label, name) in [(home, "Home"), (trips, "Trips"), (garden, "Garden")]
+    {
+        assert_eq!(labels.entry(&label), Some(active(name)), "{name}");
+    }
+}
+
 #[test]
 fn two_devices_purging_different_labels_at_once_end_with_both_purged() {
     let account = Account::new();

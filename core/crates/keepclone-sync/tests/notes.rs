@@ -1,18 +1,20 @@
 //! Notes through the engine: checkpoints cut at the horizon, a device's
 //! own history compacted, the copy a device behind the horizon makes, a
-//! delta read before the checkpoint it survived, and the copy a device
-//! owing an edit of a note purged elsewhere makes.
+//! delta read before the checkpoint it survived, a row of which only part
+//! applies, and the copy a device owing an edit of a note purged elsewhere
+//! makes.
 #![allow(clippy::unwrap_used)]
 
 mod support;
 
 use keepclone_crypto::keyring::Keyring;
 use keepclone_document::{
-    Document, DocumentError, MapValue, MetaKey, MetaValue, SyncSurface,
+    Document, DocumentError, LoroDocument, MapValue, MetaKey, MetaValue,
+    SyncSurface,
 };
 use keepclone_sync::{
     CheckpointPolicy, DELETED_ELSEWHERE_CAUSE, HORIZON_CAUSE, RecordType,
-    error_types,
+    error_types, new_random_id,
 };
 use support::*;
 
@@ -413,6 +415,8 @@ fn a_forked_note_fetches_again_a_delta_its_checkpoint_does_not_hold() {
     let text = laptop.note_text(&id);
     assert!(text.contains(" jam") && text.contains(" butter"), "{text}");
     assert!(!text.contains("bread"), "{text}");
+    let mut laptop = laptop.with_policy(AlwaysCheckpoint);
+    seals_a_checkpoint_of(&account, &mut laptop, &id);
 }
 
 // ---- a delta surviving below its record's checkpoint (ADR-0040) ---------
@@ -745,6 +749,213 @@ fn a_waiting_row_the_checkpoint_cannot_take_is_held_as_behind_it() {
     assert_eq!(held[0].error_type, error_types::BEHIND_CHECKPOINT);
     assert!(fresh.engine.fork_notices().unwrap().is_empty());
     assert_eq!(fresh.note_text(&id), "list milk eggs");
+}
+
+// ---- a row of which part applies and the rest waits ---------------------
+
+/// The devices writing beside the phone in the race below.
+struct Writers {
+    phone: Device<AlwaysCheckpoint>,
+    tablet: Device,
+    laptop: Device,
+    id: String,
+}
+
+/// `stale` reads the phone's note. The laptop types ` jam` and pushes it.
+/// The tablet, which has not read it, types ` more` and sends it from an
+/// exit flush, which does not pull; then types ` bread` and pulls ` jam`
+/// before sealing it. An import does not move the export base while an
+/// edit is unsealed, so the tablet's row carries ` bread` and ` jam`. The
+/// phone pulls both, seals a checkpoint whose push fails, and lands it
+/// after the tablet's row and after the laptop's ` tea`, typed on ` jam`
+/// and sent from an exit flush: both survive below the checkpoint, and
+/// ` jam` and ` more` are pruned.
+///
+/// So `stale` reads ` tea`, which waits on ` jam`; the tablet's row, whose
+/// ` jam` applies and whose ` bread` waits on ` more`; then the
+/// checkpoint, which carries ` more`.
+fn a_row_that_applies_in_part(
+    account: &Account,
+    stale: &mut Device<AlwaysCheckpoint>,
+) -> Writers {
+    let (phone, id) = a_note_on_the_phone(account);
+    let (mut tablet, mut laptop) = (account.device(), account.device());
+    stale.pass();
+    tablet.pass();
+    laptop.pass();
+    laptop.type_into(&id, " jam");
+    laptop.settle();
+    tablet.type_into(&id, " more");
+    account.clock.advance(CADENCE);
+    tablet.exit();
+    tablet.type_into(&id, " bread");
+    tablet.pass();
+    let mut phone = phone.with_policy(AlwaysCheckpoint);
+    phone.type_into(&id, " eggs");
+    account.server.answer_pushes_with(Some(503));
+    phone.settle();
+    account.server.answer_pushes_with(None);
+    laptop.type_into(&id, " tea");
+    account.clock.advance(CADENCE);
+    laptop.exit();
+    tablet.exit();
+    phone.exit();
+    let kinds: Vec<_> = account
+        .server
+        .rows_of(&id)
+        .into_iter()
+        .map(|row| row.kind.unwrap())
+        .collect();
+    assert_eq!(kinds, ["checkpoint", "delta", "delta", "checkpoint"]);
+    Writers {
+        phone,
+        tablet,
+        laptop,
+        id,
+    }
+}
+
+const EVERY_WORD: [&str; 7] =
+    ["list", " milk", " jam", " more", " bread", " eggs", " tea"];
+
+/// The pull stops after the tablet's row, before the checkpoint: the
+/// note shows the part of the row that applied, and ` tea`, which waited
+/// on that part, applied with it. The rest of the row waits, and applies
+/// once the checkpoint does.
+#[test]
+fn a_row_applied_in_part_shows_what_applied_until_the_rest_can_apply() {
+    let account = Account::new();
+    let mut stale = account.device().with_policy(AlwaysCheckpoint);
+    let Writers {
+        mut phone,
+        mut tablet,
+        mut laptop,
+        id,
+    } = a_row_that_applies_in_part(&account, &mut stale);
+    account.server.set_page_size(1);
+    account.server.answer_only_the_next_pulls(2);
+
+    stale.pass();
+
+    account.server.set_unreachable(false);
+    let partly = stale.note_text(&id);
+    for word in ["list", " milk", " jam", " tea"] {
+        assert!(partly.contains(word), "{word} in {partly}");
+    }
+    for word in [" more", " bread", " eggs"] {
+        assert!(!partly.contains(word), "{word} in {partly}");
+    }
+    stale.pass();
+    let writers = &mut [&mut tablet, &mut laptop];
+    let whole = the_whole_note(&mut phone, writers, &id, &EVERY_WORD);
+    holds_whole(&mut stale, &id, &whole);
+}
+
+#[test]
+fn a_row_applied_in_part_is_whole_once_its_checkpoint_carries_the_rest() {
+    let account = Account::new();
+    let mut stale = account.device().with_policy(AlwaysCheckpoint);
+    let Writers {
+        mut phone,
+        mut tablet,
+        mut laptop,
+        id,
+    } = a_row_that_applies_in_part(&account, &mut stale);
+
+    stale.pass();
+
+    let writers = &mut [&mut tablet, &mut laptop];
+    let whole = the_whole_note(&mut phone, writers, &id, &EVERY_WORD);
+    holds_whole(&mut stale, &id, &whole);
+    seals_a_checkpoint_of(&account, &mut stale, &id);
+}
+
+/// The stored row keeps what applied and the waiting row keeps the rest:
+/// the document that took the import is gone with the process.
+#[test]
+fn a_row_applied_in_part_before_the_process_ended_is_whole_after_it() {
+    let account = Account::new();
+    let database = temporary_database();
+    let location = database.path();
+    let (server, clock, keyring) =
+        (&account.server, &account.clock, &account.keyring);
+    let mut ended = Device::at(location, server, clock, keyring, APP_VERSION)
+        .with_policy(AlwaysCheckpoint);
+    let Writers {
+        mut phone,
+        mut tablet,
+        mut laptop,
+        id,
+    } = a_row_that_applies_in_part(&account, &mut ended);
+    account.server.set_page_size(1);
+    account.server.answer_only_the_next_pulls(2);
+    ended.pass();
+    drop(ended);
+    account.server.set_unreachable(false);
+    let mut next = Device::at(location, server, clock, keyring, APP_VERSION)
+        .with_policy(AlwaysCheckpoint);
+
+    next.pass();
+
+    let writers = &mut [&mut tablet, &mut laptop];
+    let whole = the_whole_note(&mut phone, writers, &id, &EVERY_WORD);
+    holds_whole(&mut next, &id, &whole);
+    seals_a_checkpoint_of(&account, &mut next, &id);
+}
+
+/// Only a hand-made row reaches a blank document in part: a device's row
+/// holding a note's first change is exported from nothing, so it carries
+/// every change after it too. This one holds the note's first change,
+/// which depends on nothing, and ` jam`, typed after another device's
+/// `milk`, which the row leaves out. The checkpoint after it carries
+/// `milk` and not ` jam`, as one sealed before ` jam` arrived would.
+#[test]
+fn a_row_applied_in_part_on_a_blank_document_waits_for_its_checkpoint() {
+    let account = Account::new();
+    let mut fresh = account.device().with_policy(AlwaysCheckpoint);
+    let id = new_random_id().unwrap();
+    let seconds = fresh.seconds();
+    let mut writer = LoroDocument::new(ANOTHER_DEVICE, seconds);
+    writer.insert_text(0, "list").unwrap();
+    writer.commit();
+    let mut other = LoroDocument::new(A_THIRD_DEVICE, seconds);
+    other.insert_text(0, "milk").unwrap();
+    other.commit();
+    let nothing = SyncSurface::version(&LoroDocument::blank(A_THIRD_DEVICE));
+    let milk = SyncSurface::export_delta(&other, &nothing).unwrap();
+    SyncSurface::import(&mut writer, &milk).unwrap();
+    let horizon = seconds - 90 * DAY / 1000;
+    let checkpoint =
+        SyncSurface::export_checkpoint_at(&writer, horizon).unwrap();
+    let end = writer.note().plaintext().chars().count();
+    writer.insert_text(end, " jam").unwrap();
+    writer.commit();
+    let since_milk = SyncSurface::version(&other);
+    let row = SyncSurface::export_delta(&writer, &since_milk).unwrap();
+    let keyring = &account.keyring;
+    let sealed = sealed_row(keyring, &id, RecordType::Note, &row);
+    account.server.inject(&id, "delta", &sealed);
+    fresh.pass();
+    assert_eq!(fresh.note_ids(), std::slice::from_ref(&id));
+    let partly = fresh.note_text(&id);
+    assert!(partly.contains("list"), "{partly}");
+    assert!(!partly.contains("milk"), "{partly}");
+    assert!(!partly.contains("jam"), "{partly}");
+    fresh.type_into(&id, " toast");
+    fresh.settle();
+    let rows = account.server.rows_of(&id);
+    assert_eq!(rows.last().unwrap().kind.as_deref(), Some("delta"));
+    let sealed = sealed_row(keyring, &id, RecordType::Note, &checkpoint);
+    account.server.inject(&id, "checkpoint", &sealed);
+
+    fresh.pass();
+
+    let whole = fresh.note_text(&id);
+    for word in ["list", "milk", " jam", " toast"] {
+        assert!(whole.contains(word), "{word} in {whole}");
+    }
+    holds_whole(&mut fresh, &id, &whole);
+    seals_a_checkpoint_of(&account, &mut fresh, &id);
 }
 
 // ---- an edit owed for a note purged elsewhere (ADR-0013) ----------------
