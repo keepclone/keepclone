@@ -275,9 +275,7 @@ cost of a permanent trail. That trade was rejected.
   records the re-read delivered — and an undelivered edit is what one of those
   records may additionally be carrying. **Notes only.** For any other kind an
   absence is not a deletion to act on
-  ([ADR-0027](0027-fork-detection-and-resolution.md) §3), which the client
-  expresses by asking the domain rather than by naming notes in the sync
-  layer.
+  ([ADR-0027](0027-fork-detection-and-resolution.md) §3).
 
   **What the pass will not act on.** It runs only after a re-read that
   reached the end, and while one is owed nothing is pushed at all: an edit
