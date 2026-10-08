@@ -39,6 +39,10 @@ made after it last pulled. That delete is refused `record_changed` and
 drops nothing, and the device fetches the note back as the account has it
 and shows it there, with no notice — the same note a restore pulled would
 have brought ([`wire-contract.md`](wire-contract.md#a-records-delete-is-the-one-write-refused-over-a-newer-row)).
+A change the device pulled and cannot read yet is refused before that, on
+the device: neither a Delete forever nor the window purges a note it holds
+such a row of, and a Delete forever says why
+([`application-api.md`](../../core/doc/architecture/application-api.md#a-delete-forever-waits-for-a-change-this-device-cannot-read)).
 Keep never loses a note someone restored, because its trash is emptied
 by the one service that holds the note, and here only the server can
 decide as the delete arrives. A delete answered as already done, or a

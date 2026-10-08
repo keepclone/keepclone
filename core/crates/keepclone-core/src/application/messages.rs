@@ -782,6 +782,16 @@ pub enum Failure {
     NoteNotInTrash {
         note_id: String,
     },
+    /// A [`Command::DeleteForever`] named a note in the trash that this
+    /// device holds a newer row of it cannot read yet: written under a
+    /// key it has not fetched, or by a newer build (ADR-0024). That row
+    /// may be a restore, so the note is not deleted. Nothing was written,
+    /// and the note stays in the trash as this device last read it until
+    /// the row applies. The shell tells the person, for one note and for
+    /// an emptied trash alike: the trash they asked to empty is not.
+    NoteHasUnreadChange {
+        note_id: String,
+    },
     /// The note is in the trash, and the command would write into it:
     /// an [`Command::Edit`] of any [`Operation`], [`Command::Undo`],
     /// [`Command::Redo`], [`Command::SetPinned`],

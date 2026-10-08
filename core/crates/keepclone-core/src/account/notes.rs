@@ -798,6 +798,16 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// one, and the note is fetched back as the account has it, with no
     /// notice (ADR-0013).
     ///
+    /// **A note the quarantine holds a row of is not deleted**
+    /// ([`DeletedForever::HasUnreadChange`], ADR-0024): that row may be a
+    /// restore this device cannot open yet. The server would refuse the
+    /// delete, but the note would leave this device first and the rows
+    /// its fetch brings back would be held again, so it would be gone
+    /// here until they apply. A row waiting on history does not count:
+    /// the fetch after the refusal brings that history, and the note
+    /// back whole. The trash check comes first, so a note outside the
+    /// trash answers [`DeletedForever::NotInTrash`] whatever it holds.
+    ///
     /// [`SyncEngine::checked_write`]: keepclone_sync::SyncEngine::checked_write
     pub fn delete_forever(
         &mut self,
@@ -810,6 +820,9 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             };
             if !matches!(stamp, Some(MetaValue::Integer(_))) {
                 return Ok(DeletedForever::NotInTrash);
+            }
+            if checked.is_quarantined(note_id)? {
+                return Ok(DeletedForever::HasUnreadChange);
             }
             checked.delete_record(note_id)?;
             Ok(DeletedForever::Deleted)
@@ -932,6 +945,9 @@ pub enum DeletedForever {
     Deleted,
     NotInTrash,
     NoSuchNote,
+    /// In the trash, with a row this device holds in its quarantine;
+    /// nothing was written.
+    HasUnreadChange,
 }
 
 /// A move's reads and writes, over the one transaction that holds them

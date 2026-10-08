@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-05
-revised: [2026-09-17]
+revised: [2026-09-17, 2026-10-09]
 rationale:
   - id: r1
     kind: logical
@@ -66,6 +66,7 @@ binds:
   - core/doc/architecture/sync.md
   - core/crates/keepclone-sync/src/apply.rs
   - core/crates/keepclone-core/src/application/rows.rs
+  - core/crates/keepclone-core/src/account/notes.rs
 detail:
   - core/doc/architecture/sync.md
   - doc/encryption.md
@@ -328,3 +329,20 @@ lock — a device that syncs while locked reads nothing it cannot yet decrypt
   Built in the core's engine (`F101`) for every record, with the hold
   reasons `frozen-by-quarantine`, `rejected-permanently` and
   `needs-a-newer-writer`.
+
+- **2026-10-09** — **The freeze covers a Delete forever** (`B187`). §2
+  keeps every write of a held record off the account, because this
+  device's state of it excludes the held row; a delete is the write that
+  destroys most. A Delete forever of a note the quarantine holds a row of
+  is refused on the device, before anything is written, and the person is
+  told another device changed the note in a way this one cannot read
+  yet; the trash's sweep leaves such a note alone for the same reason
+  (`F126`). The server would refuse the purge anyway — the `DELETE`
+  names only rows its device applied
+  ([ADR-0013](0013-deletion-via-tombstone-and-purge.md), `B182`) — but
+  the device would have dropped the note first, and the rows its fetch
+  brings back are held again: the note would leave this device until an
+  update, for a delete the account never took. Refusing here keeps it
+  where the person saw it, as "What the user sees" asks. A row that
+  arrives after the tap is the server's to refuse, and the note returns
+  once its rows apply.

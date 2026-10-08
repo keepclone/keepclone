@@ -134,18 +134,22 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// in the trash as the transaction that deletes it reads it
     /// ([`Account::delete_forever`]); the next pass carries the deletion.
     /// A note outside the trash is refused with
-    /// [`Failure::NoteNotInTrash`] and a note this device does not hold
-    /// with [`Failure::NoSuchNote`]; neither writes anything.
+    /// [`Failure::NoteNotInTrash`], a note this device does not hold with
+    /// [`Failure::NoSuchNote`], and one it holds a row of that it cannot
+    /// read yet with [`Failure::NoteHasUnreadChange`]; none writes
+    /// anything.
     pub(super) fn delete_forever(&mut self, note_id: &str) -> Reply {
-        let failure = match self.account.delete_forever(note_id) {
+        let note_id = note_id.to_owned();
+        let failure = match self.account.delete_forever(&note_id) {
             Ok(DeletedForever::Deleted) => return Reply::Done,
-            Ok(DeletedForever::NotInTrash) => Failure::NoteNotInTrash {
-                note_id: note_id.to_owned(),
-            },
-            Ok(DeletedForever::NoSuchNote) => Failure::NoSuchNote {
-                note_id: note_id.to_owned(),
-            },
-            Err(error) => return refused(error, note_id),
+            Ok(DeletedForever::NotInTrash) => {
+                Failure::NoteNotInTrash { note_id }
+            }
+            Ok(DeletedForever::NoSuchNote) => Failure::NoSuchNote { note_id },
+            Ok(DeletedForever::HasUnreadChange) => {
+                Failure::NoteHasUnreadChange { note_id }
+            }
+            Err(error) => return refused(error, &note_id),
         };
         Reply::Refused { failure }
     }

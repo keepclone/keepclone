@@ -76,7 +76,7 @@ notes:
   SetPinned, SetArchived, SetColour, AddLabel, RemoveLabel
                         -> Done, or NoteInTrash
   Trash, Restore, MoveNote                    -> Done
-  DeleteForever         -> Done, or NoteNotInTrash
+  DeleteForever         -> Done, or NoteNotInTrash / NoteHasUnreadChange
 the editor:
   OpenNote(note_id)     -> Done
   CloseNote(note_id)    -> Done
@@ -271,7 +271,8 @@ DeleteForever refuses a note that is not in the trash:
   delete is refused over it, and the note comes back to this device's
   views where the account has it, with no notice — as the sweep's
   deletes do (sync.md, "A note's delete is stored state, not a step of
-  the pass")
+  the pass"). One this device pulled and cannot read is refused here
+  instead, after the trash check: NoteHasUnreadChange, below
 A note in the trash takes no write but its two ways out:
   Edit (every Operation, CaretMoved and the pictures' included), Undo,
   Redo, SetPinned, SetArchived, SetColour, AddLabel and RemoveLabel
@@ -313,6 +314,38 @@ PurgeLabel refuses a label that is not in the label trash:
   label it resolves to; an id resolving to nothing, one already purged
   included, is NoSuchLabel, as for TrashLabel and RestoreLabel
 ```
+
+### A Delete forever waits for a change this device cannot read
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/account/notes.rs
+```
+
+`DeleteForever` of a note in the trash that the quarantine holds a row
+of answers `NoteHasUnreadChange`, and nothing is written (ADR-0024).
+The held row was written under a key this device has not fetched, or in
+a format this build does not know, and it may be a restore: the trash
+stamp this device reads is then not the account's. The check is
+`checked.is_quarantined(note_id)`, in the transaction that would write
+the tombstone, after the trash check — a note outside the trash
+answers `NoteNotInTrash` whatever it holds.
+
+Deleting anyway looks harmless, since the server refuses the purge: the
+`DELETE` names only rows this device applied (ADR-0013). But the note
+leaves this device at the tap, not at the answer, and the rows the
+fetch brings back after the refusal still will not open, so they are
+held again and no note exists here until they apply — after a key
+arrives or an update. The person would see the note vanish for a
+delete the account never took. Refusing keeps it in the trash, as this
+device last read it, and the shell says why. The trash's sweep leaves
+such a note alone for the same reason ("The trash window", below).
+
+Only the quarantine counts, not a row waiting on history: that history
+is fetchable, so the server's refusal and the fetch after it bring the
+note back whole. A held row that arrives after the tap is the server's
+to refuse, as for any restore not yet pulled.
 
 ## What `Start` drops, and why a view has to be closed
 
