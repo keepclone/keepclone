@@ -481,9 +481,13 @@ in the quarantine first (a key epoch not held yet) waits here once
 released, and does not hold its checkpoint behind it. One the retry
 refuses (`BehindCheckpoint`: written behind the checkpoint's horizon)
 is held in the quarantine with that error type, as it would have been
-had it come after. A fork or a
-rebuild drops the record's waiting rows with its other rows, and the
-refetch brings them again.
+had it come after. A fork drops the note's waiting rows with its other
+rows, and the refetch brings them again
+(`a_forked_note_fetches_again_a_delta_its_checkpoint_does_not_hold`). A
+rebuild drops an account record's the same way, and no refetch follows:
+a dropped row is its writer's to replay after its own rebuild, as a row
+let go is (ADR-0040;
+`a_rebuild_drops_a_row_waiting_beside_the_record_it_rebuilds`).
 
 **It is not a hold.** Nothing is wrong with it, and in the ordinary case
 its checkpoint arrives in the same drain: it holds none of its record's

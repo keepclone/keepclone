@@ -1761,6 +1761,10 @@ import(bytes) -> ImportOutcome {applied, pending}:
                              export leaves it out, so a caller that
                              stores the document keeps the bytes (the
                              trap below)
+  a delta of which only part has its predecessors here:
+                             applied true, pending true; version() and a
+                             local export hold the part that applied, and
+                             the rest waits as above
   a delta older than the checkpoint this document was opened from:
                              Err(BehindCheckpoint), nothing applied
   a checkpoint cut after history this document does not hold:
@@ -1991,8 +1995,11 @@ applied: it stores no document of a record that took nothing, so a
 checkpoint after such a delta opens into a blank document that holds
 nothing (the trap "A local export leaves out an import still waiting",
 above). A row that applied in part on a blank document is stored with
-what applied, and whether its residue parks a checkpoint the same way
-is not pinned: no test builds such a row.
+what applied, and a checkpoint holding the note's whole history imports
+into it and releases the rest
+(`a_row_applied_in_part_on_a_blank_document_waits_for_its_checkpoint`).
+Only a hand-made row reaches that case: a device's row holding a note's
+first change carries every change after it.
 
 What it is worth, timed in release on the 200-line note of
 `keystroke_over_a_session.rs`, the metadata read and the decode
