@@ -96,20 +96,10 @@ how it's built.
 The whole backlog, ordered, is on the roadmap, a directory beside
 this repository: `roady roadmap store` prints where it is.
 
-### Explicitly out of scope
-Voice memos, drawings/canvas, reminders, collaborative editing. Scale isn't
-a goal — this is built for one person's notes, synced across their own
-devices.
-
-Two things v1 put here have since moved onto the roadmap rather than out of
-it: **sharing**, which the encryption design already specifies, and
-**importing from Google Keep**, which is a release of its own.
-
 ## Backend (built)
 
 Lives in [`backend/`](../backend/README.md): self-hosted Spring Boot +
-Kotlin + Postgres, API-key auth, `docker compose up`. Intended to
-run inside a private WireGuard network rather than exposed publicly. It
+Kotlin + Postgres, API-key auth, `docker compose up`. It
 answers what the core's sync engine asks of it — `push` and `pull`, plus
 fetching named records and the two purges — through the engine's `Http`
 port (`core/crates/keepclone-sync`).
