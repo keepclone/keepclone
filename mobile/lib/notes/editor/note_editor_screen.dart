@@ -956,7 +956,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         _sayMovedToTrash(messenger, core: widget.core, noteId: widget.noteId);
       case WayOutAnswer.notAnswered:
         sayItWasNotMovedToTrash(messenger);
-      case WayOutAnswer.refused:
+      case WayOutAnswer.refused || WayOutAnswer.unreadChange:
         break;
     }
   }
@@ -1022,9 +1022,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   /// Asks, then deletes for good and leaves, whatever the core answers.
-  /// A delete it did not answer is said over the screen beneath,
-  /// through the messenger taken before the question: a delete that did
-  /// nothing must not look like one that worked.
+  /// A delete it did not answer, or refused over a change this device
+  /// cannot read yet, is said over the screen beneath, through the
+  /// messenger taken before the question: a delete that did nothing must
+  /// not look like one that worked.
   Future<void> _confirmDeleteForever() async {
     final messenger = ScaffoldMessenger.of(context);
     final going = await showDialog<bool>(
@@ -1047,8 +1048,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       final answer = await _editor.deleteForever();
       if (mounted && !_closingGone) {
         Navigator.of(context).pop();
-        if (answer == WayOutAnswer.notAnswered) {
-          sayItWasNotDeleted(messenger);
+        switch (answer) {
+          case WayOutAnswer.notAnswered:
+            sayItWasNotDeleted(messenger);
+          case WayOutAnswer.unreadChange:
+            sayItWasNotDeletedOverAnUnreadChange(messenger);
+          case WayOutAnswer.taken || WayOutAnswer.refused:
+            break;
         }
       }
     }

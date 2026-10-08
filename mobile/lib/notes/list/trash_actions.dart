@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import '../../core/core_bindings.dart' as core;
 import '../../core/core_client.dart';
 import '../../core/core_notes.dart';
+import '../editor/widgets/say_why_disabled.dart'
+    show notDeletedOverAnUnreadChange;
 import 'act_on_selection.dart';
 import 'open_notes_view.dart';
 
@@ -107,7 +109,7 @@ class TrashActions extends ChangeNotifier {
       _tell(switch (refused.failure) {
         core.Failure_NoSuchNote() => _noLongerHere,
         core.Failure_NoteNotInTrash() => _restoredElsewhere,
-        core.Failure_NoteHasUnreadChange() => _changedUnread,
+        core.Failure_NoteHasUnreadChange() => notDeletedOverAnUnreadChange,
         core.Failure_SignedOut() => _signedOut,
         _ => 'That note could not be $done. Try again.',
       });
@@ -217,12 +219,3 @@ const _noLongerHere = 'That note is no longer in the trash.';
 /// longer trashed: a restore that reached this device after the view was
 /// read. The note is kept, and the card leaves on the next redraw.
 const _restoredElsewhere = 'Restored on another device — not deleted.';
-
-/// What one card's Delete forever says when the core refused it because
-/// this device holds a change of the note it cannot read yet: that change
-/// may be a restore. The note stays in the trash as this device last read
-/// it. No remedy is named: it depends on the cause (a key arrives by
-/// itself, a newer format needs an update), and the sync screen says it.
-const _changedUnread =
-    'Not deleted: another device changed this note, and this device cannot '
-    'read that change yet.';

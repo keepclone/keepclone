@@ -1074,7 +1074,8 @@ command in this process is answered. A way out that threw there would
 skip its pop, and the person would press back a second time to leave a
 screen that said nothing. So `_asked`, which every way out's command
 goes through — `CloseNote`, a new note's discard, the trash, the
-delete — answers taken, refused or not answered (`WayOutAnswer`) and
+delete — answers taken, refused, refused over an unread change or not
+answered (`WayOutAnswer`) and
 throws nothing. A failure that is not a refusal is logged once at
 severe, through its `toString`, and not at all where the lock has
 logged one already; a new note's read before its discard is logged
@@ -1102,7 +1103,12 @@ Delete:               "The app could not reach its own core, so the
                       Undo (the window's read: "The more sheet's
                       Delete asks first")
 Delete forever:       "The app could not reach its own core, so the
-                      note was not deleted."
+                      note was not deleted." Refused over a change this
+                      device cannot read yet (`NoteHasUnreadChange`,
+                      the answer `unreadChange`): "Not deleted: another
+                      device changed this note, and this device cannot
+                      read that change yet.", the trash's own sentence
+                      (notes-list.md)
 the more sheet's Restore:
                       "The app could not reach its own core, so the
                       note was not restored." It goes through the

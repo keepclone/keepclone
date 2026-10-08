@@ -1670,6 +1670,36 @@ void main() {
       expect(find.text('Delete forever?'), findsOneWidget);
       expect(find.text('Delete note?'), findsNothing);
     });
+
+    testWidgets('Delete forever refused over a change this device cannot '
+        'read closes the editor, and the screen beneath says why', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk', trashedAt: 1)
+        ..refusesDeleteForever = const Failure.noteHasUnreadChange(
+          noteId: _noteId,
+        );
+      await _pumpPushed(tester, note);
+      await _openTheMoreSheet(tester);
+      await tester.tap(find.text('Delete forever'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      check(
+        note.client.commands.whereType<Command_DeleteForever>(),
+      ).length.equals(1);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text('write a note'), findsOneWidget);
+      expect(
+        find.text(
+          'Not deleted: another device changed this note, and this device '
+          'cannot read that change yet.',
+        ),
+        findsOneWidget,
+      );
+    });
   });
 
   group('the screen beneath says the trash, and offers Undo', () {
@@ -2295,6 +2325,9 @@ final class _Note {
   Failure? refusesTrash;
   Failure? refusesRestore;
 
+  /// What `DeleteForever` is refused with, from when it is set.
+  Failure? refusesDeleteForever;
+
   /// The note deleted for good meanwhile, on another device: `Trash`
   /// and `Restore` are refused as the core refuses a note it no longer
   /// holds.
@@ -2347,6 +2380,10 @@ final class _Note {
     Command_Restore() => switch (refusesRestore) {
       final refusal? => Reply.refused(failure: refusal),
       null => _restored(),
+    },
+    Command_DeleteForever() => switch (refusesDeleteForever) {
+      final refusal? => Reply.refused(failure: refusal),
+      null => const Reply.done(),
     },
     Command_Edit() => _edited(),
     Command_SetColour() when trashedAt != null => const Reply.refused(

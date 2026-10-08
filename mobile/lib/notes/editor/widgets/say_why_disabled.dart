@@ -105,6 +105,23 @@ void sayItWasNotDeleted(ScaffoldMessengerState messenger) => _sayOver(
   'The app could not reach its own core, so the note was not deleted.',
 );
 
+/// What a Delete forever says when the core refused it because this
+/// device holds a change of the note it cannot read yet: that change may
+/// be a restore, and the note stays in the trash as this device last read
+/// it. No remedy is named: it depends on the cause (a key arrives by
+/// itself, a newer format needs an update), and the sync screen says it.
+/// The trash's own Delete forever says it too.
+const notDeletedOverAnUnreadChange =
+    'Not deleted: another device changed this note, and this device cannot '
+    'read that change yet.';
+
+/// What the screen under a closed editor says when the core refused the
+/// delete forever that closed it over a change it cannot read yet
+/// ([notDeletedOverAnUnreadChange]). Taken as the messenger, as
+/// [sayItWasDeletedForever] is, for the same reason.
+void sayItWasNotDeletedOverAnUnreadChange(ScaffoldMessengerState messenger) =>
+    _sayOver(messenger, notDeletedOverAnUnreadChange);
+
 /// What the screen under a closed editor says when the core did not
 /// answer the more sheet's Restore that closed it: the note is still in
 /// the trash.

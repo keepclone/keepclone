@@ -57,9 +57,10 @@ enum ReconcileReason {
 }
 
 /// What the core made of the act a way out asked for: the trash, a
-/// delete forever, a restore. The screen leaves on all three; only the
-/// last is said to be not done, over the screen beneath, since the note
-/// is then where it was and nothing else on screen would say so.
+/// delete forever, a restore. The screen leaves on all three; one not
+/// answered, and a delete forever refused over [unreadChange], is said
+/// over the screen beneath, since the note is then where it was and
+/// nothing else on screen would say so.
 enum WayOutAnswer {
   /// The core did what was asked.
   taken,
@@ -67,6 +68,12 @@ enum WayOutAnswer {
   /// The core refused it: the note is already where it was going, or
   /// the account will not take it. Nothing more is said.
   refused,
+
+  /// The core refused a delete forever because this device holds a
+  /// change of the note it cannot read yet, which may be a restore
+  /// (`NoteHasUnreadChange`). The note stays in the trash; unlike
+  /// [refused], the person is told why.
+  unreadChange,
 
   /// The core did not answer — after the first draw, its actor stopped
   /// — or answered what the command cannot have. Nothing was done.
@@ -586,7 +593,10 @@ class OpenNoteEditor extends ChangeNotifier {
     try {
       await call();
       return WayOutAnswer.taken;
-    } on CoreRefused {
+    } on CoreRefused catch (refused) {
+      if (refused.failure is Failure_NoteHasUnreadChange) {
+        return WayOutAnswer.unreadChange;
+      }
       // The session or the note is already in the state this was
       // taking it to.
       return WayOutAnswer.refused;

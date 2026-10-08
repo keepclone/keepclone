@@ -864,7 +864,8 @@ by a newer build. That change may be a restore, so the core answers
 `NoteHasUnreadChange`, writes nothing, and the note stays in the trash
 as this device last read it
 (`core/doc/architecture/application-api.md`, *A Delete forever waits
-for a change this device cannot read*). One card says "Not deleted:
+for a change this device cannot read*). One card, and the editor's own
+Delete forever over the screen beneath (`editor.md`), say "Not deleted:
 another device changed this note, and this device cannot read that
 change yet." Empty trash says it too, since the trash the person asked
 to empty is not: "1 note was not deleted: another device changed it,
