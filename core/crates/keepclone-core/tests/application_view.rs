@@ -17,8 +17,8 @@ mod two_devices;
 mod unreadable_note;
 
 use keepclone_core::application::{
-    Command, CoreEvent, Failure, Heading, LifecycleEvent, Mark, Note,
-    Operation, Origin, PassEnded, Reply,
+    Command, CoreEvent, Failure, Heading, LifecycleEvent, Mark, Note, Notice,
+    NoticeCause, Operation, Origin, PassEnded, Reply,
 };
 use keepclone_core::{Application, NoteOperation};
 use std::ops::Range;
@@ -998,6 +998,90 @@ fn a_note_a_fork_reset_forgets_what_was_counted_against_it() {
     sync(&mut window.shell);
 
     assert_the_old_view_is_spent(&mut window, drawn);
+}
+
+/// The person types in the open note, and the pass that pulls the fork
+/// starts before the cadence has made that text due — the common case of
+/// a device back after months and typed into before its first sync ends.
+/// In that one pass the shell is told the note moved, the typed text is
+/// kept as a copy and named in one notice, and the note reads as the
+/// account has it.
+///
+/// The text has left nothing behind on the server, so the copy is all
+/// that holds it: the pull decides the copy from the edit the note owes
+/// (`due_at` set, though not yet reached), before the pass seals the
+/// open note.
+#[test]
+fn text_typed_in_an_open_note_when_a_fork_arrives_is_kept_as_a_copy() {
+    let account = TwoDevices::new();
+    let (mut window, _) = a_window_a_fork_will_reset(&account);
+    let note_id = window.note_id.clone();
+    let typed = window.typed(typing(0, "eggs "));
+    let drawn = window.view();
+
+    let (_, events) = sync_as(&mut window.shell, 1);
+    let copy_id = the_one_notice(&events, &note_id).copy_id;
+    assert_the_old_view_is_spent(&mut window, drawn);
+    let read = window.body();
+    let copied = body_of_closed(&mut window.shell, &copy_id);
+    pass(&mut window.other);
+    let there = window.other.note(&note_id).unwrap().plaintext();
+    let copy_there = window.other.note(&copy_id).unwrap().plaintext();
+
+    assert!(matches!(typed, Reply::Edited { .. }), "{typed:?}");
+    let moved = CoreEvent::NoteChanged {
+        note_id: note_id.clone(),
+        origin: Origin::Remote,
+    };
+    let told = events.iter().filter(|event| **event == moved).count();
+    assert_eq!(told, 1, "{events:?}");
+    assert_eq!(read, pulled(), "the note reads as the account has it");
+    assert_eq!(copied, "eggs oat Oat milk", "the copy holds what was typed");
+    assert_eq!(there, pulled(), "nothing typed here is in it");
+    assert_eq!(copy_there, "eggs oat Oat milk", "the copy was pushed");
+}
+
+/// The one notice `events` raised; it names `note_id` and a copy of its
+/// own, kept because the account cut the note's history.
+fn the_one_notice(events: &[CoreEvent], note_id: &str) -> Notice {
+    let raised: Vec<&Notice> = events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::NoticeRaised { notice } => Some(notice),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(raised.len(), 1, "{events:?}");
+    let notice = raised[0].clone();
+    assert_eq!(notice.note_id, note_id);
+    assert_ne!(notice.copy_id, note_id);
+    assert_eq!(notice.cause, NoticeCause::Horizon);
+    notice
+}
+
+/// The body of a note the shell does not hold open, opened to be read
+/// and closed again.
+fn body_of_closed(shell: &mut Shell, note_id: &str) -> String {
+    let id = note_id.to_owned();
+    let opened = send(
+        shell,
+        Command::OpenNote {
+            note_id: id.clone(),
+        },
+    );
+    assert_eq!(opened, Reply::Done);
+    let note = match send(
+        shell,
+        Command::Note {
+            note_id: id.clone(),
+        },
+    ) {
+        Reply::NoteRead { note } => note,
+        other => panic!("the note was not read: {other:?}"),
+    };
+    let closed = send(shell, Command::CloseNote { note_id: id });
+    assert_eq!(closed, Reply::Done);
+    body_of(&note)
 }
 
 /// The same reset, pulled by the flush a shell asks for on its way to
