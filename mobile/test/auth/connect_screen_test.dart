@@ -121,8 +121,8 @@ void main() {
       final screen = await _pump(tester);
       await _testConnection(tester);
       await tester.enterText(_field('API key'), 'kc_1');
-      await tester.enterText(_field('Recovery code or passphrase'), 'sec');
-      await tester.enterText(_field('Recovery code or passphrase'), 'secret');
+      await tester.enterText(_field('Recovery code'), 'sec');
+      await tester.enterText(_field('Recovery code'), 'secret');
       await tester.pump();
 
       check(screen.crossing.crossed).isEmpty();
@@ -132,7 +132,7 @@ void main() {
 
       check(screen.crossing.crossed).deepEquals(['kc_1', 'secret']);
       check(_controller(tester, 'API key').text).isEmpty();
-      check(_controller(tester, 'Recovery code or passphrase').text).isEmpty();
+      check(_controller(tester, 'Recovery code').text).isEmpty();
     });
 
     testWidgets('the key and the secret reach the core as handles', (
@@ -220,7 +220,7 @@ void main() {
       final screen = await _pump(tester);
       await _testConnection(tester);
       await tester.enterText(_field('API key'), 'kc_1');
-      await tester.enterText(_field('Recovery code or passphrase'), 'secret');
+      await tester.enterText(_field('Recovery code'), 'secret');
 
       await tester.tap(find.text('Create a new account instead'));
       await tester.pumpAndSettle();
@@ -233,9 +233,7 @@ void main() {
       check(screen.crossing.crossed).isEmpty();
       check(_controller(tester, 'Server address').text).equals(_address);
       check(_controller(tester, 'API key').text).equals('kc_1');
-      check(
-        _controller(tester, 'Recovery code or passphrase').text,
-      ).equals('secret');
+      check(_controller(tester, 'Recovery code').text).equals('secret');
 
       await tester.tap(find.text('Create a new account instead'));
       await tester.pumpAndSettle();
@@ -254,7 +252,7 @@ void main() {
       );
       await _testConnection(tester);
       await tester.enterText(_field('API key'), 'kc_1');
-      await tester.enterText(_field('Recovery code or passphrase'), 'secret');
+      await tester.enterText(_field('Recovery code'), 'secret');
 
       await _createANewAccount(tester);
 
@@ -265,9 +263,7 @@ void main() {
       check(screen.core.commands.whereType<Command_Enrol>()).isEmpty();
       check(_controller(tester, 'Server address').text).equals(_address);
       check(_controller(tester, 'API key').text).equals('kc_1');
-      check(
-        _controller(tester, 'Recovery code or passphrase').text,
-      ).equals('secret');
+      check(_controller(tester, 'Recovery code').text).equals('secret');
 
       await tester.tap(find.text('Create a new account instead'));
       await tester.pumpAndSettle();
@@ -374,9 +370,7 @@ void main() {
       _aPhone(tester);
       final screen = await _pump(tester);
       await _testConnection(tester);
-      final recoveryField = tester.getCenter(
-        _field('Recovery code or passphrase'),
-      );
+      final recoveryField = tester.getCenter(_field('Recovery code'));
       await tester.tap(_field('API key'));
       _openTheKeyboard(tester);
       await tester.pumpAndSettle();
@@ -384,7 +378,7 @@ void main() {
       await tester.tapAt(recoveryField);
       await tester.pumpAndSettle();
 
-      check(_hasFocus(tester, 'Recovery code or passphrase')).isTrue();
+      check(_hasFocus(tester, 'Recovery code')).isTrue();
       expect(find.text('Create a new account?'), findsNothing);
       check(
         screen.core.commands.map((command) => command.runtimeType),
@@ -406,9 +400,7 @@ void main() {
         findsOneWidget,
       );
       check(_controller(tester, 'API key').text).equals('kc_1');
-      check(
-        _controller(tester, 'Recovery code or passphrase').text,
-      ).equals('wrong');
+      check(_controller(tester, 'Recovery code').text).equals('wrong');
     });
 
     testWidgets('a key the server does not know says which key is meant', (
@@ -713,7 +705,7 @@ Future<void> _enrol(WidgetTester tester, {required String secret}) async {
   await _testConnection(tester);
   await tester.enterText(_field('API key'), 'kc_1');
   if (secret.isNotEmpty) {
-    await tester.enterText(_field('Recovery code or passphrase'), secret);
+    await tester.enterText(_field('Recovery code'), secret);
   }
   await tester.tap(find.text('Connect this device'));
   await tester.pumpAndSettle();
@@ -761,7 +753,7 @@ Map<String, Offset> _positions(WidgetTester tester) => {
     ('address', _field('Server address')),
     ('banner', find.textContaining('Connected.')),
     ('API key', _field('API key')),
-    ('secret', _field('Recovery code or passphrase')),
+    ('secret', _field('Recovery code')),
     ('connect', find.text('Connect this device')),
     ('create', find.text('Create a new account instead')),
   ])

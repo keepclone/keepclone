@@ -346,9 +346,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
     const SizedBox(height: 16),
     SecretField(
       controller: _secret,
-      label: 'Recovery code or passphrase',
+      label: 'Recovery code',
       hint: 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX',
-      helper: 'Leave empty when creating a new account',
+      helper:
+          'Your passphrase works here too. Leave empty when creating a '
+          'new account.',
       enabled: !_busy,
       onSubmitted: _connect,
     ),

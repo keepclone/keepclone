@@ -162,12 +162,14 @@ class _RecoveryKitDialogState extends State<_RecoveryKitDialog> {
     final couldNotOpen = _couldNotOpen;
     if (couldNotOpen != null) {
       return AlertDialog(
+        scrollable: true,
         title: const Text('Your recovery kit'),
         content: Text(couldNotOpen),
         actions: [FilledButton(onPressed: _close, child: const Text('Close'))],
       );
     }
     return AlertDialog(
+      scrollable: true,
       title: Text(switch (widget.purpose) {
         RecoveryKitPurpose.newDevice => 'Key for your new device',
         RecoveryKitPurpose.reminder => 'Your recovery kit',

@@ -282,6 +282,7 @@ class _NameADeviceState extends State<_NameADevice> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Name this device'),
       content: TextField(
         controller: _name,

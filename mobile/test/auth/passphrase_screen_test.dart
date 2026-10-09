@@ -19,7 +19,7 @@ void main() {
       await _pump(tester);
 
       expect(find.text('Set passphrase'), findsOneWidget);
-      expect(find.text('Current passphrase or recovery code'), findsNothing);
+      expect(find.text('Current passphrase'), findsNothing);
       expect(find.text('Remove passphrase'), findsNothing);
     });
 
@@ -72,14 +72,14 @@ void main() {
     ) async {
       await _pump(tester, hasOne: true);
 
-      expect(find.text('Current passphrase or recovery code'), findsOneWidget);
+      expect(find.text('Current passphrase'), findsOneWidget);
       expect(find.text('Change passphrase'), findsOneWidget);
       expect(find.text('Remove passphrase'), findsOneWidget);
     });
 
     testWidgets('changes it with both secrets as handles', (tester) async {
       final screen = await _pump(tester, hasOne: true);
-      await _type(tester, 'Current passphrase or recovery code', 'old one');
+      await _type(tester, 'Current passphrase', 'old one');
       await _type(tester, 'New passphrase', 'a new phrase');
       await _type(tester, 'Repeat the new passphrase', 'a new phrase');
       await _tap(tester, 'Change passphrase');
@@ -94,7 +94,7 @@ void main() {
 
     testWidgets('removing it is confirmed first', (tester) async {
       final screen = await _pump(tester, hasOne: true);
-      await _type(tester, 'Current passphrase or recovery code', 'old one');
+      await _type(tester, 'Current passphrase', 'old one');
       await _tap(tester, 'Remove passphrase');
       await tester.pumpAndSettle();
 
@@ -120,7 +120,7 @@ void main() {
 
   testWidgets('a change in flight cannot be sent twice', (tester) async {
     final screen = await _pump(tester, hasOne: true);
-    await _type(tester, 'Current passphrase or recovery code', 'old one');
+    await _type(tester, 'Current passphrase', 'old one');
     await _type(tester, 'New passphrase', 'a new phrase');
     await _type(tester, 'Repeat the new passphrase', 'a new phrase');
     screen.crossing.holdOpen = Completer<void>();
@@ -173,7 +173,7 @@ void main() {
   group('what the account refuses', () {
     testWidgets('a wrong secret says so and changes nothing', (tester) async {
       await _pump(tester, hasOne: true, refusal: const Failure.wrongSecret());
-      await _type(tester, 'Current passphrase or recovery code', 'guess');
+      await _type(tester, 'Current passphrase', 'guess');
       await _type(tester, 'New passphrase', 'a new phrase');
       await _type(tester, 'Repeat the new passphrase', 'a new phrase');
       await _tap(tester, 'Change passphrase');

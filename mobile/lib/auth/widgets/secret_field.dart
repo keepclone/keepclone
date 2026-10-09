@@ -10,6 +10,10 @@ import 'package:flutter/material.dart';
 /// construction** — so revealing the field turns smart quotes back on
 /// and a typed `--` becomes an em dash in a recovery code. The table
 /// with the citations is on `mobile/doc/architecture/auth.md`.
+///
+/// [label] names the field in a few words: Flutter draws a label on one
+/// line and cuts it with an ellipsis, so anything longer goes in
+/// [helper], which wraps.
 class SecretField extends StatefulWidget {
   const SecretField({
     required this.controller,
@@ -53,6 +57,7 @@ class _SecretFieldState extends State<SecretField> {
         labelText: widget.label,
         hintText: widget.hint,
         helperText: widget.helper,
+        helperMaxLines: _helperLines,
         suffixIcon: _RevealToggle(
           hidden: _hidden,
           label: widget.label,
@@ -63,6 +68,10 @@ class _SecretFieldState extends State<SecretField> {
     );
   }
 }
+
+/// More lines than any helper here takes at the largest font. Left
+/// null, Flutter cuts a helper to one line with an ellipsis.
+const _helperLines = 8;
 
 /// The eye. Several of these can be on one screen, so its name says
 /// which field it belongs to rather than "Show" three times over.

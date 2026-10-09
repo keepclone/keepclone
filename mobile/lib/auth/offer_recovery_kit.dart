@@ -119,6 +119,7 @@ class _AskFirst extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Save your recovery kit?'),
       content: const Text(
         'It is the only way back onto this account if this phone is '
@@ -148,6 +149,7 @@ class _CouldNotBeMade extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Your recovery kit'),
       content: const Text(
         'The kit could not be made just now. You can ask for it again '

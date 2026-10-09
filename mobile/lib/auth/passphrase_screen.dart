@@ -245,7 +245,7 @@ class _PassphraseScreenState extends State<PassphraseScreen> {
               if (hasOne) ...[
                 SecretField(
                   controller: _current,
-                  label: 'Current passphrase or recovery code',
+                  label: 'Current passphrase',
                   helper: 'The recovery code works here too',
                   enabled: !_busy,
                 ),

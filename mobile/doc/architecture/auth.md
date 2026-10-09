@@ -171,6 +171,76 @@ One move is left, and it is Flutter's own: a focused field the keyboard
 would cover is scrolled just into view. That moves the form only for
 the field the finger has just tapped, never under the next tap.
 
+Sideways at the largest font that holds for the buttons and not for
+the fields. Gboard docked sideways leaves about 150 dp above it, and the
+reveal scrolls the focused field's caret line just clear of it, so
+the focused field ends up at the top of what is left. The buttons of
+the join form are below both fields and never come up into a field's
+place. The recovery field does: with the API key field at the top and
+the keyboard closed, a tap on the recovery field lifts it, eye and all,
+into the place the API key field was drawn as the keyboard opens. A
+second tap meant for the API key lands on the recovery field or its
+eye. `largest_font_sideways_test.dart` holds the buttons' part for each
+field, from the top and from the end, with the keyboard already up and
+opening; the recovery field's part is in it, skipped.
+
+## An `AlertDialog` that does not scroll cuts its words at a large font
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/auth/recovery_kit_dialog.dart
+    - mobile/lib/auth/offer_recovery_kit.dart
+    - mobile/lib/auth/devices_screen.dart
+```
+
+Without `scrollable: true`, `AlertDialog` lays out title, content and
+buttons in a `Column` and gives the content a `Flexible` slot
+(`material/dialog.dart`, in the pinned SDK). A `Column` there
+overflows: the recovery kit by 221 to 333 logical pixels on a phone
+held sideways at font scale 2.0, with the kit itself, the one thing the
+dialog is for, out of reach. A `Text` there is clipped with no error at
+all, so a test that only looks for an overflow passes on a cut
+sentence.
+
+Sideways the keyboard makes it worse. Flutter sets
+`IME_FLAG_NO_FULLSCREEN` (Android's `TextInputPlugin.java`), so the
+full-screen landscape editor a native field gets never appears, and a
+dialog with a field has to fit beside a docked keyboard: the dialog
+sits inside the view insets plus 24 dp above and below.
+
+So every dialog of this slice is `scrollable: true`, as `confirmStep`
+is: the title and the words scroll, and the buttons stay fixed below,
+which is the shape of Android's own dialogs. The kit keeps its place
+under the words; a drag that starts on the kit scrolls the dialog, and
+does not select.
+
+## A field's label is one line; the rest goes in the helper
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/auth/widgets/secret_field.dart
+    - mobile/lib/auth/connect_screen.dart
+    - mobile/lib/auth/passphrase_screen.dart
+```
+
+`InputDecorator` draws `labelText` as one line cut with an ellipsis,
+and reserves one line's height for it when it floats
+(`material/input_decorator.dart`). A label that wrapped would overlap
+the field, so no setting makes a long label whole. At font scale 2.0
+the field is too narrow for much more than two words, upright and
+sideways alike: the column is capped at 420 dp, and upright the phone
+is narrower than that.
+
+So a label names the field in a few words and anything longer goes in
+the helper: "Recovery code", with "Your passphrase works here too" in
+its helper. The helper wraps only because `SecretField` sets
+`helperMaxLines`; left null, Flutter cuts a helper to one line as well.
+Hints are examples (`kc_…`, `XXXX-…`) and stay one line: a cut example
+still shows its shape, and Flutter keeps a field as tall as its hint,
+so a hint that wrapped would make the field taller for good.
+
 ## Making an account asks first
 
 `Create a new account instead` opens one question — a new, empty
