@@ -49,11 +49,13 @@ pub enum Carries {
 /// as [`Unreachable`]: the connection, the wait for the status and
 /// headers, and the read of the body.
 ///
-/// The figures are here and every target's adapter enforces them with
-/// its own timer, because only an adapter sees where the headers end:
-/// tokio's natively, an `AbortController` beside `fetch` in a browser.
-/// A bound that expires keeps nothing: the request is dropped, and a
-/// picture goes again whole on a later pass.
+/// The figures are here and every target's adapter enforces the phase
+/// bounds with its own timer, because only an adapter sees where the
+/// headers end: tokio's natively, an `AbortController` beside `fetch` in
+/// a browser. [`RequestBounds::unacknowledged`] is the exception: the
+/// kernel enforces it, where the platform lets the adapter ask. A bound
+/// that expires keeps nothing: the request is dropped, and a picture
+/// goes again whole on a later pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RequestBounds {
     /// Reaching the server. Shorter than an upload's headers phase, so
@@ -76,6 +78,18 @@ pub struct RequestBounds {
     /// would otherwise be the oldest owed one on every pass, spend the
     /// bound each time and go up never, with every picture behind it.
     pub slowest_upload_bytes_per_second: u64,
+    /// How long bytes sent may go unacknowledged by the server's machine
+    /// before the connection is given up, whatever phase it is in. It
+    /// ends an upload on a connection that died with a network change
+    /// within this, not within the upload's grown bound; an upload that
+    /// keeps moving is acknowledged and never reaches it.
+    ///
+    /// Enforced by the kernel (`TCP_USER_TIMEOUT`) on Android, Linux and
+    /// Fuchsia only, the systems the native adapter's `reqwest` sets it
+    /// on. Elsewhere natively (iOS, macOS, Windows), and in the browser,
+    /// where `fetch` sets no socket option, nothing reads it and the
+    /// phase bounds alone hold.
+    pub unacknowledged: Duration,
 }
 
 impl Default for RequestBounds {
@@ -83,7 +97,9 @@ impl Default for RequestBounds {
     /// measurement of their own, and a connect bound equal to the
     /// headers one. The upload floor is chosen, not measured: 16 KiB/s,
     /// so 10 MiB is waited for about 11 minutes, which costs a person
-    /// nothing while the pass waits without holding the core.
+    /// nothing while the pass waits without holding the core. The
+    /// unacknowledged limit is `reqwest`'s own default, 30 s, chosen
+    /// rather than measured.
     fn default() -> Self {
         Self {
             connect: Duration::from_secs(10),
@@ -91,6 +107,7 @@ impl Default for RequestBounds {
             body: Duration::from_secs(20),
             picture: Duration::from_secs(120),
             slowest_upload_bytes_per_second: 16 * 1024,
+            unacknowledged: Duration::from_secs(30),
         }
     }
 }

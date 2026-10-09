@@ -44,7 +44,7 @@ impl NativeHttp {
     pub fn with_bounds(bounds: RequestBounds) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
         Self {
-            client: client_with(bounds.connect),
+            client: client_with(&bounds),
             bounds,
         }
     }
@@ -89,21 +89,34 @@ impl NativeHttp {
     }
 }
 
-/// A client that gives up connecting after `connect`.
+/// A client that gives up connecting after `bounds.connect` and, where
+/// the kernel offers it, gives a connection up once its bytes have gone
+/// unacknowledged for `bounds.unacknowledged`.
+///
+/// The second is the only bound on a pooled connection that died with
+/// a network change: it has no connect phase left, and an upload's
+/// headers bound grows with its bytes. It is set on every new socket,
+/// so it covers whatever the pool later sends on it. `reqwest` offers
+/// it on Android, Linux and Fuchsia only; elsewhere the phase bounds
+/// alone hold.
 ///
 /// **The fallback never returns a client without the connect bound.**
 /// The builder fails only where `reqwest::Client::new()` panics — a TLS
-/// backend or a resolver that cannot start — and a connect bound adds
-/// no way to fail it. So the fallback is that same constructor, and on
+/// backend or a resolver that cannot start — and neither option adds a
+/// way to fail it. So the fallback is that same constructor, and on
 /// that path it panics with reqwest's own message, as building the
 /// client always has; `workspace.lints` denies `expect`, and the core
 /// has no logger to say it more quietly. Were it ever to return, the
 /// phase bounds would still cover the connection.
-fn client_with(connect: Duration) -> reqwest::Client {
-    reqwest::Client::builder()
-        .connect_timeout(connect)
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+fn client_with(bounds: &RequestBounds) -> reqwest::Client {
+    let builder = reqwest::Client::builder().connect_timeout(bounds.connect);
+    #[cfg(any(
+        target_os = "android",
+        target_os = "fuchsia",
+        target_os = "linux"
+    ))]
+    let builder = builder.tcp_user_timeout(bounds.unacknowledged);
+    builder.build().unwrap_or_else(|_| reqwest::Client::new())
 }
 
 /// `phase` if it answers within `bound`, and `None` if it fails or runs

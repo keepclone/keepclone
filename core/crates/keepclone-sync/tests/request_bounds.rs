@@ -1,8 +1,10 @@
 //! The native adapter's bounds against real sockets on this host: a
 //! server that accepts and never answers, one that reads an upload
-//! slowly, one that sends its headers and stalls the body, one whose
-//! accept queue is full; and a whole pass over the adapter pointed at
-//! the silent one.
+//! late, one that reads it a little at a time, one that sends its
+//! headers and stalls the body, one whose accept queue is full; and a
+//! whole pass over the adapter pointed at the silent one. The kernel's
+//! limit on unacknowledged bytes is seen only where the adapter sets
+//! it: on Android, Linux and Fuchsia.
 #![allow(clippy::unwrap_used)]
 
 mod support;
@@ -31,6 +33,7 @@ const SHORT: RequestBounds = RequestBounds {
     body: Duration::from_millis(300),
     picture: Duration::from_secs(5),
     slowest_upload_bytes_per_second: 16 * 1024 * 1024,
+    unacknowledged: GIVE_UP,
 };
 
 /// The picture's bound short and the upload floor low, scaled down from
@@ -107,6 +110,12 @@ async fn never_answer(socket: TcpStream) {
 
 /// Reads one request, head and body, as its `Content-Length` says.
 async fn read_request(socket: &mut TcpStream) {
+    read_request_pausing(socket, Duration::ZERO).await;
+}
+
+/// Reads one request as [`read_request`] does, pausing `pause` after
+/// each read of the body: a link that is slow and keeps moving.
+async fn read_request_pausing(socket: &mut TcpStream, pause: Duration) {
     let mut read = Vec::new();
     let mut buffer = [0u8; 64 * 1024];
     let head_end = loop {
@@ -124,6 +133,9 @@ async fn read_request(socket: &mut TcpStream) {
     let mut body_read = read.len() - head_end;
     while body_read < length {
         body_read += socket.read(&mut buffer).await.unwrap();
+        if !pause.is_zero() {
+            tokio::time::sleep(pause).await;
+        }
     }
 }
 
@@ -223,6 +235,65 @@ fn an_uploads_headers_bound_is_its_bytes_at_the_floor_or_the_picture_bound() {
     assert_eq!(large, Duration::from_secs(640));
     assert_eq!(download, bounds.headers);
     assert_eq!(GROWING.headers_for(Carries::Upload, UPLOAD), GROWN);
+}
+
+/// The kernel's limit short and an upload's headers bound ten times
+/// longer, so a test sees which of the two ended the upload.
+#[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
+const WATCHED: RequestBounds = RequestBounds {
+    picture: Duration::from_secs(10),
+    unacknowledged: Duration::from_secs(1),
+    ..SHORT
+};
+
+/// The server accepts and never reads, so once both sockets' buffers
+/// are full nothing more of the upload is acknowledged, as on a
+/// connection that died under it.
+#[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
+#[tokio::test]
+async fn an_upload_whose_bytes_go_unacknowledged_ends_within_the_limit() {
+    let url = server(never_answer).await;
+    let picture = vec![7u8; 16 * 1024 * 1024];
+
+    let (answer, took) = timed_send_within(
+        WATCHED,
+        request(&url, Method::Put, picture, Carries::Upload),
+    )
+    .await;
+
+    assert_eq!(answer, Err(Unreachable::BeforeHeaders));
+    assert!(took < WATCHED.unacknowledged * 4, "took {took:?}");
+}
+
+/// The server reads the upload a little at a time, so its bytes are
+/// acknowledged throughout and it takes several times the limit in all.
+#[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
+#[tokio::test]
+async fn an_upload_that_keeps_moving_outlasts_the_limit_and_finishes() {
+    let url = server(|mut socket| async move {
+        read_request_pausing(&mut socket, Duration::from_millis(50)).await;
+        let answer = b"HTTP/1.1 201 Created\r\ncontent-length: 0\r\n\r\n";
+        socket.write_all(answer).await.unwrap();
+        tokio::time::sleep(GIVE_UP).await;
+    })
+    .await;
+    let picture = vec![7u8; 4 * 1024 * 1024];
+
+    let (answer, took) = timed_send_within(
+        WATCHED,
+        request(&url, Method::Put, picture, Carries::Upload),
+    )
+    .await;
+
+    assert_eq!(answer.unwrap().status, 201);
+    assert!(took > WATCHED.unacknowledged * 2, "took {took:?}");
+}
+
+#[test]
+fn a_connection_is_given_up_after_thirty_seconds_unacknowledged() {
+    let bounds = RequestBounds::default();
+
+    assert_eq!(bounds.unacknowledged, Duration::from_secs(30));
 }
 
 #[tokio::test]
