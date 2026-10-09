@@ -97,8 +97,8 @@ Every core row below builds into `core/target` of the checkout it runs
 in. Pointed at by a second checkout, through `CARGO_TARGET_DIR` or a
 `build.target-dir` in `core/.cargo/config.toml`, that target hands the
 second checkout code the first one compiled, and cargo says nothing:
-the run reports the crate `Fresh` and executes the other checkout's
-binary.
+a plain run prints no `Compiling` line for the crate and executes the
+other checkout's binary; only `-v` shows the crate as `Fresh`.
 
 Two things cargo does make it so. A workspace crate's artifacts are
 named by the crate's place in the workspace, not by the checkout, so
@@ -129,11 +129,13 @@ cd core && cargo test
 [A cargo target serves one checkout](#a-cargo-target-serves-one-checkout)
 
 Empties the checkout's `core/target`. A target only grows: cargo
-deletes nothing it built, and a change to a profile, to `Cargo.lock`
-or to the toolchain `core/rust-toolchain.toml` pins builds the
-artifacts it touches again, under new names, beside the old ones;
-nothing reads the old ones again. Emptying it costs one cold build of
-whatever runs next. `du` says what it holds.
+deletes nothing it built. A change to a profile, to `Cargo.lock` or to
+the toolchain pinned in `core/rust-toolchain.toml` builds the
+artifacts it touches again, under new names, beside the old ones. The
+old ones stay, and cargo reuses them whenever their inputs come back,
+as when the checkout is switched back to a commit with the earlier
+`Cargo.lock`. Emptying it costs one cold build of whatever runs next.
+`du` says what it holds.
 
 ```sh
 du -sh core/target
