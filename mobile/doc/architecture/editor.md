@@ -474,9 +474,12 @@ names a position in the already-moved text — which is the raw offset
 again. So one is held after every operation and every caret move,
 fire-and-forget, and the newest `anchor_id` is the live one.
 
-The cost is one unresolved anchor per keystroke in the session, which
-`CloseNote` drops; there is no release command by design. If that ever
-matters, dropping superseded anchors is the core's to do.
+The shell never releases a token; there is no release command by
+design. The core keeps one held caret per open note, so each hold
+replaces the one before it and an older token answers `NoSuchAnchor`
+(`core/doc/architecture/application-api.md`, "The editor session").
+The shell only ever resolves its newest, so it meets that refusal only
+when a caret move races a reconcile, and then keeps the caret it draws.
 
 **A remote edit can still arrive before the first anchor answers** — on
 a note just opened, or with the bridge busy. There is then no token to

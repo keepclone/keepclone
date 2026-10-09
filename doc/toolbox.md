@@ -354,7 +354,7 @@ cd core && cargo test --release -p keepclone-sync \
 What one keystroke costs as its note stays open, driven the way the
 phone drives the core: a notes list open, the note open, and per
 keystroke an `Edit`, a `Note` read and a `HoldCaret`, 1,650 of them,
-each figure the median of 50 keystrokes. Eight measurements: nine arms
+each figure the median of 50 keystrokes. Eleven measurements: nine arms
 through the application (twenty other notes or none, a pass or a
 reopen every 400 keystrokes, a shallow start with and without the
 reopen, insert and delete pairs, no caret hold, no list open); the same
@@ -383,9 +383,12 @@ first and its longest step
 what a command waits behind a record pass on a first sync of 1,000 and
 10,000 notes, with two views open and with none — the whole pass
 against its longest step, and the steps it took;
-and one note merged from 300 pulled rows beside the same text typed
-here, its first view and its second. They print rather than
-assert, so they are `#[ignore]`d.
+one note merged from 300 pulled rows beside the same text typed
+here, its first view and its second; and the resident memory 10,000
+`HoldCaret`s on one open note add, beside the same holds each resolved
+at once
+([`application-api.md`](../core/doc/architecture/application-api.md#the-editor-session)).
+They print rather than assert, so they are `#[ignore]`d.
 
 So are the file's three guards, which assert only when this row runs
 them. Each compares one timing with another, and a loaded host can
@@ -406,8 +409,8 @@ Release and `--test-threads=1`, for the reasons the row above gives;
 the host is shared, so read a cell with a ±30% band and the slope over
 the whole session rather than one cell. Run it when the status path,
 the kept copy, the note index, the sync pass, the transfer, the document
-encoding or how a note is opened changes, and put the numbers where the
-page above keeps them.
+encoding, how a note is opened or what the editor session keeps
+changes, and put the numbers where the page above keeps them.
 
 ```sh
 cd core && cargo test --release -p keepclone-core \

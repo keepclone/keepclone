@@ -893,6 +893,7 @@ SD  a note being written, and what the shell holds
        │                          anchor_id holds `caret`, replacing the
        │                          last edit's
   HoldCaret(id, 8) ▶ CaretHeld { anchor_id: 1 }
+       │            replacing the last hold's
        │            (a pass pulls somebody else's insertion)
        │            NoteChanged { id, Remote }
   ResolveCaret(id, 1) ▶ CaretAt { at: 12 }
@@ -984,6 +985,28 @@ shell can only hand that number back. The token is spent by resolving:
 there is no release command, because a shell would forget to send it and
 the anchor would then live as long as the session. `CloseNote` drops
 every caret of that note.
+
+**A hold replaces the note's previous one.** The core keeps one held
+caret per open note, beside the one an edit answered, and neither
+replaces the other. The shell sends a hold on every keystroke and every
+caret move and only ever resolves its newest token, so every earlier
+anchor would otherwise stay until `CloseNote`. A refused hold replaces
+nothing. An older token is refused `NoSuchAnchor`, which happens only
+when a resolve races a newer hold; the shell then keeps the caret it
+draws. Nothing else reads a held anchor: it is this process's and no
+part of the document, so another device's edit never needs it.
+Measured by `keystroke_over_a_session`'s
+`what_held_carets_keep_while_a_note_stays_open` (release, host, A0's
+note, 10,000 holds, no edit between them):
+
+```text
+resident memory grown   one per hold kept   one per note kept
+  kept                  1,232-1,352 KB      0 KB
+  each resolved at once 0 KB                0 KB
+```
+
+Every hold kept costs about 130 bytes each, about 1.3 MB per 10,000;
+one per note kept grows by nothing.
 
 **An `Edited` that answers a caret holds it too**, and `anchor_id` is
 its token, spent the same way. The core keeps one per open note: the

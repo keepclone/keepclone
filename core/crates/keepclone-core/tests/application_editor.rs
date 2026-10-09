@@ -1407,6 +1407,114 @@ fn an_ask_of_a_note_no_session_holds_is_note_not_open() {
     );
 }
 
+// ---- one held caret per note ---------------------------------------------
+
+/// The shell holds the caret on every keystroke and every caret move and
+/// only ever resolves its newest token, so a thousand holds on one open
+/// note leave the session one held caret, beside the one the last edit
+/// answered. Every earlier token is refused; the newest resolves.
+#[test]
+fn a_thousand_holds_on_one_open_note_keep_only_the_newest() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    write_lines(&mut shell, &note_id, &["Oat milk"]);
+    let answered_only = shell.carets_held();
+
+    let tokens: Vec<u32> = (0..1000)
+        .map(|index| hold(&mut shell, &note_id, index % 9))
+        .collect();
+
+    assert_eq!(shell.carets_held(), answered_only + 1);
+    let (newest, superseded) = tokens.split_last().unwrap();
+    for anchor_id in superseded {
+        assert_eq!(
+            resolve(&mut shell, &note_id, *anchor_id),
+            no_such_anchor(*anchor_id)
+        );
+    }
+    assert_eq!(
+        resolve(&mut shell, &note_id, *newest),
+        Reply::CaretAt { at: 999 % 9 }
+    );
+}
+
+/// The previous caret is the note's, not the session's: a hold on one
+/// open note leaves the other's.
+#[test]
+fn a_hold_on_one_note_leaves_another_open_notes_caret_resolvable() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let first = opened(&mut shell);
+    let second = opened(&mut shell);
+    let held = hold(&mut shell, &first, 0);
+
+    hold(&mut shell, &second, 0);
+
+    assert_eq!(resolve(&mut shell, &first, held), Reply::CaretAt { at: 0 });
+}
+
+/// A held caret and an edit's answered caret replace only their own
+/// kind: a hold leaves the answered one.
+#[test]
+fn a_hold_leaves_the_caret_the_last_edit_answered() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let typed = edited(&mut shell, &note_id, typed_at(0, "milk"));
+    let (_, answered_token) = answered(&typed);
+
+    hold(&mut shell, &note_id, 2);
+
+    assert_eq!(
+        resolve(&mut shell, &note_id, answered_token.unwrap()),
+        Reply::CaretAt { at: 4 }
+    );
+}
+
+/// The other half: an edit leaves the held caret, and carries it.
+#[test]
+fn an_edit_leaves_the_held_caret_resolvable() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, typed_at(0, "milk"));
+    let held = hold(&mut shell, &note_id, 2);
+
+    edited(&mut shell, &note_id, typed_at(0, "oat "));
+
+    assert_eq!(
+        resolve(&mut shell, &note_id, held),
+        Reply::CaretAt { at: 6 }
+    );
+}
+
+/// A hold the core refuses holds nothing, so it replaces nothing: the
+/// shell keeps its previous token when a hold fails, and that token
+/// still resolves.
+#[test]
+fn a_refused_hold_leaves_the_previous_caret_resolvable() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, typed_at(0, "milk"));
+    let held = hold(&mut shell, &note_id, 2);
+
+    let view = current_view(&mut shell, &note_id);
+    let past_the_body = Command::HoldCaret {
+        note_id: note_id.clone(),
+        at: 99,
+        view,
+    };
+    let refused = send(&mut shell, past_the_body);
+
+    assert!(matches!(refused, Reply::Refused { .. }), "{refused:?}");
+    assert_eq!(
+        resolve(&mut shell, &note_id, held),
+        Reply::CaretAt { at: 2 }
+    );
+}
+
 // ---- the caret an edit answers -------------------------------------------
 
 /// `milk` / `bread` / `eggs` with the boxes shown, open here and on the

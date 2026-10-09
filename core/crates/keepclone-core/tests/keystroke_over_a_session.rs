@@ -6,8 +6,9 @@
 //! The measurements — the keystroke, the account's edit alone, the
 //! store's merge on Loro, a reopened session on Loro, the sync tick
 //! while typing, the keystroke and the tick as closed notes grow, a view
-//! over 1,000 and 10,000 notes, and a note merged from many pulled rows
-//! — print rather than assert, so they are ignored;
+//! over 1,000 and 10,000 notes, a note merged from many pulled rows, and
+//! the memory 10,000 held carets keep — print rather than assert, so
+//! they are ignored;
 //! `doc/toolbox.md` says how to run them. So are the three guards, which
 //! assert only when that row runs them. Each compares one timing with
 //! another, which a loaded host can push past its bound with the code
@@ -634,6 +635,79 @@ fn what_a_keystroke_costs_over_a_session() {
     for arm in arms {
         let samples = run_arm(arm);
         report(arm.name, &samples);
+    }
+}
+
+// ---- what the held carets keep: resident memory over many holds -----------
+
+/// Holds per measurement: about six keystrokes a second for half an hour.
+const HOLDS: usize = 10_000;
+
+/// The process's resident memory in bytes, as `/proc` reports it.
+fn resident_bytes() -> i64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status
+        .lines()
+        .find(|line| line.starts_with("VmRSS:"))
+        .unwrap();
+    let kilobytes: i64 =
+        line.split_whitespace().nth(1).unwrap().parse().unwrap();
+    kilobytes * 1024
+}
+
+/// `HOLDS` `HoldCaret`s on the open note at one place and one view, each
+/// resolved at once when `resolving`; answers what resident memory grew
+/// by across them.
+fn holds_grow_by(shell: &mut Shell, phone: &Phone, resolving: bool) -> i64 {
+    let (view, _) = view_of(shell, &phone.note_id);
+    let before = resident_bytes();
+    for _ in 0..HOLDS {
+        let hold = Command::HoldCaret {
+            note_id: phone.note_id.clone(),
+            at: phone.caret,
+            view,
+        };
+        let Reply::CaretHeld { anchor_id } = send(shell, hold) else {
+            panic!("the caret was not held")
+        };
+        if resolving {
+            let resolve = Command::ResolveCaret {
+                note_id: phone.note_id.clone(),
+                anchor_id,
+            };
+            assert!(matches!(send(shell, resolve), Reply::CaretAt { .. }));
+        }
+    }
+    resident_bytes() - before
+}
+
+/// What the carets a shell holds keep in memory while its note stays
+/// open: the resident memory 10,000 `HoldCaret`s on A0's note add, with
+/// no edit between them so the document's own growth stays out, beside
+/// the same holds each resolved at once, which keep nothing and so show
+/// what the host's allocator moves by itself. A warm-up of resolved
+/// holds first touches the pages a hold's temporaries take.
+#[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
+fn what_held_carets_keep_while_a_note_stays_open() {
+    let (phone, device) = arrange_at(Start::Fresh, 0, None);
+    let mut shell = Shell::new(device);
+    let open = Command::OpenNote {
+        note_id: phone.note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, open), Reply::Done);
+    holds_grow_by(&mut shell, &phone, true);
+
+    let resolved = holds_grow_by(&mut shell, &phone, true);
+    let kept = holds_grow_by(&mut shell, &phone, false);
+
+    println!("\nresident memory over {HOLDS} HoldCaret on one open note");
+    for (label, grew) in [("each resolved at once", resolved), ("kept", kept)] {
+        println!(
+            "  {label:<24} {:>9} KB  {:>7.1} B per hold",
+            grew / 1024,
+            grew as f64 / HOLDS as f64
+        );
     }
 }
 

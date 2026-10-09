@@ -2,8 +2,8 @@
 //! note as the screen that is editing it draws.
 //!
 //! **A session is the shell's to open and to close.** It holds the undo
-//! stack, the typing step, the carets the shell asked the core to keep
-//! and the one its newest edit answered; nothing else does. There is no
+//! stack, the typing step, the newest caret the shell asked the core to
+//! keep and the one its newest edit answered; nothing else does. There is no
 //! reaper, as there is none for a view: a shell that never closes a note
 //! keeps that session alive for the process's life, and a
 //! [`Command::Start`] is the one thing that drops them all.
@@ -49,7 +49,8 @@ use crate::account::{
 ///
 /// One struct rather than two fields on [`Application`], so the shared
 /// file takes one line: the anchors a shell asked the core to keep and
-/// those its edits answered, and the counter their tokens come from.
+/// those its edits answered, at most one of each per open note, and the
+/// counter their tokens come from.
 #[derive(Default)]
 pub(super) struct Editors {
     held: BTreeMap<u32, HeldCaret>,
@@ -59,6 +60,12 @@ pub(super) struct Editors {
     /// shell's own. One per note, so an answer the shell never spends
     /// is dropped by the next rather than kept for the session's life.
     answered: BTreeMap<String, u32>,
+    /// The token of the caret each open note's newest
+    /// [`Command::HoldCaret`] held, in `held` beside the answered one.
+    /// One per note, as there: the shell sends a hold per keystroke and
+    /// per caret move and only ever resolves its newest, so every earlier
+    /// one would otherwise be kept until the note closes.
+    newest_held: BTreeMap<String, u32>,
     /// What each open note has absorbed that the shell has not drawn.
     /// It goes with the session: `close_note` drops one and
     /// `close_every_editor` drops them all, each through
@@ -105,6 +112,18 @@ impl Editors {
         };
         self.held.insert(self.next_anchor, held);
         self.next_anchor
+    }
+
+    /// Holds the caret the shell asked for in place of the note's
+    /// previous one, spent or not, and answers its token. The caret an
+    /// edit answered is not touched: that one goes with the next edit.
+    fn hold_newest(&mut self, note_id: &str, anchor: Anchor) -> u32 {
+        if let Some(anchor_id) = self.newest_held.remove(note_id) {
+            self.held.remove(&anchor_id);
+        }
+        let anchor_id = self.hold(note_id, anchor);
+        self.newest_held.insert(note_id.to_owned(), anchor_id);
+        anchor_id
     }
 
     /// Drops the caret the note's last edit answered, spent or not.
@@ -173,6 +192,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     pub(super) fn close_note(&mut self, note_id: &str) -> Reply {
         self.editors.held.retain(|_, held| held.note_id != note_id);
         self.editors.answered.remove(note_id);
+        self.editors.newest_held.remove(note_id);
         self.editors.retire(note_id);
         match self.account.close_note(note_id) {
             Ok(()) => Reply::Done,
@@ -215,6 +235,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     pub(super) fn close_every_editor(&mut self) -> Result<(), AccountError> {
         self.editors.held.clear();
         self.editors.answered.clear();
+        self.editors.newest_held.clear();
         self.editors.retire_all();
         self.account.close_open_notes()
     }
@@ -340,6 +361,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ///
     /// The [`Anchor`] never crosses the boundary: a number does, and a
     /// shell can only give it back.
+    ///
+    /// **A hold replaces the note's previous one** ([`Editors`]'s
+    /// `newest_held`), so the previous token is refused from then on; a
+    /// refused hold replaces nothing. The anchor is this process's alone
+    /// and no part of the document, so nothing but that token reads it.
     pub(super) fn hold_caret(
         &mut self,
         note_id: &str,
@@ -360,7 +386,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Ok(anchor) => anchor,
             Err(error) => return refused(error, note_id),
         };
-        let anchor_id = self.editors.hold(note_id, anchor);
+        let anchor_id = self.editors.hold_newest(note_id, anchor);
         Reply::CaretHeld { anchor_id }
     }
 
@@ -469,9 +495,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 
     /// Where the held caret is now.
     ///
-    /// **The token is spent by asking.** There is no release command,
-    /// because a shell would forget to send it and the anchor would then
-    /// live as long as the session.
+    /// **The token is spent by asking, or by the next hold on the note.**
+    /// There is no release command, because a shell would forget to send
+    /// it and the anchor would then live as long as the session: a token
+    /// the shell never spends goes when a newer one replaces it.
     pub(super) fn resolve_caret(
         &mut self,
         note_id: &str,
@@ -490,6 +517,13 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             }
             Err(_) => no_such_anchor(anchor_id),
         }
+    }
+
+    /// How many carets the core holds across every open note, held and
+    /// answered: what a test reads to hold a long session to one of each
+    /// per note. No shell reads it; it is not a message.
+    pub fn carets_held(&self) -> usize {
+        self.editors.held.len()
     }
 
     /// The one reply an edit, an undo and a redo all answer: what the

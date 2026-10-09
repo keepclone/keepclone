@@ -510,6 +510,10 @@ sealed class Command with _$Command {
   /// Asks the core to hold the caret at `at` across what a pass brings
   /// in, and answers a token to hand back. The position itself is no
   /// use afterwards: somebody else's insertion moves it.
+  ///
+  /// The core keeps one held caret per open note: a hold replaces the
+  /// note's previous one, whose token is refused from then on. A
+  /// refused hold replaces nothing.
   const factory Command.holdCaret({
     required String noteId,
     required int at,
@@ -1090,8 +1094,10 @@ sealed class Failure with _$Failure {
   const factory Failure.noteInTrash({required String noteId}) =
       Failure_NoteInTrash;
 
-  /// The token was spent, belongs to another note, or names a position
-  /// this note's document will no longer place. The shell puts the
+  /// The token was spent, was replaced, belongs to another note, or
+  /// names a position this note's document will no longer place. A
+  /// held caret is replaced by the note's next [`Command::HoldCaret`],
+  /// an edit's answered caret by its next edit. The shell puts the
   /// caret where it last drew it.
   const factory Failure.noSuchAnchor({required int anchorId}) =
       Failure_NoSuchAnchor;

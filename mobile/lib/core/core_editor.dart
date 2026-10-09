@@ -74,7 +74,9 @@ extension CoreEditor on CoreClient {
 
   /// Asks the core to hold the caret across what a pass brings in, and
   /// answers a token. The anchor never leaves the core; the token is
-  /// spent by resolving it, and there is no release command.
+  /// spent by resolving it, and there is no release command. The core
+  /// keeps only the newest held caret per note: each hold replaces the
+  /// note's previous one, whose token [resolveCaret] then refuses.
   /// `view` is as [edit]'s: an anchor is taken against the view the
   /// caret was counted in, not against the document as it stands.
   Future<int> holdCaret({
