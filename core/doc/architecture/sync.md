@@ -1291,10 +1291,10 @@ trap:
     - core/crates/keepclone-sync/src/ports.rs
 ```
 
-Neither `reqwest` nor `fetch` has a timeout by default. Without one a
-dead route waits out the OS's connect give-up (about 30 s on the host),
-and a server that accepts the connection and never answers holds the
-request for as long as it likes. Every pass waits at the network while
+Neither `reqwest` nor `fetch` bounds a request's time by default.
+Without a bound a dead route waits out the OS's connect give-up (about
+30 s on the host), and a server that accepts the connection and never
+answers holds the request for as long as it likes. Every pass waits at the network while
 commands are served
 ([ADR-0038](../../../doc/adr/0038-one-rust-core-and-a-shell-per-platform.md),
 "One writer, and what it serialises"), so a request that never ends
@@ -1317,6 +1317,10 @@ picture:  2 min  instead, on the phase that carries a picture: the
 upload:   max(picture, bytes / 16 KiB/s)
                  the headers phase of a blob PUT grows with its body past
                  the picture bound: 10 MiB is waited for about 11 min
+unacknowledged: 30 s
+                 bytes sent that the server's machine has not
+                 acknowledged, in any phase: the kernel closes the
+                 connection. On Android and Linux only (below)
 ```
 
 **By phase, not one total per request** (`RequestBuilder::timeout`): a
@@ -1359,16 +1363,37 @@ download's body keeps the fixed bound: a download that stalls has a
 put-off of its own sized against it
 ([`attachments.md`](attachments.md#a-stalled-downloads-put-off-has-to-outlast-the-stall)).
 
-**The connect bound covers a new connection only.** `reqwest` keeps an
-idle connection pooled for 90 s and sends the next request to the same
-server on it. One that died with a network change (Wi-Fi to mobile, a
-VPN dropping) has no connect phase to bound, so an upload sent on it
-waits out its whole headers bound before it is `Unreachable` — under
-the growing rule about 11 minutes for 10 MiB, in which that transfer
-and every picture behind it waits (the record pass is unaffected). A
-bound on progress, nothing accepted by the socket for some seconds,
-would end it sooner; it needs `reqwest`'s `stream` feature and a body
-wrapper, and is not built.
+**A dead pooled connection is ended by the kernel's limit, not by a
+phase bound.** `reqwest` keeps an idle connection pooled for 90 s and
+sends the next request to the same server on it. One whose route died
+under it (a VPN dropping, a router forgetting it, a network that stays
+up and stops carrying it) has no connect phase to bound, and an
+upload's headers bound grows with its bytes. A network the phone turns
+off is not this case: Android closes the sockets on it itself, and on
+the emulator an upload in flight ended at once when Wi-Fi went off and
+went up over mobile data on the next transfer. What ends the silent
+one is `RequestBounds::unacknowledged`, which the native adapter
+sets on every new socket as `TCP_USER_TIMEOUT`: once bytes sent have
+gone 30 s without an acknowledgement from the server's machine, the
+kernel closes the connection, and the request is `Unreachable` before
+its headers, whatever its size. On the emulator, a 4 MB upload whose
+connection was silenced mid-body ended about 30 s later and went up
+whole on the next transfer (`B164`). An upload that keeps moving,
+however slowly, is acknowledged and never reaches the limit; only the
+grown bound cuts that one. It judges what the server's machine
+acknowledged, not what the local socket accepted, so it also ends a
+picture small enough to sit whole in the socket's buffers; a bound on
+what the socket accepts would leave that one to wait out the grown
+bound.
+
+`reqwest` offers the option on Android, Linux and Fuchsia only, and
+there its own default is the same 30 s; the adapter sets it so the
+figure is the core's, tested, and does not move with a `reqwest`
+release. Elsewhere natively — iOS, macOS, Windows — nothing sets it,
+and an upload on a dead pooled connection waits out its whole headers
+bound, under the growing rule about 11 minutes for 10 MiB, in which
+that transfer and every picture behind it waits (the record pass is
+unaffected).
 
 The fixed figures are the old client's (`api_timeouts.dart`),
 themselves chosen without measurement. The browser cannot bound the
