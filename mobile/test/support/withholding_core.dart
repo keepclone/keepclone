@@ -12,6 +12,10 @@ import 'package:keepclone/core/core_client.dart';
 /// test needs to see a screen with a command out — a reply landing after
 /// the screen went, a later read finishing first, a pass still running.
 ///
+/// A held answer that fails is held like any other: the failure reaches
+/// the caller when the answer is let through, and never the test runner
+/// while it waits.
+///
 /// It wraps any [CoreClient], `FakeCoreClient` or another of these, so
 /// two can nest. What is held differs per test, and is a predicate here
 /// rather than a decorator copied into each test file.
@@ -66,8 +70,12 @@ final class WithholdingCore<C extends CoreClient> implements CoreClient {
     if (!withholds(command)) {
       return sent;
     }
+    final reply = sent.reply;
+    // Marked handled at once, so a failure is not reported as uncaught
+    // while it is held; the caller still gets it through the gate.
+    reply.ignore();
     final gate = Completer<void>();
     _held.add((command: command, gate: gate));
-    return Sent(sent.commandId, gate.future.then((_) => sent.reply));
+    return Sent(sent.commandId, gate.future.then((_) => reply));
   }
 }

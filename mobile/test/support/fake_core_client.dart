@@ -7,10 +7,10 @@ import 'golden_path.dart';
 
 /// The core, as a test writes it.
 ///
-/// **The one shared fake in this tree**, and the deliberate exception to
-/// the rule that a fake lives in the file that uses it: five screen
-/// units share this seam, and a fake copied five times is five fakes
-/// that disagree.
+/// **The shared fake of the core's seam**, and with the harness and
+/// `WithholdingCore` beside it the deliberate exception to the rule that
+/// a fake lives in the file that uses it: five screen units share this
+/// seam, and a fake copied five times is five fakes that disagree.
 ///
 /// It implements the two members [CoreClient] has. Everything typed is
 /// an extension over that interface, so the typed surface a screen calls
