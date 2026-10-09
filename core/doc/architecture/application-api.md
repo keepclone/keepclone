@@ -1533,10 +1533,18 @@ refresh:       Account::nothing_reached asks the engine whether the
 transfer walk: one per pass, inside the free's transaction; the
                uploads and the download order read what it returned
 the counts:    blobs::not_on_device, over the same walk
-next keystroke: finds the copy where the last one left it, because
-               nothing above took it or wrote a document that applies
-               nothing (which drops it, engine.rs merge_edit)
+next keystroke: finds the copy where the last write left it, because
+               nothing above took it; a write that applies nothing
+               puts back the document it holds (engine.rs merge_edit)
 ```
+
+**A note nobody types into gets its copy from the refresh.** Opening a
+note fills the session and not the engine's slot, and a pull that
+wrote the open note leaves a copy of the old bytes. The refresh then
+reads the row and writes the session back; that write applies nothing
+and keeps the document it decoded, so the first tick decodes the note
+and the ticks after it do not (`sync.md`, "A merge that applied
+nothing keeps its document too").
 
 **The refresh's skip is decided by the row and the versions, never by
 what a pull says it applied.** A quarantine released, a keyring retry,
@@ -1546,10 +1554,12 @@ version is what catches the one case the bytes cannot: a pull lands in
 the open note and the refresh after it fails, and the next keystroke
 merges the session into that row and keeps the result as the copy — a
 copy that describes the row while the session lacks what the pull
-brought. A refresh that went by the bytes alone would never bring it.
-`account_sync.rs` pins that case, the pull after a keystroke, and a
-note deleted here whose delete could not be sent (its row is still
-stored, tombstoned, with the copy's bytes).
+brought. A write that changes nothing, made from the session before the
+refresh ran, leaves the same kind of copy. A refresh that went by the
+bytes alone would never bring it. `account_sync.rs` pins that case
+after a keystroke and after a write of nothing, the pull after a
+keystroke, and a note deleted here whose delete could not be sent (its
+row is still stored, tombstoned, with the copy's bytes).
 
 **What the skip rests on is two facts, and no promise from a
 writer.** The kept document is exactly the decode of the bytes it is
@@ -1577,7 +1587,10 @@ ages by, and "the pass changed nothing" has no single source.
 
 `Account::note_rows_decoded` counts every decode of a note row the
 engine makes; `application_sync.rs` holds a tick that moves nothing,
-and the keystroke after it, to zero decodes of the open note.
+and the keystroke after it, to zero decodes of the open note, and so
+the tick after the first on a note open only to be read, the tick
+after the one that pulled into it, and a keystroke after a colour the
+note already had.
 `keystroke_over_a_session.rs` holds the guard (a tick after 1,500
 keystrokes costs at most twice one at the start, at the account, in
 memory, the one note alone) and the release measurement

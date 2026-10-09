@@ -2478,12 +2478,21 @@ fn rows_a_tick_decodes(
     note_id: &str,
 ) -> u64 {
     let before = shell.note_rows_decoded();
+    rows_a_quiet_tick_decodes(devices, shell);
+    type_into(shell, note_id, "y");
+    shell.note_rows_decoded() - before
+}
+
+/// A sync pass and a transfer pass with no keystroke after them, as the
+/// schedule sends them over a note open only to be read; answers how
+/// many stored note rows the two decoded.
+fn rows_a_quiet_tick_decodes(devices: &TwoDevices, shell: &mut Shell) -> u64 {
+    let before = shell.note_rows_decoded();
     devices.clock.advance(INTERVAL);
     let (_, passed) = sync_as(shell, 1);
     assert!(matches!(pass_ended(&passed), PassEnded::Record { .. }));
     let (_, events) = transfer(shell);
     assert!(matches!(pass_ended(&events), PassEnded::Transfer { .. }));
-    type_into(shell, note_id, "y");
     shell.note_rows_decoded() - before
 }
 
@@ -2502,6 +2511,67 @@ fn a_tick_that_moves_nothing_decodes_the_open_note_not_at_all() {
     let decoded = rows_a_tick_decodes(&devices, &mut shell, &note_id);
 
     assert_eq!(decoded, 0);
+}
+
+/// **A note held open and not typed into is decoded by its first tick
+/// at most.** Opening it fills the session and not the engine's copy;
+/// the first pass's refresh writes a session that changes nothing, and
+/// that write keeps the copy it decoded, so the next tick reads it.
+#[test]
+fn a_note_open_only_to_be_read_is_decoded_by_its_first_tick_at_most() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    an_open_note_on_the_account(&mut shell);
+
+    let decoded = rows_a_quiet_tick_decodes(&devices, &mut shell);
+
+    assert_eq!(decoded, 0);
+}
+
+/// **An open note another device wrote is decoded by the tick that pulls
+/// it at most.** The refresh brings the other device's text into the
+/// session and writes the session back, which applies nothing new to the
+/// row; the copy that write decoded is kept, so the tick after it, with
+/// no keystroke between, reads the copy.
+#[test]
+fn an_open_note_a_pull_reached_is_decoded_by_that_tick_at_most() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = an_open_note_on_the_account(&mut shell);
+    let mut there = devices.device();
+    pass(&mut there);
+    type_body(&mut there, &note_id, 0, "oat milk");
+    pass(&mut there);
+    rows_a_quiet_tick_decodes(&devices, &mut shell);
+
+    let decoded = rows_a_quiet_tick_decodes(&devices, &mut shell);
+
+    assert_eq!(decoded, 0);
+    assert_eq!(body_of(&note_of(&mut shell, &note_id)), "oat milk");
+}
+
+/// **A command that changes nothing leaves the open note's copy where
+/// the next keystroke finds it.** The editor's palette sends the colour
+/// the note already has when its ticked colour is tapped again, as
+/// Keep's palette lets a person do; that write applies nothing, and
+/// neither the count after it nor the keystroke after that decodes the
+/// row.
+#[test]
+fn a_colour_the_note_has_leaves_the_next_keystroke_decoding_nothing() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = an_open_note_on_the_account(&mut shell);
+    let yellow = || Command::SetColour {
+        note_id: note_id.clone(),
+        colour: Some("#FFD54F".to_owned()),
+    };
+    assert_eq!(send(&mut shell, yellow()), Reply::Done);
+    let before = shell.note_rows_decoded();
+
+    assert_eq!(send(&mut shell, yellow()), Reply::Done);
+    type_into(&mut shell, &note_id, "y");
+
+    assert_eq!(shell.note_rows_decoded() - before, 0);
 }
 
 /// **A transfer that leaves every picture's delivery as it was decodes

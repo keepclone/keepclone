@@ -161,10 +161,11 @@ impl<'a> Edited<'a> {
 /// (`core/doc/architecture/storage.md`).
 ///
 /// It is a cache of the **stored** bytes and never a second live
-/// document. A keystroke's merge takes it and puts back what it wrote;
-/// a seal that does not cut, the transfer's walk of the notes and the
-/// count of pictures not on this device read it in place, because each
-/// runs on every tick and the row's decode grows with the note
+/// document. A keystroke's merge takes it and puts back what it wrote,
+/// or, when it applied nothing, the document that still describes the
+/// row; a seal that does not cut, the transfer's walk of the notes and
+/// the count of pictures not on this device read it in place, because
+/// each runs on every tick and the row's decode grows with the note
 /// (`core/doc/architecture/sync.md`). A cutting seal, a pull, a fork, a
 /// compaction, a rebuild and a fetch build their own from the row. None
 /// of them has to remember to drop it, because a copy is only used where
@@ -235,7 +236,8 @@ pub(crate) struct KeptDocuments {
 impl KeptDocuments {
     /// The copy of `record_id` when `stored` is still the row it was
     /// decoded from. It is taken out, and comes back through
-    /// [`KeptDocuments::keep`] once the caller has written.
+    /// [`KeptDocuments::keep`] once the caller has written, or found it
+    /// had nothing to write.
     fn take(
         &mut self,
         record_id: &str,
@@ -248,7 +250,7 @@ impl KeptDocuments {
     }
 
     /// Keeps `document` as the decoding of `stored`, which the caller
-    /// has just written as the record's row.
+    /// has just written as the record's row, or found there and left.
     fn keep(
         &mut self,
         record_id: &str,
@@ -350,9 +352,6 @@ impl<'a> Kept<'a> {
     /// (`core/doc/architecture/document.md`, "A note reopened for editing
     /// takes its history in as updates"). A merge nobody reuses keeps the
     /// reader's decode.
-    ///
-    /// Asked only of a merge that applied something: one that applied
-    /// nothing keeps no copy, and the form would be built for nothing.
     fn held_as(
         &mut self,
         document: RecordDocument,
@@ -377,6 +376,33 @@ impl<'a> Kept<'a> {
         }
         if let Some(documents) = self.documents {
             documents.keep(record_id, stored, document);
+        }
+    }
+
+    /// Puts back the document of a merge that applied nothing and left
+    /// nothing waiting: it is still exactly the decode of `stored`, the
+    /// row the merge did not write, so it is the copy the next keystroke
+    /// and the next tick would otherwise decode afresh. One `decoded`
+    /// here is taken in for editing first, as an applying merge's is.
+    ///
+    /// A document that will not open for editing is not kept, and the
+    /// write still answers: it owes nothing, and the next merge decodes
+    /// the row and meets the same refusal there, where a write that
+    /// applies something answers it.
+    fn keep_unchanged(
+        mut self,
+        record_id: &str,
+        stored: Vec<u8>,
+        document: RecordDocument,
+        decoded: bool,
+    ) {
+        let held = if decoded {
+            self.held_as(document).ok()
+        } else {
+            Some(document)
+        };
+        if let Some(document) = held {
+            self.keep(record_id, stored, document);
         }
     }
 }
@@ -1197,9 +1223,10 @@ fn bring_due_forward(
 ///
 /// `kept` is the engine's copy of the document: the merge takes it when
 /// the record is open and the copy still describes the stored row, and
-/// leaves the document it wrote there for the next keystroke. Every
-/// writer of a record row anywhere else leaves a copy that no longer
-/// matches the row, which the next merge throws away.
+/// leaves its document there for the next keystroke — the one it wrote,
+/// or, when it applied nothing, the one that still describes the row.
+/// Every writer of a record row anywhere else leaves a copy that no
+/// longer matches the row, which the next merge throws away.
 ///
 /// A local edit's import never waits while the edited document descends
 /// from the row; one that would is refused with
@@ -1248,8 +1275,7 @@ pub(crate) fn merge_edit(
         .into());
     }
     if !imported.applied {
-        // Nothing applied and nothing waits: the write of a document
-        // that changed nothing. The taken copy is not put back.
+        kept.keep_unchanged(record_id, record.document, document, decoded_here);
         return Ok(false);
     }
     if decoded_here {
@@ -1484,12 +1510,33 @@ mod tests {
         assert!(note.body_pieces() <= 20);
     }
 
-    /// A write that applies nothing — a refresh of a note opened and only
-    /// read — keeps no copy, so it builds no editing form to throw away.
+    /// **A write that applies nothing to an open note keeps the document
+    /// it decoded, taken in for editing** — a refresh of a note opened and
+    /// only read is one. The next keystroke and the next tick read that
+    /// copy rather than the row, and the copy starts from few pieces, as
+    /// one an applying write keeps does.
     #[test]
-    fn a_write_that_applies_nothing_builds_no_editing_form() {
+    fn a_write_that_applies_nothing_keeps_an_open_notes_copy_for_editing() {
         let mut engine = an_engine();
-        let note = an_open_note(&mut engine);
+        let mut note = LoroDocument::new(engine.peer(), 1_700_000_000);
+        engine.write_note(NOTE, &note).unwrap();
+        typed(&mut engine, &mut note);
+        engine.open(NOTE);
+
+        engine.write_note(NOTE, &note).unwrap();
+
+        assert_eq!(engine.kept.opened_for_editing, 1);
+        let pieces = kept_pieces(&engine);
+        assert!(pieces <= 20, "the kept copy holds {pieces} pieces");
+    }
+
+    /// A record nobody holds open keeps no copy, so a write of it that
+    /// applies nothing builds no editing form to throw away.
+    #[test]
+    fn a_write_of_nothing_to_a_closed_note_builds_no_editing_form() {
+        let mut engine = an_engine();
+        let note = LoroDocument::new(engine.peer(), 1_700_000_000);
+        engine.write_note(NOTE, &note).unwrap();
 
         engine.write_note(NOTE, &note).unwrap();
 
@@ -1624,5 +1671,27 @@ mod tests {
         let answer = engine.write_note(NOTE, &edited);
 
         assert_refused_and_untouched(answer, &before, &stored(&mut engine));
+    }
+
+    /// **A refused edit leaves no copy behind.** The open note's copy
+    /// was taken for the refused merge and holds the part that waits; the
+    /// next write decodes the row instead, and what it stores is the
+    /// note's own text, none of the refused edit's.
+    #[test]
+    fn a_local_edit_refused_on_an_open_note_leaves_no_copy_to_merge_into() {
+        let mut engine = an_engine();
+        let mut note = a_settled_note(&mut engine);
+        engine.open(NOTE);
+        typed_at_the_end(&mut note, "k");
+        engine.write_note(NOTE, &note).unwrap();
+        let refused = engine.write_note(NOTE, &shallow_past(&note, None));
+        assert!(refused.is_err(), "answered {refused:?}");
+        let decoded = engine.documents_decoded();
+
+        typed_at_the_end(&mut note, "m");
+        engine.write_note(NOTE, &note).unwrap();
+
+        assert_eq!(engine.documents_decoded(), decoded + 1);
+        assert_eq!(text_of(&stored(&mut engine)), "km");
     }
 }

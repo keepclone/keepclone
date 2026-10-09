@@ -562,11 +562,9 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// fork reset never comes here: the refresh reopens it first.
     ///
     /// **Nothing is read, imported or written then**, and the copy stays
-    /// in its slot: a write with nothing to import applies nothing, a
-    /// write that applies nothing drops the copy, and every step of the
-    /// tick after it would then decode the open note
-    /// (`core/doc/architecture/application-api.md`, "A tick reads the
-    /// open note from the kept copy").
+    /// in its slot: reading the row decodes it, on every tick, to import
+    /// nothing (`core/doc/architecture/application-api.md`, "A tick reads
+    /// the open note from the kept copy").
     fn nothing_reached(&mut self, id: &str) -> Result<bool, AccountError> {
         let Some(session) = self.open_notes.get(id) else {
             return Ok(false);

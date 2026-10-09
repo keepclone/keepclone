@@ -701,7 +701,9 @@ note row the engine makes; the tests assert on those rather than on a
 time.
 
 **It is a cache of the stored bytes and never a second live document.**
-Only a keystroke's merge takes it out and puts back what it wrote.
+Only a keystroke's merge takes it out. It puts back what it wrote, or,
+when it applied nothing, the document it holds, which is still the
+decode of the row it did not write.
 Everything else that reads it reads it in place and never writes into
 it, so *A seal never reads the live session*
 ([`application-api.md`](application-api.md)) holds, and so does what
@@ -713,15 +715,26 @@ of another record takes the slot. The cost of that is a decode, which is
 what a write of an unopened record pays anyway.
 
 **The copy is opened for editing.** A merge that decodes an open
-record's row and applies something takes it in with `for_editing`
-before it keeps it. Loro keeps each keystroke's delta as a piece of
-body text of its own, so the copy grows a piece a keystroke in any
-form; decoded the way a reader decodes, it would also carry every
-piece the row took in earlier sessions, and write them all back
+record's row takes it in with `for_editing` before it keeps it. Loro
+keeps each keystroke's delta as a piece of body text of its own, so
+the copy grows a piece a keystroke in any form; decoded the way a
+reader decodes, it would also carry every piece the row took in
+earlier sessions, and write them all back
 ([`document.md`](document.md), "A note reopened for editing takes its
-history in as updates"). A merge that applied nothing keeps no copy
-and builds no editing form; a merge of a record nobody holds open
-keeps the reader's decode, since its document is thrown away.
+history in as updates"). A merge of a record nobody holds open keeps
+the reader's decode, since its document is thrown away.
+
+**A merge that applied nothing keeps its document too.** Nothing
+applied and nothing waiting means the document is still the decode of
+the row, which the merge did not write; a merge left waiting is
+refused before this and keeps nothing. Two writes reach it on an open
+note. A command that changes nothing, such as the colour the note
+already has, would otherwise empty the slot, so the next keystroke
+decodes the row. And a note opened and not typed into, or one a pull
+just wrote, has no copy describing its row until a write keeps one:
+the refresh's write is that write, so the tick after it reads the copy.
+A document `for_editing` refuses is not kept, and the write still
+answers that it changed nothing.
 
 **Every step a sync tick runs reads the copy, under the same byte
 compare.** The tick is a sync pass and a transfer pass every five
