@@ -20,7 +20,8 @@ lib/notes/editor/
   note_pictures.dart         the collage above the title, the viewer
                              pushed over it, a pick attached
   relative_time.dart         "3 hours ago": the one way the app says
-                             how long ago, which sync's words reach
+                             how long ago, and "Sep 12" past a week;
+                             sync's words and the devices screen reach it
   input/                     the mapping, and nothing else
   drag/                      the drag as a value, and the handle
   widgets/                   the bars, the chips, the picker, a row,
@@ -92,6 +93,10 @@ this slice — the set-aside card's *Open note* pushes the screen, and
 its "Last synced …" says time through `relative_time.dart`, the words
 the more sheet's "Edited …" and "Deleted …" say it in — so the edge
 runs one way.
+
+`auth` reaches `relative_time.dart` too: the devices screen says when
+a device was last seen, and a key created and last used, with
+`relativeTimeOrDate`. Nothing here reaches `auth`.
 
 `labels`, through `open_label_sheet.dart` and `label_words.dart` and
 nothing under them: a label chip and the more sheet's `Labels` open

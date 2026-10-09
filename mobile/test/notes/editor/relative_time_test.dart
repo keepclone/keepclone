@@ -8,6 +8,14 @@ final _now = DateTime.utc(2031, 5, 17, 12);
 String _said(Duration elapsed) =>
     relativeTime(_now.subtract(elapsed).millisecondsSinceEpoch, _now);
 
+/// Noon, local: a date said of an instant near it is the same day on a
+/// host in any time zone.
+final _localNow = DateTime(2031, 5, 17, 12);
+
+/// What [relativeTimeOrDate] says of [when], against [_localNow].
+String _saidOf(DateTime when) =>
+    relativeTimeOrDate(when.millisecondsSinceEpoch, _localNow);
+
 void main() {
   group('under a minute, or ahead of the clock, is just now', () {
     test('59 seconds ago', () {
@@ -38,6 +46,34 @@ void main() {
 
     test('two days is plural', () {
       check(_said(const Duration(days: 2))).equals('2 days ago');
+    });
+  });
+
+  group('under a week the words, from a week on the local date', () {
+    test('six days and 23 hours still says how long ago', () {
+      final when = _localNow.subtract(const Duration(days: 6, hours: 23));
+
+      check(_saidOf(when)).equals('6 days ago');
+    });
+
+    test('seven days says the month and the day', () {
+      final when = _localNow.subtract(const Duration(days: 7));
+
+      check(_saidOf(when)).equals('May 10');
+    });
+
+    test('earlier in the same year has no year', () {
+      check(_saidOf(DateTime(2031, 1, 2, 12))).equals('Jan 2');
+    });
+
+    test('another year carries its year', () {
+      check(_saidOf(DateTime(2030, 12, 31, 12))).equals('Dec 31, 2030');
+    });
+
+    test('an instant in the future is just now', () {
+      final when = _localNow.add(const Duration(days: 30));
+
+      check(_saidOf(when)).equals('just now');
     });
   });
 }

@@ -4,6 +4,7 @@ import '../core/core_account.dart';
 import '../core/core_bindings.dart';
 import '../core/core_client.dart';
 import '../core/core_notes.dart';
+import '../notes/editor/relative_time.dart';
 import '../shared/confirm_step.dart';
 import '../shared/trouble_panel.dart';
 import 'recovery_kit_dialog.dart';
@@ -21,11 +22,16 @@ class DevicesScreen extends StatefulWidget {
   const DevicesScreen({
     required this.core,
     this.crossing = const SecretCrossing(),
+    this.now,
     super.key,
   });
 
   final CoreClient core;
   final SecretCrossing crossing;
+
+  /// The clock the rows' times are said against; the system's when
+  /// null. A test pins it so "3 days ago" does not move under it.
+  final DateTime Function()? now;
 
   @override
   State<DevicesScreen> createState() => _DevicesScreenState();
@@ -198,6 +204,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     final devices = _devices;
     final keys = _keys;
     final couldNotRead = _couldNotRead;
+    final now = (widget.now ?? DateTime.now)();
     return Scaffold(
       appBar: AppBar(title: const Text('Devices')),
       body: SafeArea(
@@ -213,6 +220,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
               for (final device in listed)
                 _DeviceTile(
                   device: device,
+                  now: now,
                   onRename: () => _rename(device),
                   onRevoke: () => _revoke(device),
                   // This device signs itself out from the account
@@ -228,7 +236,11 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     'until you revoke it.',
               ),
               for (final key in minted)
-                _ApiKeyTile(apiKey: key, onRevoke: () => _revokeKey(key)),
+                _ApiKeyTile(
+                  apiKey: key,
+                  now: now,
+                  onRevoke: () => _revokeKey(key),
+                ),
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: FilledButton.tonal(
@@ -294,12 +306,14 @@ class _NameADeviceState extends State<_NameADevice> {
 class _DeviceTile extends StatelessWidget {
   const _DeviceTile({
     required this.device,
+    required this.now,
     required this.onRename,
     required this.onRevoke,
     required this.onSignOut,
   });
 
   final Device device;
+  final DateTime now;
   final VoidCallback onRename;
   final VoidCallback onRevoke;
   final VoidCallback onSignOut;
@@ -309,13 +323,12 @@ class _DeviceTile extends StatelessWidget {
     final shown =
         device.name ?? (device.current ? 'This device' : 'Unnamed device');
     final action = device.current ? 'Sign out' : 'Remove';
+    final seen = _said(device.lastSeenAt, now);
     return ListTile(
       leading: const Icon(Icons.devices_outlined),
       title: Text(shown),
       subtitle: Text(
-        device.current
-            ? 'This device · last seen ${device.lastSeenAt}'
-            : 'Last seen ${device.lastSeenAt}',
+        device.current ? 'This device · last seen $seen' : 'Last seen $seen',
       ),
       onTap: onRename,
       trailing: IconButton(
@@ -328,28 +341,51 @@ class _DeviceTile extends StatelessWidget {
 }
 
 class _ApiKeyTile extends StatelessWidget {
-  const _ApiKeyTile({required this.apiKey, required this.onRevoke});
+  const _ApiKeyTile({
+    required this.apiKey,
+    required this.now,
+    required this.onRevoke,
+  });
 
   final ApiKey apiKey;
+  final DateTime now;
   final VoidCallback onRevoke;
 
   @override
   Widget build(BuildContext context) {
     final lastUsed = apiKey.lastUsedAt;
+    final created = _said(apiKey.createdAt, now);
     return ListTile(
       leading: const Icon(Icons.key_outlined),
-      title: Text('Created ${apiKey.createdAt}'),
-      subtitle: Text(lastUsed == null ? 'Not used yet' : 'Last used $lastUsed'),
+      title: Text('Created $created'),
+      subtitle: Text(
+        lastUsed == null ? 'Not used yet' : 'Last used ${_said(lastUsed, now)}',
+      ),
       trailing: IconButton(
         icon: Icon(
           Icons.delete_outline,
-          semanticLabel: 'Revoke the key created ${apiKey.createdAt}',
+          semanticLabel: 'Revoke the key created $created',
         ),
         tooltip: 'Revoke',
         onPressed: onRevoke,
       ),
     );
   }
+}
+
+/// A time the server stamped, said as [relativeTimeOrDate] says it, or
+/// as it came when it does not parse.
+///
+/// The core hands these stamps over as the server's text on purpose:
+/// nothing in it reads a time, so the parse is the shell's, and here in
+/// the one screen that shows them. `T042`'s conversion of the core's
+/// times into the shell's type is where it would move. Text that does
+/// not parse is still the server's own words, and of more use to a
+/// person than an error.
+String _said(String stamp, DateTime now) {
+  final when = DateTime.tryParse(stamp);
+  if (when == null) return stamp;
+  return relativeTimeOrDate(when.millisecondsSinceEpoch, now);
 }
 
 class _SectionHeader extends StatelessWidget {

@@ -11,24 +11,44 @@ import '../support/core_harness.dart';
 import '../support/fake_core_client.dart';
 import '../support/withholding_core.dart';
 
-const _thisDevice = Device(
+/// Noon, local, where every test's clock stands: a date said of an
+/// instant set in local time is the same day on a host in any zone.
+final _now = DateTime(2026, 10, 9, 12);
+
+/// [when] as the server writes it: UTC, to the microsecond, with a `Z`.
+String _wire(DateTime when) => when.toUtc().toIso8601String();
+
+final _thisDevice = Device(
   id: 'row-1',
   deviceId: 'device-1',
-  createdAt: '2026-09-01',
-  lastSeenAt: '2026-09-21',
+  createdAt: _wire(DateTime(2026, 9, 1, 12)),
+  lastSeenAt: _wire(
+    _now.subtract(const Duration(minutes: 3, microseconds: 482913)),
+  ),
   current: true,
 );
 
-const _otherDevice = Device(
+final _otherDevice = Device(
   id: 'row-2',
   deviceId: 'device-2',
   name: 'Pixel 8',
-  createdAt: '2026-09-02',
-  lastSeenAt: '2026-09-20',
+  createdAt: _wire(DateTime(2026, 9, 2, 12)),
+  lastSeenAt: _wire(
+    _now.subtract(const Duration(hours: 1, microseconds: 120004)),
+  ),
   current: false,
 );
 
-const _key = ApiKey(id: 'key-1', createdAt: '2026-09-02');
+final _key = ApiKey(
+  id: 'key-1',
+  createdAt: _wire(DateTime(2026, 5, 2, 9, 12, 40, 120, 4)),
+);
+
+final _usedKey = ApiKey(
+  id: 'key-2',
+  createdAt: _wire(DateTime(2025, 9, 12, 12)),
+  lastUsedAt: _wire(_now.subtract(const Duration(hours: 2))),
+);
 
 void main() {
   testWidgets('the account lists its devices and its keys', (tester) async {
@@ -36,8 +56,83 @@ void main() {
 
     expect(find.text('This device'), findsOneWidget);
     expect(find.text('Pixel 8'), findsOneWidget);
-    expect(find.text('Created 2026-09-02'), findsOneWidget);
+    expect(find.text('Created May 2'), findsOneWidget);
     expect(find.text('Not used yet'), findsOneWidget);
+  });
+
+  group('the times on the rows', () {
+    testWidgets('a stamp as the server writes it says how long ago', (
+      tester,
+    ) async {
+      final seen = Device(
+        id: 'row-3',
+        deviceId: 'device-3',
+        name: 'Old tablet',
+        createdAt: '2026-01-04T08:00:00.000001Z',
+        lastSeenAt: '2026-10-08T14:03:11.482913Z',
+        current: false,
+      );
+
+      await _pump(
+        tester,
+        listed: [seen],
+        now: DateTime.utc(2026, 10, 9, 15, 3, 11),
+      );
+
+      expect(find.text('Last seen 1 day ago'), findsOneWidget);
+    });
+
+    testWidgets('a device seen an hour ago, and this one minutes ago', (
+      tester,
+    ) async {
+      await _pump(tester);
+
+      expect(find.text('Last seen 1 hour ago'), findsOneWidget);
+      expect(
+        find.text('This device · last seen 3 minutes ago'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a key from another year says its date with the year, and '
+        'when it was last used', (tester) async {
+      await _pump(tester);
+
+      expect(find.text('Created Sep 12, 2025'), findsOneWidget);
+      expect(find.text('Last used 2 hours ago'), findsOneWidget);
+    });
+
+    testWidgets('the revoke button says the date the key was created', (
+      tester,
+    ) async {
+      await _pump(tester);
+
+      expect(
+        find.bySemanticsLabel('Revoke the key created May 2'),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel('Revoke the key created Sep 12, 2025'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a stamp that does not parse is shown as it came', (
+      tester,
+    ) async {
+      const unread = Device(
+        id: 'row-3',
+        deviceId: 'device-3',
+        name: 'Old tablet',
+        createdAt: 'sometime',
+        lastSeenAt: 'a while back',
+        current: false,
+      );
+
+      await _pump(tester, listed: [unread]);
+
+      expect(find.text('Last seen a while back'), findsOneWidget);
+    });
   });
 
   testWidgets('a device is named by the installation it is', (tester) async {
@@ -176,9 +271,7 @@ void main() {
         tester,
         revokeApiKey: const Failure.noSuchApiKey(keyId: 'key-1'),
       );
-      await tester.tap(
-        find.bySemanticsLabel('Revoke the key created 2026-09-02'),
-      );
+      await tester.tap(find.bySemanticsLabel('Revoke the key created May 2'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Revoke'));
       await tester.pumpAndSettle();
@@ -371,6 +464,8 @@ final class _Crossing implements SecretCrossing {
 Future<FakeCoreClient> _pump(
   WidgetTester tester, {
   Failure? devices,
+  List<Device>? listed,
+  DateTime? now,
   Failure? revokeDevice,
   Failure? revokeApiKey,
   Failure? recoveryKit,
@@ -387,10 +482,10 @@ Future<FakeCoreClient> _pump(
         message: 'the thread that owned the session is gone',
       ),
       Command_Devices() when devices != null => Reply.refused(failure: devices),
-      Command_Devices() => const Reply.devices(
-        devices: [_thisDevice, _otherDevice],
+      Command_Devices() => Reply.devices(
+        devices: listed ?? [_thisDevice, _otherDevice],
       ),
-      Command_ApiKeys() => const Reply.apiKeys(keys: [_key]),
+      Command_ApiKeys() => Reply.apiKeys(keys: [_key, _usedKey]),
       Command_RevokeDevice() when revokeDevice != null => Reply.refused(
         failure: revokeDevice,
       ),
@@ -418,6 +513,7 @@ Future<FakeCoreClient> _pump(
   final screen = DevicesScreen(
     core: mintAfter == null ? core : mint,
     crossing: _Crossing(),
+    now: () => now ?? _now,
   );
   final harness = CoreHarness(core: core);
   if (!overAPage) {

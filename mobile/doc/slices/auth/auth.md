@@ -47,7 +47,15 @@ about the account — and the core has no verdict for it.
 
 `core`, through `mobile/lib/core/**`, and `shared`, through the one
 question every account step asks, the panel for a read that failed
-and the signed-out sentence. Nothing here names
+and the signed-out sentence.
+
+`editor`, through `relative_time.dart` alone: the devices screen says
+"Last seen 3 days ago" or "Created Sep 12" in the words "Last synced
+…" uses. The core hands the server's stamps over as text, so the
+screen parses them before it says them; text that does not parse is
+shown as it came.
+
+Nothing here names
 `package:keepclone_core`, opens a socket, holds a key, or reads the
 keystore: the core's `SecureStore` port does that, filled once in
 `main()`.

@@ -27,6 +27,16 @@ may_depend_on:
       failed. The words of each question stay here; `shared` spells no
       account sentence but the signed-out one.
 
+  - slice: editor
+    via:
+      - mobile/lib/notes/editor/relative_time.dart
+    why: >
+      The devices screen says when a device was last seen and when a
+      key was created and last used through the one way the app says
+      how long ago, as "Last synced …" and "Edited …" do, so the words
+      cannot drift. The parse of the server's stamp stays here; the
+      editor reaches nothing of this slice.
+
 approved_exceptions: []
 
 doc:
