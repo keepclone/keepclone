@@ -3,16 +3,18 @@
 //! device's, which live in its own rows and reach nobody else.
 //!
 //! **No shell reaches a setting by a string key.** A key is a name two
-//! layers have to agree on without a compiler between them, and the one
-//! that decides which notes the trash shows is not a place for that.
-//! This device's own settings are `meta` rows under a name, and each name
-//! is a [`DeviceSettingKey`] carrying the type its row holds, so a row
-//! read or written as another setting's type does not compile.
+//! layers have to agree on without a compiler between them. This
+//! device's own settings are `meta` rows under a name, and each name is a
+//! [`DeviceSettingKey`] carrying the type its row holds, so a row read or
+//! written as another setting's type does not compile.
 //!
 //! A number is bounded rather than drawn from a closed set: the core
-//! refuses nothing a person could sensibly mean, and which three windows
-//! and which four cadences a screen offers stays the shell's menu. Adding
-//! a fifth must not be a change to the core.
+//! refuses nothing a person could sensibly mean, and which four cadences
+//! a screen offers stays the shell's menu. Adding a fifth must not be a
+//! change to the core.
+//!
+//! How long the trash keeps a note is not here: it is no setting
+//! (ADR-0013, [`super::Command::TrashWindow`]).
 
 use std::marker::PhantomData;
 
@@ -24,9 +26,7 @@ use super::messages::{
     AccountSettings, DeviceSettings, Failure, NoteLayout, Reply, Settings,
     ViewSort,
 };
-use super::views::Standing;
 use super::{Application, refusal};
-use crate::account::trash_window_start;
 
 /// One of this device's `meta` rows, and the type its value is written
 /// as.
@@ -62,12 +62,6 @@ const DEFAULT_NOTE_SORT: ViewSort = ViewSort::LastEdited {
 /// the one Keep and the shipped client open on.
 const DEFAULT_NOTE_LAYOUT: NoteLayout = NoteLayout::Grid;
 
-/// A trash window of no days would take a note away the moment it was
-/// trashed, which is not a trash; past a year it is a window nothing
-/// would ever act on.
-const LEAST_TRASH_WINDOW_DAYS: i64 = 1;
-const MOST_TRASH_WINDOW_DAYS: i64 = 365;
-
 /// A cadence of no seconds seals on every keystroke, and an hour is
 /// longer than an edit may sit on one device while the app is open.
 const LEAST_SNAPSHOT_CADENCE_SECONDS: i64 = 1;
@@ -86,23 +80,6 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                     note_sort: self.note_sort(),
                     note_layout: self.note_layout(),
                 },
-            },
-        }
-    }
-
-    pub(super) fn set_trash_window_days(&mut self, days: u32) -> Reply {
-        let days = match bounded(
-            days,
-            LEAST_TRASH_WINDOW_DAYS,
-            MOST_TRASH_WINDOW_DAYS,
-        ) {
-            Ok(days) => days,
-            Err(failure) => return Reply::Refused { failure },
-        };
-        match self.account.set_trash_window_days(days) {
-            Ok(()) => Reply::Done,
-            Err(error) => Reply::Refused {
-                failure: refusal(error),
             },
         }
     }
@@ -171,46 +148,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
-    /// How many notes a window of `days` would stop showing that the one
-    /// in force still shows.
-    ///
-    /// **Nothing under the current window counts**, however long the
-    /// proposed one is: the warning a settings screen draws is about what
-    /// shortening it takes away, and a longer window takes nothing.
-    pub(super) fn trash_due_under(&mut self, days: u32) -> Reply {
-        let days = match bounded(
-            days,
-            LEAST_TRASH_WINDOW_DAYS,
-            MOST_TRASH_WINDOW_DAYS,
-        ) {
-            Ok(days) => days,
-            Err(failure) => return Reply::Refused { failure },
-        };
-        let showing_after = self.trash_window_start();
-        let proposed_after = trash_window_start(self.account.seconds(), days);
-        let listings = match self.account.notes() {
-            Ok(listings) => listings,
-            Err(error) => {
-                return Reply::Refused {
-                    failure: refusal(error),
-                };
-            }
-        };
-        let count = listings
-            .iter()
-            .filter_map(|listing| Standing::of(&listing.note).trashed_at)
-            .filter(|at| *at >= showing_after && *at < proposed_after)
-            .count();
-        Reply::TrashDueUnder {
-            count: u32::try_from(count).unwrap_or(u32::MAX),
-        }
-    }
-
     /// The order this device draws its list in.
     ///
-    /// **A value this build cannot read falls back rather than refusing**
-    /// — the same rule the trash window follows. A list drawn in the
-    /// wrong order is a nuisance; a list that will not draw is not.
+    /// **A value this build cannot read falls back rather than refusing.**
+    /// A list drawn in the wrong order is a nuisance; a list that will not
+    /// draw is not.
     pub(super) fn note_sort(&mut self) -> ViewSort {
         self.device_setting(&NOTE_SORT).unwrap_or(DEFAULT_NOTE_SORT)
     }
@@ -235,14 +177,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     fn account_settings(&mut self) -> Result<AccountSettings, Failure> {
-        let trash_window_days =
-            self.account.trash_window_days().map_err(refusal)?;
         let snapshot_cadence_seconds =
             self.account.snapshot_cadence_seconds().map_err(refusal)?;
         let recovery_kit_saved =
             self.account.recovery_kit_saved().map_err(refusal)?;
         Ok(AccountSettings {
-            trash_window_days: narrow(trash_window_days),
             snapshot_cadence_seconds: narrow(snapshot_cadence_seconds),
             recovery_kit_saved,
         })

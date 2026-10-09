@@ -4,7 +4,6 @@ use crate::model::Timestamp;
 
 const LABELS_RECORD_ID: &str = "labels_record_id";
 const DEVICES_RECORD_ID: &str = "devices_record_id";
-const TRASH_WINDOW_DAYS: &str = "trash_window_days";
 const SNAPSHOT_CADENCE_SECONDS: &str = "snapshot_cadence_seconds";
 const RECOVERY_KIT_SAVED: &str = "recovery_kit_saved";
 
@@ -15,13 +14,15 @@ const RECOVERY_KIT_SAVED: &str = "recovery_kit_saved";
 /// nothing, and choosing the value already in force writes nothing, so an
 /// account that never changed a setting has no settings record to point
 /// at (`doc/security.md`).
+///
+/// **How long the trash keeps a note is no setting**: it is Keep's seven
+/// days, fixed, and a notes rule (ADR-0013). A record that still carries
+/// a `trash_window_days` key is read past and never written.
 pub struct Settings {
     record: MapRecord,
 }
 
 impl Settings {
-    /// Days a trashed note is kept when the account never said.
-    pub const DEFAULT_TRASH_WINDOW_DAYS: i64 = 7;
     /// Seconds a record stays quiet before it is sealed, when the account
     /// never said.
     pub const DEFAULT_SNAPSHOT_CADENCE_SECONDS: i64 = 5;
@@ -67,36 +68,6 @@ impl Settings {
         at: Timestamp,
     ) -> Result<String, DocumentError> {
         self.adopt(DEVICES_RECORD_ID, candidate, at)
-    }
-
-    pub fn trash_window_days(&self) -> i64 {
-        self.integer(TRASH_WINDOW_DAYS)
-            .unwrap_or(Self::DEFAULT_TRASH_WINDOW_DAYS)
-    }
-
-    /// The window as the record stores it: `None` when no device chose
-    /// one, `Some(None)` for a value that is not a number of days.
-    ///
-    /// [`Settings::trash_window_days`] answers the week for both, which
-    /// is right for what a view hides and wrong for what a purge
-    /// destroys: a value this build cannot read may be a longer window.
-    pub fn stored_trash_window_days(&self) -> Option<Option<i64>> {
-        match self.record.get(TRASH_WINDOW_DAYS)? {
-            MapValue::Integer(days) => Some(Some(days)),
-            _ => Some(None),
-        }
-    }
-
-    pub fn set_trash_window_days(
-        &mut self,
-        days: i64,
-        at: Timestamp,
-    ) -> Result<(), DocumentError> {
-        if days == self.trash_window_days() {
-            return Ok(());
-        }
-        self.record
-            .set(TRASH_WINDOW_DAYS, Some(MapValue::Integer(days)), at)
     }
 
     pub fn snapshot_cadence_seconds(&self) -> i64 {
@@ -160,9 +131,6 @@ impl Settings {
                 }
                 (DEVICES_RECORD_ID, Some(MapValue::Text(id))) => {
                     self.adopt_devices_record_id(id, at)?;
-                }
-                (TRASH_WINDOW_DAYS, Some(MapValue::Integer(days))) => {
-                    self.set_trash_window_days(*days, at)?;
                 }
                 (SNAPSHOT_CADENCE_SECONDS, Some(MapValue::Integer(sec))) => {
                     self.set_snapshot_cadence_seconds(*sec, at)?;

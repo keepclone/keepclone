@@ -1,4 +1,4 @@
-//! A delete forever, or the trash's own sweep, owed on the phone while
+//! A delete forever, or the trash's own emptying, owed on the phone while
 //! the laptop restores the note: the phone's delete is refused, and the
 //! note comes back to it as the account has it — on both devices, with
 //! its pictures, and with nothing to tell it from a restore pulled
@@ -17,8 +17,8 @@ use keepclone_core::application::{
 use keepclone_core::{Application, Note};
 use keepclone_sync::Method;
 use two_devices::{
-    CADENCE, DAY, Shell, TwoDevices, attach, ids, lifecycle, open_view, send,
-    sync, titled_note, transfer,
+    CADENCE, DAY, Shell, TwoDevices, attach, ids, lifecycle, open_view,
+    schedule, send, sync, titled_note, transfer,
 };
 
 const WEEK: i64 = 7 * DAY;
@@ -120,8 +120,24 @@ fn a_trashed_note_with_two_pictures(devices: &TwoDevices) -> Arranged {
 #[derive(Clone, Copy)]
 enum Owed {
     DeleteForever,
-    /// The trash's window ran out at the end of a pass.
-    Sweep,
+    /// The note's seven days in the trash ran out while the phone could
+    /// not reach the server, and its clock emptied the trash.
+    EmptiedOffline,
+}
+
+/// The phone, with no network, at the instant its schedule names for the
+/// trash: the emptying takes the note, and nothing is asked of anyone.
+fn emptied_offline(devices: &TwoDevices, phone: &mut Shell) {
+    devices.server.set_unreachable(true);
+    devices.clock.advance(WEEK + SECOND);
+    devices.server.clear_requests();
+    let named = schedule(phone).next_trash_due_at;
+    assert!(named.is_some_and(|at| at <= devices.clock.millis()));
+    assert_eq!(send(phone, Command::EmptyDueTrash), Reply::Done);
+    assert!(view(phone, ViewFilter::Trash).is_empty());
+    let asked = devices.server.requests();
+    assert!(asked.is_empty(), "the emptying asked {asked:?}");
+    devices.server.set_unreachable(false);
 }
 
 /// The phone owes the delete, its process maybe ending meanwhile; the
@@ -141,11 +157,7 @@ fn the_race(
     } = arranged;
     match owed {
         Owed::DeleteForever => delete_forever(&mut phone, &note_id),
-        Owed::Sweep => {
-            devices.clock.advance(WEEK + SECOND);
-            assert_eq!(sync(&mut phone), PassOutcome::Completed);
-            assert!(view(&mut phone, ViewFilter::Trash).is_empty());
-        }
+        Owed::EmptiedOffline => emptied_offline(devices, &mut phone),
     }
     devices.server.clear_requests();
     // The free runs while the delete is owed: the picture only the phone
@@ -206,9 +218,12 @@ fn a_delete_forever_raced_by_a_restore_leaves_the_note_on_both_devices() {
     back_on_both_with_its_pictures(Owed::DeleteForever, false);
 }
 
+/// **The proof that an offline emptying racing a restore is safe**: the
+/// phone empties with no network, the laptop restores, and the phone's
+/// one delete is refused when it is back.
 #[test]
-fn a_sweep_raced_by_a_restore_leaves_the_note_on_both_devices() {
-    back_on_both_with_its_pictures(Owed::Sweep, false);
+fn an_offline_emptying_raced_by_a_restore_leaves_the_note_on_both_devices() {
+    back_on_both_with_its_pictures(Owed::EmptiedOffline, false);
 }
 
 #[test]
@@ -217,8 +232,8 @@ fn a_delete_forever_owed_across_an_exit_flush_leaves_the_note_on_both() {
 }
 
 #[test]
-fn a_sweep_owed_across_an_exit_flush_leaves_the_note_on_both() {
-    back_on_both_with_its_pictures(Owed::Sweep, true);
+fn an_offline_emptying_owed_across_an_exit_flush_leaves_the_note_on_both() {
+    back_on_both_with_its_pictures(Owed::EmptiedOffline, true);
 }
 
 /// What the phone shows of the note that came back is what a third

@@ -146,9 +146,23 @@ pub enum Command {
     /// yet, else the next pass's. On an account that is not full the
     /// pass sends what `SyncPass` sends, and reads nothing.
     SyncNow,
-    /// How long the trash keeps a note, in days (ADR-0013). Asked of the
-    /// core rather than compiled into a shell.
+    /// How long the trash keeps a note, in days: Keep's seven, the same
+    /// on every device and no setting (ADR-0013). Asked of the core
+    /// rather than compiled into a shell.
     TrashWindow,
+    /// Deletes from this device, for good, every note whose days in the
+    /// trash are up: what the shell sends at
+    /// [`Schedule::next_trash_due_at`]. It needs no network and runs on
+    /// an account no pass runs for; each note's `DELETE` goes with the
+    /// next pass that reaches the server, and a restore made elsewhere
+    /// meanwhile has it refused and the note fetched back.
+    ///
+    /// A note an editor holds open is left until it is closed, and one
+    /// this device holds a row of it cannot read yet (ADR-0024) until
+    /// that row applies. Answers `Done`, also when nothing was due; the
+    /// views follow as after any write. A [`Command::Start`] empties the
+    /// trash the same way.
+    EmptyDueTrash,
     /// Opens the editor's session over the note: the undo stack and the
     /// anchors live from here until [`Command::CloseNote`]. A note
     /// already open answers `Done` and keeps the session it has — there
@@ -358,9 +372,6 @@ pub enum Command {
     /// Every setting, with the type saying which half is the account's
     /// and which this device's.
     Settings,
-    SetTrashWindowDays {
-        days: u32,
-    },
     SetSnapshotCadenceSeconds {
         seconds: u32,
     },
@@ -378,12 +389,6 @@ pub enum Command {
     /// raised.
     SetNoteLayout {
         layout: NoteLayout,
-    },
-    /// How many notes a trash window of `days` would stop showing that
-    /// the one in force still shows — what a settings screen warns with
-    /// before it shortens the window.
-    TrashDueUnder {
-        days: u32,
     },
     /// The labels a screen lists: the active ones and the trashed ones,
     /// in the order a reader expects. An alias is not a label a screen
@@ -702,9 +707,6 @@ pub enum Reply {
     },
     Settings {
         settings: Settings,
-    },
-    TrashDueUnder {
-        count: u32,
     },
     Labels {
         labels: Vec<Label>,
@@ -1251,12 +1253,12 @@ pub enum LifecycleEvent {
 }
 
 /// When the core wants each of its two passes sent, whether a record
-/// pass is running, and when its own answer changes although nothing
-/// happened.
+/// pass is running, when its own answer changes although nothing
+/// happened, and when the trash is next due to be emptied.
 ///
-/// **Three absolute instants and no duration.** Anything that moves with
-/// the clock is kept off the status so a five-second republish is a
-/// no-op (ADR-0032 §7); a timestamp is stable and the shell subtracts.
+/// **Absolute instants and no duration.** Anything that moves with the
+/// clock is kept off the status so a five-second republish is a no-op
+/// (ADR-0032 §7); a timestamp is stable and the shell subtracts.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
 )]
@@ -1282,6 +1284,20 @@ pub struct Schedule {
     /// When the core's own answer changes with nothing happening: the
     /// activity floor lapsing, or the stale or the stuck boundary.
     pub next_status_change_at: Option<i64>,
+    /// When the core wants [`Command::EmptyDueTrash`] sent, in Unix
+    /// millis: the millisecond the next note's days in the trash are up,
+    /// which is when the trash view stops showing it. `None` while no
+    /// note would be taken — a note held open or held in the quarantine
+    /// is not counted until it is closed or its row applies.
+    ///
+    /// **Named whatever the account's state and the shell's lifecycle**:
+    /// emptying the trash needs no pass, so an account told to upgrade
+    /// or signed out still names it. A note already past its days is
+    /// named at the instant the core read it, and always after the last
+    /// emptying, so a shell that fires an instant once still sends it;
+    /// after an emptying that failed, no earlier than a pass's interval
+    /// later.
+    pub next_trash_due_at: Option<i64>,
 }
 
 /// What the app says about sync (ADR-0032), on two axes with the
@@ -1751,8 +1767,6 @@ pub struct Settings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountSettings {
-    /// Days the trash keeps a note (ADR-0013).
-    pub trash_window_days: u32,
     /// Seconds a record stays quiet before it is sealed (ADR-0016).
     pub snapshot_cadence_seconds: u32,
     /// Whether some device recorded the recovery kit as saved.

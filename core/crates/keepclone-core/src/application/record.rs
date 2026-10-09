@@ -13,10 +13,12 @@
 //! arrived   the next step: its transactions, the open notes brought up
 //!           to what it stored, its events and its activity, and the
 //!           next call or the end: PassFinished, last
-//! end       a pass that ended Completed sweeps the trash in one
-//!           transaction before its events are built, so the end's
-//!           reprojection already reflects it (ADR-0013)
 //! ```
+//!
+//! **A pass does not empty the trash**; the core's clock does
+//! (`trash.rs`). A step that applied rows, and a pass's end, only mark
+//! the trash's instant to be read again: a pull may bring a note trashed
+//! long ago elsewhere, a restore, or a row the quarantine releases.
 //!
 //! **Every step ends in the open notes' refresh**, with no wait between
 //! the transaction and it: a page that rewrote an open note is merged
@@ -203,27 +205,13 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     /// A pass that ran to its end, recorded as the attempt the status
-    /// reads — refused, when one of its refreshes failed or its sweep did.
-    ///
-    /// **A pass that pulled to the end sweeps the trash**
-    /// ([`crate::account::Account::sweep_trash`]), here and nowhere else:
-    /// it reads the account as the pull just left it, so a restore made
-    /// elsewhere is seen before anything is swept (one held in the
-    /// quarantine keeps its note out of the sweep), and the deletes go at
-    /// the next pass's first steps. A pass that did not reach the end has
-    /// not seen such a restore, and the exit flush, which is not this
-    /// path, sends no record deletes at all.
+    /// reads — refused, when one of its refreshes failed.
     fn record_ended(
         &mut self,
         outcome: PassOutcome,
         refresh_failed: Option<AccountError>,
     ) -> PassEnded {
         if let Some(error) = refresh_failed {
-            return self.record_refused(error);
-        }
-        if outcome == PassOutcome::Completed
-            && let Err(error) = self.account.sweep_trash()
-        {
             return self.record_refused(error);
         }
         let outcome = outcome_of(outcome);
@@ -249,6 +237,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     fn record_events(&mut self, reproject: bool) -> Vec<CoreEvent> {
         let mut events = Vec::new();
         if reproject {
+            self.trash_due_may_move();
             events.extend(self.reproject(Origin::Remote));
         }
         events.extend(self.changed_notes(Origin::Remote));

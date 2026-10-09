@@ -13,9 +13,6 @@ part 'messages.freezed.dart';
 
 /// What every device on the account reads.
 class AccountSettings {
-  /// Days the trash keeps a note (ADR-0013).
-  final int trashWindowDays;
-
   /// Seconds a record stays quiet before it is sealed (ADR-0016).
   final int snapshotCadenceSeconds;
 
@@ -23,23 +20,19 @@ class AccountSettings {
   final bool recoveryKitSaved;
 
   const AccountSettings({
-    required this.trashWindowDays,
     required this.snapshotCadenceSeconds,
     required this.recoveryKitSaved,
   });
 
   @override
   int get hashCode =>
-      trashWindowDays.hashCode ^
-      snapshotCadenceSeconds.hashCode ^
-      recoveryKitSaved.hashCode;
+      snapshotCadenceSeconds.hashCode ^ recoveryKitSaved.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is AccountSettings &&
           runtimeType == other.runtimeType &&
-          trashWindowDays == other.trashWindowDays &&
           snapshotCadenceSeconds == other.snapshotCadenceSeconds &&
           recoveryKitSaved == other.recoveryKitSaved;
 }
@@ -453,9 +446,24 @@ sealed class Command with _$Command {
   /// pass sends what `SyncPass` sends, and reads nothing.
   const factory Command.syncNow() = Command_SyncNow;
 
-  /// How long the trash keeps a note, in days (ADR-0013). Asked of the
-  /// core rather than compiled into a shell.
+  /// How long the trash keeps a note, in days: Keep's seven, the same
+  /// on every device and no setting (ADR-0013). Asked of the core
+  /// rather than compiled into a shell.
   const factory Command.trashWindow() = Command_TrashWindow;
+
+  /// Deletes from this device, for good, every note whose days in the
+  /// trash are up: what the shell sends at
+  /// [`Schedule::next_trash_due_at`]. It needs no network and runs on
+  /// an account no pass runs for; each note's `DELETE` goes with the
+  /// next pass that reaches the server, and a restore made elsewhere
+  /// meanwhile has it refused and the note fetched back.
+  ///
+  /// A note an editor holds open is left until it is closed, and one
+  /// this device holds a row of it cannot read yet (ADR-0024) until
+  /// that row applies. Answers `Done`, also when nothing was due; the
+  /// views follow as after any write. A [`Command::Start`] empties the
+  /// trash the same way.
+  const factory Command.emptyDueTrash() = Command_EmptyDueTrash;
 
   /// Opens the editor's session over the note: the undo stack and the
   /// anchors live from here until [`Command::CloseNote`]. A note
@@ -671,8 +679,6 @@ sealed class Command with _$Command {
   /// Every setting, with the type saying which half is the account's
   /// and which this device's.
   const factory Command.settings() = Command_Settings;
-  const factory Command.setTrashWindowDays({required int days}) =
-      Command_SetTrashWindowDays;
   const factory Command.setSnapshotCadenceSeconds({required int seconds}) =
       Command_SetSnapshotCadenceSeconds;
 
@@ -691,12 +697,6 @@ sealed class Command with _$Command {
   /// raised.
   const factory Command.setNoteLayout({required NoteLayout layout}) =
       Command_SetNoteLayout;
-
-  /// How many notes a trash window of `days` would stop showing that
-  /// the one in force still shows — what a settings screen warns with
-  /// before it shortens the window.
-  const factory Command.trashDueUnder({required int days}) =
-      Command_TrashDueUnder;
 
   /// The labels a screen lists: the active ones and the trashed ones,
   /// in the order a reader expects. An alias is not a label a screen
@@ -1930,7 +1930,6 @@ sealed class Reply with _$Reply {
   }) = Reply_HeldRows;
   const factory Reply.notices({required List<Notice> notices}) = Reply_Notices;
   const factory Reply.settings({required Settings settings}) = Reply_Settings;
-  const factory Reply.trashDueUnder({required int count}) = Reply_TrashDueUnder;
   const factory Reply.labels({required List<Label> labels}) = Reply_Labels;
 
   /// Every active label, in the order [`Reply::Labels`] lists them.
@@ -1948,12 +1947,12 @@ sealed class Reply with _$Reply {
 enum RowKind { checkpoint, delta }
 
 /// When the core wants each of its two passes sent, whether a record
-/// pass is running, and when its own answer changes although nothing
-/// happened.
+/// pass is running, when its own answer changes although nothing
+/// happened, and when the trash is next due to be emptied.
 ///
-/// **Three absolute instants and no duration.** Anything that moves with
-/// the clock is kept off the status so a five-second republish is a
-/// no-op (ADR-0032 §7); a timestamp is stable and the shell subtracts.
+/// **Absolute instants and no duration.** Anything that moves with the
+/// clock is kept off the status so a five-second republish is a no-op
+/// (ADR-0032 §7); a timestamp is stable and the shell subtracts.
 class Schedule {
   /// When the core wants [`Command::SyncPass`] sent, in Unix millis.
   /// `None` means no pass is due until something changes — signed out,
@@ -1979,11 +1978,27 @@ class Schedule {
   /// activity floor lapsing, or the stale or the stuck boundary.
   final PlatformInt64? nextStatusChangeAt;
 
+  /// When the core wants [`Command::EmptyDueTrash`] sent, in Unix
+  /// millis: the millisecond the next note's days in the trash are up,
+  /// which is when the trash view stops showing it. `None` while no
+  /// note would be taken — a note held open or held in the quarantine
+  /// is not counted until it is closed or its row applies.
+  ///
+  /// **Named whatever the account's state and the shell's lifecycle**:
+  /// emptying the trash needs no pass, so an account told to upgrade
+  /// or signed out still names it. A note already past its days is
+  /// named at the instant the core read it, and always after the last
+  /// emptying, so a shell that fires an instant once still sends it;
+  /// after an emptying that failed, no earlier than a pass's interval
+  /// later.
+  final PlatformInt64? nextTrashDueAt;
+
   const Schedule({
     this.nextPassAt,
     required this.passInFlight,
     this.nextTransferAt,
     this.nextStatusChangeAt,
+    this.nextTrashDueAt,
   });
 
   static Future<Schedule> default_() =>
@@ -1994,7 +2009,8 @@ class Schedule {
       nextPassAt.hashCode ^
       passInFlight.hashCode ^
       nextTransferAt.hashCode ^
-      nextStatusChangeAt.hashCode;
+      nextStatusChangeAt.hashCode ^
+      nextTrashDueAt.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2004,7 +2020,8 @@ class Schedule {
           nextPassAt == other.nextPassAt &&
           passInFlight == other.passInFlight &&
           nextTransferAt == other.nextTransferAt &&
-          nextStatusChangeAt == other.nextStatusChangeAt;
+          nextStatusChangeAt == other.nextStatusChangeAt &&
+          nextTrashDueAt == other.nextTrashDueAt;
 }
 
 /// What a server says about itself, and whether this build can speak to

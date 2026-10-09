@@ -8,8 +8,9 @@ import '../editor/widgets/say_why_disabled.dart'
 import 'act_on_selection.dart';
 import 'open_notes_view.dart';
 
-/// What the trash sends, and the guard around it: the account's window,
-/// a card's restore and delete forever, and `Empty trash`.
+/// What the trash sends, and the guard around it: the trash's days as
+/// the core answers them, a card's restore and delete forever, and
+/// `Empty trash`.
 ///
 /// The list holds one while the trash is showing and disposes it on
 /// leaving, so a reply that lands afterwards changes nothing and says
@@ -35,7 +36,7 @@ class TrashActions extends ChangeNotifier {
 
   var _disposed = false;
 
-  /// The account's window as `TrashWindow` answered it; null until it
+  /// The trash's days as `TrashWindow` answered them; null until it
   /// has, and while it could not be read.
   int? get windowDays => _windowDays;
   int? _windowDays;

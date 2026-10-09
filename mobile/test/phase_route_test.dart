@@ -184,7 +184,6 @@ void main() {
           Command_Settings() => const Reply.settings(
             settings: Settings(
               account: AccountSettings(
-                trashWindowDays: 7,
                 snapshotCadenceSeconds: 60,
                 recoveryKitSaved: true,
               ),
@@ -231,7 +230,6 @@ void main() {
           Command_Settings() => const Reply.settings(
             settings: Settings(
               account: AccountSettings(
-                trashWindowDays: 7,
                 snapshotCadenceSeconds: 60,
                 recoveryKitSaved: true,
               ),
@@ -284,7 +282,6 @@ void main() {
           Command_Settings() => const Reply.settings(
             settings: Settings(
               account: AccountSettings(
-                trashWindowDays: 7,
                 snapshotCadenceSeconds: 60,
                 recoveryKitSaved: false,
               ),
@@ -325,7 +322,6 @@ void main() {
           Command_Settings() => Reply.settings(
             settings: const Settings(
               account: AccountSettings(
-                trashWindowDays: 7,
                 snapshotCadenceSeconds: 60,
                 recoveryKitSaved: true,
               ),
@@ -684,7 +680,6 @@ FakeCoreClient _openAccount() => FakeCoreClient(
     Command_Settings() => const Reply.settings(
       settings: Settings(
         account: AccountSettings(
-          trashWindowDays: 7,
           snapshotCadenceSeconds: 60,
           recoveryKitSaved: true,
         ),

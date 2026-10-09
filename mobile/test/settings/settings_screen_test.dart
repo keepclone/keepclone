@@ -85,45 +85,29 @@ void main() {
     );
   });
 
-  group('a new trash window', () {
-    testWidgets('that costs notes is asked about before it is written', (
-      tester,
-    ) async {
-      final account = _Account(dueUnder: 3);
-      await account.pump(tester);
+  /// The trash keeps a note for Keep's seven days, which no device can
+  /// change (ADR-0013): there is nothing to choose, and nothing to ask.
+  testWidgets('Notes offers no trash row, and a visit sends only the cadence', (
+    tester,
+  ) async {
+    final account = _Account();
+    await account.pump(tester);
 
-      await _choose(tester, 'Trash window', '7 days');
+    await _choose(tester, 'Version snapshots', '30 seconds');
 
-      expect(find.text('Shorten the trash window?'), findsOneWidget);
-      check(account.windowsWritten).isEmpty();
-      await tester.tap(find.text('Shorten window'));
-      await tester.pumpAndSettle();
-      check(account.windowsWritten).deepEquals([7]);
-    });
-
-    testWidgets('that costs nothing is written at once', (tester) async {
-      final account = _Account(trashWindowDays: 7);
-      await account.pump(tester);
-
-      await _choose(tester, 'Trash window', '30 days');
-
-      expect(find.text('Shorten the trash window?'), findsNothing);
-      check(account.windowsAsked).deepEquals([30]);
-      check(account.windowsWritten).deepEquals([30]);
-    });
-
-    testWidgets('is not written when the question is cancelled', (
-      tester,
-    ) async {
-      final account = _Account(dueUnder: 3);
-      await account.pump(tester);
-      await _choose(tester, 'Trash window', '7 days');
-
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-
-      check(account.windowsWritten).isEmpty();
-    });
+    expect(find.textContaining('Trash'), findsNothing);
+    expect(find.textContaining('Trashed notes'), findsNothing);
+    expect(find.text('Version snapshots'), findsOneWidget);
+    expect(
+      find.text('A version is kept after 10 seconds of quiet'),
+      findsOneWidget,
+    );
+    final sent = account.core.commands.where(
+      (command) => command is! Command_Settings,
+    );
+    check(
+      sent.toList(),
+    ).deepEquals([const Command.setSnapshotCadenceSeconds(seconds: 30)]);
   });
 
   testWidgets('a value the core will not take is said with its bounds', (
@@ -157,7 +141,7 @@ void main() {
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Trashed notes are deleted'), findsOneWidget);
+    expect(find.textContaining('A version is kept after'), findsOneWidget);
   });
 }
 
@@ -176,25 +160,14 @@ Future<void> _choose(WidgetTester tester, String row, String choice) async {
 /// The account's settings as a core would hold them, and what the
 /// screen asked of it.
 final class _Account {
-  _Account({
-    this.kitSaved = true,
-    this.trashWindowDays = 30,
-    this.dueUnder = 0,
-    this.leastCadence = 1,
-  });
+  _Account({this.kitSaved = true, this.leastCadence = 1});
 
   bool kitSaved;
-  int trashWindowDays;
   bool refusingSettings = false;
-
-  /// What `TrashDueUnder` answers for any window.
-  final int dueUnder;
 
   /// The core's own lower bound on the cadence; its upper is an hour.
   final int leastCadence;
 
-  final windowsAsked = <int>[];
-  final windowsWritten = <int>[];
   var kitShown = 0;
 
   late final core = FakeCoreClient(answering: _answer);
@@ -204,15 +177,12 @@ final class _Account {
       failure: Failure.offline(),
     ),
     Command_Settings() => Reply.settings(settings: _settings()),
-    Command_TrashDueUnder(:final days) => _dueUnder(days),
-    Command_SetTrashWindowDays(:final days) => _windowWritten(days),
     Command_SetSnapshotCadenceSeconds(:final seconds) => _cadence(seconds),
     _ => const Reply.done(),
   };
 
   Settings _settings() => Settings(
     account: AccountSettings(
-      trashWindowDays: trashWindowDays,
       snapshotCadenceSeconds: 10,
       recoveryKitSaved: kitSaved,
     ),
@@ -221,17 +191,6 @@ final class _Account {
       noteLayout: NoteLayout.grid,
     ),
   );
-
-  Reply _dueUnder(int days) {
-    windowsAsked.add(days);
-    return Reply.trashDueUnder(count: dueUnder);
-  }
-
-  Reply _windowWritten(int days) {
-    windowsWritten.add(days);
-    trashWindowDays = days;
-    return const Reply.done();
-  }
 
   Reply _cadence(int seconds) => seconds < leastCadence
       ? Reply.refused(

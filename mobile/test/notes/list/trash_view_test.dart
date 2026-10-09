@@ -102,7 +102,6 @@ final class _Trash {
     Command_Settings() => const Reply.settings(
       settings: Settings(
         account: AccountSettings(
-          trashWindowDays: 7,
           snapshotCadenceSeconds: 60,
           recoveryKitSaved: true,
         ),
@@ -387,6 +386,18 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('7 days'), findsNothing);
+    });
+
+    /// The seven days are no setting any more (ADR-0013): the core
+    /// answers Keep's seven, and the banner says so.
+    testWidgets('states the seven days the core answers', (tester) async {
+      final trash = _Trash([_Note('a')])..windowDays = 7;
+      await _pump(tester, trash.core);
+
+      expect(
+        find.text('Notes in Trash are deleted after 7 days.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('follows a different window on a re-open', (tester) async {

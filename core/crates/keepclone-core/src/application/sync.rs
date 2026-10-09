@@ -251,7 +251,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
-    /// When the core wants each of its two passes sent.
+    /// When the core wants each of its two passes sent, and the trash
+    /// emptied.
     pub(super) fn schedule(&mut self) -> Result<Schedule, AccountError> {
         let reported = self.account.status()?;
         self.schedule_over(&reported)
@@ -282,6 +283,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             pass_in_flight,
             next_transfer_at,
             next_status_change_at: self.next_status_change_at(reported)?,
+            // Not gated by `passes_run`: the trash empties without a pass
+            // (`trash.rs`).
+            next_trash_due_at: self.next_trash_due_at(),
         })
     }
 
@@ -352,6 +356,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// a pass raises has news here: no notices, which a background shell
     /// may drop unseen; no arrivals, because a flush does not download.
     pub(super) fn pulled(&mut self) -> Vec<CoreEvent> {
+        self.trash_due_may_move();
         let mut events = self.reproject(super::Origin::Remote);
         events.extend(self.changed_notes(super::Origin::Remote));
         events.extend(self.announce_labels());

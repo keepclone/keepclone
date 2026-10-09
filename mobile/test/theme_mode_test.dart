@@ -106,7 +106,6 @@ FakeCoreClient _core({required Phase phase}) => FakeCoreClient(
     Command_Settings() => const Reply.settings(
       settings: Settings(
         account: AccountSettings(
-          trashWindowDays: 7,
           snapshotCadenceSeconds: 60,
           recoveryKitSaved: true,
         ),

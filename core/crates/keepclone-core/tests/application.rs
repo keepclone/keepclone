@@ -1758,10 +1758,13 @@ fn a_drop_between_ranked_notes_ranks_none_nobody_placed() {
     );
 }
 
-// ---- the trash window ---------------------------------------------------
+// ---- the trash's seven days ---------------------------------------------
 
+/// The seven days are Keep's and no setting: a settings record carrying
+/// a longer window, as no screen can write one, moves neither the answer
+/// nor what the trash shows.
 #[test]
-fn the_trash_shows_what_is_inside_the_window_and_the_window_is_the_accounts() {
+fn the_trash_shows_its_last_seven_days_whatever_the_settings_carry() {
     let account = TwoDevices::new();
     let mut device = account.device();
     let now = 1_700_000_000;
@@ -1769,29 +1772,17 @@ fn the_trash_shows_what_is_inside_the_window_and_the_window_is_the_accounts() {
     trashed(&mut device, &recent, now - 6 * 24 * 60 * 60);
     let expired = titled_note(&mut device, "expired");
     trashed(&mut device, &expired, now - 8 * 24 * 60 * 60);
-    let mut shell = keepclone_core::Application::new(device);
-
-    let shipped = send(&mut shell, Command::TrashWindow);
-    let under_a_week =
-        fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Trash);
-    let mut account_again = shell.into_account();
-    account_again
+    device
         .settings_set("trash_window_days", Some(SettingValue::Integer(30)))
         .unwrap();
-    let mut shell = keepclone_core::Application::new(account_again);
-    let widened = send(&mut shell, Command::TrashWindow);
-    let under_a_month =
-        fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+    let mut shell = keepclone_core::Application::new(device);
 
-    assert_eq!(shipped, Reply::TrashWindow { days: 7 });
-    assert_eq!(under_a_week, vec![recent.clone()]);
-    assert_eq!(widened, Reply::TrashWindow { days: 30 });
-    let mut both = vec![recent, expired];
-    both.sort();
-    let mut shown = under_a_month;
-    shown.sort();
-    assert_eq!(shown, both);
-    // A note past the window is in no view at all, live or trashed.
+    let window = send(&mut shell, Command::TrashWindow);
+    let shown = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+
+    assert_eq!(window, Reply::TrashWindow { days: 7 });
+    assert_eq!(shown, vec![recent]);
+    // A note past its days is in no view at all, live or trashed.
     assert!(fresh_cards(&mut shell, ViewFilter::Notes).is_empty());
 }
 

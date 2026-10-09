@@ -1,10 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:logging/logging.dart';
 
 import '../core/core_bindings.dart';
 import '../core/core_client.dart';
+import '../core/core_notes.dart';
 import '../core/core_sync.dart';
+
+final _logger = Logger('SyncClock');
 
 /// What a due instant on the [Schedule] asks the core for.
 enum DueWork {
@@ -18,6 +22,10 @@ enum DueWork {
   /// `next_status_change_at` — the core's own answer moves although
   /// nothing happened. Nothing is sent for it; the status is re-read.
   statusChange,
+
+  /// `next_trash_due_at` — a note's days in the trash are up. It is
+  /// named whether or not a pass may run: the trash empties offline.
+  emptyTrash,
 }
 
 /// How a timer is made, so a test moves time instead of waiting for it.
@@ -38,9 +46,10 @@ LifecycleEvent? lifecycleEventFor(AppLifecycleState state) => switch (state) {
 /// The shell's half of the schedule: the core says *when* it wants to be
 /// asked again, and this asks.
 ///
-/// **Three absolute instants and no period.** One [Timer] is armed at the
-/// earliest of them, and the schedule is re-read after every action
-/// rather than assumed to have stayed put. Nothing in this slice repeats
+/// **Absolute instants and no period.** One [Timer] is armed at the
+/// earliest of the schedule's instants — the two passes, the status's
+/// own change and the trash's emptying — and the schedule is re-read
+/// after every action rather than assumed to have stayed put. Nothing in this slice repeats
 /// on a period of its own: a period here would drift from the rule the
 /// core owns, which is exactly what `F109` removed.
 ///
@@ -234,6 +243,7 @@ class SyncClock {
       (DueWork.pass, schedule.nextPassAt),
       (DueWork.transfer, schedule.nextTransferAt),
       (DueWork.statusChange, schedule.nextStatusChangeAt),
+      (DueWork.emptyTrash, schedule.nextTrashDueAt),
     ]) {
       final (what, at) = due;
       if (at == null) continue;
@@ -255,9 +265,12 @@ class SyncClock {
     _fired[due.what] = due.millis;
     try {
       await _work(() => _run(due.what));
-    } on Object {
+    } on Object catch (error) {
       // A pass that could not run is a fact about sync, and the status
-      // is where sync is reported. Being offline is expected.
+      // is where sync is reported. Being offline is expected. An
+      // emptying the core refused is named again a pass's interval
+      // later by the schedule itself; the log is where it shows.
+      _logger.warning('${due.what.name} was refused: $error');
     }
   }
 
@@ -295,6 +308,7 @@ class SyncClock {
     // Nothing is sent: the core's own answer moved, and re-reading it
     // is what `afterWorking` already does.
     DueWork.statusChange => Future<void>.value(),
+    DueWork.emptyTrash => core.emptyDueTrash(),
   };
 }
 

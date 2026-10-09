@@ -55,7 +55,7 @@ extension CommandPatterns on Command {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Command_Start value)?  start,TResult Function( Command_OpenView value)?  openView,TResult Function( Command_CloseView value)?  closeView,TResult Function( Command_ViewCount value)?  viewCount,TResult Function( Command_ViewWindow value)?  viewWindow,TResult Function( Command_CreateNote value)?  createNote,TResult Function( Command_SetPinned value)?  setPinned,TResult Function( Command_SetArchived value)?  setArchived,TResult Function( Command_SetColour value)?  setColour,TResult Function( Command_AddLabel value)?  addLabel,TResult Function( Command_RemoveLabel value)?  removeLabel,TResult Function( Command_Trash value)?  trash,TResult Function( Command_Restore value)?  restore,TResult Function( Command_DeleteForever value)?  deleteForever,TResult Function( Command_MoveNote value)?  moveNote,TResult Function( Command_SyncPass value)?  syncPass,TResult Function( Command_SyncNow value)?  syncNow,TResult Function( Command_TrashWindow value)?  trashWindow,TResult Function( Command_OpenNote value)?  openNote,TResult Function( Command_CloseNote value)?  closeNote,TResult Function( Command_Note value)?  note,TResult Function( Command_Edit value)?  edit,TResult Function( Command_Undo value)?  undo,TResult Function( Command_Redo value)?  redo,TResult Function( Command_HoldCaret value)?  holdCaret,TResult Function( Command_ResolveCaret value)?  resolveCaret,TResult Function( Command_AttachmentBytes value)?  attachmentBytes,TResult Function( Command_Phase value)?  phase,TResult Function( Command_ServerInfo value)?  serverInfo,TResult Function( Command_CreateAccount value)?  createAccount,TResult Function( Command_Enrol value)?  enrol,TResult Function( Command_RestoreKeysAndEnrol value)?  restoreKeysAndEnrol,TResult Function( Command_Open value)?  open,TResult Function( Command_SignOut value)?  signOut,TResult Function( Command_Passphrase value)?  passphrase,TResult Function( Command_SetPassphrase value)?  setPassphrase,TResult Function( Command_RemovePassphrase value)?  removePassphrase,TResult Function( Command_RestoreKeys value)?  restoreKeys,TResult Function( Command_RecoveryKit value)?  recoveryKit,TResult Function( Command_ApiKeys value)?  apiKeys,TResult Function( Command_MintApiKey value)?  mintApiKey,TResult Function( Command_RevokeApiKey value)?  revokeApiKey,TResult Function( Command_Status value)?  status,TResult Function( Command_Schedule value)?  schedule,TResult Function( Command_Lifecycle value)?  lifecycle,TResult Function( Command_TransferPass value)?  transferPass,TResult Function( Command_HeldRows value)?  heldRows,TResult Function( Command_RetryHeld value)?  retryHeld,TResult Function( Command_Notices value)?  notices,TResult Function( Command_AcknowledgeNotice value)?  acknowledgeNotice,TResult Function( Command_KeepCopyContent value)?  keepCopyContent,TResult Function( Command_KeepNote value)?  keepNote,TResult Function( Command_Settings value)?  settings,TResult Function( Command_SetTrashWindowDays value)?  setTrashWindowDays,TResult Function( Command_SetSnapshotCadenceSeconds value)?  setSnapshotCadenceSeconds,TResult Function( Command_MarkRecoveryKitSaved value)?  markRecoveryKitSaved,TResult Function( Command_SetNoteSort value)?  setNoteSort,TResult Function( Command_SetNoteLayout value)?  setNoteLayout,TResult Function( Command_TrashDueUnder value)?  trashDueUnder,TResult Function( Command_Labels value)?  labels,TResult Function( Command_LabelsCarried value)?  labelsCarried,TResult Function( Command_LabelsMatching value)?  labelsMatching,TResult Function( Command_CreateLabel value)?  createLabel,TResult Function( Command_RenameLabel value)?  renameLabel,TResult Function( Command_TrashLabel value)?  trashLabel,TResult Function( Command_RestoreLabel value)?  restoreLabel,TResult Function( Command_PurgeLabel value)?  purgeLabel,TResult Function( Command_Devices value)?  devices,TResult Function( Command_RenameDevice value)?  renameDevice,TResult Function( Command_RevokeDevice value)?  revokeDevice,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Command_Start value)?  start,TResult Function( Command_OpenView value)?  openView,TResult Function( Command_CloseView value)?  closeView,TResult Function( Command_ViewCount value)?  viewCount,TResult Function( Command_ViewWindow value)?  viewWindow,TResult Function( Command_CreateNote value)?  createNote,TResult Function( Command_SetPinned value)?  setPinned,TResult Function( Command_SetArchived value)?  setArchived,TResult Function( Command_SetColour value)?  setColour,TResult Function( Command_AddLabel value)?  addLabel,TResult Function( Command_RemoveLabel value)?  removeLabel,TResult Function( Command_Trash value)?  trash,TResult Function( Command_Restore value)?  restore,TResult Function( Command_DeleteForever value)?  deleteForever,TResult Function( Command_MoveNote value)?  moveNote,TResult Function( Command_SyncPass value)?  syncPass,TResult Function( Command_SyncNow value)?  syncNow,TResult Function( Command_TrashWindow value)?  trashWindow,TResult Function( Command_EmptyDueTrash value)?  emptyDueTrash,TResult Function( Command_OpenNote value)?  openNote,TResult Function( Command_CloseNote value)?  closeNote,TResult Function( Command_Note value)?  note,TResult Function( Command_Edit value)?  edit,TResult Function( Command_Undo value)?  undo,TResult Function( Command_Redo value)?  redo,TResult Function( Command_HoldCaret value)?  holdCaret,TResult Function( Command_ResolveCaret value)?  resolveCaret,TResult Function( Command_AttachmentBytes value)?  attachmentBytes,TResult Function( Command_Phase value)?  phase,TResult Function( Command_ServerInfo value)?  serverInfo,TResult Function( Command_CreateAccount value)?  createAccount,TResult Function( Command_Enrol value)?  enrol,TResult Function( Command_RestoreKeysAndEnrol value)?  restoreKeysAndEnrol,TResult Function( Command_Open value)?  open,TResult Function( Command_SignOut value)?  signOut,TResult Function( Command_Passphrase value)?  passphrase,TResult Function( Command_SetPassphrase value)?  setPassphrase,TResult Function( Command_RemovePassphrase value)?  removePassphrase,TResult Function( Command_RestoreKeys value)?  restoreKeys,TResult Function( Command_RecoveryKit value)?  recoveryKit,TResult Function( Command_ApiKeys value)?  apiKeys,TResult Function( Command_MintApiKey value)?  mintApiKey,TResult Function( Command_RevokeApiKey value)?  revokeApiKey,TResult Function( Command_Status value)?  status,TResult Function( Command_Schedule value)?  schedule,TResult Function( Command_Lifecycle value)?  lifecycle,TResult Function( Command_TransferPass value)?  transferPass,TResult Function( Command_HeldRows value)?  heldRows,TResult Function( Command_RetryHeld value)?  retryHeld,TResult Function( Command_Notices value)?  notices,TResult Function( Command_AcknowledgeNotice value)?  acknowledgeNotice,TResult Function( Command_KeepCopyContent value)?  keepCopyContent,TResult Function( Command_KeepNote value)?  keepNote,TResult Function( Command_Settings value)?  settings,TResult Function( Command_SetSnapshotCadenceSeconds value)?  setSnapshotCadenceSeconds,TResult Function( Command_MarkRecoveryKitSaved value)?  markRecoveryKitSaved,TResult Function( Command_SetNoteSort value)?  setNoteSort,TResult Function( Command_SetNoteLayout value)?  setNoteLayout,TResult Function( Command_Labels value)?  labels,TResult Function( Command_LabelsCarried value)?  labelsCarried,TResult Function( Command_LabelsMatching value)?  labelsMatching,TResult Function( Command_CreateLabel value)?  createLabel,TResult Function( Command_RenameLabel value)?  renameLabel,TResult Function( Command_TrashLabel value)?  trashLabel,TResult Function( Command_RestoreLabel value)?  restoreLabel,TResult Function( Command_PurgeLabel value)?  purgeLabel,TResult Function( Command_Devices value)?  devices,TResult Function( Command_RenameDevice value)?  renameDevice,TResult Function( Command_RevokeDevice value)?  revokeDevice,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case Command_Start() when start != null:
@@ -76,7 +76,8 @@ return deleteForever(_that);case Command_MoveNote() when moveNote != null:
 return moveNote(_that);case Command_SyncPass() when syncPass != null:
 return syncPass(_that);case Command_SyncNow() when syncNow != null:
 return syncNow(_that);case Command_TrashWindow() when trashWindow != null:
-return trashWindow(_that);case Command_OpenNote() when openNote != null:
+return trashWindow(_that);case Command_EmptyDueTrash() when emptyDueTrash != null:
+return emptyDueTrash(_that);case Command_OpenNote() when openNote != null:
 return openNote(_that);case Command_CloseNote() when closeNote != null:
 return closeNote(_that);case Command_Note() when note != null:
 return note(_that);case Command_Edit() when edit != null:
@@ -111,13 +112,11 @@ return notices(_that);case Command_AcknowledgeNotice() when acknowledgeNotice !=
 return acknowledgeNotice(_that);case Command_KeepCopyContent() when keepCopyContent != null:
 return keepCopyContent(_that);case Command_KeepNote() when keepNote != null:
 return keepNote(_that);case Command_Settings() when settings != null:
-return settings(_that);case Command_SetTrashWindowDays() when setTrashWindowDays != null:
-return setTrashWindowDays(_that);case Command_SetSnapshotCadenceSeconds() when setSnapshotCadenceSeconds != null:
+return settings(_that);case Command_SetSnapshotCadenceSeconds() when setSnapshotCadenceSeconds != null:
 return setSnapshotCadenceSeconds(_that);case Command_MarkRecoveryKitSaved() when markRecoveryKitSaved != null:
 return markRecoveryKitSaved(_that);case Command_SetNoteSort() when setNoteSort != null:
 return setNoteSort(_that);case Command_SetNoteLayout() when setNoteLayout != null:
-return setNoteLayout(_that);case Command_TrashDueUnder() when trashDueUnder != null:
-return trashDueUnder(_that);case Command_Labels() when labels != null:
+return setNoteLayout(_that);case Command_Labels() when labels != null:
 return labels(_that);case Command_LabelsCarried() when labelsCarried != null:
 return labelsCarried(_that);case Command_LabelsMatching() when labelsMatching != null:
 return labelsMatching(_that);case Command_CreateLabel() when createLabel != null:
@@ -146,7 +145,7 @@ return revokeDevice(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Command_Start value)  start,required TResult Function( Command_OpenView value)  openView,required TResult Function( Command_CloseView value)  closeView,required TResult Function( Command_ViewCount value)  viewCount,required TResult Function( Command_ViewWindow value)  viewWindow,required TResult Function( Command_CreateNote value)  createNote,required TResult Function( Command_SetPinned value)  setPinned,required TResult Function( Command_SetArchived value)  setArchived,required TResult Function( Command_SetColour value)  setColour,required TResult Function( Command_AddLabel value)  addLabel,required TResult Function( Command_RemoveLabel value)  removeLabel,required TResult Function( Command_Trash value)  trash,required TResult Function( Command_Restore value)  restore,required TResult Function( Command_DeleteForever value)  deleteForever,required TResult Function( Command_MoveNote value)  moveNote,required TResult Function( Command_SyncPass value)  syncPass,required TResult Function( Command_SyncNow value)  syncNow,required TResult Function( Command_TrashWindow value)  trashWindow,required TResult Function( Command_OpenNote value)  openNote,required TResult Function( Command_CloseNote value)  closeNote,required TResult Function( Command_Note value)  note,required TResult Function( Command_Edit value)  edit,required TResult Function( Command_Undo value)  undo,required TResult Function( Command_Redo value)  redo,required TResult Function( Command_HoldCaret value)  holdCaret,required TResult Function( Command_ResolveCaret value)  resolveCaret,required TResult Function( Command_AttachmentBytes value)  attachmentBytes,required TResult Function( Command_Phase value)  phase,required TResult Function( Command_ServerInfo value)  serverInfo,required TResult Function( Command_CreateAccount value)  createAccount,required TResult Function( Command_Enrol value)  enrol,required TResult Function( Command_RestoreKeysAndEnrol value)  restoreKeysAndEnrol,required TResult Function( Command_Open value)  open,required TResult Function( Command_SignOut value)  signOut,required TResult Function( Command_Passphrase value)  passphrase,required TResult Function( Command_SetPassphrase value)  setPassphrase,required TResult Function( Command_RemovePassphrase value)  removePassphrase,required TResult Function( Command_RestoreKeys value)  restoreKeys,required TResult Function( Command_RecoveryKit value)  recoveryKit,required TResult Function( Command_ApiKeys value)  apiKeys,required TResult Function( Command_MintApiKey value)  mintApiKey,required TResult Function( Command_RevokeApiKey value)  revokeApiKey,required TResult Function( Command_Status value)  status,required TResult Function( Command_Schedule value)  schedule,required TResult Function( Command_Lifecycle value)  lifecycle,required TResult Function( Command_TransferPass value)  transferPass,required TResult Function( Command_HeldRows value)  heldRows,required TResult Function( Command_RetryHeld value)  retryHeld,required TResult Function( Command_Notices value)  notices,required TResult Function( Command_AcknowledgeNotice value)  acknowledgeNotice,required TResult Function( Command_KeepCopyContent value)  keepCopyContent,required TResult Function( Command_KeepNote value)  keepNote,required TResult Function( Command_Settings value)  settings,required TResult Function( Command_SetTrashWindowDays value)  setTrashWindowDays,required TResult Function( Command_SetSnapshotCadenceSeconds value)  setSnapshotCadenceSeconds,required TResult Function( Command_MarkRecoveryKitSaved value)  markRecoveryKitSaved,required TResult Function( Command_SetNoteSort value)  setNoteSort,required TResult Function( Command_SetNoteLayout value)  setNoteLayout,required TResult Function( Command_TrashDueUnder value)  trashDueUnder,required TResult Function( Command_Labels value)  labels,required TResult Function( Command_LabelsCarried value)  labelsCarried,required TResult Function( Command_LabelsMatching value)  labelsMatching,required TResult Function( Command_CreateLabel value)  createLabel,required TResult Function( Command_RenameLabel value)  renameLabel,required TResult Function( Command_TrashLabel value)  trashLabel,required TResult Function( Command_RestoreLabel value)  restoreLabel,required TResult Function( Command_PurgeLabel value)  purgeLabel,required TResult Function( Command_Devices value)  devices,required TResult Function( Command_RenameDevice value)  renameDevice,required TResult Function( Command_RevokeDevice value)  revokeDevice,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Command_Start value)  start,required TResult Function( Command_OpenView value)  openView,required TResult Function( Command_CloseView value)  closeView,required TResult Function( Command_ViewCount value)  viewCount,required TResult Function( Command_ViewWindow value)  viewWindow,required TResult Function( Command_CreateNote value)  createNote,required TResult Function( Command_SetPinned value)  setPinned,required TResult Function( Command_SetArchived value)  setArchived,required TResult Function( Command_SetColour value)  setColour,required TResult Function( Command_AddLabel value)  addLabel,required TResult Function( Command_RemoveLabel value)  removeLabel,required TResult Function( Command_Trash value)  trash,required TResult Function( Command_Restore value)  restore,required TResult Function( Command_DeleteForever value)  deleteForever,required TResult Function( Command_MoveNote value)  moveNote,required TResult Function( Command_SyncPass value)  syncPass,required TResult Function( Command_SyncNow value)  syncNow,required TResult Function( Command_TrashWindow value)  trashWindow,required TResult Function( Command_EmptyDueTrash value)  emptyDueTrash,required TResult Function( Command_OpenNote value)  openNote,required TResult Function( Command_CloseNote value)  closeNote,required TResult Function( Command_Note value)  note,required TResult Function( Command_Edit value)  edit,required TResult Function( Command_Undo value)  undo,required TResult Function( Command_Redo value)  redo,required TResult Function( Command_HoldCaret value)  holdCaret,required TResult Function( Command_ResolveCaret value)  resolveCaret,required TResult Function( Command_AttachmentBytes value)  attachmentBytes,required TResult Function( Command_Phase value)  phase,required TResult Function( Command_ServerInfo value)  serverInfo,required TResult Function( Command_CreateAccount value)  createAccount,required TResult Function( Command_Enrol value)  enrol,required TResult Function( Command_RestoreKeysAndEnrol value)  restoreKeysAndEnrol,required TResult Function( Command_Open value)  open,required TResult Function( Command_SignOut value)  signOut,required TResult Function( Command_Passphrase value)  passphrase,required TResult Function( Command_SetPassphrase value)  setPassphrase,required TResult Function( Command_RemovePassphrase value)  removePassphrase,required TResult Function( Command_RestoreKeys value)  restoreKeys,required TResult Function( Command_RecoveryKit value)  recoveryKit,required TResult Function( Command_ApiKeys value)  apiKeys,required TResult Function( Command_MintApiKey value)  mintApiKey,required TResult Function( Command_RevokeApiKey value)  revokeApiKey,required TResult Function( Command_Status value)  status,required TResult Function( Command_Schedule value)  schedule,required TResult Function( Command_Lifecycle value)  lifecycle,required TResult Function( Command_TransferPass value)  transferPass,required TResult Function( Command_HeldRows value)  heldRows,required TResult Function( Command_RetryHeld value)  retryHeld,required TResult Function( Command_Notices value)  notices,required TResult Function( Command_AcknowledgeNotice value)  acknowledgeNotice,required TResult Function( Command_KeepCopyContent value)  keepCopyContent,required TResult Function( Command_KeepNote value)  keepNote,required TResult Function( Command_Settings value)  settings,required TResult Function( Command_SetSnapshotCadenceSeconds value)  setSnapshotCadenceSeconds,required TResult Function( Command_MarkRecoveryKitSaved value)  markRecoveryKitSaved,required TResult Function( Command_SetNoteSort value)  setNoteSort,required TResult Function( Command_SetNoteLayout value)  setNoteLayout,required TResult Function( Command_Labels value)  labels,required TResult Function( Command_LabelsCarried value)  labelsCarried,required TResult Function( Command_LabelsMatching value)  labelsMatching,required TResult Function( Command_CreateLabel value)  createLabel,required TResult Function( Command_RenameLabel value)  renameLabel,required TResult Function( Command_TrashLabel value)  trashLabel,required TResult Function( Command_RestoreLabel value)  restoreLabel,required TResult Function( Command_PurgeLabel value)  purgeLabel,required TResult Function( Command_Devices value)  devices,required TResult Function( Command_RenameDevice value)  renameDevice,required TResult Function( Command_RevokeDevice value)  revokeDevice,}){
 final _that = this;
 switch (_that) {
 case Command_Start():
@@ -167,7 +166,8 @@ return deleteForever(_that);case Command_MoveNote():
 return moveNote(_that);case Command_SyncPass():
 return syncPass(_that);case Command_SyncNow():
 return syncNow(_that);case Command_TrashWindow():
-return trashWindow(_that);case Command_OpenNote():
+return trashWindow(_that);case Command_EmptyDueTrash():
+return emptyDueTrash(_that);case Command_OpenNote():
 return openNote(_that);case Command_CloseNote():
 return closeNote(_that);case Command_Note():
 return note(_that);case Command_Edit():
@@ -202,13 +202,11 @@ return notices(_that);case Command_AcknowledgeNotice():
 return acknowledgeNotice(_that);case Command_KeepCopyContent():
 return keepCopyContent(_that);case Command_KeepNote():
 return keepNote(_that);case Command_Settings():
-return settings(_that);case Command_SetTrashWindowDays():
-return setTrashWindowDays(_that);case Command_SetSnapshotCadenceSeconds():
+return settings(_that);case Command_SetSnapshotCadenceSeconds():
 return setSnapshotCadenceSeconds(_that);case Command_MarkRecoveryKitSaved():
 return markRecoveryKitSaved(_that);case Command_SetNoteSort():
 return setNoteSort(_that);case Command_SetNoteLayout():
-return setNoteLayout(_that);case Command_TrashDueUnder():
-return trashDueUnder(_that);case Command_Labels():
+return setNoteLayout(_that);case Command_Labels():
 return labels(_that);case Command_LabelsCarried():
 return labelsCarried(_that);case Command_LabelsMatching():
 return labelsMatching(_that);case Command_CreateLabel():
@@ -233,7 +231,7 @@ return revokeDevice(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Command_Start value)?  start,TResult? Function( Command_OpenView value)?  openView,TResult? Function( Command_CloseView value)?  closeView,TResult? Function( Command_ViewCount value)?  viewCount,TResult? Function( Command_ViewWindow value)?  viewWindow,TResult? Function( Command_CreateNote value)?  createNote,TResult? Function( Command_SetPinned value)?  setPinned,TResult? Function( Command_SetArchived value)?  setArchived,TResult? Function( Command_SetColour value)?  setColour,TResult? Function( Command_AddLabel value)?  addLabel,TResult? Function( Command_RemoveLabel value)?  removeLabel,TResult? Function( Command_Trash value)?  trash,TResult? Function( Command_Restore value)?  restore,TResult? Function( Command_DeleteForever value)?  deleteForever,TResult? Function( Command_MoveNote value)?  moveNote,TResult? Function( Command_SyncPass value)?  syncPass,TResult? Function( Command_SyncNow value)?  syncNow,TResult? Function( Command_TrashWindow value)?  trashWindow,TResult? Function( Command_OpenNote value)?  openNote,TResult? Function( Command_CloseNote value)?  closeNote,TResult? Function( Command_Note value)?  note,TResult? Function( Command_Edit value)?  edit,TResult? Function( Command_Undo value)?  undo,TResult? Function( Command_Redo value)?  redo,TResult? Function( Command_HoldCaret value)?  holdCaret,TResult? Function( Command_ResolveCaret value)?  resolveCaret,TResult? Function( Command_AttachmentBytes value)?  attachmentBytes,TResult? Function( Command_Phase value)?  phase,TResult? Function( Command_ServerInfo value)?  serverInfo,TResult? Function( Command_CreateAccount value)?  createAccount,TResult? Function( Command_Enrol value)?  enrol,TResult? Function( Command_RestoreKeysAndEnrol value)?  restoreKeysAndEnrol,TResult? Function( Command_Open value)?  open,TResult? Function( Command_SignOut value)?  signOut,TResult? Function( Command_Passphrase value)?  passphrase,TResult? Function( Command_SetPassphrase value)?  setPassphrase,TResult? Function( Command_RemovePassphrase value)?  removePassphrase,TResult? Function( Command_RestoreKeys value)?  restoreKeys,TResult? Function( Command_RecoveryKit value)?  recoveryKit,TResult? Function( Command_ApiKeys value)?  apiKeys,TResult? Function( Command_MintApiKey value)?  mintApiKey,TResult? Function( Command_RevokeApiKey value)?  revokeApiKey,TResult? Function( Command_Status value)?  status,TResult? Function( Command_Schedule value)?  schedule,TResult? Function( Command_Lifecycle value)?  lifecycle,TResult? Function( Command_TransferPass value)?  transferPass,TResult? Function( Command_HeldRows value)?  heldRows,TResult? Function( Command_RetryHeld value)?  retryHeld,TResult? Function( Command_Notices value)?  notices,TResult? Function( Command_AcknowledgeNotice value)?  acknowledgeNotice,TResult? Function( Command_KeepCopyContent value)?  keepCopyContent,TResult? Function( Command_KeepNote value)?  keepNote,TResult? Function( Command_Settings value)?  settings,TResult? Function( Command_SetTrashWindowDays value)?  setTrashWindowDays,TResult? Function( Command_SetSnapshotCadenceSeconds value)?  setSnapshotCadenceSeconds,TResult? Function( Command_MarkRecoveryKitSaved value)?  markRecoveryKitSaved,TResult? Function( Command_SetNoteSort value)?  setNoteSort,TResult? Function( Command_SetNoteLayout value)?  setNoteLayout,TResult? Function( Command_TrashDueUnder value)?  trashDueUnder,TResult? Function( Command_Labels value)?  labels,TResult? Function( Command_LabelsCarried value)?  labelsCarried,TResult? Function( Command_LabelsMatching value)?  labelsMatching,TResult? Function( Command_CreateLabel value)?  createLabel,TResult? Function( Command_RenameLabel value)?  renameLabel,TResult? Function( Command_TrashLabel value)?  trashLabel,TResult? Function( Command_RestoreLabel value)?  restoreLabel,TResult? Function( Command_PurgeLabel value)?  purgeLabel,TResult? Function( Command_Devices value)?  devices,TResult? Function( Command_RenameDevice value)?  renameDevice,TResult? Function( Command_RevokeDevice value)?  revokeDevice,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Command_Start value)?  start,TResult? Function( Command_OpenView value)?  openView,TResult? Function( Command_CloseView value)?  closeView,TResult? Function( Command_ViewCount value)?  viewCount,TResult? Function( Command_ViewWindow value)?  viewWindow,TResult? Function( Command_CreateNote value)?  createNote,TResult? Function( Command_SetPinned value)?  setPinned,TResult? Function( Command_SetArchived value)?  setArchived,TResult? Function( Command_SetColour value)?  setColour,TResult? Function( Command_AddLabel value)?  addLabel,TResult? Function( Command_RemoveLabel value)?  removeLabel,TResult? Function( Command_Trash value)?  trash,TResult? Function( Command_Restore value)?  restore,TResult? Function( Command_DeleteForever value)?  deleteForever,TResult? Function( Command_MoveNote value)?  moveNote,TResult? Function( Command_SyncPass value)?  syncPass,TResult? Function( Command_SyncNow value)?  syncNow,TResult? Function( Command_TrashWindow value)?  trashWindow,TResult? Function( Command_EmptyDueTrash value)?  emptyDueTrash,TResult? Function( Command_OpenNote value)?  openNote,TResult? Function( Command_CloseNote value)?  closeNote,TResult? Function( Command_Note value)?  note,TResult? Function( Command_Edit value)?  edit,TResult? Function( Command_Undo value)?  undo,TResult? Function( Command_Redo value)?  redo,TResult? Function( Command_HoldCaret value)?  holdCaret,TResult? Function( Command_ResolveCaret value)?  resolveCaret,TResult? Function( Command_AttachmentBytes value)?  attachmentBytes,TResult? Function( Command_Phase value)?  phase,TResult? Function( Command_ServerInfo value)?  serverInfo,TResult? Function( Command_CreateAccount value)?  createAccount,TResult? Function( Command_Enrol value)?  enrol,TResult? Function( Command_RestoreKeysAndEnrol value)?  restoreKeysAndEnrol,TResult? Function( Command_Open value)?  open,TResult? Function( Command_SignOut value)?  signOut,TResult? Function( Command_Passphrase value)?  passphrase,TResult? Function( Command_SetPassphrase value)?  setPassphrase,TResult? Function( Command_RemovePassphrase value)?  removePassphrase,TResult? Function( Command_RestoreKeys value)?  restoreKeys,TResult? Function( Command_RecoveryKit value)?  recoveryKit,TResult? Function( Command_ApiKeys value)?  apiKeys,TResult? Function( Command_MintApiKey value)?  mintApiKey,TResult? Function( Command_RevokeApiKey value)?  revokeApiKey,TResult? Function( Command_Status value)?  status,TResult? Function( Command_Schedule value)?  schedule,TResult? Function( Command_Lifecycle value)?  lifecycle,TResult? Function( Command_TransferPass value)?  transferPass,TResult? Function( Command_HeldRows value)?  heldRows,TResult? Function( Command_RetryHeld value)?  retryHeld,TResult? Function( Command_Notices value)?  notices,TResult? Function( Command_AcknowledgeNotice value)?  acknowledgeNotice,TResult? Function( Command_KeepCopyContent value)?  keepCopyContent,TResult? Function( Command_KeepNote value)?  keepNote,TResult? Function( Command_Settings value)?  settings,TResult? Function( Command_SetSnapshotCadenceSeconds value)?  setSnapshotCadenceSeconds,TResult? Function( Command_MarkRecoveryKitSaved value)?  markRecoveryKitSaved,TResult? Function( Command_SetNoteSort value)?  setNoteSort,TResult? Function( Command_SetNoteLayout value)?  setNoteLayout,TResult? Function( Command_Labels value)?  labels,TResult? Function( Command_LabelsCarried value)?  labelsCarried,TResult? Function( Command_LabelsMatching value)?  labelsMatching,TResult? Function( Command_CreateLabel value)?  createLabel,TResult? Function( Command_RenameLabel value)?  renameLabel,TResult? Function( Command_TrashLabel value)?  trashLabel,TResult? Function( Command_RestoreLabel value)?  restoreLabel,TResult? Function( Command_PurgeLabel value)?  purgeLabel,TResult? Function( Command_Devices value)?  devices,TResult? Function( Command_RenameDevice value)?  renameDevice,TResult? Function( Command_RevokeDevice value)?  revokeDevice,}){
 final _that = this;
 switch (_that) {
 case Command_Start() when start != null:
@@ -254,7 +252,8 @@ return deleteForever(_that);case Command_MoveNote() when moveNote != null:
 return moveNote(_that);case Command_SyncPass() when syncPass != null:
 return syncPass(_that);case Command_SyncNow() when syncNow != null:
 return syncNow(_that);case Command_TrashWindow() when trashWindow != null:
-return trashWindow(_that);case Command_OpenNote() when openNote != null:
+return trashWindow(_that);case Command_EmptyDueTrash() when emptyDueTrash != null:
+return emptyDueTrash(_that);case Command_OpenNote() when openNote != null:
 return openNote(_that);case Command_CloseNote() when closeNote != null:
 return closeNote(_that);case Command_Note() when note != null:
 return note(_that);case Command_Edit() when edit != null:
@@ -289,13 +288,11 @@ return notices(_that);case Command_AcknowledgeNotice() when acknowledgeNotice !=
 return acknowledgeNotice(_that);case Command_KeepCopyContent() when keepCopyContent != null:
 return keepCopyContent(_that);case Command_KeepNote() when keepNote != null:
 return keepNote(_that);case Command_Settings() when settings != null:
-return settings(_that);case Command_SetTrashWindowDays() when setTrashWindowDays != null:
-return setTrashWindowDays(_that);case Command_SetSnapshotCadenceSeconds() when setSnapshotCadenceSeconds != null:
+return settings(_that);case Command_SetSnapshotCadenceSeconds() when setSnapshotCadenceSeconds != null:
 return setSnapshotCadenceSeconds(_that);case Command_MarkRecoveryKitSaved() when markRecoveryKitSaved != null:
 return markRecoveryKitSaved(_that);case Command_SetNoteSort() when setNoteSort != null:
 return setNoteSort(_that);case Command_SetNoteLayout() when setNoteLayout != null:
-return setNoteLayout(_that);case Command_TrashDueUnder() when trashDueUnder != null:
-return trashDueUnder(_that);case Command_Labels() when labels != null:
+return setNoteLayout(_that);case Command_Labels() when labels != null:
 return labels(_that);case Command_LabelsCarried() when labelsCarried != null:
 return labelsCarried(_that);case Command_LabelsMatching() when labelsMatching != null:
 return labelsMatching(_that);case Command_CreateLabel() when createLabel != null:
@@ -323,7 +320,7 @@ return revokeDevice(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  start,TResult Function( ViewSort sort,  ViewFilter filter)?  openView,TResult Function( String viewId)?  closeView,TResult Function( String viewId)?  viewCount,TResult Function( String viewId,  int offset,  int count)?  viewWindow,TResult Function()?  createNote,TResult Function( String noteId,  bool pinned)?  setPinned,TResult Function( String noteId,  bool archived)?  setArchived,TResult Function( String noteId,  String? colour)?  setColour,TResult Function( String noteId,  String labelId)?  addLabel,TResult Function( String noteId,  String labelId)?  removeLabel,TResult Function( String noteId)?  trash,TResult Function( String noteId)?  restore,TResult Function( String noteId)?  deleteForever,TResult Function( String noteId,  String? previousNoteId,  String? nextNoteId)?  moveNote,TResult Function()?  syncPass,TResult Function()?  syncNow,TResult Function()?  trashWindow,TResult Function( String noteId)?  openNote,TResult Function( String noteId)?  closeNote,TResult Function( String noteId)?  note,TResult Function( String noteId,  Operation operation,  int view)?  edit,TResult Function( String noteId)?  undo,TResult Function( String noteId)?  redo,TResult Function( String noteId,  int at,  int view)?  holdCaret,TResult Function( String noteId,  int anchorId)?  resolveCaret,TResult Function( String hash)?  attachmentBytes,TResult Function()?  phase,TResult Function( String baseUrl)?  serverInfo,TResult Function( String baseUrl)?  createAccount,TResult Function( String baseUrl,  SecretString apiKey,  SecretString? secret)?  enrol,TResult Function( String baseUrl,  SecretString apiKey)?  restoreKeysAndEnrol,TResult Function( String appVersion)?  open,TResult Function()?  signOut,TResult Function()?  passphrase,TResult Function( SecretString? current,  SecretString passphrase)?  setPassphrase,TResult Function( SecretString? current)?  removePassphrase,TResult Function()?  restoreKeys,TResult Function()?  recoveryKit,TResult Function()?  apiKeys,TResult Function()?  mintApiKey,TResult Function( String keyId)?  revokeApiKey,TResult Function()?  status,TResult Function()?  schedule,TResult Function( LifecycleEvent event)?  lifecycle,TResult Function()?  transferPass,TResult Function()?  heldRows,TResult Function( String recordId)?  retryHeld,TResult Function()?  notices,TResult Function( String copyId)?  acknowledgeNotice,TResult Function( String copyId)?  keepCopyContent,TResult Function( String copyId)?  keepNote,TResult Function()?  settings,TResult Function( int days)?  setTrashWindowDays,TResult Function( int seconds)?  setSnapshotCadenceSeconds,TResult Function()?  markRecoveryKitSaved,TResult Function( ViewSort sort)?  setNoteSort,TResult Function( NoteLayout layout)?  setNoteLayout,TResult Function( int days)?  trashDueUnder,TResult Function()?  labels,TResult Function( List<String> noteIds)?  labelsCarried,TResult Function( String query)?  labelsMatching,TResult Function( String name)?  createLabel,TResult Function( String labelId,  String name)?  renameLabel,TResult Function( String labelId)?  trashLabel,TResult Function( String labelId)?  restoreLabel,TResult Function( String labelId)?  purgeLabel,TResult Function()?  devices,TResult Function( String deviceId,  String name)?  renameDevice,TResult Function( String deviceRowId)?  revokeDevice,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  start,TResult Function( ViewSort sort,  ViewFilter filter)?  openView,TResult Function( String viewId)?  closeView,TResult Function( String viewId)?  viewCount,TResult Function( String viewId,  int offset,  int count)?  viewWindow,TResult Function()?  createNote,TResult Function( String noteId,  bool pinned)?  setPinned,TResult Function( String noteId,  bool archived)?  setArchived,TResult Function( String noteId,  String? colour)?  setColour,TResult Function( String noteId,  String labelId)?  addLabel,TResult Function( String noteId,  String labelId)?  removeLabel,TResult Function( String noteId)?  trash,TResult Function( String noteId)?  restore,TResult Function( String noteId)?  deleteForever,TResult Function( String noteId,  String? previousNoteId,  String? nextNoteId)?  moveNote,TResult Function()?  syncPass,TResult Function()?  syncNow,TResult Function()?  trashWindow,TResult Function()?  emptyDueTrash,TResult Function( String noteId)?  openNote,TResult Function( String noteId)?  closeNote,TResult Function( String noteId)?  note,TResult Function( String noteId,  Operation operation,  int view)?  edit,TResult Function( String noteId)?  undo,TResult Function( String noteId)?  redo,TResult Function( String noteId,  int at,  int view)?  holdCaret,TResult Function( String noteId,  int anchorId)?  resolveCaret,TResult Function( String hash)?  attachmentBytes,TResult Function()?  phase,TResult Function( String baseUrl)?  serverInfo,TResult Function( String baseUrl)?  createAccount,TResult Function( String baseUrl,  SecretString apiKey,  SecretString? secret)?  enrol,TResult Function( String baseUrl,  SecretString apiKey)?  restoreKeysAndEnrol,TResult Function( String appVersion)?  open,TResult Function()?  signOut,TResult Function()?  passphrase,TResult Function( SecretString? current,  SecretString passphrase)?  setPassphrase,TResult Function( SecretString? current)?  removePassphrase,TResult Function()?  restoreKeys,TResult Function()?  recoveryKit,TResult Function()?  apiKeys,TResult Function()?  mintApiKey,TResult Function( String keyId)?  revokeApiKey,TResult Function()?  status,TResult Function()?  schedule,TResult Function( LifecycleEvent event)?  lifecycle,TResult Function()?  transferPass,TResult Function()?  heldRows,TResult Function( String recordId)?  retryHeld,TResult Function()?  notices,TResult Function( String copyId)?  acknowledgeNotice,TResult Function( String copyId)?  keepCopyContent,TResult Function( String copyId)?  keepNote,TResult Function()?  settings,TResult Function( int seconds)?  setSnapshotCadenceSeconds,TResult Function()?  markRecoveryKitSaved,TResult Function( ViewSort sort)?  setNoteSort,TResult Function( NoteLayout layout)?  setNoteLayout,TResult Function()?  labels,TResult Function( List<String> noteIds)?  labelsCarried,TResult Function( String query)?  labelsMatching,TResult Function( String name)?  createLabel,TResult Function( String labelId,  String name)?  renameLabel,TResult Function( String labelId)?  trashLabel,TResult Function( String labelId)?  restoreLabel,TResult Function( String labelId)?  purgeLabel,TResult Function()?  devices,TResult Function( String deviceId,  String name)?  renameDevice,TResult Function( String deviceRowId)?  revokeDevice,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case Command_Start() when start != null:
 return start();case Command_OpenView() when openView != null:
@@ -343,7 +340,8 @@ return deleteForever(_that.noteId);case Command_MoveNote() when moveNote != null
 return moveNote(_that.noteId,_that.previousNoteId,_that.nextNoteId);case Command_SyncPass() when syncPass != null:
 return syncPass();case Command_SyncNow() when syncNow != null:
 return syncNow();case Command_TrashWindow() when trashWindow != null:
-return trashWindow();case Command_OpenNote() when openNote != null:
+return trashWindow();case Command_EmptyDueTrash() when emptyDueTrash != null:
+return emptyDueTrash();case Command_OpenNote() when openNote != null:
 return openNote(_that.noteId);case Command_CloseNote() when closeNote != null:
 return closeNote(_that.noteId);case Command_Note() when note != null:
 return note(_that.noteId);case Command_Edit() when edit != null:
@@ -378,13 +376,11 @@ return notices();case Command_AcknowledgeNotice() when acknowledgeNotice != null
 return acknowledgeNotice(_that.copyId);case Command_KeepCopyContent() when keepCopyContent != null:
 return keepCopyContent(_that.copyId);case Command_KeepNote() when keepNote != null:
 return keepNote(_that.copyId);case Command_Settings() when settings != null:
-return settings();case Command_SetTrashWindowDays() when setTrashWindowDays != null:
-return setTrashWindowDays(_that.days);case Command_SetSnapshotCadenceSeconds() when setSnapshotCadenceSeconds != null:
+return settings();case Command_SetSnapshotCadenceSeconds() when setSnapshotCadenceSeconds != null:
 return setSnapshotCadenceSeconds(_that.seconds);case Command_MarkRecoveryKitSaved() when markRecoveryKitSaved != null:
 return markRecoveryKitSaved();case Command_SetNoteSort() when setNoteSort != null:
 return setNoteSort(_that.sort);case Command_SetNoteLayout() when setNoteLayout != null:
-return setNoteLayout(_that.layout);case Command_TrashDueUnder() when trashDueUnder != null:
-return trashDueUnder(_that.days);case Command_Labels() when labels != null:
+return setNoteLayout(_that.layout);case Command_Labels() when labels != null:
 return labels();case Command_LabelsCarried() when labelsCarried != null:
 return labelsCarried(_that.noteIds);case Command_LabelsMatching() when labelsMatching != null:
 return labelsMatching(_that.query);case Command_CreateLabel() when createLabel != null:
@@ -413,7 +409,7 @@ return revokeDevice(_that.deviceRowId);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  start,required TResult Function( ViewSort sort,  ViewFilter filter)  openView,required TResult Function( String viewId)  closeView,required TResult Function( String viewId)  viewCount,required TResult Function( String viewId,  int offset,  int count)  viewWindow,required TResult Function()  createNote,required TResult Function( String noteId,  bool pinned)  setPinned,required TResult Function( String noteId,  bool archived)  setArchived,required TResult Function( String noteId,  String? colour)  setColour,required TResult Function( String noteId,  String labelId)  addLabel,required TResult Function( String noteId,  String labelId)  removeLabel,required TResult Function( String noteId)  trash,required TResult Function( String noteId)  restore,required TResult Function( String noteId)  deleteForever,required TResult Function( String noteId,  String? previousNoteId,  String? nextNoteId)  moveNote,required TResult Function()  syncPass,required TResult Function()  syncNow,required TResult Function()  trashWindow,required TResult Function( String noteId)  openNote,required TResult Function( String noteId)  closeNote,required TResult Function( String noteId)  note,required TResult Function( String noteId,  Operation operation,  int view)  edit,required TResult Function( String noteId)  undo,required TResult Function( String noteId)  redo,required TResult Function( String noteId,  int at,  int view)  holdCaret,required TResult Function( String noteId,  int anchorId)  resolveCaret,required TResult Function( String hash)  attachmentBytes,required TResult Function()  phase,required TResult Function( String baseUrl)  serverInfo,required TResult Function( String baseUrl)  createAccount,required TResult Function( String baseUrl,  SecretString apiKey,  SecretString? secret)  enrol,required TResult Function( String baseUrl,  SecretString apiKey)  restoreKeysAndEnrol,required TResult Function( String appVersion)  open,required TResult Function()  signOut,required TResult Function()  passphrase,required TResult Function( SecretString? current,  SecretString passphrase)  setPassphrase,required TResult Function( SecretString? current)  removePassphrase,required TResult Function()  restoreKeys,required TResult Function()  recoveryKit,required TResult Function()  apiKeys,required TResult Function()  mintApiKey,required TResult Function( String keyId)  revokeApiKey,required TResult Function()  status,required TResult Function()  schedule,required TResult Function( LifecycleEvent event)  lifecycle,required TResult Function()  transferPass,required TResult Function()  heldRows,required TResult Function( String recordId)  retryHeld,required TResult Function()  notices,required TResult Function( String copyId)  acknowledgeNotice,required TResult Function( String copyId)  keepCopyContent,required TResult Function( String copyId)  keepNote,required TResult Function()  settings,required TResult Function( int days)  setTrashWindowDays,required TResult Function( int seconds)  setSnapshotCadenceSeconds,required TResult Function()  markRecoveryKitSaved,required TResult Function( ViewSort sort)  setNoteSort,required TResult Function( NoteLayout layout)  setNoteLayout,required TResult Function( int days)  trashDueUnder,required TResult Function()  labels,required TResult Function( List<String> noteIds)  labelsCarried,required TResult Function( String query)  labelsMatching,required TResult Function( String name)  createLabel,required TResult Function( String labelId,  String name)  renameLabel,required TResult Function( String labelId)  trashLabel,required TResult Function( String labelId)  restoreLabel,required TResult Function( String labelId)  purgeLabel,required TResult Function()  devices,required TResult Function( String deviceId,  String name)  renameDevice,required TResult Function( String deviceRowId)  revokeDevice,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  start,required TResult Function( ViewSort sort,  ViewFilter filter)  openView,required TResult Function( String viewId)  closeView,required TResult Function( String viewId)  viewCount,required TResult Function( String viewId,  int offset,  int count)  viewWindow,required TResult Function()  createNote,required TResult Function( String noteId,  bool pinned)  setPinned,required TResult Function( String noteId,  bool archived)  setArchived,required TResult Function( String noteId,  String? colour)  setColour,required TResult Function( String noteId,  String labelId)  addLabel,required TResult Function( String noteId,  String labelId)  removeLabel,required TResult Function( String noteId)  trash,required TResult Function( String noteId)  restore,required TResult Function( String noteId)  deleteForever,required TResult Function( String noteId,  String? previousNoteId,  String? nextNoteId)  moveNote,required TResult Function()  syncPass,required TResult Function()  syncNow,required TResult Function()  trashWindow,required TResult Function()  emptyDueTrash,required TResult Function( String noteId)  openNote,required TResult Function( String noteId)  closeNote,required TResult Function( String noteId)  note,required TResult Function( String noteId,  Operation operation,  int view)  edit,required TResult Function( String noteId)  undo,required TResult Function( String noteId)  redo,required TResult Function( String noteId,  int at,  int view)  holdCaret,required TResult Function( String noteId,  int anchorId)  resolveCaret,required TResult Function( String hash)  attachmentBytes,required TResult Function()  phase,required TResult Function( String baseUrl)  serverInfo,required TResult Function( String baseUrl)  createAccount,required TResult Function( String baseUrl,  SecretString apiKey,  SecretString? secret)  enrol,required TResult Function( String baseUrl,  SecretString apiKey)  restoreKeysAndEnrol,required TResult Function( String appVersion)  open,required TResult Function()  signOut,required TResult Function()  passphrase,required TResult Function( SecretString? current,  SecretString passphrase)  setPassphrase,required TResult Function( SecretString? current)  removePassphrase,required TResult Function()  restoreKeys,required TResult Function()  recoveryKit,required TResult Function()  apiKeys,required TResult Function()  mintApiKey,required TResult Function( String keyId)  revokeApiKey,required TResult Function()  status,required TResult Function()  schedule,required TResult Function( LifecycleEvent event)  lifecycle,required TResult Function()  transferPass,required TResult Function()  heldRows,required TResult Function( String recordId)  retryHeld,required TResult Function()  notices,required TResult Function( String copyId)  acknowledgeNotice,required TResult Function( String copyId)  keepCopyContent,required TResult Function( String copyId)  keepNote,required TResult Function()  settings,required TResult Function( int seconds)  setSnapshotCadenceSeconds,required TResult Function()  markRecoveryKitSaved,required TResult Function( ViewSort sort)  setNoteSort,required TResult Function( NoteLayout layout)  setNoteLayout,required TResult Function()  labels,required TResult Function( List<String> noteIds)  labelsCarried,required TResult Function( String query)  labelsMatching,required TResult Function( String name)  createLabel,required TResult Function( String labelId,  String name)  renameLabel,required TResult Function( String labelId)  trashLabel,required TResult Function( String labelId)  restoreLabel,required TResult Function( String labelId)  purgeLabel,required TResult Function()  devices,required TResult Function( String deviceId,  String name)  renameDevice,required TResult Function( String deviceRowId)  revokeDevice,}) {final _that = this;
 switch (_that) {
 case Command_Start():
 return start();case Command_OpenView():
@@ -433,7 +429,8 @@ return deleteForever(_that.noteId);case Command_MoveNote():
 return moveNote(_that.noteId,_that.previousNoteId,_that.nextNoteId);case Command_SyncPass():
 return syncPass();case Command_SyncNow():
 return syncNow();case Command_TrashWindow():
-return trashWindow();case Command_OpenNote():
+return trashWindow();case Command_EmptyDueTrash():
+return emptyDueTrash();case Command_OpenNote():
 return openNote(_that.noteId);case Command_CloseNote():
 return closeNote(_that.noteId);case Command_Note():
 return note(_that.noteId);case Command_Edit():
@@ -468,13 +465,11 @@ return notices();case Command_AcknowledgeNotice():
 return acknowledgeNotice(_that.copyId);case Command_KeepCopyContent():
 return keepCopyContent(_that.copyId);case Command_KeepNote():
 return keepNote(_that.copyId);case Command_Settings():
-return settings();case Command_SetTrashWindowDays():
-return setTrashWindowDays(_that.days);case Command_SetSnapshotCadenceSeconds():
+return settings();case Command_SetSnapshotCadenceSeconds():
 return setSnapshotCadenceSeconds(_that.seconds);case Command_MarkRecoveryKitSaved():
 return markRecoveryKitSaved();case Command_SetNoteSort():
 return setNoteSort(_that.sort);case Command_SetNoteLayout():
-return setNoteLayout(_that.layout);case Command_TrashDueUnder():
-return trashDueUnder(_that.days);case Command_Labels():
+return setNoteLayout(_that.layout);case Command_Labels():
 return labels();case Command_LabelsCarried():
 return labelsCarried(_that.noteIds);case Command_LabelsMatching():
 return labelsMatching(_that.query);case Command_CreateLabel():
@@ -499,7 +494,7 @@ return revokeDevice(_that.deviceRowId);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  start,TResult? Function( ViewSort sort,  ViewFilter filter)?  openView,TResult? Function( String viewId)?  closeView,TResult? Function( String viewId)?  viewCount,TResult? Function( String viewId,  int offset,  int count)?  viewWindow,TResult? Function()?  createNote,TResult? Function( String noteId,  bool pinned)?  setPinned,TResult? Function( String noteId,  bool archived)?  setArchived,TResult? Function( String noteId,  String? colour)?  setColour,TResult? Function( String noteId,  String labelId)?  addLabel,TResult? Function( String noteId,  String labelId)?  removeLabel,TResult? Function( String noteId)?  trash,TResult? Function( String noteId)?  restore,TResult? Function( String noteId)?  deleteForever,TResult? Function( String noteId,  String? previousNoteId,  String? nextNoteId)?  moveNote,TResult? Function()?  syncPass,TResult? Function()?  syncNow,TResult? Function()?  trashWindow,TResult? Function( String noteId)?  openNote,TResult? Function( String noteId)?  closeNote,TResult? Function( String noteId)?  note,TResult? Function( String noteId,  Operation operation,  int view)?  edit,TResult? Function( String noteId)?  undo,TResult? Function( String noteId)?  redo,TResult? Function( String noteId,  int at,  int view)?  holdCaret,TResult? Function( String noteId,  int anchorId)?  resolveCaret,TResult? Function( String hash)?  attachmentBytes,TResult? Function()?  phase,TResult? Function( String baseUrl)?  serverInfo,TResult? Function( String baseUrl)?  createAccount,TResult? Function( String baseUrl,  SecretString apiKey,  SecretString? secret)?  enrol,TResult? Function( String baseUrl,  SecretString apiKey)?  restoreKeysAndEnrol,TResult? Function( String appVersion)?  open,TResult? Function()?  signOut,TResult? Function()?  passphrase,TResult? Function( SecretString? current,  SecretString passphrase)?  setPassphrase,TResult? Function( SecretString? current)?  removePassphrase,TResult? Function()?  restoreKeys,TResult? Function()?  recoveryKit,TResult? Function()?  apiKeys,TResult? Function()?  mintApiKey,TResult? Function( String keyId)?  revokeApiKey,TResult? Function()?  status,TResult? Function()?  schedule,TResult? Function( LifecycleEvent event)?  lifecycle,TResult? Function()?  transferPass,TResult? Function()?  heldRows,TResult? Function( String recordId)?  retryHeld,TResult? Function()?  notices,TResult? Function( String copyId)?  acknowledgeNotice,TResult? Function( String copyId)?  keepCopyContent,TResult? Function( String copyId)?  keepNote,TResult? Function()?  settings,TResult? Function( int days)?  setTrashWindowDays,TResult? Function( int seconds)?  setSnapshotCadenceSeconds,TResult? Function()?  markRecoveryKitSaved,TResult? Function( ViewSort sort)?  setNoteSort,TResult? Function( NoteLayout layout)?  setNoteLayout,TResult? Function( int days)?  trashDueUnder,TResult? Function()?  labels,TResult? Function( List<String> noteIds)?  labelsCarried,TResult? Function( String query)?  labelsMatching,TResult? Function( String name)?  createLabel,TResult? Function( String labelId,  String name)?  renameLabel,TResult? Function( String labelId)?  trashLabel,TResult? Function( String labelId)?  restoreLabel,TResult? Function( String labelId)?  purgeLabel,TResult? Function()?  devices,TResult? Function( String deviceId,  String name)?  renameDevice,TResult? Function( String deviceRowId)?  revokeDevice,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  start,TResult? Function( ViewSort sort,  ViewFilter filter)?  openView,TResult? Function( String viewId)?  closeView,TResult? Function( String viewId)?  viewCount,TResult? Function( String viewId,  int offset,  int count)?  viewWindow,TResult? Function()?  createNote,TResult? Function( String noteId,  bool pinned)?  setPinned,TResult? Function( String noteId,  bool archived)?  setArchived,TResult? Function( String noteId,  String? colour)?  setColour,TResult? Function( String noteId,  String labelId)?  addLabel,TResult? Function( String noteId,  String labelId)?  removeLabel,TResult? Function( String noteId)?  trash,TResult? Function( String noteId)?  restore,TResult? Function( String noteId)?  deleteForever,TResult? Function( String noteId,  String? previousNoteId,  String? nextNoteId)?  moveNote,TResult? Function()?  syncPass,TResult? Function()?  syncNow,TResult? Function()?  trashWindow,TResult? Function()?  emptyDueTrash,TResult? Function( String noteId)?  openNote,TResult? Function( String noteId)?  closeNote,TResult? Function( String noteId)?  note,TResult? Function( String noteId,  Operation operation,  int view)?  edit,TResult? Function( String noteId)?  undo,TResult? Function( String noteId)?  redo,TResult? Function( String noteId,  int at,  int view)?  holdCaret,TResult? Function( String noteId,  int anchorId)?  resolveCaret,TResult? Function( String hash)?  attachmentBytes,TResult? Function()?  phase,TResult? Function( String baseUrl)?  serverInfo,TResult? Function( String baseUrl)?  createAccount,TResult? Function( String baseUrl,  SecretString apiKey,  SecretString? secret)?  enrol,TResult? Function( String baseUrl,  SecretString apiKey)?  restoreKeysAndEnrol,TResult? Function( String appVersion)?  open,TResult? Function()?  signOut,TResult? Function()?  passphrase,TResult? Function( SecretString? current,  SecretString passphrase)?  setPassphrase,TResult? Function( SecretString? current)?  removePassphrase,TResult? Function()?  restoreKeys,TResult? Function()?  recoveryKit,TResult? Function()?  apiKeys,TResult? Function()?  mintApiKey,TResult? Function( String keyId)?  revokeApiKey,TResult? Function()?  status,TResult? Function()?  schedule,TResult? Function( LifecycleEvent event)?  lifecycle,TResult? Function()?  transferPass,TResult? Function()?  heldRows,TResult? Function( String recordId)?  retryHeld,TResult? Function()?  notices,TResult? Function( String copyId)?  acknowledgeNotice,TResult? Function( String copyId)?  keepCopyContent,TResult? Function( String copyId)?  keepNote,TResult? Function()?  settings,TResult? Function( int seconds)?  setSnapshotCadenceSeconds,TResult? Function()?  markRecoveryKitSaved,TResult? Function( ViewSort sort)?  setNoteSort,TResult? Function( NoteLayout layout)?  setNoteLayout,TResult? Function()?  labels,TResult? Function( List<String> noteIds)?  labelsCarried,TResult? Function( String query)?  labelsMatching,TResult? Function( String name)?  createLabel,TResult? Function( String labelId,  String name)?  renameLabel,TResult? Function( String labelId)?  trashLabel,TResult? Function( String labelId)?  restoreLabel,TResult? Function( String labelId)?  purgeLabel,TResult? Function()?  devices,TResult? Function( String deviceId,  String name)?  renameDevice,TResult? Function( String deviceRowId)?  revokeDevice,}) {final _that = this;
 switch (_that) {
 case Command_Start() when start != null:
 return start();case Command_OpenView() when openView != null:
@@ -519,7 +514,8 @@ return deleteForever(_that.noteId);case Command_MoveNote() when moveNote != null
 return moveNote(_that.noteId,_that.previousNoteId,_that.nextNoteId);case Command_SyncPass() when syncPass != null:
 return syncPass();case Command_SyncNow() when syncNow != null:
 return syncNow();case Command_TrashWindow() when trashWindow != null:
-return trashWindow();case Command_OpenNote() when openNote != null:
+return trashWindow();case Command_EmptyDueTrash() when emptyDueTrash != null:
+return emptyDueTrash();case Command_OpenNote() when openNote != null:
 return openNote(_that.noteId);case Command_CloseNote() when closeNote != null:
 return closeNote(_that.noteId);case Command_Note() when note != null:
 return note(_that.noteId);case Command_Edit() when edit != null:
@@ -554,13 +550,11 @@ return notices();case Command_AcknowledgeNotice() when acknowledgeNotice != null
 return acknowledgeNotice(_that.copyId);case Command_KeepCopyContent() when keepCopyContent != null:
 return keepCopyContent(_that.copyId);case Command_KeepNote() when keepNote != null:
 return keepNote(_that.copyId);case Command_Settings() when settings != null:
-return settings();case Command_SetTrashWindowDays() when setTrashWindowDays != null:
-return setTrashWindowDays(_that.days);case Command_SetSnapshotCadenceSeconds() when setSnapshotCadenceSeconds != null:
+return settings();case Command_SetSnapshotCadenceSeconds() when setSnapshotCadenceSeconds != null:
 return setSnapshotCadenceSeconds(_that.seconds);case Command_MarkRecoveryKitSaved() when markRecoveryKitSaved != null:
 return markRecoveryKitSaved();case Command_SetNoteSort() when setNoteSort != null:
 return setNoteSort(_that.sort);case Command_SetNoteLayout() when setNoteLayout != null:
-return setNoteLayout(_that.layout);case Command_TrashDueUnder() when trashDueUnder != null:
-return trashDueUnder(_that.days);case Command_Labels() when labels != null:
+return setNoteLayout(_that.layout);case Command_Labels() when labels != null:
 return labels();case Command_LabelsCarried() when labelsCarried != null:
 return labelsCarried(_that.noteIds);case Command_LabelsMatching() when labelsMatching != null:
 return labelsMatching(_that.query);case Command_CreateLabel() when createLabel != null:
@@ -1627,6 +1621,38 @@ int get hashCode => runtimeType.hashCode;
 @override
 String toString() {
   return 'Command.trashWindow()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class Command_EmptyDueTrash extends Command {
+  const Command_EmptyDueTrash(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Command_EmptyDueTrash);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'Command.emptyDueTrash()';
 }
 
 
@@ -3534,72 +3560,6 @@ String toString() {
 /// @nodoc
 
 
-class Command_SetTrashWindowDays extends Command {
-  const Command_SetTrashWindowDays({required this.days}): super._();
-  
-
- final  int days;
-
-/// Create a copy of Command
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$Command_SetTrashWindowDaysCopyWith<Command_SetTrashWindowDays> get copyWith => _$Command_SetTrashWindowDaysCopyWithImpl<Command_SetTrashWindowDays>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Command_SetTrashWindowDays&&(identical(other.days, days) || other.days == days));
-}
-
-
-@override
-int get hashCode => Object.hash(runtimeType,days);
-
-@override
-String toString() {
-  return 'Command.setTrashWindowDays(days: $days)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $Command_SetTrashWindowDaysCopyWith<$Res> implements $CommandCopyWith<$Res> {
-  factory $Command_SetTrashWindowDaysCopyWith(Command_SetTrashWindowDays value, $Res Function(Command_SetTrashWindowDays) _then) = _$Command_SetTrashWindowDaysCopyWithImpl;
-@useResult
-$Res call({
- int days
-});
-
-
-
-
-}
-/// @nodoc
-class _$Command_SetTrashWindowDaysCopyWithImpl<$Res>
-    implements $Command_SetTrashWindowDaysCopyWith<$Res> {
-  _$Command_SetTrashWindowDaysCopyWithImpl(this._self, this._then);
-
-  final Command_SetTrashWindowDays _self;
-  final $Res Function(Command_SetTrashWindowDays) _then;
-
-/// Create a copy of Command
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? days = null,}) {
-  return _then(Command_SetTrashWindowDays(
-days: null == days ? _self.days : days // ignore: cast_nullable_to_non_nullable
-as int,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
 class Command_SetSnapshotCadenceSeconds extends Command {
   const Command_SetSnapshotCadenceSeconds({required this.seconds}): super._();
   
@@ -3830,72 +3790,6 @@ class _$Command_SetNoteLayoutCopyWithImpl<$Res>
   return _then(Command_SetNoteLayout(
 layout: null == layout ? _self.layout : layout // ignore: cast_nullable_to_non_nullable
 as NoteLayout,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class Command_TrashDueUnder extends Command {
-  const Command_TrashDueUnder({required this.days}): super._();
-  
-
- final  int days;
-
-/// Create a copy of Command
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$Command_TrashDueUnderCopyWith<Command_TrashDueUnder> get copyWith => _$Command_TrashDueUnderCopyWithImpl<Command_TrashDueUnder>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Command_TrashDueUnder&&(identical(other.days, days) || other.days == days));
-}
-
-
-@override
-int get hashCode => Object.hash(runtimeType,days);
-
-@override
-String toString() {
-  return 'Command.trashDueUnder(days: $days)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $Command_TrashDueUnderCopyWith<$Res> implements $CommandCopyWith<$Res> {
-  factory $Command_TrashDueUnderCopyWith(Command_TrashDueUnder value, $Res Function(Command_TrashDueUnder) _then) = _$Command_TrashDueUnderCopyWithImpl;
-@useResult
-$Res call({
- int days
-});
-
-
-
-
-}
-/// @nodoc
-class _$Command_TrashDueUnderCopyWithImpl<$Res>
-    implements $Command_TrashDueUnderCopyWith<$Res> {
-  _$Command_TrashDueUnderCopyWithImpl(this._self, this._then);
-
-  final Command_TrashDueUnder _self;
-  final $Res Function(Command_TrashDueUnder) _then;
-
-/// Create a copy of Command
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? days = null,}) {
-  return _then(Command_TrashDueUnder(
-days: null == days ? _self.days : days // ignore: cast_nullable_to_non_nullable
-as int,
   ));
 }
 
@@ -11491,7 +11385,7 @@ extension ReplyPatterns on Reply {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Reply_Started value)?  started,TResult Function( Reply_ViewOpened value)?  viewOpened,TResult Function( Reply_ViewClosed value)?  viewClosed,TResult Function( Reply_Counted value)?  counted,TResult Function( Reply_Window value)?  window,TResult Function( Reply_NoteCreated value)?  noteCreated,TResult Function( Reply_Done value)?  done,TResult Function( Reply_Accepted value)?  accepted,TResult Function( Reply_PassFinished value)?  passFinished,TResult Function( Reply_TrashWindow value)?  trashWindow,TResult Function( Reply_Refused value)?  refused,TResult Function( Reply_NoteRead value)?  noteRead,TResult Function( Reply_Edited value)?  edited,TResult Function( Reply_CaretHeld value)?  caretHeld,TResult Function( Reply_CaretAt value)?  caretAt,TResult Function( Reply_Bytes value)?  bytes,TResult Function( Reply_Phase value)?  phase,TResult Function( Reply_ServerDescribed value)?  serverDescribed,TResult Function( Reply_AccountCreated value)?  accountCreated,TResult Function( Reply_Enrolled value)?  enrolled,TResult Function( Reply_Opened value)?  opened,TResult Function( Reply_Passphrase value)?  passphrase,TResult Function( Reply_KeysRestored value)?  keysRestored,TResult Function( Reply_RecoveryKit value)?  recoveryKit,TResult Function( Reply_ApiKeys value)?  apiKeys,TResult Function( Reply_ApiKeyMinted value)?  apiKeyMinted,TResult Function( Reply_Status value)?  status,TResult Function( Reply_Schedule value)?  schedule,TResult Function( Reply_HeldRows value)?  heldRows,TResult Function( Reply_Notices value)?  notices,TResult Function( Reply_Settings value)?  settings,TResult Function( Reply_TrashDueUnder value)?  trashDueUnder,TResult Function( Reply_Labels value)?  labels,TResult Function( Reply_LabelsCarried value)?  labelsCarried,TResult Function( Reply_LabelCreated value)?  labelCreated,TResult Function( Reply_Devices value)?  devices,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Reply_Started value)?  started,TResult Function( Reply_ViewOpened value)?  viewOpened,TResult Function( Reply_ViewClosed value)?  viewClosed,TResult Function( Reply_Counted value)?  counted,TResult Function( Reply_Window value)?  window,TResult Function( Reply_NoteCreated value)?  noteCreated,TResult Function( Reply_Done value)?  done,TResult Function( Reply_Accepted value)?  accepted,TResult Function( Reply_PassFinished value)?  passFinished,TResult Function( Reply_TrashWindow value)?  trashWindow,TResult Function( Reply_Refused value)?  refused,TResult Function( Reply_NoteRead value)?  noteRead,TResult Function( Reply_Edited value)?  edited,TResult Function( Reply_CaretHeld value)?  caretHeld,TResult Function( Reply_CaretAt value)?  caretAt,TResult Function( Reply_Bytes value)?  bytes,TResult Function( Reply_Phase value)?  phase,TResult Function( Reply_ServerDescribed value)?  serverDescribed,TResult Function( Reply_AccountCreated value)?  accountCreated,TResult Function( Reply_Enrolled value)?  enrolled,TResult Function( Reply_Opened value)?  opened,TResult Function( Reply_Passphrase value)?  passphrase,TResult Function( Reply_KeysRestored value)?  keysRestored,TResult Function( Reply_RecoveryKit value)?  recoveryKit,TResult Function( Reply_ApiKeys value)?  apiKeys,TResult Function( Reply_ApiKeyMinted value)?  apiKeyMinted,TResult Function( Reply_Status value)?  status,TResult Function( Reply_Schedule value)?  schedule,TResult Function( Reply_HeldRows value)?  heldRows,TResult Function( Reply_Notices value)?  notices,TResult Function( Reply_Settings value)?  settings,TResult Function( Reply_Labels value)?  labels,TResult Function( Reply_LabelsCarried value)?  labelsCarried,TResult Function( Reply_LabelCreated value)?  labelCreated,TResult Function( Reply_Devices value)?  devices,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case Reply_Started() when started != null:
@@ -11525,8 +11419,7 @@ return status(_that);case Reply_Schedule() when schedule != null:
 return schedule(_that);case Reply_HeldRows() when heldRows != null:
 return heldRows(_that);case Reply_Notices() when notices != null:
 return notices(_that);case Reply_Settings() when settings != null:
-return settings(_that);case Reply_TrashDueUnder() when trashDueUnder != null:
-return trashDueUnder(_that);case Reply_Labels() when labels != null:
+return settings(_that);case Reply_Labels() when labels != null:
 return labels(_that);case Reply_LabelsCarried() when labelsCarried != null:
 return labelsCarried(_that);case Reply_LabelCreated() when labelCreated != null:
 return labelCreated(_that);case Reply_Devices() when devices != null:
@@ -11548,7 +11441,7 @@ return devices(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Reply_Started value)  started,required TResult Function( Reply_ViewOpened value)  viewOpened,required TResult Function( Reply_ViewClosed value)  viewClosed,required TResult Function( Reply_Counted value)  counted,required TResult Function( Reply_Window value)  window,required TResult Function( Reply_NoteCreated value)  noteCreated,required TResult Function( Reply_Done value)  done,required TResult Function( Reply_Accepted value)  accepted,required TResult Function( Reply_PassFinished value)  passFinished,required TResult Function( Reply_TrashWindow value)  trashWindow,required TResult Function( Reply_Refused value)  refused,required TResult Function( Reply_NoteRead value)  noteRead,required TResult Function( Reply_Edited value)  edited,required TResult Function( Reply_CaretHeld value)  caretHeld,required TResult Function( Reply_CaretAt value)  caretAt,required TResult Function( Reply_Bytes value)  bytes,required TResult Function( Reply_Phase value)  phase,required TResult Function( Reply_ServerDescribed value)  serverDescribed,required TResult Function( Reply_AccountCreated value)  accountCreated,required TResult Function( Reply_Enrolled value)  enrolled,required TResult Function( Reply_Opened value)  opened,required TResult Function( Reply_Passphrase value)  passphrase,required TResult Function( Reply_KeysRestored value)  keysRestored,required TResult Function( Reply_RecoveryKit value)  recoveryKit,required TResult Function( Reply_ApiKeys value)  apiKeys,required TResult Function( Reply_ApiKeyMinted value)  apiKeyMinted,required TResult Function( Reply_Status value)  status,required TResult Function( Reply_Schedule value)  schedule,required TResult Function( Reply_HeldRows value)  heldRows,required TResult Function( Reply_Notices value)  notices,required TResult Function( Reply_Settings value)  settings,required TResult Function( Reply_TrashDueUnder value)  trashDueUnder,required TResult Function( Reply_Labels value)  labels,required TResult Function( Reply_LabelsCarried value)  labelsCarried,required TResult Function( Reply_LabelCreated value)  labelCreated,required TResult Function( Reply_Devices value)  devices,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Reply_Started value)  started,required TResult Function( Reply_ViewOpened value)  viewOpened,required TResult Function( Reply_ViewClosed value)  viewClosed,required TResult Function( Reply_Counted value)  counted,required TResult Function( Reply_Window value)  window,required TResult Function( Reply_NoteCreated value)  noteCreated,required TResult Function( Reply_Done value)  done,required TResult Function( Reply_Accepted value)  accepted,required TResult Function( Reply_PassFinished value)  passFinished,required TResult Function( Reply_TrashWindow value)  trashWindow,required TResult Function( Reply_Refused value)  refused,required TResult Function( Reply_NoteRead value)  noteRead,required TResult Function( Reply_Edited value)  edited,required TResult Function( Reply_CaretHeld value)  caretHeld,required TResult Function( Reply_CaretAt value)  caretAt,required TResult Function( Reply_Bytes value)  bytes,required TResult Function( Reply_Phase value)  phase,required TResult Function( Reply_ServerDescribed value)  serverDescribed,required TResult Function( Reply_AccountCreated value)  accountCreated,required TResult Function( Reply_Enrolled value)  enrolled,required TResult Function( Reply_Opened value)  opened,required TResult Function( Reply_Passphrase value)  passphrase,required TResult Function( Reply_KeysRestored value)  keysRestored,required TResult Function( Reply_RecoveryKit value)  recoveryKit,required TResult Function( Reply_ApiKeys value)  apiKeys,required TResult Function( Reply_ApiKeyMinted value)  apiKeyMinted,required TResult Function( Reply_Status value)  status,required TResult Function( Reply_Schedule value)  schedule,required TResult Function( Reply_HeldRows value)  heldRows,required TResult Function( Reply_Notices value)  notices,required TResult Function( Reply_Settings value)  settings,required TResult Function( Reply_Labels value)  labels,required TResult Function( Reply_LabelsCarried value)  labelsCarried,required TResult Function( Reply_LabelCreated value)  labelCreated,required TResult Function( Reply_Devices value)  devices,}){
 final _that = this;
 switch (_that) {
 case Reply_Started():
@@ -11582,8 +11475,7 @@ return status(_that);case Reply_Schedule():
 return schedule(_that);case Reply_HeldRows():
 return heldRows(_that);case Reply_Notices():
 return notices(_that);case Reply_Settings():
-return settings(_that);case Reply_TrashDueUnder():
-return trashDueUnder(_that);case Reply_Labels():
+return settings(_that);case Reply_Labels():
 return labels(_that);case Reply_LabelsCarried():
 return labelsCarried(_that);case Reply_LabelCreated():
 return labelCreated(_that);case Reply_Devices():
@@ -11601,7 +11493,7 @@ return devices(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Reply_Started value)?  started,TResult? Function( Reply_ViewOpened value)?  viewOpened,TResult? Function( Reply_ViewClosed value)?  viewClosed,TResult? Function( Reply_Counted value)?  counted,TResult? Function( Reply_Window value)?  window,TResult? Function( Reply_NoteCreated value)?  noteCreated,TResult? Function( Reply_Done value)?  done,TResult? Function( Reply_Accepted value)?  accepted,TResult? Function( Reply_PassFinished value)?  passFinished,TResult? Function( Reply_TrashWindow value)?  trashWindow,TResult? Function( Reply_Refused value)?  refused,TResult? Function( Reply_NoteRead value)?  noteRead,TResult? Function( Reply_Edited value)?  edited,TResult? Function( Reply_CaretHeld value)?  caretHeld,TResult? Function( Reply_CaretAt value)?  caretAt,TResult? Function( Reply_Bytes value)?  bytes,TResult? Function( Reply_Phase value)?  phase,TResult? Function( Reply_ServerDescribed value)?  serverDescribed,TResult? Function( Reply_AccountCreated value)?  accountCreated,TResult? Function( Reply_Enrolled value)?  enrolled,TResult? Function( Reply_Opened value)?  opened,TResult? Function( Reply_Passphrase value)?  passphrase,TResult? Function( Reply_KeysRestored value)?  keysRestored,TResult? Function( Reply_RecoveryKit value)?  recoveryKit,TResult? Function( Reply_ApiKeys value)?  apiKeys,TResult? Function( Reply_ApiKeyMinted value)?  apiKeyMinted,TResult? Function( Reply_Status value)?  status,TResult? Function( Reply_Schedule value)?  schedule,TResult? Function( Reply_HeldRows value)?  heldRows,TResult? Function( Reply_Notices value)?  notices,TResult? Function( Reply_Settings value)?  settings,TResult? Function( Reply_TrashDueUnder value)?  trashDueUnder,TResult? Function( Reply_Labels value)?  labels,TResult? Function( Reply_LabelsCarried value)?  labelsCarried,TResult? Function( Reply_LabelCreated value)?  labelCreated,TResult? Function( Reply_Devices value)?  devices,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Reply_Started value)?  started,TResult? Function( Reply_ViewOpened value)?  viewOpened,TResult? Function( Reply_ViewClosed value)?  viewClosed,TResult? Function( Reply_Counted value)?  counted,TResult? Function( Reply_Window value)?  window,TResult? Function( Reply_NoteCreated value)?  noteCreated,TResult? Function( Reply_Done value)?  done,TResult? Function( Reply_Accepted value)?  accepted,TResult? Function( Reply_PassFinished value)?  passFinished,TResult? Function( Reply_TrashWindow value)?  trashWindow,TResult? Function( Reply_Refused value)?  refused,TResult? Function( Reply_NoteRead value)?  noteRead,TResult? Function( Reply_Edited value)?  edited,TResult? Function( Reply_CaretHeld value)?  caretHeld,TResult? Function( Reply_CaretAt value)?  caretAt,TResult? Function( Reply_Bytes value)?  bytes,TResult? Function( Reply_Phase value)?  phase,TResult? Function( Reply_ServerDescribed value)?  serverDescribed,TResult? Function( Reply_AccountCreated value)?  accountCreated,TResult? Function( Reply_Enrolled value)?  enrolled,TResult? Function( Reply_Opened value)?  opened,TResult? Function( Reply_Passphrase value)?  passphrase,TResult? Function( Reply_KeysRestored value)?  keysRestored,TResult? Function( Reply_RecoveryKit value)?  recoveryKit,TResult? Function( Reply_ApiKeys value)?  apiKeys,TResult? Function( Reply_ApiKeyMinted value)?  apiKeyMinted,TResult? Function( Reply_Status value)?  status,TResult? Function( Reply_Schedule value)?  schedule,TResult? Function( Reply_HeldRows value)?  heldRows,TResult? Function( Reply_Notices value)?  notices,TResult? Function( Reply_Settings value)?  settings,TResult? Function( Reply_Labels value)?  labels,TResult? Function( Reply_LabelsCarried value)?  labelsCarried,TResult? Function( Reply_LabelCreated value)?  labelCreated,TResult? Function( Reply_Devices value)?  devices,}){
 final _that = this;
 switch (_that) {
 case Reply_Started() when started != null:
@@ -11635,8 +11527,7 @@ return status(_that);case Reply_Schedule() when schedule != null:
 return schedule(_that);case Reply_HeldRows() when heldRows != null:
 return heldRows(_that);case Reply_Notices() when notices != null:
 return notices(_that);case Reply_Settings() when settings != null:
-return settings(_that);case Reply_TrashDueUnder() when trashDueUnder != null:
-return trashDueUnder(_that);case Reply_Labels() when labels != null:
+return settings(_that);case Reply_Labels() when labels != null:
 return labels(_that);case Reply_LabelsCarried() when labelsCarried != null:
 return labelsCarried(_that);case Reply_LabelCreated() when labelCreated != null:
 return labelCreated(_that);case Reply_Devices() when devices != null:
@@ -11657,7 +11548,7 @@ return devices(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  started,TResult Function( String viewId)?  viewOpened,TResult Function()?  viewClosed,TResult Function( int count,  int pinnedCount,  int archivedCount)?  counted,TResult Function( List<Card> cards)?  window,TResult Function( String noteId)?  noteCreated,TResult Function()?  done,TResult Function()?  accepted,TResult Function( PassOutcome outcome)?  passFinished,TResult Function( int days)?  trashWindow,TResult Function( Failure failure)?  refused,TResult Function( Note note)?  noteRead,TResult Function( bool changed,  bool automatic,  int? caret,  int? anchorId,  bool canUndo,  bool canRedo)?  edited,TResult Function( int anchorId)?  caretHeld,TResult Function( int at)?  caretAt,TResult Function( Uint8List bytes)?  bytes,TResult Function( Phase phase)?  phase,TResult Function( ServerDescription server)?  serverDescribed,TResult Function( String accountId,  SecretString apiKey)?  accountCreated,TResult Function( String accountId,  String deviceId)?  enrolled,TResult Function( PassOutcome bootstrap)?  opened,TResult Function( bool set_)?  passphrase,TResult Function( bool alreadyRestored)?  keysRestored,TResult Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)?  recoveryKit,TResult Function( List<ApiKey> keys)?  apiKeys,TResult Function( String keyId,  SecretString apiKey)?  apiKeyMinted,TResult Function( Status status)?  status,TResult Function( Schedule schedule)?  schedule,TResult Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)?  heldRows,TResult Function( List<Notice> notices)?  notices,TResult Function( Settings settings)?  settings,TResult Function( int count)?  trashDueUnder,TResult Function( List<Label> labels)?  labels,TResult Function( List<CarriedLabel> labels)?  labelsCarried,TResult Function( String labelId)?  labelCreated,TResult Function( List<Device> devices)?  devices,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  started,TResult Function( String viewId)?  viewOpened,TResult Function()?  viewClosed,TResult Function( int count,  int pinnedCount,  int archivedCount)?  counted,TResult Function( List<Card> cards)?  window,TResult Function( String noteId)?  noteCreated,TResult Function()?  done,TResult Function()?  accepted,TResult Function( PassOutcome outcome)?  passFinished,TResult Function( int days)?  trashWindow,TResult Function( Failure failure)?  refused,TResult Function( Note note)?  noteRead,TResult Function( bool changed,  bool automatic,  int? caret,  int? anchorId,  bool canUndo,  bool canRedo)?  edited,TResult Function( int anchorId)?  caretHeld,TResult Function( int at)?  caretAt,TResult Function( Uint8List bytes)?  bytes,TResult Function( Phase phase)?  phase,TResult Function( ServerDescription server)?  serverDescribed,TResult Function( String accountId,  SecretString apiKey)?  accountCreated,TResult Function( String accountId,  String deviceId)?  enrolled,TResult Function( PassOutcome bootstrap)?  opened,TResult Function( bool set_)?  passphrase,TResult Function( bool alreadyRestored)?  keysRestored,TResult Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)?  recoveryKit,TResult Function( List<ApiKey> keys)?  apiKeys,TResult Function( String keyId,  SecretString apiKey)?  apiKeyMinted,TResult Function( Status status)?  status,TResult Function( Schedule schedule)?  schedule,TResult Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)?  heldRows,TResult Function( List<Notice> notices)?  notices,TResult Function( Settings settings)?  settings,TResult Function( List<Label> labels)?  labels,TResult Function( List<CarriedLabel> labels)?  labelsCarried,TResult Function( String labelId)?  labelCreated,TResult Function( List<Device> devices)?  devices,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case Reply_Started() when started != null:
 return started();case Reply_ViewOpened() when viewOpened != null:
@@ -11690,8 +11581,7 @@ return status(_that.status);case Reply_Schedule() when schedule != null:
 return schedule(_that.schedule);case Reply_HeldRows() when heldRows != null:
 return heldRows(_that.held,_that.quarantined);case Reply_Notices() when notices != null:
 return notices(_that.notices);case Reply_Settings() when settings != null:
-return settings(_that.settings);case Reply_TrashDueUnder() when trashDueUnder != null:
-return trashDueUnder(_that.count);case Reply_Labels() when labels != null:
+return settings(_that.settings);case Reply_Labels() when labels != null:
 return labels(_that.labels);case Reply_LabelsCarried() when labelsCarried != null:
 return labelsCarried(_that.labels);case Reply_LabelCreated() when labelCreated != null:
 return labelCreated(_that.labelId);case Reply_Devices() when devices != null:
@@ -11713,7 +11603,7 @@ return devices(_that.devices);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  started,required TResult Function( String viewId)  viewOpened,required TResult Function()  viewClosed,required TResult Function( int count,  int pinnedCount,  int archivedCount)  counted,required TResult Function( List<Card> cards)  window,required TResult Function( String noteId)  noteCreated,required TResult Function()  done,required TResult Function()  accepted,required TResult Function( PassOutcome outcome)  passFinished,required TResult Function( int days)  trashWindow,required TResult Function( Failure failure)  refused,required TResult Function( Note note)  noteRead,required TResult Function( bool changed,  bool automatic,  int? caret,  int? anchorId,  bool canUndo,  bool canRedo)  edited,required TResult Function( int anchorId)  caretHeld,required TResult Function( int at)  caretAt,required TResult Function( Uint8List bytes)  bytes,required TResult Function( Phase phase)  phase,required TResult Function( ServerDescription server)  serverDescribed,required TResult Function( String accountId,  SecretString apiKey)  accountCreated,required TResult Function( String accountId,  String deviceId)  enrolled,required TResult Function( PassOutcome bootstrap)  opened,required TResult Function( bool set_)  passphrase,required TResult Function( bool alreadyRestored)  keysRestored,required TResult Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)  recoveryKit,required TResult Function( List<ApiKey> keys)  apiKeys,required TResult Function( String keyId,  SecretString apiKey)  apiKeyMinted,required TResult Function( Status status)  status,required TResult Function( Schedule schedule)  schedule,required TResult Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)  heldRows,required TResult Function( List<Notice> notices)  notices,required TResult Function( Settings settings)  settings,required TResult Function( int count)  trashDueUnder,required TResult Function( List<Label> labels)  labels,required TResult Function( List<CarriedLabel> labels)  labelsCarried,required TResult Function( String labelId)  labelCreated,required TResult Function( List<Device> devices)  devices,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  started,required TResult Function( String viewId)  viewOpened,required TResult Function()  viewClosed,required TResult Function( int count,  int pinnedCount,  int archivedCount)  counted,required TResult Function( List<Card> cards)  window,required TResult Function( String noteId)  noteCreated,required TResult Function()  done,required TResult Function()  accepted,required TResult Function( PassOutcome outcome)  passFinished,required TResult Function( int days)  trashWindow,required TResult Function( Failure failure)  refused,required TResult Function( Note note)  noteRead,required TResult Function( bool changed,  bool automatic,  int? caret,  int? anchorId,  bool canUndo,  bool canRedo)  edited,required TResult Function( int anchorId)  caretHeld,required TResult Function( int at)  caretAt,required TResult Function( Uint8List bytes)  bytes,required TResult Function( Phase phase)  phase,required TResult Function( ServerDescription server)  serverDescribed,required TResult Function( String accountId,  SecretString apiKey)  accountCreated,required TResult Function( String accountId,  String deviceId)  enrolled,required TResult Function( PassOutcome bootstrap)  opened,required TResult Function( bool set_)  passphrase,required TResult Function( bool alreadyRestored)  keysRestored,required TResult Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)  recoveryKit,required TResult Function( List<ApiKey> keys)  apiKeys,required TResult Function( String keyId,  SecretString apiKey)  apiKeyMinted,required TResult Function( Status status)  status,required TResult Function( Schedule schedule)  schedule,required TResult Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)  heldRows,required TResult Function( List<Notice> notices)  notices,required TResult Function( Settings settings)  settings,required TResult Function( List<Label> labels)  labels,required TResult Function( List<CarriedLabel> labels)  labelsCarried,required TResult Function( String labelId)  labelCreated,required TResult Function( List<Device> devices)  devices,}) {final _that = this;
 switch (_that) {
 case Reply_Started():
 return started();case Reply_ViewOpened():
@@ -11746,8 +11636,7 @@ return status(_that.status);case Reply_Schedule():
 return schedule(_that.schedule);case Reply_HeldRows():
 return heldRows(_that.held,_that.quarantined);case Reply_Notices():
 return notices(_that.notices);case Reply_Settings():
-return settings(_that.settings);case Reply_TrashDueUnder():
-return trashDueUnder(_that.count);case Reply_Labels():
+return settings(_that.settings);case Reply_Labels():
 return labels(_that.labels);case Reply_LabelsCarried():
 return labelsCarried(_that.labels);case Reply_LabelCreated():
 return labelCreated(_that.labelId);case Reply_Devices():
@@ -11765,7 +11654,7 @@ return devices(_that.devices);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  started,TResult? Function( String viewId)?  viewOpened,TResult? Function()?  viewClosed,TResult? Function( int count,  int pinnedCount,  int archivedCount)?  counted,TResult? Function( List<Card> cards)?  window,TResult? Function( String noteId)?  noteCreated,TResult? Function()?  done,TResult? Function()?  accepted,TResult? Function( PassOutcome outcome)?  passFinished,TResult? Function( int days)?  trashWindow,TResult? Function( Failure failure)?  refused,TResult? Function( Note note)?  noteRead,TResult? Function( bool changed,  bool automatic,  int? caret,  int? anchorId,  bool canUndo,  bool canRedo)?  edited,TResult? Function( int anchorId)?  caretHeld,TResult? Function( int at)?  caretAt,TResult? Function( Uint8List bytes)?  bytes,TResult? Function( Phase phase)?  phase,TResult? Function( ServerDescription server)?  serverDescribed,TResult? Function( String accountId,  SecretString apiKey)?  accountCreated,TResult? Function( String accountId,  String deviceId)?  enrolled,TResult? Function( PassOutcome bootstrap)?  opened,TResult? Function( bool set_)?  passphrase,TResult? Function( bool alreadyRestored)?  keysRestored,TResult? Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)?  recoveryKit,TResult? Function( List<ApiKey> keys)?  apiKeys,TResult? Function( String keyId,  SecretString apiKey)?  apiKeyMinted,TResult? Function( Status status)?  status,TResult? Function( Schedule schedule)?  schedule,TResult? Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)?  heldRows,TResult? Function( List<Notice> notices)?  notices,TResult? Function( Settings settings)?  settings,TResult? Function( int count)?  trashDueUnder,TResult? Function( List<Label> labels)?  labels,TResult? Function( List<CarriedLabel> labels)?  labelsCarried,TResult? Function( String labelId)?  labelCreated,TResult? Function( List<Device> devices)?  devices,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  started,TResult? Function( String viewId)?  viewOpened,TResult? Function()?  viewClosed,TResult? Function( int count,  int pinnedCount,  int archivedCount)?  counted,TResult? Function( List<Card> cards)?  window,TResult? Function( String noteId)?  noteCreated,TResult? Function()?  done,TResult? Function()?  accepted,TResult? Function( PassOutcome outcome)?  passFinished,TResult? Function( int days)?  trashWindow,TResult? Function( Failure failure)?  refused,TResult? Function( Note note)?  noteRead,TResult? Function( bool changed,  bool automatic,  int? caret,  int? anchorId,  bool canUndo,  bool canRedo)?  edited,TResult? Function( int anchorId)?  caretHeld,TResult? Function( int at)?  caretAt,TResult? Function( Uint8List bytes)?  bytes,TResult? Function( Phase phase)?  phase,TResult? Function( ServerDescription server)?  serverDescribed,TResult? Function( String accountId,  SecretString apiKey)?  accountCreated,TResult? Function( String accountId,  String deviceId)?  enrolled,TResult? Function( PassOutcome bootstrap)?  opened,TResult? Function( bool set_)?  passphrase,TResult? Function( bool alreadyRestored)?  keysRestored,TResult? Function( String serverUrl,  SecretString apiKey,  SecretString recoveryCode)?  recoveryKit,TResult? Function( List<ApiKey> keys)?  apiKeys,TResult? Function( String keyId,  SecretString apiKey)?  apiKeyMinted,TResult? Function( Status status)?  status,TResult? Function( Schedule schedule)?  schedule,TResult? Function( List<HeldRow> held,  List<QuarantinedRow> quarantined)?  heldRows,TResult? Function( List<Notice> notices)?  notices,TResult? Function( Settings settings)?  settings,TResult? Function( List<Label> labels)?  labels,TResult? Function( List<CarriedLabel> labels)?  labelsCarried,TResult? Function( String labelId)?  labelCreated,TResult? Function( List<Device> devices)?  devices,}) {final _that = this;
 switch (_that) {
 case Reply_Started() when started != null:
 return started();case Reply_ViewOpened() when viewOpened != null:
@@ -11798,8 +11687,7 @@ return status(_that.status);case Reply_Schedule() when schedule != null:
 return schedule(_that.schedule);case Reply_HeldRows() when heldRows != null:
 return heldRows(_that.held,_that.quarantined);case Reply_Notices() when notices != null:
 return notices(_that.notices);case Reply_Settings() when settings != null:
-return settings(_that.settings);case Reply_TrashDueUnder() when trashDueUnder != null:
-return trashDueUnder(_that.count);case Reply_Labels() when labels != null:
+return settings(_that.settings);case Reply_Labels() when labels != null:
 return labels(_that.labels);case Reply_LabelsCarried() when labelsCarried != null:
 return labelsCarried(_that.labels);case Reply_LabelCreated() when labelCreated != null:
 return labelCreated(_that.labelId);case Reply_Devices() when devices != null:
@@ -13819,72 +13707,6 @@ class _$Reply_SettingsCopyWithImpl<$Res>
   return _then(Reply_Settings(
 settings: null == settings ? _self.settings : settings // ignore: cast_nullable_to_non_nullable
 as Settings,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class Reply_TrashDueUnder extends Reply {
-  const Reply_TrashDueUnder({required this.count}): super._();
-  
-
- final  int count;
-
-/// Create a copy of Reply
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$Reply_TrashDueUnderCopyWith<Reply_TrashDueUnder> get copyWith => _$Reply_TrashDueUnderCopyWithImpl<Reply_TrashDueUnder>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Reply_TrashDueUnder&&(identical(other.count, count) || other.count == count));
-}
-
-
-@override
-int get hashCode => Object.hash(runtimeType,count);
-
-@override
-String toString() {
-  return 'Reply.trashDueUnder(count: $count)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $Reply_TrashDueUnderCopyWith<$Res> implements $ReplyCopyWith<$Res> {
-  factory $Reply_TrashDueUnderCopyWith(Reply_TrashDueUnder value, $Res Function(Reply_TrashDueUnder) _then) = _$Reply_TrashDueUnderCopyWithImpl;
-@useResult
-$Res call({
- int count
-});
-
-
-
-
-}
-/// @nodoc
-class _$Reply_TrashDueUnderCopyWithImpl<$Res>
-    implements $Reply_TrashDueUnderCopyWith<$Res> {
-  _$Reply_TrashDueUnderCopyWithImpl(this._self, this._then);
-
-  final Reply_TrashDueUnder _self;
-  final $Res Function(Reply_TrashDueUnder) _then;
-
-/// Create a copy of Reply
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? count = null,}) {
-  return _then(Reply_TrashDueUnder(
-count: null == count ? _self.count : count // ignore: cast_nullable_to_non_nullable
-as int,
   ));
 }
 

@@ -109,6 +109,34 @@ void main() {
     });
   });
 
+  test('a trash instant that is the earliest sends EmptyDueTrash at it, '
+      'and no pass', () {
+    return _run((timers, core, clock) async {
+      core.schedules = [_in(timers, pass: 9000, emptyTrash: 3000), _nothing];
+
+      await clock.reArm();
+      await timers.advance(const Duration(seconds: 2), _drain);
+      check(core.emptyings, because: 'a second before its instant').equals(0);
+      await timers.advance(const Duration(seconds: 1), _drain);
+
+      check(core.emptyings).equals(1);
+      check(core.passes).equals(0);
+      check(core.scheduleReads, because: 'read again after it').equals(2);
+    });
+  });
+
+  test('a trash instant already past empties once and does not spin', () {
+    return _run((timers, core, clock) async {
+      final past = timers.now.millisecondsSinceEpoch - 1000;
+      core.schedules = [Schedule(passInFlight: false, nextTrashDueAt: past)];
+
+      await clock.reArm();
+      await timers.settle(_drain);
+
+      check(core.emptyings).equals(1);
+    });
+  });
+
   test('the schedule is read again after every pass', () {
     return _run((timers, core, clock) async {
       core.schedules = [
@@ -516,6 +544,7 @@ Schedule _in(
   int? pass,
   int? transfer,
   int? statusChange,
+  int? emptyTrash,
   bool passInFlight = false,
 }) {
   int? at(int? millis) =>
@@ -525,6 +554,7 @@ Schedule _in(
     passInFlight: passInFlight,
     nextTransferAt: at(transfer),
     nextStatusChangeAt: at(statusChange),
+    nextTrashDueAt: at(emptyTrash),
   );
 }
 
@@ -543,6 +573,9 @@ final class _CountingCore {
   /// `SyncNow`s: what a person's tap sends.
   var taps = 0;
   var transfers = 0;
+
+  /// `EmptyDueTrash`es: what the trash's instant sends.
+  var emptyings = 0;
   var statusReads = 0;
   var scheduleReads = 0;
   var refusingSchedule = false;
@@ -560,6 +593,7 @@ final class _CountingCore {
       Command_SyncPass() => _pass(),
       Command_SyncNow() => _tap(),
       Command_TransferPass() => _transfer(),
+      Command_EmptyDueTrash() => _empty(),
       Command_Schedule() => _schedule(),
       _ => const Reply.done(),
     },
@@ -597,6 +631,11 @@ final class _CountingCore {
   Reply _transfer() {
     transfers++;
     return const Reply.accepted();
+  }
+
+  Reply _empty() {
+    emptyings++;
+    return const Reply.done();
   }
 
   Reply _schedule() {

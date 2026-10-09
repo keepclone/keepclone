@@ -42,10 +42,10 @@ pub use copies::{KeptCopy, KeptNote};
 pub use devices::{ApiKeyListing, DeviceListing, MintedApiKey};
 pub use keys::RecoveryKit;
 pub use labels::{ForkNotice, LabelPurge};
-pub(crate) use notes::trash_window_start;
 pub use notes::{
     DeletedForever, NoteHistory, NoteListing, NoteMove, NoteOperation,
 };
+pub(crate) use notes::{TRASH_KEEPS_DAYS, trash_due_at, trash_window_start};
 
 use crate::storage::{Storage, StorageError};
 
@@ -214,34 +214,15 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(self.engine.write_map(&id, RecordType::Settings, &record)?)
     }
 
-    /// How long the trash keeps a note, in days (ADR-0013). The account's
-    /// own week until some device chose otherwise.
-    pub fn trash_window_days(&mut self) -> Result<i64, AccountError> {
-        Ok(Settings::over(self.settings_record()?).trash_window_days())
-    }
-
-    /// Chooses the trash window. Choosing the value already in force
-    /// writes nothing, so an account that never changed a setting still
-    /// has no settings record (`doc/security.md`).
-    pub fn set_trash_window_days(
-        &mut self,
-        days: i64,
-    ) -> Result<(), AccountError> {
-        let now = self.seconds();
-        let mut settings = Settings::over(self.settings_record()?);
-        if settings.trash_window_days() == days {
-            return Ok(());
-        }
-        settings.set_trash_window_days(days, now)?;
-        self.write_settings(&settings)
-    }
-
     /// How long a record stays quiet before it is sealed, in seconds
     /// (ADR-0016).
     pub fn snapshot_cadence_seconds(&mut self) -> Result<i64, AccountError> {
         Ok(Settings::over(self.settings_record()?).snapshot_cadence_seconds())
     }
 
+    /// Chooses the cadence. Choosing the value already in force writes
+    /// nothing, so an account that never changed a setting still has no
+    /// settings record (`doc/security.md`).
     pub fn set_snapshot_cadence_seconds(
         &mut self,
         seconds: i64,

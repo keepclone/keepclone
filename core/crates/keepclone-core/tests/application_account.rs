@@ -19,16 +19,13 @@ use keepclone_core::application::{
     Answering, Command, CoreEvent, Failure, NoteLayout, Reply, ViewFilter,
     ViewSort,
 };
-use keepclone_core::{
-    Application, Enrolment, KEYRING_ENTRY, MetaKey, MetaValue, Storage,
-};
+use keepclone_core::{Application, Enrolment, KEYRING_ENTRY, Storage};
 use keepclone_crypto::keyring::Keyring;
 use support::{FakeSecureStore, TemporaryDatabase, temporary_database};
 use two_devices::{
     CADENCE, DAY, FakeServer, ManualClock, Shell, TwoDevices, block_on, cards,
-    create_label, create_note, ids, label_names, labels, labels_events,
-    labels_rows, listed_devices, open_view, send, send_as, settings, status,
-    sync, sync_as, titled_note,
+    create_label, create_note, label_names, labels, labels_events, labels_rows,
+    listed_devices, open_view, send, send_as, settings, status, sync, sync_as,
 };
 
 const SERVER: &str = "https://notes.test";
@@ -43,7 +40,6 @@ fn the_settings_say_which_half_is_the_accounts_and_which_this_devices() {
 
     let answered = settings(&mut shell);
 
-    assert_eq!(answered.account.trash_window_days, 7);
     assert_eq!(answered.account.snapshot_cadence_seconds, 5);
     assert!(!answered.account.recovery_kit_saved);
     assert_eq!(
@@ -66,7 +62,10 @@ fn an_account_setting_reaches_the_other_device_and_a_device_setting_does_not() {
     let mut there = devices.shell();
 
     assert_eq!(
-        send(&mut here, Command::SetTrashWindowDays { days: 30 }),
+        send(
+            &mut here,
+            Command::SetSnapshotCadenceSeconds { seconds: 30 }
+        ),
         Reply::Done
     );
     assert_eq!(
@@ -92,7 +91,7 @@ fn an_account_setting_reaches_the_other_device_and_a_device_setting_does_not() {
     sync(&mut there);
 
     let theirs = settings(&mut there);
-    assert_eq!(theirs.account.trash_window_days, 30);
+    assert_eq!(theirs.account.snapshot_cadence_seconds, 30);
     assert_eq!(
         theirs.device.note_sort,
         ViewSort::LastEdited {
@@ -166,7 +165,7 @@ fn setting_the_layout_moves_no_view_and_raises_no_event() {
 }
 
 /// **A layout answers nothing that time moved.** A trashed note whose
-/// window ran out while the app sat idle is news for the next command
+/// seven days ran out while the app sat idle is news for the next command
 /// that follows the views, never for a toggle of the layout, which would
 /// report it under its own command id.
 #[test]
@@ -200,12 +199,15 @@ fn a_setting_outside_the_bounds_is_refused_and_writes_nothing() {
     let mut shell = devices.shell();
 
     assert_eq!(
-        send(&mut shell, Command::SetTrashWindowDays { days: 0 }),
+        send(
+            &mut shell,
+            Command::SetSnapshotCadenceSeconds { seconds: 0 }
+        ),
         Reply::Refused {
             failure: Failure::OutOfRange {
                 value: 0,
                 least: 1,
-                most: 365,
+                most: 3_600,
             }
         }
     );
@@ -223,7 +225,6 @@ fn a_setting_outside_the_bounds_is_refused_and_writes_nothing() {
         }
     );
 
-    assert_eq!(settings(&mut shell).account.trash_window_days, 7);
     assert_eq!(settings(&mut shell).account.snapshot_cadence_seconds, 5);
     assert!(
         !status(&mut shell).has_undelivered_work,
@@ -236,10 +237,6 @@ fn choosing_the_value_already_in_force_writes_nothing() {
     let devices = TwoDevices::new();
     let mut shell = devices.shell();
 
-    assert_eq!(
-        send(&mut shell, Command::SetTrashWindowDays { days: 7 }),
-        Reply::Done
-    );
     assert_eq!(
         send(
             &mut shell,
@@ -264,60 +261,6 @@ fn the_recovery_kit_is_marked_saved_and_never_unmarked() {
 
     assert_eq!(send(&mut shell, Command::MarkRecoveryKitSaved), Reply::Done);
     assert!(settings(&mut shell).account.recovery_kit_saved);
-}
-
-#[test]
-fn a_shorter_trash_window_counts_the_notes_it_would_take() {
-    let devices = TwoDevices::new();
-    let mut device = devices.device();
-    let old = titled_note(&mut device, "old");
-    let recent = titled_note(&mut device, "recent");
-    let seconds = devices.clock.millis() / 1000;
-    trash_at(&mut device, &old, seconds - 5 * 24 * 60 * 60);
-    trash_at(&mut device, &recent, seconds - 24 * 60 * 60);
-    devices.clock.advance(CADENCE);
-    two_devices::pass(&mut device);
-    let mut shell = devices.shell();
-    sync(&mut shell);
-
-    assert_eq!(
-        send(&mut shell, Command::TrashDueUnder { days: 3 }),
-        Reply::TrashDueUnder { count: 1 },
-        "a window of three days takes the one trashed five days ago"
-    );
-    assert_eq!(
-        send(&mut shell, Command::TrashDueUnder { days: 7 }),
-        Reply::TrashDueUnder { count: 0 },
-        "the window in force takes nothing"
-    );
-    assert_eq!(
-        send(&mut shell, Command::TrashDueUnder { days: 30 }),
-        Reply::TrashDueUnder { count: 0 },
-        "a longer window takes nothing either"
-    );
-}
-
-#[test]
-fn a_trash_window_the_account_chose_decides_what_the_trash_shows() {
-    let devices = TwoDevices::new();
-    let mut device = devices.device();
-    let old = titled_note(&mut device, "old");
-    let seconds = devices.clock.millis() / 1000;
-    trash_at(&mut device, &old, seconds - 5 * 24 * 60 * 60);
-    devices.clock.advance(CADENCE);
-    two_devices::pass(&mut device);
-    let mut shell = devices.shell();
-    sync(&mut shell);
-    let view = open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
-
-    assert_eq!(ids(&mut shell, &view), vec![old]);
-
-    send(&mut shell, Command::SetTrashWindowDays { days: 3 });
-    let shortened = open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
-    assert!(
-        ids(&mut shell, &shortened).is_empty(),
-        "the typed setting is the one the projection reads"
-    );
 }
 
 // ---- labels --------------------------------------------------------------
@@ -1256,18 +1199,6 @@ fn a_restarted_shell_hears_no_notice_it_already_acknowledged() {
 }
 
 // ---- the arrangements ----------------------------------------------------
-
-/// Trashes the note with the stamp a device that trashed it then would
-/// have written — which is what every device's window runs from.
-fn trash_at(device: &mut two_devices::Device, note_id: &str, seconds: i64) {
-    device
-        .set_note_meta(
-            note_id,
-            MetaKey::TrashedAt,
-            Some(MetaValue::Integer(seconds)),
-        )
-        .unwrap();
-}
 
 /// Seals what both shells owe and carries it in either direction, so the
 /// next question is asked of two devices that agree.

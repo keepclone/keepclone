@@ -54,7 +54,10 @@ extension CoreNotes on CoreClient {
     ),
   );
 
-  /// The retention window the trash banner states, in days (ADR-0013).
+  /// How many days the trash keeps a note, which the trash banner and
+  /// the trash confirmations state: Keep's seven, the same on every
+  /// device (ADR-0013). Asked rather than written here, so the figure
+  /// lives in one place.
   Future<int> trashWindow() => reading(
     const Command.trashWindow(),
     (reply) => switch (reply) {
@@ -62,6 +65,13 @@ extension CoreNotes on CoreClient {
       _ => null,
     },
   );
+
+  /// Deletes from this device every note whose days in the trash are
+  /// up, with or without a network; what the clock sends at the instant
+  /// the schedule names (`Schedule.nextTrashDueAt`). A note held open is
+  /// left until it is closed. Each delete goes to the server with the
+  /// next pass that reaches it.
+  Future<void> emptyDueTrash() => doing(const Command.emptyDueTrash());
 
   Future<List<Label>> labels() => reading(
     const Command.labels(),

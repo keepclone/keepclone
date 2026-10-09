@@ -17,8 +17,8 @@ import 'widgets/trash_card_actions.dart';
 /// out beneath it.
 ///
 /// **Which notes are here, and for how long, is the core's.** The Trash
-/// filter admits a note only while it is inside the account's window,
-/// and `TrashWindow` says how long that is; nothing here works out a
+/// filter admits a note only while it is inside its seven days, and
+/// `TrashWindow` says how long that is; nothing here works out a
 /// deadline, and no card carries one (ADR-0013). Keep states the rule
 /// once, above the cards, and so does this.
 ///

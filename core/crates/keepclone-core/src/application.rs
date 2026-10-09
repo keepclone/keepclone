@@ -25,6 +25,8 @@
 //! rows       what is held, what is quarantined, and the copies a fork
 //!            kept
 //! settings   the account's settings and this device's, typed
+//! trash      the trash emptied on the core's clock: the instant on the
+//!            schedule, and the emptying at it and at a start
 //! labels     the label commands
 //! devices    the devices on the account, their names and a revocation
 //! ```
@@ -71,6 +73,8 @@ mod sync;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod transfer;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod trash;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod view_log;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod views;
@@ -112,6 +116,8 @@ use preview::PreviewBounds;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use sync::SyncState;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use trash::TrashDue;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use views::{Standing, View, admits, carries, moved_range, order_key};
 
 /// The one owner of an account, and the surface a binding drives.
@@ -126,6 +132,8 @@ pub struct Application<H: Http, C: Clock + Clone + 'static> {
     next_view: u64,
     editors: Editors,
     sync: SyncState,
+    /// When the trash is next due to be emptied (`trash.rs`).
+    trash_due: TrashDue,
     /// The label entries [`CoreEvent::LabelsChanged`] last said, or
     /// `None` when none have been read.
     announced_labels: Option<BTreeMap<String, LabelEntry>>,
@@ -150,6 +158,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             next_view: 0,
             editors: Editors::default(),
             sync: SyncState::new(),
+            trash_due: TrashDue::new(),
             announced_labels,
             parked: BTreeMap::new(),
             answers: Vec::new(),
@@ -186,7 +195,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             }
             Command::Start => return self.start_and_announce(),
             Command::OpenNote { note_id } => self.open_note(&note_id),
-            Command::CloseNote { note_id } => self.close_note(&note_id),
+            Command::CloseNote { note_id } => {
+                return self.close_note_and_restate(&note_id);
+            }
             Command::Note { note_id } => self.read_note(&note_id),
             Command::HoldCaret { note_id, at, view } => {
                 self.hold_caret(&note_id, at, view)
@@ -204,7 +215,6 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             // every view and restate the status, and whatever time had
             // moved would be answered under this command's id.
             Command::SetNoteLayout { layout } => self.set_note_layout(layout),
-            Command::TrashDueUnder { days } => self.trash_due_under(days),
             Command::Labels => self.labels(),
             Command::LabelsCarried { note_ids } => {
                 self.labels_carried(&note_ids)
@@ -219,7 +229,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 count,
             } => self.view_window(&view_id, offset, count),
             Command::TrashWindow => Reply::TrashWindow {
-                days: self.trash_window_days(),
+                days: crate::account::TRASH_KEEPS_DAYS,
             },
             other => not_a_write(&other),
         };
@@ -240,9 +250,13 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ) -> (Reply, Vec<CoreEvent>) {
         let written = self.notes_written(&command);
         let labelling = labels::moves_the_labels(&command);
+        let moves_the_trash = trash::may_move_the_trash(&command);
         let reply = self.write(command);
         if matches!(reply, Reply::Refused { .. }) {
             return (reply, Vec::new());
+        }
+        if moves_the_trash {
+            self.trash_due_may_move();
         }
         let origin = Origin::Local { command_id };
         let mut events = self.reproject(origin);
@@ -408,9 +422,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 self.keep_copy_content(&copy_id)
             }
             Command::KeepNote { copy_id } => self.keep_note(&copy_id),
-            Command::SetTrashWindowDays { days } => {
-                self.set_trash_window_days(days)
-            }
+            Command::EmptyDueTrash => self.empty_due_trash(),
             Command::SetSnapshotCadenceSeconds { seconds } => {
                 self.set_snapshot_cadence_seconds(seconds)
             }
@@ -472,14 +484,20 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// draws a blank badge until the next pass, and a review a person
     /// dismissed by closing the app is never offered again.
     ///
-    /// It does not move the schedule. Being in front of the user is what
+    /// It makes no pass due. Being in front of the user is what
     /// [`Command::Lifecycle`] says, and a `Start` that quietly made a
     /// pass due would leave two commands claiming the same thing.
+    ///
+    /// **It empties the trash** of every note past its days, as
+    /// [`Command::EmptyDueTrash`] does, once every editor is closed, so
+    /// none is left for being open. An emptying that fails does not fail
+    /// the start: the schedule names the next try.
     fn start_and_announce(&mut self) -> (Reply, Vec<CoreEvent>) {
         let reply = self.start();
         if matches!(reply, Reply::Refused { .. }) {
             return (reply, Vec::new());
         }
+        self.empty_due_trash();
         self.sync.forget_what_was_told();
         let mut events = self.raise_notices();
         events.extend(self.restate());
@@ -555,7 +573,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             ViewFilter::Trash => PreviewBounds::TRASH,
             _ => PreviewBounds::LIST,
         };
-        let trashed_after = self.trash_window_start();
+        let trashed_after =
+            crate::account::trash_window_start(self.account.seconds());
         // Once per projection, never once per picture: every card's
         // pictures are answered against the same read.
         let pictures = self.account.attachment_standing()?;
@@ -585,14 +604,6 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
         placed.sort_by(|left, right| left.0.cmp(&right.0));
         Ok(placed.into_iter().map(|(_, card)| card).collect())
-    }
-
-    /// The oldest trash stamp still inside the retention window: what
-    /// the trash view shows, and what the sweep at a completed pass's end
-    /// leaves alone ([`crate::account::trash_window_start`]; `record.rs`).
-    fn trash_window_start(&mut self) -> i64 {
-        let days = i64::from(self.trash_window_days());
-        crate::account::trash_window_start(self.account.seconds(), days)
     }
 
     /// Where every label id in play ends up: the one the view filters on,
@@ -720,7 +731,7 @@ fn moves_the_account(command: &Command) -> bool {
             | Command::AcknowledgeNotice { .. }
             | Command::KeepCopyContent { .. }
             | Command::KeepNote { .. }
-            | Command::SetTrashWindowDays { .. }
+            | Command::EmptyDueTrash
             | Command::SetSnapshotCadenceSeconds { .. }
             | Command::MarkRecoveryKitSaved
             | Command::SetNoteSort { .. }

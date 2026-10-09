@@ -61,12 +61,10 @@ fn reading_or_choosing_a_default_setting_writes_nothing() {
     let mut settings = Settings::over(MapRecord::new(DEVICE));
     let version = settings.record().version();
 
-    let window = settings.trash_window_days();
     let cadence = settings.snapshot_cadence_seconds();
-    settings.set_trash_window_days(window, AT).unwrap();
     settings.set_snapshot_cadence_seconds(cadence, AT).unwrap();
 
-    assert_eq!((window, cadence), (7, 5));
+    assert_eq!(cadence, 5);
     assert!(!settings.recovery_kit_saved());
     assert_eq!(settings.labels_record_id(), None);
     assert_eq!(settings.record().version(), version);
@@ -77,14 +75,12 @@ fn reading_or_choosing_a_default_setting_writes_nothing() {
 fn a_chosen_setting_reaches_the_other_device() {
     let (laptop, mut phone) = two_records((1, 2));
     let mut laptop = Settings::over(laptop);
-    laptop.set_trash_window_days(30, AT).unwrap();
     laptop.set_snapshot_cadence_seconds(12, AT).unwrap();
 
     let mut laptop = laptop.into_record();
     exchange(&mut laptop, &mut phone);
     let phone = Settings::over(phone);
 
-    assert_eq!(phone.trash_window_days(), 30);
     assert_eq!(phone.snapshot_cadence_seconds(), 12);
 }
 
@@ -95,7 +91,7 @@ fn a_recovery_kit_saved_on_one_device_reads_saved_on_both() {
         let mut laptop = Settings::over(laptop);
         let mut phone = Settings::over(phone);
         laptop.mark_recovery_kit_saved(AT).unwrap();
-        phone.set_trash_window_days(14, AT).unwrap();
+        phone.set_snapshot_cadence_seconds(10, AT).unwrap();
 
         let (mut laptop, mut phone) =
             (laptop.into_record(), phone.into_record());
@@ -591,7 +587,7 @@ fn a_rebuilt_settings_record_keeps_the_pointer_the_cut_adopted() {
     let (adopted, ours) = two_records((1, 2));
     let mut adopted = Settings::over(adopted);
     adopted.adopt_labels_record_id("labels-a", AT).unwrap();
-    adopted.set_trash_window_days(30, AT).unwrap();
+    adopted.set_snapshot_cadence_seconds(30, AT).unwrap();
     let mut ours = Settings::over(ours);
     ours.adopt_labels_record_id("labels-b", AT).unwrap();
     ours.mark_recovery_kit_saved(AT).unwrap();
@@ -603,7 +599,7 @@ fn a_rebuilt_settings_record_keeps_the_pointer_the_cut_adopted() {
 
     assert_eq!(rebuilt.labels_record_id().as_deref(), Some("labels-a"));
     assert!(rebuilt.recovery_kit_saved());
-    assert_eq!(rebuilt.trash_window_days(), 30);
+    assert_eq!(rebuilt.snapshot_cadence_seconds(), 30);
 }
 
 #[test]

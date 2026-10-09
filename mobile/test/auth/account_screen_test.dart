@@ -386,7 +386,6 @@ Future<FakeCoreClient> _pump(
       Command_Settings() => Reply.settings(
         settings: Settings(
           account: AccountSettings(
-            trashWindowDays: 7,
             snapshotCadenceSeconds: 60,
             recoveryKitSaved: kitSaved,
           ),

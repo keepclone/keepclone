@@ -92,7 +92,6 @@ final class _Keep {
     Command_Settings() => Reply.settings(
       settings: Settings(
         account: const AccountSettings(
-          trashWindowDays: 7,
           snapshotCadenceSeconds: 60,
           recoveryKitSaved: true,
         ),

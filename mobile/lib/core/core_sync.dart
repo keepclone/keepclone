@@ -71,9 +71,10 @@ extension CoreSync on CoreClient {
     },
   );
 
-  /// Three absolute timestamps and no duration, so a republish a few
-  /// seconds later is a no-op. Absent means nothing is due until
-  /// something changes.
+  /// Absolute timestamps and no duration, so a republish a few seconds
+  /// later is a no-op: the two passes, the status's own change, and the
+  /// trash's emptying. Absent means nothing is due until something
+  /// changes.
   Future<Schedule> schedule() => reading(
     const Command.schedule(),
     (reply) => switch (reply) {
@@ -142,9 +143,6 @@ extension CoreSync on CoreClient {
     },
   );
 
-  Future<void> setTrashWindowDays(int days) =>
-      doing(Command.setTrashWindowDays(days: days));
-
   Future<void> setSnapshotCadenceSeconds(int seconds) =>
       doing(Command.setSnapshotCadenceSeconds(seconds: seconds));
 
@@ -161,14 +159,4 @@ extension CoreSync on CoreClient {
   /// pass carries it either.
   Future<void> setNoteLayout(NoteLayout layout) =>
       doing(Command.setNoteLayout(layout: layout));
-
-  /// How many notes a shorter window would stop showing — the warning a
-  /// settings screen draws before it shortens one.
-  Future<int> trashDueUnder(int days) => reading(
-    Command.trashDueUnder(days: days),
-    (reply) => switch (reply) {
-      Reply_TrashDueUnder(:final count) => count,
-      _ => null,
-    },
-  );
 }

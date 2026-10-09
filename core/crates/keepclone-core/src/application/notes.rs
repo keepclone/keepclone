@@ -5,13 +5,13 @@
 //! written through its session, which is [`Account::set_note_meta`]'s
 //! rule rather than this file's.
 
-use keepclone_document::{MetaKey, MetaValue, Settings};
+use keepclone_document::{MetaKey, MetaValue};
 use keepclone_sync::{Clock, Http};
 
 use super::editor::note_id_of;
 use super::messages::{Command, Failure, Reply};
 use super::{Application, refusal};
-use crate::account::{Account, AccountError, DeletedForever, NoteMove};
+use crate::account::{AccountError, DeletedForever, NoteMove};
 
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// Creates a note and closes it.
@@ -44,11 +44,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     /// Puts the note in the trash, stamped with when (ADR-0013). The
-    /// stamp is what every device's window runs from, so it is the note's
-    /// own and not this device's idea of "recently".
+    /// stamp is what every device counts the seven days from, so it is
+    /// the note's own and not this device's idea of "recently".
     ///
     /// **A note already in the trash keeps its stamp**: the answer is
-    /// `Done` and nothing is written, so the window runs from the first
+    /// `Done` and nothing is written, so the days run from the first
     /// trash and the next pass has nothing to push. What was asked for
     /// already holds, and a refusal would tell the person a note that is
     /// in the trash could not be put there.
@@ -153,25 +153,6 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         };
         Reply::Refused { failure }
     }
-
-    /// How long the trash keeps a note, in days.
-    ///
-    /// **A setting that will not read falls back rather than refusing.**
-    /// The window decides which trashed notes a view shows, and a note
-    /// hidden by a bad read is a note the user believes is gone.
-    pub(super) fn trash_window_days(&mut self) -> u32 {
-        trash_window_days(&mut self.account)
-    }
-}
-
-pub(super) fn trash_window_days<H: Http, C: Clock + Clone + 'static>(
-    account: &mut Account<H, C>,
-) -> u32 {
-    let days = match account.trash_window_days() {
-        Ok(days) if days > 0 => days,
-        _ => Settings::DEFAULT_TRASH_WINDOW_DAYS,
-    };
-    u32::try_from(days).unwrap_or(u32::MAX)
 }
 
 /// The answer to a command that has nothing of its own to say.

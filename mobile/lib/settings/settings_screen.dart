@@ -12,12 +12,14 @@ import 'widgets/choice_sheet.dart';
 ///
 /// **It decides nothing the core decides.** The menus are the shell's;
 /// whether a value is allowed is the core's `OutOfRange`, said here in
-/// words with its bounds, and whether a new trash window costs a note
-/// is the core's `TrashDueUnder`, asked before every window is written
-/// (`mobile/doc/architecture/settings.md`).
+/// words with its bounds (`mobile/doc/architecture/settings.md`).
+///
+/// **How long the trash keeps a note is no row here**: it is Keep's
+/// seven days, the same on every device (ADR-0013), and Keep has no
+/// such setting either.
 ///
 /// The theme is this device's and goes to [themeChoice], which the app
-/// root repaints from; the other two are the account's and go to the
+/// root repaints from; the cadence is the account's and goes to the
 /// core, which is read again after every write.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -39,9 +41,8 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-/// The windows and cadences offered. The shell's menu, not a rule: the
-/// core takes any value inside its bounds.
-const _trashWindows = [7, 14, 30];
+/// The cadences offered. The shell's menu, not a rule: the core takes
+/// any value inside its bounds.
 const _snapshotCadences = [2, 5, 10, 30];
 
 class _SettingsScreenState extends State<SettingsScreen> {
@@ -93,36 +94,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mode == null) return;
     final kept = await widget.themeChoice.choose(mode);
     if (!kept) _say('Your theme could not be kept on this device.');
-  }
-
-  Future<void> _chooseTrashWindow() async {
-    final days = await showChoiceSheet<int>(
-      context,
-      title: 'Keep trashed notes for',
-      choices: _trashWindows,
-      selected: _account?.trashWindowDays,
-      labelOf: _daysLabel,
-    );
-    if (days == null) return;
-    await _writing(_daysLabel, () => _writeTrashWindow(days));
-  }
-
-  /// Asks the core what [days] would cost before writing it, whichever
-  /// way it moves the window: the core counts nothing for a window at
-  /// least as long as the one in force, so no comparison is made here.
-  Future<void> _writeTrashWindow(int days) async {
-    final due = await widget.core.trashDueUnder(days);
-    if (due > 0 && !await _confirmShorterWindow(days, due)) return;
-    await widget.core.setTrashWindowDays(days);
-  }
-
-  Future<bool> _confirmShorterWindow(int days, int due) async {
-    if (!mounted) return false;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => _ShorterWindow(days: days, due: due),
-    );
-    return confirmed ?? false;
   }
 
   Future<void> _chooseSnapshotCadence() async {
@@ -183,16 +154,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _ThemeRow(choice: widget.themeChoice, onTap: _chooseTheme),
           const _SectionHeader('Notes'),
           _AccountRow(
-            icon: Icons.delete_outline,
-            title: 'Trash window',
-            subtitle: account == null
-                ? null
-                : 'Trashed notes are deleted for good after '
-                      '${_daysLabel(account.trashWindowDays)}',
-            enabled: enabled,
-            onTap: _chooseTrashWindow,
-          ),
-          _AccountRow(
             icon: Icons.history,
             title: 'Version snapshots',
             subtitle: account == null
@@ -229,8 +190,6 @@ String _themeLabel(ThemeMode mode) => switch (mode) {
   ThemeMode.dark => 'Dark',
 };
 
-String _daysLabel(int days) => days == 1 ? '1 day' : '$days days';
-
 String _secondsLabel(int seconds) =>
     seconds == 1 ? '1 second' : '$seconds seconds';
 
@@ -261,7 +220,7 @@ class _KitRow extends StatelessWidget {
   }
 }
 
-/// One of the account's two rows: disabled until the settings have been
+/// One of the account's rows: disabled until the settings have been
 /// read, and while a write is on its way.
 class _AccountRow extends StatelessWidget {
   const _AccountRow({
@@ -328,37 +287,6 @@ class _SectionHeader extends StatelessWidget {
           color: theme.colorScheme.primary,
         ),
       ),
-    );
-  }
-}
-
-/// The question a window that would cost notes asks first. The count
-/// is the core's; nothing here knows which notes they are.
-class _ShorterWindow extends StatelessWidget {
-  const _ShorterWindow({required this.days, required this.due});
-
-  final int days;
-  final int due;
-
-  @override
-  Widget build(BuildContext context) {
-    final notes = due == 1 ? '1 note has' : '$due notes have';
-    return AlertDialog(
-      title: const Text('Shorten the trash window?'),
-      content: Text(
-        '$notes been in the trash longer than ${_daysLabel(days)}. They '
-        'will be deleted for good, here and on your other devices.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('Shorten window'),
-        ),
-      ],
     );
   }
 }

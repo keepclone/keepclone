@@ -893,7 +893,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     return (updatedAt: note?.updatedAt, trashedAt: note?.trashedAt);
   }
 
-  /// Asks the list's question with the account's window, and trashes
+  /// Asks the list's question with the trash's days, and trashes
   /// and leaves only on a yes. A note trashed elsewhere while it asks
   /// is not sent again and keeps the editor: the lock has said so,
   /// with Restore.
