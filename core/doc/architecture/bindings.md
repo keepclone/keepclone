@@ -606,11 +606,12 @@ runtime until the network answers, not a worker blocked on a channel.
 A screen of tiles whose pictures are not on this device parks as many
 asks as it draws, more than the phone has cores, and the lane's
 next command is still polled at once and answered as soon as the
-actor has served it, except while `start()` holds the actor's slot
-across a re-subscribe, when a dispatch the previous isolate handed
-over blocks a runtime worker on that lock instead of a pool worker
-(T052); the new isolate's client hands over none before `start()` has
-answered. `actor.rs`'s
+actor has served it. While `start()` holds the actor's slot across a
+re-subscribe, a dispatch that reached the lock would block a runtime
+worker on it. None did in 62 measured hot restarts: the previous
+isolate's dispatches take the lock long before a hot restart's
+`start()` runs, and the new isolate's client hands over none before
+`start()` has answered ("`start()` is idempotent", below). `actor.rs`'s
 `a_keystroke_is_answered_while_more_downloads_park_than_threads` is
 the check: four downloads parked on a two-worker runtime, and a
 keystroke answered while none of them has been. Nothing here limits
@@ -640,6 +641,7 @@ reaches the bindings after it. `test/core/core_client_test.dart` holds
 ```yaml
 trap:
   binds:
+    - core/bindings/flutter/src/actor.rs
     - core/bindings/flutter/src/api.rs
     - core/bindings/flutter/src/secrets.rs
     - mobile/lib/core/bridge_core_client.dart
@@ -659,6 +661,69 @@ A shell that did not do this would leak a sink per restart and raise an
 unhandled exception on the first event after one. What it costs is that
 a second `Command::Start` drops every open view, so a shell holding view
 ids reopens them.
+
+**A re-subscribe holds the slot's lock for what the mailbox serves
+first, and no command met it in 62 hot restarts.** `start()` keeps the
+slot's guard while `resubscribe` waits for the core thread to serve its
+envelope. The mailbox serves in order, so the wait is the rest of the
+envelope in flight and every envelope queued before the re-subscribe.
+Each of those is one command or one step of a pass, never a pass's
+wait for the network, which happens outside the mailbox:
+
+```yaml
+how long start() held the lock, per hot restart:
+  both runs: emulator-5554, debug Dart over the release core library,
+           the app's own sync running against a backend on the host;
+           taken by a probe in actor.rs, not committed (T052)
+  run 1, typing stopped before the swap, 20 restarts:
+    what it did: open a new note, type into it for 3 s, send the
+           restart, stop typing 0.3 s later. The swap came 1.1 s or
+           more after the signal, so no key was being typed when
+           start() ran.
+    holds: median 0.16 ms, longest 0.38 ms
+    dispatches meeting the lock while start() held it: 0
+    longest any dispatch waited for the lock: 0.2 ms, with start()
+           not holding it
+  run 2, typing through the swap, 42 restarts, host load about 9:
+    what it did: type into one note without stopping, through each
+           restart. 9 restarts went so. Then Android showed its
+           not-responding dialog, and from then on input was lost:
+           the 33 restarts after it had little or no typing.
+    holds: longest 11.9 ms
+    dispatches meeting the lock while start() held it: 0
+  why run 1 stopped typing: a key event still in flight when the
+    isolate is swapped is never answered. Android waits 5 s for it and
+    then reports the app as not responding, as in run 2.
+  so a dispatch the old isolate sends while it is torn down was
+    measured in 9 restarts only, those of run 2 before the dialog
+where a longer hold would come from:
+  390 ms: the slowest keystroke's wait behind the step that sealed 500
+  owed notes (application-api.md, "A command waits behind one step of
+  a record pass"); an account command still holds the mailbox for a
+  network round trip (F152)
+```
+
+No command met that lock in 62 restarts, and the timing leaves no
+room for one in practice, for three reasons:
+
+- **The new isolate sends none.** `BridgeCoreClient` hands the
+  bindings no command before `start()` has answered, the three beside
+  the lane included (above).
+- **The old isolate's commands are past it.** frb spawns a `dispatch`
+  on its runtime when Dart calls it (`wrap_async`), and the task takes
+  the lock within microseconds. The new `start()` runs only once the
+  old isolate is gone and the new `main()` has run; each restart took
+  1.1 s or more on the emulator. This is an order in time, not a
+  guarantee.
+- **No other isolate calls the bindings.**
+
+**Freeing the lock would answer no command sooner.** A dispatch past
+the lock posts its envelope behind the one the re-subscribe waits for,
+and the mailbox serves in order, so it waits there instead. All a held
+lock costs a dispatch that met it is a runtime worker blocked for the
+hold. So `start()` keeps the guard: freeing it would add a window in
+which the slot can change under a waiting `start()`, for no answer
+that arrives earlier.
 
 One edge of that slot is true today and untested by design, because it
 is not reachable without a thread that has died. **Recovering from a
