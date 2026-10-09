@@ -1230,6 +1230,21 @@ time to find.
   radios are back. Do not cut a connection with `adb reconnect`: it took
   a phone off `adb devices` until USB debugging was allowed on the phone
   again.
+- **To hold a pull until a chosen moment, pause the server, not the
+  device.** A step that needs another device's change to land just
+  after a tap — inside the 4-second "Note moved to trash" notice, say —
+  cannot wait for the 5-second sync cadence. Hold the change at a stack
+  of your own (`backend/README.md`), in this order. Send the app to the
+  background with Home: a backgrounded app runs no pass. Make the
+  change on the other device and let it sync. Then
+  `docker compose -p <project> pause backend`. Bring the app back: its
+  pass asks at once and waits on the paused server. Do the step. Then
+  `docker compose -p <project> unpause backend`, and the waiting pull is
+  answered within milliseconds. There is no rush between the two: a
+  call to a paused server gives up after 10 seconds and the next pass
+  asks again at once, so a pull is always waiting. The pause works the
+  same over `adb reverse`, so the device keeps the address it joined
+  at. Never pause the shared stack on `:8080`.
 - **The emulator's network throttle does nothing here.**
   `adb emu network speed gprs` reports success and an upload still runs
   at full speed. A slow link needs `tc` on the emulator's `eth0` under
