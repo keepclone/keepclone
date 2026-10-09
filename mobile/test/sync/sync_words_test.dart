@@ -286,6 +286,16 @@ void main() {
       ).contains('does not have the key');
     });
 
+    test('a change whose history the server lost says so and asks for a '
+        'report', () {
+      final row = aQuarantinedRow(errorType: missingHistory);
+
+      check(reasonForQuarantinedRow(row)).equals(
+        'This change builds on an earlier one the server no longer has. It '
+        'applies if that one arrives. Please report it.',
+      );
+    });
+
     test('a code this build does not know says what it saw', () {
       final row = aQuarantinedRow(errorType: 'a-later-release-wrote-this');
 

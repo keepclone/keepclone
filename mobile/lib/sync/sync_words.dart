@@ -205,6 +205,9 @@ String reasonForQuarantinedRow(QuarantinedRow row) => switch (row.errorType) {
     'This version is older than what this device already holds of the '
         'record.',
   behindAHeldVersion => 'Waiting for an earlier version of the same record.',
+  missingHistory =>
+    'This change builds on an earlier one the server no longer has. It '
+        'applies if that one arrives. Please report it.',
   final other => 'This version could not be applied. Reason: $other.',
 };
 
@@ -217,6 +220,7 @@ const String newerPayloadGeneration = 'newer-payload-generation';
 const String malformedPayload = 'malformed-payload';
 const String behindCheckpoint = 'behind-checkpoint';
 const String behindAHeldVersion = 'behind-a-held-version';
+const String missingHistory = 'missing-history';
 
 /// The settled state of the set-aside section, said in full rather than
 /// as an empty list. It answers for the records only — what the outbox
