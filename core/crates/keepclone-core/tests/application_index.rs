@@ -506,6 +506,48 @@ fn an_emptied_index_answers_the_same_cards_and_fills_itself() {
     assert_eq!(checked_index(location).len(), 3);
 }
 
+/// **After a `Start` over an emptied index the list costs no decode**:
+/// the index emptied as a migration step empties it, every note numbered
+/// as written, the app launched again. Its `Start` walks every note for
+/// the trash, which fills each entry once, on worker threads at this
+/// many notes; the `OpenView` after it decodes nothing and draws the
+/// cards the full index drew.
+#[test]
+fn a_start_over_an_emptied_index_leaves_the_list_nothing_to_decode() {
+    let devices = TwoDevices::new();
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
+    let notes = 40;
+    for index in 0..notes {
+        a_note(&mut shell, &format!("note {index}"));
+    }
+    let view_id = manual_view(&mut shell);
+    let before = cards(&mut shell, &view_id);
+    drop(shell);
+    let db = Connection::open(location).unwrap();
+    db.execute_batch(
+        "DELETE FROM note_index; DELETE FROM note_index_addresses; \
+         DELETE FROM changed_records; \
+         INSERT INTO changed_records (record_id, type) \
+             SELECT record_id, type FROM sync_records ORDER BY record_id",
+    )
+    .unwrap();
+    let mut shell = a_shell_on(&devices, location);
+
+    let started = decoded(&mut shell, |shell| {
+        assert_eq!(send(shell, Command::Start), Reply::Started);
+    });
+    let listed = decoded(&mut shell, |shell| {
+        let view_id = manual_view(shell);
+        assert_eq!(cards(shell, &view_id), before);
+    });
+
+    assert_eq!(started, notes);
+    assert_eq!(listed, 0);
+    assert_eq!(checked_index(location).len(), notes as usize);
+}
+
 /// **An entry that does not parse is a miss**: it is answered by a
 /// decode and written again, and no reader errs.
 #[test]

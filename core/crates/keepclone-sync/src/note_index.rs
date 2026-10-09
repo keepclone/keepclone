@@ -135,17 +135,63 @@ pub(crate) fn notes(
     })?;
     let listed: Vec<(String, Option<String>)> =
         rows.collect::<Result<_, _>>()?;
-    let mut held = Vec::with_capacity(listed.len());
-    for (note_id, entry) in listed {
-        let note = if walker.open.contains(&note_id) {
-            None
-        } else {
-            let parsed =
-                entry.and_then(|json| serde_json::from_str(&json).ok());
-            match parsed {
-                Some(note) => Some(note),
-                None => Some(fill(db, walker, &note_id)?),
-            }
+    let read = listed
+        .into_iter()
+        .map(|(note_id, entry)| {
+            let read = read_as(walker, &note_id, entry);
+            (note_id, read)
+        })
+        .collect();
+    answered(db, walker, read)
+}
+
+/// A held note as the index has it, before its miss is filled.
+enum Read<T> {
+    /// A shell holds it open: it is answered by its id alone.
+    Open,
+    /// Its entry answers it.
+    Indexed(T),
+    /// It has no entry, or one that does not parse: its row is decoded.
+    Missed,
+}
+
+/// A closed note read from its entry's JSON, or a miss.
+fn read_as(
+    walker: Walker<'_>,
+    note_id: &str,
+    entry: Option<String>,
+) -> Read<Note> {
+    if walker.open.contains(note_id) {
+        return Read::Open;
+    }
+    match entry.and_then(|json| serde_json::from_str(&json).ok()) {
+        Some(note) => Read::Indexed(note),
+        None => Read::Missed,
+    }
+}
+
+/// The ids of the notes read as misses, in the order read.
+fn missed<T>(read: &[(String, Read<T>)]) -> Vec<&str> {
+    read.iter()
+        .filter(|(_, read)| matches!(read, Read::Missed))
+        .map(|(note_id, _)| note_id.as_str())
+        .collect()
+}
+
+/// The notes as read, each miss filled: what [`notes`] and
+/// [`held_among`] answer.
+fn answered(
+    db: &Connection,
+    walker: Walker<'_>,
+    read: Vec<(String, Read<Note>)>,
+) -> Result<Vec<HeldNote>, SyncError> {
+    let mut filled = fill_misses(db, walker, &missed(&read));
+    let mut held = Vec::with_capacity(read.len());
+    for (note_id, read) in read {
+        let note = match read {
+            Read::Open => None,
+            Read::Indexed(note) => Some(note),
+            Read::Missed => Some(filled.next()?),
         };
         held.push(HeldNote { note_id, note });
     }
@@ -175,29 +221,16 @@ pub(crate) fn held_among<'a>(
 ) -> Result<Vec<HeldNote>, SyncError> {
     let wanted: BTreeSet<&String> = note_ids.into_iter().collect();
     let mut statement = db.prepare(HELD_ONE)?;
-    let mut held = Vec::with_capacity(wanted.len());
+    let mut read = Vec::with_capacity(wanted.len());
     for note_id in wanted {
         let notes = RecordType::MANY.wire_name();
         let entry: Option<Option<String>> = statement
             .query_row(params![notes, note_id], |row| row.get(0))
             .optional()?;
         let Some(entry) = entry else { continue };
-        let note = if walker.open.contains(note_id) {
-            None
-        } else {
-            let parsed =
-                entry.and_then(|json| serde_json::from_str(&json).ok());
-            match parsed {
-                Some(note) => Some(note),
-                None => Some(fill(db, walker, note_id)?),
-            }
-        };
-        held.push(HeldNote {
-            note_id: note_id.clone(),
-            note,
-        });
+        read.push((note_id.clone(), read_as(walker, note_id, entry)));
     }
-    Ok(held)
+    answered(db, walker, read)
 }
 
 /// What one note names: when it was last updated, `None` for a note
@@ -225,18 +258,41 @@ pub(crate) fn naming(
     let listed: Vec<(String, bool, Option<i64>)> =
         rows.collect::<Result<_, _>>()?;
     let mut addresses = indexed_addresses(db)?;
-    let mut named = Vec::with_capacity(listed.len());
+    let mut read = Vec::with_capacity(listed.len());
     for (note_id, indexed, updated_at) in listed {
         if leaving_out == Some(note_id.as_str()) {
             continue;
         }
         let naming = if walker.open.contains(&note_id) {
-            open_naming(db, walker, &note_id)?
+            Read::Open
         } else if indexed {
-            (updated_at, addresses.remove(&note_id).unwrap_or_default())
+            let named = addresses.remove(&note_id).unwrap_or_default();
+            Read::Indexed((updated_at, named))
         } else {
-            let note = fill(db, walker, &note_id)?;
-            (note.updated_at, addresses_of(&note))
+            Read::Missed
+        };
+        read.push((note_id, naming));
+    }
+    named(db, walker, read)
+}
+
+/// The namings as read, each miss filled and each open note read from
+/// the kept copy or decoded, in id order.
+fn named(
+    db: &Connection,
+    walker: Walker<'_>,
+    read: Vec<(String, Read<Naming>)>,
+) -> Result<Vec<Naming>, SyncError> {
+    let mut filled = fill_misses(db, walker, &missed(&read));
+    let mut named = Vec::with_capacity(read.len());
+    for (note_id, read) in read {
+        let naming = match read {
+            Read::Open => open_naming(db, walker, &note_id)?,
+            Read::Indexed(naming) => naming,
+            Read::Missed => {
+                let note = filled.next()?;
+                (note.updated_at, addresses_of(&note))
+            }
         };
         named.push(naming);
     }
@@ -321,9 +377,245 @@ fn fill(
     let row = store::record(db, note_id)?.ok_or(SyncError::RecordDeleted)?;
     let note = walker.rows.note(walker.peer, &row.document)?.note();
     if walker.fills {
-        write_entry_if_it_fits(db, note_id, &note)?;
+        let entry = entry_of(&note)?;
+        write_entry_if_it_fits(db, note_id, &note, &entry)?;
     }
     Ok(note)
+}
+
+/// The misses of one walk filled in the order given, up to the first
+/// that failed, and that failure.
+///
+/// A walk takes the notes in its own order and meets the failure where
+/// filling one at a time would have met it: after the misses before it,
+/// and after any open note the walk reads between them.
+struct Filled {
+    notes: std::vec::IntoIter<Note>,
+    failed: Option<SyncError>,
+}
+
+impl Filled {
+    fn stopped(notes: Vec<Note>, failed: Option<SyncError>) -> Self {
+        Self {
+            notes: notes.into_iter(),
+            failed,
+        }
+    }
+
+    /// The next miss's note, or the failure that stopped the fill.
+    fn next(&mut self) -> Result<Note, SyncError> {
+        match self.notes.next() {
+            Some(note) => Ok(note),
+            // Only reached past the last note when a failure stopped the
+            // fill: a walk asks for exactly as many notes as it missed.
+            None => Err(self.failed.take().unwrap_or(SyncError::RecordDeleted)),
+        }
+    }
+}
+
+/// Fills a walk's misses, in the order given.
+///
+/// **Many misses are decoded on worker threads, on native targets
+/// only.** Every note in a walk the index misses is decoded before the
+/// walk answers, and after a step that empties the index that is every
+/// note: at 10,000 a decode each is 1.5 s on one core. The workers only
+/// decode; every read and write of the file stays here, on the owner's
+/// connection (ADR-0038, "One writer, and what it serialises"). The
+/// browser build has no threads without shared memory, which this
+/// project does not build, so there the misses are filled one at a time
+/// and the threaded half is not compiled at all.
+fn fill_misses(db: &Connection, walker: Walker<'_>, misses: &[&str]) -> Filled {
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    if let Some(workers) = on_workers::workers(misses.len()) {
+        return on_workers::fill(db, walker, misses, workers);
+    }
+    one_by_one(db, walker, misses)
+}
+
+/// Each miss read, decoded and written in turn: a walk that meets few,
+/// and every walk in the browser.
+fn one_by_one(db: &Connection, walker: Walker<'_>, misses: &[&str]) -> Filled {
+    let mut notes = Vec::with_capacity(misses.len());
+    for note_id in misses {
+        match fill(db, walker, note_id) {
+            Ok(note) => notes.push(note),
+            Err(failed) => return Filled::stopped(notes, Some(failed)),
+        }
+    }
+    Filled::stopped(notes, None)
+}
+
+/// The misses' rows decoded on worker threads, a batch at a time, and
+/// their entries written here, in the walk's transaction.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod on_workers {
+    use std::thread;
+
+    use keepclone_document::{Document, Note};
+    use keepclone_storage::rusqlite::{
+        Connection, OptionalExtension, Statement, params,
+    };
+
+    use super::{Filled, Walker, entry_of, write_entry_if_it_fits};
+    use crate::SyncError;
+    use crate::engine::NoteRowDecodes;
+
+    /// From how many misses a walk decodes on workers. A keystroke's walk
+    /// meets one or none, and a few cost less than starting the threads:
+    /// at about 150 µs a miss on the host, 32 one at a time are 5 ms, a
+    /// third of a frame, and a thread started costs tens of µs and wakes
+    /// a core the UI may be using.
+    const FROM: usize = 32;
+
+    /// How many rows are read before the workers decode them: what bounds
+    /// the memory a fill holds, since a note with a long history has a
+    /// large row. Each batch starts its workers again, which at 10,000
+    /// misses is 40 starts of each.
+    const BATCH: usize = 256;
+
+    /// A note's stored document, by its id.
+    const DOCUMENT: &str =
+        "SELECT document FROM sync_records WHERE record_id = ?1";
+
+    /// How many workers decode `misses` misses; `None` fills them one at
+    /// a time: too few, or a machine with one core or that cannot say.
+    pub(super) fn workers(misses: usize) -> Option<usize> {
+        if misses < FROM {
+            return None;
+        }
+        let cores = thread::available_parallelism().ok()?.get();
+        (cores > 1).then_some(cores)
+    }
+
+    /// The misses filled, `workers` decoding each batch; a worker that
+    /// cannot be started leaves its share to this thread.
+    pub(super) fn fill(
+        db: &Connection,
+        walker: Walker<'_>,
+        misses: &[&str],
+        workers: usize,
+    ) -> Filled {
+        let mut notes = Vec::with_capacity(misses.len());
+        let failed = filled_into(db, walker, misses, workers, &mut notes);
+        Filled::stopped(notes, failed.err())
+    }
+
+    fn filled_into(
+        db: &Connection,
+        walker: Walker<'_>,
+        misses: &[&str],
+        workers: usize,
+        notes: &mut Vec<Note>,
+    ) -> Result<(), SyncError> {
+        let mut statement = db.prepare(DOCUMENT)?;
+        let decoder = Decoder {
+            peer: walker.peer,
+            rows: walker.rows,
+            entries: walker.fills,
+        };
+        for batch in misses.chunks(BATCH) {
+            let (documents, unread) = read(&mut statement, batch);
+            let decoded = decoder.on_workers(workers, &documents);
+            for (note_id, decoded) in batch.iter().zip(decoded) {
+                let Decoded { note, entry } = decoded?;
+                if let Some(entry) = entry {
+                    write_entry_if_it_fits(db, note_id, &note, &entry)?;
+                }
+                notes.push(note);
+            }
+            if let Some(unread) = unread {
+                return Err(unread);
+            }
+        }
+        Ok(())
+    }
+
+    /// The batch's documents, up to the first that could not be read,
+    /// and why it could not.
+    fn read(
+        statement: &mut Statement<'_>,
+        batch: &[&str],
+    ) -> (Vec<Vec<u8>>, Option<SyncError>) {
+        let mut documents = Vec::with_capacity(batch.len());
+        for note_id in batch {
+            let document = statement
+                .query_row(params![note_id], |row| row.get(0))
+                .optional();
+            match document {
+                Ok(Some(document)) => documents.push(document),
+                Ok(None) => return (documents, Some(SyncError::RecordDeleted)),
+                Err(error) => return (documents, Some(error.into())),
+            }
+        }
+        (documents, None)
+    }
+
+    /// A miss as a worker hands it back: the note, and its entry's JSON
+    /// when the walk fills.
+    struct Decoded {
+        note: Note,
+        entry: Option<String>,
+    }
+
+    /// What a worker needs of the walker: no connection, no open notes,
+    /// no kept copy.
+    #[derive(Clone, Copy)]
+    struct Decoder<'a> {
+        peer: u64,
+        rows: &'a NoteRowDecodes,
+        entries: bool,
+    }
+
+    impl Decoder<'_> {
+        fn one(self, document: &[u8]) -> Result<Decoded, SyncError> {
+            let note = self.rows.note(self.peer, document)?.note();
+            let entry = self.entries.then(|| entry_of(&note)).transpose()?;
+            Ok(Decoded { note, entry })
+        }
+
+        fn all(self, documents: &[Vec<u8>]) -> Vec<Result<Decoded, SyncError>> {
+            documents
+                .iter()
+                .map(|document| self.one(document))
+                .collect()
+        }
+
+        /// Every document decoded, in order, its share split over
+        /// `workers` threads. A worker that panics panics here.
+        fn on_workers(
+            self,
+            workers: usize,
+            documents: &[Vec<u8>],
+        ) -> Vec<Result<Decoded, SyncError>> {
+            let share = documents.len().div_ceil(workers.max(1)).max(1);
+            thread::scope(|scope| {
+                let started: Vec<_> = documents
+                    .chunks(share)
+                    .map(|part| {
+                        let worker = (workers > 0).then(|| {
+                            thread::Builder::new()
+                                .spawn_scoped(scope, move || self.all(part))
+                        });
+                        (part, worker.and_then(Result::ok))
+                    })
+                    .collect();
+                started
+                    .into_iter()
+                    .flat_map(|(part, worker)| match worker {
+                        Some(worker) => worker.join().unwrap_or_else(|panic| {
+                            std::panic::resume_unwind(panic)
+                        }),
+                        None => self.all(part),
+                    })
+                    .collect()
+            })
+        }
+    }
+}
+
+/// A note as its entry's JSON.
+fn entry_of(note: &Note) -> Result<String, SyncError> {
+    serde_json::to_string(note).map_err(|_| SyncError::IndexEntry)
 }
 
 /// [`write_entry`] inside a savepoint: all of the entry, or none of it
@@ -341,9 +633,10 @@ fn write_entry_if_it_fits(
     db: &Connection,
     note_id: &str,
     note: &Note,
+    entry: &str,
 ) -> Result<(), SyncError> {
     db.execute_batch("SAVEPOINT note_index_fill")?;
-    match write_entry(db, note_id, note) {
+    match write_entry(db, note_id, note, entry) {
         Ok(()) => db.execute_batch("RELEASE note_index_fill")?,
         Err(written) => {
             let undone = db.execute_batch(
@@ -379,18 +672,18 @@ fn is_refused(error: &SyncError) -> bool {
     )
 }
 
+/// The note's entry, its JSON being `entry`, and its addresses.
 fn write_entry(
     db: &Connection,
     note_id: &str,
     note: &Note,
+    entry: &str,
 ) -> Result<(), SyncError> {
-    let json =
-        serde_json::to_string(note).map_err(|_| SyncError::IndexEntry)?;
     db.execute(
         "INSERT INTO note_index (record_id, updated_at, note) \
          VALUES (?1, ?2, ?3) ON CONFLICT (record_id) DO UPDATE SET \
              updated_at = excluded.updated_at, note = excluded.note",
-        params![note_id, note.updated_at, json],
+        params![note_id, note.updated_at, entry],
     )?;
     db.execute(
         "DELETE FROM note_index_addresses WHERE record_id = ?1",
@@ -552,7 +845,8 @@ mod tests {
         let mut storage = a_database();
         storage
             .transaction(|db| {
-                write_entry(db, "a", &titled("stale").note())?;
+                let stale = titled("stale").note();
+                write_entry(db, "a", &stale, &entry_of(&stale)?)?;
                 assert_eq!(entry_rows(db, "a"), (1, 1));
 
                 store::save_record(db, &a_row("a", &titled("milk")))?;
@@ -911,6 +1205,333 @@ mod tests {
                 assert_eq!(held[0].note, None);
                 assert_eq!(named[0].1, vec![PICTURE.to_owned()]);
                 assert_eq!(entry_rows(db, "a"), (0, 0));
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+    }
+
+    // ---- many misses at once: the fill on worker threads -----------------
+
+    /// More misses than a walk fills one at a time, so a walk over them
+    /// fills on workers.
+    const MANY: usize = 40;
+
+    /// `MANY` notes stored and never read, `n00` to `n39`, each titled
+    /// with its number and `words`, every third naming a picture.
+    fn a_shelf(db: &Connection, words: &str) -> Vec<String> {
+        let mut shelf = Vec::with_capacity(MANY);
+        for index in 0..MANY {
+            let note_id = format!("n{index:02}");
+            let mut note = LoroDocument::new(PEER, 1_700_000_000);
+            note.insert_title(0, &format!("note {index} {words}"))
+                .unwrap();
+            if index % 3 == 0 {
+                note.add_attachment(&picture(PICTURE)).unwrap();
+            }
+            note.commit();
+            store::save_record(db, &a_row(&note_id, &note)).unwrap();
+            shelf.push(note_id);
+        }
+        shelf
+    }
+
+    fn a_walker<'a>(
+        rows: &'a NoteRowDecodes,
+        open: &'a BTreeSet<String>,
+    ) -> Walker<'a> {
+        Walker {
+            peer: PEER,
+            rows,
+            open,
+            kept: None,
+            fills: true,
+        }
+    }
+
+    /// The note the stored row of `note_id` decodes to.
+    fn row_decode(db: &Connection, note_id: &str) -> Note {
+        let row = store::record(db, note_id).unwrap().unwrap();
+        LoroDocument::from_local(PEER, &row.document)
+            .unwrap()
+            .note()
+    }
+
+    /// Every row of the index's two tables, in key order.
+    type Tables = (Vec<(String, Option<i64>, String)>, Vec<(String, String)>);
+
+    fn the_index(db: &Connection) -> Tables {
+        let entries = db
+            .prepare(
+                "SELECT record_id, updated_at, note FROM note_index \
+                 ORDER BY record_id",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let addresses = db
+            .prepare(
+                "SELECT record_id, address FROM note_index_addresses \
+                 ORDER BY record_id, position",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        (entries, addresses)
+    }
+
+    /// The index a decode of each of `note_ids` writes.
+    fn decoded_index(db: &Connection, note_ids: &[&str]) -> Tables {
+        let (mut entries, mut addresses) = (Vec::new(), Vec::new());
+        for note_id in note_ids {
+            let note = row_decode(db, note_id);
+            let json = entry_of(&note).unwrap();
+            entries.push((note_id.to_string(), note.updated_at, json));
+            for address in addresses_of(&note) {
+                addresses.push((note_id.to_string(), address));
+            }
+        }
+        (entries, addresses)
+    }
+
+    /// **A walk over many misses answers what one at a time answers**:
+    /// every note in id order as its row decodes, the open one by its id
+    /// alone, an indexed one from its entry; and for every closed note
+    /// the entry and addresses its decode gives, each miss decoded once.
+    #[test]
+    fn a_walk_over_many_misses_answers_and_writes_what_decodes_give() {
+        let walks: [fn(&Connection, Walker<'_>) -> Vec<HeldNote>; 2] = [
+            |db, walker| notes(db, walker).unwrap(),
+            |db, walker| {
+                let shelf: Vec<String> =
+                    (0..MANY).map(|index| format!("n{index:02}")).collect();
+                held_among(db, walker, &shelf).unwrap()
+            },
+        ];
+        for walk in walks {
+            let mut storage = a_database();
+            let rows = NoteRowDecodes::default();
+            let open: BTreeSet<String> = ["n05".to_owned()].into();
+            storage
+                .transaction(|db| {
+                    let shelf = a_shelf(db, "");
+                    let indexed = row_decode(db, "n10");
+                    write_entry(db, "n10", &indexed, &entry_of(&indexed)?)?;
+                    write_entry(db, "n20", &indexed, "{")?;
+
+                    let held = walk(db, a_walker(&rows, &open));
+
+                    let ids: Vec<&str> =
+                        held.iter().map(|held| held.note_id.as_str()).collect();
+                    assert_eq!(ids, shelf);
+                    for held in &held {
+                        let expected = (held.note_id != "n05")
+                            .then(|| row_decode(db, &held.note_id));
+                        assert_eq!(held.note, expected, "{}", held.note_id);
+                    }
+                    let closed: Vec<&str> =
+                        ids.into_iter().filter(|id| *id != "n05").collect();
+                    assert_eq!(the_index(db), decoded_index(db, &closed));
+                    Ok::<_, SyncError>(())
+                })
+                .unwrap();
+            assert_eq!(rows.count(), MANY as u64 - 2, "each miss once");
+        }
+    }
+
+    /// **The fill on workers writes what one at a time writes**, whether
+    /// every worker starts, more are asked for than there are rows, or
+    /// none could start and this thread decodes them all. One at a time
+    /// is also the fill the browser build has.
+    #[test]
+    fn many_misses_on_workers_and_one_at_a_time_answer_and_write_the_same() {
+        let filled = |workers: Option<usize>| {
+            let mut storage = a_database();
+            let rows = NoteRowDecodes::default();
+            let open = BTreeSet::new();
+            let (notes, failed, tables) = storage
+                .transaction(|db| {
+                    let shelf = a_shelf(db, "");
+                    let misses: Vec<&str> =
+                        shelf.iter().map(String::as_str).collect();
+                    let walker = a_walker(&rows, &open);
+                    let filled = match workers {
+                        Some(workers) => {
+                            on_workers::fill(db, walker, &misses, workers)
+                        }
+                        None => one_by_one(db, walker, &misses),
+                    };
+                    let notes: Vec<Note> = filled.notes.collect();
+                    let failed = filled.failed.map(|error| error.to_string());
+                    Ok::<_, SyncError>((notes, failed, the_index(db)))
+                })
+                .unwrap();
+            (notes, failed, tables, rows.count())
+        };
+
+        let one_at_a_time = filled(None);
+
+        assert_eq!(one_at_a_time.0.len(), MANY);
+        assert_eq!(one_at_a_time.1, None);
+        assert_eq!(one_at_a_time.3, MANY as u64);
+        for workers in [0, 1, 3, MANY + 5] {
+            assert_eq!(filled(Some(workers)), one_at_a_time, "{workers}");
+        }
+    }
+
+    /// The stored row of `note_id` replaced by bytes no decode reads.
+    fn unreadable(db: &Connection, note_id: &str) {
+        let row = RecordRow {
+            document: b"not a note".to_vec(),
+            ..RecordRow::new(note_id, RecordType::Note.wire_name())
+        };
+        store::save_record(db, &row).unwrap();
+    }
+
+    /// **A row that does not decode stops many misses where one at a
+    /// time stops**: the misses before it answered and written, the
+    /// error the same, and the walk failing with it.
+    #[test]
+    fn a_row_that_does_not_decode_fails_many_misses_as_one_at_a_time() {
+        let stopped = |workers: Option<usize>| {
+            let mut storage = a_database();
+            let rows = NoteRowDecodes::default();
+            let open = BTreeSet::new();
+            storage
+                .transaction(|db| {
+                    let shelf = a_shelf(db, "");
+                    unreadable(db, "n20");
+                    unreadable(db, "n30");
+                    let misses: Vec<&str> =
+                        shelf.iter().map(String::as_str).collect();
+                    let walker = a_walker(&rows, &open);
+                    // First, while every note is a miss: the walk's own.
+                    let walked = notes(db, walker).unwrap_err().to_string();
+                    let filled = match workers {
+                        Some(workers) => {
+                            on_workers::fill(db, walker, &misses, workers)
+                        }
+                        None => one_by_one(db, walker, &misses),
+                    };
+                    let notes: Vec<Note> = filled.notes.collect();
+                    let failed = filled.failed.map(|error| error.to_string());
+                    Ok::<_, SyncError>((notes, failed, the_index(db), walked))
+                })
+                .unwrap()
+        };
+
+        let one_at_a_time = stopped(None);
+        let on_workers = stopped(Some(4));
+
+        assert_eq!(one_at_a_time.0.len(), 20);
+        assert!(one_at_a_time.1.is_some());
+        assert_eq!(one_at_a_time.1.as_ref(), Some(&one_at_a_time.3));
+        assert_eq!(on_workers, one_at_a_time);
+    }
+
+    /// **A fill the file refuses fails no read over many misses**: every
+    /// note listed and named from its decode, and no entry written, half
+    /// or whole.
+    #[test]
+    fn a_refused_fill_over_many_misses_answers_every_note() {
+        let mut storage = a_database();
+        let rows = NoteRowDecodes::default();
+        let open = BTreeSet::new();
+        storage
+            .transaction(|db| {
+                let shelf = a_shelf(db, "");
+                refusing_writes(db, true);
+                let walker = a_walker(&rows, &open);
+
+                let held = notes(db, walker)?;
+                let named = naming(db, walker, None)?;
+
+                assert_eq!(held.len(), MANY);
+                for (held, note_id) in held.iter().zip(&shelf) {
+                    assert_eq!(held.note, Some(row_decode(db, note_id)));
+                }
+                let pictures = named
+                    .iter()
+                    .filter(|(_, named)| named == &vec![PICTURE.to_owned()]);
+                assert_eq!(pictures.count(), MANY.div_ceil(3));
+                assert_eq!(the_index(db), (vec![], vec![]));
+                Ok::<_, SyncError>(())
+            })
+            .unwrap();
+    }
+
+    /// **A full disk over many misses**: the walk's transaction is rolled
+    /// back on the refusal, and [`walked`]'s second attempt answers every
+    /// note without filling.
+    #[test]
+    fn a_full_file_answers_many_misses_and_holds_no_entry() {
+        let mut storage = a_database();
+        let rows = NoteRowDecodes::default();
+        let open = BTreeSet::new();
+        let long = "milk and bread ".repeat(200);
+        let expected = storage
+            .transaction(|db| {
+                let shelf = a_shelf(db, &long);
+                full(db);
+                let decoded: Vec<Note> =
+                    shelf.iter().map(|id| row_decode(db, id)).collect();
+                Ok::<_, SyncError>(decoded)
+            })
+            .unwrap();
+
+        let walker = a_walker(&rows, &open);
+        let held = super::walked(&mut storage, walker, notes).unwrap();
+
+        let answered: Vec<Note> =
+            held.into_iter().map(|held| held.note.unwrap()).collect();
+        assert_eq!(answered, expected);
+        let tables = storage
+            .transaction(|db| Ok::<_, SyncError>(the_index(db)))
+            .unwrap();
+        assert_eq!(tables, (vec![], vec![]));
+    }
+
+    /// **The open note is neither read from the index nor written into
+    /// it over many misses**: an entry left for it, naming a picture its
+    /// row does not, is not what the walk answers and stays as it was.
+    #[test]
+    fn the_open_note_is_never_indexed_over_many_misses() {
+        let mut storage = a_database();
+        let rows = NoteRowDecodes::default();
+        let open: BTreeSet<String> = ["n05".to_owned()].into();
+        storage
+            .transaction(|db| {
+                a_shelf(db, "");
+                let stale = titled("stale").note();
+                let json = entry_of(&stale)?;
+                write_entry(db, "n05", &stale, &json)?;
+                let walker = a_walker(&rows, &open);
+                let stale_only = |db: &Connection| {
+                    let (entries, addresses) = the_index(db);
+                    let entry = entries.iter().find(|entry| entry.0 == "n05");
+                    assert_eq!(entry.map(|entry| &entry.2), Some(&json));
+                    let named = addresses.iter().filter(|row| row.0 == "n05");
+                    assert_eq!(named.count(), 1);
+                };
+
+                let named = naming(db, walker, None)?;
+                stale_only(db);
+                // Every other note a miss again, for the listing's walk.
+                db.execute_batch(
+                    "DELETE FROM note_index WHERE record_id != 'n05'; \
+                     DELETE FROM note_index_addresses \
+                         WHERE record_id != 'n05'",
+                )?;
+                let held = notes(db, walker)?;
+
+                let decoded = row_decode(db, "n05");
+                assert_eq!(named[5], (decoded.updated_at, vec![]));
+                assert_eq!(held[5].note, None);
+                stale_only(db);
+                assert_eq!(rows.count(), 2 * (MANY as u64 - 1) + 1);
                 Ok::<_, SyncError>(())
             })
             .unwrap();
