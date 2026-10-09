@@ -8,6 +8,7 @@ import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/sync/sync_clock.dart';
 
 import '../support/fake_core_client.dart';
+import '../support/withholding_core.dart';
 import 'fake_timers.dart';
 
 /// Lets a chain of already-answered futures run to the end. Nothing here
@@ -205,7 +206,7 @@ void main() {
   group('one action at a time', () {
     test('a pass asked for while one is in flight waits for it', () {
       return _run((timers, core, clock) async {
-        final held = core.holdingPass = Completer<void>();
+        core.client.withholds = _isPass;
         core.schedules = [_in(timers, pass: 1000), _nothing];
 
         await clock.reArm();
@@ -218,8 +219,7 @@ void main() {
         await _drain();
         check(core.passes).equals(1);
 
-        core.holdingPass = null;
-        held.complete();
+        core.client.release();
         await asked;
 
         check(
@@ -331,7 +331,7 @@ void main() {
     test('Sync now waits for the due pass the clock has out, through the '
         'same guard', () {
       return _run((timers, core, clock) async {
-        final held = core.holdingPass = Completer<void>();
+        core.client.withholds = _isPass;
         core.schedules = [_in(timers, pass: 1000), _nothing];
         await clock.reArm();
         await timers.advance(const Duration(seconds: 1), _drain);
@@ -339,8 +339,7 @@ void main() {
         final tapped = clock.syncNow();
         await _drain();
         final tapsWhileOut = core.taps;
-        core.holdingPass = null;
-        held.complete();
+        core.client.release();
         await tapped;
 
         check(tapsWhileOut, because: 'one command out at a time').equals(0);
@@ -372,7 +371,7 @@ void main() {
         // The core answers the tap's schedule read with a transfer due
         // now; the tap's command is held, so anything sent beside it
         // would be seen here.
-        final held = core.holdingPass = Completer<void>();
+        core.client.withholds = _isPass;
         core.schedules = [
           _in(timers, transfer: 0, passInFlight: true),
           _nothing,
@@ -382,8 +381,7 @@ void main() {
         final tapped = clock.syncNow();
         await timers.settle(_drain);
         final transfersWhileTapOut = core.transfers;
-        core.holdingPass = null;
-        held.complete();
+        core.client.release();
         await timers.settle(_drain);
         await tapped;
 
@@ -412,7 +410,7 @@ void main() {
     test('a pass in flight when the app goes behind reports nothing and '
         'arms nothing', () {
       return _run((timers, core, clock) async {
-        final held = core.holdingPass = Completer<void>();
+        core.client.withholds = _isPass;
         core.schedules = [_in(timers, pass: 1000), _in(timers, pass: 61000)];
 
         await clock.reArm();
@@ -420,8 +418,7 @@ void main() {
         check(core.passes).equals(1);
 
         clock.cancel();
-        core.holdingPass = null;
-        held.complete();
+        core.client.release();
         await timers.settle(_drain);
 
         check(core.statusReads, because: 'nothing is listening').equals(0);
@@ -435,15 +432,14 @@ void main() {
     test('a pass in flight when the account closes reports nothing and '
         'arms nothing', () {
       return _run((timers, core, clock) async {
-        final held = core.holdingPass = Completer<void>();
+        core.client.withholds = _isPass;
         core.schedules = [_in(timers, pass: 1000), _in(timers, pass: 61000)];
 
         await clock.reArm();
         await timers.advance(const Duration(seconds: 1), _drain);
 
         clock.dispose();
-        core.holdingPass = null;
-        held.complete();
+        core.client.release();
         await timers.settle(_drain);
 
         check(
@@ -457,7 +453,7 @@ void main() {
     test('a pass waiting on one in flight is released when the account '
         'closes', () {
       return _run((timers, core, clock) async {
-        final held = core.holdingPass = Completer<void>();
+        core.client.withholds = _isPass;
         core.schedules = [_in(timers, pass: 1000), _in(timers, pass: 61000)];
 
         await clock.reArm();
@@ -470,8 +466,7 @@ void main() {
         final asked = clock.passNow().then((_) => released = true);
 
         clock.dispose();
-        core.holdingPass = null;
-        held.complete();
+        core.client.release();
         await timers.settle(_drain);
 
         check(
@@ -582,10 +577,9 @@ final class _CountingCore {
   var refusingPass = false;
   List<Schedule> schedules = const [_nothing];
 
-  /// Set to keep a pass, or the status read that follows it, from
-  /// answering: what a test asks the clock while an action is in
-  /// flight.
-  Completer<void>? holdingPass;
+  /// Set to keep the status read that follows a pass from answering:
+  /// what a test asks the clock while an action is in flight. [client]
+  /// holds the pass itself.
   Completer<void>? holdingStatus;
 
   late final FakeCoreClient fake = FakeCoreClient(
@@ -599,7 +593,7 @@ final class _CountingCore {
     },
   );
 
-  late final CoreClient client = _HoldingPass(fake, () => holdingPass);
+  late final client = WithholdingCore(fake);
 
   Future<void> close() => fake.close();
 
@@ -650,26 +644,7 @@ final class _CountingCore {
   }
 }
 
-/// The core with a pass that does not answer until the test lets it.
-///
-/// A decorator and not a second fake of the seam: what it changes is
-/// *when* the one fake answers, which is the only way to ask what the
-/// clock does while an action is in flight.
-final class _HoldingPass implements CoreClient {
-  _HoldingPass(this._core, this._held);
-
-  final CoreClient _core;
-  final Completer<void>? Function() _held;
-
-  @override
-  Stream<CoreEvent> get events => _core.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _core.send(command);
-    final isPass = command is Command_SyncPass || command is Command_SyncNow;
-    final held = isPass ? _held() : null;
-    if (held == null) return sent;
-    return Sent(sent.commandId, held.future.then((_) => sent.reply));
-  }
-}
+/// What the clock sends to run a pass: the schedule's `SyncPass` and a
+/// tap's `SyncNow`.
+bool _isPass(Command command) =>
+    command is Command_SyncPass || command is Command_SyncNow;

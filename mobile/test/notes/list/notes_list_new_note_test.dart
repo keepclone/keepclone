@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart' hide Card;
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +8,7 @@ import 'package:keepclone/notes/editor/widgets/note_label_chips.dart';
 import 'package:keepclone/notes/list/notes_list_screen.dart';
 
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 import '../editor/note_fixture.dart';
 
 /// A phone-sized window, tall enough that the drawer is drawn whole.
@@ -202,26 +201,6 @@ final class _Keep {
   }
 }
 
-/// [_Keep]'s core, with the answer to every command of type [T] held
-/// until [release] completes. The command itself reaches [_Keep] at
-/// once and is counted there.
-final class _Holding<T extends Command> implements CoreClient {
-  _Holding(this._keep);
-
-  final _Keep _keep;
-  final release = Completer<void>();
-
-  @override
-  Stream<CoreEvent> get events => _keep.core.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _keep.core.send(command);
-    if (command is! T) return sent;
-    return Sent(sent.commandId, release.future.then((_) => sent.reply));
-  }
-}
-
 Future<void> _pump(WidgetTester tester, _Keep keep, {CoreClient? over}) async {
   tester.view.physicalSize = _screen;
   tester.view.devicePixelRatio = 1;
@@ -313,7 +292,10 @@ void main() {
       tester,
     ) async {
       final keep = _Keep();
-      final holding = _Holding<Command_AddLabel>(keep);
+      final holding = WithholdingCore(
+        keep.core,
+        withholds: (command) => command is Command_AddLabel,
+      );
       await _pump(tester, keep, over: holding);
       await _choose(tester, 'Work');
 
@@ -325,7 +307,7 @@ void main() {
       ).not((it) => it.contains(const Command.openNote(noteId: _made)));
       expect(find.byType(NoteEditorScreen), findsNothing);
 
-      holding.release.complete();
+      holding.release();
       await tester.pumpAndSettle();
 
       expect(find.byType(NoteEditorScreen), findsOneWidget);
@@ -441,11 +423,14 @@ void main() {
     testWidgets('while the note is being made, makes one note and opens one '
         'editor', (tester) async {
       final keep = _Keep();
-      final holding = _Holding<Command_CreateNote>(keep);
+      final holding = WithholdingCore(
+        keep.core,
+        withholds: (command) => command is Command_CreateNote,
+      );
       await _pump(tester, keep, over: holding);
 
       await _plusTwice(tester);
-      holding.release.complete();
+      holding.release();
       await tester.pumpAndSettle();
 
       expect(_editors, findsOneWidget);
@@ -455,12 +440,15 @@ void main() {
     testWidgets("in a label's view, while the label is being put on, makes "
         'one note, labels it once and opens one editor', (tester) async {
       final keep = _Keep();
-      final holding = _Holding<Command_AddLabel>(keep);
+      final holding = WithholdingCore(
+        keep.core,
+        withholds: (command) => command is Command_AddLabel,
+      );
       await _pump(tester, keep, over: holding);
       await _choose(tester, 'Work');
 
       await _plusTwice(tester);
-      holding.release.complete();
+      holding.release();
       await tester.pumpAndSettle();
 
       expect(_editors, findsOneWidget);

@@ -163,10 +163,13 @@ in the root `CLAUDE.md`. Dart specifics:
   not under `test/`.
 * **Fakes go in the test file** that uses them, as small classes
   implementing the real interface. No `mockito`/`mocktail`. **The one
-  exception is `test/support/fake_core_client.dart`** and the harness
-  beside it: every screen is written against one seam, and a fake of it
-  copied per unit is several fakes that disagree about what the core
-  does.
+  exception is the core's seam, in `test/support/`**:
+  `fake_core_client.dart`, the harness beside it, and
+  `withholding_core.dart`, which holds that fake's answers to the
+  commands a test picks until the test lets them through. Every screen
+  is written against one seam, and a fake of it copied per unit is
+  several fakes that disagree about what the core does, or about when
+  it answers.
 * **Network:** nothing in this tree opens a socket. The core does, with
   its own TLS (ADR-0042); a Dart-side HTTP client is not how this app
   reaches a server.

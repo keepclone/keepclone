@@ -10,6 +10,7 @@ import 'package:keepclone/core/core_client.dart';
 
 import '../support/core_harness.dart';
 import '../support/fake_core_client.dart';
+import '../support/withholding_core.dart';
 
 void main() {
   setUp(resetRecoveryKitOffer);
@@ -77,7 +78,10 @@ void main() {
     // while the first read is outstanding is the second call. Two asks
     // would be two minted keys on the account.
     final account = _Account(kitSaved: false);
-    final held = _HeldSettings(account.core);
+    final held = WithholdingCore(
+      account.core,
+      withholds: (command) => command is Command_Settings,
+    );
     await _pump(tester, account, through: held);
 
     await _makeTheOffer(tester);
@@ -169,27 +173,6 @@ Future<void> _pump(
   await CoreHarness(
     core: account.core,
   ).pump(tester, (core) => _Host(core: through ?? core, crossing: _Crossing()));
-}
-
-/// The account's core with the settings reply held open, so a test can
-/// have a second offer start while the first is still reading.
-final class _HeldSettings implements CoreClient {
-  _HeldSettings(this._core);
-
-  final CoreClient _core;
-  final _gate = Completer<void>();
-
-  void release() => _gate.complete();
-
-  @override
-  Stream<CoreEvent> get events => _core.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _core.send(command);
-    if (command is! Command_Settings) return sent;
-    return Sent(sent.commandId, _gate.future.then((_) => sent.reply));
-  }
 }
 
 /// A core that answers the two commands this offer sends, and refuses

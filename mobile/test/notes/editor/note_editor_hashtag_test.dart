@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +8,7 @@ import 'package:keepclone/notes/editor/widgets/inline_label_picker.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 import 'answered_caret.dart';
 import 'note_fixture.dart';
 
@@ -110,14 +109,17 @@ void main() {
         'zur': [_zurich],
       },
     );
-    final core = _MatchingHeld(account.client);
+    final core = WithholdingCore(
+      account.client,
+      withholds: (command) => command is Command_LabelsMatching,
+    );
     await _pumpOver(tester, account, core);
     await _typeInTheBody(tester, account, 'milk #zu');
     await _typeInTheBody(tester, account, 'milk #zur');
 
-    core.answer('zur');
+    core.letThrough(_matching('zur'));
     await tester.pumpAndSettle();
-    core.answer('zu');
+    core.letThrough(_matching('zu'));
     await tester.pumpAndSettle();
 
     check(_rows(tester)).deepEquals(['Create "zur"', 'Zürich']);
@@ -132,15 +134,18 @@ void main() {
         'zur': [_zurich],
       },
     );
-    final core = _MatchingHeld(account.client);
+    final core = WithholdingCore(
+      account.client,
+      withholds: (command) => command is Command_LabelsMatching,
+    );
     await _pumpOver(tester, account, core);
     await _typeInTheBody(tester, account, 'milk #zu');
-    core.answer('zu');
+    core.letThrough(_matching('zu'));
     await tester.pumpAndSettle();
 
     await _typeInTheBody(tester, account, 'milk #zur');
     final whileOut = _rows(tester);
-    core.answer('zur');
+    core.letThrough(_matching('zur'));
     await tester.pumpAndSettle();
 
     check(whileOut).deepEquals(['Create "zur"', 'Zug', 'Zürich']);
@@ -150,7 +155,10 @@ void main() {
   testWidgets('a create answered after more was typed asks again about '
       'the token under the caret now', (tester) async {
     final account = _Account(onFile: [_work]);
-    final core = _CreateHeld(account.client);
+    final core = WithholdingCore(
+      account.client,
+      withholds: (command) => command is Command_CreateLabel,
+    );
     await _pumpOver(tester, account, core);
     await _typeInTheBody(tester, account, 'milk #gy');
     await tester.tap(find.text('Create "gy"'));
@@ -158,7 +166,7 @@ void main() {
     await _typeInTheBody(tester, account, 'milk #gym');
     final from = account.client.commands.length;
 
-    core.answerTheCreate();
+    core.release();
     await tester.pumpAndSettle();
 
     check(_asked(account.client, from: from)).deepEquals(['gym']);
@@ -295,7 +303,10 @@ void main() {
   testWidgets('a create answered after another device trashed the note '
       'puts no label on it, and the token stays', (tester) async {
     final account = _Account(onFile: [_work]);
-    final core = _CreateHeld(account.client);
+    final core = WithholdingCore(
+      account.client,
+      withholds: (command) => command is Command_CreateLabel,
+    );
     await _pumpOver(tester, account, core);
     await _typeInTheBody(tester, account, 'milk #gym');
     await tester.tap(find.text('Create "gym"'));
@@ -303,7 +314,7 @@ void main() {
 
     account.trashElsewhere();
     await tester.pumpAndSettle();
-    core.answerTheCreate();
+    core.release();
     await tester.pumpAndSettle();
 
     check(account.client.commands.whereType<Command_AddLabel>()).isEmpty();
@@ -317,7 +328,10 @@ void main() {
     tester,
   ) async {
     final account = _Account(onFile: [_work]);
-    final core = _CreateHeld(account.client);
+    final core = WithholdingCore(
+      account.client,
+      withholds: (command) => command is Command_CreateLabel,
+    );
     await _pumpOver(tester, account, core);
     await _typeInTheBody(tester, account, 'milk #gym');
     await tester.tap(find.text('Create "gym"'));
@@ -325,7 +339,7 @@ void main() {
 
     account.editElsewhere('eggs milk #gym');
     await tester.pumpAndSettle();
-    core.answerTheCreate();
+    core.release();
     await tester.pumpAndSettle();
 
     final added = account.client.commands.whereType<Command_AddLabel>();
@@ -467,7 +481,10 @@ void main() {
     ) async {
       final account = _Account(onFile: [_work])
         ..items = [_item('a', 'eggs'), _item('b', 'milk #gym')];
-      final core = _CreateHeld(account.client);
+      final core = WithholdingCore(
+        account.client,
+        withholds: (command) => command is Command_CreateLabel,
+      );
       await _pumpOver(tester, account, core);
       await _typeInRow(tester, account, 'a', 'eggs #gym');
       await tester.tap(find.text('Create "gym"'));
@@ -475,7 +492,7 @@ void main() {
 
       account.itemsElsewhere([_item('b', 'milk #gym')]);
       await tester.pumpAndSettle();
-      core.answerTheCreate();
+      core.release();
       await tester.pumpAndSettle();
 
       final added = account.client.commands.whereType<Command_AddLabel>();
@@ -675,45 +692,6 @@ final class _Account {
   }
 }
 
-/// The account's client with `CreateLabel`'s answer held until the test
-/// lets it go: a create still out when a pass lands.
-final class _CreateHeld implements CoreClient {
-  _CreateHeld(this._client);
-
-  final FakeCoreClient _client;
-  final _held = Completer<void>();
-
-  void answerTheCreate() => _held.complete();
-
-  @override
-  Stream<CoreEvent> get events => _client.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _client.send(command);
-    if (command is! Command_CreateLabel) return sent;
-    return Sent(sent.commandId, _held.future.then((_) => sent.reply));
-  }
-}
-
-/// The account's client with each `LabelsMatching` answer held until the
-/// test lets that query's go, in whatever order it chooses.
-final class _MatchingHeld implements CoreClient {
-  _MatchingHeld(this._client);
-
-  final FakeCoreClient _client;
-  final _held = <String, Completer<void>>{};
-
-  void answer(String query) => _held[query]!.complete();
-
-  @override
-  Stream<CoreEvent> get events => _client.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _client.send(command);
-    if (command is! Command_LabelsMatching) return sent;
-    final held = _held.putIfAbsent(command.query, Completer<void>.new);
-    return Sent(sent.commandId, held.future.then((_) => sent.reply));
-  }
-}
+/// Picks the `LabelsMatching` asked about [query].
+bool Function(Command command) _matching(String query) =>
+    (command) => command is Command_LabelsMatching && command.query == query;

@@ -7,6 +7,7 @@ import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/list/open_notes_view.dart';
 
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 
 /// A core that answers a view of [cards], with [pinned] of them leading.
 ///
@@ -107,45 +108,6 @@ Card _card(String id, [String? title]) => Card(
   attachments: const [],
 );
 
-/// A core whose every reply is held until the test lets it through.
-///
-/// A decorator in the file that needs it rather than a second member on
-/// the shared fake: what a test wants held differs per test, and the
-/// seam has two members, so wrapping it costs four lines.
-final class _Holding implements CoreClient {
-  _Holding(this._core);
-
-  final CoreClient _core;
-  final _gates = <Completer<void>>[];
-  var _open = false;
-
-  @override
-  Stream<CoreEvent> get events => _core.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _core.send(command);
-    if (_open) return sent;
-    final gate = Completer<void>();
-    _gates.add(gate);
-    return Sent(sent.commandId, gate.future.then((_) => sent.reply));
-  }
-
-  /// Lets the replies held so far answer.
-  void letThrough() {
-    for (final gate in _gates) {
-      if (!gate.isCompleted) gate.complete();
-    }
-    _gates.clear();
-  }
-
-  /// And lets every later one answer as it is sent.
-  void release() {
-    _open = true;
-    letThrough();
-  }
-}
-
 /// Opens a view over [account] and settles the first draw.
 Future<OpenNotesView> _opened(_Account account) async {
   final view = OpenNotesView(core: account.core);
@@ -184,7 +146,10 @@ void main() {
     // the answer is dropped rather than spliced into a notifier that is
     // gone.
     final account = _Account(cards: 3);
-    final holding = _Holding(account.core);
+    final holding = WithholdingCore(
+      account.core,
+      withholds: WithholdingCore.everything,
+    );
     final view = OpenNotesView(core: holding);
     unawaited(view.open(const ViewSort.manual(), const ViewFilter.notes()));
     holding.letThrough();
@@ -604,11 +569,11 @@ void main() {
 
   test('a window answer for the view just closed is dropped', () async {
     final account = _Account(cards: 2);
-    final holding = _Holding(account.core)..release();
+    final holding = WithholdingCore(account.core);
     final view = OpenNotesView(core: holding);
     addTearDown(view.dispose);
     await view.open(const ViewSort.manual(), const ViewFilter.notes());
-    holding._open = false;
+    holding.withholds = WithholdingCore.everything;
     account.core.raise(
       const CoreEvent.viewChanged(
         viewId: 'view-1',
@@ -624,7 +589,7 @@ void main() {
     );
 
     // Only the old view's count answers; the new view's open is held.
-    holding._gates.first.complete();
+    holding.releaseOldest();
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
 
@@ -642,7 +607,10 @@ void main() {
 
   test('a destination chosen while the first open is in flight wins', () async {
     final account = _Account(cards: 1);
-    final holding = _Holding(account.core);
+    final holding = WithholdingCore(
+      account.core,
+      withholds: WithholdingCore.everything,
+    );
     final view = OpenNotesView(core: holding);
     addTearDown(view.dispose);
     final opening = view.open(

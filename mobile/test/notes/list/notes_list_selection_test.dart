@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart' hide Card;
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +10,7 @@ import 'package:logging/logging.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 
 /// A phone-sized window, tall enough that the drawer is drawn whole.
 const _screen = Size(400, 900);
@@ -230,28 +229,6 @@ Future<void> _pump(WidgetTester tester, _Keep keep) async {
       onSettings: () async {},
     ),
   );
-}
-
-/// A core whose replies to the commands [withholds] picks are held until
-/// [release]: what a reply that lands after the screen went looks like.
-final class _Withholding implements CoreClient {
-  _Withholding(this._core, this.withholds);
-
-  final FakeCoreClient _core;
-  final bool Function(Command command) withholds;
-  final _gate = Completer<void>();
-
-  @override
-  Stream<CoreEvent> get events => _core.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _core.send(command);
-    if (!withholds(command)) return sent;
-    return Sent(sent.commandId, _gate.future.then((_) => sent.reply));
-  }
-
-  void release() => _gate.complete();
 }
 
 /// The screen over any core, and an account or settings route that may
@@ -633,9 +610,9 @@ void main() {
       tester,
     ) async {
       final keep = _Keep([_Note('a'), _Note('b')])..refusing.add('b');
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => command is Command_SetPinned,
+        withholds: (command) => command is Command_SetPinned,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b']);
@@ -653,9 +630,9 @@ void main() {
         'when it ends, and the refusal is still said', (tester) async {
       final keep = _Keep([_Note('a'), _Note('b'), _Note('c')])
         ..refusing.add('b');
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => command is Command_SetArchived,
+        withholds: (command) => command is Command_SetArchived,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b']);
@@ -677,9 +654,9 @@ void main() {
     testWidgets('the close control tapped while a batch is out leaves the '
         'mode closed when it ends', (tester) async {
       final keep = _Keep([_Note('a'), _Note('b')])..refusing.add('b');
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => command is Command_SetPinned,
+        withholds: (command) => command is Command_SetPinned,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b']);
@@ -702,9 +679,9 @@ void main() {
         'when it ends', (tester) async {
       final keep = _Keep([_Note('a'), _Note('b'), _Note('c')])
         ..refusing.add('b');
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => command is Command_SetPinned,
+        withholds: (command) => command is Command_SetPinned,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b']);
@@ -733,9 +710,9 @@ void main() {
       // which is the list's doing and not the person's.
       final keep = _Keep([_Note('a'), _Note('b'), _Note('c')])
         ..refusing.add('b');
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => command is Command_SetPinned,
+        withholds: (command) => command is Command_SetPinned,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b', 'c']);
@@ -950,9 +927,9 @@ void main() {
       tester,
     ) async {
       final keep = _Keep([_Note('a'), _Note('b')])..refusing.add('b');
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => command is Command_SetColour,
+        withholds: (command) => command is Command_SetColour,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b']);
@@ -973,9 +950,9 @@ void main() {
     testWidgets('a refusal that lands after the sheet was put away leaves '
         'open what was opened since', (tester) async {
       final keep = _Keep([_Note('a'), _Note('b')])..refusing.add('b');
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => command is Command_SetColour,
+        withholds: (command) => command is Command_SetColour,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b']);
@@ -1044,9 +1021,9 @@ void main() {
       tester,
     ) async {
       final keep = _Keep([_Note('a')]);
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => command is Command_SetNoteSort,
+        withholds: (command) => command is Command_SetNoteSort,
       );
       await _pumpOver(tester, withheld);
       await tester.tap(find.byTooltip('Sort order'));
@@ -1088,9 +1065,9 @@ void main() {
     testWidgets('a second tap while the layout is being stored sends '
         'nothing', (tester) async {
       final keep = _Keep([_Note('a')]);
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => command is Command_SetNoteLayout,
+        withholds: (command) => command is Command_SetNoteLayout,
       );
       await _pumpOver(tester, withheld);
 
@@ -1110,9 +1087,9 @@ void main() {
       tester,
     ) async {
       final keep = _Keep([_Note('a')]);
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => command is Command_SetNoteLayout,
+        withholds: (command) => command is Command_SetNoteLayout,
       );
       await _pumpOver(tester, withheld);
       await tester.tap(find.byTooltip('List view'));

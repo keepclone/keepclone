@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:checks/checks.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide Card;
@@ -13,6 +11,7 @@ import 'package:keepclone/notes/list/widgets/selection_app_bar.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 
 /// A phone-sized window, so two columns are narrow and a handful of
 /// cards runs past the bottom.
@@ -225,27 +224,6 @@ Future<void> _pump(WidgetTester tester, _Account account) async {
 double _cardWidth(WidgetTester tester) =>
     tester.getSize(find.byType(NoteCard).first).width;
 
-/// A core whose answer to `Settings` is held until [release]: the
-/// moments after start, while this device's settings are being read.
-final class _SettingsHeld implements CoreClient {
-  _SettingsHeld(this._core);
-
-  final FakeCoreClient _core;
-  final _gate = Completer<void>();
-
-  @override
-  Stream<CoreEvent> get events => _core.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _core.send(command);
-    if (command is! Command_Settings) return sent;
-    return Sent(sent.commandId, _gate.future.then((_) => sent.reply));
-  }
-
-  void release() => _gate.complete();
-}
-
 /// The screen over [core], pumped once: a spinner turns while the
 /// settings are held, so it never settles.
 Future<void> _pumpUnsettled(WidgetTester tester, CoreClient core) async {
@@ -422,7 +400,10 @@ void main() {
         'the device\'s sort when it answers', (tester) async {
       final account = _Account(cards: [_card('a')])
         ..sort = const ViewSort.title(zToA: false);
-      final held = _SettingsHeld(account.core);
+      final held = WithholdingCore(
+        account.core,
+        withholds: (command) => command is Command_Settings,
+      );
       await _pumpUnsettled(tester, held);
 
       await _chooseUnsettled(tester, 'Archive');
@@ -442,7 +423,10 @@ void main() {
       tester,
     ) async {
       final account = _Account(cards: [_card('a')]);
-      final held = _SettingsHeld(account.core);
+      final held = WithholdingCore(
+        account.core,
+        withholds: (command) => command is Command_Settings,
+      );
       await _pumpUnsettled(tester, held);
 
       await tester.tap(find.byTooltip('Sort order'));
@@ -457,7 +441,10 @@ void main() {
 
     testWidgets('the column toggle writes nothing', (tester) async {
       final account = _Account(cards: [_card('a')]);
-      final held = _SettingsHeld(account.core);
+      final held = WithholdingCore(
+        account.core,
+        withholds: (command) => command is Command_Settings,
+      );
       await _pumpUnsettled(tester, held);
 
       await tester.tap(find.byTooltip('List view'));

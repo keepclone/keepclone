@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +9,7 @@ import 'package:logging/logging.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 import 'note_fixture.dart';
 
 const _noteId = 'note-1';
@@ -284,13 +283,13 @@ void main() {
     testWidgets('a More tap whose read was out when a lock landed opens no '
         "sheet over the lock's sentence", (tester) async {
       final note = _Note(body: 'milk');
-      final gate = _Gate(note.client);
+      final gate = WithholdingCore(note.client);
       await _pumpPushed(tester, note, core: gate);
-      gate.holdsReads = true;
+      gate.withholds = (command) => command is Command_Note;
       await tester.tap(find.bySemanticsLabel('More'));
       await tester.pump();
 
-      gate.holdsReads = false;
+      gate.withholds = WithholdingCore.nothing;
       await _lockElsewhere(tester, note);
       gate.release();
       await tester.pumpAndSettle();
@@ -948,7 +947,10 @@ void main() {
     testWidgets('a note opened in the trash is locked from the first frame, '
         'without a word', (tester) async {
       final note = _Note(body: 'milk', trashedAt: 1);
-      final gate = _Gate(note.client)..holdsReads = true;
+      final gate = WithholdingCore(
+        note.client,
+        withholds: (command) => command is Command_Note,
+      );
       await tester.pumpWidget(
         MaterialApp(
           home: NoteEditorScreen(core: gate, noteId: _noteId),
@@ -1067,10 +1069,10 @@ void main() {
       tester,
     ) async {
       final note = _Note();
-      final gate = _Gate(note.client);
+      final gate = WithholdingCore(note.client);
       final pops = _Pops();
       await _pumpPushed(tester, note, core: gate, pops: pops);
-      gate.holdsReads = true;
+      gate.withholds = (command) => command is Command_Note;
 
       await _pressBackTwice(tester);
       await tester.pumpAndSettle();
@@ -1091,10 +1093,10 @@ void main() {
     testWidgets('an empty one, back pressed twice and its read answered '
         'while the editor slides out: one pop, and it says so', (tester) async {
       final note = _Note();
-      final gate = _Gate(note.client);
+      final gate = WithholdingCore(note.client);
       final pops = _Pops();
       await _pumpPushed(tester, note, core: gate, pops: pops);
-      gate.holdsReads = true;
+      gate.withholds = (command) => command is Command_Note;
 
       await _pressBackTwice(tester);
       check(pops.count).equals(1);
@@ -1113,11 +1115,11 @@ void main() {
     testWidgets('one whose words only the core holds, back pressed twice '
         'while its read is out: kept, and nothing said', (tester) async {
       final note = _Note();
-      final gate = _Gate(note.client);
+      final gate = WithholdingCore(note.client);
       final pops = _Pops();
       await _pumpPushed(tester, note, core: gate, pops: pops);
       note.body = 'milk';
-      gate.holdsReads = true;
+      gate.withholds = (command) => command is Command_Note;
 
       await _pressBackTwice(tester);
       gate.release();
@@ -1835,7 +1837,10 @@ void main() {
       tester,
     ) async {
       final note = _Note(body: 'milk');
-      final gate = _Gate(note.client)..holdsTrash = true;
+      final gate = WithholdingCore(
+        note.client,
+        withholds: (command) => command is Command_Trash,
+      );
       await _pumpPushed(tester, note, core: gate);
       await _trashFromTheEditor(tester);
       check(note.client.commands.whereType<Command_Trash>()).length.equals(1);
@@ -1853,7 +1858,10 @@ void main() {
     testWidgets('a Delete forever landing as the editor is closed from '
         'outside leaves the screen beneath', (tester) async {
       final note = _Note(body: 'milk', trashedAt: 1);
-      final gate = _Gate(note.client)..holdsDeleteForever = true;
+      final gate = WithholdingCore(
+        note.client,
+        withholds: (command) => command is Command_DeleteForever,
+      );
       final pops = _Pops();
       await _pumpPushed(tester, note, core: gate, pops: pops);
       await _openTheMoreSheet(tester);
@@ -1879,10 +1887,10 @@ void main() {
     testWidgets('the more sheet, its read refused as the editor is closed '
         'from outside, is not shown over the screen beneath', (tester) async {
       final note = _Note(body: 'milk');
-      final gate = _Gate(note.client);
+      final gate = WithholdingCore(note.client);
       await _pumpPushed(tester, note, core: gate);
       note.refusesEveryRead(const Failure.signedOut());
-      gate.holdsReads = true;
+      gate.withholds = (command) => command is Command_Note;
       await tester.tap(find.bySemanticsLabel('More'));
       await tester.pump();
 
@@ -1899,10 +1907,10 @@ void main() {
       tester,
     ) async {
       final note = _Note(body: 'milk');
-      final gate = _Gate(note.client);
+      final gate = WithholdingCore(note.client);
       await _pumpPushed(tester, note, core: gate);
       await _openTheMoreSheet(tester);
-      gate.holdsTrashWindow = true;
+      gate.withholds = (command) => command is Command_TrashWindow;
       await tester.tap(find.widgetWithText(ListTile, 'Delete'));
       await tester.pump();
 
@@ -1916,10 +1924,10 @@ void main() {
     testWidgets('the label sheet, its read landing as the editor is closed '
         'from outside, is not opened over the screen beneath', (tester) async {
       final note = _Note(body: 'milk');
-      final gate = _Gate(note.client);
+      final gate = WithholdingCore(note.client);
       await _pumpPushed(tester, note, core: gate);
       await _openTheMoreSheet(tester);
-      gate.holdsLabelsCarried = true;
+      gate.withholds = (command) => command is Command_LabelsCarried;
       await tester.tap(find.widgetWithText(ListTile, 'Labels'));
       await tester.pump();
 
@@ -2240,7 +2248,7 @@ Future<void> _pumpPushed(
 /// still animating out and so still mounted.
 Future<void> _closeFromOutsideAndRelease(
   WidgetTester tester,
-  _Gate gate,
+  WithholdingCore gate,
 ) async {
   tester
       .state<NavigatorState>(find.byType(Navigator))
@@ -2618,55 +2626,5 @@ final class _Note {
     return at == null
         ? const Reply.refused(failure: Failure.noSuchAnchor(anchorId: 1))
         : Reply.caretAt(at: at);
-  }
-}
-
-/// The shared fake with its reads of the note, its `Trash`, its
-/// `DeleteForever`, its trash window or its carried labels held back,
-/// so a test can look at the frames before the answer lands.
-final class _Gate implements CoreClient {
-  _Gate(this.inner);
-
-  final FakeCoreClient inner;
-  var holdsReads = false;
-  var holdsTrash = false;
-  var holdsDeleteForever = false;
-  var holdsTrashWindow = false;
-  var holdsLabelsCarried = false;
-  final _gates = <Completer<void>>[];
-
-  bool _holds(Command command) => switch (command) {
-    Command_Note() => holdsReads,
-    Command_Trash() => holdsTrash,
-    Command_DeleteForever() => holdsDeleteForever,
-    Command_TrashWindow() => holdsTrashWindow,
-    Command_LabelsCarried() => holdsLabelsCarried,
-    _ => false,
-  };
-
-  void release() {
-    holdsReads = false;
-    holdsTrash = false;
-    holdsDeleteForever = false;
-    holdsTrashWindow = false;
-    holdsLabelsCarried = false;
-    for (final gate in _gates) {
-      gate.complete();
-    }
-    _gates.clear();
-  }
-
-  @override
-  Stream<CoreEvent> get events => inner.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = inner.send(command);
-    if (!_holds(command)) {
-      return sent;
-    }
-    final gate = Completer<void>();
-    _gates.add(gate);
-    return Sent(sent.commandId, gate.future.then((_) => sent.reply));
   }
 }

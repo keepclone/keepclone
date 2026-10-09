@@ -6,10 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/devices_screen.dart';
 import 'package:keepclone/auth/secret_crossing.dart';
 import 'package:keepclone/core/core_bindings.dart' hide Card;
-import 'package:keepclone/core/core_client.dart';
 
 import '../support/core_harness.dart';
 import '../support/fake_core_client.dart';
+import '../support/withholding_core.dart';
 
 const _thisDevice = Device(
   id: 'row-1',
@@ -408,8 +408,15 @@ Future<FakeCoreClient> _pump(
       _ => const Reply.done(),
     },
   );
+  // The kit is answered only once [mintAfter] completes, so a test can
+  // close the screen while the mint is out.
+  final mint = WithholdingCore(
+    core,
+    withholds: (command) => command is Command_RecoveryKit,
+  );
+  unawaited(mintAfter?.then((_) => mint.release()));
   final screen = DevicesScreen(
-    core: mintAfter == null ? core : _MintAfter(core, mintAfter),
+    core: mintAfter == null ? core : mint,
     crossing: _Crossing(),
   );
   final harness = CoreHarness(core: core);
@@ -431,22 +438,3 @@ Future<FakeCoreClient> _pump(
 /// account screen pushes it, so a dialog opened one route too late has
 /// a page to land on.
 const _beneath = 'the account';
-
-/// [FakeCoreClient] whose `RecoveryKit` is answered only once [_after]
-/// completes, so a test can close the screen while the mint is out.
-final class _MintAfter implements CoreClient {
-  _MintAfter(this._core, this._after);
-
-  final FakeCoreClient _core;
-  final Future<void> _after;
-
-  @override
-  Stream<CoreEvent> get events => _core.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _core.send(command);
-    if (command is! Command_RecoveryKit) return sent;
-    return Sent(sent.commandId, _after.then((_) => sent.reply));
-  }
-}

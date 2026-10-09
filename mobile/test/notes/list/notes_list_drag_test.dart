@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:checks/checks.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide Card;
@@ -12,6 +10,7 @@ import 'package:keepclone/notes/list/widgets/note_card.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 
 /// A phone-sized window.
 const _screen = Size(400, 900);
@@ -170,28 +169,6 @@ final class _Keep {
   /// Commands sent since [from], by type.
   List<T> sentSince<T extends Command>(int from) =>
       core.commands.skip(from).whereType<T>().toList();
-}
-
-/// A core whose replies to the commands [withholds] picks are held until
-/// [release].
-final class _Withholding implements CoreClient {
-  _Withholding(this._core, this.withholds);
-
-  final CoreClient _core;
-  final bool Function(Command command) withholds;
-  final _gate = Completer<void>();
-
-  @override
-  Stream<CoreEvent> get events => _core.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _core.send(command);
-    if (!withholds(command)) return sent;
-    return Sent(sent.commandId, _gate.future.then((_) => sent.reply));
-  }
-
-  void release() => _gate.complete();
 }
 
 Future<void> _pump(WidgetTester tester, _Keep keep) =>
@@ -536,9 +513,9 @@ void main() {
       tester,
     ) async {
       final keep = _Keep(_others(['d', 'e', 'f', 'g', 'h']));
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => command is Command_MoveNote,
+        withholds: (command) => command is Command_MoveNote,
       );
       await _pumpOver(tester, withheld);
       final e = _slotOf(tester, 'e');
@@ -625,9 +602,9 @@ void main() {
       tester,
     ) async {
       final keep = _Keep(_others(['d', 'e', 'f', 'g', 'h']));
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => command is Command_MoveNote,
+        withholds: (command) => command is Command_MoveNote,
       );
       await _pumpOver(tester, withheld);
       final gesture = await _lift(tester, 'f');
@@ -696,9 +673,9 @@ void main() {
         'drop names neighbours from the section as it is then', (tester) async {
       final keep = _Keep(_others(['d', 'e', 'f', 'g', 'h']));
       var holdWindows = false;
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => holdWindows && command is Command_ViewWindow,
+        withholds: (command) => holdWindows && command is Command_ViewWindow,
       );
       await _pumpOver(tester, withheld);
       final d = _slotOf(tester, 'd');
@@ -722,14 +699,14 @@ void main() {
     /// The screen over [keep], with every window withheld from the
     /// moment [change] is made elsewhere until the answer is released:
     /// a redraw already out when the card is lifted.
-    Future<_Withholding> pumpWithARedrawOut(
+    Future<WithholdingCore> pumpWithARedrawOut(
       WidgetTester tester,
       _Keep keep,
     ) async {
       var holdWindows = false;
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         keep.core,
-        (command) => holdWindows && command is Command_ViewWindow,
+        withholds: (command) => holdWindows && command is Command_ViewWindow,
       );
       await _pumpOver(tester, withheld);
       holdWindows = true;
@@ -796,13 +773,13 @@ void main() {
         'over the section as it is after a card left', (tester) async {
       final keep = _Keep(_others(['d', 'e', 'f', 'g', 'h']));
       var holdWindows = false;
-      final windows = _Withholding(
+      final windows = WithholdingCore(
         keep.core,
-        (command) => holdWindows && command is Command_ViewWindow,
+        withholds: (command) => holdWindows && command is Command_ViewWindow,
       );
-      final moves = _Withholding(
+      final moves = WithholdingCore(
         windows,
-        (command) => command is Command_MoveNote,
+        withholds: (command) => command is Command_MoveNote,
       );
       await _pumpOver(tester, moves);
       final d = _slotOf(tester, 'd');

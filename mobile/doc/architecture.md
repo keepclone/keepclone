@@ -82,8 +82,9 @@ lib/sync/                      sync while the account is open: the timer
                                banners, and the copy review
 
 test/support/                  the shared fake of that seam, the widget
-                               harness over it, and the golden path read
-                               from the core's own fixture
+                               harness over it, the fake that holds its
+                               answers, and the golden path read from
+                               the core's own fixture
 tool/measure/                  the same seam against the real library and
                                a running backend; not collected by
                                `fvm flutter test`

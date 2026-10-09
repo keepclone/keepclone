@@ -1,16 +1,14 @@
-import 'dart:async';
-
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
-import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/sync/sync_presence.dart';
 import 'package:keepclone/sync/sync_running.dart';
 import 'package:keepclone/sync/widgets/sync_banners.dart';
 import 'package:keepclone/sync/widgets/sync_status_action.dart';
 
 import '../support/fake_core_client.dart';
+import '../support/withholding_core.dart';
 import 'covering_run.dart';
 import 'fake_timers.dart';
 import 'status_fixture.dart';
@@ -276,7 +274,7 @@ final class _World {
     this.notices = const [],
     this.nextPassIn,
     this.refusing = false,
-    this.holding = _answersAtOnce,
+    this.holding = WithholdingCore.nothing,
   });
 
   final timers = FakeTimers();
@@ -288,9 +286,8 @@ final class _World {
   /// Which commands do not answer until [release] is called: what a test
   /// asks the shell while something is in flight.
   final bool Function(Command command) holding;
-  final _gate = Completer<void>();
 
-  void release() => _gate.complete();
+  void release() => client.release();
 
   /// Every pass this run has sent.
   int get passes => core.commands.whereType<Command_SyncPass>().length;
@@ -313,9 +310,8 @@ final class _World {
   );
 
   /// The seam the widget is given: the fake, with the replies a test
-  /// chose held open. A decorator and not a second fake — what it
-  /// changes is *when* the one fake answers.
-  late final CoreClient client = _Holding(core, holding, _gate);
+  /// chose held open.
+  late final client = WithholdingCore(core, withholds: holding);
 
   SyncPresence? _presence;
 
@@ -384,28 +380,5 @@ class _Probe extends StatelessWidget {
       ),
       body: const CustomScrollView(slivers: [SyncBanners(runCovered: justRun)]),
     );
-  }
-}
-
-/// Nothing is held: what a test that is not about an action in flight
-/// hands [_World].
-bool _answersAtOnce(Command command) => false;
-
-/// The core, with some replies held open until the gate opens.
-final class _Holding implements CoreClient {
-  _Holding(this._core, this._holds, this._gate);
-
-  final CoreClient _core;
-  final bool Function(Command command) _holds;
-  final Completer<void> _gate;
-
-  @override
-  Stream<CoreEvent> get events => _core.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _core.send(command);
-    if (!_holds(command)) return sent;
-    return Sent(sent.commandId, _gate.future.then((_) => sent.reply));
   }
 }

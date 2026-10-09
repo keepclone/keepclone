@@ -226,8 +226,8 @@ final class _Note {
 /// The shared fake behind the bridge's order: a command is handed on
 /// only once the one before it has answered, as `BridgeCoreClient`
 /// does, so the note answers each as it stands when that command's
-/// turn comes and not when it was sent. A decorator here rather than a
-/// mode on the shared fake, as `open_note_editor_test`'s `_Holding` is.
+/// turn comes and not when it was sent. Not the shared `WithholdingCore`:
+/// that one hands each command on at once and holds only the answer.
 final class _InOrder implements CoreClient {
   _InOrder(this._inner);
 

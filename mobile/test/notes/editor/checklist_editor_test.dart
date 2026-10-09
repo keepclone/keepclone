@@ -1,15 +1,13 @@
-import 'dart:async';
-
 import 'package:checks/checks.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
-import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/editor/checklist_fields.dart';
 import 'package:keepclone/notes/editor/open_note_editor.dart';
 
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 import 'answered_caret.dart';
 import 'note_fixture.dart';
 
@@ -471,7 +469,10 @@ final class _Core {
 
   /// What the editor is given: [client], with the note reads held back
   /// while [holdsReads] says so.
-  late final seam = _Holding(client, holds: () => holdsReads);
+  late final seam = WithholdingCore(
+    client,
+    withholds: (command) => command is Command_Note && holdsReads,
+  );
   Note note;
   Failure? _refusal;
 
@@ -482,7 +483,7 @@ final class _Core {
 
   void release() {
     holdsReads = false;
-    seam.release();
+    seam.letThrough();
   }
 
   /// Answers every note read with the note as it was when opened, so a
@@ -551,37 +552,6 @@ final class _Core {
       default:
         return const Reply.done();
     }
-  }
-}
-
-/// The shared fake with its note reads put on a gate: the reply is the
-/// note as it stood when asked, handed over only on [release].
-final class _Holding implements CoreClient {
-  _Holding(this.inner, {required this.holds});
-
-  final FakeCoreClient inner;
-  final bool Function() holds;
-  final _gates = <Completer<void>>[];
-
-  void release() {
-    for (final gate in _gates) {
-      gate.complete();
-    }
-    _gates.clear();
-  }
-
-  @override
-  Stream<CoreEvent> get events => inner.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = inner.send(command);
-    if (command is! Command_Note || !holds()) {
-      return sent;
-    }
-    final gate = Completer<void>();
-    _gates.add(gate);
-    return Sent(sent.commandId, gate.future.then((_) => sent.reply));
   }
 }
 

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +6,7 @@ import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/labels/labels_screen.dart';
 
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 
 /// The account's labels as this test's core keeps them, in the order
 /// `Labels` answers them.
@@ -150,28 +149,6 @@ Future<void> _pump(
   await tester.pumpAndSettle();
 }
 
-/// A core whose replies to the commands [withholds] picks are held until
-/// [release]: what a reply that lands after the screen went looks like.
-final class _Withholding implements CoreClient {
-  _Withholding(this._core, this.withholds);
-
-  final FakeCoreClient _core;
-  final bool Function(Command command) withholds;
-  final _gate = Completer<void>();
-
-  @override
-  Stream<CoreEvent> get events => _core.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _core.send(command);
-    if (!withholds(command)) return sent;
-    return Sent(sent.commandId, _gate.future.then((_) => sent.reply));
-  }
-
-  void release() => _gate.complete();
-}
-
 /// The route the labels screen was pushed on by [_pumpPushed].
 Route<void>? _labelsRoute;
 
@@ -207,7 +184,10 @@ Future<void> _removeTheScreen(WidgetTester tester) async {
 }
 
 /// Sends nothing more and throws nothing once released.
-Future<void> _goAndRelease(WidgetTester tester, _Withholding withheld) async {
+Future<void> _goAndRelease(
+  WidgetTester tester,
+  WithholdingCore withheld,
+) async {
   await tester.pump();
   await tester.pumpWidget(const SizedBox.shrink());
   withheld.release();
@@ -648,9 +628,9 @@ void main() {
         'nothing more', (tester) async {
       final labels = _Labels([_old])
         ..refuseNext = const Failure.internal(message: 'x');
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         labels.core,
-        (command) => command is Command_RestoreLabel,
+        withholds: (command) => command is Command_RestoreLabel,
       );
       await _pump(tester, withheld);
       final from = labels.core.commands.length;
@@ -683,9 +663,9 @@ void main() {
       testWidgets('$what that lands after it touches nothing', (tester) async {
         final labels = _Labels([_work]);
         var armed = false;
-        final withheld = _Withholding(
+        final withheld = WithholdingCore(
           labels.core,
-          (command) =>
+          withholds: (command) =>
               armed &&
               (what == 'a create'
                   ? command is Command_CreateLabel
@@ -710,7 +690,7 @@ void main() {
         answering: (command) =>
             const Reply.refused(failure: Failure.internal(message: 'x')),
       );
-      final withheld = _Withholding(core, (command) => true);
+      final withheld = WithholdingCore(core, withholds: (command) => true);
       // Pumped once: the spinner the screen draws while it waits never
       // settles.
       await tester.pumpWidget(
@@ -725,9 +705,9 @@ void main() {
       final labels = _Labels([_work])
         ..refuseNext = const Failure.noSuchLabel(labelId: 'l-work');
       var armed = false;
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         labels.core,
-        (command) => armed && command is Command_RenameLabel,
+        withholds: (command) => armed && command is Command_RenameLabel,
       );
       await _pump(tester, withheld);
       armed = true;
@@ -743,9 +723,9 @@ void main() {
 
     testWidgets('a rename taken after it touches nothing', (tester) async {
       final labels = _Labels([_work]);
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         labels.core,
-        (command) => command is Command_RenameLabel,
+        withholds: (command) => command is Command_RenameLabel,
       );
       await _pump(tester, withheld);
       await _openRename(tester, 'Work');
@@ -757,9 +737,9 @@ void main() {
 
     testWidgets('a trash taken after it touches nothing', (tester) async {
       final labels = _Labels([_work]);
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         labels.core,
-        (command) => command is Command_TrashLabel,
+        withholds: (command) => command is Command_TrashLabel,
       );
       await _pump(tester, withheld);
       await _openRename(tester, 'Work');
@@ -804,9 +784,9 @@ void main() {
     testWidgets('a refusal that lands after it says nothing', (tester) async {
       final labels = _Labels([_old])
         ..refuseNext = const Failure.internal(message: 'x');
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         labels.core,
-        (command) => command is Command_RestoreLabel,
+        withholds: (command) => command is Command_RestoreLabel,
       );
       await _pump(tester, withheld);
 

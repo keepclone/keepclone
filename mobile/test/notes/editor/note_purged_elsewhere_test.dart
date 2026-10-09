@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +13,7 @@ import 'package:keepclone/sync/widgets/sync_banners.dart';
 import 'package:keepclone/sync/widgets/sync_status_action.dart';
 
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 import '../../sync/covering_run.dart';
 import '../../sync/fake_timers.dart';
 import '../../sync/status_fixture.dart';
@@ -118,7 +117,7 @@ void main() {
       final world = _World(body: 'milk');
       await world.openTheNote(tester);
 
-      world.client.withholding = (command) => command is Command_Edit;
+      world.client.withholds = (command) => command is Command_Edit;
       world.purge();
       await tester.enterText(find.byType(TextField).last, 'milk!');
       world.raisePass(keepingACopy: true);
@@ -282,7 +281,7 @@ final class _World {
   var _stopped = false;
 
   late final FakeCoreClient core = FakeCoreClient(answering: _answer);
-  late final _Withholding client = _Withholding(core);
+  late final WithholdingCore client = WithholdingCore(core);
 
   int get closes => sent<Command_CloseNote>().length;
 
@@ -311,7 +310,7 @@ final class _World {
   /// is sent and not yet answered; `CloseNote` is held from here too,
   /// so a way out taken now waits behind the reopen, as over the bridge.
   Future<void> passPurgesWhileTheReopenIsHeld(WidgetTester tester) async {
-    client.withholding = (command) =>
+    client.withholds = (command) =>
         command is Command_OpenNote || command is Command_CloseNote;
     purge();
     raisePass(keepingACopy: false);
@@ -484,50 +483,4 @@ class _List extends StatelessWidget {
       ),
     );
   }
-}
-
-/// The shared fake with the answers [withholding] names held back, each
-/// answered as the core stood when it was sent: a keystroke sent while
-/// a pass runs is answered after the pass has raised what it raises,
-/// and a command queued behind a reopen is answered after it.
-final class _Withholding implements CoreClient {
-  _Withholding(this.inner);
-
-  final FakeCoreClient inner;
-
-  /// Which commands have their answer held. Nothing, by default.
-  bool Function(Command command) withholding = _nothing;
-  final _gates = <Completer<void>>[];
-
-  /// How many answers are held.
-  int get holding => _gates.length;
-
-  /// Lets every held answer through and holds nothing more.
-  void release() {
-    withholding = _nothing;
-    for (final gate in _gates) {
-      gate.complete();
-    }
-    _gates.clear();
-  }
-
-  /// Lets the oldest held answer through, as the core answers in the
-  /// order it was asked.
-  void releaseOldest() => _gates.removeAt(0).complete();
-
-  @override
-  Stream<CoreEvent> get events => inner.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = inner.send(command);
-    if (!withholding(command)) {
-      return sent;
-    }
-    final gate = Completer<void>();
-    _gates.add(gate);
-    return Sent(sent.commandId, gate.future.then((_) => sent.reply));
-  }
-
-  static bool _nothing(Command command) => false;
 }

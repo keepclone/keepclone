@@ -17,6 +17,7 @@ import 'package:keepclone/notes/editor/widgets/checklist_row.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 import 'answered_caret.dart';
 import 'note_fixture.dart';
 
@@ -852,7 +853,7 @@ void main() {
       tester,
     ) async {
       final core = _Checklist(_three());
-      final gate = _Gate(core.client);
+      final gate = WithholdingCore(core.client);
       await tester.pumpWidget(
         MaterialApp(
           home: NoteEditorScreen(core: gate, noteId: _noteId),
@@ -865,7 +866,7 @@ void main() {
       // `mi|lk` split: `bread` and `eggs` are a line further down in the
       // text the core now holds, and the rows on screen are still the
       // answer from before it.
-      gate.holdsReads = true;
+      gate.withholds = (command) => command is Command_Note;
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
       _handles(tester)[2].onMoveUp!();
@@ -1042,7 +1043,7 @@ void main() {
       tester,
     ) async {
       final core = _Checklist(_three());
-      final gate = _Gate(core.client);
+      final gate = WithholdingCore(core.client);
       await tester.pumpWidget(
         MaterialApp(
           home: NoteEditorScreen(core: gate, noteId: _noteId),
@@ -1052,7 +1053,7 @@ void main() {
       addTearDown(core.client.close);
       await _caretIn(tester, 'milk', 4);
 
-      gate.holdsReads = true;
+      gate.withholds = (command) => command is Command_Note;
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
 
@@ -1563,8 +1564,8 @@ bool _handlesShownIn(WidgetTester tester, String text) {
   return editable.selectionOverlay?.handlesAreVisible ?? false;
 }
 
-Future<_Gate> _pumpGated(WidgetTester tester, _Checklist core) async {
-  final gate = _Gate(core.client);
+Future<WithholdingCore> _pumpGated(WidgetTester tester, _Checklist core) async {
+  final gate = WithholdingCore(core.client);
   await tester.pumpWidget(
     MaterialApp(
       home: NoteEditorScreen(core: gate, noteId: _noteId),
@@ -1818,7 +1819,7 @@ void _theDragFeelsLikeKeep() {
 
       final gesture = await _hold(tester, 'milk', const Offset(0, 110));
       await tester.pump(const Duration(milliseconds: 300));
-      gate.holdsReads = true;
+      gate.withholds = (command) => command is Command_Note;
       await gesture.up();
       final tops = <double>[];
       for (var frame = 0; frame < 5; frame++) {
@@ -1858,7 +1859,7 @@ void _theDragFeelsLikeKeep() {
             operation is Operation_Drag ? _milkLast() : null;
       final gate = await _pumpGated(tester, core);
       final eggs = _top(tester, 'eggs');
-      gate.holdsReads = true;
+      gate.withholds = (command) => command is Command_Note;
       core.note = _three();
       core.client.raise(
         const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
@@ -1867,12 +1868,13 @@ void _theDragFeelsLikeKeep() {
 
       final gesture = await _hold(tester, 'milk', const Offset(0, 110));
       await tester.pump(const Duration(milliseconds: 300));
-      gate.holdsEdits = true;
+      gate.withholds = (command) =>
+          command is Command_Note || command is Command_Edit;
       await gesture.up();
       await tester.pump();
-      gate.releaseReads();
+      gate.letThrough((command) => command is Command_Note);
       await tester.pump();
-      gate.releaseEdits();
+      gate.letThrough((command) => command is Command_Edit);
       final tops = <double>[];
       for (var frame = 0; frame < 5; frame++) {
         await tester.pump();
@@ -1892,7 +1894,7 @@ void _theDragFeelsLikeKeep() {
         ..onEdit = (operation) =>
             operation is Operation_Drag ? _milkLast() : null;
       final gate = await _pumpGated(tester, core);
-      gate.holdsReads = true;
+      gate.withholds = (command) => command is Command_Note;
       core.note = _named([
         ('tea', 't'),
         ('milk', '0'),
@@ -1906,10 +1908,11 @@ void _theDragFeelsLikeKeep() {
 
       final gesture = await _hold(tester, 'milk', const Offset(0, 110));
       await tester.pump(const Duration(milliseconds: 300));
-      gate.holdsEdits = true;
+      gate.withholds = (command) =>
+          command is Command_Note || command is Command_Edit;
       await gesture.up();
       await tester.pump();
-      gate.releaseReads();
+      gate.letThrough((command) => command is Command_Note);
       await _frames(tester);
       await tester.pump(const Duration(milliseconds: 300));
       final tops = [
@@ -1932,7 +1935,7 @@ void _theDragFeelsLikeKeep() {
       final flat = _left(tester, 'bread');
 
       final gesture = await _hold(tester, 'bread', const Offset(30, 0));
-      gate.holdsReads = true;
+      gate.withholds = (command) => command is Command_Note;
       await gesture.up();
       final lefts = <double>[];
       for (var frame = 0; frame < 5; frame++) {
@@ -2353,55 +2356,3 @@ final class _Checklist {
 
 List<RowHandle> _handles(WidgetTester tester) =>
     tester.widgetList<RowHandle>(find.byType(RowHandle)).toList();
-
-/// The shared fake with its note reads held back while [holdsReads] says
-/// so, for the frame between a keystroke and the answer to it, and its
-/// edits while [holdsEdits] does.
-final class _Gate implements CoreClient {
-  _Gate(this.inner);
-
-  final FakeCoreClient inner;
-  var holdsReads = false;
-  var holdsEdits = false;
-  final _reads = <Completer<void>>[];
-  final _edits = <Completer<void>>[];
-
-  void release() {
-    holdsReads = false;
-    holdsEdits = false;
-    releaseReads();
-    releaseEdits();
-  }
-
-  /// Answers the reads held so far, and keeps holding the next ones.
-  void releaseReads() => _open(_reads);
-
-  /// Answers the edits held so far, and keeps holding the next ones.
-  void releaseEdits() => _open(_edits);
-
-  static void _open(List<Completer<void>> gates) {
-    for (final gate in gates) {
-      gate.complete();
-    }
-    gates.clear();
-  }
-
-  @override
-  Stream<CoreEvent> get events => inner.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = inner.send(command);
-    final held = switch (command) {
-      Command_Note() when holdsReads => _reads,
-      Command_Edit() when holdsEdits => _edits,
-      _ => null,
-    };
-    if (held == null) {
-      return sent;
-    }
-    final gate = Completer<void>();
-    held.add(gate);
-    return Sent(sent.commandId, gate.future.then((_) => sent.reply));
-  }
-}

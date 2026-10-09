@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:checks/checks.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide Card;
@@ -14,6 +12,7 @@ import 'package:keepclone/notes/list/widgets/selection_app_bar.dart';
 import 'package:keepclone/notes/list/widgets/trash_card_actions.dart';
 
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 
 const _screen = Size(400, 900);
 
@@ -322,28 +321,6 @@ class _Host extends StatelessWidget {
   }
 }
 
-/// A core whose replies to the commands [withholds] picks are held until
-/// [release]: what a reply that lands after the screen went looks like.
-final class _Withholding implements CoreClient {
-  _Withholding(this._core, this.withholds);
-
-  final FakeCoreClient _core;
-  final bool Function(Command command) withholds;
-  final _gate = Completer<void>();
-
-  @override
-  Stream<CoreEvent> get events => _core.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _core.send(command);
-    if (!withholds(command)) return sent;
-    return Sent(sent.commandId, _gate.future.then((_) => sent.reply));
-  }
-
-  void release() => _gate.complete();
-}
-
 Finder _action(String tooltip, String noteId) => find.descendant(
   of: find.byKey(ValueKey('trash-cell-$noteId')),
   matching: find.byTooltip(tooltip),
@@ -430,9 +407,9 @@ void main() {
     testWidgets('a window that lands after the screen went touches '
         'nothing', (tester) async {
       final trash = _Trash([_Note('a')]);
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         trash.core,
-        (command) => command is Command_TrashWindow,
+        withholds: (command) => command is Command_TrashWindow,
       );
       await _pump(tester, withheld);
 
@@ -447,9 +424,9 @@ void main() {
       tester,
     ) async {
       final trash = _Trash([_Note('a')])..refusingWindow = true;
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         trash.core,
-        (command) => command is Command_TrashWindow,
+        withholds: (command) => command is Command_TrashWindow,
       );
       await _pump(tester, withheld);
 
@@ -532,9 +509,9 @@ void main() {
       final trash = _Trash([_Note('a'), _Note('b')])
         ..refusing.add('a')
         ..refusingWith = const Failure.internal(message: 'x');
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         trash.core,
-        (command) => command is Command_Restore,
+        withholds: (command) => command is Command_Restore,
       );
       await _pump(tester, withheld);
       final from = trash.core.commands.length;
@@ -564,9 +541,9 @@ void main() {
     testWidgets('a second Delete forever that reaches the handler while '
         'the first is out asks nothing and sends nothing more', (tester) async {
       final trash = _Trash([_Note('a'), _Note('b')]);
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         trash.core,
-        (command) => command is Command_DeleteForever,
+        withholds: (command) => command is Command_DeleteForever,
       );
       await _pump(tester, withheld);
       final from = trash.core.commands.length;
@@ -595,9 +572,9 @@ void main() {
       tester,
     ) async {
       final trash = _Trash([_Note('a'), _Note('b')]);
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         trash.core,
-        (command) => command is Command_DeleteForever,
+        withholds: (command) => command is Command_DeleteForever,
       );
       await _pump(tester, withheld);
       final from = trash.core.commands.length;
@@ -809,9 +786,9 @@ void main() {
         'nothing on the view chosen', (tester) async {
       final trash = _Trash([_Note('a'), _Note('n')])..refusing.add('a');
       trash.notes.last.trashed = false;
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         trash.core,
-        (command) => command is Command_Restore,
+        withholds: (command) => command is Command_Restore,
       );
       await _pump(tester, withheld);
 
@@ -859,9 +836,9 @@ void main() {
       final trash = _Trash([_Note('a')])
         ..refusing.add('a')
         ..refusingWith = const Failure.internal(message: 'x');
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         trash.core,
-        (command) => command is Command_Restore,
+        withholds: (command) => command is Command_Restore,
       );
       await _pump(tester, withheld);
 
@@ -1019,9 +996,9 @@ void main() {
       // The card's tap is not behind the run's busy guard, so the
       // editor's pause nests inside the run's.
       final trash = _Trash([_Note('a'), _Note('b')]);
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         trash.core,
-        (command) => command is Command_DeleteForever,
+        withholds: (command) => command is Command_DeleteForever,
       );
       await _pump(tester, withheld);
       final from = trash.core.commands.length;
@@ -1224,9 +1201,9 @@ void main() {
       final trash = _Trash([_Note('a'), _Note('b'), _Note('n')])
         ..refusing.add('b');
       trash.notes.last.trashed = false;
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         trash.core,
-        (command) => command is Command_DeleteForever,
+        withholds: (command) => command is Command_DeleteForever,
       );
       await _pump(tester, withheld);
       await _emptyTheTrash(tester);
@@ -1259,9 +1236,9 @@ void main() {
       tester,
     ) async {
       final trash = _Trash([_Note('a'), _Note('b')])..refusing.add('b');
-      final withheld = _Withholding(
+      final withheld = WithholdingCore(
         trash.core,
-        (command) => command is Command_DeleteForever,
+        withholds: (command) => command is Command_DeleteForever,
       );
       await _pump(tester, withheld);
 

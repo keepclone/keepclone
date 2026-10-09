@@ -22,7 +22,8 @@ lib/core/status_presence.dart     StatusPresence: the last Status and a
 lib/core/core_secrets.dart        the only file that crosses a secret
 lib/core/secure_store_adapter.dart  the keystore behind the core's one
                                   port; never throws, always times out
-test/support/                     the shared fake, the harness, and the
+test/support/                     the shared fake, the harness, the
+                                  fake that holds its answers, and the
                                   golden path read from the core's own
                                   fixture
 test/core/                        what this slice claims, with no core
@@ -147,7 +148,8 @@ reads, and the token a string only the core sends.
 
 ## Why `test/support/` is owned here and not by `app`
 
-It holds the shared fake and the harness over it, which are about this
-seam and nothing else. `mobile/CLAUDE.md` says a fake goes in the file
+It holds the shared fake, the harness over it and the fake that holds
+its answers until a test lets them through, which are about this seam
+and nothing else. `mobile/CLAUDE.md` says a fake goes in the file
 that uses it; this is the one exception, because five screen units share
 this seam and a fake copied five times is five fakes that disagree.

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +7,7 @@ import 'package:keepclone/notes/labels/label_sheet_actions.dart';
 import 'package:keepclone/notes/labels/widgets/label_sheet.dart';
 
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 
 const _carried = [
   CarriedLabel(id: 'l-work', name: 'Work', coverage: LabelCoverage.all),
@@ -79,28 +78,6 @@ Future<FakeCoreClient> _open(
   await tester.pumpAndSettle();
   addTearDown(core.close);
   return core;
-}
-
-/// The fake with each `LabelsMatching` answer held until the test lets
-/// that query's go, in whatever order it chooses.
-final class _MatchingHeld implements CoreClient {
-  _MatchingHeld(this._core);
-
-  final FakeCoreClient _core;
-  final _held = <String, Completer<void>>{};
-
-  void answer(String query) => _held[query]!.complete();
-
-  @override
-  Stream<CoreEvent> get events => _core.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _core.send(command);
-    if (command is! Command_LabelsMatching) return sent;
-    final held = _held.putIfAbsent(command.query, Completer<void>.new);
-    return Sent(sent.commandId, held.future.then((_) => sent.reply));
-  }
 }
 
 /// The core's answer to a search: the active labels named by [ids], in
@@ -249,7 +226,7 @@ void main() {
   testWidgets('a match for text the field no longer holds is not drawn', (
     tester,
   ) async {
-    late _MatchingHeld held;
+    late WithholdingCore held;
     await _open(
       tester,
       labels: _accented,
@@ -257,16 +234,19 @@ void main() {
         'zu': ['l-zurich', 'l-zurichberg', 'l-zug'],
         'zur': ['l-zurich', 'l-zurichberg'],
       },
-      over: (core) => held = _MatchingHeld(core),
+      over: (core) => held = WithholdingCore(
+        core,
+        withholds: (command) => command is Command_LabelsMatching,
+      ),
     );
     await tester.enterText(find.byType(TextField), 'zu');
     await tester.pump();
     await tester.enterText(find.byType(TextField), 'zur');
     await tester.pump();
 
-    held.answer('zur');
+    held.letThrough(_matching('zur'));
     await tester.pumpAndSettle();
-    held.answer('zu');
+    held.letThrough(_matching('zu'));
     await tester.pumpAndSettle();
 
     check(_drawn(tester)).deepEquals(['Zürich', 'Zürichberg']);
@@ -306,3 +286,7 @@ void main() {
     check(_valueOf(tester, 'Ideas')).equals(false);
   });
 }
+
+/// Picks the `LabelsMatching` asked about [query].
+bool Function(Command command) _matching(String query) =>
+    (command) => command is Command_LabelsMatching && command.query == query;

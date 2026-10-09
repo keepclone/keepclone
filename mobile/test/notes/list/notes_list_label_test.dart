@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart' hide Card;
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +6,7 @@ import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/list/notes_list_screen.dart';
 
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 
 /// A phone-sized window: the sheet's field is typed into on it.
 const _screen = Size(400, 900);
@@ -172,30 +171,6 @@ final class _Keep {
       origin: const Origin.remote(),
     ),
   );
-}
-
-/// A core whose replies to the commands [withholds] picks are held
-/// until [release]; label writes unless a test says otherwise.
-final class _Withholding implements CoreClient {
-  _Withholding(this._core, {this.withholds = _isAdd});
-
-  final FakeCoreClient _core;
-  final bool Function(Command command) withholds;
-  final _gate = Completer<void>();
-
-  static bool _isAdd(Command command) => command is Command_AddLabel;
-
-  @override
-  Stream<CoreEvent> get events => _core.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = _core.send(command);
-    if (!withholds(command)) return sent;
-    return Sent(sent.commandId, _gate.future.then((_) => sent.reply));
-  }
-
-  void release() => _gate.complete();
 }
 
 Future<void> _pump(WidgetTester tester, CoreClient core) async {
@@ -375,7 +350,10 @@ void main() {
 
   testWidgets('a second tap while one is out sends nothing', (tester) async {
     final keep = _threeNotes();
-    final core = _Withholding(keep.core);
+    final core = WithholdingCore(
+      keep.core,
+      withholds: (command) => command is Command_AddLabel,
+    );
     await _pump(tester, core);
     await _openOver(tester, ['a', 'b', 'c']);
     final from = keep.core.commands.length;
@@ -552,7 +530,10 @@ void main() {
     tester,
   ) async {
     final keep = _threeNotes();
-    final core = _Withholding(keep.core);
+    final core = WithholdingCore(
+      keep.core,
+      withholds: (command) => command is Command_AddLabel,
+    );
     await _pump(tester, core);
     await _openOver(tester, ['a', 'b', 'c']);
     await tester.enterText(_field, 'Errands');
@@ -573,7 +554,7 @@ void main() {
   testWidgets('a second press on Label while the read is out opens one '
       'sheet', (tester) async {
     final keep = _threeNotes();
-    final core = _Withholding(
+    final core = WithholdingCore(
       keep.core,
       withholds: (command) => command is Command_LabelsCarried,
     );

@@ -12,6 +12,7 @@ import 'package:keepclone/notes/pictures/attach_pictures.dart';
 import 'package:logging/logging.dart';
 
 import '../../support/fake_core_client.dart';
+import '../../support/withholding_core.dart';
 import 'answered_caret.dart';
 import 'note_fixture.dart';
 
@@ -3216,16 +3217,15 @@ Future<void> _settle() async {
 
 /// The core a test writes, over the one shared fake.
 ///
-/// The shared [FakeCoreClient] answers what this closure says; the
-/// withholding is a decorator over it rather than a mode on it, because
-/// `test/support/` is held by five screen units at once.
+/// The shared [FakeCoreClient] answers what this closure says, and the
+/// shared [WithholdingCore] over it holds what a test asks it to.
 final class _Core {
   _Core({this.body = ''}) {
     final answering = FakeCoreClient(answering: _answer);
-    client = _Holding(answering);
+    client = WithholdingCore(answering);
   }
 
-  late final _Holding client;
+  late final WithholdingCore<FakeCoreClient> client;
 
   String body;
   var title = '';
@@ -3408,11 +3408,11 @@ final class _Core {
   }
 
   void withholds(bool Function(Command command) which) =>
-      client.withholding = which;
+      client.withholds = which;
 
   void releaseWhatIsHeld() => client.release();
 
-  void raiseRemoteChange() => client.raise(
+  void raiseRemoteChange() => client.inner.raise(
     const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
   );
 
@@ -3620,47 +3620,7 @@ final class _Core {
   }
 }
 
-/// The shared fake with its replies put on a gate.
-///
-/// A double that withholds a reply is what proves no keystroke waits
-/// for one, and it is a decorator in this file rather than a mode on
-/// the shared fake, which four other branches also hold.
-final class _Holding implements CoreClient {
-  _Holding(this.inner);
-
-  final FakeCoreClient inner;
-  final _gates = <Completer<void>>[];
-
-  /// Which commands have their reply held back. Nothing, by default.
-  bool Function(Command command) withholding = _nothing;
-
+/// The shared fake's record of commands, read through the hold over it.
+extension on WithholdingCore<FakeCoreClient> {
   List<Command> get commands => inner.commands;
-
-  void raise(CoreEvent event) => inner.raise(event);
-
-  void release() {
-    for (final gate in _gates) {
-      if (!gate.isCompleted) {
-        gate.complete();
-      }
-    }
-    _gates.clear();
-    withholding = _nothing;
-  }
-
-  @override
-  Stream<CoreEvent> get events => inner.events;
-
-  @override
-  Sent send(Command command) {
-    final sent = inner.send(command);
-    if (!withholding(command)) {
-      return sent;
-    }
-    final gate = Completer<void>();
-    _gates.add(gate);
-    return Sent(sent.commandId, gate.future.then((_) => sent.reply));
-  }
-
-  static bool _nothing(Command command) => false;
 }
