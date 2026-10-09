@@ -1058,9 +1058,9 @@ fn stop_refusing_writes(device: &Device) {
         .unwrap();
 }
 
-/// A sign-out refused because an editor would not seal writes nothing,
-/// the transfer in flight included: the pass is cancelled only once the
-/// account is really let go of, so the next sign-out is what ends it.
+/// A sign-out refused because an editor would not seal leaves the
+/// transfer in flight: the pass is cancelled only once the account is
+/// really let go of, so the next sign-out is what ends it.
 #[test]
 fn a_refused_sign_out_leaves_the_transfer_in_flight() {
     let server = FakeServer::new();
@@ -1869,6 +1869,144 @@ fn a_revocation_seals_what_an_editor_holds_open_before_the_account_closes() {
             .iter()
             .any(|span| span.text.contains(LAST_KEYSTROKE))),
         "and nothing typed into it was lost"
+    );
+}
+
+/// Three notes held open, each owing an edit made after the last pass:
+/// its due date is a cadence away and this clock does not move, so
+/// only a close that seals it brings it forward. In id order, which is
+/// the order a close goes through them.
+fn three_notes_being_written(shell: &mut Shell) -> Vec<String> {
+    let mut note_ids: Vec<String> =
+        (0..3).map(|_| a_note_being_written(shell)).collect();
+    note_ids.sort();
+    sync_watched(shell);
+    for note_id in &note_ids {
+        type_into(shell, note_id, LAST_KEYSTROKE);
+    }
+    note_ids
+}
+
+/// The ids among `note_ids` the application still answers as open.
+fn still_open(shell: &mut Shell, note_ids: &[String]) -> Vec<String> {
+    note_ids
+        .iter()
+        .filter(|note_id| {
+            let reply = send(
+                shell,
+                Command::Note {
+                    note_id: (*note_id).clone(),
+                },
+            );
+            !matches!(
+                reply,
+                Reply::Refused {
+                    failure: Failure::NoteNotOpen { .. }
+                }
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+/// A refused `Start` has still closed every editor: the seal that was
+/// refused does not stop the ones after it, so the shell is left with
+/// no session it cannot name, and its next `Start` goes through.
+#[test]
+fn a_start_refused_by_one_seal_still_closes_every_note() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let note_ids = three_notes_being_written(&mut shell);
+    let refused_id = note_ids[0].clone();
+    refuse_writes_of(&device, &refused_id);
+
+    let refused = send(&mut shell, Command::Start);
+    let open_after = still_open(&mut shell, &note_ids);
+    stop_refusing_writes(&device);
+    let rows_before: Vec<usize> =
+        note_ids.iter().map(|id| server.rows_of(id).len()).collect();
+    let (_, events) = sync_watched(&mut shell);
+    let rows_after: Vec<usize> =
+        note_ids.iter().map(|id| server.rows_of(id).len()).collect();
+    let started = send(&mut shell, Command::Start);
+
+    assert!(matches!(refused, Reply::Refused { .. }), "{refused:?}");
+    assert_eq!(open_after, Vec::<String>::new());
+    assert_eq!(
+        record_ended(&events),
+        Some(PassEnded::Record {
+            outcome: PassOutcome::Completed
+        })
+    );
+    assert_eq!(
+        rows_after[0], rows_before[0],
+        "the refused seal left its edit due on its cadence"
+    );
+    assert!(
+        rows_after[1] > rows_before[1] && rows_after[2] > rows_before[2],
+        "the two sealed notes owed their edit at once: \
+         {rows_before:?} -> {rows_after:?}"
+    );
+    assert_eq!(started, Reply::Started);
+}
+
+/// A sign-out refused by one seal has closed every editor too; the
+/// account stays open, and the next sign-out goes through.
+#[test]
+fn a_sign_out_refused_by_one_seal_still_closes_every_note() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let note_ids = three_notes_being_written(&mut shell);
+    refuse_writes_of(&device, &note_ids[0]);
+
+    let refused = send(&mut shell, Command::SignOut);
+    let phase_after = phase_of(&mut shell);
+    let open_after = still_open(&mut shell, &note_ids);
+    stop_refusing_writes(&device);
+    let signed_out = send(&mut shell, Command::SignOut);
+
+    assert!(matches!(refused, Reply::Refused { .. }), "{refused:?}");
+    assert_eq!(phase_after, Phase::Open);
+    assert_eq!(open_after, Vec::<String>::new());
+    assert_eq!(signed_out, Reply::Done);
+}
+
+/// A refused `CloseNote` has still closed the note, so it says what a
+/// close moves: a trashed note left out of the trash's instant for
+/// being open is in it again, and the status says so.
+#[test]
+fn a_refused_close_has_closed_the_note_and_restates_the_status() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let note_id = a_note_being_written(&mut shell);
+    sync_watched(&mut shell);
+    type_into(&mut shell, &note_id, LAST_KEYSTROKE);
+    let trash = Command::Trash {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, trash), Reply::Done);
+    refuse_writes_of(&device, &note_id);
+
+    let close = Command::CloseNote {
+        note_id: note_id.clone(),
+    };
+    let (refused, events) = send_watched(&mut shell, close);
+    let open_after = still_open(&mut shell, &[note_id]);
+
+    assert!(matches!(refused, Reply::Refused { .. }), "{refused:?}");
+    assert_eq!(open_after, Vec::<String>::new());
+    assert!(
+        events.contains(&CoreEvent::StatusChanged),
+        "the trash's instant names the note again: {events:?}"
     );
 }
 

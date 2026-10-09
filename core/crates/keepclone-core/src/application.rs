@@ -613,6 +613,12 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// command naming a note closed this way answers
     /// [`Failure::NoteNotOpen`]. It reprojects nothing, because it has
     /// just dropped everything there was to reproject.
+    ///
+    /// **It is refused only when the store refuses a seal**, and a
+    /// refused one has still dropped every view and closed every
+    /// editor: the note whose seal failed sends its edit on its cadence
+    /// rather than at once. So the next `Start` has nothing left to
+    /// close and answers [`Reply::Started`].
     fn start(&mut self) -> Reply {
         self.views.clear();
         match self.close_every_editor() {

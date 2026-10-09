@@ -364,9 +364,10 @@ refuse, as for any restore not yet pulled.
 holds none of their ids any more, so a projection it could not name
 would be a leak nothing could reach. A command naming one of them
 afterwards is `NoSuchView`, which is the same answer a view closed by
-hand gives — the shell has one case to handle, not two. `Start` itself
-refuses nothing and reprojects nothing: there is no view left to
-reproject.
+hand gives — the shell has one case to handle, not two. `Start`
+reprojects nothing: there is no view left to reproject. Of what it
+drops, only an editor can make it refuse: the store may refuse the
+write that seals an open note ("What `Start` does to a session").
 
 **It does announce, though.** A shell that restarted knows nothing, so
 `Start` forgets what the last one was told and states it again: one
@@ -1043,6 +1044,20 @@ that restarted knows none of them. **Closing seals**, so nothing a
 person wrote is lost — every operation was already stored — and what
 goes is the undo stack and the held carets. A command naming a note
 closed this way answers `NoteNotOpen`, and the shell opens it again.
+
+**A refused `Start` has still closed every editor.** The one write a
+close makes brings the note's unsent edit due at once; when the store
+refuses it, the note is closed all the same and the edit goes out on its
+cadence instead. The close goes on to the next note, and the refusal is
+the first failure. So a refused `Start` leaves no session open and
+names no note, and the next `Start` has nothing to close and answers
+`Started`. A sign-out runs the same close, with the same outcome
+(under "Leaving an open account cancels its passes").
+
+**A refused `CloseNote` has closed the note too**, for the same reason:
+only the seal failed. It restates the status as a close that went
+through does, so a note in the trash that waited for being open is
+named again.
 
 **`OpenNote` on a note that is already open answers `Done` and keeps the
 session it has.** There is no reference count under it: one `CloseNote`
@@ -2799,8 +2814,9 @@ parked on its call `NoAccount`; the call's answer, if it
 comes, finds no account and writes nothing into the emptied database.
 The cancel is made once the editors have closed and before the account
 is let go of, so a sign-out refused because an editor would not seal
-writes nothing and leaves the pass in flight, as every refused command
-does.
+leaves the account open and the pass in flight. Every editor is closed
+even so, as after a refused `Start` ("What `Start` does to a session"),
+so the next sign-out has nothing left to seal and goes through.
 
 **Every transition raises exactly one `CoreEvent::PhaseChanged`, and a
 command that moved nothing raises none.** The event carries its phase,

@@ -399,6 +399,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
 
     /// Closes the session: what it owes is sealed on the next pass, and
     /// its undo stack is gone.
+    ///
+    /// **The session goes before the seal is written**, so an error
+    /// means the seal failed and the note is closed all the same: its
+    /// edit goes out on its cadence rather than at once.
     pub fn close_note(&mut self, note_id: &str) -> Result<(), AccountError> {
         self.open_notes.remove(note_id);
         Ok(self.engine.close(note_id)?)
@@ -409,11 +413,20 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     ///
     /// Nothing written is lost — every operation was stored as it was
     /// made — and what goes is the undo stack and the anchors.
+    ///
+    /// **A seal the store refuses does not stop the others**: every
+    /// session is closed whatever fails, and the first failure is the
+    /// answer. The note whose seal failed is closed all the same; its
+    /// edit goes out on its cadence rather than at once. So a caller
+    /// that is refused holds no session it would have to name.
     pub fn close_open_notes(&mut self) -> Result<(), AccountError> {
+        let mut first_failure = None;
         for note_id in self.open_note_ids() {
-            self.close_note(&note_id)?;
+            if let Err(error) = self.close_note(&note_id) {
+                first_failure.get_or_insert(error);
+            }
         }
-        Ok(())
+        first_failure.map_or(Ok(()), Err)
     }
 
     /// The ids of the notes a session holds open, in id order.

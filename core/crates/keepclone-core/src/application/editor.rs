@@ -182,15 +182,18 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// [`Application::close_note`], and the status restated: a note in
     /// the trash that was left out of the emptying for being open is due
     /// again once closed, so the schedule may name it
-    /// ([`super::trash`]). A close that was refused moved nothing.
+    /// ([`super::trash`]).
+    ///
+    /// **A refused close has closed the note too**: only its seal
+    /// failed ([`Account::close_note`]), so the status is restated
+    /// either way, and the refusal is the answer.
+    ///
+    /// [`Account::close_note`]: crate::Account::close_note
     pub(super) fn close_note_and_restate(
         &mut self,
         note_id: &str,
     ) -> (Reply, Vec<super::CoreEvent>) {
         let reply = self.close_note(note_id);
-        if matches!(reply, Reply::Refused { .. }) {
-            return (reply, Vec::new());
-        }
         self.trash_due_may_move();
         (reply, self.restate())
     }
@@ -201,6 +204,13 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// Closing seals, so nothing written is lost; what goes is the undo
     /// stack and the held carets. Every view is retired and the floor
     /// survives, so no number drawn before is issued again.
+    ///
+    /// **A refusal still closes everything**: every view and caret is
+    /// dropped first, and a seal the store refuses does not stop the
+    /// others ([`Account::close_open_notes`]). The note whose seal
+    /// failed sends its edit on its cadence rather than at once.
+    ///
+    /// [`Account::close_open_notes`]: crate::Account::close_open_notes
     pub(super) fn close_every_editor(&mut self) -> Result<(), AccountError> {
         self.editors.held.clear();
         self.editors.answered.clear();

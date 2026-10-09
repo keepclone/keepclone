@@ -238,9 +238,9 @@ where
             Err(error) => return (refused(store_refusal(error)), Vec::new()),
         };
         // An open account's own `Start` seals what an editor holds open,
-        // so it is the half that can refuse. Its refusal is the answer:
-        // the phase is left where it was, because a session that could
-        // not be sealed is not a session that has been dropped.
+        // so it is the half that can refuse. Its refusal is the answer,
+        // and the phase is left where it was: the account is still open,
+        // with every editor closed, and the next `Start` settles it.
         //
         // What it announces is carried through: a shell that restarted
         // learns the status and every unacknowledged notice here, and a
@@ -524,8 +524,10 @@ where
     /// due; a session merely dropped leaves that edit sitting past every
     /// pass, which on the revocation path — where the records stay —
     /// would be work this device goes on holding and never sends. A
-    /// close that fails hands the account back untouched rather than
-    /// giving the database up.
+    /// close that fails hands the account back, still open, rather than
+    /// giving the database up; every editor is closed even so, the one
+    /// whose seal failed sending its edit on its cadence, and the next
+    /// sign-out goes through.
     fn closed(&mut self) -> Result<Enrolment<H, S>, Failure> {
         self.closing().map(|(enrolment, _)| enrolment)
     }
