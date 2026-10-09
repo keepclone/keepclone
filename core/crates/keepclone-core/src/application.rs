@@ -231,6 +231,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Command::TrashWindow => Reply::TrashWindow {
                 days: crate::account::TRASH_KEEPS_DAYS,
             },
+            Command::TryPictureAgain { hash } => self.try_picture_again(&hash),
             other => not_a_write(&other),
         };
         (reply, Vec::new())

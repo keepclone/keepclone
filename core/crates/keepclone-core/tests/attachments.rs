@@ -524,11 +524,11 @@ fn beside(location: &str, sql: &str) {
 /// trashed ones included; every live note naming a refused one, with how
 /// many; and every well-formed address a note names that this device
 /// holds no bytes for and the account has not answered deleted, each
-/// once.
+/// once, with every note naming one of them.
 fn walked_answers(
     account: &mut Account<FakeServer, SystemClock>,
     location: &str,
-) -> (Vec<String>, Vec<(String, usize)>, usize) {
+) -> (Vec<String>, Vec<(String, usize)>, Missing) {
     let undelivered = account.undelivered_attachments().unwrap();
     let notes = account.notes().unwrap();
     let held = addresses_beside(location, "SELECT address FROM blob_contents");
@@ -563,14 +563,25 @@ fn walked_answers(
         })
         .filter(|(_, count)| *count > 0)
         .collect();
-    let missing: BTreeSet<String> = notes
+    let can_still_arrive = |hash: &String| {
+        is_address(hash) && !held.contains(hash) && !deleted.contains(hash)
+    };
+    let addresses: BTreeSet<String> = notes
         .iter()
         .flat_map(|listing| hashes(&listing.note))
-        .filter(|hash| is_address(hash) && !held.contains(hash))
-        .filter(|hash| !deleted.contains(hash))
+        .filter(can_still_arrive)
         .collect();
-    (owed, refused, missing.len())
+    let naming = notes
+        .iter()
+        .filter(|listing| hashes(&listing.note).iter().any(can_still_arrive))
+        .map(|listing| listing.id.clone())
+        .collect();
+    (owed, refused, (addresses, naming))
 }
+
+/// The pictures not on this device, by address, and the notes naming
+/// one of them.
+type Missing = (BTreeSet<String>, BTreeSet<String>);
 
 /// The addresses `sql` selects, read beside the account.
 fn addresses_beside(location: &str, sql: &str) -> BTreeSet<String> {
@@ -583,16 +594,17 @@ fn addresses_beside(location: &str, sql: &str) -> BTreeSet<String> {
         .unwrap()
 }
 
-/// **The owed list, the refused list and the count of pictures not on
-/// this device answer what a walk of every note answers**, on an account
-/// holding each kind of note a query over the index has to get right: one
-/// with an entry, one written since the last read and so without, the
-/// open one, a trashed one, a deleted one, a tombstoned row whose entry
-/// was left behind, two notes naming one address, an address that is
-/// not well formed, and on each path an address the account answered
-/// deleted that this device holds no bytes for, which no answer counts.
-/// The entry of the note written since is taken away
-/// before each answer, so each one has to read it apart.
+/// **The owed list, the refused list, and the pictures not on this
+/// device with the notes naming them, answer what a walk of every note
+/// answers**, on an account holding each kind of note a query over the
+/// index has to get right: one with an entry, one written since the last
+/// read and so without, the open one, a trashed one, a deleted one, a
+/// tombstoned row whose entry was left behind, two notes naming one
+/// address, an address that is not well formed, and on each path an
+/// address the account answered deleted that this device holds no bytes
+/// for, which no answer counts — and a note naming only such an address,
+/// which no answer lists. The entry of the note written since is taken
+/// away before each answer, so each one has to read it apart.
 #[test]
 fn the_status_answers_what_a_walk_of_every_note_answers() {
     let database = temporary_database();
@@ -651,6 +663,10 @@ fn the_status_answers_what_a_walk_of_every_note_answers() {
         false,
     );
     store_row(location, misshapen, &named, false);
+    // A note whose only missing picture can never arrive: listed nowhere.
+    let only_deleted = "a1111111-0000-4000-8000-000000000007";
+    let naming_deleted = a_note_naming(&[&deleted_indexed], false);
+    store_row(location, only_deleted, &naming_deleted, false);
     account.notes().unwrap();
     beside(
         location,
@@ -695,8 +711,10 @@ fn the_status_answers_what_a_walk_of_every_note_answers() {
     let refused_notes = account.notes_with_refused_attachments().unwrap();
     beside(location, &unindex);
     let missing = account.attachments_not_on_device().unwrap();
+    beside(location, &unindex);
+    let listed = account.missing_attachments().unwrap();
 
-    let (walked_owed, walked_refused, walked_missing) =
+    let (walked_owed, walked_refused, (walked_missing, walked_naming)) =
         walked_answers(&mut account, location);
     assert_eq!(owed_notes, walked_owed);
     let refused_notes: Vec<(String, usize)> = refused_notes
@@ -704,10 +722,15 @@ fn the_status_answers_what_a_walk_of_every_note_answers() {
         .map(|note| (note.note_id, note.count))
         .collect();
     assert_eq!(refused_notes, walked_refused);
-    assert_eq!(missing, walked_missing);
+    assert_eq!(missing, walked_missing.len());
+    assert_eq!(listed.addresses, walked_missing);
+    assert_eq!(listed.notes, walked_naming);
     assert_eq!(walked_owed.len(), 4, "{walked_owed:?}");
     assert_eq!(walked_refused, vec![(indexed.clone(), 1)]);
-    assert_eq!(walked_missing, 3);
+    assert_eq!(walked_missing.len(), 3);
+    let naming: BTreeSet<String> =
+        [misshapen, unindexed, open].map(str::to_owned).into();
+    assert_eq!(walked_naming, naming, "the reference itself");
 }
 
 /// The sign-out drops every table and builds the schema again, so the

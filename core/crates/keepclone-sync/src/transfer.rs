@@ -101,6 +101,20 @@ pub(crate) struct Wait {
     pub(crate) waited_millis: i64,
 }
 
+/// An address whose download body stalled: its wait, and when the stall
+/// that set it was written.
+///
+/// **The instant is the stall's, not the wait's.** *Sync now* and a
+/// person's retry of one picture move `ask_again_at` and leave this, so
+/// what a sync screen says of the last failed try stays true until the
+/// next try fails or lands. In memory with the wait, so a restarted app
+/// knows of no stall until one happens again.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Stall {
+    pub(crate) wait: Wait,
+    pub(crate) stalled_at: i64,
+}
+
 /// What one transfer pass moved, by address, and the state that stopped
 /// it. Addresses rather than counts, because what a caller redraws is
 /// one picture's state, and a count beside a list could disagree with it.
@@ -867,21 +881,26 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// call was sent could be over before it is written down. And kept
     /// apart from what a drawing is waiting on, so a stall never moves
     /// the address to the head of the download queue.
+    ///
+    /// The stall's own instant is written beside the wait: what a sync
+    /// screen says of the last failed try.
     fn put_off_stalled(&mut self, address: &str) {
         let waited = match self.stalled_blobs.get(address) {
-            Some(wait) => {
-                (wait.waited_millis * 2).min(LONGEST_STALL_WAIT_MILLIS)
+            Some(stall) => {
+                (stall.wait.waited_millis * 2).min(LONGEST_STALL_WAIT_MILLIS)
             }
             None => FIRST_STALL_WAIT_MILLIS,
         };
         let now = self.clock.now_millis();
-        self.stalled_blobs.insert(
-            address.to_owned(),
-            Wait {
-                ask_again_at: now + waited,
-                waited_millis: waited,
-            },
-        );
+        let wait = Wait {
+            ask_again_at: now + waited,
+            waited_millis: waited,
+        };
+        let stall = Stall {
+            wait,
+            stalled_at: now,
+        };
+        self.stalled_blobs.insert(address.to_owned(), stall);
     }
 
     /// Ends every picture's wait now: each address told "not yet" and
@@ -896,10 +915,37 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// are: neither can arrive by asking again.
     pub fn end_picture_waits(&mut self) {
         let now = self.clock.now_millis();
-        let waits = self.wanted_blobs.values_mut();
-        for wait in waits.chain(self.stalled_blobs.values_mut()) {
+        for wait in self.wanted_blobs.values_mut() {
             wait.ask_again_at = now;
         }
+        for stall in self.stalled_blobs.values_mut() {
+            stall.wait.ask_again_at = now;
+        }
+    }
+
+    /// Ends one picture's waits now, a 404's and a stall's, keeping their
+    /// length, as [`SyncEngine::end_picture_waits`] does for every
+    /// picture: what a person's tap on that picture's tile asks for. The
+    /// drawing that follows asks for it at once; every other picture's
+    /// wait stands, so the schedule's own retries are as they were.
+    ///
+    /// A string that is not a content address is
+    /// [`SyncError::NotABlobAddress`], as a drawing's is. An address
+    /// with no wait is left as it is: there is nothing to end.
+    pub fn end_picture_wait(&mut self, address: &str) -> Result<(), SyncError> {
+        if !is_address(address) {
+            return Err(SyncError::NotABlobAddress {
+                address: address.to_owned(),
+            });
+        }
+        let now = self.clock.now_millis();
+        if let Some(wait) = self.wanted_blobs.get_mut(address) {
+            wait.ask_again_at = now;
+        }
+        if let Some(stall) = self.stalled_blobs.get_mut(address) {
+            stall.wait.ask_again_at = now;
+        }
+        Ok(())
     }
 
     /// Whether a stall put this address off and the wait is not over.
@@ -907,7 +953,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let now = self.clock.now_millis();
         self.stalled_blobs
             .get(address)
-            .is_some_and(|wait| wait.ask_again_at > now)
+            .is_some_and(|stall| stall.wait.ask_again_at > now)
     }
 
     /// A 507 on an upload: the account's state, not this blob's, and the

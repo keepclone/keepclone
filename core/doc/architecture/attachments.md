@@ -273,10 +273,19 @@ attachments_not_on_device() -> usize:
   what a sync screen says; a count, because an entry carries no size.
   It counts the pictures that can still arrive: an address the account
   answered deleted with no bytes here is left out, as the card leaves
-  it out (below). The open note is read from the engine's kept copy,
-  every other note from the note index (application-api.md, "The count
-  of pictures not on this device reads the open note from the kept
-  copy")
+  it out (below), and so is one whose bytes did not hash. The open note
+  is read from the engine's kept copy, every other note from the note
+  index (application-api.md, "The count of pictures not on this device
+  reads the open note from the kept copy")
+missing_attachments() -> AttachmentsNotOnDevice:
+  the same pictures by address, the notes naming them, the ones whose
+  last download stalled and when the latest did: the count's one read
+  and the engine's memory, what the status's three fields beside the
+  count are filled from (application-api.md, "The status")
+end_picture_wait(address):
+  one picture's waits ended, a 404's and a stall's, keeping their
+  length: a person's tap on its tile (TryPictureAgain); every other
+  picture waits as it did. A string that is not an address is refused
 undelivered_attachments() -> UndeliveredAttachments:
   the addresses this device still owes the account, and those the
   account refused as too large: one read of the pending rows
@@ -345,7 +354,18 @@ sentence of its own: nothing a person does brings it, and ADR-0032
 (r2026-10-06) leaves a picture that can never arrive to its tile, which
 ADR-0014 does not draw. A picture the account has not answered deleted
 stays counted, one whose download answered "not stored yet" included:
-this device cannot tell that from a picture on its way.
+this device cannot tell that from a picture on its way ([below](#a-picture-that-never-reaches-the-account-keeps-other-devices-off-synced)).
+
+**A picture whose bytes did not hash is left out the same way**, for
+the rest of the process: the engine refuses the address
+(`refused_blobs`), no pass and no *Sync now* asks for it again, and its
+tile draws the broken glyph. Counting it would hold the sync screen's
+headline off "synced" over a picture whose tile already says it cannot
+be displayed. It is taken out in the engine
+(`SyncEngine::blobs_not_on_device`), after the query, since the refusal
+is memory and not a row. The status's notes, stalled pictures and
+count all come from that one answer, so a note naming only such
+pictures is listed nowhere.
 
 The state is the persisted row, so a restarted device leaves the
 picture out from its first answer and asks the account nothing. It is
@@ -361,6 +381,48 @@ picture out of the count as well. A shell could
 not do this itself: on a phone the full copy downloads every picture,
 so a deletion is learnt by a pass nothing on screen asked, and a tile
 that failed once never asks again.
+
+### A picture that never reaches the account keeps other devices off synced
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/blobs.rs
+    - core/crates/keepclone-sync/src/engine.rs
+    - core/crates/keepclone-sync/src/transfer.rs
+```
+
+A 404 on a download is "not yet, never gone" (ADR-0014 §6), so a
+device cannot tell a picture still on another device's uplink from one
+that will never come. Both stay counted, their notes listed on the sync
+screen, and the screen's headline stays off "Everything is synced"
+(ADR-0032's 2026-10-06 revision) — for good, for the second kind. Two
+ordinary cases are that kind:
+
+```yaml
+too_large: phone A attaches a 30 MB photo, and the account refuses it
+           (413). A says "Too large to upload" on its tile. Phone B
+           pulls the note, is answered 404 for the picture for ever,
+           and reads "Your changes are on the server. Some pictures are
+           not on this device yet." with the note listed, never
+           "Everything is synced"; its tile is a plain grey box
+lost:      A is lost or wiped before its picture went up
+```
+
+This is RFC008's option a, built as it stands: true as far as the
+device knows, and no rule added. **Not a defect to fix here by a
+count of waits**: a 404 that has reached its longest wait some number
+of times is still "not yet" to every rule above, and stopping the count
+there would drop a slow uploader behind it from the headline too early.
+`application_transfer.rs`'s
+`a_picture_never_stored_stays_counted_after_the_longest_waits` keeps a
+picture answered 404 through ten longest waits counted and its note
+listed, so a change that drops it turns that test red rather than
+landing silently. What would close the gap is the attaching device
+writing "refused as too large" into the note's entry for that picture,
+so every device reads it and leaves the picture out as it leaves out a
+deletion — a note-format change of its own, which covers too-large and
+not a lost device.
 
 ### The list a card draws is not the note's list
 
@@ -668,7 +730,20 @@ schedule retries it. `SyncEngine::end_picture_waits` does that for a
 stall's wait and a 404's alike, and `SyncNow` calls it and makes a
 transfer due (`application-api.md`). The return to the front and a
 scheduled transfer end no wait: they are not a person asking. The same
-revision's retry on the picture's tile is not built: `F153`.
+revision's retry on the picture's tile is a person asking too, for one
+picture: `SyncEngine::end_picture_wait` ends that address's waits,
+keeping their length, and the tile's next drawing asks at once; every
+other picture's wait stands, so the link stays protected from the
+pictures nobody tapped.
+
+**The stall's instant is kept beside its wait** (`Stall::stalled_at`),
+written by `put_off_stalled` and moved by nothing else, so the sync
+screen's "tried N minutes ago" names the last try that failed: *Sync
+now* and a tile's retry move the wait and leave the instant, and the
+next stall moves both. The status reads the addresses still missing
+that have an entry here (`stalled_pictures`) and the latest instant
+among them (`last_stall_at`); the entry goes when the bytes land or the
+account answers deleted.
 
 ### An entry's hash is the one string on a record that becomes a URL
 

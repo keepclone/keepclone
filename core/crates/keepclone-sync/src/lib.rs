@@ -64,7 +64,7 @@ mod store;
 mod transfer;
 pub mod wire;
 
-pub use blobs::{BlobState, Undelivered};
+pub use blobs::{BlobState, BlobsNotOnDevice, Undelivered};
 pub use change_id::new_random_id;
 pub use changed_records::NoteChanges;
 pub use checked::CheckedWrite;

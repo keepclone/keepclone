@@ -1817,12 +1817,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 27:
         return Command_AttachmentBytes(hash: dco_decode_String(raw[1]));
       case 28:
-        return Command_Phase();
+        return Command_TryPictureAgain(hash: dco_decode_String(raw[1]));
       case 29:
-        return Command_ServerInfo(baseUrl: dco_decode_String(raw[1]));
+        return Command_Phase();
       case 30:
-        return Command_CreateAccount(baseUrl: dco_decode_String(raw[1]));
+        return Command_ServerInfo(baseUrl: dco_decode_String(raw[1]));
       case 31:
+        return Command_CreateAccount(baseUrl: dco_decode_String(raw[1]));
+      case 32:
         return Command_Enrol(
           baseUrl: dco_decode_String(raw[1]),
           apiKey:
@@ -1834,7 +1836,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
                 raw[3],
               ),
         );
-      case 32:
+      case 33:
         return Command_RestoreKeysAndEnrol(
           baseUrl: dco_decode_String(raw[1]),
           apiKey:
@@ -1842,13 +1844,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
                 raw[2],
               ),
         );
-      case 33:
-        return Command_Open(appVersion: dco_decode_String(raw[1]));
       case 34:
-        return Command_SignOut();
+        return Command_Open(appVersion: dco_decode_String(raw[1]));
       case 35:
-        return Command_Passphrase();
+        return Command_SignOut();
       case 36:
+        return Command_Passphrase();
+      case 37:
         return Command_SetPassphrase(
           current:
               dco_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
@@ -1859,84 +1861,84 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
                 raw[2],
               ),
         );
-      case 37:
+      case 38:
         return Command_RemovePassphrase(
           current:
               dco_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
                 raw[1],
               ),
         );
-      case 38:
-        return Command_RestoreKeys();
       case 39:
-        return Command_RecoveryKit();
+        return Command_RestoreKeys();
       case 40:
-        return Command_ApiKeys();
+        return Command_RecoveryKit();
       case 41:
-        return Command_MintApiKey();
+        return Command_ApiKeys();
       case 42:
-        return Command_RevokeApiKey(keyId: dco_decode_String(raw[1]));
+        return Command_MintApiKey();
       case 43:
-        return Command_Status();
+        return Command_RevokeApiKey(keyId: dco_decode_String(raw[1]));
       case 44:
-        return Command_Schedule();
+        return Command_Status();
       case 45:
-        return Command_Lifecycle(event: dco_decode_lifecycle_event(raw[1]));
+        return Command_Schedule();
       case 46:
-        return Command_TransferPass();
+        return Command_Lifecycle(event: dco_decode_lifecycle_event(raw[1]));
       case 47:
-        return Command_HeldRows();
+        return Command_TransferPass();
       case 48:
-        return Command_RetryHeld(recordId: dco_decode_String(raw[1]));
+        return Command_HeldRows();
       case 49:
-        return Command_Notices();
+        return Command_RetryHeld(recordId: dco_decode_String(raw[1]));
       case 50:
-        return Command_AcknowledgeNotice(copyId: dco_decode_String(raw[1]));
+        return Command_Notices();
       case 51:
-        return Command_KeepCopyContent(copyId: dco_decode_String(raw[1]));
+        return Command_AcknowledgeNotice(copyId: dco_decode_String(raw[1]));
       case 52:
-        return Command_KeepNote(copyId: dco_decode_String(raw[1]));
+        return Command_KeepCopyContent(copyId: dco_decode_String(raw[1]));
       case 53:
-        return Command_Settings();
+        return Command_KeepNote(copyId: dco_decode_String(raw[1]));
       case 54:
+        return Command_Settings();
+      case 55:
         return Command_SetSnapshotCadenceSeconds(
           seconds: dco_decode_u_32(raw[1]),
         );
-      case 55:
-        return Command_MarkRecoveryKitSaved();
       case 56:
+        return Command_MarkRecoveryKitSaved();
+      case 57:
         return Command_SetNoteSort(
           sort: dco_decode_box_autoadd_view_sort(raw[1]),
         );
-      case 57:
-        return Command_SetNoteLayout(layout: dco_decode_note_layout(raw[1]));
       case 58:
-        return Command_Labels();
+        return Command_SetNoteLayout(layout: dco_decode_note_layout(raw[1]));
       case 59:
-        return Command_LabelsCarried(noteIds: dco_decode_list_String(raw[1]));
+        return Command_Labels();
       case 60:
-        return Command_LabelsMatching(query: dco_decode_String(raw[1]));
+        return Command_LabelsCarried(noteIds: dco_decode_list_String(raw[1]));
       case 61:
-        return Command_CreateLabel(name: dco_decode_String(raw[1]));
+        return Command_LabelsMatching(query: dco_decode_String(raw[1]));
       case 62:
+        return Command_CreateLabel(name: dco_decode_String(raw[1]));
+      case 63:
         return Command_RenameLabel(
           labelId: dco_decode_String(raw[1]),
           name: dco_decode_String(raw[2]),
         );
-      case 63:
-        return Command_TrashLabel(labelId: dco_decode_String(raw[1]));
       case 64:
-        return Command_RestoreLabel(labelId: dco_decode_String(raw[1]));
+        return Command_TrashLabel(labelId: dco_decode_String(raw[1]));
       case 65:
-        return Command_PurgeLabel(labelId: dco_decode_String(raw[1]));
+        return Command_RestoreLabel(labelId: dco_decode_String(raw[1]));
       case 66:
-        return Command_Devices();
+        return Command_PurgeLabel(labelId: dco_decode_String(raw[1]));
       case 67:
+        return Command_Devices();
+      case 68:
         return Command_RenameDevice(
           deviceId: dco_decode_String(raw[1]),
           name: dco_decode_String(raw[2]),
         );
-      case 68:
+      case 69:
         return Command_RevokeDevice(deviceRowId: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
@@ -3038,8 +3040,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Status dco_decode_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 20)
-      throw Exception('unexpected arr length: expect 20 but see ${arr.length}');
+    if (arr.length != 23)
+      throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
     return Status(
       activity: dco_decode_activity(arr[0]),
       health: dco_decode_health(arr[1]),
@@ -3063,6 +3065,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       lastAttemptFailed: dco_decode_bool(arr[17]),
       isOffline: dco_decode_bool(arr[18]),
       attachmentsNotOnDevice: dco_decode_u_32(arr[19]),
+      notesWithPicturesNotOnDevice: dco_decode_list_String(arr[20]),
+      stalledPictures: dco_decode_list_String(arr[21]),
+      lastStallAt: dco_decode_opt_box_autoadd_i_64(arr[22]),
     );
   }
 
@@ -3667,14 +3672,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_hash = sse_decode_String(deserializer);
         return Command_AttachmentBytes(hash: var_hash);
       case 28:
-        return Command_Phase();
+        var var_hash = sse_decode_String(deserializer);
+        return Command_TryPictureAgain(hash: var_hash);
       case 29:
-        var var_baseUrl = sse_decode_String(deserializer);
-        return Command_ServerInfo(baseUrl: var_baseUrl);
+        return Command_Phase();
       case 30:
         var var_baseUrl = sse_decode_String(deserializer);
-        return Command_CreateAccount(baseUrl: var_baseUrl);
+        return Command_ServerInfo(baseUrl: var_baseUrl);
       case 31:
+        var var_baseUrl = sse_decode_String(deserializer);
+        return Command_CreateAccount(baseUrl: var_baseUrl);
+      case 32:
         var var_baseUrl = sse_decode_String(deserializer);
         var var_apiKey =
             sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
@@ -3689,7 +3697,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           apiKey: var_apiKey,
           secret: var_secret,
         );
-      case 32:
+      case 33:
         var var_baseUrl = sse_decode_String(deserializer);
         var var_apiKey =
             sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
@@ -3699,14 +3707,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           baseUrl: var_baseUrl,
           apiKey: var_apiKey,
         );
-      case 33:
+      case 34:
         var var_appVersion = sse_decode_String(deserializer);
         return Command_Open(appVersion: var_appVersion);
-      case 34:
-        return Command_SignOut();
       case 35:
-        return Command_Passphrase();
+        return Command_SignOut();
       case 36:
+        return Command_Passphrase();
+      case 37:
         var var_current =
             sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
               deserializer,
@@ -3719,92 +3727,92 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           current: var_current,
           passphrase: var_passphrase,
         );
-      case 37:
+      case 38:
         var var_current =
             sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
               deserializer,
             );
         return Command_RemovePassphrase(current: var_current);
-      case 38:
-        return Command_RestoreKeys();
       case 39:
-        return Command_RecoveryKit();
+        return Command_RestoreKeys();
       case 40:
-        return Command_ApiKeys();
+        return Command_RecoveryKit();
       case 41:
-        return Command_MintApiKey();
+        return Command_ApiKeys();
       case 42:
+        return Command_MintApiKey();
+      case 43:
         var var_keyId = sse_decode_String(deserializer);
         return Command_RevokeApiKey(keyId: var_keyId);
-      case 43:
-        return Command_Status();
       case 44:
-        return Command_Schedule();
+        return Command_Status();
       case 45:
+        return Command_Schedule();
+      case 46:
         var var_event = sse_decode_lifecycle_event(deserializer);
         return Command_Lifecycle(event: var_event);
-      case 46:
-        return Command_TransferPass();
       case 47:
-        return Command_HeldRows();
+        return Command_TransferPass();
       case 48:
+        return Command_HeldRows();
+      case 49:
         var var_recordId = sse_decode_String(deserializer);
         return Command_RetryHeld(recordId: var_recordId);
-      case 49:
-        return Command_Notices();
       case 50:
-        var var_copyId = sse_decode_String(deserializer);
-        return Command_AcknowledgeNotice(copyId: var_copyId);
+        return Command_Notices();
       case 51:
         var var_copyId = sse_decode_String(deserializer);
-        return Command_KeepCopyContent(copyId: var_copyId);
+        return Command_AcknowledgeNotice(copyId: var_copyId);
       case 52:
         var var_copyId = sse_decode_String(deserializer);
-        return Command_KeepNote(copyId: var_copyId);
+        return Command_KeepCopyContent(copyId: var_copyId);
       case 53:
-        return Command_Settings();
+        var var_copyId = sse_decode_String(deserializer);
+        return Command_KeepNote(copyId: var_copyId);
       case 54:
+        return Command_Settings();
+      case 55:
         var var_seconds = sse_decode_u_32(deserializer);
         return Command_SetSnapshotCadenceSeconds(seconds: var_seconds);
-      case 55:
-        return Command_MarkRecoveryKitSaved();
       case 56:
+        return Command_MarkRecoveryKitSaved();
+      case 57:
         var var_sort = sse_decode_box_autoadd_view_sort(deserializer);
         return Command_SetNoteSort(sort: var_sort);
-      case 57:
+      case 58:
         var var_layout = sse_decode_note_layout(deserializer);
         return Command_SetNoteLayout(layout: var_layout);
-      case 58:
-        return Command_Labels();
       case 59:
+        return Command_Labels();
+      case 60:
         var var_noteIds = sse_decode_list_String(deserializer);
         return Command_LabelsCarried(noteIds: var_noteIds);
-      case 60:
+      case 61:
         var var_query = sse_decode_String(deserializer);
         return Command_LabelsMatching(query: var_query);
-      case 61:
+      case 62:
         var var_name = sse_decode_String(deserializer);
         return Command_CreateLabel(name: var_name);
-      case 62:
+      case 63:
         var var_labelId = sse_decode_String(deserializer);
         var var_name = sse_decode_String(deserializer);
         return Command_RenameLabel(labelId: var_labelId, name: var_name);
-      case 63:
-        var var_labelId = sse_decode_String(deserializer);
-        return Command_TrashLabel(labelId: var_labelId);
       case 64:
         var var_labelId = sse_decode_String(deserializer);
-        return Command_RestoreLabel(labelId: var_labelId);
+        return Command_TrashLabel(labelId: var_labelId);
       case 65:
         var var_labelId = sse_decode_String(deserializer);
-        return Command_PurgeLabel(labelId: var_labelId);
+        return Command_RestoreLabel(labelId: var_labelId);
       case 66:
-        return Command_Devices();
+        var var_labelId = sse_decode_String(deserializer);
+        return Command_PurgeLabel(labelId: var_labelId);
       case 67:
+        return Command_Devices();
+      case 68:
         var var_deviceId = sse_decode_String(deserializer);
         var var_name = sse_decode_String(deserializer);
         return Command_RenameDevice(deviceId: var_deviceId, name: var_name);
-      case 68:
+      case 69:
         var var_deviceRowId = sse_decode_String(deserializer);
         return Command_RevokeDevice(deviceRowId: var_deviceRowId);
       default:
@@ -5170,6 +5178,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_lastAttemptFailed = sse_decode_bool(deserializer);
     var var_isOffline = sse_decode_bool(deserializer);
     var var_attachmentsNotOnDevice = sse_decode_u_32(deserializer);
+    var var_notesWithPicturesNotOnDevice = sse_decode_list_String(deserializer);
+    var var_stalledPictures = sse_decode_list_String(deserializer);
+    var var_lastStallAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     return Status(
       activity: var_activity,
       health: var_health,
@@ -5191,6 +5202,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       lastAttemptFailed: var_lastAttemptFailed,
       isOffline: var_isOffline,
       attachmentsNotOnDevice: var_attachmentsNotOnDevice,
+      notesWithPicturesNotOnDevice: var_notesWithPicturesNotOnDevice,
+      stalledPictures: var_stalledPictures,
+      lastStallAt: var_lastStallAt,
     );
   }
 
@@ -5867,20 +5881,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case Command_AttachmentBytes(hash: final hash):
         sse_encode_i_32(27, serializer);
         sse_encode_String(hash, serializer);
-      case Command_Phase():
+      case Command_TryPictureAgain(hash: final hash):
         sse_encode_i_32(28, serializer);
-      case Command_ServerInfo(baseUrl: final baseUrl):
+        sse_encode_String(hash, serializer);
+      case Command_Phase():
         sse_encode_i_32(29, serializer);
+      case Command_ServerInfo(baseUrl: final baseUrl):
+        sse_encode_i_32(30, serializer);
         sse_encode_String(baseUrl, serializer);
       case Command_CreateAccount(baseUrl: final baseUrl):
-        sse_encode_i_32(30, serializer);
+        sse_encode_i_32(31, serializer);
         sse_encode_String(baseUrl, serializer);
       case Command_Enrol(
         baseUrl: final baseUrl,
         apiKey: final apiKey,
         secret: final secret,
       ):
-        sse_encode_i_32(31, serializer);
+        sse_encode_i_32(32, serializer);
         sse_encode_String(baseUrl, serializer);
         sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
           apiKey,
@@ -5894,24 +5911,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         baseUrl: final baseUrl,
         apiKey: final apiKey,
       ):
-        sse_encode_i_32(32, serializer);
+        sse_encode_i_32(33, serializer);
         sse_encode_String(baseUrl, serializer);
         sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
           apiKey,
           serializer,
         );
       case Command_Open(appVersion: final appVersion):
-        sse_encode_i_32(33, serializer);
+        sse_encode_i_32(34, serializer);
         sse_encode_String(appVersion, serializer);
       case Command_SignOut():
-        sse_encode_i_32(34, serializer);
-      case Command_Passphrase():
         sse_encode_i_32(35, serializer);
+      case Command_Passphrase():
+        sse_encode_i_32(36, serializer);
       case Command_SetPassphrase(
         current: final current,
         passphrase: final passphrase,
       ):
-        sse_encode_i_32(36, serializer);
+        sse_encode_i_32(37, serializer);
         sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
           current,
           serializer,
@@ -5921,92 +5938,92 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           serializer,
         );
       case Command_RemovePassphrase(current: final current):
-        sse_encode_i_32(37, serializer);
+        sse_encode_i_32(38, serializer);
         sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
           current,
           serializer,
         );
       case Command_RestoreKeys():
-        sse_encode_i_32(38, serializer);
-      case Command_RecoveryKit():
         sse_encode_i_32(39, serializer);
-      case Command_ApiKeys():
+      case Command_RecoveryKit():
         sse_encode_i_32(40, serializer);
-      case Command_MintApiKey():
+      case Command_ApiKeys():
         sse_encode_i_32(41, serializer);
-      case Command_RevokeApiKey(keyId: final keyId):
+      case Command_MintApiKey():
         sse_encode_i_32(42, serializer);
+      case Command_RevokeApiKey(keyId: final keyId):
+        sse_encode_i_32(43, serializer);
         sse_encode_String(keyId, serializer);
       case Command_Status():
-        sse_encode_i_32(43, serializer);
-      case Command_Schedule():
         sse_encode_i_32(44, serializer);
-      case Command_Lifecycle(event: final event):
+      case Command_Schedule():
         sse_encode_i_32(45, serializer);
+      case Command_Lifecycle(event: final event):
+        sse_encode_i_32(46, serializer);
         sse_encode_lifecycle_event(event, serializer);
       case Command_TransferPass():
-        sse_encode_i_32(46, serializer);
-      case Command_HeldRows():
         sse_encode_i_32(47, serializer);
-      case Command_RetryHeld(recordId: final recordId):
+      case Command_HeldRows():
         sse_encode_i_32(48, serializer);
+      case Command_RetryHeld(recordId: final recordId):
+        sse_encode_i_32(49, serializer);
         sse_encode_String(recordId, serializer);
       case Command_Notices():
-        sse_encode_i_32(49, serializer);
-      case Command_AcknowledgeNotice(copyId: final copyId):
         sse_encode_i_32(50, serializer);
-        sse_encode_String(copyId, serializer);
-      case Command_KeepCopyContent(copyId: final copyId):
+      case Command_AcknowledgeNotice(copyId: final copyId):
         sse_encode_i_32(51, serializer);
         sse_encode_String(copyId, serializer);
-      case Command_KeepNote(copyId: final copyId):
+      case Command_KeepCopyContent(copyId: final copyId):
         sse_encode_i_32(52, serializer);
         sse_encode_String(copyId, serializer);
-      case Command_Settings():
+      case Command_KeepNote(copyId: final copyId):
         sse_encode_i_32(53, serializer);
-      case Command_SetSnapshotCadenceSeconds(seconds: final seconds):
+        sse_encode_String(copyId, serializer);
+      case Command_Settings():
         sse_encode_i_32(54, serializer);
+      case Command_SetSnapshotCadenceSeconds(seconds: final seconds):
+        sse_encode_i_32(55, serializer);
         sse_encode_u_32(seconds, serializer);
       case Command_MarkRecoveryKitSaved():
-        sse_encode_i_32(55, serializer);
-      case Command_SetNoteSort(sort: final sort):
         sse_encode_i_32(56, serializer);
+      case Command_SetNoteSort(sort: final sort):
+        sse_encode_i_32(57, serializer);
         sse_encode_box_autoadd_view_sort(sort, serializer);
       case Command_SetNoteLayout(layout: final layout):
-        sse_encode_i_32(57, serializer);
+        sse_encode_i_32(58, serializer);
         sse_encode_note_layout(layout, serializer);
       case Command_Labels():
-        sse_encode_i_32(58, serializer);
-      case Command_LabelsCarried(noteIds: final noteIds):
         sse_encode_i_32(59, serializer);
+      case Command_LabelsCarried(noteIds: final noteIds):
+        sse_encode_i_32(60, serializer);
         sse_encode_list_String(noteIds, serializer);
       case Command_LabelsMatching(query: final query):
-        sse_encode_i_32(60, serializer);
+        sse_encode_i_32(61, serializer);
         sse_encode_String(query, serializer);
       case Command_CreateLabel(name: final name):
-        sse_encode_i_32(61, serializer);
+        sse_encode_i_32(62, serializer);
         sse_encode_String(name, serializer);
       case Command_RenameLabel(labelId: final labelId, name: final name):
-        sse_encode_i_32(62, serializer);
+        sse_encode_i_32(63, serializer);
         sse_encode_String(labelId, serializer);
         sse_encode_String(name, serializer);
       case Command_TrashLabel(labelId: final labelId):
-        sse_encode_i_32(63, serializer);
-        sse_encode_String(labelId, serializer);
-      case Command_RestoreLabel(labelId: final labelId):
         sse_encode_i_32(64, serializer);
         sse_encode_String(labelId, serializer);
-      case Command_PurgeLabel(labelId: final labelId):
+      case Command_RestoreLabel(labelId: final labelId):
         sse_encode_i_32(65, serializer);
         sse_encode_String(labelId, serializer);
-      case Command_Devices():
+      case Command_PurgeLabel(labelId: final labelId):
         sse_encode_i_32(66, serializer);
-      case Command_RenameDevice(deviceId: final deviceId, name: final name):
+        sse_encode_String(labelId, serializer);
+      case Command_Devices():
         sse_encode_i_32(67, serializer);
+      case Command_RenameDevice(deviceId: final deviceId, name: final name):
+        sse_encode_i_32(68, serializer);
         sse_encode_String(deviceId, serializer);
         sse_encode_String(name, serializer);
       case Command_RevokeDevice(deviceRowId: final deviceRowId):
-        sse_encode_i_32(68, serializer);
+        sse_encode_i_32(69, serializer);
         sse_encode_String(deviceRowId, serializer);
     }
   }
@@ -7227,6 +7244,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.lastAttemptFailed, serializer);
     sse_encode_bool(self.isOffline, serializer);
     sse_encode_u_32(self.attachmentsNotOnDevice, serializer);
+    sse_encode_list_String(self.notesWithPicturesNotOnDevice, serializer);
+    sse_encode_list_String(self.stalledPictures, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.lastStallAt, serializer);
   }
 
   @protected

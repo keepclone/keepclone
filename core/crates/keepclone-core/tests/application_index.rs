@@ -20,9 +20,9 @@ use keepclone_document::{Document, LoroDocument, Note};
 use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
     CADENCE, DAY, Device, PNG_HEADER, Shell, TemporaryDatabase, TwoDevices,
-    a_note_behind_the_horizon, attach, cards, create_label, create_note,
-    open_view, pass, pass_ended, send, set_meta, status, sync, sync_as,
-    titled_note, transfer, type_body,
+    a_note_behind_the_horizon, attach, block_on, cards, create_label,
+    create_note, open_view, pass, pass_ended, send, set_meta, status, sync,
+    sync_as, titled_note, transfer, type_body,
 };
 
 /// The loop the schedule runs on.
@@ -259,6 +259,43 @@ fn a_steady_keystroke_decodes_no_note_row() {
 
     assert_eq!(rows, 0);
     assert_eq!(status(&mut shell).notes_with_pictures_owed, vec![owing]);
+}
+
+/// **With pictures missing, one of them stalled, a steady keystroke still
+/// decodes no note row**: the notes the status lists come from the query
+/// the count runs, and the stall from the engine's memory.
+#[test]
+fn a_steady_keystroke_with_pictures_missing_decodes_no_note_row() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let missing = titled_note(&mut there, "a holiday");
+    let stalled = attach(&mut there, &missing, 4, 3).hash;
+    let also_missing = titled_note(&mut there, "a birthday");
+    attach(&mut there, &also_missing, 4, 3);
+    pass(&mut there);
+    block_on(there.transfer_pass()).unwrap();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    devices.server.stall_body_of(&stalled);
+    let asked = Command::AttachmentBytes {
+        hash: stalled.clone(),
+    };
+    send(&mut shell, asked);
+    let typed = a_note(&mut shell, "typed");
+    open(&mut shell, &typed);
+    type_into(&mut shell, &typed, "x");
+
+    let rows = decoded(&mut shell, |shell| {
+        type_into(shell, &typed, "y");
+        type_into(shell, &typed, "z");
+    });
+
+    let after = status(&mut shell);
+    let mut listed = vec![missing, also_missing];
+    listed.sort();
+    assert_eq!(rows, 0);
+    assert_eq!(after.notes_with_pictures_not_on_device, listed);
+    assert_eq!(after.stalled_pictures, [stalled]);
 }
 
 /// **A keystroke reads no closed note**: every closed note's entry is

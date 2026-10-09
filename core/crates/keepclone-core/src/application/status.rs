@@ -90,6 +90,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             ),
         };
 
+        // Off every axis: a picture not here yet is not a fault, and the
+        // note naming it synced (ADR-0032 r2026-10-06). Read once, from
+        // the query the count has always run.
+        let missing = self.account.missing_attachments()?;
         Ok(Status {
             activity: self.sync.activity(now),
             health,
@@ -118,9 +122,13 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             is_stuck,
             last_attempt_failed,
             is_offline,
-            attachments_not_on_device: count(
-                self.account.attachments_not_on_device()?,
-            ),
+            attachments_not_on_device: count(missing.addresses.len()),
+            notes_with_pictures_not_on_device: missing
+                .notes
+                .into_iter()
+                .collect(),
+            stalled_pictures: missing.stalled.into_iter().collect(),
+            last_stall_at: missing.last_stall_at,
         })
     }
 

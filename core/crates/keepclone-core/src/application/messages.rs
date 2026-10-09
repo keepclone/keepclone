@@ -221,6 +221,22 @@ pub enum Command {
     AttachmentBytes {
         hash: String,
     },
+    /// Tries one picture again now: what a person's tap on a tile whose
+    /// download failed asks for (ADR-0032's 2026-10-06 revision). It
+    /// ends that picture's waits — one the account had nothing at yet,
+    /// one whose download stalled — and keeps their length, as
+    /// [`Command::SyncNow`] does for every picture, so one that fails
+    /// again waits twice as long for the schedule. Every other picture's
+    /// wait stands.
+    ///
+    /// Answers `Done` and asks nothing itself: the shell then sends
+    /// [`Command::AttachmentBytes`] for the picture, as it does to draw
+    /// it, and that download goes at once. A string that is not a
+    /// content address is refused as `AttachmentBytes` refuses it; an
+    /// address with no wait answers `Done` and changes nothing.
+    TryPictureAgain {
+        hash: String,
+    },
     /// Which of the three phases this device is in, as the last command
     /// settled it. It re-reads nothing: a secret store that changed
     /// under the process is a shell that restarted, and that sends
@@ -997,10 +1013,12 @@ pub enum CoreEvent {
     NoticeRaised {
         notice: Notice,
     },
-    /// A transfer pass landed the bytes of these pictures on this
-    /// device. One per step of the pass that landed a picture, naming
-    /// exactly what it landed, so a tile turns as its own picture
-    /// arrives; none for a step that landed nothing.
+    /// A transfer pass, or a drawing's [`Command::AttachmentBytes`],
+    /// landed the bytes of these pictures on this device. One per step
+    /// of the pass that landed a picture, and one per drawing's download
+    /// that did, naming exactly what it landed, so a tile turns as its
+    /// own picture arrives; none for a step or a download that landed
+    /// nothing.
     ///
     /// It names hashes and no note, because a tile is keyed on its hash
     /// and the same picture may be drawn on a card, in an editor and in
@@ -1367,7 +1385,34 @@ pub struct Status {
     /// a device on wifi with no route to a private server is connected
     /// and unreachable. Nothing feeds the core connectivity.
     pub is_offline: bool,
+    /// How many pictures the notes name that can still arrive on this
+    /// device and are not here yet. A picture that can never arrive is
+    /// not counted: one the account answered deleted with no bytes
+    /// here, and one whose bytes did not hash in this process. One the
+    /// account answered "not stored yet" is: this device cannot tell it
+    /// from one on its way (ADR-0014 §6). Off every axis, as the three
+    /// fields below are: health, severity, loudness, the remedy, `queued`
+    /// and `has_undelivered_work` do not move for a missing picture
+    /// (ADR-0032's 2026-10-06 revision).
     pub attachments_not_on_device: u32,
+    /// The notes naming a picture [`Status::attachments_not_on_device`]
+    /// counts, in note-id order, trashed ones included: what the sync
+    /// screen lists so a person finds the grey box. Empty when every
+    /// picture is here. Ids and no count per note, so the list moves
+    /// only when a note gains its first missing picture or loses its
+    /// last.
+    pub notes_with_pictures_not_on_device: Vec<String>,
+    /// The pictures among those counted whose last download stalled
+    /// after the server answered, by address in address order: what a
+    /// tile offers a retry on. A picture leaves the list when its bytes
+    /// land or no note names it any more. Kept in memory, so a process
+    /// that starts knows of none until a download stalls again.
+    pub stalled_pictures: Vec<String>,
+    /// When the latest of [`Status::stalled_pictures`] stalled, in Unix
+    /// millis; `None` while the list is empty. An instant, not an age, so
+    /// the status does not move with the clock (ADR-0032 §7). A tap on
+    /// *Sync now* or on a tile leaves it until that try fails or lands.
+    pub last_stall_at: Option<i64>,
 }
 
 /// One live note holding a picture the account refused as too large:

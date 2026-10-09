@@ -12,7 +12,7 @@ use keepclone_document::{
 };
 use keepclone_sync::wire::DEFAULT_MAX_BLOB_BYTES;
 use keepclone_sync::{
-    AccountState, BlobState, Carries, CheckpointPolicy, Downloaded,
+    AccountState, BlobState, Carries, CheckpointPolicy, Clock, Downloaded,
     FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS, Http, Method, PassOutcome,
     SyncError, TRANSFER_BUDGET_MILLIS, TransferStep,
 };
@@ -1415,6 +1415,256 @@ fn ending_the_waits_sends_no_picture_refused_as_too_large() {
     transfer(&mut device);
 
     assert_eq!(uploads_of(&account.server), 1, "marked, not sent again");
+}
+
+// ---- what is not on this device, and one picture tried again --------
+
+/// A laptop's picture on a note the phone has pulled and not downloaded,
+/// with the account answering bytes that do not hash to its address.
+/// Answers the phone, the note and the address.
+fn a_phone_handed_the_wrong_bytes(
+    account: &Account,
+) -> (Device, String, String) {
+    let mut laptop = account.device();
+    let note_id = laptop.create_note("a holiday");
+    let address = attach(&mut laptop, &note_id, b"the picture");
+    laptop.settle();
+    let mut phone = account.device();
+    phone.pass();
+    account.server.store_blob_at(&address, b"not those bytes");
+    (phone, note_id, address)
+}
+
+/// ADR-0032 r2026-10-06: a picture that can never arrive stays the
+/// tile's to say. Bytes that did not hash are refused for the process,
+/// so they are counted nowhere and name no note.
+#[test]
+fn a_picture_whose_bytes_did_not_hash_is_not_missing_for_the_process() {
+    let account = Account::new();
+    let (mut phone, _, address) = a_phone_handed_the_wrong_bytes(&account);
+    let before = phone.engine.blobs_not_on_device().unwrap();
+
+    transfer(&mut phone);
+    let after = phone.engine.blobs_not_on_device().unwrap();
+    transfer(&mut phone);
+    let later = phone.engine.blobs_not_on_device().unwrap();
+
+    assert_eq!(before.addresses.len(), 1);
+    assert!(!holds(&mut phone, &address));
+    assert!(after.addresses.is_empty(), "{after:?}");
+    assert!(after.notes.is_empty(), "{after:?}");
+    assert_eq!(later, after);
+    assert_eq!(phone.engine.attachments_not_on_device().unwrap(), 0);
+}
+
+/// A drawing that is handed the wrong bytes refuses them the same way.
+#[test]
+fn a_drawing_handed_bytes_that_did_not_hash_leaves_the_picture_uncounted() {
+    let account = Account::new();
+    let (mut phone, _, address) = a_phone_handed_the_wrong_bytes(&account);
+
+    download(&mut phone, &address);
+
+    let missing = phone.engine.blobs_not_on_device().unwrap();
+    assert!(missing.addresses.is_empty());
+    assert!(missing.notes.is_empty());
+}
+
+/// ADR-0014 §6: "not stored yet" cannot be told from "on its way", so a
+/// 404 stays counted and its note listed (RFC008's option a).
+#[test]
+fn a_picture_told_not_yet_is_counted_and_its_note_listed() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let note_id = laptop.create_note("a holiday");
+    let address = attach(&mut laptop, &note_id, b"the picture");
+    laptop.settle();
+    let mut phone = account.device();
+    phone.pass();
+
+    transfer(&mut phone);
+
+    let missing = phone.engine.blobs_not_on_device().unwrap();
+    assert_eq!(missing.addresses.into_iter().collect::<Vec<_>>(), [address]);
+    assert_eq!(missing.notes.into_iter().collect::<Vec<_>>(), [note_id]);
+    assert!(missing.stalled.is_empty());
+}
+
+/// Two notes naming one missing picture are both listed, and a note
+/// naming two missing pictures is listed once.
+#[test]
+fn every_note_naming_a_missing_picture_is_listed_once() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let first = laptop.create_note("a holiday");
+    let second = laptop.create_note("a birthday");
+    let shared = attach(&mut laptop, &first, b"the shared picture");
+    also_name(&mut laptop, &second, &shared);
+    attach(&mut laptop, &second, b"the second picture");
+    laptop.settle();
+    let mut phone = account.device_on_demand();
+    phone.pass();
+
+    let missing = phone.engine.blobs_not_on_device().unwrap();
+
+    let mut expected = vec![first, second];
+    expected.sort();
+    assert_eq!(missing.addresses.len(), 2);
+    assert_eq!(missing.notes.into_iter().collect::<Vec<_>>(), expected);
+}
+
+/// What a stall leaves on the answer: the address, and the clock read
+/// once the call gave up, not when it was sent.
+#[test]
+fn a_stall_names_its_picture_and_the_time_the_call_gave_up() {
+    let account = Account::new();
+    let (mut phone, address) = a_phone_owing_one_download(&account);
+    account.server.stall_body_of(&address);
+    let clock = account.clock.clone();
+    account
+        .server
+        .on_each_stall(move || clock.advance(2 * 60_000));
+
+    transfer(&mut phone);
+
+    let missing = phone.engine.blobs_not_on_device().unwrap();
+    let stalled: Vec<_> = missing.stalled.into_iter().collect();
+    assert_eq!(stalled, [address]);
+    assert_eq!(missing.last_stall_at, Some(account.clock.now_millis()));
+}
+
+/// The time is the last failed try's: Sync now ending the waits leaves
+/// it, and the stall that try meets moves it.
+#[test]
+fn a_second_stall_moves_the_time_and_ending_the_waits_does_not() {
+    let account = Account::new();
+    let (mut phone, address) = a_phone_owing_one_download(&account);
+    account.server.stall_body_of(&address);
+    transfer(&mut phone);
+    let first = phone.engine.blobs_not_on_device().unwrap().last_stall_at;
+    account.clock.advance(60_000);
+
+    phone.engine.end_picture_waits();
+    let after_the_tap = phone.engine.blobs_not_on_device().unwrap();
+    transfer(&mut phone);
+    let after_the_try = phone.engine.blobs_not_on_device().unwrap();
+
+    assert_eq!(after_the_tap.last_stall_at, first);
+    assert_eq!(
+        after_the_try.last_stall_at,
+        Some(account.clock.now_millis())
+    );
+    assert_ne!(after_the_try.last_stall_at, first);
+}
+
+/// Of two stalled pictures, the time said is the later stall's.
+#[test]
+fn the_time_said_is_the_latest_stall_among_the_pictures_still_missing() {
+    let account = Account::new();
+    let (mut phone, first, second) = a_phone_owing_two_downloads(&account);
+    account.server.stall_body_of(&first);
+    account.server.stall_body_of(&second);
+    let clock = account.clock.clone();
+    // Inside the pass's budget, so both are asked in one pass.
+    account.server.on_each_stall(move || clock.advance(10_000));
+
+    transfer(&mut phone);
+
+    let missing = phone.engine.blobs_not_on_device().unwrap();
+    assert_eq!(missing.stalled.len(), 2);
+    assert_eq!(missing.last_stall_at, Some(account.clock.now_millis()));
+}
+
+/// Bytes that land take the picture off the stalled list, and with the
+/// last one the time goes too.
+#[test]
+fn a_landed_download_takes_its_picture_off_the_stalled_list() {
+    let account = Account::new();
+    let (mut phone, address) = a_phone_owing_one_download(&account);
+    account.server.stall_body_of(&address);
+    transfer(&mut phone);
+    account.server.unstall_blobs();
+
+    phone.engine.end_picture_waits();
+    transfer(&mut phone);
+
+    let missing = phone.engine.blobs_not_on_device().unwrap();
+    assert!(holds(&mut phone, &address));
+    assert_eq!(missing, keepclone_sync::BlobsNotOnDevice::default());
+}
+
+/// A tap on one tile ends that picture's wait alone: the drawing asks
+/// for it at once, and every other stalled picture stays put off, for a
+/// drawing and for the schedule's pass alike.
+#[test]
+fn ending_one_pictures_wait_asks_for_it_and_leaves_the_others_put_off() {
+    let account = Account::new();
+    let (mut phone, first, second) = a_phone_owing_two_downloads(&account);
+    account.server.stall_body_of(&first);
+    account.server.stall_body_of(&second);
+    transfer(&mut phone);
+    account.server.unstall_blobs();
+    account.server.clear_requests();
+
+    phone.engine.end_picture_wait(&first).unwrap();
+    let tapped = download(&mut phone, &first);
+    let other = download(&mut phone, &second);
+    transfer(&mut phone);
+
+    assert!(matches!(tapped, Downloaded::Bytes(_)));
+    assert!(asked_for(&account.server, &first));
+    assert!(matches!(other, Downloaded::Ended(PassOutcome::Unreachable)));
+    assert!(!asked_for(&account.server, &second), "still put off");
+}
+
+/// The length is kept: a picture tried from its tile that stalls again
+/// waits twice its first put-off, as after Sync now.
+#[test]
+fn a_picture_tried_again_that_stalls_again_waits_twice_as_long() {
+    let account = Account::new();
+    let (mut phone, address) = a_phone_owing_one_download(&account);
+    account.server.stall_body_of(&address);
+    transfer(&mut phone);
+    phone.engine.end_picture_wait(&address).unwrap();
+    download(&mut phone, &address);
+    account.clock.advance(FIRST_STALL_WAIT_MILLIS);
+    account.server.clear_requests();
+    download(&mut phone, &address);
+    let asked_after_the_first_length = asked_for(&account.server, &address);
+
+    account.clock.advance(FIRST_STALL_WAIT_MILLIS);
+    account.server.clear_requests();
+    download(&mut phone, &address);
+
+    assert!(!asked_after_the_first_length);
+    assert!(asked_for(&account.server, &address));
+}
+
+/// A 404's wait ends too: the drawing that follows asks at once.
+#[test]
+fn ending_one_pictures_wait_ends_a_not_yet_wait_too() {
+    let account = Account::new();
+    let (mut laptop, mut phone, address) = a_phone_told_not_yet(&account);
+    transfer(&mut laptop);
+    account.server.clear_requests();
+    transfer(&mut phone);
+    let asked_inside_the_wait = asked_for(&account.server, &address);
+
+    phone.engine.end_picture_wait(&address).unwrap();
+    transfer(&mut phone);
+
+    assert!(!asked_inside_the_wait);
+    assert!(holds(&mut phone, &address));
+}
+
+#[test]
+fn ending_the_wait_of_a_string_that_is_not_an_address_is_refused() {
+    let account = Account::new();
+    let mut phone = account.device();
+
+    let ended = phone.engine.end_picture_wait("../sync/records");
+
+    assert!(matches!(ended, Err(SyncError::NotABlobAddress { .. })));
 }
 
 fn uploads_of(server: &FakeServer) -> usize {

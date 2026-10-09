@@ -3,8 +3,10 @@
 //! pass then ends as one no command interrupted; one pass in flight; a
 //! cancel on the way to the background; what a command that writes a
 //! note between two steps leaves; the transfer a person's *Sync now*
-//! makes due, with every picture's wait ended; and what a download whose
-//! body stalls leaves the status reading.
+//! makes due, with every picture's wait ended; what a download whose
+//! body stalls leaves the status reading; and what the status names of a
+//! picture not on this device, with one picture tried again from its
+//! tile.
 //!
 //! A call here is held by not polling it: the fake server answers the
 //! moment a call is polled, so a call not yet polled is one whose answer
@@ -16,9 +18,9 @@ mod two_devices;
 
 use keepclone_core::application::{
     Activity, Call, Command, CoreEvent, Failure, Health, LifecycleEvent, Note,
-    Operation, PassEnded, PassOutcome, Reply,
+    Operation, PassEnded, PassOutcome, Reply, Status,
 };
-use keepclone_sync::Method;
+use keepclone_sync::{LONGEST_WAIT_MILLIS, Method};
 use two_devices::{
     CADENCE, PNG_HEADER, Shell, TwoDevices, answer_every_call, attach,
     block_on, create_note, ended, lifecycle, pass, pass_ended, schedule, send,
@@ -770,6 +772,14 @@ fn a_picture_whose_body_stalls(
     devices: &TwoDevices,
     shell: &mut Shell,
 ) -> String {
+    a_note_whose_picture_stalls(devices, shell).1
+}
+
+/// [`a_picture_whose_body_stalls`], answering its note too.
+fn a_note_whose_picture_stalls(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> (String, String) {
     let mut there = devices.device();
     let theirs = titled_note(&mut there, "a holiday");
     let address = attach(&mut there, &theirs, 10, 10).hash;
@@ -777,7 +787,7 @@ fn a_picture_whose_body_stalls(
     block_on(there.transfer_pass()).unwrap();
     assert_eq!(sync(shell), PassOutcome::Completed);
     devices.server.stall_body_of(&address);
-    address
+    (theirs, address)
 }
 
 /// ADR-0032's 2026-10-06 revision: a stall is the picture's to say. The
@@ -844,8 +854,8 @@ fn a_stalled_transfer_clears_the_offline_an_unreachable_transfer_left() {
 
 /// A drawing's own download of a stalled picture is refused offline,
 /// and inside the stall's put-off the same with no request: the stall
-/// reaches no status through it. What the tile says of a stall is
-/// F153's.
+/// reaches no axis through it. The tile reads the stall from the
+/// status's `stalled_pictures`, not from this refusal.
 #[test]
 fn a_drawing_of_a_stalled_picture_is_refused_offline_and_asks_once() {
     let devices = TwoDevices::new();
@@ -869,4 +879,239 @@ fn a_drawing_of_a_stalled_picture_is_refused_offline_and_asks_once() {
     assert_eq!(again, offline);
     assert!(!asked_for(&devices, &address), "inside the put-off");
     assert!(!status(&mut shell).is_offline);
+}
+
+// ---- what the status says of a missing picture, and one tried again -----
+
+/// The axes a missing picture must not move (ADR-0032 r2026-10-06): what
+/// a status says about the device and its outbound work.
+fn axes(status: &Status) -> impl PartialEq + std::fmt::Debug {
+    (
+        status.health,
+        status.loudness,
+        status.severity,
+        status.remedy,
+        status.systemic_remedy,
+        status.queued,
+        status.has_undelivered_work,
+    )
+}
+
+/// What the screen names: the note to open, the picture to retry on its
+/// tile, and when the last try failed. Read beside the count, from the
+/// same answer; and none of it moves an axis — the status with the
+/// picture here reads the same on every one.
+#[test]
+fn a_missing_picture_names_its_note_and_its_stall_and_moves_no_axis() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let (note_id, address) = a_note_whose_picture_stalls(&devices, &mut shell);
+    let missing = status(&mut shell);
+    let clock = devices.clock.clone();
+    devices
+        .server
+        .on_each_stall(move || clock.advance(2 * 60_000));
+
+    transfer(&mut shell);
+    let gave_up_at = devices.clock.millis();
+    let stalled = status(&mut shell);
+    devices.server.unstall_blobs();
+    sync_now(&mut shell);
+    transfer(&mut shell);
+    let here = status(&mut shell);
+
+    assert_eq!(missing.attachments_not_on_device, 1);
+    assert_eq!(
+        missing.notes_with_pictures_not_on_device,
+        std::slice::from_ref(&note_id)
+    );
+    assert!(missing.stalled_pictures.is_empty());
+    assert_eq!(missing.last_stall_at, None);
+    assert_eq!(stalled.notes_with_pictures_not_on_device, [note_id]);
+    assert_eq!(stalled.stalled_pictures, [address]);
+    assert_eq!(stalled.last_stall_at, Some(gave_up_at));
+    assert_eq!(here.attachments_not_on_device, 0);
+    assert!(here.notes_with_pictures_not_on_device.is_empty());
+    assert!(here.stalled_pictures.is_empty());
+    assert_eq!(here.last_stall_at, None);
+    assert_eq!(axes(&missing), axes(&here));
+    assert_eq!(axes(&stalled), axes(&here));
+    assert_eq!(stalled.health, Health::Healthy);
+}
+
+/// RFC008, option a: a picture the account never stores is "not yet"
+/// for as long as it is asked (ADR-0014 §6), so its note stays listed
+/// and the picture counted however long the waits have grown. A change
+/// that stops counting it after some number of waits turns this red.
+#[test]
+fn a_picture_never_stored_stays_counted_after_the_longest_waits() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let theirs = titled_note(&mut there, "a holiday");
+    let address = attach(&mut there, &theirs, 10, 10).hash;
+    pass(&mut there);
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    sync(&mut shell);
+    transfer(&mut shell);
+
+    let mut asked = Vec::new();
+    for _ in 0..10 {
+        devices.clock.advance(LONGEST_WAIT_MILLIS);
+        devices.server.clear_requests();
+        transfer(&mut shell);
+        asked.push(asked_for(&devices, &address));
+    }
+
+    let after = status(&mut shell);
+    assert_eq!(asked, [true; 10], "asked each time its wait ran out");
+    assert_eq!(after.attachments_not_on_device, 1);
+    assert_eq!(after.notes_with_pictures_not_on_device, [theirs]);
+    assert!(after.stalled_pictures.is_empty());
+    assert_eq!(after.health, Health::Healthy);
+}
+
+/// Two notes whose pictures both stall, the newer note's first. Answers
+/// the two addresses, the newer note's first.
+fn two_pictures_whose_bodies_stall(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> (String, String) {
+    let mut there = devices.device();
+    let older = titled_note(&mut there, "a holiday");
+    let first = attach(&mut there, &older, 10, 10).hash;
+    devices.clock.advance(60_000);
+    let newer = titled_note(&mut there, "a birthday");
+    let second = attach(&mut there, &newer, 10, 10).hash;
+    pass(&mut there);
+    block_on(there.transfer_pass()).unwrap();
+    sync(shell);
+    devices.server.stall_body_of(&first);
+    devices.server.stall_body_of(&second);
+    transfer(shell);
+    devices.server.unstall_blobs();
+    (second, first)
+}
+
+fn drawing(address: &str) -> Command {
+    Command::AttachmentBytes {
+        hash: address.to_owned(),
+    }
+}
+
+/// The tap on a tile: the picture's wait ends and the drawing that
+/// follows asks at once; another stalled picture's wait stands, for its
+/// own drawing and for the schedule's transfer.
+#[test]
+fn trying_one_picture_again_lets_its_drawing_ask_and_leaves_the_others() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let (tapped, other) = two_pictures_whose_bodies_stall(&devices, &mut shell);
+    devices.server.clear_requests();
+    let inside_the_wait = send(&mut shell, drawing(&tapped));
+    let asked_inside_the_wait = asked_for(&devices, &tapped);
+
+    let tried = send(
+        &mut shell,
+        Command::TryPictureAgain {
+            hash: tapped.clone(),
+        },
+    );
+    let drawn = send(&mut shell, drawing(&tapped));
+    let asked = asked_for(&devices, &tapped);
+    devices.server.clear_requests();
+    let other_drawn = send(&mut shell, drawing(&other));
+    transfer(&mut shell);
+
+    let offline = Reply::Refused {
+        failure: Failure::Offline,
+    };
+    assert_eq!(inside_the_wait, offline);
+    assert!(!asked_inside_the_wait);
+    assert_eq!(tried, Reply::Done);
+    assert!(matches!(drawn, Reply::Bytes { .. }), "{drawn:?}");
+    assert!(asked);
+    assert_eq!(other_drawn, offline);
+    assert!(!asked_for(&devices, &other), "its wait stands");
+    assert_eq!(status(&mut shell).stalled_pictures, [other]);
+}
+
+/// A string that is not an address is refused as a drawing of it is; an
+/// address with no wait answers `Done`, asks nothing and moves nothing.
+#[test]
+fn trying_again_answers_as_a_drawing_and_does_nothing_without_a_wait() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let (_, address) = a_note_whose_picture_stalls(&devices, &mut shell);
+    let not_an_address = "../sync/records".to_owned();
+    let before = status(&mut shell);
+    devices.server.clear_requests();
+
+    let refused = send(
+        &mut shell,
+        Command::TryPictureAgain {
+            hash: not_an_address.clone(),
+        },
+    );
+    let drawn = send(&mut shell, drawing(&not_an_address));
+    let (no_wait, events) =
+        send_as(&mut shell, 9, Command::TryPictureAgain { hash: address });
+
+    assert!(matches!(refused, Reply::Refused { .. }), "{refused:?}");
+    assert_eq!(refused, drawn);
+    assert_eq!(no_wait, Reply::Done);
+    assert!(events.is_empty(), "{events:?}");
+    assert!(devices.server.blob_requests().is_empty());
+    assert_eq!(status(&mut shell), before);
+}
+
+/// A drawing's download that lands the bytes says so as a pass does, so
+/// every other tile of the picture loads again: one arrival naming it,
+/// before the status.
+#[test]
+fn a_drawing_that_lands_a_picture_raises_one_arrival_naming_it() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let address = a_picture_whose_body_stalls(&devices, &mut shell);
+    devices.server.unstall_blobs();
+
+    let (reply, events) = send_as(&mut shell, 9, drawing(&address));
+
+    let arrived = CoreEvent::AttachmentsArrived {
+        hashes: vec![address],
+    };
+    assert!(matches!(reply, Reply::Bytes { .. }), "{reply:?}");
+    let arrivals: Vec<&CoreEvent> = events
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::AttachmentsArrived { .. }))
+        .collect();
+    assert_eq!(arrivals, [&arrived], "{events:?}");
+    assert_eq!(events.last(), Some(&CoreEvent::StatusChanged), "{events:?}");
+}
+
+/// A drawing's download that lands nothing raises no arrival: a stall,
+/// and a picture the account has not stored.
+#[test]
+fn a_drawing_that_lands_nothing_raises_no_arrival() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let stalled = a_picture_whose_body_stalls(&devices, &mut shell);
+    let mut there = devices.device();
+    let theirs = titled_note(&mut there, "a birthday");
+    let never_sent = attach(&mut there, &theirs, 10, 10).hash;
+    pass(&mut there);
+    sync(&mut shell);
+
+    let (stall, stall_events) = send_as(&mut shell, 9, drawing(&stalled));
+    let (not_yet, not_yet_events) =
+        send_as(&mut shell, 10, drawing(&never_sent));
+
+    let arrived = |events: &[CoreEvent]| {
+        events
+            .iter()
+            .any(|event| matches!(event, CoreEvent::AttachmentsArrived { .. }))
+    };
+    assert!(matches!(stall, Reply::Refused { .. }), "{stall:?}");
+    assert!(matches!(not_yet, Reply::Refused { .. }), "{not_yet:?}");
+    assert!(!arrived(&stall_events), "{stall_events:?}");
+    assert!(!arrived(&not_yet_events), "{not_yet_events:?}");
 }

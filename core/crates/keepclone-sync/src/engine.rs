@@ -15,7 +15,7 @@ use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
 use crate::apply::Reader;
-use crate::blobs::{self, BlobState, Undelivered};
+use crate::blobs::{self, BlobState, BlobsNotOnDevice, Undelivered};
 use crate::changed_records::{self, NoteChanges};
 use crate::checked::Writing;
 use crate::header::RecordType;
@@ -29,7 +29,7 @@ use crate::status::{
     QuarantineDetail, SyncStatus,
 };
 use crate::store::{self, RecordRow};
-use crate::transfer::{TransferMoved, TransferPlan, Wait};
+use crate::transfer::{Stall, TransferMoved, TransferPlan, Wait};
 use crate::wire::RowKind;
 
 /// Where the server is, who this device is to it, and how long an edit
@@ -447,9 +447,10 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     /// full copy waits for (ADR-0014 §8).
     pub(crate) pulled_to_end: bool,
     pub(crate) wanted_blobs: BTreeMap<String, Wait>,
-    /// Addresses whose download body stalled, and when to ask again.
-    /// Apart from `wanted_blobs`, so a stall never promotes an address.
-    pub(crate) stalled_blobs: BTreeMap<String, Wait>,
+    /// Addresses whose download body stalled, when to ask again, and
+    /// when the stall was. Apart from `wanted_blobs`, so a stall never
+    /// promotes an address.
+    pub(crate) stalled_blobs: BTreeMap<String, Stall>,
     /// Addresses whose bytes came back and did not hash to them. Kept
     /// for this process only, since the next one may reach a server that
     /// has been repaired.
@@ -981,12 +982,25 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// How many pictures the notes on this device name that can still
-    /// arrive: no bytes here, and not answered deleted by the account, as
-    /// a card leaves such a picture out. What a sync screen says. A
-    /// closed note is read from the device's index, and the note a shell
-    /// holds open from the copy its keystrokes keep rather than decoded
-    /// from its row, whose decode grows with every change the note holds.
+    /// arrive: [`SyncEngine::blobs_not_on_device`]'s addresses, counted.
     pub fn attachments_not_on_device(&mut self) -> Result<usize, SyncError> {
+        Ok(self.blobs_not_on_device()?.addresses.len())
+    }
+
+    /// The pictures the notes on this device name that can still arrive,
+    /// the notes naming them, and which of them stalled and when: what a
+    /// sync screen says. One that can never arrive is left out — answered
+    /// deleted by the account with no bytes here, as a card leaves it
+    /// out, or refused in this process for bytes that did not hash — so
+    /// it names no note either; its tile says it.
+    ///
+    /// A closed note is read from the device's index, and the note a
+    /// shell holds open from the copy its keystrokes keep rather than
+    /// decoded from its row, whose decode grows with every change the
+    /// note holds. The stalls are this engine's memory: no read.
+    pub fn blobs_not_on_device(
+        &mut self,
+    ) -> Result<BlobsNotOnDevice, SyncError> {
         let walker = Walker {
             peer: self.peer,
             rows: &self.note_rows,
@@ -994,7 +1008,25 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             kept: Some(&self.kept),
             fills: true,
         };
-        note_index::walked(&mut self.storage, walker, blobs::not_on_device)
+        let mut missing = note_index::walked(
+            &mut self.storage,
+            walker,
+            blobs::not_on_device,
+        )?;
+        missing.retain(|address, _| !self.refused_blobs.contains(address));
+        let stalls: Vec<(&String, i64)> = missing
+            .keys()
+            .filter_map(|address| {
+                let stall = self.stalled_blobs.get(address)?;
+                Some((address, stall.stalled_at))
+            })
+            .collect();
+        Ok(BlobsNotOnDevice {
+            stalled: stalls.iter().map(|(at, _)| (*at).clone()).collect(),
+            last_stall_at: stalls.iter().map(|(_, when)| *when).max(),
+            notes: missing.values().flatten().cloned().collect(),
+            addresses: missing.into_keys().collect(),
+        })
     }
 
     /// What this device still owes the account, refused pictures

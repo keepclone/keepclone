@@ -24,8 +24,8 @@ use keepclone_document::{
     AttachmentRef, Document, Edit, MetaKey, MetaValue, Note,
 };
 use keepclone_sync::{
-    Answer, BlobState, Clock, DownloadStart, Downloaded, Http, Request,
-    SyncError, TransferStep, Undelivered,
+    Answer, BlobState, BlobsNotOnDevice, Clock, DownloadStart, Downloaded,
+    Http, Request, SyncError, TransferStep, Undelivered,
 };
 
 use super::{
@@ -102,6 +102,38 @@ impl From<Undelivered> for UndeliveredAttachments {
         Self {
             owed: undelivered.owed,
             too_large: undelivered.too_large,
+        }
+    }
+}
+
+/// The pictures the notes name that can still arrive on this device, and
+/// what a sync screen says of them, read in one go: the count, the notes
+/// to list, the ones whose download stalled and when the latest did.
+///
+/// A picture that can never arrive is in none of it — the account
+/// answered it deleted and this device holds no bytes, or its bytes did
+/// not hash in this process — and one the account answered "not stored
+/// yet" is in all of it: this device cannot tell that from one on its way
+/// (ADR-0014 §6).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AttachmentsNotOnDevice {
+    /// Every such picture, by address.
+    pub addresses: BTreeSet<String>,
+    /// Every note naming one of them, by id, trashed ones included.
+    pub notes: BTreeSet<String>,
+    /// Those whose last download stalled after the server answered.
+    pub stalled: BTreeSet<String>,
+    /// When the latest of [`Self::stalled`] stalled, in Unix millis.
+    pub last_stall_at: Option<i64>,
+}
+
+impl From<BlobsNotOnDevice> for AttachmentsNotOnDevice {
+    fn from(missing: BlobsNotOnDevice) -> Self {
+        Self {
+            addresses: missing.addresses,
+            notes: missing.notes,
+            stalled: missing.stalled,
+            last_stall_at: missing.last_stall_at,
         }
     }
 }
@@ -361,6 +393,17 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         self.engine.end_picture_waits();
     }
 
+    /// Ends one picture's waits, keeping their length: what a person's
+    /// tap on its tile asks for. The drawing that follows asks for it at
+    /// once; every other picture waits as it did. A string that is not a
+    /// content address is refused, as a drawing of it is.
+    pub fn end_picture_wait(
+        &mut self,
+        address: &str,
+    ) -> Result<(), AccountError> {
+        Ok(self.engine.end_picture_wait(address)?)
+    }
+
     /// What a step moved, the open notes naming it marked, and where the
     /// pass stands.
     fn stepped(
@@ -494,11 +537,21 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     }
 
     /// How many pictures the notes on this device name that can still
-    /// arrive: no bytes here, and not answered deleted by the account, as
-    /// a card leaves such a picture out. What a sync screen says. A
+    /// arrive: [`Account::missing_attachments`]' addresses, counted. A
     /// count, because an entry carries no size.
     pub fn attachments_not_on_device(&mut self) -> Result<usize, AccountError> {
         Ok(self.engine.attachments_not_on_device()?)
+    }
+
+    /// The pictures the notes on this device name that can still arrive,
+    /// the notes naming them, and which stalled and when: what a sync
+    /// screen says, from the one query the count runs and the engine's
+    /// memory of its stalls. A picture the account answered deleted with
+    /// no bytes here, and one whose bytes did not hash, are left out.
+    pub fn missing_attachments(
+        &mut self,
+    ) -> Result<AttachmentsNotOnDevice, AccountError> {
+        Ok(self.engine.blobs_not_on_device()?.into())
     }
 
     fn open_held(&mut self, sealed: &[u8]) -> Result<Vec<u8>, AccountError> {

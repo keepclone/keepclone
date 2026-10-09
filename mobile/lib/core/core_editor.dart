@@ -108,4 +108,11 @@ extension CoreEditor on CoreClient {
       _ => null,
     },
   );
+
+  /// Ends the wait on one picture whose download failed, so the next
+  /// [attachmentBytes] for it asks the account at once: a person's tap
+  /// on the picture's tile. Every other picture keeps its wait. It asks
+  /// nothing itself; the tile then loads the picture again.
+  Future<void> tryPictureAgain(String hash) =>
+      doing(Command.tryPictureAgain(hash: hash));
 }

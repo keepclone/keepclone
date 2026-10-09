@@ -88,6 +88,9 @@ the editor:
   HoldCaret(id, at)     -> CaretHeld { anchor_id }
   ResolveCaret(id, tok) -> CaretAt { at }
   AttachmentBytes(hash) -> Bytes { bytes }
+  TryPictureAgain(hash) -> Done: that picture's waits ended, keeping
+                           their length, so the next AttachmentBytes
+                           asks at once; every other wait stands
 the account:
   SyncPass              -> Accepted, at once; its end is the event
                            PassFinished { command_id, ended }
@@ -912,9 +915,19 @@ attach refuses a picture over the server's cap before sealing it:
   and its read is no attempt")
 AttachmentBytes is a command and not an Operation:
   it reads, may download, and changes no note; a download answered
-  deleted moves the cards and the open note that name the picture, and
-  every download's answer restates the status, since stored bytes and
-  a deletion learnt each take a picture out of the count
+  deleted moves the cards and the open note that name the picture, a
+  download that lands the bytes raises AttachmentsArrived for them,
+  and every download's answer restates the status, since stored bytes
+  and a deletion learnt each take a picture out of the count
+TryPictureAgain is a command beside it, and asks nothing itself:
+  a person's tap on a tile whose download failed. It ends that one
+  picture's waits — a 404's and a stall's — as SyncNow ends every
+  picture's (ADR-0032's 2026-10-06 revision), and the tile's next
+  AttachmentBytes is the download, parked as any drawing's is. A
+  second message carrying both would fork the tile's one load path.
+  A string that is not an address is refused as AttachmentBytes
+  refuses it; an address with no wait answers Done and changes
+  nothing
 Undo and Redo are commands and not Operations:
   they are session-level, and an Operation is what a keystroke maps to
 ```
@@ -1355,9 +1368,11 @@ severity:   Local | Systemic                  whose problem it is
 remedy:     None | SyncNow | UpdateTheApp | FreeSpace | Report
 counts:     queued, held_count, quarantined_count,
             attachments_not_on_device, notes_waiting_for_room,
-            notes_with_pictures_too_large, notes_with_pictures_owed
+            notes_with_pictures_too_large, notes_with_pictures_owed,
+            notes_with_pictures_not_on_device, stalled_pictures
 facts:      account_state, has_undelivered_work, last_synced_at,
-            is_stale, is_stuck, last_attempt_failed, is_offline
+            is_stale, is_stuck, last_attempt_failed, is_offline,
+            last_stall_at
 ```
 
 **A pass, flush or transfer refused with an error is a failed
@@ -1420,8 +1435,8 @@ permanent and said on the picture: a status failing over it would offer
 a sync that moves nothing. A full account is its own broken state. A
 download whose body stalled moves neither axis: the server answered,
 so the trouble is that picture's (ADR-0032, 2026-10-06); it waits out
-its put-off, and the screen's line of pictures not on this device
-counts it.
+its put-off, the screen's line of pictures not on this device counts
+it, and `stalled_pictures` names it (below).
 
 **A picture refused as too large is named, and moves no axis.** Its note
 synced, so
@@ -1498,6 +1513,51 @@ note names lives only in its document.
   `queued` do not read it; `has_undelivered_work` already says a
   picture is owed, and says it as a bool.
 
+**A picture not on this device names its note, and moves no axis
+either** ([ADR-0032](../../../doc/adr/0032-what-the-app-says-about-sync.md)'s
+2026-10-06 revision: no surface says "synced" while a picture that can
+still arrive is missing). Three fields answer "does this device have
+everything" beside the count, read off the one answer the count comes
+from (`Account::missing_attachments`, `SyncEngine::blobs_not_on_device`):
+
+```yaml
+notes_with_pictures_not_on_device:  the notes naming a picture the
+    count counts, in note-id order, trashed ones included: what the
+    sync screen lists so a person finds the grey box
+stalled_pictures:  those pictures whose last download stalled after
+    the server answered, in address order: what a tile offers a retry
+    on. A picture leaves it when its bytes land or no note names it
+last_stall_at:  when the latest of them stalled, in Unix millis; None
+    while the list is empty
+```
+
+- **A picture that can never arrive is in none of them, nor in the
+  count**: one the account answered deleted that this device holds no
+  bytes for (`attachments.md`, "A picture the account deleted is drawn
+  nowhere"), and one whose bytes did not hash, refused for the rest of
+  the process. A picture the account answered "not stored yet" is in
+  all of them: a device cannot tell it from one on its way
+  (`attachments.md`, "A picture that never reaches the account keeps
+  other devices off synced").
+- **An instant, never an age.** `last_stall_at` moves when a download
+  stalls and goes when the last stalled picture lands; the screen
+  works out "tried 5 minutes ago" on its own clock (ADR-0032 §7). A
+  person's *Sync now* or tile retry moves the stall's wait and not its
+  instant, so the instant stays the last failed try's until the next
+  one fails or lands.
+- **In memory, as the stall's wait is.** A restarted app knows of no
+  stall until a download stalls again; the count and the notes come
+  back from the first status.
+- **The same query, no second read.** The notes come from the rows the
+  count's query already reads (each address with its `record_id`) and
+  from the notes it already reads apart; the stalls from the engine's
+  memory. So the guard below holds a keystroke with pictures missing to
+  zero note rows decoded too.
+- **Off every axis.** Health, severity, loudness, the remedy, `queued`,
+  `has_undelivered_work` and the badge read none of the four; the shell
+  moves the healthy idle headline and glyph off the check with the
+  count alone, after what is owed outward.
+
 **"Last synced" is the last pull that drained, not the last whole
 pass.** ADR-0032 §6 asks the inbound question — since when may this
 device not be seeing other devices' changes — and the sync cursor
@@ -1530,7 +1590,8 @@ themselves: a pull writes no `blobs` row, so what a note names lives
 only in its document. The count therefore reads what every note names,
 less the addresses the account answered deleted that this device holds
 no bytes for (`attachments.md`, "A picture the account deleted is drawn
-nowhere").
+nowhere") and those whose bytes did not hash; the notes the status
+lists beside it, and the stalled pictures, come from the same read.
 **It must not decode the open note's row.** That row keeps every change
 since the note was last compacted, and an open note is never compacted, so it
 grows with every keystroke of the session. Loro's decode costs per
@@ -1567,9 +1628,11 @@ keystroke, the count its status runs included, to zero note rows
 decoded. What the account's size adds is not a decode, and not a walk
 either: the count is a query over the addresses the notes name, and a
 view re-reads only the notes written since it was drawn ("What a
-reprojection costs"). `attachments.rs` holds the count, the owed list
-and the refused list to what a walk of every note answers, on an
-account holding each kind of note a query could miss.
+reprojection costs"). `attachments.rs` holds the count, the notes
+naming a missing picture, the owed list and the refused list to what a
+walk of every note answers, on an account holding each kind of note a
+query could miss; `application_index.rs` holds a keystroke with
+pictures missing, one of them stalled, to zero note rows decoded.
 
 ### A tick reads the open note from the kept copy
 
@@ -2264,7 +2327,9 @@ NoticeRaised { notice }:
 AttachmentsArrived { hashes }:
   one per step of a transfer pass that landed a picture, refused
   passes included, naming exactly the hash it landed; none for a step
-  that landed nothing
+  that landed nothing. And one per drawing's AttachmentBytes whose
+  download landed the bytes, naming that hash, after that answer's
+  view and note events and before its StatusChanged
 PassFinished { command_id, ended }:
   exactly one per SyncPass, SyncNow or TransferPass answered Accepted and not
   coalesced, a cancelled one included, naming that command; the last
@@ -2366,7 +2431,12 @@ not seal is `Delivered` before its bytes arrive and after. So it is said
 by the step that landed it, in `AttachmentsArrived`, by hash and with
 no note id — a tile is keyed on its hash, and the same picture may be
 drawn on a card, in an editor and in a viewer at once. A `NoteChanged`
-for it would redraw an editor that did not move.
+for it would redraw an editor that did not move. **A drawing's own
+download says it too**: a tile's load that failed stays failed in the
+shell's image cache until an arrival names its hash, so after a person
+tries a picture again from the editor, the card behind it would keep
+its grey box for the life of the process if only a pass could say the
+bytes came.
 
 **A transfer pass refused with an error still announces what it
 moved.** Each upload's confirmation, each 413's mark and each

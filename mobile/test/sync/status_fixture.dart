@@ -31,6 +31,9 @@ Status aStatus({
   bool lastAttemptFailed = false,
   bool isOffline = false,
   int attachmentsNotOnDevice = 0,
+  List<String> notesWithPicturesNotOnDevice = const [],
+  List<String> stalledPictures = const [],
+  int? lastStallAt,
 }) => Status(
   activity: activity,
   health: health,
@@ -53,6 +56,9 @@ Status aStatus({
   lastAttemptFailed: lastAttemptFailed,
   isOffline: isOffline,
   attachmentsNotOnDevice: attachmentsNotOnDevice,
+  notesWithPicturesNotOnDevice: notesWithPicturesNotOnDevice,
+  stalledPictures: stalledPictures,
+  lastStallAt: lastStallAt,
 );
 
 /// A held row, with the reason and the retry a test is about.

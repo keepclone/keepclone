@@ -1517,6 +1517,34 @@ fn a_picture_not_stored_yet_is_still_counted() {
     assert_eq!(status(&mut shell).attachments_not_on_device, 1);
 }
 
+/// The notes the sync screen lists follow the count: a note whose only
+/// missing picture the account deleted is not listed once that is
+/// learnt, and a note with a picture still to come stays.
+#[test]
+fn a_note_naming_only_a_deleted_picture_is_not_listed() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let coming = titled_note(&mut there, "a birthday");
+    attach(&mut there, &coming, 10, 10);
+    let gone = titled_note(&mut there, "a holiday");
+    let deleted = attach(&mut there, &gone, 10, 10).hash;
+    pass(&mut there);
+    block_on(there.transfer_pass()).unwrap();
+    devices.server.delete_blob(&deleted);
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    let before = status(&mut shell).notes_with_pictures_not_on_device;
+
+    send(&mut shell, Command::AttachmentBytes { hash: deleted });
+
+    let after = status(&mut shell);
+    let mut both = vec![coming.clone(), gone];
+    both.sort();
+    assert_eq!(before, both);
+    assert_eq!(after.notes_with_pictures_not_on_device, [coming]);
+    assert_eq!(after.attachments_not_on_device, 1);
+}
+
 /// A drawing that stores the bytes says the status moved in its answer:
 /// the count is one lower from then, not from the next pass.
 #[test]

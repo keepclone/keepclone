@@ -233,6 +233,19 @@ impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
 }
 
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
+    /// [`Command::TryPictureAgain`]: one picture's waits ended, so the
+    /// drawing the shell sends next asks for it at once. Served now and
+    /// never parked, since it sends nothing itself; it moves no status
+    /// field, so nothing is restated.
+    pub(super) fn try_picture_again(&mut self, address: &str) -> Reply {
+        match self.account.end_picture_wait(address) {
+            Ok(()) => Reply::Done,
+            Err(error) => Reply::Refused {
+                failure: refusal(error),
+            },
+        }
+    }
+
     /// Every call something still waits on, by ticket. A binding holding
     /// a call of another ticket holds a cancelled one's, and drops it.
     pub fn calls_in_flight(&self) -> Vec<u64> {
@@ -303,6 +316,12 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// bytes stored and a deletion learnt each take a picture out of the
     /// count of those not on this device, and nothing else would say so
     /// until the next command or pass.
+    ///
+    /// **Bytes it landed raise [`CoreEvent::AttachmentsArrived`]**, as a
+    /// transfer step's do, before the status: every other tile of the
+    /// picture — the card behind the editor whose load failed — asks
+    /// again only on that event, and a retry from the tile lands its
+    /// bytes here and not in a pass.
     fn command_arrived(
         &mut self,
         parked: u64,
@@ -334,6 +353,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                     .attachment_bytes_answered(&address, sent_at, answer);
                 if matches!(answered, Err(AccountError::BlobDeleted { .. })) {
                     events = self.deletion_learnt();
+                }
+                if answered.is_ok() {
+                    events.push(CoreEvent::AttachmentsArrived {
+                        hashes: vec![address],
+                    });
                 }
                 events.extend(self.restate());
                 bytes_reply(answered)

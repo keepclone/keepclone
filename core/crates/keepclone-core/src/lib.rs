@@ -35,10 +35,11 @@ mod storage;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use account::{
     Account, AccountError, AccountStatus, ApiKeyListing, AttachmentStanding,
-    DeletedForever, DeviceListing, ForkNotice, KeptCopy, KeptNote, LabelPurge,
-    MintedApiKey, NoteChanges, NoteListing, NoteMove, NoteOperation, PassMoved,
-    RecoveryKit, ServerConfig, SettingValue, SystemClock, TransferMoved,
-    TransferOutcome, UndeliveredAttachments,
+    AttachmentsNotOnDevice, DeletedForever, DeviceListing, ForkNotice,
+    KeptCopy, KeptNote, LabelPurge, MintedApiKey, NoteChanges, NoteListing,
+    NoteMove, NoteOperation, PassMoved, RecoveryKit, ServerConfig,
+    SettingValue, SystemClock, TransferMoved, TransferOutcome,
+    UndeliveredAttachments,
 };
 
 /// What [`Account`] itself speaks in, for a caller holding one directly

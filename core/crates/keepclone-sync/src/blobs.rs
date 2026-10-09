@@ -33,7 +33,7 @@
 //!
 //! Every function here runs inside a transaction the caller holds.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keepclone_crypto::blob_envelope::is_address;
 use keepclone_storage::rusqlite::{Connection, OptionalExtension, Row, params};
@@ -271,6 +271,30 @@ pub struct Undelivered {
     /// Sealed here and refused by the account as past its per-blob
     /// ceiling. No pass sends these again on its own.
     pub too_large: BTreeSet<String>,
+}
+
+/// The pictures the notes name that can still arrive on this device, the
+/// notes naming them, and which of them stalled the last time they were
+/// asked for. What a sync screen says of "does this device have
+/// everything".
+///
+/// Addresses, ids and one instant, and no figure that moves with the
+/// clock: it rides on a status compared by value (ADR-0032 §7).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlobsNotOnDevice {
+    /// No bytes here, not answered deleted by the account, and not
+    /// refused for bytes that did not hash: the pictures that can still
+    /// arrive. One a 404 answered stays here, since "not stored yet"
+    /// cannot be told from "on its way" (ADR-0014 §6).
+    pub addresses: BTreeSet<String>,
+    /// Every note naming one of [`Self::addresses`], once each.
+    pub notes: BTreeSet<String>,
+    /// Those of [`Self::addresses`] whose last download stalled after
+    /// the server answered, and has not landed since.
+    pub stalled: BTreeSet<String>,
+    /// When the latest of [`Self::stalled`] stalled; `None` while none
+    /// did.
+    pub last_stall_at: Option<i64>,
 }
 
 /// Every pending row, refused ones included, in one read: what a note's
@@ -650,10 +674,10 @@ fn addresses_other_notes_name(
         .collect())
 }
 
-/// How many pictures the notes on this device name, this device holds no
+/// The pictures the notes on this device name, this device holds no
 /// bytes for, and the account has not answered deleted: the ones that can
-/// still arrive. A count rather than a size, because an attachment entry
-/// carries no byte length.
+/// still arrive, by address, each with the notes naming it. Addresses
+/// rather than sizes, because an attachment entry carries no byte length.
 ///
 /// **A deleted address with no bytes here is left out**, the set
 /// [`deleted_not_held`] answers: no card and no editor draws it (ADR-0014,
@@ -669,8 +693,8 @@ fn addresses_other_notes_name(
 pub(crate) fn not_on_device(
     db: &Connection,
     walker: Walker<'_>,
-) -> Result<usize, SyncError> {
-    let (apart, named_apart) = read_apart(db, walker)?;
+) -> Result<BTreeMap<String, BTreeSet<String>>, SyncError> {
+    let apart = read_apart(db, walker)?;
     // CROSS JOIN keeps the addresses the outer loop: with a plain JOIN
     // the bundled SQLite drove this join from sync_records, and a steady
     // keystroke at 10,000 notes took about 3 ms more (6.3 against 3.3).
@@ -687,44 +711,48 @@ pub(crate) fn not_on_device(
         .query_map(params![RecordType::MANY.wire_name()], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
-    let mut missing = BTreeSet::new();
+    let mut missing: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for row in rows {
         let (note_id, address) = row?;
-        if !apart.contains(&note_id) {
-            missing.insert(address);
+        if !apart.contains_key(&note_id) {
+            missing.entry(address).or_default().insert(note_id);
         }
     }
-    for address in named_apart {
-        if !holds_bytes(db, &address)? {
-            missing.insert(address);
+    for (note_id, addresses) in apart {
+        for address in addresses {
+            if !holds_bytes(db, &address)? {
+                let naming = missing.entry(address).or_default();
+                naming.insert(note_id.clone());
+            }
         }
     }
     let never_coming = deleted_not_held(db)?;
-    Ok(missing.difference(&never_coming).count())
+    missing.retain(|address, _| !never_coming.contains(address));
+    Ok(missing)
 }
 
-/// The notes a query over the index cannot answer, by id, and the
-/// addresses they name: each held note the index misses, decoded and
+/// The notes a query over the index cannot answer, by id, each with the
+/// addresses it names: each held note the index misses, decoded and
 /// filled, and each held note a shell holds open, from the kept copy or
 /// decoded without filling. A query leaves these ids out of what it
-/// reads from the index, so a note is counted from one place only.
+/// reads from the index, so a note is counted from one place only; a
+/// note naming nothing is here too, with no address.
 fn read_apart(
     db: &Connection,
     walker: Walker<'_>,
-) -> Result<(BTreeSet<String>, BTreeSet<String>), SyncError> {
+) -> Result<BTreeMap<String, BTreeSet<String>>, SyncError> {
     let missed = changed_records::misses(db, walker.open)?;
     let asked = missed.iter().chain(walker.open);
-    let mut apart = BTreeSet::new();
-    let mut named = BTreeSet::new();
+    let mut apart = BTreeMap::new();
     for held in note_index::held_among(db, walker, asked)? {
         let addresses = match &held.note {
             Some(note) => note_index::addresses_of(note),
             None => note_index::open_naming(db, walker, &held.note_id)?.1,
         };
-        named.extend(addresses);
-        apart.insert(held.note_id);
+        let named: BTreeSet<String> = addresses.into_iter().collect();
+        apart.insert(held.note_id, named);
     }
-    Ok((apart, named))
+    Ok(apart)
 }
 
 /// The held notes that may name a picture this device sealed and the
