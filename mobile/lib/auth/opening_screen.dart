@@ -9,8 +9,10 @@ import 'widgets/refusal_text.dart';
 /// It opens **by itself** on arrival: there is no lock in this product,
 /// so a button here would be a gate in front of nothing. Opening and
 /// bootstrapping are one command, and how the first pass went is not
-/// this screen's to report — offline is one of its outcomes, the
-/// account is open either way, and the route moves.
+/// this screen's to report — offline is one of its outcomes, and the
+/// route moves on the phase the core raised: to the notes, or, when
+/// the first pass found this device signed out, to the sentence that
+/// says so.
 ///
 /// A failure is where the screen earns its keep: the reason, and the
 /// two things a person can do about it.

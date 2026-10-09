@@ -17,8 +17,8 @@ use std::mem;
 use keepclone_sync::{Clock, Http, NativeHttp};
 
 use super::messages::{
-    Command, CoreEvent, Failure, NoAccountCause, PassEnded, Phase, Reply,
-    ServerDescription,
+    Command, CoreEvent, Failure, NoAccountCause, PassEnded, PassOutcome, Phase,
+    Reply, ServerDescription,
 };
 use super::{Answering, Application, Arrival, Call};
 use crate::account::SystemClock;
@@ -72,6 +72,19 @@ enum Held<S: SecureStore, H: Http, C: Clock + Clone + 'static> {
     /// no database left to answer with, and saying so is the only
     /// honest reply.
     Moving,
+}
+
+/// Who closes the open account, which is what decides whether a seal
+/// the store refuses keeps it open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaving {
+    /// The person asked: a refused seal is told to them, and the account
+    /// stays open.
+    Asked,
+    /// The server's drop, asked by no one. A refused seal only leaves
+    /// its edit due on its cadence, in records the drop keeps, and a
+    /// signed-out device sends nothing until it joins again.
+    Dropped,
 }
 
 impl<S: SecureStore + Clone> Session<S> {
@@ -366,6 +379,13 @@ where
     /// Opens the account and bootstraps it, which is one act: a freshly
     /// enrolled device has to make that call, and offline is one of the
     /// outcomes it reports rather than a failure.
+    ///
+    /// **A first sync that ended signed out is the server's drop, in
+    /// this answer.** The phase moves from `Enrolled` straight to
+    /// `NoAccount { cause: SignedOut }` and `Open` is never announced:
+    /// an account shown open here would read as synced while no pass
+    /// can run. That is also how a launch over the engine's own record
+    /// of the refusal ends, which answers without asking the server.
     async fn open(&mut self, app_version: &str) -> (Reply, Vec<CoreEvent>) {
         let Held::Closed(enrolment) =
             mem::replace(&mut self.held, Held::Moving)
@@ -379,8 +399,13 @@ where
             Ok(opened) => {
                 let application = Application::new(opened.account);
                 self.held = Held::Open(Box::new(application));
-                let events = self.moved_to(Phase::Open);
                 let bootstrap = super::outcome_of(opened.bootstrap);
+                let events = match bootstrap {
+                    PassOutcome::SignedOut => {
+                        self.the_server_signed_this_device_out().await
+                    }
+                    _ => self.moved_to(Phase::Open),
+                };
                 (Reply::Opened { bootstrap }, events)
             }
             Err(error) => (refused(enrolment_refusal(error)), Vec::new()),
@@ -394,7 +419,7 @@ where
     /// removing an entry that is not there is not an error, so a
     /// sign-out run twice is a sign-out.
     async fn sign_out(&mut self) -> (Reply, Vec<CoreEvent>) {
-        let (mut enrolment, mut events) = match self.closing() {
+        let (mut enrolment, mut events) = match self.closing(Leaving::Asked) {
             Ok(closed) => closed,
             Err(failure) => return (refused(failure), Vec::new()),
         };
@@ -498,13 +523,21 @@ where
     /// where they are: the unsynced work on this device exists nowhere
     /// else, and the keyring is the only thing that reads it. The
     /// session does this itself rather than waiting to be told to, so a
-    /// refused call and a pass that ended signed out reach the same
-    /// place.
+    /// refused call, a pass that ended signed out and an open whose
+    /// first sync did all reach the same place.
+    ///
+    /// **It always lands**, because the server's answer is final and an
+    /// account left open would show a stopped sync as a working one. A
+    /// keychain that refuses the removal leaves the token behind, and
+    /// the engine's record of the refusal drops the next `Open` that
+    /// token allows; a seal the store refuses is gone past
+    /// ([`Leaving::Dropped`]). Only a session left holding nothing
+    /// stays where it is, answering every command `Internal`.
     async fn the_server_signed_this_device_out(&mut self) -> Vec<CoreEvent> {
-        if self.secrets.remove(DEVICE_TOKEN_ENTRY).await.is_err() {
-            return Vec::new();
-        }
-        let mut events = match self.closing() {
+        // Refused or not, the drop goes on: what is lost is a token the
+        // server no longer honours, and the next open removes it.
+        let _ = self.secrets.remove(DEVICE_TOKEN_ENTRY).await;
+        let mut events = match self.closing(Leaving::Dropped) {
             Ok((enrolment, cancelled)) => {
                 self.held = Held::Closed(enrolment);
                 cancelled
@@ -529,7 +562,7 @@ where
     /// whose seal failed sending its edit on its cadence, and the next
     /// sign-out goes through.
     fn closed(&mut self) -> Result<Enrolment<H, S>, Failure> {
-        self.closing().map(|(enrolment, _)| enrolment)
+        self.closing(Leaving::Asked).map(|(enrolment, _)| enrolment)
     }
 
     /// [`Session::closed`], and the end of the passes the account was
@@ -540,14 +573,18 @@ where
     /// a close that fails — and the refused command it answers — leaves
     /// them in flight and raises nothing; and before the account is let
     /// go of, so the cancel comes ahead of any clearing (`B033`) and a
-    /// call that outlives the account answers into nothing.
+    /// call that outlives the account answers into nothing. The server's
+    /// drop goes on past a refused close ([`Leaving::Dropped`]).
     fn closing(
         &mut self,
+        leaving: Leaving,
     ) -> Result<(Enrolment<H, S>, Vec<CoreEvent>), Failure> {
         match mem::replace(&mut self.held, Held::Moving) {
             Held::Closed(enrolment) => Ok((enrolment, Vec::new())),
             Held::Open(mut application) => {
-                if let Err(error) = application.close_every_editor() {
+                if let Err(error) = application.close_every_editor()
+                    && leaving == Leaving::Asked
+                {
                     self.held = Held::Open(application);
                     return Err(super::refusal(error));
                 }
@@ -620,7 +657,8 @@ fn left_by_the_servers_drop() -> Phase {
 
 /// Whether the answer says the server has stopped accepting this
 /// device: a refusal on a call that carried the token, or the exit flush
-/// ending there. A pass ends in an event ([`ended_signed_out`]).
+/// ending there. A pass ends in an event ([`ended_signed_out`]), and an
+/// open's first sync is read off its bootstrap ([`Session::open`]).
 fn says_signed_out(reply: &Reply) -> bool {
     matches!(
         reply,

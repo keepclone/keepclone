@@ -690,8 +690,12 @@ pub enum Reply {
         account_id: String,
         device_id: String,
     },
-    /// The account is open. `bootstrap` is how the first pass went as it
+    /// The account opened. `bootstrap` is how the first pass went as it
     /// opened; offline is one of those outcomes and not a failure.
+    ///
+    /// The account is open unless that pass ended signed out: then the
+    /// server's drop came in this answer, and the phase moved to
+    /// `NoAccount { cause: SignedOut }` without passing through `Open`.
     Opened {
         bootstrap: PassOutcome,
     },
@@ -1531,6 +1535,10 @@ pub enum AccountState {
     Ok,
     Full,
     UpgradeRequired,
+    /// Never answered to a shell: the answer that records it also drops
+    /// the account to `NoAccount { cause: SignedOut }`, and a `Status`
+    /// is refused there. The engine keeps the record, which is what ends
+    /// an open over a token that outlived the drop.
     SignedOut,
 }
 

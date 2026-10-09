@@ -22,7 +22,7 @@ use keepclone_core::application::{
 };
 use keepclone_core::{
     Application, DEVICE_TOKEN_ENTRY, Enrolment, KEYRING_ENTRY, NoAccountCause,
-    Phase, SecretString, SecureStore, Session, Storage,
+    Phase, SecretString, SecureStore, SecureStoreError, Session, Storage,
 };
 use keepclone_crypto::vault;
 use keepclone_storage::rusqlite::Connection;
@@ -783,35 +783,136 @@ fn a_sign_out_on_a_device_the_server_dropped_announces_no_cause() {
     assert_eq!(phase_of(&mut shell), NO_ACCOUNT);
 }
 
-/// An open whose bootstrap met the refusal leaves the account open
-/// until the next pass (T035); the drop that pass makes carries the
-/// cause like any other.
+fn open_watched(shell: &mut Shell) -> (Reply, Vec<CoreEvent>) {
+    send_watched(
+        shell,
+        Command::Open {
+            app_version: APP_VERSION.to_owned(),
+        },
+    )
+}
+
+/// What the device is answered when it asks where sync stands.
+fn status_refusal(shell: &mut Shell) -> Failure {
+    failure_of(send(shell, Command::Status))
+}
+
+const OPENED_SIGNED_OUT: Reply = Reply::Opened {
+    bootstrap: PassOutcome::SignedOut,
+};
+
+/// An open whose first sync met the refusal never shows the account
+/// open: the drop comes in the same answer, so the shell routes
+/// straight from the opening screen to the sentence.
 #[test]
-fn a_bootstrap_that_ended_signed_out_drops_with_the_cause_on_the_next_pass() {
+fn a_bootstrap_that_ended_signed_out_drops_with_the_cause_at_once() {
     let server = FakeServer::new();
     let device = Device::new(&server);
     let mut shell = device.session();
     enrolled(&mut shell);
     server.answer_every_request_with(Some(401));
 
-    let opening = send(
-        &mut shell,
-        Command::Open {
-            app_version: APP_VERSION.to_owned(),
-        },
-    );
-    let (_, events) = sync_watched(&mut shell);
+    let (reply, events) = open_watched(&mut shell);
 
+    assert_eq!(reply, OPENED_SIGNED_OUT);
     assert_eq!(
-        opening,
-        Reply::Opened {
-            bootstrap: PassOutcome::SignedOut
-        }
+        phase_events(&events),
+        vec![CoreEvent::PhaseChanged { phase: SIGNED_OUT }],
+        "one move, and none to Open"
     );
+    assert_eq!(phase_of(&mut shell), SIGNED_OUT);
+    assert_eq!(status_refusal(&mut shell), Failure::NoAccount);
+    assert_eq!(
+        device.secrets.names(),
+        vec![KEYRING_ENTRY.to_owned()],
+        "the token alone went"
+    );
+    drop(shell);
+    assert!(device.still_bound(), "the records stay");
+}
+
+/// A device whose engine already recorded the refusal still holds its
+/// token when the drop could not remove it. Its next open answers from
+/// that record without asking the server, and drops in the same answer
+/// too.
+#[test]
+fn an_open_over_a_recorded_refusal_drops_without_asking_the_server() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    let token = device.secrets.peek(DEVICE_TOKEN_ENTRY).unwrap();
+    opened(&mut shell);
+    server.answer_every_request_with(Some(401));
+    sync_watched(&mut shell);
+    server.answer_every_request_with(None);
+    drop(shell);
+    device.secrets.put(DEVICE_TOKEN_ENTRY, &token);
+    let mut restarted = device.session();
+    send(&mut restarted, Command::Start);
+    assert_eq!(phase_of(&mut restarted), Phase::Enrolled);
+    server.clear_requests();
+
+    let (reply, events) = open_watched(&mut restarted);
+    let asked = server.requests();
+    let status = status_refusal(&mut restarted);
+    drop(restarted);
+    let mut relaunched = device.session();
+    let (_, settled) = send_watched(&mut relaunched, Command::Start);
+
+    assert_eq!(reply, OPENED_SIGNED_OUT);
+    assert_eq!(asked, Vec::new(), "the record answered");
     assert_eq!(
         phase_events(&events),
         vec![CoreEvent::PhaseChanged { phase: SIGNED_OUT }]
     );
+    assert_eq!(status, Failure::NoAccount);
+    assert_eq!(settled, vec![CoreEvent::PhaseChanged { phase: SIGNED_OUT }]);
+    assert_eq!(device.secrets.names(), vec![KEYRING_ENTRY.to_owned()]);
+}
+
+/// A keychain that will not remove the token does not keep a signed-out
+/// account open. The token it kept opens the account on the next
+/// launch, and that open drops at once from the engine's record.
+#[test]
+fn the_servers_drop_lands_although_the_keychain_keeps_the_token() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    device
+        .secrets
+        .refuse_with(SecureStoreError::Unavailable("locked".to_owned()));
+
+    server.answer_every_request_with(Some(401));
+    let (_, events) = sync_watched(&mut shell);
+    server.answer_every_request_with(None);
+    let phase = phase_of(&mut shell);
+    let status = status_refusal(&mut shell);
+    let kept = device.secrets.peek(DEVICE_TOKEN_ENTRY);
+    drop(shell);
+    device.secrets.stop_refusing();
+    let mut restarted = device.session();
+    send(&mut restarted, Command::Start);
+    let settled = phase_of(&mut restarted);
+    let (reply, reopened) = open_watched(&mut restarted);
+
+    assert_eq!(
+        phase_events(&events),
+        vec![CoreEvent::PhaseChanged { phase: SIGNED_OUT }]
+    );
+    assert_eq!(phase, SIGNED_OUT);
+    assert_eq!(status, Failure::NoAccount);
+    assert!(kept.is_some(), "the keychain refused the removal");
+    assert_eq!(settled, Phase::Enrolled, "the token it kept reads so");
+    assert_eq!(reply, OPENED_SIGNED_OUT);
+    assert_eq!(
+        phase_events(&reopened),
+        vec![CoreEvent::PhaseChanged { phase: SIGNED_OUT }]
+    );
+    assert_eq!(phase_of(&mut restarted), SIGNED_OUT);
+    assert_eq!(device.secrets.names(), vec![KEYRING_ENTRY.to_owned()]);
 }
 
 /// The form a web client reads off the worker's messages.
@@ -2007,6 +2108,48 @@ fn a_sign_out_refused_by_one_seal_still_closes_every_note() {
     assert_eq!(phase_after, Phase::Open);
     assert_eq!(open_after, Vec::<String>::new());
     assert_eq!(signed_out, Reply::Done);
+}
+
+/// The server's drop is asked by no one, so a seal it cannot make does
+/// not keep the account open: the seal only moves when the edit is due,
+/// and a signed-out device sends nothing. What was typed stays in the
+/// records, and the device reads it once it joins again.
+#[test]
+fn the_servers_drop_lands_although_an_open_note_will_not_seal() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let note_id = a_note_being_written(&mut shell);
+    type_into(&mut shell, &note_id, LAST_KEYSTROKE);
+    refuse_writes_of(&device, &note_id);
+    let token = device.secrets.peek(DEVICE_TOKEN_ENTRY).unwrap();
+
+    server.revoke_token(&token);
+    let (reply, events) = send_watched(&mut shell, Command::Passphrase);
+    let phase = phase_of(&mut shell);
+    let status = status_refusal(&mut shell);
+    stop_refusing_writes(&device);
+    let api_key = SecretString::from(server.mint_api_key());
+    let joined = enrol_with(&mut shell, &api_key, None);
+    opened(&mut shell);
+
+    assert_eq!(failure_of(reply), Failure::SignedOut);
+    assert_eq!(events, vec![CoreEvent::PhaseChanged { phase: SIGNED_OUT }]);
+    assert_eq!(phase, SIGNED_OUT);
+    assert_eq!(status, Failure::NoAccount);
+    assert!(matches!(joined, Reply::Enrolled { .. }), "{joined:?}");
+    let Reply::NoteRead { note } = read_note(&mut shell, &note_id) else {
+        panic!("the note is still here")
+    };
+    assert!(
+        note.lines.iter().any(|line| line
+            .spans
+            .iter()
+            .any(|span| span.text.contains(LAST_KEYSTROKE))),
+        "nothing typed into it was lost"
+    );
 }
 
 /// A refused `CloseNote` has still closed the note, so it says what a

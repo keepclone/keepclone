@@ -38,7 +38,17 @@ class AccountSettings {
 }
 
 /// The account as this device last found it.
-enum AccountState { ok, full, upgradeRequired, signedOut }
+enum AccountState {
+  ok,
+  full,
+  upgradeRequired,
+
+  /// Never answered to a shell: the answer that records it also drops
+  /// the account to `NoAccount { cause: SignedOut }`, and a `Status`
+  /// is refused there. The engine keeps the record, which is what ends
+  /// an open over a token that outlived the drop.
+  signedOut,
+}
 
 /// What the last pass moved, held for a moment so it can be seen.
 enum Activity { idle, downloading, uploading }
@@ -1949,8 +1959,12 @@ sealed class Reply with _$Reply {
     required String deviceId,
   }) = Reply_Enrolled;
 
-  /// The account is open. `bootstrap` is how the first pass went as it
+  /// The account opened. `bootstrap` is how the first pass went as it
   /// opened; offline is one of those outcomes and not a failure.
+  ///
+  /// The account is open unless that pass ended signed out: then the
+  /// server's drop came in this answer, and the phase moved to
+  /// `NoAccount { cause: SignedOut }` without passing through `Open`.
   const factory Reply.opened({required PassOutcome bootstrap}) = Reply_Opened;
   const factory Reply.passphrase({required bool set_}) = Reply_Passphrase;
 

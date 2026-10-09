@@ -1372,9 +1372,12 @@ flight is durable.
 anything that moves with the clock off the status, so a republish five
 seconds later is a no-op; a timestamp is stable and the shell subtracts.
 `None` for a pass means none is due until something changes: the account
-is signed out or needs a newer app — which `pass.rs` already refuses — or
-the shell is in the background, which is ADR-0021's rule that the app
-syncs while it is open. The trash's instant is not gated by either:
+needs a newer app — which `pass.rs` already refuses — or the shell is in
+the background, which is ADR-0021's rule that the app syncs while it is
+open. The schedule names none for a signed-out account either, but no
+shell reads that: the answer that finds the account signed out also
+drops it out of `Open` ("the phases"), and the schedule is not answered
+there. The trash's instant is not gated by either:
 emptying the trash needs no pass. A shell in the background arms no
 timer anyway, so a backgrounded app empties when it comes back, at once.
 
@@ -1427,6 +1430,14 @@ facts:      account_state, has_undelivered_work, last_synced_at,
             is_stale, is_stuck, last_attempt_failed, is_offline,
             last_stall_at
 ```
+
+**`account_state` never reads `SignedOut` to a shell.** The answer
+that records it — a pass, a flush, a refused call or the first sync of
+`Open` — also drops the account to `NoAccount { cause: SignedOut }`
+("the phases"), and `Status` is refused `NoAccount` from then on. So
+no rung, loudness or remedy is derived for it: code for a state no
+shell can read would be dead code. The engine keeps the record, which
+is what drops an `Open` over a token the drop could not remove.
 
 **A pass, flush or transfer refused with an error is a failed
 attempt.** `last_attempt_failed` answers the last record pass or flush
@@ -2769,7 +2780,10 @@ SC  the phases, what each takes, and what moves between them
   │   an account command   -> Failure::AccountNotOpen                │ │
   └───────────────┬──────────────────────────────────────────────────┘ │
                   │ Open { app_version }   (opens AND bootstraps)      │
-                  ▼    -> Reply::Opened { bootstrap }                  │
+                  │    -> Reply::Opened { bootstrap }                  │
+                  │    a bootstrap that ended SignedOut takes the      │
+                  │    drop's edge below from here, in the same        │
+                  ▼    answer; Open is never announced                 │
   ┌─────────────────────────────────────────────────────────────────┐ │
   │ Open                                                             │ │
   │   Application<H, C> owns the Account                             │ │
@@ -2780,10 +2794,11 @@ SC  the phases, what each takes, and what moves between them
   │   Open | Enrol         -> Failure::AccountAlreadyOpen            │ │
   └───────────────┬──────────────────────────────────────────────────┘ │
                   ├─ SignOut ──────────────────────────────────────────┘
-                  └─ the server said SignedOut  (a refusal, or either
-                     pass ending there)
+                  └─ the server said SignedOut  (a refusal, either
+                     pass ending there, or the first sync of Open)
                        the token entry alone is removed; the keyring and
-                       every record stay
+                       every record stay; the drop lands even when the
+                       removal or a seal is refused
                        -> NoAccount { cause: SignedOut }, announced by
                           PhaseChanged
 ```
@@ -2819,6 +2834,27 @@ the 401 — which may be `arrived` rather than a command — and the exit
 flush and a parked command say so in their reply, so the session
 watches both. A session watching only replies would leave a device
 asking the server with a token nothing honours.
+
+**So does the first sync of `Open`, in the same answer.** A bootstrap
+that ends `SignedOut` drops from `Enrolled` straight to
+`NoAccount { cause: SignedOut }`: the reply is still
+`Opened { bootstrap: SignedOut }`, after one `PhaseChanged`, and `Open`
+is never announced. It is the usual way a phone meets its revocation,
+and the only way it meets the 90-day sign-out, because the app was
+closed when either happened. An account shown open here would show the
+notes as synced while no pass could run. A launch whose engine already
+recorded the refusal answers that from the record without asking the
+server, and drops the same way.
+
+**The server's drop always lands.** Its answer is final, and nobody
+asked for the drop who could be told it failed. A keychain that refuses
+to remove the token leaves the token behind; the account closes anyway,
+and the next `Open` that token allows drops at once from the engine's
+record, removing it then. A seal the store refuses does not stop it
+either: the note is closed past the refusal, its edit stays in the
+records due on its cadence, and a signed-out device sends nothing until
+it joins again. A sign-out the person asked for keeps its refusal
+(below).
 
 **Leaving an open account cancels its passes.** A sign-out, and the
 server's drop, raise each pass's `PassFinished { Cancelled }` before
@@ -2960,7 +2996,8 @@ Passphrase answers `set` and refuses NoKeyMaterial:
   banner, because they are one round trip
 Open bootstraps:
   a freshly enrolled device has to, and `Reply::Opened { bootstrap }`
-  carries how it went. Offline is one of those outcomes, not a failure
+  carries how it went. Offline is one of those outcomes, not a failure;
+  SignedOut is one too, and the server's drop has come in that answer
 NoSuchApiKey rather than a silent success:
   revoking a key that is gone is what a key revoked from another device
   looks like, and a shell refreshing its list wants to be told

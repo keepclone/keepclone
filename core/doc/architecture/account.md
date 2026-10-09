@@ -378,10 +378,14 @@ go, and the name would not have to change.
 lands** — but only the token entry goes. The keyring and every record
 stay: the unsynced work on the device exists nowhere else, and the
 keyring is the only thing that reads it. The session does this itself on
-seeing a refusal or a pass that ended `SignedOut`, rather than waiting
-to be told, so a refused call and the account's `signed_out` state reach
-the same place. That is the same split the two secret-store entries
-exist for (ADR-0008).
+seeing a refusal, a pass that ended `SignedOut` or an open whose first
+sync did, in the answer that saw it, rather than waiting to be told, so
+a refused call and the account's `signed_out` state reach the same
+place. A keychain that refuses the removal, or a note whose seal the
+store refuses, does not keep the account open: the next open over the
+token that stayed drops from the engine's record
+(`application-api.md`, "The server's drop always lands"). That is the
+same split the two secret-store entries exist for (ADR-0008).
 
 **That state is recognisable, so `NoAccount` says when it is found.**
 A bound database and a keyring with no token is what the drop leaves,
