@@ -10,6 +10,7 @@ import 'package:keepclone/notes/editor/widgets/inline_label_picker.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
+import 'answered_caret.dart';
 import 'note_fixture.dart';
 
 const _noteId = 'note-1';
@@ -588,6 +589,11 @@ final class _Account {
   /// What `AddLabel` is refused with; taken when unset.
   Failure? addLabelRefused;
 
+  /// Where an edit says the caret went: the real core's answer
+  /// ([answeredCaret]) unless a test says otherwise for the operations
+  /// it is about.
+  int? Function(Operation operation) caretFor = answeredCaret;
+
   int? _trashedAt;
 
   /// What a pass that pulled another device's trash raises.
@@ -615,9 +621,10 @@ final class _Account {
 
   Reply _answer(Command command) => switch (command) {
     Command_Note() => Reply.noteRead(note: _read()),
-    Command_Edit() => const Reply.edited(
+    Command_Edit(:final operation) => Reply.edited(
       changed: true,
       automatic: false,
+      caret: caretFor(operation),
       canUndo: true,
       canRedo: false,
     ),

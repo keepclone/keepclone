@@ -15,11 +15,16 @@ import 'package:keepclone/core/core_bindings.dart';
 /// - a forward delete, the caret (`editor::delete_forward`);
 /// - a return, `at + 1` (`editor::split_line`).
 ///
-/// **Exact only where the shell reads it**, which is while checkboxes
-/// show (`_answered` in `open_note_editor.dart`). With them hidden the
-/// core can answer otherwise — a backspace that takes an automatic edit
-/// back answers none, a return that continues a list answers after the
-/// marker — and the shell drops the answer there.
+/// **Not exact everywhere, and the shell reads none of the cases it
+/// misses.** The shell reads an answer only while checkboxes show, and
+/// only to an operation that decides the caret (`_answered` in
+/// `open_note_editor.dart`). With checkboxes shown, a forward delete at
+/// a row's end or at the body's end answers none
+/// (`editor::delete_forward`), not the caret; a forward delete never
+/// decides the caret. With them hidden the core can answer otherwise —
+/// a backspace that takes an automatic edit back answers none, a return
+/// that continues a list answers after the marker — and the shell drops
+/// the answer there.
 ///
 /// **A join and an added item answer none here.** The core answers the
 /// end of the item above in the checklist's order and the new item's

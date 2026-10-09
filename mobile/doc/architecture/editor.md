@@ -1576,13 +1576,17 @@ puts it past the row's end, into the row below, which takes the focus
 and the keyboard. So `_sendEdit` is told whether the operation decides
 the caret (`decidesCaret`), and a row value with no line break does
 not: its field already holds the caret, and the anchor held after it
-is what carries it across the remote edit. The editor tests' fake
-cores answer the core's caret to an insert, a delete, a backspace, a
-forward delete and a return by default, counted in scalars
-(`answeredCaret`, `mobile/test/notes/editor/answered_caret.dart`), so
-a test that types and then reconciles sees this. A test sets
-`caretFor` only for the operations it is about, and ends in
-`answeredCaret` for the rest.
+is what carries it across the remote edit. The fake cores of the
+editor tests that run checklists (`note_checklist_body_test`,
+`checklist_editor_test`, `open_note_editor_test`,
+`note_editor_hashtag_test`) answer the core's caret to an insert, a
+delete, a backspace, a forward delete and a return by default, counted
+in scalars (`answeredCaret`,
+`mobile/test/notes/editor/answered_caret.dart`), so a test that types
+and then reconciles sees this. A test sets `caretFor` only for the
+operations it is about, and ends in `answeredCaret` for the rest. The
+editor fakes that run text notes only answer no caret: the shell reads
+none there.
 
 ### A drag measures the row, not the field
 
