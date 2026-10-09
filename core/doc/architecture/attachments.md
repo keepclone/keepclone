@@ -271,9 +271,12 @@ last_transfer_moved() -> TransferMoved:
   the record as a pass starts
 attachments_not_on_device() -> usize:
   what a sync screen says; a count, because an entry carries no size.
-  The open note is read from the engine's kept copy, every other note
-  from its row (application-api.md, "The count of pictures not on this
-  device reads the open note from the kept copy")
+  It counts the pictures that can still arrive: an address the account
+  answered deleted with no bytes here is left out, as the card leaves
+  it out (below). The open note is read from the engine's kept copy,
+  every other note from the note index (application-api.md, "The count
+  of pictures not on this device reads the open note from the kept
+  copy")
 undelivered_attachments() -> UndeliveredAttachments:
   the addresses this device still owes the account, and those the
   account refused as too large: one read of the pending rows
@@ -334,6 +337,16 @@ holds the bytes — the one that attached the picture, or one that
 downloaded it — keeps drawing it until the edit that removed it
 arrives, as the table's first row says.
 
+**The status's count follows the same rule.** `attachments_not_on_device`
+answers "can I go offline now", and a picture that can never arrive
+would keep that answer "no". So `blobs::not_on_device` takes the same
+set, `deleted_not_held`, out of what it counts, and the picture gets no
+sentence of its own: nothing a person does brings it, and ADR-0032
+(r2026-10-06) leaves a picture that can never arrive to its tile, which
+ADR-0014 does not draw. A picture the account has not answered deleted
+stays counted, one whose download answered "not stored yet" included:
+this device cannot tell that from a picture on its way.
+
 The state is the persisted row, so a restarted device leaves the
 picture out from its first answer and asks the account nothing. It is
 learnt three ways, and each moves what draws it in the answer that
@@ -341,7 +354,10 @@ learnt it: a transfer pass's download or an upload answered 410 (the
 step's `deleted`, which marks the open notes naming it; the views are
 rebuilt because what they answer against moved), and a drawing's
 `AttachmentBytes` answered deleted, which rebuilds the views and
-reports the open note naming it from the call's arrival. A shell could
+reports the open note naming it from the call's arrival. Each restates
+the status in the same answer: a transfer step always does, and a
+drawing's download does for every answer, since bytes it stored take a
+picture out of the count as well. A shell could
 not do this itself: on a phone the full copy downloads every picture,
 so a deletion is learnt by a pass nothing on screen asked, and a tile
 that failed once never asks again.

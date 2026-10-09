@@ -912,7 +912,9 @@ attach refuses a picture over the server's cap before sealing it:
   and its read is no attempt")
 AttachmentBytes is a command and not an Operation:
   it reads, may download, and changes no note; a download answered
-  deleted moves the cards and the open note that name the picture
+  deleted moves the cards and the open note that name the picture, and
+  every download's answer restates the status, since stored bytes and
+  a deletion learnt each take a picture out of the count
 Undo and Redo are commands and not Operations:
   they are session-level, and an Operation is what a keystroke maps to
 ```
@@ -1519,7 +1521,10 @@ trap:
 The status is restated after every writing command, a keystroke
 included, and `attachments_not_on_device` has no source but the notes
 themselves: a pull writes no `blobs` row, so what a note names lives
-only in its document. The count therefore reads what every note names.
+only in its document. The count therefore reads what every note names,
+less the addresses the account answered deleted that this device holds
+no bytes for (`attachments.md`, "A picture the account deleted is drawn
+nowhere").
 **It must not decode the open note's row.** That row keeps every change
 since the note was last compacted, and an open note is never compacted, so it
 grows with every keystroke of the session. Loro's decode costs per
