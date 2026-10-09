@@ -22,7 +22,8 @@
 //! a live row above it; otherwise the live rows go, counted, and a
 //! tombstone replaces any older one at the next seq — and a record with
 //! no live row left, a retry among them, answers 0 and spends no seq. Its
-//! answer can be lost after it is carried out. A purge can be made to land
+//! answer can be lost after it is carried out, and the next one can be
+//! refused 400 whatever it names. A purge can be made to land
 //! just before the next push is answered: another device deleting the
 //! note between this device's pull and its push. The tombstones can be
 //! collected, as the backend's maintenance collects them once every
@@ -121,6 +122,10 @@ struct State {
     /// The next record delete is carried out and its answer never
     /// arrives.
     lose_next_record_delete_answer: bool,
+    /// The next record delete is refused 400 `applied_seq_invalid`, as
+    /// the backend refuses one that names no number of at least 0, and
+    /// carries out nothing.
+    refuse_next_record_delete_as_invalid: bool,
     /// A record another device deletes for good just before the next
     /// push is answered.
     purge_before_next_push: Option<String>,
@@ -422,6 +427,14 @@ impl FakeServer {
         self.0.borrow_mut().lose_next_record_delete_answer = true;
     }
 
+    /// The next record delete is refused 400 `applied_seq_invalid`, and
+    /// nothing of the record goes: an answer this device's own deletes
+    /// never earn, which a test needs to say what the device does if one
+    /// comes.
+    pub fn refuse_next_record_delete_as_invalid(&self) {
+        self.0.borrow_mut().refuse_next_record_delete_as_invalid = true;
+    }
+
     /// Another device that has read every row deletes `record_id` for
     /// good, now.
     pub fn purge(&self, record_id: &str) {
@@ -589,6 +602,12 @@ impl Http for FakeServer {
                 hook();
             }
         }
+        let a_record_delete = request.method == Method::Delete
+            && path.starts_with("/sync/records/");
+        if a_record_delete && state.refuse_next_record_delete_as_invalid {
+            state.refuse_next_record_delete_as_invalid = false;
+            return Ok(answer(400, json!({"error": "applied_seq_invalid"})));
+        }
         let body: Value =
             serde_json::from_slice(&request.body).unwrap_or(Value::Null);
         let bearer = bearer_of(&request);
@@ -645,8 +664,6 @@ impl Http for FakeServer {
             state.lose_next_push_answer = false;
             return Ok(answer(503, json!({"error": "lost"})));
         }
-        let a_record_delete = request.method == Method::Delete
-            && path.starts_with("/sync/records/");
         if a_record_delete && state.lose_next_record_delete_answer {
             state.lose_next_record_delete_answer = false;
             return Err(Unreachable::AfterHeaders);

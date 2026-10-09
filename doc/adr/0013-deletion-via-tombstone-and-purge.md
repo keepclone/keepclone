@@ -537,8 +537,9 @@ cost of a permanent trail. That trade was rejected.
   person did not touch — was weighed and outweighed. One rule covers
   the tap and the emptying: the core names every note a refused
   `DELETE` brought back, in the step that fetched it, and the device
-  shows a short message with a way to open the note, for this session
-  only; nothing is stored and no other device is told. A `DELETE` that
+  shows a short message, with a way to open the note when one came
+  back, for this session only; nothing is stored and no other device is
+  told. A `DELETE` that
   failed for a while (no network, a server error) is sent again and
   brings nothing back, so it says nothing.
 

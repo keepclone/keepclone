@@ -71,6 +71,26 @@ void main() {
     expect(overTheEditor, findsOneWidget);
   });
 
+  testWidgets('a note back replaces the message already showing', (
+    tester,
+  ) async {
+    final account = _Account(cards: [_card('a')]);
+    await account.pump(tester);
+    account.core.raise(
+      const CoreEvent.deletedNotesReturned(noteIds: ['a', 'b']),
+    );
+    await tester.pumpAndSettle();
+    const earlier =
+        '2 deleted notes were changed on another device, so they are back.';
+    expect(find.text(earlier), findsOneWidget);
+
+    account.core.raise(const CoreEvent.deletedNotesReturned(noteIds: ['milk']));
+    await tester.pumpAndSettle();
+
+    expect(find.text(_oneBack), findsOneWidget);
+    expect(find.text(earlier), findsNothing);
+  });
+
   testWidgets('an event naming no note says nothing', (tester) async {
     final account = _Account(cards: [_card('a')]);
     await account.pump(tester);

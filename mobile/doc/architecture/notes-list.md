@@ -882,8 +882,8 @@ sync screen names the cause of each held change and what clears it.
 
 ### A deleted note that comes back is said, with a way to open it
 
-A note deleted forever, or emptied from the trash by its seven days,
-comes back when the server refuses the delete because another device
+A note deleted forever, or taken by the trash once its seven days are
+up, comes back when the server refuses the delete because another device
 changed the note first. The person expected that content gone, so the
 device that asked for the delete says so, once: the core raises
 `DeletedNotesReturned` in the pass step whose fetch brought the notes

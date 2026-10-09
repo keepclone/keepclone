@@ -401,6 +401,36 @@ fn a_note_back_only_as_rows_held_unread_is_not_named() {
     assert!(returned(&events).is_empty(), "{events:?}");
 }
 
+/// A delete the server refuses as malformed — an answer this device's
+/// deletes never earn, since they name a number of at least 0 — is
+/// taken as any refusal but `record_changed` is: the note is forgotten
+/// here, no fetch goes, the delete is not sent again, and nothing says
+/// the note is back, since no other device changed it (RFC005).
+#[test]
+fn a_delete_refused_as_malformed_is_forgotten_with_no_fetch_and_no_word() {
+    let devices = TwoDevices::new();
+    let Arranged {
+        mut phone, note_id, ..
+    } = a_trashed_note_with_two_pictures(&devices);
+    delete_forever(&mut phone, &note_id);
+    devices.server.clear_requests();
+    devices.server.refuse_next_record_delete_as_invalid();
+
+    let mut events = synced(&mut phone);
+    events.extend(synced(&mut phone));
+
+    let fetches = devices
+        .server
+        .requests()
+        .iter()
+        .filter(|(_, path)| path == "/sync/records:fetch")
+        .count();
+    assert_eq!((deletes_sent(&devices, &note_id), fetches), (1, 0));
+    assert!(returned(&events).is_empty(), "{events:?}");
+    assert!(view(&mut phone, ViewFilter::Notes).is_empty());
+    assert!(view(&mut phone, ViewFilter::Trash).is_empty());
+}
+
 /// The note is named once: neither a `Start` nor the next pass names it
 /// again, since nothing of it was stored.
 #[test]

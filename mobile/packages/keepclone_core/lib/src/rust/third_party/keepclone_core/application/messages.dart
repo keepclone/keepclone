@@ -428,12 +428,13 @@ sealed class Command with _$Command {
   ///
   /// It also tries every picture now. Each picture's wait ends — one
   /// the account had nothing at yet, one whose download stalled — and
-  /// keeps its length, so one that fails again waits twice as long. A
-  /// transfer is then due at once: the schedule read after this
-  /// command names it ([`Schedule::next_transfer_at`]), and the shell
-  /// sends [`Command::TransferPass`] as it sends any due one. A
-  /// transfer in flight is not cut off; the next is due as it ends. A
-  /// picture whose bytes did not hash, or refused as too large, is not
+  /// keeps its length, so one that fails again waits longer each time
+  /// until its wait is the longest. A transfer is then due at once:
+  /// the schedule read after this command names it
+  /// ([`Schedule::next_transfer_at`]), and the shell sends
+  /// [`Command::TransferPass`] as it sends any due one. A transfer in
+  /// flight is not cut off; the next is due as it ends. A picture
+  /// whose bytes did not hash, or refused as too large, is not
   /// tried again.
   ///
   /// On a full account the account's storage is read on the pass it
@@ -525,8 +526,8 @@ sealed class Command with _$Command {
   /// ends that picture's waits — one the account had nothing at yet,
   /// one whose download stalled — and keeps their length, as
   /// [`Command::SyncNow`] does for every picture, so one that fails
-  /// again waits twice as long for the schedule. Every other picture's
-  /// wait stands.
+  /// again waits longer each time, for the schedule, until its wait is
+  /// the longest. Every other picture's wait stands.
   ///
   /// Answers `Done` and asks nothing itself: the shell then sends
   /// [`Command::AttachmentBytes`] for the picture, as it does to draw
