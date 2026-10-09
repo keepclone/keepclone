@@ -13,8 +13,8 @@ use keepclone_document::{
 use keepclone_sync::wire::DEFAULT_MAX_BLOB_BYTES;
 use keepclone_sync::{
     AccountState, BlobState, Carries, CheckpointPolicy, Downloaded,
-    FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS, Method, PassOutcome, SyncError,
-    TRANSFER_BUDGET_MILLIS, TransferStep,
+    FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS, Http, Method, PassOutcome,
+    SyncError, TRANSFER_BUDGET_MILLIS, TransferStep,
 };
 use support::storage_fault::{REFUSAL, RowWrite, refuse_writes};
 use support::*;
@@ -651,6 +651,38 @@ fn a_storage_read_answered_with_an_unread_status_lets_the_downloads_go_on() {
     assert_eq!(
         phone.engine.blob_state(&waiting).unwrap(),
         Some(BlobState::Pending),
+    );
+}
+
+/// An answer with no figure changes nothing, but a figure this device
+/// cannot write down is a fault here, not an answer: the storage read
+/// whose baseline cannot be saved ends the pass in an error.
+#[test]
+fn a_storage_read_whose_figure_cannot_be_saved_ends_the_pass_in_an_error() {
+    let account = Account::new();
+    let database = temporary_database();
+    let mut device = account.device_at(database.path());
+    let note_id = device.create_note("a holiday");
+    attach(&mut device, &note_id, b"the picture");
+    device.settle();
+    let no_room = account.server.total_bytes();
+    account.server.set_limit_bytes(Some(no_room));
+
+    let mut step = device.engine.transfer_start();
+    while let Ok(TransferStep::Call(request)) = step {
+        if request.url.ends_with("/account/storage") {
+            let table = "sync_cursor";
+            refuse_writes(database.path(), RowWrite::Update, table, None);
+        }
+        let answer = block_on(account.server.send(request));
+        step = device.engine.transfer_answer(answer);
+    }
+
+    assert!(
+        matches!(&step, Err(SyncError::Storage(error))
+            if error.to_string().contains(REFUSAL)),
+        "{:?}",
+        step.as_ref().err()
     );
 }
 

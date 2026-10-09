@@ -2317,21 +2317,21 @@ after one of them — a fault in this device's storage, the only error a
 transfer ends in, since every answer the server gives it is read — has
 moved pictures all the same, and a card or an editor redrawn only on
 success would draw them `Owed` until a later pass completes. The
-engine therefore
-keeps what the transfer moved as each row commits, cleared as the next
-one starts, and the account marks the open notes from that record
-whatever the engine answered. Its end is `PassFinished { Refused }`;
-each step's events are a transfer's — the views, the open notes naming
-a stored or refused address, the arrivals, the status — so a refused
-transfer that moved nothing redraws nothing, and one after a pass that
-moved does not announce that pass's pictures again. The activity its
-earlier steps earned stands, and it is recorded as a failed attempt in
-the transfer's own slot (under "The status"), so the status it raises
-reads at least `Blocked` until a transfer completes. A picture that
-landed is announced by the step that landed it, so a transfer refused
-at a later picture has already said so. The tests make this device's
-storage refuse one chosen write to reach these endings
-(`storage_fault.rs` under `keepclone-storage/tests/support`).
+engine therefore keeps what the transfer moved as each row commits,
+cleared as the next one starts, and the account marks the open notes
+from that record whatever the engine answered. Its end is
+`PassFinished { Refused }`; each step's events are a transfer's — the
+views, the open notes naming a stored or refused address, the
+arrivals, the status — so a refused transfer that moved nothing
+redraws nothing, and one after a pass that moved does not announce
+that pass's pictures again. The activity its earlier steps earned
+stands, and it is recorded as a failed attempt in the transfer's own
+slot (under "The status"), so the status it raises reads at least
+`Blocked` until a transfer completes. A picture that landed is
+announced by the step that landed it, so a transfer refused at a later
+picture has already said so. The tests make this device's storage
+refuse one chosen write to reach these endings (`storage_fault.rs`
+under `keepclone-storage/tests/support`).
 
 **A pass that changed no open note raises no `NoteChanged`**, so a shell
 is never told to redraw an editor that did not move. A note the pass
