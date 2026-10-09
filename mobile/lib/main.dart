@@ -255,10 +255,20 @@ class _PhaseRouteState extends State<PhaseRoute> {
   /// The kit offer, made from here because the dialog needs a
   /// `SecretCrossing` and that belongs to `lib/auth/`. Putting it on the
   /// list would give the notes slice an edge into auth for one dialog.
+  ///
+  /// This route's context outlives the open phase, so the offer is also
+  /// handed [_phase], which [_followed] moves at once: a reply that lands
+  /// after the account closed shows nothing over the next phase.
   void _offerTheKit() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        unawaited(offerRecoveryKitOnce(context: context, core: widget.core));
+        unawaited(
+          offerRecoveryKitOnce(
+            context: context,
+            core: widget.core,
+            stillOpen: () => _phase is Phase_Open,
+          ),
+        );
       }
     });
   }

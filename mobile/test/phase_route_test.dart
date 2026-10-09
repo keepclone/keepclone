@@ -186,6 +186,23 @@ void main() {
       expect(find.text('Save your recovery kit?'), findsNothing);
       expect(find.text(_signedOutSentence), findsOneWidget);
     });
+
+    testWidgets('as it answers the kit asked for, shows nothing over the '
+        'sentence', (tester) async {
+      final harness = CoreHarness(
+        core: _openAccount(kitSaved: false, droppedByTheKit: true),
+      );
+      await _pumpRoute(tester, harness);
+
+      await tester.tap(find.text('Show the kit'));
+      for (var frame = 0; frame < 8; frame++) {
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+
+      check(harness.core.commands).contains(const Command.recoveryKit());
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text(_signedOutSentence), findsOneWidget);
+    });
   });
 
   testWidgets('signing out from the account screen lands on the connect '
@@ -759,14 +776,26 @@ const _signedOutSentence =
 ///
 /// The next sync is an hour away, so the sync screen counts down and
 /// asks for the schedule every second. [signingOut] makes `SignOut`
-/// move the phase before it answers, as the core does.
-FakeCoreClient _openAccount({bool kitSaved = true, bool signingOut = false}) {
+/// move the phase before it answers, as the core does. [droppedByTheKit]
+/// makes the server's sign-out what answers `RecoveryKit`: the phase
+/// moves first, then the mint is refused.
+FakeCoreClient _openAccount({
+  bool kitSaved = true,
+  bool signingOut = false,
+  bool droppedByTheKit = false,
+}) {
   late final FakeCoreClient core;
   Reply signedOut() {
     if (signingOut) {
       core.raise(const CoreEvent.phaseChanged(phase: Phase.noAccount()));
     }
     return const Reply.done();
+  }
+
+  Reply minted() {
+    if (!droppedByTheKit) return const Reply.done();
+    core.raise(const CoreEvent.phaseChanged(phase: _droppedByTheServer));
+    return const Reply.refused(failure: Failure.signedOut());
   }
 
   core = FakeCoreClient(
@@ -808,6 +837,7 @@ FakeCoreClient _openAccount({bool kitSaved = true, bool signingOut = false}) {
         note: aNote(title: '', body: _notesBody),
       ),
       Command_SignOut() => signedOut(),
+      Command_RecoveryKit() => minted(),
       _ => const Reply.done(),
     },
   );

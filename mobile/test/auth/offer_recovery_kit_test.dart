@@ -252,6 +252,7 @@ class _Host extends StatelessWidget {
             offerRecoveryKitOnce(
               context: inner,
               core: core,
+              stillOpen: () => true,
               crossing: crossing,
             ),
           ),

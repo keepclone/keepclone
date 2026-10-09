@@ -103,6 +103,14 @@ one, never `mounted` alone: otherwise its pop takes the connect screen
 and leaves the app empty
 ([`architecture/auth.md`](../../architecture/auth.md#what-a-screen-must-re-check-after-every-await)).
 
+A dialog opened after a reply has the same window, from the other
+side. The kit offer runs on this route's own context, which outlives
+the open phase, and its "could not be made" dialog follows a
+`RecoveryKit` that the server's sign-out can be what refuses. So the
+route hands the offer a check of `_phase`, which `_followed` moves
+before the reply lands, and the offer reads it before each dialog:
+`mounted` alone would push that dialog over the connect screen.
+
 ## A start the keystore did not answer is sent again
 
 `Command.start` reads the keyring and the device token through the

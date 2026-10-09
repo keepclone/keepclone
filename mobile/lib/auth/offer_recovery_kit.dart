@@ -39,15 +39,28 @@ import 'secret_crossing.dart';
 /// offer, so the next open phase asks again; a kit the core would not
 /// mint is said in this offer's own words, because by then the person
 /// has asked for it and is waiting.
+///
+/// **Nothing is shown once the account has closed.** [context] is the
+/// host's, and outlives the open phase; [stillOpen] answers whether the
+/// phase is still open, and is read before each dialog. A server's
+/// sign-out can be what answers `RecoveryKit`, and the core moves the
+/// phase before that answer lands: a `mounted` check alone would push
+/// "could not be made" over the connect screen.
 Future<void> offerRecoveryKitOnce({
   required BuildContext context,
   required CoreClient core,
+  required bool Function() stillOpen,
   SecretCrossing crossing = const SecretCrossing(),
 }) async {
   if (_offeredThisProcess || _offerInFlight) return;
   _offerInFlight = true;
   try {
-    await _offer(context: context, core: core, crossing: crossing);
+    await _offer(
+      context: context,
+      core: core,
+      crossing: crossing,
+      stillOpen: stillOpen,
+    );
   } finally {
     _offerInFlight = false;
   }
@@ -57,6 +70,7 @@ Future<void> _offer({
   required BuildContext context,
   required CoreClient core,
   required SecretCrossing crossing,
+  required bool Function() stillOpen,
 }) async {
   final Settings settings;
   try {
@@ -67,7 +81,7 @@ Future<void> _offer({
     return;
   }
   if (settings.account.recoveryKitSaved) return;
-  if (!context.mounted) return;
+  if (!context.mounted || !stillOpen()) return;
   final showIt = await showDialog<bool>(
     context: context,
     builder: (_) => const _AskFirst(),
@@ -75,12 +89,12 @@ Future<void> _offer({
   // A dismissed question took no decision, so it spends nothing.
   if (showIt == null) return;
   _offeredThisProcess = true;
-  if (!showIt || !context.mounted) return;
+  if (!showIt || !context.mounted || !stillOpen()) return;
   final Reply_RecoveryKit kit;
   try {
     kit = await core.recoveryKit();
   } on Object {
-    if (context.mounted) {
+    if (context.mounted && stillOpen()) {
       await showDialog<void>(
         context: context,
         builder: (_) => const _CouldNotBeMade(),
@@ -88,7 +102,7 @@ Future<void> _offer({
     }
     return;
   }
-  if (!context.mounted) return;
+  if (!context.mounted || !stillOpen()) return;
   await showRecoveryKitDialog(
     context: context,
     core: core,
