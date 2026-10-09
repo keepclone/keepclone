@@ -320,6 +320,148 @@ void main() {
     ]).deepEquals([2, 1, 2]);
   });
 
+  group('a picture whose download failed, in the note', () {
+    const retryLabel = 'Image did not download, try again';
+
+    /// A tile in the note, the one with a tap of its own, under a
+    /// presence whose status names [hash] as stalled.
+    Future<(PictureCore, List<String>)> pumpStalled(
+      WidgetTester tester,
+      String hash, {
+      bool inTheNote = true,
+      List<String>? stalled,
+    }) async {
+      final core = PictureCore()..stalled = stalled ?? [hash];
+      final presence = await core.presence();
+      addTearDown(presence.dispose);
+      final opened = <String>[];
+      await pumpUnderSource(
+        tester,
+        core,
+        AttachmentTile(
+          attachment: picture(hash),
+          size: _box,
+          onTap: inTheNote ? () => opened.add(hash) : null,
+        ),
+        presence: presence,
+      );
+      return (core, opened);
+    }
+
+    testWidgets('wears the retry glyph, and is named as a button that '
+        'tries again', (tester) async {
+      final semantics = tester.ensureSemantics();
+
+      await pumpStalled(tester, 'r1');
+
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+      expect(
+        tester.getSemantics(find.bySemanticsLabel(retryLabel)),
+        containsSemantics(label: retryLabel, isButton: true),
+      );
+      check(tester.getSize(find.byType(AttachmentTile))).equals(_box);
+      semantics.dispose();
+    });
+
+    testWidgets('on a card the box stays plain and takes no tap', (
+      tester,
+    ) async {
+      await pumpStalled(tester, 'r2', inTheNote: false);
+
+      expect(find.byIcon(Icons.refresh), findsNothing);
+      expect(find.bySemanticsLabel(retryLabel), findsNothing);
+    });
+
+    testWidgets('a picture merely on its way wears nothing and opens the '
+        'viewer', (tester) async {
+      final (core, opened) = await pumpStalled(tester, 'r3', stalled: []);
+
+      await tester.tap(find.byType(AttachmentTile));
+      await tester.pump();
+
+      expect(find.byIcon(Icons.refresh), findsNothing);
+      check(opened).deepEquals(['r3']);
+      check(core.tried('r3')).equals(0);
+    });
+
+    testWidgets('a tap tries that picture again and loads it again, and '
+        'opens no viewer', (tester) async {
+      final (core, opened) = await pumpStalled(tester, 'r4');
+      check(core.asked('r4')).equals(1);
+
+      await tester.tap(find.byType(AttachmentTile));
+      await tester.pump();
+      await tester.pump();
+
+      check(core.tried('r4')).equals(1);
+      check(core.asked('r4')).equals(2);
+      check(opened).isEmpty();
+    });
+
+    // The decoder runs off the test's fake clock, so the bytes the try
+    // brought are held there: the load is still out.
+    testWidgets('while the try is out the tile is the plain box', (
+      tester,
+    ) async {
+      final (core, _) = await pumpStalled(tester, 'r5');
+      core.bytes['r5'] = threeByTwoPng;
+
+      await tester.tap(find.byType(AttachmentTile));
+      await tester.pump();
+      await tester.pump();
+
+      check(core.asked('r5')).equals(2);
+      expect(find.byIcon(Icons.refresh), findsNothing);
+      expect(find.byType(RawImage), findsNothing);
+    });
+
+    testWidgets('a try that fails again wears the glyph again', (
+      tester,
+    ) async {
+      final (core, _) = await pumpStalled(tester, 'r6');
+
+      await tester.tap(find.byType(AttachmentTile));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      check(core.asked('r6')).equals(2);
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+    });
+
+    testWidgets('a try the core refuses leaves the glyph and loads '
+        'nothing', (tester) async {
+      final (core, _) = await pumpStalled(tester, 'r7');
+      core.tryRefusal = const Failure.offline();
+
+      await tester.tap(find.byType(AttachmentTile));
+      await tester.pump();
+      await tester.pump();
+
+      check(core.tried('r7')).equals(1);
+      check(core.asked('r7')).equals(1);
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+    });
+  });
+
+  testWidgets('a tile that already drew its picture does not load it '
+      'again when its bytes arrive again', (tester) async {
+    final core = PictureCore()..bytes['d1'] = threeByTwoPng;
+    await tester.runAsync(
+      () => pumpUnderSource(tester, core, _tile(picture('d1'))),
+    );
+    await _untilDrawn(tester);
+    check(core.asked('d1')).equals(1);
+
+    core.client.raise(const CoreEvent.attachmentsArrived(hashes: ['d1']));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    await tester.pump();
+
+    check(core.asked('d1')).equals(1);
+    expect(find.byType(RawImage), findsOneWidget);
+  });
+
   testWidgets('a tile decodes its picture at the size of its box, not the '
       "picture's", (tester) async {
     tester.view.devicePixelRatio = 3;

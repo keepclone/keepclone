@@ -19,8 +19,10 @@ lib/sync/
                              read on mount and refreshed on the stream;
                              core's StatusPresence is the part of it a
                              pushed editor reads
-  sync_words.dart            the status sentences, the set-aside
-                             reasons and the too-large sentence; pure
+  sync_words.dart            the status sentences, the picture lines,
+                             the set-aside reasons and the too-large
+                             sentence, and isMoving, the one rule for
+                             the pulse and the busy button; pure
                              functions, no widgets. How long ago is the
                              editor's relativeTime, one wording for both
   copy_words.dart            the notice's and the review's wording

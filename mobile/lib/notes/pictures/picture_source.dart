@@ -6,7 +6,7 @@ import 'picture_arrivals.dart';
 
 /// What a drawn picture reaches: the core its bytes come from, the
 /// arrivals that make it ask again, and the sync presence that says
-/// whether the account is full.
+/// whether the account is full and which pictures' downloads failed.
 ///
 /// Mounted by the list and by the editor, and handed across every push
 /// to the viewer. **Not found by looking up from a pushed route**: a
@@ -28,7 +28,8 @@ class PictureSource extends InheritedWidget {
   final PictureArrivals arrivals;
 
   /// The one `SyncRunning` publishes, handed across each push; null
-  /// where sync is not running, which reads as an account with room.
+  /// where sync is not running, which reads as an account with room and
+  /// no failed download.
   ///
   /// **A pushed route is not under `SyncRunning`**, which sits inside
   /// `MaterialApp.home`, so looking it up from the editor or the viewer

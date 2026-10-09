@@ -139,6 +139,25 @@ as after** and `NoteCardMetrics` never hears about a download.
 | `blobNotYetStored`, `pictureUnreadable`, offline, anything else | the same box |
 | `blobDeleted` | the same box, logged nothing; the core drops the picture from the list |
 | `blobAddressMismatch` | `Icons.broken_image_outlined`, "This image cannot be displayed", logged severe |
+| the box, in the note, while `Status.stalledPictures` names the picture | the box with `Icons.refresh` over it; the tile is a button, "Image did not download, try again", and a tap tries the picture again |
+
+**A picture whose download failed can be tried again from its tile**
+(`ADR-0032`'s 2026-10-06 revision; Keep's tile offers the same). Failed
+is the status's word: the core names the pictures whose download
+stalled, the sync screen says the failure in words, and a tile reading
+its own load's refusal could disagree with both, so it reads the
+presence (`PictureSource.presence`) and nothing of its load. Only the
+note's own tiles — the editor's, the ones with a tap — wear the glyph;
+a card's collage stays inert, and a plain box, an ordinary short wait,
+wears nothing. On such a tile a tap sends `TryPictureAgain`, which ends
+that picture's wait in the core, then evicts the image and keys it
+afresh, so the load asks the account at once, ahead of the schedule's
+own retries; the plain box stands while that load is out, and the tile
+settles on the picture, or on the glyph again when the try failed too.
+A try the core refuses leaves the glyph and is logged. The glyph is
+drawn as the broken one is, `onSurface` on a coloured note and
+`onSurfaceVariant` on Default. An upload has no such glyph: "Not
+uploaded yet" stays, and *Sync now* is its retry.
 
 **A tile that is not a picture yet wears the note's rung.** On a
 coloured note the box is `NotePalette.controlSurfaceOf(fill)`, the one
@@ -174,8 +193,9 @@ removed it arrives.
 A tile with no `PictureSource` above it — a card pumped on its own —
 draws the box and nothing else. On a card a tile answers no tap: a tap
 anywhere on a card opens the note. In the editor a tile opens the
-viewer, on a trashed note too; the trash's "cannot be edited" answers
-every other tap there.
+viewer, on a trashed note too, or tries its picture again while the
+download failed (above); the trash's "cannot be edited" answers every
+other tap there.
 
 `BlobImage` is an `ImageProvider<String>` keyed on the hash, so Flutter's
 `ImageCache` keeps one decode per picture and surface, and there is no
@@ -209,9 +229,13 @@ again.
 So a tile that hears its bytes arrived **evicts the key before it loads
 again** (`RedrawnOnArrival`), and keys the `Image` afresh so its state
 resolves the provider instead of keeping the stream it has. What it
-hears is the core's `AttachmentsArrived { hashes }`, one per transfer
-pass that downloaded something (`PictureArrivals`); a tile whose hash is
-not named does nothing. The box does not move.
+hears is the core's `AttachmentsArrived { hashes }`, one per step of a
+transfer pass that downloaded something and one per tile's own download
+that landed its bytes (`PictureArrivals`) — so a picture tried again in
+the editor turns the card behind it too, whose own load failed. A tile
+whose hash is not named does nothing, and neither does one whose load
+is already done in the cache: the picture is on screen, and loading it
+again would only show the box for a moment. The box does not move.
 
 A tile's `ResizeImage` happens to evict its own key when a load fails,
 as `NetworkImage` does; `BlobImage` does not, and the viewer draws it

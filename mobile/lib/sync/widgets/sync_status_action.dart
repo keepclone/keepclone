@@ -56,10 +56,7 @@ class SyncStatusAction extends StatelessWidget {
         child: _OwedMark(
           status: status,
           child: _WhileWorking(
-            working:
-                status != null &&
-                status.health == Health.healthy &&
-                status.activity != Activity.idle,
+            working: status != null && isMoving(status),
             // No `semanticLabel` on the icon: the annotation above
             // already names the button, and a second label would have
             // the reader hear the name twice.
@@ -100,6 +97,12 @@ class SyncStatusAction extends StatelessWidget {
         Activity.uploading => Icons.cloud_upload_outlined,
         Activity.idle when status.hasUndeliveredWork =>
           Icons.cloud_upload_outlined,
+        // Pictures not here yet share the down arrow with downloading,
+        // as waiting shares the up arrow with going out: never the
+        // check while one can still arrive (ADR-0032 r2026-10-06), and
+        // calm, since nothing is moving.
+        Activity.idle when status.attachmentsNotOnDevice > 0 =>
+          Icons.cloud_download_outlined,
         Activity.idle => Icons.cloud_done_outlined,
       },
     };

@@ -257,6 +257,127 @@ void main() {
     });
   });
 
+  group('pictures not on this device', () {
+    test('with nothing owed, a missing picture holds "synced" off', () {
+      final status = aStatus(
+        lastSyncedAt: _agoMinutes(1),
+        attachmentsNotOnDevice: 19,
+        notesWithPicturesNotOnDevice: const ['note-1'],
+      );
+
+      check(sentenceFor(status, _now)).equals(
+        'Your changes are on the server. Some pictures are not on this '
+        'device yet.',
+      );
+    });
+
+    test('what waits to go out is said first', () {
+      final queued = aStatus(queued: 2, attachmentsNotOnDevice: 3);
+      final owed = aStatus(
+        hasUndeliveredWork: true,
+        attachmentsNotOnDevice: 3,
+      );
+
+      check(
+        sentenceFor(queued, _now),
+      ).equals('2 changes waiting to be sent');
+      check(sentenceFor(owed, _now)).equals('Changes waiting to be sent');
+    });
+
+    test('an activity is named over missing pictures', () {
+      final status = aStatus(
+        activity: Activity.downloading,
+        attachmentsNotOnDevice: 3,
+      );
+
+      check(
+        sentenceFor(status, _now),
+      ).equals('Downloading new data from the server');
+    });
+
+    test('offline over missing pictures is still offline', () {
+      final status = aStatus(
+        health: Health.blocked,
+        isOffline: true,
+        attachmentsNotOnDevice: 3,
+      );
+
+      check(
+        sentenceFor(status, _now),
+      ).equals('Offline. Your changes are saved on this device.');
+    });
+
+    test('with none missing, a settled device is synced again', () {
+      final status = aStatus(lastSyncedAt: _agoMinutes(1));
+
+      check(sentenceFor(status, _now)).equals('Everything is synced');
+    });
+
+    test('the count is said as it falls, singular and plural', () {
+      check(
+        picturesNotOnDevice(19),
+      ).equals('19 pictures are not on this device yet.');
+      check(
+        picturesNotOnDevice(1),
+      ).equals('1 picture is not on this device yet.');
+      check(picturesNotOnDevice(0)).isNull();
+    });
+
+    test('after a failed download, the reason, what helps and the try '
+        'are said', () {
+      final status = aStatus(
+        attachmentsNotOnDevice: 2,
+        stalledPictures: const ['a'],
+        lastStallAt: _agoMinutes(5),
+      );
+
+      check(picturesFailedFor(status, _now)).deepEquals([
+        'The connection stopped while they were downloading. They will '
+            'download when the connection is better.',
+        'Tried 5 minutes ago.',
+      ]);
+    });
+
+    test('a try that just failed says so', () {
+      final status = aStatus(
+        attachmentsNotOnDevice: 1,
+        stalledPictures: const ['a'],
+        lastStallAt: _now.millisecondsSinceEpoch,
+      );
+
+      check(picturesFailedFor(status, _now).last).equals('Tried just now.');
+    });
+
+    test('with no failure, nothing is added to the count', () {
+      final status = aStatus(attachmentsNotOnDevice: 2);
+
+      check(picturesFailedFor(status, _now)).isEmpty();
+    });
+
+    test('offline, the headline says why, so nothing is added', () {
+      final status = aStatus(
+        health: Health.blocked,
+        isOffline: true,
+        attachmentsNotOnDevice: 2,
+        stalledPictures: const ['a'],
+        lastStallAt: _agoMinutes(5),
+      );
+
+      check(picturesFailedFor(status, _now)).isEmpty();
+    });
+
+    test('something is moving only while healthy and active', () {
+      check(isMoving(aStatus(activity: Activity.downloading))).isTrue();
+      check(isMoving(aStatus(activity: Activity.uploading))).isTrue();
+      check(isMoving(aStatus())).isFalse();
+      final failedWhileHeld = aStatus(
+        activity: Activity.uploading,
+        health: Health.blocked,
+      );
+      check(isMoving(failedWhileHeld)).isFalse();
+    });
+  });
+
   group('the set-aside rows', () {
     test('a permanent refusal names the code the server gave, if any', () {
       check(reasonForHeldRow(aHeldRow(errorType: 'payload-too-large'))).equals(

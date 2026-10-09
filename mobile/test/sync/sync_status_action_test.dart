@@ -83,6 +83,44 @@ void main() {
       check(_opacity(tester)).isLessThan(1);
     });
 
+    testWidgets('pictures not here yet show the down arrow, standing '
+        'still, and never the check', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _pump(
+        tester,
+        aStatus(
+          lastSyncedAt: 1,
+          attachmentsNotOnDevice: 19,
+          notesWithPicturesNotOnDevice: const ['note-1'],
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 450));
+
+      const sentence =
+          'Your changes are on the server. Some pictures are not on this '
+          'device yet.';
+      check(_icon(tester).icon).equals(Icons.cloud_download_outlined);
+      check(_opacity(tester), because: 'nothing is moving').equals(1);
+      check(_semantics(tester).value).equals(sentence);
+      check(
+        tester.widget<IconButton>(find.byType(IconButton)).tooltip,
+      ).equals(sentence);
+      check(_badge(tester).isLabelVisible, because: 'nothing is owed').isFalse();
+      semantics.dispose();
+    });
+
+    testWidgets('work owed over missing pictures keeps the up arrow', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        aStatus(lastSyncedAt: 1, queued: 1, attachmentsNotOnDevice: 3),
+      );
+
+      check(_icon(tester).icon).equals(Icons.cloud_upload_outlined);
+      check(_semantics(tester).value).equals('1 change waiting to be sent');
+    });
+
     testWidgets('a blocked device shows the crossed-out cloud', (tester) async {
       await _pump(tester, aStatus(health: Health.blocked, isOffline: true));
 

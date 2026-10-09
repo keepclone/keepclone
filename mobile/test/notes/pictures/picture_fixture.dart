@@ -235,15 +235,31 @@ final class PictureCore {
   final bytes = <String, Uint8List>{};
   final refusals = <String, Failure>{};
 
+  /// The pictures the status names as stalled: what a tile in the note
+  /// offers to try again.
+  List<String> stalled = const [];
+
+  /// What `TryPictureAgain` is answered with instead of `Done`.
+  Failure? tryRefusal;
+
   int asked(String hash) => client.commands
       .whereType<Command_AttachmentBytes>()
       .where((command) => command.hash == hash)
       .length;
 
+  /// How many times a tile asked to try [hash] again.
+  int tried(String hash) => client.commands
+      .whereType<Command_TryPictureAgain>()
+      .where((command) => command.hash == hash)
+      .length;
+
   Reply _answer(Command command) => switch (command) {
     Command_AttachmentBytes(:final hash) => _bytesOf(hash),
+    Command_TryPictureAgain() when tryRefusal != null => Reply.refused(
+      failure: tryRefusal!,
+    ),
     Command_Status() => Reply.status(
-      status: aStatus(accountState: accountState),
+      status: aStatus(accountState: accountState, stalledPictures: stalled),
     ),
     _ => const Reply.done(),
   };

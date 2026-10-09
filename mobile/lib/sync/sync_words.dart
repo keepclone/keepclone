@@ -34,6 +34,15 @@ String systemicHoldSentenceFor(Status status) =>
     'Something this account itself depends on is held, not just a note. '
     '${remedySentenceFor(status.systemicRemedy)}';
 
+/// Whether sync is moving something now: healthy, with an activity the
+/// core holds. One rule for what pulses the app bar's glyph and what
+/// keeps *Sync now* busy, so the two cannot disagree (ADR-0032's
+/// 2026-10-06 revision); never a scheduled pass in flight, which would
+/// flicker once every five seconds. Health first, as every surface reads
+/// it: the core's floor may hold an activity a beat after a pass failed.
+bool isMoving(Status status) =>
+    status.health == Health.healthy && status.activity != Activity.idle;
+
 /// One sentence per remedy, and nothing else of the status read.
 String remedySentenceFor(Remedy remedy) => switch (remedy) {
   Remedy.updateTheApp => 'This app is too old to sync some records. Update it.',
@@ -123,6 +132,38 @@ String? picturesNotOnDevice(int count) => switch (count) {
   1 => '1 picture is not on this device yet.',
   _ => '$count pictures are not on this device yet.',
 };
+
+/// What the picture line adds after a download failed: why, what helps,
+/// and when the last try was — or nothing.
+///
+/// **Only after a failure, and not offline.** With no failure the
+/// falling count is the proof a tap was honoured; offline, the headline
+/// already says why nothing arrives. "Tried just now" right after a tap
+/// that failed again is the proof the tap was honoured (ADR-0032's
+/// 2026-10-06 revision). The instant is the core's; the age is worked
+/// out here, on every build, so the status never moves with the clock.
+List<String> picturesFailedFor(Status status, DateTime now) {
+  final at = status.lastStallAt;
+  if (status.stalledPictures.isEmpty || status.isOffline || at == null) {
+    return const [];
+  }
+  return [picturesFailedReason, 'Tried ${relativeTime(at, now)}.'];
+}
+
+/// Why a picture did not come, and what helps, in one line: the person
+/// learns the app keeps trying and need not keep tapping.
+const String picturesFailedReason =
+    'The connection stopped while they were downloading. They will '
+    'download when the connection is better.';
+
+/// The heading over the notes holding a picture not on this device yet:
+/// where to look for the grey box the summary speaks of.
+const String picturesMissingHeading = 'Pictures not on this device yet';
+
+/// What a note holding a picture not on this device says: the inbound
+/// twin of the words an owed picture's card wears. No number and no
+/// reason: the summary says both once.
+const String pictureMissingSentence = 'Not downloaded yet.';
 
 /// What a full account costs, and how to free space. Every act it names
 /// frees space the server never refuses to give back (ADR-0035 §4).
@@ -257,6 +298,11 @@ const String coreIsGone = 'The app could not reach its own core. Try again.';
 /// picture not uploaded yet, are in no row, and rows alone would call
 /// the account synced over them (ADR-0032's 2026-09-26 revision). The
 /// flag has no count, so neither does its sentence.
+///
+/// **The two questions, in their order** (ADR-0032's 2026-10-06
+/// revision): what waits to go out is said first, and only with nothing
+/// owed does a picture missing here hold "synced" off. A picture that can
+/// never arrive is not counted by the core, so it holds nothing off.
 String _healthySentence(Status status) => switch (status.activity) {
   Activity.downloading => 'Downloading new data from the server',
   Activity.uploading => 'Uploading your changes to the server',
@@ -264,11 +310,21 @@ String _healthySentence(Status status) => switch (status.activity) {
   Activity.idle when status.queued > 1 =>
     '${status.queued} changes waiting to be sent',
   Activity.idle when status.hasUndeliveredWork => 'Changes waiting to be sent',
+  Activity.idle when status.attachmentsNotOnDevice > 0 =>
+    picturesNotHereSentence,
   Activity.idle =>
     status.lastSyncedAt == null
         ? 'Nothing is waiting to sync'
         : 'Everything is synced',
 };
+
+/// The headline while everything made here is on the server and some
+/// pictures are not on this device yet: the answer to both questions, in
+/// their order, without the word "synced", which is kept for both-yes. No
+/// number: the screen's picture line says how many.
+const String picturesNotHereSentence =
+    'Your changes are on the server. Some pictures are not on this device '
+    'yet.';
 
 /// Sync is not happening and a later attempt may well fix it. Being
 /// offline is named as itself rather than as a failure, because that is

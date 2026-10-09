@@ -5,11 +5,14 @@ import 'package:flutter/widgets.dart';
 import '../../core/core_bindings.dart';
 import '../../core/core_client.dart';
 
-/// Which pictures' bytes a transfer pass landed on this device.
+/// Which pictures' bytes a transfer pass, or one tile's own download,
+/// landed on this device.
 ///
-/// It listens for the core's `AttachmentsArrived`, raised once per pass
-/// that downloaded something and naming exactly what it landed, and
-/// hands each hash on. **It never moves a mark**: an upload lands no
+/// It listens for the core's `AttachmentsArrived`, raised once per step
+/// of a pass that downloaded something and once per drawing whose
+/// download landed its bytes, naming exactly what landed, and hands each
+/// hash on: a tile that tried its picture again in the editor turns the
+/// card behind it too, whose own load failed. **It never moves a mark**: an upload lands no
 /// bytes here, and what the account holds rides on the card and the
 /// note that come back (`mobile/doc/architecture/pictures.md`).
 final class PictureArrivals {
@@ -38,7 +41,7 @@ final class PictureArrivals {
 }
 
 /// Draws [builder] afresh, from a load of its own, each time the bytes
-/// of [image]'s picture arrive.
+/// of [image]'s picture arrive — unless the picture already drew here.
 ///
 /// **Rebuilding is not enough, and neither is a new widget.** A failed
 /// load stays in Flutter's `ImageCache` as a pending load that never
@@ -113,9 +116,22 @@ class _RedrawnOnArrivalState extends State<RedrawnOnArrival> {
   }
 
   Future<void> _drawAgain() async {
+    if (await _alreadyDrawn()) return;
     await widget.image.evict();
     if (!mounted) return;
     setState(() => _drawing++);
+  }
+
+  /// Whether this picture's load is in the cache and done: its frame is
+  /// on screen. Bytes landing again — a tile's own download and a pass
+  /// fetching the same picture — would only send it back to the box for
+  /// a moment. A failed or pending load is not done, and loads again.
+  Future<bool> _alreadyDrawn() async {
+    final key = await widget.image.obtainKey(
+      createLocalImageConfiguration(context),
+    );
+    final status = PaintingBinding.instance.imageCache.statusForKey(key);
+    return status.tracked && !status.pending;
   }
 
   @override

@@ -8,6 +8,7 @@ import '../core/core_sync.dart';
 import 'sync_presence.dart';
 import 'sync_words.dart';
 import 'widgets/copy_notice_banner.dart';
+import 'widgets/pictures_missing_section.dart';
 import 'widgets/pictures_owed_section.dart';
 import 'widgets/run_covered.dart';
 import 'widgets/set_aside_card.dart';
@@ -18,9 +19,10 @@ import 'widgets/set_aside_card.dart';
 /// The indicator says the state in a glyph and a sentence; this says the
 /// same sentence with room around it — the impact in both directions,
 /// when the next pass is; then which notes hold a picture not uploaded
-/// yet; and then which records are held or could not be applied, with
-/// the retry where one can work, and which notes hold a picture the
-/// server refused as too large, with the way to them.
+/// yet, and which hold a picture not on this device yet; and then which
+/// records are held or could not be applied, with the retry where one
+/// can work, and which notes hold a picture the server refused as too
+/// large, with the way to them.
 ///
 /// **The two impact sentences are independent**, because either can be
 /// the whole story: an empty outbox with no way to pull looks settled
@@ -112,6 +114,16 @@ class _SyncScreenState extends State<SyncScreen> {
                     ),
                   ),
                 ],
+                if (status.notesWithPicturesNotOnDevice.isNotEmpty) ...[
+                  const _HeadingSliver(picturesMissingHeading),
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    sliver: PicturesMissingSection(
+                      noteIds: status.notesWithPicturesNotOnDevice,
+                      presence: widget.presence,
+                    ),
+                  ),
+                ],
                 const _HeadingSliver('What is set aside'),
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
@@ -141,6 +153,7 @@ class _Summary extends StatelessWidget {
     final inbound = inboundImpact(status, now);
     final waiting = notesWaitingForRoom(status);
     final pictures = picturesNotOnDevice(status.attachmentsNotOnDevice);
+    final failed = picturesFailedFor(status, now);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -157,11 +170,12 @@ class _Summary extends StatelessWidget {
         const SizedBox(height: 8),
         if (inbound != null) ...[Text(inbound), const SizedBox(height: 8)],
         if (pictures != null) ...[Text(pictures), const SizedBox(height: 8)],
+        for (final line in failed) ...[Text(line), const SizedBox(height: 8)],
         Row(
           children: [
             Expanded(child: _NextPass(presence: presence)),
             const SizedBox(width: 8),
-            _SyncNowButton(presence: presence),
+            _SyncNowButton(presence: presence, moving: isMoving(status)),
           ],
         ),
       ],
@@ -280,16 +294,26 @@ class _NextPassState extends State<_NextPass> {
 /// once rather than within the minute.
 ///
 /// The press also tries every picture now, in a transfer the clock sends
-/// as the press lands. The spinner does not wait for it: the pictures go
-/// on after it stops, and the status says how they went.
+/// as the press lands. The press's own spinner does not wait for it: the
+/// pictures go on after it stops, and the status says how they went.
+///
+/// **It is busy while something moves, too** — [moving], the rule that
+/// pulses the app bar's glyph (ADR-0032's 2026-10-06 revision) — so a
+/// person sees the pictures they asked for coming down and is not
+/// offered a tap that would only join them. Never because a scheduled
+/// pass is in flight: that would flicker once every five seconds.
 ///
 /// **It re-reads nothing.** The clock reports the status through the
 /// presence before it hands the pass back, so a read here would ask
 /// again for what has already arrived.
 class _SyncNowButton extends StatefulWidget {
-  const _SyncNowButton({required this.presence});
+  const _SyncNowButton({required this.presence, required this.moving});
 
   final SyncPresence presence;
+
+  /// The status reports activity: `isMoving`, read by the screen on
+  /// every status it draws.
+  final bool moving;
 
   @override
   State<_SyncNowButton> createState() => _SyncNowButtonState();
@@ -319,7 +343,7 @@ class _SyncNowButtonState extends State<_SyncNowButton> {
 
   @override
   Widget build(BuildContext context) {
-    if (_syncing) {
+    if (_syncing || widget.moving) {
       return const SizedBox(
         width: 20,
         height: 20,

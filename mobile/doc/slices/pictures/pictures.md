@@ -14,7 +14,8 @@ lib/notes/pictures/
                              the box each picture fills, the height
   attachment_grid.dart       those boxes drawn, and the collage order
   attachment_tile.dart       one box: picture, placeholder or glyph,
-                             and the mark in its corner
+                             the mark in its corner, and in the note
+                             the retry of a failed download
   blob_image.dart            an ImageProvider keyed on the address
   picture_arrivals.dart      AttachmentsArrived, and the widget that
                              evicts and loads again on it

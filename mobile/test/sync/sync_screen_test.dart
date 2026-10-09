@@ -612,6 +612,203 @@ void main() {
     });
   });
 
+  group('the pictures not on this device yet', () {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    Status missing({
+      List<String> notes = const ['note-1'],
+      int count = 19,
+      List<String> stalled = const [],
+      int? lastStallAt,
+      bool offline = false,
+    }) => aStatus(
+      health: offline ? Health.blocked : Health.healthy,
+      isOffline: offline,
+      lastSyncedAt: 1,
+      attachmentsNotOnDevice: count,
+      notesWithPicturesNotOnDevice: notes,
+      stalledPictures: stalled,
+      lastStallAt: lastStallAt,
+    );
+
+    testWidgets('the headline says the two answers, and the line the '
+        'count', (tester) async {
+      final world = _World(status: missing());
+
+      await world.pump(tester);
+
+      expect(find.text(_picturesNotHere), findsOneWidget);
+      expect(
+        find.text('19 pictures are not on this device yet.'),
+        findsOneWidget,
+      );
+      expect(find.text('Everything is synced'), findsNothing);
+      expect(find.text(_failedReason), findsNothing);
+    });
+
+    testWidgets('the count falls as pictures land, and "synced" comes '
+        'back with the last', (tester) async {
+      final world = _World(status: missing());
+      await world.pump(tester);
+
+      world.status = missing(count: 7);
+      await world.presence.readStatus();
+      await tester.pump();
+      final falling = find.text('7 pictures are not on this device yet.');
+      expect(falling, findsOneWidget);
+      world.status = aStatus(lastSyncedAt: 1);
+      await world.presence.readStatus();
+      await tester.pump();
+
+      expect(find.text('Everything is synced'), findsOneWidget);
+      expect(find.textContaining('not on this device yet'), findsNothing);
+      expect(find.text(_picturesMissing), findsNothing);
+    });
+
+    testWidgets('after a failed download the line says why, what helps, '
+        'and when it was tried', (tester) async {
+      final world = _World(
+        status: missing(
+          stalled: const ['hash-1'],
+          lastStallAt: now - 5 * 60 * 1000,
+        ),
+      );
+
+      await world.pump(tester);
+
+      expect(find.text(_failedReason), findsOneWidget);
+      expect(find.text('Tried 5 minutes ago.'), findsOneWidget);
+    });
+
+    testWidgets('offline, the failure is not said again under the '
+        'headline', (tester) async {
+      final world = _World(
+        status: missing(
+          offline: true,
+          stalled: const ['hash-1'],
+          lastStallAt: now,
+        ),
+      );
+
+      await world.pump(tester);
+
+      expect(
+        find.text('Offline. Your changes are saved on this device.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('19 pictures are not on this device yet.'),
+        findsOneWidget,
+      );
+      expect(find.text(_failedReason), findsNothing);
+      expect(find.textContaining('Tried'), findsNothing);
+    });
+
+    testWidgets('each note holding one is a card that says it is not '
+        'downloaded yet', (tester) async {
+      final world = _World(
+        status: missing(notes: const ['1a2b3c4d5e', 'f6e5d4c3b2']),
+      );
+
+      await world.pump(tester);
+
+      expect(find.text(_picturesMissing), findsOneWidget);
+      expect(find.text('Note · 1a2b3c4d'), findsOneWidget);
+      expect(find.text('Note · f6e5d4c3'), findsOneWidget);
+      expect(find.text('Not downloaded yet.'), findsNWidgets(2));
+    });
+
+    testWidgets('with none, there is no such section', (tester) async {
+      final world = _World(status: missing(notes: const [], count: 0));
+
+      await world.pump(tester);
+
+      expect(find.text(_picturesMissing), findsNothing);
+    });
+
+    testWidgets('the section sits after what waits to go out and before '
+        'what is set aside', (tester) async {
+      final world = _World(
+        status: aStatus(
+          lastSyncedAt: 1,
+          notesWithPicturesOwed: const ['owed-note'],
+          attachmentsNotOnDevice: 1,
+          notesWithPicturesNotOnDevice: const ['missing-note'],
+        ),
+      );
+
+      await world.pump(tester);
+
+      final owed = tester.getTopLeft(find.text(_picturesWaiting)).dy;
+      final heading = tester.getTopLeft(find.text(_picturesMissing)).dy;
+      final card = tester.getTopLeft(find.text('Note · missing-')).dy;
+      final setAside = tester.getTopLeft(find.text('What is set aside')).dy;
+      check(owed).isLessThan(heading);
+      check(heading).isLessThan(card);
+      check(card).isLessThan(setAside);
+    });
+
+    testWidgets('Open note opens the editor on that card\'s note, under '
+        'this screen\'s presence', (tester) async {
+      final world = _World(
+        status: missing(notes: const ['first-note', 'second-note']),
+      );
+      await world.pump(tester);
+
+      await tester.tap(find.text('Open note').last);
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<NoteEditorScreen>(
+        find.byType(NoteEditorScreen),
+      );
+      check(editor.noteId).equals('second-note');
+      check(editor.presence).identicalTo(world.presence);
+    });
+  });
+
+  group('Sync now shows busy while something moves', () {
+    testWidgets('a status reporting activity spins it, and idle gives it '
+        'back', (tester) async {
+      final world = _World(
+        status: aStatus(lastSyncedAt: 1, activity: Activity.downloading),
+      );
+      await world.pump(tester);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('Sync now'), findsNothing);
+
+      world.status = aStatus(lastSyncedAt: 1);
+      await world.presence.readStatus();
+      await tester.pump();
+
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Sync now'), findsOneWidget);
+    });
+
+    testWidgets('an activity on a status that is not healthy does not '
+        'spin it', (tester) async {
+      final world = _World(
+        status: aStatus(
+          health: Health.blocked,
+          isOffline: true,
+          activity: Activity.uploading,
+        ),
+      );
+
+      await world.pump(tester);
+
+      expect(find.text('Sync now'), findsOneWidget);
+    });
+
+    testWidgets('a scheduled pass in flight with nothing moving leaves the '
+        'button', (tester) async {
+      final world = _World(passInFlight: true);
+
+      await world.pump(tester);
+
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Sync now'), findsOneWidget);
+    });
+  });
+
   group('the copy banner the list draws', () {
     final copyKept = find.text(
       copyNoticeSentence(NoticeCause.deletedElsewhere),
@@ -697,6 +894,16 @@ const _copyNotice = Notice(
 
 const _picturesWaiting = 'Pictures waiting to go out';
 
+const _picturesMissing = 'Pictures not on this device yet';
+
+const _picturesNotHere =
+    'Your changes are on the server. Some pictures are not on this device '
+    'yet.';
+
+const _failedReason =
+    'The connection stopped while they were downloading. They will '
+    'download when the connection is better.';
+
 const _changesWaiting = 'Changes made here have not reached the server yet.';
 
 const _headlineWaiting = 'Changes waiting to be sent';
@@ -714,7 +921,12 @@ final class _World {
     this.refusingHeldRows,
     this.syncNow,
     this.notices = const [],
+    this.passInFlight = false,
   }) : status = status ?? aStatus(lastSyncedAt: 1);
+
+  /// What the schedule says of a record pass: one the schedule sent may
+  /// be in flight while nothing moves.
+  final bool passInFlight;
 
   Status status;
 
@@ -738,7 +950,7 @@ final class _World {
       Command_Schedule() => Reply.schedule(
         schedule: Schedule(
           nextPassAt: nextPassAt?.millisecondsSinceEpoch,
-          passInFlight: false,
+          passInFlight: passInFlight,
         ),
       ),
       Command_HeldRows() when refusingHeldRows != null => Reply.refused(

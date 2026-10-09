@@ -93,9 +93,14 @@ answers:
              health, loudness, severity, remedy, systemic_remedy,
              account_state, the counts and the facts, and the notes
              holding a picture the server refused as too large, each
-             with how many (a trashed note is left out), and the notes
+             with how many (a trashed note is left out), the notes
              holding a picture not uploaded yet, by id alone (a trashed
-             note is listed)
+             note is listed), and the notes holding a picture not on
+             this device yet, by id alone, with the pictures whose
+             download stalled and when the latest did (an instant,
+             never an age)
+  TryPictureAgain: Done; one picture's wait ended, so the tile's next
+             AttachmentBytes asks the account at once
   Schedule:  four absolute instants, and whether a record pass is in
              flight
   HeldRows:  the rows this device is not sending and the versions it
@@ -225,8 +230,18 @@ transfer the tap made due is sent as the tap's schedule read lands, and
 goes on after the button settles; a stall can hold it for two minutes.
 The status read after the transfer ends is what says how the pictures
 went, as for any transfer, and a transfer that ends refused is said
-there and not in the snackbar. What the button shows while pictures
-move is `F153`'s.
+there and not in the snackbar.
+
+**The button is busy while something moves, too** (ADR-0032's
+2026-10-06 revision): while the status is healthy and reports an
+activity — `isMoving` in `sync_words.dart`, the one rule the app bar's
+pulse reads as well — it is the same spinner, and from a tap until its
+record pass ends, as above. Never because a scheduled pass is in
+flight: an idle pass every five seconds would flicker it. So a picture
+landing holds the spinner for the core's one-second floor, and on a
+fast link a run of downloads can hold it longer; a tap then is not
+offered, which is the decision — a tap would only join the pass that
+is moving them. A picture's own retry is on its tile, not here.
 
 ## Health is rendered before activity
 
@@ -283,6 +298,7 @@ main.dart  Phase.open
             │     first sliver  CopyNoticeBanner   → CopyReviewScreen
             │     "Open note" on a too-large card  → NoteEditorScreen
             │     "Open note" on a not-uploaded card → NoteEditorScreen
+            │     "Open note" on a not-downloaded card → NoteEditorScreen
             └─ first sliver   SyncBanners
                                 UpdateRequiredBanner
                                 SystemicHoldBanner
@@ -565,10 +581,19 @@ revision). Healthy and idle:
 queued n:                "n change(s) waiting to be sent", the cloud
                          with an up arrow
 queued 0, the flag set:  "Changes waiting to be sent", the same arrow
+nothing owed, a picture  "Your changes are on the server. Some pictures
+  not on this device:    are not on this device yet.", the cloud with
+                         a down arrow, standing still
 otherwise:               "Everything is synced" (or "Nothing is
                          waiting to sync" before the first sync), the
                          cloud with a check
 ```
+
+The picture row is the second question after the first (`ADR-0032`'s
+2026-10-06 revision): what waits to go out is said first, and only
+with nothing owed does a missing picture hold "synced" off. It reads
+`Status.attachments_not_on_device`, which leaves out a picture that can
+never arrive, so that one holds nothing off (below).
 
 The glyph reads the flag alone, since the core sets it whenever a row
 is queued: two predicates for one fact is how a glyph and its line
@@ -626,6 +651,53 @@ do, so an upload or a picture deleted in the editor takes its card
 away with the next status. A trashed note is listed, because its
 picture still goes up; its editor opens it read-only, as the trash
 does.
+
+## A picture not on this device yet says why, and where it is
+
+The inbound twin of the section above (`ADR-0032`'s 2026-10-06
+revision). Online, with nothing to send and pictures not downloaded
+yet, the screen answers "does this device have everything" as well as
+"is what I made here on the server":
+
+```yaml
+headline:  "Your changes are on the server. Some pictures are not on
+           this device yet." (the table above)
+line:      "N pictures are not on this device yet.", falling as each
+           one lands — the proof a tap was honoured while they move
+failed:    only while Status.stalled_pictures is not empty and the
+           device is not offline, two more lines: "The connection
+           stopped while they were downloading. They will download
+           when the connection is better." and "Tried just now." /
+           "Tried 5 minutes ago." (relativeTime of
+           Status.last_stall_at, worked out on every build)
+section:   "Pictures not on this device yet", after "Pictures waiting
+           to go out" and before "What is set aside": one card per
+           note in Status.notes_with_pictures_not_on_device, "Not
+           downloaded yet.", "Open note"
+retry:     on the picture's own tile in the note (pictures.md), never
+           here; Sync now tries every picture
+```
+
+**Offline says nothing more.** The headline already says why nothing
+arrives, so the failure lines are left out there; the count still
+stands.
+
+**A picture that can never arrive is in none of it.** One the account
+answered deleted and this device never held, and one whose bytes did
+not hash, are left out by the core: counted nowhere, named on no card,
+holding no headline. Their tiles say it, as a picture too large is
+said on its own. A picture the account answers "not stored yet" stays
+in all of it, because a device cannot tell that from one on its way
+(`core/doc/architecture/attachments.md`, "A picture that never reaches
+the account keeps other devices off synced").
+
+**Notes, not pictures.** The person looks for a note, and the grey box
+in it is where one picture is tried again.
+
+**A restart forgets the failure.** The stall and its time are kept in
+the core's memory with the wait they set, so a restarted app shows the
+count and the section and no failure lines until a download fails
+again.
 
 ## Android may never deliver `detached`
 
