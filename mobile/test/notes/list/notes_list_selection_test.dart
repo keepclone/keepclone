@@ -122,15 +122,15 @@ final class _Keep {
               note.card,
           ],
         ),
-      Command_SetPinned(:final noteId, :final pinned) => _write(
+      Command_SetPinned(:final noteId, :final pinned) => _writeLive(
         noteId,
         (note) => note.pinned = pinned,
       ),
-      Command_SetArchived(:final noteId, :final archived) => _write(
+      Command_SetArchived(:final noteId, :final archived) => _writeLive(
         noteId,
         (note) => note.archived = archived,
       ),
-      Command_SetColour(:final noteId, :final colour) => _write(
+      Command_SetColour(:final noteId, :final colour) => _writeLive(
         noteId,
         (note) => note.colour = colour,
       ),
@@ -168,6 +168,16 @@ final class _Keep {
           .length,
       archivedCount: sectioned ? held.where((note) => note.archived).length : 0,
     );
+  }
+
+  /// A write into a note's content or state, which the core refuses
+  /// with `NoteInTrash` while the note is in the trash.
+  Reply _writeLive(String noteId, void Function(_Note note) change) {
+    final note = notes.firstWhere((note) => note.id == noteId);
+    if (note.trashed) {
+      return Reply.refused(failure: Failure.noteInTrash(noteId: noteId));
+    }
+    return _write(noteId, change);
   }
 
   Reply _write(String noteId, void Function(_Note note) change) {
@@ -686,11 +696,11 @@ void main() {
       );
     });
 
-    testWidgets('a run nobody touched leaves exactly the refused note '
+    testWidgets('a run nobody touched leaves the refused notes in view '
         'selected, though a note left the view meanwhile', (tester) async {
-      // `c` trashed on another device while the run is out: the redraw
-      // prunes it from the selection, which is the list's doing and not
-      // the person's.
+      // `c` trashed on another device while the run is out: the core
+      // refuses its pin, and the redraw prunes it from the selection,
+      // which is the list's doing and not the person's.
       final keep = _Keep([_Note('a'), _Note('b'), _Note('c')])
         ..refusing.add('b');
       final withheld = _Withholding(
@@ -711,6 +721,10 @@ void main() {
       expect(find.text('1'), findsOneWidget);
       check(_isSelected(tester, 'b')).isTrue();
       check(_isSelected(tester, 'a')).isFalse();
+      expect(
+        find.text('2 notes could not be pinned. Try again.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('an archive nobody touched while it ran leaves exactly the '
