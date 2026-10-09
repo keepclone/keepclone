@@ -85,6 +85,7 @@ alternatives:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0013
 binds:
+  - mobile/lib/notes/list/notes_list_screen.dart
   - mobile/lib/notes/list/trash_actions.dart
   - mobile/lib/notes/list/widgets/confirm_delete_forever.dart
   - core/crates/keepclone-core/src/application/**
@@ -494,10 +495,7 @@ cost of a permanent trail. That trade was rejected.
   the rows it drops, with no copy anywhere. The `DELETE` now names the
   newest row its device applied and the server refuses it while the
   record holds a newer one; the device fetches the note back as the
-  account has it, and says nothing (the maintainer, 2026-09-29). A
-  notice was weighed: one after a tapped Delete forever and not after
-  the sweep is behaviour a person cannot predict, one after both is
-  noise, and what it would explain is two people disagreeing. A
+  account has it, and says so (the entry below). A
   retried `DELETE` answered as already deleted ends the note, and so
   does a fetch that finds the account deleted it.
 
@@ -528,4 +526,19 @@ cost of a permanent trail. That trade was rejected.
   the trash empties while the app is open, and a device whose app stays
   closed empties when it is next opened
   ([ADR-0021](0021-foreground-sync-and-best-effort-delivery.md)).
+
+- **2026-10-09** — **A note a refused purge brings back is shown on the
+  device that asked for the purge** (`RFC001`, `B209`). The person who
+  tapped Delete forever, or whose trash emptied a note on its own,
+  expected its content gone; a note fetched back with no word breaks
+  that expectation, so r4's "never silently undoing a delete" covers a
+  delete the person asked for, whether the account took it or not. The
+  case against a notice — that one after the emptying names a note the
+  person did not touch — was weighed and outweighed. One rule covers
+  the tap and the emptying: the core names every note a refused
+  `DELETE` brought back, in the step that fetched it, and the device
+  shows a short message with a way to open the note, for this session
+  only; nothing is stored and no other device is told. A `DELETE` that
+  failed for a while (no network, a server error) is sent again and
+  brings nothing back, so it says nothing.
 

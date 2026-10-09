@@ -250,7 +250,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
 
     /// The notes among `record_ids`, read from the rows and not from the
     /// documents.
-    fn notes_among(
+    pub(super) fn notes_among(
         &mut self,
         record_ids: &BTreeSet<String>,
     ) -> Result<Vec<String>, AccountError> {

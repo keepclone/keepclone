@@ -1013,6 +1013,23 @@ pub enum CoreEvent {
     NoticeRaised {
         notice: Notice,
     },
+    /// Notes this device deleted, forever or by the trash's emptying,
+    /// are back on it: the server refused the delete because another
+    /// device had changed the note, and the note was fetched back as the
+    /// account has it. One per step of a pass whose fetch brought notes
+    /// back, naming each in id order, after the notices and before the
+    /// status. A flush raises none: what its fetch brought is named by
+    /// the next pass of the same process.
+    ///
+    /// Only the device that asked for the delete raises it, and nothing
+    /// of it is stored: a [`Command::Start`] does not raise it again, and
+    /// a process that ends before the next pass never does. It carries
+    /// no reason: another device's change is the one thing that brings
+    /// a deleted note back, and a delete that failed for a while is sent
+    /// again and brings nothing back (ADR-0013).
+    DeletedNotesReturned {
+        note_ids: Vec<String>,
+    },
     /// A transfer pass, or a drawing's [`Command::AttachmentBytes`],
     /// landed the bytes of these pictures on this device. One per step
     /// of the pass that landed a picture, and one per drawing's download
@@ -1047,9 +1064,10 @@ pub enum CoreEvent {
     ///
     /// A pass, a flush or a refused pass raises it after the views and
     /// the open notes and before the notices and the status; a label
-    /// command, after the views and before the status. It carries no payload and no [`Origin`]: a
-    /// shell re-reads [`Command::Labels`] whatever moved, and a list on
-    /// a label that is gone goes home either way.
+    /// command, after the views and before the status. It carries no
+    /// payload and no [`Origin`]: a shell re-reads [`Command::Labels`]
+    /// whatever moved, and a list on a label that is gone goes home
+    /// either way.
     LabelsChanged,
 }
 

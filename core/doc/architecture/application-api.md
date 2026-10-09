@@ -274,9 +274,10 @@ DeleteForever refuses a note that is not in the trash:
   one card and passes over it in an emptied trash. A restore made on
   another device and not pulled here yet is the server's to answer: the
   delete is refused over it, and the note comes back to this device's
-  views where the account has it, with no notice — as the emptying's
-  deletes do (sync.md, "A note's delete is stored state, not a step of
-  the pass"). One this device pulled and cannot read is refused here
+  views where the account has it, named to this shell in
+  DeletedNotesReturned — as the emptying's deletes do (sync.md, "A
+  note's delete is stored state, not a step of the pass"; "The
+  events" below). One this device pulled and cannot read is refused here
   instead, after the trash check: NoteHasUnreadChange, below
 A note in the trash takes no write but its two ways out:
   Edit (every Operation, CaretMoved and the pictures' included), Undo,
@@ -372,7 +373,9 @@ acknowledged. Without that a freshly drawn shell shows a blank badge
 until the next pass moves something, and a copy review a person
 dismissed by closing the app is never offered again. An acknowledged
 notice is off the engine's ledger, so nothing already dealt with comes
-back. The `Session` in front carries those events out behind its own
+back. A deleted note a refused delete brought back is not said again:
+`DeletedNotesReturned` is in session only, and nothing of it is stored
+("The events"). The `Session` in front carries those events out behind its own
 `PhaseChanged`, because it is the entry point a shell actually holds.
 
 **It makes no pass due.** Being in front of the user is what
@@ -2346,6 +2349,14 @@ NoteChanged { note_id, origin }:
 NoticeRaised { notice }:
   one per copy this shell has not been told about, after each step of
   a record pass, refused ones included, and on a Start
+DeletedNotesReturned { note_ids }:
+  at most one per step of a record pass, refused ones included, naming
+  in id order every note this device deleted — forever or by the
+  trash's emptying — whose delete the server refused over another
+  device's change and whose fetch brought it back here since the last
+  step; after the notices and before the status. Not on a flush, whose
+  fetches the next step names, and not on a Start: nothing of it is
+  stored, and no other device raises it
 AttachmentsArrived { hashes }:
   one per step of a transfer pass that landed a picture, refused
   passes included, naming exactly the hash it landed; none for a step
@@ -2370,11 +2381,24 @@ StatusChanged:
 ```
 
 **The order is fixed**: the views, then the open note, then the
-labels, then the notices or the arrivals, then the status. The status
-is the summary of where the account stands once everything else has
-moved, so it is stated after what moved and never before it. A
-record pass raises notices and no arrivals; a transfer pass raises
-arrivals and no notices, and no labels, since it pulls no record.
+labels, then the notices and the deleted notes back, or the arrivals,
+then the status. The status is the summary of where the account stands
+once everything else has moved, so it is stated after what moved and
+never before it. A record pass raises notices and deleted notes back
+and no arrivals; a transfer pass raises arrivals and neither of the
+others, and no labels, since it pulls no record.
+
+**A deleted note back is said where it is back, and nowhere else.**
+The engine keeps the records a refused delete brought back in memory
+until the facade takes them, after each record step; the facade names
+the notes among them this device now holds. A note whose every row
+the quarantine held is not back yet, and is not named; it appears with
+no word when the rows apply. Since the fetch is stored state, a stop
+between the refusal and the fetch still names the note, in the step of
+the next process whose fetch lands. The event carries no reason
+(RFC005): the server's one refusal that brings a note back is another
+device's change, and a delete that failed for a while (no network, a
+server error) stays owed and is sent again, bringing nothing back.
 
 **Both passes raise their events per step, each step in that order**,
 so an open note shows a page as the step that stored it ends, and a
@@ -2409,9 +2433,11 @@ the view numbers drawn before it at once. Like a pass, it announces
 every open note that moved since the last announcement, and the marks
 it drains are spent, so the pass that follows does not announce the
 same change again. It raises no notices, which a shell in the
-background may drop unseen, and no arrivals, because a flush downloads
-nothing. `Foreground` runs no flush, so it announces no note: what is
-waiting is the next pass's, due at once.
+background may drop unseen, no deleted notes back, for the same
+reason — the next record step of the same process names what its fetch
+brought — and no arrivals, because a flush downloads nothing.
+`Foreground` runs no flush, so it announces no note: what is waiting is
+the next pass's, due at once.
 
 **Every step of a record pass, and every flush, brings the open notes
 up to what it stored, whatever the engine answered.** A page lands in

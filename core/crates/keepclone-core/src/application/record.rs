@@ -227,7 +227,13 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 
     /// What a step raises, in the fixed order: the views whose cards
     /// moved, the open notes it moved, the labels if it moved them, the
-    /// copies a fork made, and the status last.
+    /// copies a fork made, the deleted notes a refused delete brought
+    /// back, and the status last.
+    ///
+    /// **The notes brought back are named by the next record step**,
+    /// whichever pass or flush fetched them: the engine keeps them until
+    /// taken, and the flush's own events take none
+    /// ([`Application::pulled`]).
     ///
     /// **The views are rebuilt only after a step that applied rows**, and
     /// at the pass's end: a step that sent a delete, acked a push or read
@@ -244,8 +250,21 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         events.extend(self.changed_notes(Origin::Remote));
         events.extend(self.announce_labels());
         events.extend(self.raise_notices());
+        events.extend(self.returned_notes());
         events.extend(self.restate());
         events
+    }
+
+    /// One [`CoreEvent::DeletedNotesReturned`] naming every note a refused
+    /// delete brought back since the last step, or none. A read that
+    /// fails names nothing: the notes are in place, and the next command
+    /// reading the account fails where it can be answered.
+    fn returned_notes(&mut self) -> Option<CoreEvent> {
+        let note_ids = self.account.take_returned_notes().ok()?;
+        if note_ids.is_empty() {
+            return None;
+        }
+        Some(CoreEvent::DeletedNotesReturned { note_ids })
     }
 }
 

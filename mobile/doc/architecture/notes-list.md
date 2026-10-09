@@ -859,7 +859,9 @@ core's refusal: one card says "Restored on another device — not
 deleted."; Empty trash deletes the rest and says nothing of it, since
 the person asked for the trash to be empty and it is. A restore not yet
 pulled is the server's: it refuses the delete, and the note comes back
-to this device as the account has it, with no notice (ADR-0013).
+to this device as the account has it, and the list says so
+(*A deleted note that comes back is said, with a way to open it*,
+below; ADR-0013).
 
 **Nor does it delete forever a note it holds a change of that it
 cannot read yet** — written under a key this device has not fetched, or
@@ -877,6 +879,38 @@ with another refusal, the run says what it would say without it: a
 signed-out device is told that, and otherwise every refused note counts
 as "could not be deleted. Try again." No sentence names a remedy; the
 sync screen names the cause of each held change and what clears it.
+
+### A deleted note that comes back is said, with a way to open it
+
+A note deleted forever, or emptied from the trash by its seven days,
+comes back when the server refuses the delete because another device
+changed the note first. The person expected that content gone, so the
+device that asked for the delete says so, once: the core raises
+`DeletedNotesReturned` in the pass step whose fetch brought the notes
+back, and the list's `_heard` shows a snackbar.
+
+```yaml
+one note:     "A deleted note was changed on another device, so it is back."
+              action Open: the editor on that note, pushed as a card's
+              tap pushes it
+several:      "3 deleted notes were changed on another device, so they
+              are back."
+              no action: they may sit in different views
+```
+
+The sentence names no internal state and no cause but the true one: a
+refused delete is the only thing that brings a deleted note back
+(`RFC005`). It is said at once, over whatever route is on top — the app
+has one `ScaffoldMessenger`, which shows it on the top route — and not
+held until the list is in sight, as `LabelsChanged` is: a sentence that
+arrived after the person left the editor would be about something they
+no longer expect. It replaces the message showing, as every `_say`
+does, and is not persistent. Nothing is stored: a restart does not say
+it again, and no other device says it. Keep has no such message: its
+trash is emptied by the one service that holds the note, so no delete
+of its is refused (`doc/architecture/deletion.md`, *Purging*). The
+snackbar with one action is Keep's form for a short message about a
+note ("Note archived" · Undo).
 
 ### A trashed card's actions are packed, not predicted
 

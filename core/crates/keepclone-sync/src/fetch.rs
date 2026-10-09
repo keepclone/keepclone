@@ -109,9 +109,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// transaction, and what the account holds of it is applied onto
     /// nothing — the note as the account has it, held rows held as for a
     /// new note, counted as received as a pulled restore would be, and
-    /// with no notice. A tombstone, or no row at all, means another
-    /// device's delete was taken first: the record stays gone, and its
-    /// pictures' deletes are owed.
+    /// named as returned ([`SyncEngine::take_returned_records`]) for the
+    /// device that deleted it to say it is back. A tombstone,
+    /// or no row at all, means another device's delete was taken first:
+    /// the record stays gone, named nowhere, and its pictures' deletes
+    /// are owed.
     fn fetched(
         &mut self,
         answer: Answer,
@@ -162,6 +164,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         })?;
         self.pass_moved.received =
             self.pass_moved.received.saturating_add(rows);
+        self.returned_records.extend(records.iter().cloned());
         self.received_records.extend(records);
         Ok(ControlFlow::Continue(()))
     }

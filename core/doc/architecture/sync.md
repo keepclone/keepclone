@@ -1007,9 +1007,11 @@ SC  a record's way out (each arrow one transaction; a call goes between
    409 record_changed              --> [fetch owed]: refetch_due = 1
  [fetch owed] --records:fetch answered-->
    rows of it  --> forgotten, then applied as for a record never held:
-                   the note as the account has it, counted as received;
-                   once a row of it applies, its waits gone and the
-                   deletes of the addresses they named dropped
+                   the note as the account has it, counted as received,
+                   and named to the shell as back (in memory, until the
+                   facade takes it); once a row of it applies, its waits
+                   gone and the deletes of the addresses they named
+                   dropped
    a tombstone, or nothing --> gone; its waits gone
  either state --a tombstone pulled--> gone; its waits gone
 ```

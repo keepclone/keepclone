@@ -1990,15 +1990,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           notice: dco_decode_box_autoadd_notice(raw[1]),
         );
       case 5:
+        return CoreEvent_DeletedNotesReturned(
+          noteIds: dco_decode_list_String(raw[1]),
+        );
+      case 6:
         return CoreEvent_AttachmentsArrived(
           hashes: dco_decode_list_String(raw[1]),
         );
-      case 6:
+      case 7:
         return CoreEvent_PassFinished(
           commandId: dco_decode_u_32(raw[1]),
           ended: dco_decode_box_autoadd_pass_ended(raw[2]),
         );
-      case 7:
+      case 8:
         return CoreEvent_LabelsChanged();
       default:
         throw Exception("unreachable");
@@ -3869,16 +3873,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_notice = sse_decode_box_autoadd_notice(deserializer);
         return CoreEvent_NoticeRaised(notice: var_notice);
       case 5:
+        var var_noteIds = sse_decode_list_String(deserializer);
+        return CoreEvent_DeletedNotesReturned(noteIds: var_noteIds);
+      case 6:
         var var_hashes = sse_decode_list_String(deserializer);
         return CoreEvent_AttachmentsArrived(hashes: var_hashes);
-      case 6:
+      case 7:
         var var_commandId = sse_decode_u_32(deserializer);
         var var_ended = sse_decode_box_autoadd_pass_ended(deserializer);
         return CoreEvent_PassFinished(
           commandId: var_commandId,
           ended: var_ended,
         );
-      case 7:
+      case 8:
         return CoreEvent_LabelsChanged();
       default:
         throw UnimplementedError('');
@@ -6082,18 +6089,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case CoreEvent_NoticeRaised(notice: final notice):
         sse_encode_i_32(4, serializer);
         sse_encode_box_autoadd_notice(notice, serializer);
-      case CoreEvent_AttachmentsArrived(hashes: final hashes):
+      case CoreEvent_DeletedNotesReturned(noteIds: final noteIds):
         sse_encode_i_32(5, serializer);
+        sse_encode_list_String(noteIds, serializer);
+      case CoreEvent_AttachmentsArrived(hashes: final hashes):
+        sse_encode_i_32(6, serializer);
         sse_encode_list_String(hashes, serializer);
       case CoreEvent_PassFinished(
         commandId: final commandId,
         ended: final ended,
       ):
-        sse_encode_i_32(6, serializer);
+        sse_encode_i_32(7, serializer);
         sse_encode_u_32(commandId, serializer);
         sse_encode_box_autoadd_pass_ended(ended, serializer);
       case CoreEvent_LabelsChanged():
-        sse_encode_i_32(7, serializer);
+        sse_encode_i_32(8, serializer);
     }
   }
 

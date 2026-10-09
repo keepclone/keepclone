@@ -416,9 +416,10 @@ impl<'a> Kept<'a> {
 /// hands it back. What it keeps in memory is only what must not outlive
 /// the process: the `seq`s of its own rows still ahead of the cursor,
 /// when storage was last read, when a pass last completed, the records a
-/// shell has open, the notes a fork reset since the shell last asked,
-/// whether the log has been read to its end in this session, the
-/// addresses a drawing is waiting on, the addresses whose bytes
+/// shell has open, the notes a fork reset and the records a refused
+/// delete brought back since the shell last asked, whether the log has
+/// been read to its end in this session, the addresses a drawing is
+/// waiting on, the addresses whose bytes
 /// arrived and did not hash, and a transfer pass and a record pass each
 /// waiting on a call.
 pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
@@ -443,6 +444,9 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     /// The records a pull applied a row of since the last
     /// [`SyncEngine::take_received_records`].
     pub(crate) received_records: BTreeSet<String>,
+    /// The records a refused delete brought back since the last
+    /// [`SyncEngine::take_returned_records`].
+    pub(crate) returned_records: BTreeSet<String>,
     /// A pull has reached the end of the log in this process: what the
     /// full copy waits for (ADR-0014 §8).
     pub(crate) pulled_to_end: bool,
@@ -508,6 +512,7 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             note_rows: NoteRowDecodes::default(),
             reset_records: BTreeSet::new(),
             received_records: BTreeSet::new(),
+            returned_records: BTreeSet::new(),
             pulled_to_end: false,
             wanted_blobs: BTreeMap::new(),
             stalled_blobs: BTreeMap::new(),
@@ -547,6 +552,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             note_rows: self.note_rows,
             reset_records: self.reset_records,
             received_records: self.received_records,
+            returned_records: self.returned_records,
             pulled_to_end: self.pulled_to_end,
             wanted_blobs: self.wanted_blobs,
             stalled_blobs: self.stalled_blobs,
@@ -1163,6 +1169,23 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// A row the quarantine held and released later is not among them.
     pub fn take_received_records(&mut self) -> BTreeSet<String> {
         std::mem::take(&mut self.received_records)
+    }
+
+    /// The records a refused delete brought back since the last call:
+    /// each one this device deleted, whose delete the server refused
+    /// over a row this device never applied, and whose fetch then
+    /// applied a row of it here. Named in the step whose fetch applied
+    /// it, whichever process sent the delete, since the fetch it owes is
+    /// stored; once, because the fetch is.
+    ///
+    /// **Kept in memory only**: a process that ends before a caller takes
+    /// them loses them, and the record is in place either way. A row the
+    /// quarantine held counts here as it does for
+    /// [`SyncEngine::take_received_records`], so a caller that wants
+    /// what a reader can see asks which of them it holds. A fetch that
+    /// finds a tombstone, or nothing, names nothing.
+    pub fn take_returned_records(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.returned_records)
     }
 
     /// The copies forks made, oldest first, until acknowledged.

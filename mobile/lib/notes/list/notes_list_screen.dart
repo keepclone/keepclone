@@ -116,9 +116,9 @@ class _NotesListScreenState extends State<NotesListScreen> {
 
   var _labelsUnread = false;
 
-  /// Follows the core's events for `LabelsChanged`; the view follows
-  /// its own.
-  StreamSubscription<core.CoreEvent>? _labelEvents;
+  /// Follows the core's events for `LabelsChanged` and
+  /// `DeletedNotesReturned`; the view follows its own.
+  StreamSubscription<core.CoreEvent>? _events;
 
   /// How many routes this screen pushed are over it now.
   var _covering = 0;
@@ -145,13 +145,13 @@ class _NotesListScreenState extends State<NotesListScreen> {
     super.initState();
     _view.addListener(_redraw);
     _selection.addListener(_redraw);
-    _labelEvents = widget.core.events.listen(_heard);
+    _events = widget.core.events.listen(_heard);
     unawaited(_start());
   }
 
   @override
   void dispose() {
-    unawaited(_labelEvents?.cancel());
+    unawaited(_events?.cancel());
     _view
       ..removeListener(_redraw)
       ..dispose();
@@ -198,6 +198,17 @@ class _NotesListScreenState extends State<NotesListScreen> {
     await _view.open(_sort, _showing.filter);
   }
 
+  void _heard(core.CoreEvent event) {
+    switch (event) {
+      case core.CoreEvent_LabelsChanged():
+        _labelsMoved();
+      case core.CoreEvent_DeletedNotesReturned(:final noteIds):
+        _deletedNotesReturned(noteIds);
+      default:
+        break;
+    }
+  }
+
   /// The labels moved, here or on another device: read them now, or,
   /// while a route this screen pushed covers it, once that is left.
   ///
@@ -205,14 +216,43 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// restored on the labels screen raises twice, and a read between the
   /// two would send its view home before the restore brought the label
   /// back. Only the labels as they stand on return decide.
-  void _heard(core.CoreEvent event) {
-    if (event is! core.CoreEvent_LabelsChanged) return;
+  void _labelsMoved() {
     if (_covering > 0) {
       _labelsOwed = true;
       return;
     }
     unawaited(_readLabels());
   }
+
+  /// Notes this device deleted, forever or by the trash's emptying, are
+  /// back: the server refused the delete because another device had
+  /// changed the note (ADR-0013). Said at once, over whatever route is
+  /// on top, since a sentence kept until the list is in sight again
+  /// would arrive when the person no longer expects it. One note can be
+  /// opened from it; several may sit in different views, so none is.
+  void _deletedNotesReturned(List<String> noteIds) {
+    if (noteIds.isEmpty) return;
+    if (noteIds.length > 1) {
+      _say(
+        '${noteIds.length} deleted notes were changed on another device, '
+        'so they are back.',
+      );
+      return;
+    }
+    _say(
+      'A deleted note was changed on another device, so it is back.',
+      action: SnackBarAction(
+        label: 'Open',
+        onPressed: () => unawaited(_openReturned(noteIds.single)),
+      ),
+    );
+  }
+
+  /// The editor on a note that came back, opened as a card's tap opens
+  /// it; the editor reads whether it is in the trash off the note.
+  Future<void> _openReturned(String noteId) => _pushAndDrainOnReturn(
+    NoteEditorScreen(core: widget.core, noteId: noteId, presence: _presence),
+  );
 
   /// Reads the labels the drawer lists. Asked at start, each time the
   /// drawer opens, on return from the labels screen and on

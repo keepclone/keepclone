@@ -13,6 +13,8 @@
 
 mod support;
 
+use std::collections::BTreeSet;
+
 use keepclone_crypto::blob_envelope::seal_blob;
 use keepclone_crypto::keyring::Keyring;
 use keepclone_document::{AttachmentRef, Document, SyncSurface};
@@ -176,6 +178,21 @@ fn a_note_a_refused_delete_brought_back_counts_as_received() {
 }
 
 #[test]
+fn a_note_a_refused_delete_brought_back_is_named_once() {
+    let account = Account::new();
+    let (mut phone, mut laptop, id) = a_note_on_both(&account);
+    a_delete_raced_by_a_change(&mut phone, &mut laptop, &id);
+
+    phone.pass();
+    let named = phone.engine.take_returned_records();
+    phone.pass();
+
+    assert_eq!(named, BTreeSet::from([id]));
+    assert!(phone.engine.take_returned_records().is_empty());
+    assert!(laptop.engine.take_returned_records().is_empty());
+}
+
+#[test]
 fn a_delete_nobody_raced_purges_the_note_at_the_next_pass() {
     let account = Account::new();
     let (mut phone, mut laptop, id) = a_note_on_both(&account);
@@ -191,6 +208,7 @@ fn a_delete_nobody_raced_purges_the_note_at_the_next_pass() {
     assert!(phone.note_ids().is_empty());
     assert!(laptop.note_ids().is_empty());
     assert!(laptop.engine.fork_notices().unwrap().is_empty());
+    assert!(phone.engine.take_returned_records().is_empty());
 }
 
 /// The phone's own edit is applied by its ack, not a pull: the delete
@@ -297,6 +315,7 @@ fn a_fetch_that_finds_the_note_deleted_ends_it_with_no_retry() {
     );
     assert_eq!(fetches(&account), 0, "the fetch went again");
     assert!(phone.engine.fork_notices().unwrap().is_empty());
+    assert!(phone.engine.take_returned_records().is_empty());
 }
 
 #[test]
@@ -319,6 +338,7 @@ fn a_fetch_that_finds_nothing_left_of_the_note_ends_it_with_no_retry() {
         "the delete went again"
     );
     assert_eq!(fetches(&account), 0, "the fetch went again");
+    assert!(phone.engine.take_returned_records().is_empty());
 }
 
 /// The laptop's change arrives by a pull the phone runs after it deleted
@@ -468,6 +488,36 @@ fn a_delete_over_a_row_waiting_below_an_applied_one_is_refused() {
 #[test]
 fn a_delete_before_a_forks_refetch_lands_is_refused_and_the_note_returns() {
     let account = Account::new();
+    let (mut laptop, id) = deleted_before_the_forks_refetch(&account);
+
+    laptop.pass();
+
+    assert_eq!(deletes_of(&account, &id), vec![0]);
+    assert!(live(&account, &id), "{:?}", account.server.rows_of(&id));
+    let text = laptop.note_text(&id);
+    assert!(text.contains("eggs") && text.contains("tea"), "{text:?}");
+}
+
+/// The same note comes back as any refused delete's does: named once,
+/// and its delete never sent again.
+#[test]
+fn a_note_deleted_before_a_forks_refetch_is_named_once_never_resent() {
+    let account = Account::new();
+    let (mut laptop, id) = deleted_before_the_forks_refetch(&account);
+
+    laptop.pass();
+    let named = laptop.engine.take_returned_records();
+    laptop.pass();
+    laptop.pass();
+
+    assert_eq!(named, BTreeSet::from([id.clone()]));
+    assert!(laptop.engine.take_returned_records().is_empty());
+    assert_eq!(deletes_of(&account, &id), vec![0]);
+}
+
+/// The laptop of the test above, the note deleted and every request
+/// before forgotten, and the note's id.
+fn deleted_before_the_forks_refetch(account: &Account) -> (Device, String) {
     let mut laptop = account.device();
     let mut phone = account.device().with_policy(AlwaysCheckpoint);
     let id = laptop.create_note("list");
@@ -492,13 +542,7 @@ fn a_delete_before_a_forks_refetch_lands_is_refused_and_the_note_returns() {
     assert_eq!(laptop.engine.fork_notices().unwrap().len(), 1, "no fork");
     laptop.engine.delete_record(&id).unwrap();
     account.server.clear_requests();
-
-    laptop.pass();
-
-    assert_eq!(deletes_of(&account, &id), vec![0]);
-    assert!(live(&account, &id), "{:?}", account.server.rows_of(&id));
-    let text = laptop.note_text(&id);
-    assert!(text.contains("eggs") && text.contains("tea"), "{text:?}");
+    (laptop, id)
 }
 
 // ---- a stop in each state --------------------------------------------
@@ -560,6 +604,33 @@ fn a_stop_with_the_fetch_out_resumes_to_the_note_returned() {
     stopped_and_resumed(|_, phone, _| {
         until(phone, is_fetch).unwrap();
     });
+}
+
+/// The refusal is stored, so the process after the stop fetches the note
+/// back and names it, once.
+#[test]
+fn a_note_whose_fetch_a_stop_cut_off_is_named_by_the_next_process() {
+    let account = Account::new();
+    let database = temporary_database();
+    let location = database.path();
+    let mut phone = account.device_at(location);
+    let mut laptop = account.device();
+    let id = phone.create_note("milk");
+    phone.settle();
+    laptop.pass();
+    a_delete_raced_by_a_change(&mut phone, &mut laptop, &id);
+    let is_pull = |request: &Request| request.url.ends_with("/sync/pull");
+    until(&mut phone, is_pull).unwrap();
+    assert!(phone.engine.take_returned_records().is_empty());
+    drop(phone);
+
+    let mut phone = account.device_at(location);
+    phone.pass();
+    let named = phone.engine.take_returned_records();
+    phone.pass();
+
+    assert_eq!(named, BTreeSet::from([id]));
+    assert!(phone.engine.take_returned_records().is_empty());
 }
 
 // ---- a picture two notes name ----------------------------------------

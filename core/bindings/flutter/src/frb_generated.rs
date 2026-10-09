@@ -761,6 +761,7 @@ let _: keepclone_core::application::messages::Origin = origin;
 let _: keepclone_core::application::messages::Origin = origin;
  },keepclone_core::application::messages::CoreEvent::StatusChanged => {},keepclone_core::application::messages::CoreEvent::PhaseChanged { phase } => { let _: keepclone_core::application::messages::Phase = phase;
  },keepclone_core::application::messages::CoreEvent::NoticeRaised { notice } => { let _: keepclone_core::application::messages::Notice = notice;
+ },keepclone_core::application::messages::CoreEvent::DeletedNotesReturned { note_ids } => { let _: Vec<String> = note_ids;
  },keepclone_core::application::messages::CoreEvent::AttachmentsArrived { hashes } => { let _: Vec<String> = hashes;
  },keepclone_core::application::messages::CoreEvent::PassFinished { command_id,ended } => { let _: u32 = command_id;
 let _: keepclone_core::application::messages::PassEnded = ended;
@@ -2105,15 +2106,19 @@ impl SseDecode for keepclone_core::application::messages::CoreEvent {
                 return keepclone_core::application::messages::CoreEvent::NoticeRaised{notice: var_notice};
             }
             5 => {
+                let mut var_noteIds = <Vec<String>>::sse_decode(deserializer);
+                return keepclone_core::application::messages::CoreEvent::DeletedNotesReturned{note_ids: var_noteIds};
+            }
+            6 => {
                 let mut var_hashes = <Vec<String>>::sse_decode(deserializer);
                 return keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes: var_hashes};
             }
-            6 => {
+            7 => {
                 let mut var_commandId = <u32>::sse_decode(deserializer);
                 let mut var_ended = <keepclone_core::application::messages::PassEnded>::sse_decode(deserializer);
                 return keepclone_core::application::messages::CoreEvent::PassFinished{command_id: var_commandId, ended: var_ended};
             }
-            7 => {
+            8 => {
                 return keepclone_core::application::messages::CoreEvent::LabelsChanged;
             }
             _ => {
@@ -4778,12 +4783,14 @@ keepclone_core::application::messages::CoreEvent::PhaseChanged{phase} => { [3.in
 phase.into_into_dart().into_dart()].into_dart() }
 keepclone_core::application::messages::CoreEvent::NoticeRaised{notice} => { [4.into_dart(),
 notice.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes} => { [5.into_dart(),
+keepclone_core::application::messages::CoreEvent::DeletedNotesReturned{note_ids} => { [5.into_dart(),
+note_ids.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes} => { [6.into_dart(),
 hashes.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::CoreEvent::PassFinished{command_id,ended} => { [6.into_dart(),
+keepclone_core::application::messages::CoreEvent::PassFinished{command_id,ended} => { [7.into_dart(),
 command_id.into_into_dart().into_dart(),
 ended.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::CoreEvent::LabelsChanged => { [7.into_dart()].into_dart() }
+keepclone_core::application::messages::CoreEvent::LabelsChanged => { [8.into_dart()].into_dart() }
  _ => { unimplemented!(""); }}
     }
 }
@@ -7181,12 +7188,14 @@ keepclone_core::application::messages::CoreEvent::PhaseChanged{phase} => { <i32>
  }
 keepclone_core::application::messages::CoreEvent::NoticeRaised{notice} => { <i32>::sse_encode(4, serializer); <keepclone_core::application::messages::Notice>::sse_encode(notice, serializer);
  }
-keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes} => { <i32>::sse_encode(5, serializer); <Vec<String>>::sse_encode(hashes, serializer);
+keepclone_core::application::messages::CoreEvent::DeletedNotesReturned{note_ids} => { <i32>::sse_encode(5, serializer); <Vec<String>>::sse_encode(note_ids, serializer);
  }
-keepclone_core::application::messages::CoreEvent::PassFinished{command_id,ended} => { <i32>::sse_encode(6, serializer); <u32>::sse_encode(command_id, serializer);
+keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes} => { <i32>::sse_encode(6, serializer); <Vec<String>>::sse_encode(hashes, serializer);
+ }
+keepclone_core::application::messages::CoreEvent::PassFinished{command_id,ended} => { <i32>::sse_encode(7, serializer); <u32>::sse_encode(command_id, serializer);
 <keepclone_core::application::messages::PassEnded>::sse_encode(ended, serializer);
  }
-keepclone_core::application::messages::CoreEvent::LabelsChanged => { <i32>::sse_encode(7, serializer);  }
+keepclone_core::application::messages::CoreEvent::LabelsChanged => { <i32>::sse_encode(8, serializer);  }
  _ => { unimplemented!(""); }}
     }
 }

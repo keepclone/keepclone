@@ -1,8 +1,9 @@
 //! A delete forever, or the trash's own emptying, owed on the phone while
 //! the laptop restores the note: the phone's delete is refused, and the
 //! note comes back to it as the account has it — on both devices, with
-//! its pictures, and with nothing to tell it from a restore pulled
-//! (ADR-0013, ADR-0018).
+//! its pictures, as a restore pulled would be — and the phone, alone,
+//! names it to its shell once (ADR-0013, ADR-0018). A delete that only
+//! failed for a while is sent again and names nothing.
 //!
 //! And the other way round: the phone trashes a note the laptop deletes
 //! forever, and the phone's Undo — a restore — comes after the deletion
@@ -18,17 +19,24 @@
 mod two_devices;
 
 use keepclone_core::application::{
-    Command, Failure, LifecycleEvent, PassOutcome, Reply, ViewFilter, ViewSort,
+    Command, CoreEvent, Failure, LifecycleEvent, PassOutcome, Reply,
+    ViewFilter, ViewSort,
 };
 use keepclone_core::{Application, Note};
-use keepclone_sync::Method;
+use keepclone_sync::{EXIT_WITHOUT_PULL_MARGIN_MILLIS, HORIZON_MILLIS, Method};
 use two_devices::{
-    CADENCE, DAY, Shell, TwoDevices, attach, ids, lifecycle, open_view,
-    schedule, send, status, sync, titled_note, transfer,
+    CADENCE, DAY, Shell, TwoDevices, attach, checkpoint_on, ids, lifecycle,
+    open_view, pass, record_outcome, schedule, send, send_as, status, sync,
+    sync_as, titled_note, transfer,
 };
 
 const WEEK: i64 = 7 * DAY;
 const SECOND: i64 = 1_000;
+
+/// How long after its last pull an exit flush pulls first, and so
+/// fetches what a refused delete owes.
+const FLUSH_PULLS_AFTER: i64 =
+    HORIZON_MILLIS - EXIT_WITHOUT_PULL_MARGIN_MILLIS + SECOND;
 
 fn trash(shell: &mut Shell, note_id: &str) {
     let trash = Command::Trash {
@@ -70,6 +78,27 @@ fn read(shell: Shell, note_id: &str) -> (Shell, Note, usize) {
     let note = device.note(note_id).unwrap();
     let missing = device.attachments_not_on_device().unwrap();
     (Application::new(device), note, missing)
+}
+
+/// The notes each [`CoreEvent::DeletedNotesReturned`] among `events`
+/// names, in the order raised.
+fn returned(events: &[CoreEvent]) -> Vec<Vec<String>> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::DeletedNotesReturned { note_ids } => {
+                Some(note_ids.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// One pass that runs to its end, and every event it raised.
+fn synced(shell: &mut Shell) -> Vec<CoreEvent> {
+    let (_, events) = sync_as(shell, 1);
+    assert_eq!(record_outcome(&events), PassOutcome::Completed);
+    events
 }
 
 /// How many deletes of the note the account was sent.
@@ -146,15 +175,25 @@ fn emptied_offline(devices: &TwoDevices, phone: &mut Shell) {
     devices.server.set_unreachable(false);
 }
 
+/// What the race leaves: both shells, the note, and what each device's
+/// passes raised from the laptop's restore on.
+struct Raced {
+    phone: Shell,
+    laptop: Shell,
+    note_id: String,
+    on_the_phone: Vec<CoreEvent>,
+    on_the_laptop: Vec<CoreEvent>,
+}
+
 /// The phone owes the delete, its process maybe ending meanwhile; the
 /// laptop restores the note and pushes; the phone syncs, and so does
-/// every device after it, pictures included. Answers the shells.
+/// every device after it, pictures included.
 fn the_race(
     devices: &TwoDevices,
     arranged: Arranged,
     owed: Owed,
     across_an_exit: bool,
-) -> (Shell, Shell, String) {
+) -> Raced {
     let Arranged {
         mut phone,
         mut laptop,
@@ -176,13 +215,19 @@ fn the_race(
     }
     restore(&mut laptop, &note_id);
     devices.clock.advance(CADENCE);
-    assert_eq!(sync(&mut laptop), PassOutcome::Completed);
+    let mut on_the_laptop = synced(&mut laptop);
 
-    assert_eq!(sync(&mut phone), PassOutcome::Completed);
+    let on_the_phone = synced(&mut phone);
     transfer(&mut phone);
-    sync(&mut laptop);
+    on_the_laptop.extend(synced(&mut laptop));
     transfer(&mut laptop);
-    (phone, laptop, note_id)
+    Raced {
+        phone,
+        laptop,
+        note_id,
+        on_the_phone,
+        on_the_laptop,
+    }
 }
 
 fn back_on_both_with_its_pictures(owed: Owed, across_an_exit: bool) {
@@ -193,8 +238,12 @@ fn back_on_both_with_its_pictures(owed: Owed, across_an_exit: bool) {
         arranged.only_on_the_phone.clone(),
     ];
 
-    let (mut phone, mut laptop, note_id) =
-        the_race(&devices, arranged, owed, across_an_exit);
+    let Raced {
+        mut phone,
+        mut laptop,
+        note_id,
+        ..
+    } = the_race(&devices, arranged, owed, across_an_exit);
 
     assert_eq!(deletes_sent(&devices, &note_id), 1);
     let rows = devices.server.rows_of(&note_id);
@@ -243,23 +292,199 @@ fn an_offline_emptying_owed_across_an_exit_flush_leaves_the_note_on_both() {
 }
 
 /// What the phone shows of the note that came back is what a third
-/// device shows of a restore it pulled, and the phone says nothing about
-/// it.
+/// device shows of a restore it pulled, and it keeps no copy of it.
 #[test]
-fn the_note_comes_back_as_a_restore_pulled_would_with_no_notice() {
+fn the_note_comes_back_as_a_restore_pulled_would_with_no_copy() {
     let devices = TwoDevices::new();
     let arranged = a_trashed_note_with_two_pictures(&devices);
 
-    let (phone, _laptop, note_id) =
-        the_race(&devices, arranged, Owed::DeleteForever, false);
+    let Raced {
+        mut phone, note_id, ..
+    } = the_race(&devices, arranged, Owed::DeleteForever, false);
 
     let mut tablet = devices.shell();
     sync(&mut tablet);
-    let mut phone = phone;
     assert_eq!(notices(&mut phone), 0, "the phone made a copy");
     let (_, on_phone, _) = read(phone, &note_id);
     let (_, on_tablet, _) = read(tablet, &note_id);
     assert_eq!(on_phone, on_tablet);
+}
+
+/// The pass whose fetch brought the note back names it, once, after the
+/// copies and before the status; the laptop that restored it names
+/// nothing.
+fn named_on_the_phone_alone(owed: Owed) {
+    let devices = TwoDevices::new();
+    let arranged = a_trashed_note_with_two_pictures(&devices);
+
+    let Raced {
+        note_id,
+        on_the_phone,
+        on_the_laptop,
+        ..
+    } = the_race(&devices, arranged, owed, false);
+
+    assert_eq!(returned(&on_the_phone), vec![vec![note_id]]);
+    let at = on_the_phone
+        .iter()
+        .position(|event| {
+            matches!(event, CoreEvent::DeletedNotesReturned { .. })
+        })
+        .unwrap();
+    let after = &on_the_phone[at + 1..];
+    assert_eq!(after.first(), Some(&CoreEvent::StatusChanged), "{after:?}");
+    let notice =
+        |event: &CoreEvent| matches!(event, CoreEvent::NoticeRaised { .. });
+    assert!(!after.iter().any(notice), "{after:?}");
+    assert!(returned(&on_the_laptop).is_empty(), "{on_the_laptop:?}");
+}
+
+#[test]
+fn a_delete_forever_a_restore_refused_names_the_note_on_the_phone_alone() {
+    named_on_the_phone_alone(Owed::DeleteForever);
+}
+
+#[test]
+fn an_emptying_a_restore_refused_names_the_note_on_the_phone_alone() {
+    named_on_the_phone_alone(Owed::EmptiedOffline);
+}
+
+/// Two notes the emptying took, both restored on the laptop: one fetch
+/// brings both back, and one event names both, in id order.
+#[test]
+fn two_notes_one_emptying_brought_back_are_named_in_one_event() {
+    let devices = TwoDevices::new();
+    let mut device = devices.device();
+    let milk = titled_note(&mut device, "milk");
+    let eggs = titled_note(&mut device, "eggs");
+    let mut phone = Application::new(device);
+    trash(&mut phone, &milk);
+    trash(&mut phone, &eggs);
+    devices.clock.advance(CADENCE);
+    synced(&mut phone);
+    let mut laptop = devices.shell();
+    synced(&mut laptop);
+    emptied_offline(&devices, &mut phone);
+    restore(&mut laptop, &milk);
+    restore(&mut laptop, &eggs);
+    devices.clock.advance(CADENCE);
+    synced(&mut laptop);
+
+    let events = synced(&mut phone);
+
+    let mut both = vec![milk, eggs];
+    both.sort();
+    assert_eq!(returned(&events), vec![both]);
+}
+
+/// The fetch brings only rows this device cannot read yet — another
+/// device wrote the note under a newer key, and its checkpoint is all
+/// the account keeps — so the note is not back here, and nothing names
+/// it.
+#[test]
+fn a_note_back_only_as_rows_held_unread_is_not_named() {
+    let devices = TwoDevices::new();
+    let Arranged {
+        mut phone, note_id, ..
+    } = a_trashed_note_with_two_pictures(&devices);
+    let mut tablet = devices.device_with_a_newer_epoch();
+    pass(&mut tablet);
+    delete_forever(&mut phone, &note_id);
+    checkpoint_on(&devices, &mut tablet, &note_id);
+
+    let events = synced(&mut phone);
+
+    assert_eq!(deletes_sent(&devices, &note_id), 1);
+    assert!(status(&mut phone).quarantined_count > 0, "nothing was held");
+    assert!(view(&mut phone, ViewFilter::Notes).is_empty());
+    assert!(view(&mut phone, ViewFilter::Trash).is_empty());
+    assert!(returned(&events).is_empty(), "{events:?}");
+}
+
+/// The note is named once: neither a `Start` nor the next pass names it
+/// again, since nothing of it was stored.
+#[test]
+fn a_note_named_once_is_not_named_again_by_a_start_or_a_pass() {
+    let devices = TwoDevices::new();
+    let arranged = a_trashed_note_with_two_pictures(&devices);
+    let Raced { mut phone, .. } =
+        the_race(&devices, arranged, Owed::DeleteForever, false);
+
+    let (reply, started) = send_as(&mut phone, 2, Command::Start);
+    let after = synced(&mut phone);
+
+    assert_eq!(reply, Reply::Started);
+    assert!(returned(&started).is_empty(), "{started:?}");
+    assert!(returned(&after).is_empty(), "{after:?}");
+}
+
+/// A delete that fails for a while — no network, then a server error —
+/// brings nothing back: each pass names nothing and leaves it owed, and
+/// the pass that reaches the server purges the note.
+#[test]
+fn a_delete_that_fails_for_a_while_names_nothing_and_is_sent_again() {
+    let devices = TwoDevices::new();
+    let Arranged {
+        mut phone, note_id, ..
+    } = a_trashed_note_with_two_pictures(&devices);
+    delete_forever(&mut phone, &note_id);
+    let mut events = Vec::new();
+
+    devices.server.set_unreachable(true);
+    events.extend(sync_as(&mut phone, 1).1);
+    devices.server.set_unreachable(false);
+    let unreachable = deletes_sent(&devices, &note_id);
+    devices.server.answer_every_request_with(Some(503));
+    events.extend(sync_as(&mut phone, 2).1);
+    devices.server.answer_every_request_with(None);
+    let failed = deletes_sent(&devices, &note_id);
+    events.extend(synced(&mut phone));
+
+    let sent = (unreachable, failed, deletes_sent(&devices, &note_id));
+    assert_eq!(sent, (1, 2, 3));
+    assert!(returned(&events).is_empty(), "{events:?}");
+    let rows = devices.server.rows_of(&note_id);
+    assert!(rows.len() == 1 && rows[0].deleted, "{rows:?}");
+}
+
+/// The refusal lands in a pass whose pull then finds no network, so the
+/// fetch is owed; the exit flush, a long while later, pulls and fetches
+/// the note back. The flush names nothing, since a shell on its way out
+/// may drop it unseen; the next pass of the same process names it, once.
+#[test]
+fn a_note_an_exit_flush_fetched_back_is_named_by_the_next_pass() {
+    let devices = TwoDevices::new();
+    let Arranged {
+        mut phone,
+        mut laptop,
+        note_id,
+        ..
+    } = a_trashed_note_with_two_pictures(&devices);
+    delete_forever(&mut phone, &note_id);
+    restore(&mut laptop, &note_id);
+    devices.clock.advance(CADENCE);
+    synced(&mut laptop);
+    devices.server.answer_only_the_next_pulls(0);
+    let (_, refused) = sync_as(&mut phone, 1);
+    devices.server.set_unreachable(false);
+    assert_eq!(record_outcome(&refused), PassOutcome::Unreachable);
+    assert!(
+        view(&mut phone, ViewFilter::Notes).is_empty(),
+        "back already"
+    );
+    devices.clock.advance(FLUSH_PULLS_AFTER);
+
+    let (_, flushed) = lifecycle(&mut phone, LifecycleEvent::Background);
+    let back = view(&mut phone, ViewFilter::Notes);
+    lifecycle(&mut phone, LifecycleEvent::Foreground);
+    let next = synced(&mut phone);
+    let after = synced(&mut phone);
+
+    assert_eq!(back, vec![note_id.clone()], "the flush did not fetch it");
+    assert!(returned(&refused).is_empty(), "{refused:?}");
+    assert!(returned(&flushed).is_empty(), "{flushed:?}");
+    assert_eq!(returned(&next), vec![vec![note_id]]);
+    assert!(returned(&after).is_empty(), "{after:?}");
 }
 
 #[test]
@@ -274,9 +499,11 @@ fn a_delete_forever_nobody_raced_still_purges_the_note_and_its_pictures() {
     } = a_trashed_note_with_two_pictures(&devices);
     delete_forever(&mut phone, &note_id);
 
-    sync(&mut phone);
-    sync(&mut laptop);
+    let on_the_phone = synced(&mut phone);
+    let on_the_laptop = synced(&mut laptop);
 
+    assert!(returned(&on_the_phone).is_empty(), "{on_the_phone:?}");
+    assert!(returned(&on_the_laptop).is_empty(), "{on_the_laptop:?}");
     let rows = devices.server.rows_of(&note_id);
     assert!(rows.len() == 1 && rows[0].deleted, "{rows:?}");
     assert!(devices.server.blob_is_deleted(&uploaded));

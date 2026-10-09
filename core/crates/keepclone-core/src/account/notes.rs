@@ -859,8 +859,9 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// stamp read and the delete. A restore this device has not applied
     /// yet is the server's to answer: the delete names the newest row of
     /// the note this device applied, the server refuses it over a newer
-    /// one, and the note is fetched back as the account has it, with no
-    /// notice (ADR-0013).
+    /// one, and the note is fetched back as the account has it and named
+    /// to this device's shell ([`Account::take_returned_notes`],
+    /// ADR-0013).
     ///
     /// **A note the quarantine holds a row of is not deleted**
     /// ([`DeletedForever::HasUnreadChange`], ADR-0024): that row may be a

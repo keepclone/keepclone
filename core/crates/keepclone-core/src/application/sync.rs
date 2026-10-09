@@ -354,7 +354,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// the view numbers drawn before it. A refusal does not undo what
     /// the pull landed, so a refused flush raises the same. Nothing else
     /// a pass raises has news here: no notices, which a background shell
-    /// may drop unseen; no arrivals, because a flush does not download.
+    /// may drop unseen; no deleted notes back, for the same reason,
+    /// which the engine keeps for the next record step to name; no
+    /// arrivals, because a flush does not download.
     pub(super) fn pulled(&mut self) -> Vec<CoreEvent> {
         self.trash_due_may_move();
         let mut events = self.reproject(super::Origin::Remote);

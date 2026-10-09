@@ -451,6 +451,21 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         }
     }
 
+    /// The notes a refused delete brought back to this device since the
+    /// last call, in id order: deleted here, forever or by the trash's
+    /// emptying, refused by the server over a change another device
+    /// made, and fetched back as the account has it
+    /// ([`SyncEngine::take_returned_records`]). Only notes this device
+    /// now holds: one whose every row the quarantine held is not back
+    /// yet, and an account record is no note.
+    ///
+    /// Taken, not read: a call that fails has still taken them, and the
+    /// notes are in place either way.
+    pub fn take_returned_notes(&mut self) -> Result<Vec<String>, AccountError> {
+        let returned = self.engine.take_returned_records();
+        self.notes_among(&returned)
+    }
+
     /// What the transfer pass that ran last moved, on either of its
     /// answers: one that ended in an error has still committed what it
     /// moved before the error.

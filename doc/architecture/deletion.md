@@ -43,8 +43,12 @@ in one transaction, **unless the note holds a row above `n`**: a change
 the deleting device never applied, most often a restore another device
 made after it last pulled. That delete is refused `record_changed` and
 drops nothing, and the device fetches the note back as the account has it
-and shows it there, with no notice — the same note a restore pulled would
-have brought ([`wire-contract.md`](wire-contract.md#a-records-delete-is-the-one-write-refused-over-a-newer-row)).
+and shows it there — the same note a restore pulled would have brought
+([`wire-contract.md`](wire-contract.md#a-records-delete-is-the-one-write-refused-over-a-newer-row)).
+That device, and no other, tells the person the deleted note was changed
+on another device and is back, for that session only; nothing of it is
+stored. A delete that failed for a while (no network, a server error) is
+sent again and brings nothing back, so it says nothing.
 A change the device pulled and cannot read yet is refused before that, on
 the device: neither a Delete forever nor the emptying purges a note it
 holds such a row of, and a Delete forever says why
