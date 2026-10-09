@@ -245,9 +245,9 @@ void main() {
     ) async {
       _phone(tester);
       await _pump(tester, hasOne: true, refusal: const Failure.wrongSecret());
-      await _type(tester, 'Current passphrase or recovery code', 'guess');
+      await _type(tester, 'Current passphrase', 'guess');
       await _type(tester, 'New passphrase', 'a new phrase');
-      await _type(tester, 'Repeat the new passphrase', 'a new phrase');
+      await _type(tester, 'Repeat passphrase', 'a new phrase');
       await _tap(tester, 'Change passphrase');
 
       await _scrollToTheEnd(tester);

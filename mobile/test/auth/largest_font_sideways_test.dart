@@ -126,12 +126,14 @@ void main() {
       _atTheLargestFont(tester);
       await _joinForm(tester);
       await _scrollBy(tester, tester.getTopLeft(_fieldLabelled('API key')).dy);
+      await _scrollIntoView(tester, 'Recovery code');
       final fields = _visibleFields(tester);
 
-      await tester.tap(_fieldLabelled('Recovery code'), warnIfMissed: false);
+      await tester.tap(_inputOf('Recovery code'));
       _openTheKeyboard(tester);
       await tester.pumpAndSettle();
 
+      check(_hasFocus(tester, 'Recovery code')).isTrue();
       _checkNoActingControlOnAField(tester, fields);
     },
   );
@@ -171,14 +173,19 @@ void main() {
               'brings no control that acts onto a field', (tester) async {
             _atTheLargestFont(tester);
             await _joinForm(tester);
-            if (keyboardFirst) _openTheKeyboard(tester);
+            if (keyboardFirst) {
+              _openTheKeyboard(tester);
+              await tester.pumpAndSettle();
+            }
             await _scrollTo(tester, end: fromTheEnd);
+            await _scrollIntoView(tester, field);
             final fields = _visibleFields(tester);
 
-            await tester.tap(_fieldLabelled(field), warnIfMissed: false);
+            await tester.tap(_inputOf(field));
             _openTheKeyboard(tester);
             await tester.pumpAndSettle();
 
+            check(_hasFocus(tester, field), because: field).isTrue();
             _checkNoActingControlOnAField(tester, fields);
           });
         }
@@ -417,21 +424,38 @@ Future<void> _joinForm(WidgetTester tester) async {
 /// Scrolls the screen so that what is [down] below the status bar
 /// comes up to it.
 Future<void> _scrollBy(WidgetTester tester, double down) async {
-  final position = tester
-      .state<ScrollableState>(find.byType(Scrollable).first)
-      .position;
+  final position = _screenScroll(tester);
   final statusBar = tester.view.padding.top / tester.view.devicePixelRatio;
   position.jumpTo(position.pixels + down - statusBar);
   await tester.pumpAndSettle();
 }
 
 Future<void> _scrollTo(WidgetTester tester, {required bool end}) async {
-  final position = tester
-      .state<ScrollableState>(find.byType(Scrollable).first)
-      .position;
+  final position = _screenScroll(tester);
   position.jumpTo(end ? position.maxScrollExtent : 0);
   await tester.pumpAndSettle();
 }
+
+/// Scrolls the screen by as little as brings [label]'s input line
+/// whole between the status bar and the keyboard, as a person scrolls
+/// to a field before tapping it.
+Future<void> _scrollIntoView(WidgetTester tester, String label) async {
+  final input = tester.getRect(_inputOf(label));
+  final room = _aboveTheKeyboard(tester);
+  final down = input.bottom > room.bottom
+      ? input.bottom - room.bottom
+      : input.top < room.top
+      ? input.top - room.top
+      : 0.0;
+  final position = _screenScroll(tester);
+  position.jumpTo(position.pixels + down);
+  await tester.pumpAndSettle();
+  final drawn = tester.getRect(_inputOf(label));
+  check(_contains(room, drawn), because: '$label at $drawn').isTrue();
+}
+
+ScrollPosition _screenScroll(WidgetTester tester) =>
+    tester.state<ScrollableState>(find.byType(Scrollable).first).position;
 
 /// Where each field is drawn above the keyboard, which is where a
 /// finger aims, by the field's label.
@@ -467,6 +491,15 @@ Rect? _visiblePart(WidgetTester tester, Rect rect) {
 
 Finder _fieldLabelled(String label) =>
     find.ancestor(of: find.text(label), matching: find.byType(TextField));
+
+/// The line [label]'s field is typed into, where a finger aims.
+Finder _inputOf(String label) => find.descendant(
+  of: _fieldLabelled(label),
+  matching: find.byType(EditableText),
+);
+
+bool _hasFocus(WidgetTester tester, String label) =>
+    tester.widget<EditableText>(_inputOf(label)).focusNode.hasFocus;
 
 /// Opens the kit from a page, as the account and devices screens do.
 Future<void> _showTheKit(
