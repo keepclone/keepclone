@@ -1,9 +1,10 @@
 /// How long ago a Unix-millis instant was, in words.
 ///
 /// Coarse on purpose: it answers "is this recent, or has it been a
-/// while", which is all either caller asks of a timestamp — the sync
-/// status of its last pass, and the editor's more sheet of when the
-/// note was last edited or put in the trash. Anything finer would
+/// while", which is all its callers ask of a timestamp — the sync
+/// status of its last pass, the editor's more sheet of when the note
+/// was last edited or put in the trash, and, under a week, the devices
+/// screen's rows through [relativeTimeOrDate]. Anything finer would
 /// change on its own every few seconds without telling anyone anything.
 ///
 /// A time in the future reads as `just now` — a device whose clock is
