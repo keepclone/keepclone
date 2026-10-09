@@ -1,8 +1,11 @@
 //! What the engine's tests share: a fake server, a clock set by hand, a
-//! way to run a future without a runtime, and a device holding an engine.
+//! way to run a future without a runtime, a device holding an engine, and
+//! a write its database refuses.
 #![allow(dead_code)]
 
 pub mod fake_server;
+#[path = "../../../keepclone-storage/tests/support/storage_fault.rs"]
+pub mod storage_fault;
 #[path = "../../../keepclone-storage/tests/support/temporary_database.rs"]
 mod temporary_database;
 

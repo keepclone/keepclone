@@ -13,6 +13,8 @@
 
 #[path = "../../../keepclone-sync/tests/support/fake_server.rs"]
 mod fake_server;
+#[path = "../../../keepclone-storage/tests/support/storage_fault.rs"]
+pub mod storage_fault;
 #[path = "../../../keepclone-storage/tests/support/temporary_database.rs"]
 mod temporary_database;
 
@@ -53,9 +55,9 @@ pub struct TwoDevices {
     pub server: FakeServer,
     pub clock: ManualClock,
     keyring: Keyring,
-    /// The files of the shells on a pinned peer, which a shell cannot
-    /// hold itself: kept, and removed, with this, so whoever holds such a
-    /// shell holds this for at least as long.
+    /// The files of the shells opened over a file of their own, which a
+    /// shell cannot hold itself: kept, and removed, with this, so whoever
+    /// holds such a shell holds this for at least as long.
     peer_files: RefCell<Vec<TemporaryDatabase>>,
 }
 
@@ -119,6 +121,18 @@ impl TwoDevices {
         let shell = Application::new(self.device_at(database.path()));
         self.peer_files.borrow_mut().push(database);
         shell
+    }
+
+    /// Another device, with the application API over it, over a database
+    /// file of its own, and where that file is: what a test hands
+    /// [`storage_fault::refuse_writes`] to make this device's storage fail
+    /// in the middle of a pass.
+    pub fn shell_over_a_file(&self) -> (Shell, String) {
+        let database = a_database_file();
+        let location = database.path().to_owned();
+        let shell = Application::new(self.device_at(&location));
+        self.peer_files.borrow_mut().push(database);
+        (shell, location)
     }
 
     /// A device of the account whose keyring holds a second, newer
