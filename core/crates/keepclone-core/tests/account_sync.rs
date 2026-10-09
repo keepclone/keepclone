@@ -668,6 +668,46 @@ fn a_pull_a_failed_refresh_missed_reaches_the_session_after_a_keystroke() {
     assert_eq!(text_of(&mut laptop, &id), "oat milk!");
 }
 
+/// **A write that changes nothing does not hide what a pull brought.**
+/// A pull lands in the open note and the refresh after it fails; the
+/// session then writes the colour the note already has. That write
+/// applies nothing and keeps the row's decode as the copy, which holds
+/// the pull's edit while the session does not; the versions differ, so
+/// the next pass brings it.
+#[test]
+fn a_missed_pull_reaches_the_session_after_a_write_of_nothing() {
+    let fixture = Fixture::new();
+    let database = support::temporary_database();
+    let mut laptop = fixture.shell_over(database.path());
+    let rows = StoredRows::open(database.path());
+    let mut phone = fixture.shell();
+    let yellow = || Some(MetaValue::Text("#FFD54F".to_owned()));
+    let id = laptop.create_note().unwrap();
+    type_text(&mut laptop, &id, 0, "milk");
+    laptop
+        .set_note_meta(&id, MetaKey::Colour, yellow())
+        .unwrap();
+    laptop.close_note(&id).unwrap();
+    pass(&mut laptop);
+    pass(&mut phone);
+    laptop.open_note(&id).unwrap();
+    typed_elsewhere(&mut phone, &id, 0, "oat ");
+    rows.break_note_once_rewritten(&id);
+    let refused = support::block_on(laptop.sync_pass());
+    assert!(
+        matches!(refused, Err(AccountError::Record(_))),
+        "{refused:?}"
+    );
+    rows.heal_note(&id);
+    laptop
+        .set_note_meta(&id, MetaKey::Colour, yellow())
+        .unwrap();
+
+    pass(&mut laptop);
+
+    assert_eq!(text_of(&mut laptop, &id), "oat milk");
+}
+
 /// A seal of an open note reads the engine's copy rather than the row,
 /// and what it sends is what a seal from the row would: typed into
 /// across three passes, the note reads the same on the other device.
