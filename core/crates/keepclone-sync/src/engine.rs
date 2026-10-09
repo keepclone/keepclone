@@ -868,8 +868,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// It reads and writes the record row and never the shell's live
     /// session, which is what keeps an undo stack and its anchors whole
     /// across a pass.
-    pub(crate) fn seal_open_records(&mut self) -> Result<(), SyncError> {
-        let now = self.clock.now_millis();
+    ///
+    /// `now` is the pass's own reading of the clock, the one its seal
+    /// then filters by: a second reading could fall a millisecond later,
+    /// past that filter, and leave the edit for the next pass.
+    pub(crate) fn seal_open_records(
+        &mut self,
+        now: i64,
+    ) -> Result<(), SyncError> {
         let open: Vec<String> = self.open_records.iter().cloned().collect();
         self.storage.transaction(|db| {
             for record_id in &open {

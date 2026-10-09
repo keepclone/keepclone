@@ -1273,10 +1273,13 @@ which two spikes hit independently, `U010` natively and `U009` on a
 device, where the scenario had to close and reopen the note around every
 push.
 
-So `sync_pass` now brings every record in `open_records` due before it
-seals, and an open note goes out like any other. A note nobody has
-edited owes nothing — its `due_at` is `NULL` — so a pass over open notes
-queues nothing for them.
+So `sync_pass` brings every record in `open_records` due before it
+seals, and an open note goes out like any other. It brings them due to
+the pass's own reading of the clock, the one the seal then filters by:
+a second reading can fall a millisecond later, past that filter, and
+the note would wait for the next pass. A note nobody has edited owes
+nothing — its `due_at` is `NULL` — so a pass over open notes queues
+nothing for them.
 
 **No second timer and no idle flush.** A pass is the one thing that
 decides when an edit goes out; one mechanism is less machinery to carry

@@ -46,23 +46,40 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// A clock a test moves by hand; clones share the time.
+/// A clock a test moves by hand; clones share the time and the tick.
+///
+/// By default it answers every reading the same until the test moves it.
+/// A clock that ticks moves on after every reading, as a real one may
+/// between any two: the case a fault between two readings needs.
 #[derive(Clone)]
-pub struct ManualClock(Rc<Cell<i64>>);
+pub struct ManualClock {
+    time: Rc<Cell<i64>>,
+    tick: Rc<Cell<i64>>,
+}
 
 impl ManualClock {
     pub fn new() -> Self {
-        Self(Rc::new(Cell::new(1_700_000_000_000)))
+        Self {
+            time: Rc::new(Cell::new(1_700_000_000_000)),
+            tick: Rc::new(Cell::new(0)),
+        }
     }
 
     pub fn advance(&self, millis: i64) {
-        self.0.set(self.0.get() + millis);
+        self.time.set(self.time.get() + millis);
+    }
+
+    /// From now on, every reading moves the time on by `millis`.
+    pub fn tick_on_every_reading(&self, millis: i64) {
+        self.tick.set(millis);
     }
 }
 
 impl Clock for ManualClock {
     fn now_millis(&self) -> i64 {
-        self.0.get()
+        let now = self.time.get();
+        self.advance(self.tick.get());
+        now
     }
 }
 

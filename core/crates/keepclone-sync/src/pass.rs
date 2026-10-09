@@ -426,7 +426,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         }
         self.keep_account_records()?;
         let now = self.clock.now_millis();
-        self.seal_open_records()?;
+        self.seal_open_records(now)?;
         self.seal_owed(Some(now), Checkpoints::Allowed)?;
         self.gate()?;
         plan.sealed_at = Some(now);

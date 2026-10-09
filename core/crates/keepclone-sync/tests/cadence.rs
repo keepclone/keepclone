@@ -68,6 +68,23 @@ fn closing_a_record_sends_its_edit_on_the_next_pass() {
     assert_eq!(server.log().len(), 1);
 }
 
+/// A pass brings an open note's edit due by the same reading of the
+/// clock it then seals by, so a clock that moves between two readings
+/// cannot leave the edit for the next pass.
+#[test]
+fn an_open_notes_edit_goes_out_with_the_pass_that_brought_it_due() {
+    let (server, clock, keyring) = account();
+    let mut laptop = Device::new(&server, &clock, &keyring);
+    let note_id = laptop.create_note("a list");
+    laptop.engine.open(&note_id);
+    laptop.type_into(&note_id, "!");
+
+    clock.tick_on_every_reading(1);
+    laptop.pass();
+
+    assert!(!server.rows_of(&note_id).is_empty());
+}
+
 #[test]
 fn a_killed_process_resumes_owing_its_edit() {
     let (server, clock, keyring) = account();
