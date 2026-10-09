@@ -85,9 +85,10 @@ open, whose header is malformed, whose `type` it does not know, or whose
 
 ## The tables
 
-Steps 0002 to 0010 of `keepclone-storage`'s migration list;
+Steps 0002 to 0011 of `keepclone-storage`'s migration list;
 `src/store.rs` says what every column means, `src/blobs.rs` the
-blob tables' and `src/note_index.rs` the index's.
+blob tables', `src/note_index.rs` the index's and
+`src/changed_records.rs` the one that numbers what was written.
 
 ```yaml
 sync_records:    one row per record: its type, its document as local
@@ -131,6 +132,12 @@ note_index_      Note as JSON and its updated_at, and the addresses it
                  notes, emptied by three triggers on sync_records; no
                  writer touches it. Step 0007
                  ([`storage.md`](storage.md#a-derived-table-is-invalidated-by-the-database-never-by-its-writers))
+changed_records: each record written since the readers last let it go,
+                 numbered in the order of its last write: what an open
+                 view re-reads, and where the status's queries find a
+                 note the index misses. Numbered by three triggers on
+                 sync_records, let go by the application once every view
+                 has read it; no writer touches it. Step 0011 (same page)
 meta:            the key/value table migration 0001 creates. One row is
                  the engine's: peer_id, this device's CRDT peer id for
                  this account

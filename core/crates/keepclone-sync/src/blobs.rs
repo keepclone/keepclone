@@ -39,6 +39,7 @@ use keepclone_crypto::blob_envelope::is_address;
 use keepclone_storage::rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::SyncError;
+use crate::changed_records;
 use crate::header::RecordType;
 use crate::note_index::{self, Walker};
 use crate::store;
@@ -653,22 +654,102 @@ fn addresses_other_notes_name(
 /// no bytes for. A count rather than a size, because an attachment entry
 /// carries no byte length.
 ///
-/// It runs after every writing command, so it reads the notes as the
-/// one walk does: a closed note from the device's index, and the one a
-/// shell holds open from the kept copy, since its row keeps every change
-/// since its last compaction and decoding it would cost more with every
-/// keystroke.
+/// It runs after every writing command, so it is a query over the
+/// index's addresses and not a walk of every note. What the index cannot
+/// answer is read apart: a note it misses, decoded and filled
+/// ([`changed_records::misses`]), and the one a shell holds open, read
+/// from the kept copy, since its row keeps every change since its last
+/// compaction and decoding it would cost more with every keystroke.
 pub(crate) fn not_on_device(
     db: &Connection,
     walker: Walker<'_>,
 ) -> Result<usize, SyncError> {
-    let mut missing = 0;
-    for address in notes_naming(db, walker)?.named() {
-        if !holds_bytes(db, &address)? {
-            missing += 1;
+    let (apart, named_apart) = read_apart(db, walker)?;
+    // CROSS JOIN keeps the addresses the outer loop: with no statistics
+    // SQLite may otherwise walk every row of sync_records, documents and
+    // all, to find the few notes that name a picture.
+    let mut statement = db.prepare(
+        "SELECT note_index_addresses.record_id, note_index_addresses.address \
+         FROM note_index_addresses CROSS JOIN sync_records \
+             ON sync_records.record_id = note_index_addresses.record_id \
+         WHERE sync_records.type = ?1 AND sync_records.tombstoned = 0 \
+             AND length(sync_records.document) > 0 \
+             AND NOT EXISTS (SELECT 1 FROM blob_contents \
+                 WHERE blob_contents.address = note_index_addresses.address)",
+    )?;
+    let rows = statement
+        .query_map(params![RecordType::MANY.wire_name()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+    let mut missing = BTreeSet::new();
+    for row in rows {
+        let (note_id, address) = row?;
+        if !apart.contains(&note_id) {
+            missing.insert(address);
         }
     }
-    Ok(missing)
+    for address in named_apart {
+        if !holds_bytes(db, &address)? {
+            missing.insert(address);
+        }
+    }
+    Ok(missing.len())
+}
+
+/// The notes a query over the index cannot answer, by id, and the
+/// addresses they name: each held note the index misses, decoded and
+/// filled, and each held note a shell holds open, from the kept copy or
+/// decoded without filling. A query leaves these ids out of what it
+/// reads from the index, so a note is counted from one place only.
+fn read_apart(
+    db: &Connection,
+    walker: Walker<'_>,
+) -> Result<(BTreeSet<String>, BTreeSet<String>), SyncError> {
+    let missed = changed_records::misses(db, walker.open)?;
+    let asked = missed.iter().chain(walker.open);
+    let mut apart = BTreeSet::new();
+    let mut named = BTreeSet::new();
+    for held in note_index::held_among(db, walker, asked)? {
+        let addresses = match &held.note {
+            Some(note) => note_index::addresses_of(note),
+            None => note_index::open_naming(db, walker, &held.note_id)?.1,
+        };
+        named.extend(addresses);
+        apart.insert(held.note_id);
+    }
+    Ok((apart, named))
+}
+
+/// The held notes that may name a picture this device sealed and the
+/// account has not stored — refused as too large when `too_large`,
+/// still owed otherwise — in id order, as [`note_index::held_among`]
+/// answers each: every one whose entry names such an address, every
+/// note the index misses, and every note a shell holds open, by its id
+/// alone. A superset: which of them name one is the caller's to read
+/// off each note, as it reads it off every note it walks.
+///
+/// A query over the index's addresses and the blob table, and not a
+/// walk of every note: it runs after every writing command while a
+/// picture is owed.
+pub(crate) fn notes_maybe_naming_undelivered(
+    db: &Connection,
+    walker: Walker<'_>,
+    too_large: bool,
+) -> Result<Vec<note_index::HeldNote>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT DISTINCT note_index_addresses.record_id \
+         FROM note_index_addresses JOIN blobs \
+             ON blobs.address = note_index_addresses.address \
+         WHERE blobs.state = ?1 AND blobs.too_large = ?2",
+    )?;
+    let rows = statement
+        .query_map(params![BlobState::Pending.name(), too_large], |row| {
+            row.get::<_, String>(0)
+        })?;
+    let mut asked: BTreeSet<String> = rows.collect::<Result<_, _>>()?;
+    asked.extend(changed_records::misses(db, walker.open)?);
+    asked.extend(walker.open.iter().cloned());
+    note_index::held_among(db, walker, &asked)
 }
 
 #[cfg(test)]
@@ -690,7 +771,11 @@ mod tests {
         let mut storage = Storage::open(":memory:").unwrap();
         storage.migrate().unwrap();
         let at_step_nine = format!(
-            "DROP TABLE blob_delete_waits; \
+            "DROP TRIGGER changed_records_inserted; \
+             DROP TRIGGER changed_records_rewritten; \
+             DROP TRIGGER changed_records_deleted; \
+             DROP TABLE changed_records; \
+             DROP TABLE blob_delete_waits; \
              ALTER TABLE blob_deletes ADD COLUMN waits_on TEXT; \
              INSERT INTO blob_deletes (address, waits_on) VALUES \
                  ('{OWED}', NULL), ('{WAITING}', 'a-note'); \

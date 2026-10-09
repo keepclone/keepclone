@@ -18,6 +18,8 @@
 //! checked  a command's check and the writes it decides, one transaction
 //! note_index  what each note says, filled by readers, emptied by the
 //!          database: every walk of the notes reads it
+//! changed_records  which records were written since a reader asked,
+//!          numbered by the database: what a view re-reads
 //! transfer the free, the uploads and the downloads, beside the flush,
 //!          as steps with the network between them
 //! limits   the server's limit on one blob, read once a session and
@@ -38,6 +40,7 @@ mod account_records;
 mod apply;
 mod blobs;
 mod change_id;
+mod changed_records;
 mod checked;
 mod compact;
 mod engine;
@@ -63,6 +66,7 @@ pub mod wire;
 
 pub use blobs::{BlobState, Undelivered};
 pub use change_id::new_random_id;
+pub use changed_records::NoteChanges;
 pub use checked::CheckedWrite;
 pub use engine::{
     CheckpointPolicy, CheckpointQuestion, Edited, SyncConfig, SyncEngine,

@@ -219,9 +219,12 @@ the index of what each note says (`note_index`,
 [`sync.md`](sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains)),
 0009 what a record's delete names (`sync_records.applied_seq`,
 `sync_records.unapplied_seq`) and the note a picture's delete waited on
-(`blob_deletes.waits_on`), and 0010 those waits as rows of their own
+(`blob_deletes.waits_on`), 0010 those waits as rows of their own
 (`blob_delete_waits`, the column dropped,
-[`sync.md`](sync.md#a-notes-delete-is-stored-state-not-a-step-of-the-pass));
+[`sync.md`](sync.md#a-notes-delete-is-stored-state-not-a-step-of-the-pass)),
+and 0011 the records written since the readers last asked
+(`changed_records`) with the three triggers that number them
+([below](#a-derived-table-is-invalidated-by-the-database-never-by-its-writers));
 0006 is the first step to use `DROP COLUMN`, which needs SQLite 3.35 at
 run time (the host's bundled build and `sqlite-wasm-rs`'s 3.53.0 both
 carry it); their SQL is here so one `user_version` orders every step,
@@ -256,6 +259,7 @@ trap:
   binds:
     - core/crates/keepclone-storage/src/migrations.rs
     - core/crates/keepclone-sync/src/note_index.rs
+    - core/crates/keepclone-sync/src/changed_records.rs
     - core/crates/keepclone-sync/src/store.rs
     - core/crates/keepclone-document/src/model.rs
 ```
@@ -313,15 +317,45 @@ walks; its row is rewritten by every keystroke, so an entry would cost
 a decode each time and be read never. A walk inside a pull, which has
 no kept copy, decodes the open note without filling.
 
+**What was written is numbered the same way** (step 0011,
+`changed_records.rs`). Three more triggers on `sync_records` give a
+record the next number inside the transaction that inserts its row,
+rewrites its `document` or its `tombstoned`, or deletes it — the
+writes that take an entry away, and the tombstone a view has to see.
+An open view keeps the number it is current through and re-reads only
+the notes numbered after it, so a keystroke reads one note where a
+walk reads every one (`application-api.md`, "What a reprojection
+costs"). AUTOINCREMENT keeps a number from being handed out twice once
+the rows below it are let go; a number lower than a view's — the
+tables built again under it — sends that view back to a walk. The
+application lets rows go once every open view has read them, and the
+read itself writes nothing but the entries its misses fill, so a full
+disk does not stop a view following the writes; a trim the file
+refuses is let go, since no view reads those rows again.
+
+**The status's queries rely on the numbering too.** The owed list,
+the refused list and the count of pictures not on this device are
+queries over `note_index_addresses` and the blob tables; what they
+cannot answer from the index — a note it misses — they find in
+`changed_records`, because every held note without an entry is named
+there: the write that took the entry away numbered it, step 0011
+numbered each note the index missed when it ran, and a row is let go
+only once its note has an entry or is no longer held. So a reader
+never scans `sync_records` for the notes the index misses, which at
+10,000 notes costs 6 ms a time.
+
 **What goes wrong without knowing this**: a writer that "keeps the
 index fresh" by writing an entry from the document it holds can write
 a state its row does not (a session may hold a reset the row lacks), and
 a `Note` whose shape changes is read from an old entry as the new shape
 — serde reads a missing `Option` field as `None` and says nothing.
 There is no format stamp: a change to `Note`'s shape adds a migration
-step that empties both tables, and one walk refills them. Nothing
-empties them on its own, and an added `Option` or defaulted field is
-the dangerous case, because an old entry parses.
+step that empties both tables, and one walk refills them. **That step
+numbers every note in `changed_records` too**, as 0011 did: an emptied
+index whose notes are not numbered there is one the status's queries
+read as complete, and they answer without those notes. Nothing empties
+them on its own, and an added `Option` or defaulted field is the
+dangerous case, because an old entry parses.
 
 **It lives in the same file as `sync_records`**, a step of this list and
 never a side file, so the cover SQLCipher gives the file when it is

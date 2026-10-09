@@ -186,6 +186,48 @@ const MIGRATIONS: &[&str] = &[
         SELECT address, waits_on FROM blob_deletes \
         WHERE waits_on IS NOT NULL; \
     ALTER TABLE blob_deletes DROP COLUMN waits_on",
+    // 0011: the records written since a reader last asked, numbered in the
+    // order they were written (keepclone-sync's changed_records.rs gives
+    // the columns their meaning), so that an open view re-reads only the
+    // notes that changed. Filled by the database as 0007's index is
+    // emptied: the triggers number a record inside the transaction that
+    // inserts, rewrites, deletes or tombstones its row, whichever path
+    // wrote it; no writer does (core/doc/architecture/storage.md, "A
+    // derived table is invalidated by the database, never by its
+    // writers"). A row is renumbered by deleting and inserting it, and
+    // AUTOINCREMENT keeps a number from being handed out twice. The
+    // records the index holds no entry for are numbered now, so that the
+    // table names every note the index misses from the first read on.
+    "CREATE TABLE changed_records (\
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, \
+        record_id TEXT NOT NULL UNIQUE, \
+        type TEXT NOT NULL\
+    ); \
+    INSERT INTO changed_records (record_id, type) \
+        SELECT record_id, type FROM sync_records \
+        WHERE record_id NOT IN (SELECT record_id FROM note_index) \
+        ORDER BY record_id; \
+    CREATE TRIGGER changed_records_inserted AFTER INSERT ON sync_records \
+    BEGIN \
+        DELETE FROM changed_records WHERE record_id = new.record_id; \
+        INSERT INTO changed_records (record_id, type) \
+            VALUES (new.record_id, new.type); \
+    END; \
+    CREATE TRIGGER changed_records_rewritten \
+        AFTER UPDATE OF document, tombstoned ON sync_records \
+        WHEN old.document IS NOT new.document \
+            OR old.tombstoned IS NOT new.tombstoned \
+    BEGIN \
+        DELETE FROM changed_records WHERE record_id = old.record_id; \
+        INSERT INTO changed_records (record_id, type) \
+            VALUES (old.record_id, old.type); \
+    END; \
+    CREATE TRIGGER changed_records_deleted AFTER DELETE ON sync_records \
+    BEGIN \
+        DELETE FROM changed_records WHERE record_id = old.record_id; \
+        INSERT INTO changed_records (record_id, type) \
+            VALUES (old.record_id, old.type); \
+    END",
 ];
 
 /// The version a freshly migrated file carries.

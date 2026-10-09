@@ -496,8 +496,18 @@ fn run(storage: &mut Storage, sql: &str) {
         .unwrap();
 }
 
-/// What step 0010 changed, taken off a migrated file again: a test of an
-/// earlier step rewinds the file past it first.
+/// What step 0011 added, taken off a migrated file again: a test of an
+/// earlier step rewinds the file past it first. Its triggers are on
+/// `sync_records`, so dropping the table alone would leave them behind.
+const BEFORE_STEP_ELEVEN: &str = "\
+     DROP TRIGGER changed_records_inserted; \
+     DROP TRIGGER changed_records_rewritten; \
+     DROP TRIGGER changed_records_deleted; \
+     DROP TABLE changed_records; \
+     PRAGMA user_version = 10;";
+
+/// What step 0010 changed, taken off a file at step 10 again: a test of
+/// an earlier step rewinds the file past it, after [`BEFORE_STEP_ELEVEN`].
 const BEFORE_STEP_TEN: &str = "\
      DROP TABLE blob_delete_waits; \
      ALTER TABLE blob_deletes ADD COLUMN waits_on TEXT; \
@@ -521,6 +531,7 @@ fn a_file_at_step_six_gains_the_note_index_and_keeps_its_rows() {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
         storage.set("device_name", "the laptop").unwrap();
+        run(&mut storage, BEFORE_STEP_ELEVEN);
         run(&mut storage, BEFORE_STEP_TEN);
         run(&mut storage, BEFORE_STEP_NINE);
         run(
@@ -558,6 +569,7 @@ fn a_file_at_step_seven_gains_the_rejoin_mark_on_no_record() {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
         storage.set("device_name", "the laptop").unwrap();
+        run(&mut storage, BEFORE_STEP_ELEVEN);
         run(&mut storage, BEFORE_STEP_TEN);
         run(&mut storage, BEFORE_STEP_NINE);
         run(
@@ -592,6 +604,7 @@ fn a_file_at_step_eight_gains_the_delete_columns_empty() {
     {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
+        run(&mut storage, BEFORE_STEP_ELEVEN);
         run(&mut storage, BEFORE_STEP_TEN);
         run(&mut storage, BEFORE_STEP_NINE);
         a_note_and_its_entry(&mut storage);
@@ -624,6 +637,7 @@ fn a_file_at_step_nine_moves_each_wait_to_a_row_of_its_own() {
     {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
+        run(&mut storage, BEFORE_STEP_ELEVEN);
         run(&mut storage, BEFORE_STEP_TEN);
         run(
             &mut storage,
@@ -636,7 +650,6 @@ fn a_file_at_step_nine_moves_each_wait_to_a_row_of_its_own() {
 
     assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
 
-    assert_eq!(LATEST_VERSION, 10);
     assert_eq!(row_count(&mut storage, "blob_deletes"), 2);
     let waiting = "blob_delete_waits WHERE address = 'a-waiting-address' \
          AND waits_on = 'a-note'";
@@ -644,6 +657,101 @@ fn a_file_at_step_nine_moves_each_wait_to_a_row_of_its_own() {
     assert_eq!(row_count(&mut storage, "blob_delete_waits"), 1);
     let columns = "pragma_table_info('blob_deletes') WHERE name = 'waits_on'";
     assert_eq!(row_count(&mut storage, columns), 0);
+}
+
+/// The records written since a reader asked (migration 0011) come to a
+/// file the step before left: each record the index holds no entry for
+/// is numbered — a note never read, an account record — and one it holds
+/// an entry for is not. Afterwards a write numbers its record again, and
+/// 0007's triggers still take the entry away inside the same write.
+#[test]
+fn a_file_at_step_ten_numbers_what_the_index_misses() {
+    let database = temporary_database();
+    let location = database.path();
+    {
+        let mut storage = Storage::open(location).unwrap();
+        storage.migrate().unwrap();
+        run(&mut storage, BEFORE_STEP_ELEVEN);
+        a_note_and_its_entry(&mut storage);
+        run(
+            &mut storage,
+            "INSERT INTO sync_records (record_id, type, document) VALUES \
+                 ('a-note-never-read', 'note', x'01'), \
+                 ('the-labels', 'labels', x'01')",
+        );
+    }
+    let mut storage = Storage::open(location).unwrap();
+
+    assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
+
+    assert_eq!(LATEST_VERSION, 11);
+    assert_eq!(numbered(&mut storage), ["a-note-never-read", "the-labels"]);
+    run(&mut storage, "UPDATE sync_records SET document = x'02'");
+    assert_eq!(row_count(&mut storage, "note_index"), 0);
+    assert_eq!(row_count(&mut storage, "note_index_addresses"), 0);
+    assert_eq!(numbered(&mut storage).len(), 3);
+}
+
+/// A write numbers its record again after every other, whichever kind of
+/// write it is; a write of flags alone numbers nothing; and a number is
+/// never handed out twice, even once every row below it is let go.
+#[test]
+fn every_write_of_a_record_numbers_it_after_every_other() {
+    let mut storage = Storage::open(":memory:").unwrap();
+    storage.migrate().unwrap();
+    run(
+        &mut storage,
+        "INSERT INTO sync_records (record_id, type, document) VALUES \
+             ('a', 'note', x'01'), ('b', 'note', x'01'), \
+             ('c', 'note', x'01')",
+    );
+    let order = |storage: &mut Storage| numbered(storage);
+    assert_eq!(order(&mut storage), ["a", "b", "c"]);
+
+    run(
+        &mut storage,
+        "UPDATE sync_records SET document = x'02' WHERE record_id = 'a'",
+    );
+    assert_eq!(order(&mut storage), ["b", "c", "a"]);
+    run(
+        &mut storage,
+        "UPDATE sync_records SET tombstoned = 1 WHERE record_id = 'b'",
+    );
+    assert_eq!(order(&mut storage), ["c", "a", "b"]);
+    run(
+        &mut storage,
+        "DELETE FROM sync_records WHERE record_id = 'c'",
+    );
+    assert_eq!(order(&mut storage), ["a", "b", "c"]);
+    run(&mut storage, "UPDATE sync_records SET due_at = 5");
+    assert_eq!(order(&mut storage), ["a", "b", "c"]);
+
+    let newest = "sqlite_sequence WHERE name = 'changed_records' AND seq = 6";
+    assert_eq!(row_count(&mut storage, newest), 1);
+    run(&mut storage, "DELETE FROM changed_records");
+    run(
+        &mut storage,
+        "INSERT INTO sync_records (record_id, type, document) \
+             VALUES ('d', 'note', x'01')",
+    );
+    let after = "changed_records WHERE record_id = 'd' AND seq = 7";
+    assert_eq!(row_count(&mut storage, after), 1);
+}
+
+/// The ids `changed_records` holds, in the order their records were last
+/// written.
+fn numbered(storage: &mut Storage) -> Vec<String> {
+    storage
+        .transaction(|transaction| {
+            let mut statement = transaction.prepare(
+                "SELECT record_id FROM changed_records ORDER BY seq",
+            )?;
+            let ids = statement
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<Vec<String>, _>>()?;
+            Ok::<_, StorageError>(ids)
+        })
+        .unwrap()
 }
 
 /// Clearing drops every table and runs the steps again, which empties

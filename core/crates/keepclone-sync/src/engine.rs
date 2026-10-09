@@ -16,6 +16,7 @@ use keepclone_storage::rusqlite::Connection;
 use crate::SyncError;
 use crate::apply::Reader;
 use crate::blobs::{self, BlobState, Undelivered};
+use crate::changed_records::{self, NoteChanges};
 use crate::checked::Writing;
 use crate::header::RecordType;
 use crate::note_index::{self, HeldNote, Walker};
@@ -642,6 +643,72 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             fills: true,
         };
         note_index::walked(&mut self.storage, walker, note_index::notes)
+    }
+
+    /// What was written after `since`, a number an earlier answer or
+    /// [`SyncEngine::newest_change`] gave: each note written since, and
+    /// each note a shell holds open, read as [`SyncEngine::held_notes`]
+    /// reads it, and whether any other record was written
+    /// (`changed_records.rs`).
+    ///
+    /// **It reads only the notes written since**, so a view that follows
+    /// a keystroke reads one note where a walk reads every one. It needs
+    /// no write but the entries its misses fill, and answers without them
+    /// on a file that refuses every write.
+    pub fn note_changes_since(
+        &mut self,
+        since: i64,
+    ) -> Result<NoteChanges, SyncError> {
+        let walker = Walker {
+            peer: self.peer,
+            rows: &self.note_rows,
+            open: &self.open_records,
+            kept: Some(&self.kept),
+            fills: true,
+        };
+        note_index::walked(&mut self.storage, walker, |db, walker| {
+            changed_records::note_changes_since(db, walker, since)
+        })
+    }
+
+    /// The newest number the database has given a written record: what a
+    /// view that has just read every note is current through.
+    pub fn newest_change(&mut self) -> Result<i64, SyncError> {
+        self.storage.transaction(changed_records::newest)
+    }
+
+    /// Lets go of what was written at `through` or before, once no reader
+    /// will ask for it again: every open view is current through it. A
+    /// row naming a note the index misses stays, because the status's
+    /// queries read the misses from there.
+    pub fn forget_changes_through(
+        &mut self,
+        through: i64,
+    ) -> Result<(), SyncError> {
+        self.storage
+            .transaction(|db| changed_records::forget_through(db, through))
+    }
+
+    /// The held notes that may name a picture this device still owes the
+    /// account — refused as too large when `too_large` — read as
+    /// [`SyncEngine::held_notes`] reads them: a superset, which a caller
+    /// narrows by reading each note (`blobs.rs`,
+    /// `notes_maybe_naming_undelivered`). A query over the index, not a
+    /// walk of every note.
+    pub fn notes_maybe_naming_undelivered(
+        &mut self,
+        too_large: bool,
+    ) -> Result<Vec<HeldNote>, SyncError> {
+        let walker = Walker {
+            peer: self.peer,
+            rows: &self.note_rows,
+            open: &self.open_records,
+            kept: Some(&self.kept),
+            fills: true,
+        };
+        note_index::walked(&mut self.storage, walker, |db, walker| {
+            blobs::notes_maybe_naming_undelivered(db, walker, too_large)
+        })
     }
 
     /// Stores an edit of an account record and schedules it: sealed once

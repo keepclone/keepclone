@@ -18,8 +18,10 @@
 //! wrote the bytes — a keystroke, a pull, a fork, a compaction, one not
 //! written yet — an entry never outlives them. A walk that finds no
 //! entry decodes the row once and writes one, in its own transaction,
-//! from those bytes and nothing else. What a write costs is one later
-//! decode, the stance the engine's kept copy takes
+//! from those bytes and nothing else. A reader that knows which notes
+//! it wants reads them by key ([`held_among`]); the ones that changed
+//! are numbered by the database in `changed_records`. What a write costs
+//! is one later decode, the stance the engine's kept copy takes
 //! (`core/doc/architecture/storage.md`, "A derived table is invalidated
 //! by the database, never by its writers").
 //!
@@ -34,7 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use keepclone_crypto::blob_envelope::is_address;
 use keepclone_document::{Document, LoroDocument, Note};
 use keepclone_storage::Storage;
-use keepclone_storage::rusqlite::{Connection, params};
+use keepclone_storage::rusqlite::{Connection, OptionalExtension, params};
 
 use crate::SyncError;
 use crate::engine::{KeptDocuments, NoteRowDecodes};
@@ -65,7 +67,9 @@ pub(crate) struct Walker<'a> {
 /// decode alone. A walk never fails because the index could not be
 /// written; one that fails for another reason fails twice.
 ///
-/// The walks are the listing, the picture count, and the transfer's
+/// The walks are the listing, the notes written since a view's number
+/// (`changed_records.rs`), the picture count and the notes that may name
+/// an undelivered picture (`blobs.rs`), and the transfer's
 /// `free_unnamed`, which is not read-only: it forgets the blobs no note
 /// names. Its second attempt forgets them again, which is safe because
 /// the first was rolled back whole.
@@ -148,6 +152,54 @@ pub(crate) fn notes(
     Ok(held)
 }
 
+/// One note by its id, if it is held, with its entry's JSON when it has
+/// one: [`LISTED`] for a single note. `?2` is the note's id.
+const HELD_ONE: &str = "SELECT note_index.note \
+     FROM sync_records LEFT JOIN note_index \
+         ON note_index.record_id = sync_records.record_id \
+     WHERE sync_records.record_id = ?2 AND sync_records.type = ?1 \
+         AND sync_records.tombstoned = 0 \
+         AND length(sync_records.document) > 0";
+
+/// The notes among `note_ids` this device holds, in id order, as
+/// [`notes`] answers each: a closed one from its entry, or decoded and
+/// filled on a miss; an open one by its id alone. A note not held —
+/// deleted, never written, or another record's id — is left out.
+///
+/// The few notes a caller already knows it wants, each read by its key:
+/// what a view re-reads after a write, where [`notes`] reads them all.
+pub(crate) fn held_among<'a>(
+    db: &Connection,
+    walker: Walker<'_>,
+    note_ids: impl IntoIterator<Item = &'a String>,
+) -> Result<Vec<HeldNote>, SyncError> {
+    let wanted: BTreeSet<&String> = note_ids.into_iter().collect();
+    let mut statement = db.prepare(HELD_ONE)?;
+    let mut held = Vec::with_capacity(wanted.len());
+    for note_id in wanted {
+        let notes = RecordType::MANY.wire_name();
+        let entry: Option<Option<String>> = statement
+            .query_row(params![notes, note_id], |row| row.get(0))
+            .optional()?;
+        let Some(entry) = entry else { continue };
+        let note = if walker.open.contains(note_id) {
+            None
+        } else {
+            let parsed =
+                entry.and_then(|json| serde_json::from_str(&json).ok());
+            match parsed {
+                Some(note) => Some(note),
+                None => Some(fill(db, walker, note_id)?),
+            }
+        };
+        held.push(HeldNote {
+            note_id: note_id.clone(),
+            note,
+        });
+    }
+    Ok(held)
+}
+
 /// What one note names: when it was last updated, `None` for a note
 /// never written, and the addresses of its pictures, in its order.
 pub(crate) type Naming = (Option<i64>, Vec<String>);
@@ -211,7 +263,7 @@ fn indexed_addresses(
 }
 
 /// The open note's naming, from the kept copy or an unfilled decode.
-fn open_naming(
+pub(crate) fn open_naming(
     db: &Connection,
     walker: Walker<'_>,
     note_id: &str,

@@ -32,6 +32,8 @@ src/change_id.rs a random v4 id: a change id or a new record's id
 src/store.rs     the sync tables
 src/note_index.rs  what each held note says, beside its row: filled by
                  the walks that read the notes, emptied by the database
+src/changed_records.rs  which records were written since the readers
+                 asked, numbered by the database: what a view re-reads
 src/blobs.rs     a note's pictures as this device holds them: rows,
                  bytes, the deletes owed the server and the ones waiting
                  on a note's own delete
@@ -91,7 +93,7 @@ because only the adapter sees where the headers end.
 `keepclone-storage`'s list of steps, where each step this crate uses
 says so, so one `user_version` orders every table the core has; what every
 column means is the module that reads it (`src/store.rs`,
-`src/blobs.rs`, `src/note_index.rs`).
+`src/blobs.rs`, `src/note_index.rs`, `src/changed_records.rs`).
 
 **`FakeServer` is the server's wire, not a second server.** It answers
 push, pull, `records:fetch`, the purge and `/account/storage` as the
