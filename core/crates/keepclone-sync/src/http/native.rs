@@ -93,10 +93,11 @@ impl NativeHttp {
 /// the kernel offers it, gives a connection up once its bytes have gone
 /// unacknowledged for `bounds.unacknowledged`.
 ///
-/// The second is the only bound on a pooled connection that died with
-/// a network change: it has no connect phase left, and an upload's
-/// headers bound grows with its bytes. It is set on every new socket,
-/// so it covers whatever the pool later sends on it. `reqwest` offers
+/// The second is the only bound that does not grow on a pooled
+/// connection that died with a network change: it has no connect phase
+/// left, and an upload's headers bound grows with its bytes. It is set
+/// on every new socket, so it covers whatever the pool later sends on
+/// it. `reqwest` offers
 /// it on Android, Linux and Fuchsia only; elsewhere the phase bounds
 /// alone hold.
 ///

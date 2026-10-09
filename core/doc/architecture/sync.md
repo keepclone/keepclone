@@ -1294,14 +1294,14 @@ trap:
 Neither `reqwest` nor `fetch` bounds a request's time by default.
 Without a bound a dead route waits out the OS's connect give-up (about
 30 s on the host), and a server that accepts the connection and never
-answers holds the request for as long as it likes. Every pass waits at the network while
-commands are served
+answers holds the request for as long as it likes. Every pass waits
+at the network while commands are served
 ([ADR-0038](../../../doc/adr/0038-one-rust-core-and-a-shell-per-platform.md),
 "One writer, and what it serialises"), so a request that never ends
 freezes no command; it holds its pass's one-in-flight guard for ever,
 every later pass of that kind is coalesced into it, and the status goes
 on saying a pass is out. So every adapter bounds every phase of every
-request:
+request, and the native one also bounds the connection itself:
 
 ```yaml
 connect:  10 s   on the client, so a new connection to a route that
@@ -1320,14 +1320,15 @@ upload:   max(picture, bytes / 16 KiB/s)
 unacknowledged: 30 s
                  bytes sent that the server's machine has not
                  acknowledged, in any phase: the kernel closes the
-                 connection. On Android and Linux only (below)
+                 connection. Android, Linux and Fuchsia only (below)
 ```
 
 **By phase, not one total per request** (`RequestBuilder::timeout`): a
 single figure cannot tell a silent server from an upload still sending,
 so either a silent server holds for two minutes or a 10 MiB picture on
 a phone link is cut. **The adapter enforces them, not the engine**,
-because only the adapter sees where the headers end. The figures live
+because only the adapter sees where the headers end; `unacknowledged`
+is the kernel's, set by the native adapter alone. The figures live
 once, in `RequestBounds::default()` beside the port, and the request
 says which phase carries a picture (`Request::carries`), since a blob
 `GET` and a record `GET` look the same without reading the path. The
