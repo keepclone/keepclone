@@ -14,7 +14,9 @@
 //! answered `Accepted` and does nothing more, and the schedule names no
 //! transfer until the running one ends. Each call carries a ticket, and
 //! an answer whose ticket is not the call out belongs to a pass that
-//! was cancelled: it writes nothing and raises nothing.
+//! was cancelled: it writes nothing and raises nothing. Leaving the app
+//! cancels the pass unless its call out is an upload already sent,
+//! which runs on to its answer and ends the pass there.
 //!
 //! Each step is told whether a drawing's ask is waiting or out
 //! (`calls.rs`), read from the parked commands as the step starts: while
@@ -47,6 +49,9 @@ pub(super) struct InFlight {
     /// The call out is an upload, which is the activity while it is out
     /// (ADR-0032 §4).
     uploading: bool,
+    /// The app left while this upload was out and has not come back:
+    /// the answer is taken, and the pass ends there.
+    away: bool,
 }
 
 impl InFlight {
@@ -76,7 +81,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let stepped = self.account.transfer_start(drawings);
         (
             Reply::Accepted,
-            self.after_step(command_id, before, stepped),
+            self.after_step(command_id, before, stepped, false),
         )
     }
 
@@ -92,7 +97,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let before = self.account.attachment_standing().ok();
         let drawings = self.drawings();
         let stepped = self.account.transfer_answer(answer, drawings);
-        self.after_step(in_flight.command_id, before, stepped)
+        self.after_step(in_flight.command_id, before, stepped, in_flight.away)
     }
 
     /// The ticket of the call the transfer pass in flight waits on; none
@@ -104,14 +109,47 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             .map(|in_flight| in_flight.ticket)
     }
 
+    /// The app leaves: an upload already on the wire runs on to its
+    /// answer, and anything else in flight is cancelled.
+    ///
+    /// **Only an upload the binding has taken is kept.** It is the only
+    /// copy, and a large one on a slow link that every departure cut off
+    /// would never go up; its answer stores the picture whenever it
+    /// comes, and the pass ends there. A download is let go, since
+    /// fresh pictures are no reason to work in the background
+    /// (ADR-0021), and so is a request not yet taken: sending it now
+    /// would start an upload while the app is away (ADR-0014 §7). A kept
+    /// upload raises nothing here; its `PassFinished` comes with its
+    /// answer.
+    pub(super) fn leave_transfer(&mut self) -> Vec<CoreEvent> {
+        match self.sync.transfer.as_mut() {
+            Some(in_flight)
+                if in_flight.uploading && in_flight.request.is_none() =>
+            {
+                in_flight.away = true;
+                Vec::new()
+            }
+            _ => self.cancel_transfer(),
+        }
+    }
+
+    /// The app is back: a kept upload's pass goes on after its answer as
+    /// one the app never left.
+    pub(super) fn return_transfer(&mut self) {
+        if let Some(in_flight) = self.sync.transfer.as_mut() {
+            in_flight.away = false;
+        }
+    }
+
     /// Cancels the transfer pass in flight: what its steps committed
     /// stays, the rest stays owed, and the answer to its call, if it
     /// comes, finds another ticket. How the last transfer ended is left
     /// as it was — a cancel is neither a success nor a failure.
     ///
-    /// Called when the app leaves, at a sign-out or the server's drop,
-    /// and when a write lets go of the picture the call out uploads
-    /// ([`Application::stop_upload_of_removed_picture`]).
+    /// Called when the app leaves with anything but an upload already
+    /// sent ([`Application::leave_transfer`]), at a sign-out or the
+    /// server's drop, and when a write lets go of the picture the call
+    /// out uploads ([`Application::stop_upload_of_removed_picture`]).
     pub(super) fn cancel_transfer(&mut self) -> Vec<CoreEvent> {
         let Some(in_flight) = self.sync.transfer.take() else {
             return Vec::new();
@@ -138,7 +176,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             moved: TransferMoved::default(),
             next: Err(AccountError::CallLost),
         };
-        self.after_step(in_flight.command_id, before, stepped)
+        self.after_step(in_flight.command_id, before, stepped, in_flight.away)
     }
 
     /// Cancels the transfer pass in flight when its call out is an upload
@@ -172,11 +210,16 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// The activity is the step's own: a picture that landed is
     /// `Downloading`, one the account stored is `Uploading`, each held
     /// for the floor; an upload out is `Uploading` while it is.
+    ///
+    /// A step taken while the app is `away` sends no next call: the pass
+    /// is cancelled there, as a departure cancels one, so nothing new
+    /// starts while the app is away (ADR-0014 §7).
     fn after_step(
         &mut self,
         command_id: u32,
         before: Option<AttachmentStanding>,
         stepped: TransferStepped,
+        away: bool,
     ) -> Vec<CoreEvent> {
         let pictures_moved = self.pictures_moved(before);
         let moved = stepped.moved;
@@ -185,6 +228,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             (count(moved.downloaded.len()), count(moved.uploaded.len()));
         self.sync.report(activity_of(downloaded, uploaded), now);
         let ended = match stepped.next {
+            Ok(TransferNext::Call(_)) if away => {
+                self.account.transfer_cancel();
+                Some(PassEnded::Cancelled)
+            }
             Ok(TransferNext::Call(request)) => {
                 self.park_transfer(command_id, request);
                 None
@@ -210,6 +257,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             ticket: next_ticket(),
             uploading: request.carries == Carries::Upload,
             request: Some(request),
+            away: false,
         });
     }
 

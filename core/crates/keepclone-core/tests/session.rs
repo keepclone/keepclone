@@ -1459,6 +1459,54 @@ fn a_sign_out_while_a_picture_goes_up_cancels_the_pass() {
     assert!(!device.still_bound());
 }
 
+/// A transfer pass sent and answered to its end; a session's first one
+/// reads the server's cap, so a pass after it starts with its uploads.
+fn transferred(shell: &mut Shell) {
+    send(shell, Command::TransferPass);
+    while let Some(call) = shell.take_call() {
+        block_on(shell.arrived(block_on(call)));
+    }
+}
+
+/// Leaving the app lets an upload already out run on; a sign-out after
+/// it still cancels the pass, and the upload's late answer finds no
+/// account to write into.
+#[test]
+fn a_sign_out_after_leaving_cancels_the_upload_the_departure_kept() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    transferred(&mut shell);
+    a_note_with_a_picture(&mut shell);
+    block_on(shell.dispatch(2, Command::TransferPass));
+    let call = shell.take_call().unwrap();
+    let background = LifecycleEvent::Background;
+    send(&mut shell, Command::Lifecycle { event: background });
+    let kept = shell.calls_in_flight().contains(&call.ticket());
+
+    let (reply, events) = send_watched(&mut shell, Command::SignOut);
+    let late = block_on(shell.arrived(block_on(call)));
+
+    let sent = server.requests().last().cloned();
+    assert!(matches!(sent, Some((Method::Put, _))), "{sent:?}");
+    assert!(kept, "the departure kept the upload");
+    assert_eq!(reply, Reply::Done);
+    assert_eq!(
+        events,
+        vec![
+            CoreEvent::PassFinished {
+                command_id: 2,
+                ended: PassEnded::Cancelled,
+            },
+            CoreEvent::PhaseChanged { phase: NO_ACCOUNT },
+        ]
+    );
+    assert!(late.is_empty(), "{late:?}");
+    assert!(shell.calls_in_flight().is_empty());
+}
+
 /// A sign-out while a record pass waits on a page: the pass is cancelled
 /// before the phase moves, the page's late answer writes nothing into
 /// the emptied database, and a device list parked beside it is answered

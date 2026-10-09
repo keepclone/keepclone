@@ -1546,11 +1546,20 @@ schedule and seals and sends what is owed; `GoingAway` seals and sends
 and leaves the schedule alone, because the process is ending and what
 the core would want next is nobody's question — and a shell that says it
 is going away and then stays open is not left with no schedule. Both
-cancel a record pass and a transfer pass in flight before they flush:
-the edits are what cannot wait, what a record pass's steps committed
-stays and the flush pushes the rest, a picture cut off goes whole on a
-later pass, and each cancelled pass's `PassFinished { Cancelled }`
-comes among the last events of the lifecycle command.
+cancel a record pass in flight before they flush, and a transfer pass
+unless its call out is an upload already sent: the edits are what
+cannot wait, what a record pass's steps committed stays and the flush
+pushes the rest, a download cut off goes again on a later pass, and
+each cancelled pass's `PassFinished { Cancelled }` comes among the last
+events of the lifecycle command. **An upload already sent runs on**:
+it is the only copy and goes whole, so cutting it off at every
+departure would starve a large picture on a slow link. Its answer
+stores the picture whenever it comes; while the app is still away the
+pass ends there, `PassFinished { Cancelled }` raised with the answer
+rather than with the lifecycle command, and the next owed picture waits
+for `Foreground`, after which the pass goes on as one never left
+(`attachments.md`, "Leaving the app lets an upload already out run
+on"). A shell does not wait for a transfer's end at a departure.
 
 **Connectivity is fed nowhere.** Offline is derived from the passes —
 the record pass and the transfer — which are the only source that
@@ -1660,14 +1669,15 @@ transfer ends:                               failed   offline
     owed                                     no       no
   cancelled (Background, GoingAway,
     sign-out, a removal of the picture
-    going up)                                as it    as it
+    going up; a kept upload's answer
+    while the app is away)                   as it    as it
                                              left it  left it
 ```
 
 A cancelled transfer leaves its slot as the transfer before it left
 it: a cancel says nothing about the server or the pictures, only that
-the shell left while a call was out, or that the picture going up was
-removed.
+the shell left while a call was out, that the app was still away when
+a kept upload's answer came, or that the picture going up was removed.
 
 **Either, and not the newer**, for two reasons. A record pass that
 completes says nothing about a picture that could not go up, so it does

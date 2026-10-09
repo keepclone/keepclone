@@ -1,8 +1,9 @@
 //! The transfer pass parked at the network, through the application: a
 //! command dispatched while each of its calls is out is answered, and the
-//! pass then ends as one no command interrupted; one pass in flight; a
-//! cancel on the way to the background; what a command that writes a
-//! note between two steps leaves; the transfer a person's *Sync now*
+//! pass then ends as one no command interrupted; one pass in flight;
+//! leaving the app, which lets an upload out run on and cuts anything
+//! else off; what a command that writes a note between two steps
+//! leaves; the transfer a person's *Sync now*
 //! makes due, with every picture's wait ended; what a download whose
 //! body stalls leaves the status reading; and what the status names of a
 //! picture not on this device, with one picture tried again from its
@@ -400,24 +401,213 @@ fn a_picture_that_lands_reads_downloading() {
     assert_eq!(status(&mut shell).activity, Activity::Downloading);
 }
 
-// ---- a cancel on the way out ---------------------------------------
+// ---- leaving the app with a call out -------------------------------
 
-/// Two pictures: the first stored by the pass, the second's upload out
-/// when the shell leaves. What the first step stored stays, the second
-/// is owed, the flush sends the notes, and the late answer writes
-/// nothing.
-fn leaving_cancels_the_transfer(event: LifecycleEvent) {
+/// How many times `address` was sent up.
+fn uploads_of(devices: &TwoDevices, address: &str) -> usize {
+    devices
+        .server
+        .blob_requests()
+        .iter()
+        .filter(|(method, path)| {
+            *method == Method::Put && path.ends_with(address)
+        })
+        .count()
+}
+
+/// Two pictures of this device's own, the older's upload sent as a
+/// pass's first call: answers the two notes and the two addresses, the
+/// first upload's first.
+fn two_pictures_the_first_going_up(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> ((String, String), (String, String), Call) {
+    let first = an_open_note_with_a_picture(shell);
+    // The older note's picture goes up first.
+    devices.clock.advance(1_000);
+    let second = an_open_note_holding(shell, [PNG_HEADER, &[2]].concat());
+    let call = a_transfer_with_its_call_out(shell, 2);
+    (first, second, call)
+}
+
+/// One picture whose upload is out when the shell leaves, by `events`:
+/// the departure cuts nothing off and says nothing of the pass, the
+/// flush sends the notes, the answer arriving after it stores the
+/// picture and ends the pass, and the return sends it no second time.
+fn leaving_keeps_an_upload_out(events: &[LifecycleEvent]) {
     let devices = TwoDevices::new();
     let mut shell = a_shell_that_has_read_the_cap(&devices);
-    let (first, first_hash) = an_open_note_with_a_picture(&mut shell);
-    devices.clock.advance(1_000);
-    let (second, _) =
-        an_open_note_holding(&mut shell, [PNG_HEADER, &[2]].concat());
-    let first_call = a_transfer_with_its_call_out(&mut shell, 2);
-    shell.arrived(block_on(first_call));
-    let second_call = shell.take_call().unwrap();
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
+    let call = a_transfer_with_its_call_out(&mut shell, 2);
+
+    let mut left = Vec::new();
+    for event in events {
+        let (reply, raised) = lifecycle(&mut shell, *event);
+        assert!(matches!(reply, Reply::PassFinished { .. }), "{reply:?}");
+        left.extend(raised);
+    }
+    let still_waited_on = shell.calls_in_flight().contains(&call.ticket());
+    let flushed = !devices.server.rows_of(&note_id).is_empty();
+    let answered = shell.arrived(block_on(call));
+    let owed = status(&mut shell).notes_with_pictures_owed;
+    lifecycle(&mut shell, LifecycleEvent::Foreground);
+    transfer(&mut shell);
+
+    assert_eq!(pass_ends(&left), 0, "{left:?}");
+    assert!(still_waited_on);
+    assert!(flushed, "the flush ran");
+    assert!(
+        matches!(
+            answered.last(),
+            Some(CoreEvent::PassFinished { command_id: 2, .. })
+        ),
+        "{answered:?}"
+    );
+    assert_eq!(transferred(&answered).uploaded, 1);
+    assert!(devices.server.blob(&hash).is_some());
+    assert!(owed.is_empty(), "{owed:?}");
+    assert_eq!(uploads_of(&devices, &hash), 1);
+}
+
+#[test]
+fn going_to_the_background_lets_an_upload_out_run_on() {
+    leaving_keeps_an_upload_out(&[LifecycleEvent::Background]);
+}
+
+#[test]
+fn going_away_lets_an_upload_out_run_on() {
+    leaving_keeps_an_upload_out(&[LifecycleEvent::GoingAway]);
+}
+
+/// A shell may say it goes away and then that it is behind: the second
+/// departure keeps what the first kept.
+#[test]
+fn a_second_departure_keeps_the_upload_the_first_kept() {
+    leaving_keeps_an_upload_out(&[
+        LifecycleEvent::GoingAway,
+        LifecycleEvent::Background,
+    ]);
+}
+
+/// ADR-0014 §7: leaving starts no transfer. The upload already out is
+/// answered, and its pass ends there: the next picture waits for the
+/// return.
+#[test]
+fn a_kept_uploads_answer_while_away_ends_its_pass_and_the_next_waits() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let ((_, first), (second_note, second), call) =
+        two_pictures_the_first_going_up(&devices, &mut shell);
+    lifecycle(&mut shell, LifecycleEvent::Background);
+
+    let answered = shell.arrived(block_on(call));
+
+    assert_eq!(
+        answered.last(),
+        Some(&CoreEvent::PassFinished {
+            command_id: 2,
+            ended: PassEnded::Cancelled,
+        }),
+        "{answered:?}"
+    );
+    assert!(shell.take_call().is_none(), "no further call");
+    assert!(shell.calls_in_flight().is_empty());
+    assert!(devices.server.blob(&first).is_some());
+    assert_eq!(uploads_of(&devices, &second), 0);
+    let owed = status(&mut shell).notes_with_pictures_owed;
+    assert_eq!(owed, vec![second_note]);
+    lifecycle(&mut shell, LifecycleEvent::Foreground);
+    let (_, returned) = transfer(&mut shell);
+    assert_eq!(transferred(&returned).uploaded, 1);
+    assert_eq!(uploads_of(&devices, &first), 1);
+    assert!(devices.server.blob(&second).is_some());
+    assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
+}
+
+/// Back before the kept upload's answer: the pass goes on as one the
+/// app never left, and no second pass starts beside it.
+#[test]
+fn coming_back_before_a_kept_uploads_answer_lets_its_pass_go_on() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let ((_, first), (_, second), call) =
+        two_pictures_the_first_going_up(&devices, &mut shell);
+    lifecycle(&mut shell, LifecycleEvent::Background);
+    lifecycle(&mut shell, LifecycleEvent::Foreground);
+
+    let due = schedule(&mut shell).next_transfer_at;
+    let (reply, beside) = send_as(&mut shell, 3, Command::TransferPass);
+    let answered = shell.arrived(block_on(call));
+    let next = shell.take_call();
+    let mut finished = Vec::new();
+    if let Some(next) = next {
+        finished.extend(shell.arrived(block_on(next)));
+        finished.extend(answer_every_call(&mut shell));
+    }
+
+    assert_eq!(due, None);
+    assert_eq!(reply, Reply::Accepted);
+    assert!(beside.is_empty(), "{beside:?}");
+    assert_eq!(pass_ends(&answered), 0, "{answered:?}");
+    assert_eq!(pass_ends(&finished), 1, "{finished:?}");
+    assert!(
+        matches!(
+            finished.last(),
+            Some(CoreEvent::PassFinished { command_id: 2, .. })
+        ),
+        "{finished:?}"
+    );
+    assert_eq!(transferred(&finished).uploaded, 2);
+    assert_eq!(uploads_of(&devices, &first), 1);
+    assert_eq!(uploads_of(&devices, &second), 1);
+}
+
+/// An upload the pass parked and the shell has not taken to send is let
+/// go at a departure: taken after it, it would be an upload started
+/// while the app is away.
+#[test]
+fn an_upload_not_yet_taken_is_let_go_when_the_app_leaves() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let (_, hash) = an_open_note_with_a_picture(&mut shell);
+    let (reply, _) = send_as(&mut shell, 2, Command::TransferPass);
+
+    let (_, events) = lifecycle(&mut shell, LifecycleEvent::Background);
+
+    assert_eq!(reply, Reply::Accepted);
+    assert_eq!(
+        events.last(),
+        Some(&CoreEvent::PassFinished {
+            command_id: 2,
+            ended: PassEnded::Cancelled,
+        }),
+        "{events:?}"
+    );
+    assert!(shell.take_call().is_none());
+    assert!(shell.calls_in_flight().is_empty());
+    assert_eq!(uploads_of(&devices, &hash), 0);
+}
+
+/// This device's picture uploaded by the pass, and another device's
+/// whose download is the pass's call out when the shell leaves.
+/// ADR-0021: a download is no reason to work in the background, so it
+/// is cut off. What the upload stored stays, the flush sends the notes,
+/// the late answer stores nothing, and the next pass downloads it.
+fn leaving_cancels_a_download(event: LifecycleEvent) {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    a_picture_to_download(&devices, &mut shell);
+    let (mine, hash) = an_open_note_with_a_picture(&mut shell);
+    let upload = a_transfer_with_its_call_out(&mut shell, 2);
+    shell.arrived(block_on(upload));
+    let download = shell.take_call().unwrap();
 
     let (reply, events) = lifecycle(&mut shell, event);
+    let in_flight = shell.calls_in_flight();
+    let late = shell.arrived(block_on(download));
+    let sent = devices.server.requests().last().cloned();
+    lifecycle(&mut shell, LifecycleEvent::Foreground);
+    let (_, next) = transfer(&mut shell);
 
     assert!(matches!(reply, Reply::PassFinished { .. }), "{reply:?}");
     assert_eq!(
@@ -428,26 +618,28 @@ fn leaving_cancels_the_transfer(event: LifecycleEvent) {
         }),
         "{events:?}"
     );
-    assert!(shell.calls_in_flight().is_empty());
-    assert!(devices.server.blob(&first_hash).is_some());
-    assert!(!devices.server.rows_of(&first).is_empty(), "the flush ran");
-    assert_eq!(
-        status(&mut shell).notes_with_pictures_owed,
-        vec![second.clone()]
+    assert!(in_flight.is_empty(), "{in_flight:?}");
+    assert!(
+        sent.as_ref()
+            .is_some_and(|(method, path)| *method == Method::Get
+                && path.starts_with(BLOBS)),
+        "the call cut off was {sent:?}"
     );
-    let late = shell.arrived(block_on(second_call));
     assert!(late.is_empty(), "{late:?}");
-    assert_eq!(status(&mut shell).notes_with_pictures_owed, vec![second]);
+    assert!(devices.server.blob(&hash).is_some());
+    assert!(!devices.server.rows_of(&mine).is_empty(), "the flush ran");
+    assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
+    assert_eq!(transferred(&next).downloaded, 1);
 }
 
 #[test]
-fn going_to_the_background_cancels_a_transfer_and_keeps_what_it_did() {
-    leaving_cancels_the_transfer(LifecycleEvent::Background);
+fn going_to_the_background_cancels_a_download_and_keeps_what_it_did() {
+    leaving_cancels_a_download(LifecycleEvent::Background);
 }
 
 #[test]
-fn going_away_cancels_a_transfer_and_keeps_what_it_did() {
-    leaving_cancels_the_transfer(LifecycleEvent::GoingAway);
+fn going_away_cancels_a_download_and_keeps_what_it_did() {
+    leaving_cancels_a_download(LifecycleEvent::GoingAway);
 }
 
 /// A cancel is neither a success nor a failure: the status says what
@@ -456,7 +648,7 @@ fn going_away_cancels_a_transfer_and_keeps_what_it_did() {
 fn a_cancelled_transfer_leaves_the_last_attempt_as_it_was() {
     let devices = TwoDevices::new();
     let mut shell = a_shell_that_has_read_the_cap(&devices);
-    an_open_note_with_a_picture(&mut shell);
+    a_picture_to_download(&devices, &mut shell);
     devices.server.set_unreachable(true);
     transfer(&mut shell);
     devices.server.set_unreachable(false);
@@ -466,47 +658,44 @@ fn a_cancelled_transfer_leaves_the_last_attempt_as_it_was() {
     lifecycle(&mut shell, LifecycleEvent::GoingAway);
 
     let after = status(&mut shell);
+    assert!(
+        shell.calls_in_flight().is_empty(),
+        "the download was cut off"
+    );
     assert!(before.last_attempt_failed);
     assert_eq!(after.last_attempt_failed, before.last_attempt_failed);
 }
 
 /// The answer to a cancelled pass's call, arriving while the next pass
 /// waits on a call of its own, is not that call's answer: taken for it,
-/// the account's 201 for X would confirm Y, a picture it never stored.
+/// the bytes of Z the account sent would confirm Y, a picture it never
+/// stored.
 #[test]
 fn a_cancelled_passs_late_answer_is_not_taken_for_the_next_passs() {
     let devices = TwoDevices::new();
     let mut shell = a_shell_that_has_read_the_cap(&devices);
-    let (first, x) = an_open_note_with_a_picture(&mut shell);
-    devices.clock.advance(1_000);
-    let (second, y) =
-        an_open_note_holding(&mut shell, [PNG_HEADER, &[2]].concat());
+    a_picture_to_download(&devices, &mut shell);
     let cancelled_call = a_transfer_with_its_call_out(&mut shell, 2);
     lifecycle(&mut shell, LifecycleEvent::Background);
-    // X goes off its note, so the next pass's first upload is Y.
-    let view = note_of(&mut shell, &first).view;
-    let remove = Command::Edit {
-        note_id: first,
-        operation: Operation::RemoveAttachment { hash: x.clone() },
-        view,
-    };
-    assert!(matches!(send(&mut shell, remove), Reply::Edited { .. }));
+    // Y is owed, so the next pass's first call is its upload.
+    let (mine, y) = an_open_note_with_a_picture(&mut shell);
     let next_call = a_transfer_with_its_call_out(&mut shell, 3);
     assert_ne!(next_call.ticket(), cancelled_call.ticket());
 
     let late = shell.arrived(block_on(cancelled_call));
 
     assert!(late.is_empty(), "{late:?}");
-    assert!(devices.server.blob(&x).is_some(), "X's upload did land");
     assert!(devices.server.blob(&y).is_none());
-    assert_eq!(status(&mut shell).notes_with_pictures_owed, vec![second]);
-    let ended = shell.arrived(block_on(next_call));
+    assert_eq!(status(&mut shell).notes_with_pictures_owed, vec![mine]);
+    let mut ended = shell.arrived(block_on(next_call));
+    ended.extend(answer_every_call(&mut shell));
     assert_eq!(pass_ends(&ended), 1, "{ended:?}");
     let Some(CoreEvent::PassFinished { command_id, .. }) = ended.last() else {
         panic!("the next pass ended last: {ended:?}");
     };
     assert_eq!(*command_id, 3);
     assert_eq!(transferred(&ended).uploaded, 1);
+    assert_eq!(transferred(&ended).downloaded, 1);
     assert!(devices.server.blob(&y).is_some());
     assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
 }

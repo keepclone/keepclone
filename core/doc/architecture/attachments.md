@@ -750,10 +750,12 @@ meanwhile answers `Accepted`, stamps nothing, sends nothing and raises
 no `PassFinished` — and the schedule names no transfer until the
 running one ends, so a shell that follows it never asks.
 
-A cancel — `Background`, `GoingAway`, a sign-out, the server's drop, a
-removal of the picture going up
-([below](#a-removal-stops-its-pictures-upload)) — forgets the plan and
-raises `PassFinished { Cancelled }`. What the
+A cancel — a sign-out, the server's drop, a removal of the picture
+going up ([below](#a-removal-stops-its-pictures-upload)), or
+`Background` and `GoingAway` unless the call out is an upload already
+sent
+([below](#leaving-the-app-lets-an-upload-already-out-run-on-and-starts-nothing-after-it))
+— forgets the plan and raises `PassFinished { Cancelled }`. What the
 earlier steps committed stays and the rest is still owed; how the last
 transfer ended is left as it was. **The call is not the pass's to take
 back**: it is out at the network, and its answer may still arrive. Each
@@ -763,17 +765,57 @@ raises nothing — even after a sign-out and another account opened in
 the same process. The phone's loop drops the cancelled call as well, so
 an upload cut off that way goes whole on a later pass.
 
-**A person who leaves the app more often than an upload takes never
-gets it up.** Every departure cancels the upload in flight, and there
-is no background sync (ADR-0021); on a slow link a large picture can be
-started and cut off again and again. The pass starts with an upload,
-so each return to the app tries again first.
-
 `keeps_every_attachment` is the one switch: true where storage is the
 disk's, false in a browser, which downloads only what something asked to
 draw (ADR-0014 r13). It is a property of the target rather than of the
 account, so nothing on the wire carries it and the facade derives it from
 the build rather than taking it from a shell.
+
+### Leaving the app lets an upload already out run on, and starts nothing after it
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/transfer.rs
+    - core/crates/keepclone-core/src/application/sync.rs
+```
+
+A `Background` or `GoingAway` whose transfer pass has an upload on the
+wire does not cancel that pass. The upload is the only copy of the
+picture, and an upload sends it whole: on a slow link a large picture
+that every departure cut off would never go up for a person who leaves
+the app more often than it takes. So `leave_transfer` marks the pass
+and raises nothing; the ticket stays the one the pass waits on, so the
+phone's loop keeps the call, and the lifecycle command still waits only
+for the flush.
+
+```text
+SC  the transfer pass in flight, at a departure
+
+  upload sent ──Background / GoingAway──▶ kept (raises nothing)
+  download, or a request not yet taken ──▶ cancelled
+  kept ──answer, app still away──▶ the step is written and raised;
+                                   no next call; PassFinished { Cancelled }
+  kept ──Foreground, then the answer──▶ the pass goes on as before
+  kept ──sign-out / the server's drop / its picture removed──▶ cancelled
+```
+
+**Nothing new starts while the app is away** (ADR-0014 §7). The kept
+upload's answer is stepped as any answer is, and the picture is stored;
+if the step asks for another call, the call is dropped and the pass
+ends cancelled, so the next owed picture waits for the return. A
+download out is let go, since inbound freshness is no reason to work in
+the background (ADR-0021), and so is a request the shell has not taken
+yet, since sending it would be an upload started while away. A kept
+pass's `PassFinished` comes with its answer, not with the lifecycle
+command, so a shell must not wait for one at a departure.
+
+**The app lets the call run; the phone may not.** Android may freeze
+or end a process the person has left. A frozen process sends nothing
+more, and the call's time bound counts the frozen time, so at the thaw
+it may end unreachable at once; an ended process takes the call with
+it. Either way the picture goes whole on a later pass, the pass starts
+with an upload, and each return to the app tries again first.
 
 ### A 507 is not a 5xx
 
@@ -817,7 +859,7 @@ listed, and every other picture waiting behind it. So after every
 writing command and every record step the application asks whether the
 transfer's call out is an upload of an address this device now owes a
 delete of (`Account::uploading_a_removed_picture`), and if so cancels
-the pass as a departure does: the ticket changes, the phone's loop
+the pass as a sign-out does: the ticket changes, the phone's loop
 drops the call, and `PassFinished { Cancelled }` is the command's last
 event, after its status, so the status it restates no longer reads
 `Uploading`. An upload not sent yet is skipped the same way, in the

@@ -439,6 +439,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             self.sync.lifecycle = event;
             self.sync.last_pass_at = None;
             self.sync.last_transfer_at = None;
+            self.return_transfer();
             return (Reply::Done, self.restate());
         }
         // Going away leaves the schedule as it stands: the process is
@@ -450,11 +451,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         // A pass waiting at the network is cut off rather than left
         // running behind a shell that is leaving: the flush sends the
         // edits, which are what cannot wait; the pages a record pass
-        // applied stay with their cursor, a push whose ack is dropped
-        // goes again under the same change ids, and a cancelled upload
-        // goes whole next time. Their ends are raised after the flush's
-        // status, last.
-        let mut cancelled = self.cancel_transfer();
+        // applied stay with their cursor, and a push whose ack is
+        // dropped goes again under the same change ids. An upload
+        // already sent is the exception and runs on (`leave_transfer`).
+        // The ends are raised after the flush's status, last.
+        let mut cancelled = self.leave_transfer();
         cancelled.extend(self.cancel_record());
         let reply = self.flush().await;
         let mut events = self.sync.take_lines();
