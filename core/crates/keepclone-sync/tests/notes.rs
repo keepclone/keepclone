@@ -419,6 +419,43 @@ fn a_forked_note_fetches_again_a_delta_its_checkpoint_does_not_hold() {
     seals_a_checkpoint_of(&account, &mut laptop, &id);
 }
 
+/// As above, and the tablet then types ` toast` on ` jam`. The laptop's
+/// pull forks the note on the checkpoint, which drops ` jam`, so
+/// ` toast` still waits when the pull drains; the refetch after it
+/// brings ` jam` back. A row of a note owing that refetch is not set
+/// aside as missing its history: nothing is held, and the note is whole
+/// after the one pass.
+#[test]
+fn a_forks_refetch_is_not_set_aside_as_missing_history() {
+    let Stale {
+        account,
+        mut laptop,
+        mut phone,
+        id,
+    } = a_laptop_offline_since_day_zero(99 * DAY);
+    let mut tablet = account.device();
+    tablet.pass();
+    phone.type_into(&id, " butter");
+    account.server.answer_pushes_with(Some(503));
+    phone.settle();
+    account.server.answer_pushes_with(None);
+    tablet.type_into(&id, " jam");
+    tablet.settle();
+    phone.exit();
+    tablet.type_into(&id, " toast");
+    tablet.settle();
+
+    laptop.pass();
+
+    assert_eq!(laptop.engine.fork_notices().unwrap().len(), 1);
+    let held = laptop.status().quarantined;
+    assert!(held.is_empty(), "{held:?}");
+    let text = laptop.note_text(&id);
+    for word in [" butter", " jam", " toast"] {
+        assert!(text.contains(word), "{word} in {text}");
+    }
+}
+
 // ---- a delta surviving below its record's checkpoint (ADR-0040) ---------
 
 /// The phone writes `list`, and ` milk` a day later: a checkpoint and a

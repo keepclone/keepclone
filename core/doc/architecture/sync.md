@@ -513,13 +513,18 @@ waiting, it would forbid the note's checkpoint for good with nothing on
 the sync screen, and turn every Delete forever into a delete the server
 refuses and a fetch that brings the row back to wait again.
 
-So the drained pull's last transaction, after the re-read is settled,
-moves every such row to the quarantine, stamped with the record type its
-header gives. Two are left waiting: a row whose record holds a
-quarantined row, since that row may be what carries the history (a
-checkpoint under a key epoch not held yet), and a row whose record owes a
-fetch, which brings the record's rows again. A pull cut off part-way
-moves nothing.
+So once a pull drains, a transaction of its own, after the re-read is
+settled and before the drain is recorded, moves every such row to the
+quarantine, stamped with the record type its header gives. Two are left
+waiting: a row whose record holds a quarantined row, since that row may
+be what carries the history (a checkpoint under a key epoch not held
+yet), and a row whose record owes a fetch, which brings the record's rows
+again. The second happens in a well-formed log: a note that forks on a
+checkpoint is reset to it, losing the rows read below it, and a delta
+pulled after the checkpoint that builds on one of them waits until the
+refetch brings that row again
+(`a_forks_refetch_is_not_set_aside_as_missing_history`). A pull cut off
+part-way moves nothing.
 
 Held, the row is reported, its remedy a report: no action of the
 person's brings the history back. Delete forever and the trash's sweep
