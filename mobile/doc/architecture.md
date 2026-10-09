@@ -160,8 +160,10 @@ ListView, padding left null:  pads its scroll direction (its end clears
                               the bottom bar) and hands the side strips
                               to its children; a ListTile honours them, a
                               Padding, a Column or a button does not
-ListView, padding given:      drops all of it; its end and its sides lie
-                              under the bars
+ListView, padding given:      ignores it, and passes all of it on: its
+                              end lies under the bottom bar, and only a
+                              child that honours the side strips (a
+                              ListTile) clears a side bar
 SingleChildScrollView,
 CustomScrollView:             never pad by it
 SafeArea:                     pads by it, and tells its children it is
