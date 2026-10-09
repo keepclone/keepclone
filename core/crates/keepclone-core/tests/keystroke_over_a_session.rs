@@ -976,6 +976,13 @@ fn scale_arm(notes: usize, owed: bool) {
             edits.push(sample);
         }
     }
+    // The tick while typing: its view part is the one a keystroke has.
+    let mut passes = Vec::new();
+    for _ in 0..SAMPLES {
+        let before = shell.note_rows_decoded();
+        let took = timed(&mut shell, Command::SyncPass);
+        passes.push((took, shell.note_rows_decoded() - before));
+    }
     let owing = if owed {
         "one picture owed"
     } else {
@@ -987,12 +994,14 @@ fn scale_arm(notes: usize, owed: bool) {
     println!("  Status                    {}", cell(&status));
     println!("  SetPinned, a closed note  {}", cell(&pinned));
     println!("  steady Edit, open note    {}", cell(&edits));
+    println!("  SyncPass, the note open   {}", cell(&passes));
 }
 
 /// A reprojection and a restate at a thousand notes and ten thousand,
-/// with nothing owed and with one picture owed, so the owed walk's
-/// share is its own number; and the first view over a device that has
-/// read no note yet (T027).
+/// with nothing owed and with one picture owed, so the owed list's
+/// share is its own number; the first view over a device that has read
+/// no note yet (T027); and the tick's record pass with the note open
+/// (T092).
 #[test]
 #[ignore = "the measurement: doc/toolbox.md says how to run it"]
 fn what_a_view_costs_at_scale() {
