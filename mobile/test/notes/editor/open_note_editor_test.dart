@@ -12,6 +12,7 @@ import 'package:keepclone/notes/pictures/attach_pictures.dart';
 import 'package:logging/logging.dart';
 
 import '../../support/fake_core_client.dart';
+import 'answered_caret.dart';
 import 'note_fixture.dart';
 
 const _noteId = 'note-1';
@@ -167,7 +168,7 @@ void main() {
 
     test('a line added above the composed word keeps the caret at its '
         'end, whatever caret the core answered to the keystroke', () async {
-      final core = _Core(body: 'L1\nL2\nWon')..answersInsertCarets = true;
+      final core = _Core(body: 'L1\nL2\nWon');
       final editor = await _opened(core);
       _types(
         editor,
@@ -193,7 +194,7 @@ void main() {
 
     test('a line removed above the composed word keeps the caret at its '
         'end, whatever caret the core answered to the keystroke', () async {
-      final core = _Core(body: 'L1\nL2\nWon\nL4xx')..answersInsertCarets = true;
+      final core = _Core(body: 'L1\nL2\nWon\nL4xx');
       final editor = await _opened(core);
       _types(
         editor,
@@ -3237,9 +3238,10 @@ final class _Core {
   var view = 0;
   var automaticEdits = false;
 
-  /// Whether an insert is answered with the caret after it, as the real
-  /// core answers every one; off, no edit answers a caret.
-  var answersInsertCarets = false;
+  /// Where an edit says the caret went: the real core's answer
+  /// ([answeredCaret]) unless a test says otherwise for the operations
+  /// it is about.
+  int? Function(Operation operation) caretFor = answeredCaret;
   int? resolvesTo;
   var opens = 0;
   var holds = 0;
@@ -3413,12 +3415,6 @@ final class _Core {
   void raiseRemoteChange() => client.raise(
     const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
   );
-
-  int? _caretAfter(Operation operation) => switch (operation) {
-    Operation_InsertText(:final at, :final text) when answersInsertCarets =>
-      at + text.length,
-    _ => null,
-  };
 
   void _pictures(Operation operation) {
     switch (operation) {
@@ -3600,7 +3596,7 @@ final class _Core {
         return Reply.edited(
           changed: true,
           automatic: automaticEdits,
-          caret: _caretAfter(operation),
+          caret: caretFor(operation),
           canUndo: true,
           canRedo: false,
         );

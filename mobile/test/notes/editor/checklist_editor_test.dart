@@ -10,6 +10,7 @@ import 'package:keepclone/notes/editor/checklist_fields.dart';
 import 'package:keepclone/notes/editor/open_note_editor.dart';
 
 import '../../support/fake_core_client.dart';
+import 'answered_caret.dart';
 import 'note_fixture.dart';
 
 const _noteId = 'note-1';
@@ -267,7 +268,7 @@ void main() {
     test('an older answer does not move a caret typed since', () async {
       final core = _Core(_three())
         ..caretFor = ((operation) =>
-            operation is Operation_AppendItem ? 15 : null);
+            operation is Operation_AppendItem ? 15 : answeredCaret(operation));
       final editor = await _opened(core);
 
       // The append is on the bridge and unanswered when `milk` is typed
@@ -489,7 +490,10 @@ final class _Core {
   var holdsTheRead = false;
   Note? _opened;
 
-  int? Function(Operation operation)? caretFor;
+  /// Where an edit says the caret went: the real core's answer
+  /// ([answeredCaret]) unless a test says otherwise for the operations
+  /// it is about.
+  int? Function(Operation operation) caretFor = answeredCaret;
 
   var reads = 0;
   var closes = 0;
@@ -536,7 +540,7 @@ final class _Core {
         return Reply.edited(
           changed: true,
           automatic: automatic,
-          caret: caretFor?.call(operation),
+          caret: caretFor(operation),
           canUndo: true,
           canRedo: false,
         );

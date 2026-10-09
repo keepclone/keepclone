@@ -17,6 +17,7 @@ import 'package:keepclone/notes/editor/widgets/checklist_row.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
+import 'answered_caret.dart';
 import 'note_fixture.dart';
 
 const _noteId = 'note-1';
@@ -209,7 +210,7 @@ void main() {
               )
             : null)
         ..caretFor = (operation) =>
-            operation is Operation_SplitLine ? 11 : null;
+            operation is Operation_SplitLine ? 11 : answeredCaret(operation);
       await _pump(tester, core);
       await _caretIn(tester, 'bread', 5);
 
@@ -232,8 +233,9 @@ void main() {
                 unchecked: [rowOf(0), rowOf(1)],
               )
             : null)
-        ..caretFor = ((operation) =>
-            operation is Operation_JoinWithPrevious ? 10 : null)
+        ..caretFor = ((operation) => operation is Operation_JoinWithPrevious
+            ? 10
+            : answeredCaret(operation))
         // An anchor that would put the caret in the first row, so only
         // the answer can put it at the seam.
         ..rebase = ((_) => 0);
@@ -266,7 +268,7 @@ void main() {
             : null)
         ..caretFor = ((operation) => switch (operation) {
           Operation_SplitLine(:final at) => at + 1,
-          _ => null,
+          _ => answeredCaret(operation),
         })
         // An anchor that would put the caret in the first row, so only
         // the answer can put it in the tail.
@@ -287,6 +289,33 @@ void main() {
       check(
         tail.controller!.selection,
       ).equals(const TextSelection.collapsed(offset: 0));
+    });
+
+    testWidgets('a pasted line break and an emoji after it: the new row '
+        'has the caret after the emoji', (tester) async {
+      final core = _Checklist(_named(_milkBreadEggs))
+        ..onEdit = ((operation) => operation is Operation_InsertText
+            ? _named([..._milkBreadEggs.take(2), ('😀', 'n'), _eggs])
+            : null)
+        // An anchor that would put the caret in the first row, so only
+        // the answer can put it in the new row.
+        ..rebase = ((_) => 0);
+      await _pump(tester, core);
+      await _caretIn(tester, 'bread', 5);
+
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'bread\n😀',
+          selection: TextSelection.collapsed(offset: 8),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final pasted = _field(tester, '😀');
+      check(pasted.focusNode!.hasFocus).isTrue();
+      check(
+        pasted.controller!.selection,
+      ).equals(const TextSelection.collapsed(offset: 2));
     });
   });
 
@@ -617,7 +646,7 @@ void main() {
               )
             : null)
         ..caretFor = (operation) =>
-            operation is Operation_AppendItem ? 16 : null;
+            operation is Operation_AppendItem ? 16 : answeredCaret(operation);
       await _pump(tester, core);
 
       await tester.tap(find.text('List item'));
@@ -1259,7 +1288,7 @@ void _theCaretAnOperationAnswersRidesItsMarker() {
               ])
             : null)
         ..caretFor = ((operation) =>
-            operation is Operation_SplitLine ? 11 : null)
+            operation is Operation_SplitLine ? 11 : answeredCaret(operation))
         ..carry = ((answered) => answered + 4)
         ..rebase = ((held) => held + 4);
       await _pump(tester, core);
@@ -1284,8 +1313,9 @@ void _theCaretAnOperationAnswersRidesItsMarker() {
         ..onEdit = ((operation) => operation is Operation_JoinWithPrevious
             ? _named([('breadeggs', 'b'), ('jam', 'j')])
             : null)
-        ..caretFor = ((operation) =>
-            operation is Operation_JoinWithPrevious ? 10 : null)
+        ..caretFor = ((operation) => operation is Operation_JoinWithPrevious
+            ? 10
+            : answeredCaret(operation))
         ..carry = ((answered) => answered - 5)
         ..rebase = ((held) => held - 5);
       await _pump(tester, core);
@@ -1316,7 +1346,7 @@ void _theCaretAnOperationAnswersRidesItsMarker() {
             : null)
         ..caretFor = ((operation) => switch (operation) {
           Operation_SplitLine(:final at) => at + 1,
-          _ => null,
+          _ => answeredCaret(operation),
         })
         ..carry = ((answered) => answered + 4)
         ..rebase = ((held) => held + 4);
@@ -1350,7 +1380,7 @@ void _theCaretAnOperationAnswersRidesItsMarker() {
               ])
             : null)
         ..caretFor = ((operation) =>
-            operation is Operation_SplitLine ? 15 : null)
+            operation is Operation_SplitLine ? 15 : answeredCaret(operation))
         ..rebase = ((held) => held + 4);
       await _pump(tester, core);
       await _caretIn(tester, 'bread', 5);
@@ -1390,7 +1420,8 @@ _Checklist _returnAnsweredAt11() => _Checklist(_named(_milkBreadEggs))
   ..onEdit = ((operation) => operation is Operation_SplitLine
       ? _named([..._milkBreadEggs.take(2), ('', 'n'), _eggs])
       : null)
-  ..caretFor = ((operation) => operation is Operation_SplitLine ? 11 : null)
+  ..caretFor = ((operation) =>
+      operation is Operation_SplitLine ? 11 : answeredCaret(operation))
   ..rebase = ((_) => 0);
 
 Future<void> _returnAfterBread(WidgetTester tester, _Checklist core) async {
@@ -1432,16 +1463,12 @@ List<(String, String)> _wondAfter({required String added}) => [
 ];
 
 /// `d` typed at the end of `Won` and left composing, the core answering
-/// a caret to the insert as the real one does (`caret = at + len`); the
+/// a caret to the insert as the real one does ([answeredCaret]); the
 /// row's controller.
 Future<TextEditingController> _composedWond(
   WidgetTester tester,
   _Checklist core,
 ) async {
-  core.caretFor = (operation) => switch (operation) {
-    Operation_InsertText(:final at, :final text) => at + text.length,
-    _ => null,
-  };
   await _pump(tester, core);
   await _caretIn(tester, 'Won', 3);
   tester.testTextInput.updateEditingValue(
@@ -2086,9 +2113,7 @@ const _oatComposing = TextRange(start: 0, end: 3);
 /// soft keyboard leaves the last word until the caret moves.
 Future<void> _madeWithTwoRows(WidgetTester tester, _Checklist core) async {
   final typed = _Typed();
-  core
-    ..onEdit = typed.apply
-    ..caretFor = typed.caretAfter;
+  core.onEdit = typed.apply;
   await tester.pumpWidget(MaterialApp(home: _Maker(core: core.client)));
   addTearDown(core.client.close);
   await tester.tap(find.text('make a note'));
@@ -2185,9 +2210,6 @@ final class _Typed {
     return _note();
   }
 
-  int? caretAfter(Operation operation) =>
-      operation is Operation_SplitLine ? operation.at + 1 : null;
-
   Note _note() {
     final texts = _body.split('\n');
     return checklistOf(
@@ -2237,8 +2259,10 @@ final class _Checklist {
   /// The note an edit leaves behind, or null for one that leaves it.
   Note? Function(Operation operation)? onEdit;
 
-  /// Where an edit says the caret went, or null where it does not say.
-  int? Function(Operation operation)? caretFor;
+  /// Where an edit says the caret went, or null where it does not say:
+  /// the real core's answer ([answeredCaret]) unless a test says
+  /// otherwise for the operations it is about.
+  int? Function(Operation operation) caretFor = answeredCaret;
 
   /// What the edits since did to a held caret. The fake keeps no
   /// document to carry an anchor through, so a test that deletes text
@@ -2295,7 +2319,7 @@ final class _Checklist {
     if (next != null) {
       note = next;
     }
-    final caret = caretFor?.call(operation);
+    final caret = caretFor(operation);
     _answered = caret == null || !holdsAnswered
         ? null
         : (token: _answeredTokens + ++_answers, caret: caret);
