@@ -1288,8 +1288,9 @@ load to fall, printing it, and then stops before `pm clear`, with the
 app's data as it was. On a phone, which runs the app on its own CPU,
 the load is printed and does not stop the run. The server address, the
 title and the body are read back and retyped once, so a mangled server
-address fails as a typing failure, not as the server's. **Read a failure beside the load it
-prints:** every failure gives the load at that moment, names a starved
+address fails as a typing failure, not as the server's. **Read a
+failure beside the load it prints:** every failure gives the load at
+that moment, names a starved
 emulator when it is above the threshold, and quotes what was on screen
 — the start screen's sentence, or a system dialog over the app. A
 failed connection test also says what the address field held and
