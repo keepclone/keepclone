@@ -12,9 +12,9 @@ use keepclone_core::application::{
     LabelCoverage, Operation, Origin, PassOutcome, PreviewRun, Reply,
     ViewFilter, ViewSort,
 };
+use keepclone_core::document_api::{Heading as LineHeading, Mark};
 use keepclone_core::{
-    Heading as LineHeading, LabelPurge, Mark, MetaKey, MetaValue,
-    NoteOperation, SettingValue,
+    LabelPurge, MetaKey, MetaValue, NoteOperation, SettingValue,
 };
 use two_devices::{
     CADENCE, Device, Shell, TwoDevices, add_label, attach, body, cards,

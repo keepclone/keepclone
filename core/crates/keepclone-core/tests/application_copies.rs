@@ -103,7 +103,7 @@ fn copy_edits() -> Vec<NoteOperation> {
         },
         NoteOperation::ToggleMark {
             range: 0..5,
-            mark: keepclone_core::Mark::Bold,
+            mark: keepclone_core::document_api::Mark::Bold,
         },
         NoteOperation::ShowCheckboxes,
         NoteOperation::SetChecked {

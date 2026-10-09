@@ -115,11 +115,16 @@ depend on `keepclone-core` alone, so what this crate does not re-export
 does not exist for a shell. The surface is what the shells need and no
 more. The account is its first caller of the document and sync crates:
 it restates the engine's outcomes and status in its own types, so a
-binding matches on the facade's enums and not on the engine's. The note
-model a shell renders (`Note`, `Line`, `Edit`, `MetaKey`, `LabelEntry`)
-is re-exported as the document crate defines it: plain values with
-nothing behind them. The browser's side of the account arrives with the
-task that has a caller for it.
+binding matches on the facade's enums and not on the engine's. What an
+`Account` caller passes beside a note (`Edit`, `MetaKey`, `LabelEntry`,
+`AttachmentRef`) is re-exported at the root as the document crate
+defines it: plain values with nothing behind them. The document's
+stored `Note`, its `Line`, `Heading` and `Mark` are reached through
+`keepclone_core::document_api`, because `application::messages`
+declares four other types by those names: the editor's view a shell
+renders ([`architecture/bindings.md`](../../architecture/bindings.md)).
+The browser's side of the account arrives with the task that has a
+caller for it.
 
 **A note is edited through a session the account holds.** A shell opens
 a note, sends operations and closes it; every operation's result is

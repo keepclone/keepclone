@@ -18,11 +18,12 @@
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
+use keepclone_core::Application;
 use keepclone_core::application::{
     Command, CoreEvent, Failure, LifecycleEvent, PassOutcome, Reply,
     ViewFilter, ViewSort,
 };
-use keepclone_core::{Application, Note};
+use keepclone_core::document_api::Note;
 use keepclone_sync::{EXIT_WITHOUT_PULL_MARGIN_MILLIS, HORIZON_MILLIS, Method};
 use two_devices::{
     CADENCE, DAY, Shell, TwoDevices, attach, checkpoint_on, ids, lifecycle,

@@ -48,13 +48,16 @@ pub use account::{
 /// Seven names live twice in this crate: `application::messages` restates
 /// each of them for the shells, because the vocabulary that crosses a
 /// bridge may carry nothing the account's own types carry (a `usize`, a
-/// document type, a `cfg`). **A name has to be unique across this
-/// crate's public surface**, because a binding generator keys its types
-/// on the bare name and not on the path: `flutter_rust_bridge` 2.13
-/// picks an arbitrary one of two and says so only at `INFO`
+/// document type, a `cfg`). **A bare name has to name one type across
+/// what a binding generator scans** — this crate's root and
+/// `application::messages` — because the generator keys its types on the
+/// bare name and not on the path: `flutter_rust_bridge` 2.13 picks an
+/// arbitrary one of two and says so only at `INFO`
 /// (`core/doc/architecture/bindings.md`), and `tsify` on the web side
-/// emits by bare name too. So the seven the shells speak stay at the
-/// crate root, and the account's own are reached through here.
+/// emits by bare name too. So the shells reach the seven through
+/// `application`, and the account's own are reached through here, off
+/// the root. `tests/root_names.rs` fails while a root name is a different
+/// item from the vocabulary type of the same name, and on any glob here.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub mod account_api {
     pub use crate::account::{
@@ -62,14 +65,29 @@ pub mod account_api {
         RecordKind, RowKind,
     };
 }
+/// The document's note as an [`Account`] hands it back and a
+/// [`NoteOperation`] carries it: the stored `Note` and its `Line`s, and
+/// the `Heading` and `Mark` an operation sets, as the document crate
+/// defines them.
+///
+/// Each of the four names a different type in `application::messages`,
+/// which restates the note as the editor's view a shell renders. The
+/// rule [`account_api`] states keeps them off the root: the shells'
+/// four keep their names, and the document's are reached through here.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub mod document_api {
+    pub use keepclone_document::{Heading, Line, Mark, Note};
+}
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use application::{Application, NoAccountCause, Phase, Session};
-/// The note model and the label entry a shell renders, as the document
-/// crate defines them; and the clock a shell may hand the account.
+/// What an [`Account`] caller passes and gets back beside a note, as the
+/// document crate defines them: the meta keys and values, the label
+/// entry, an attachment, a checklist, an edit and its anchor; and the
+/// clock a shell may hand the account.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use keepclone_document::{
-    Anchor, AttachmentRef, Checklist, ChecklistItem, Edit, Heading, LabelEntry,
-    Line, Mark, MetaKey, MetaValue, Note,
+    Anchor, AttachmentRef, Checklist, ChecklistItem, Edit, LabelEntry, MetaKey,
+    MetaValue,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use keepclone_sync::Clock;

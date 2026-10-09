@@ -26,7 +26,8 @@ may_depend_on:
     why: >-
       `MapRecord` and the `Settings`, `Labels` and `Devices` views the
       account edits; `LoroDocument` and `Session`, the note a shell edits;
-      the note model it re-exports for a shell to render.
+      the note model it re-exports for a caller of `Account`, at the root
+      and in `document_api`.
   - slice: sync
     via:
       - core/crates/keepclone-sync/src/lib.rs

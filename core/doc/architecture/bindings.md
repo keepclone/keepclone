@@ -261,10 +261,14 @@ simply absent from the generated Dart class — no warning, exit code 0.
 Here the Rust build caught it; two types that happened to be
 structurally identical would compile and be wrong.
 
-So `keepclone-core` keeps the seven names the shells speak at the crate
-root and reaches the account's own restatements of them through
-`keepclone_core::account_api` (`AccountState`, `HeldRow`, `HoldReason`,
-`PassOutcome`, `QuarantinedRow`, `RecordKind`, `RowKind`), and the
+So no bare name at `keepclone-core`'s root names a different type from
+one in `application::messages`, where the shells' names live. The types
+the vocabulary restates are reached through a module off the root: the
+account's own through `keepclone_core::account_api` (`AccountState`,
+`HeldRow`, `HoldReason`, `PassOutcome`, `QuarantinedRow`, `RecordKind`,
+`RowKind`), and the document's note through
+`keepclone_core::document_api` (`Note`, `Line`, `Heading`, `Mark`,
+which the vocabulary restates as the editor's view). The
 binding's own wrappers carry a `Core` prefix — `CoreStorage`,
 `CoreSealed`, `CoreIdentityKeyPair`, `CoreCryptoError`,
 `CoreStretchError`, `CoreUnlockError`, `CoreStorageError` — so that
@@ -276,6 +280,20 @@ rule**: `tsify` on the web side emits by bare name too.
 four names are reported that are one item reached by two `pub use`
 paths, where picking either picks the same thing. What it asserts is
 that no reported collision holds two *different* namespaced names.
+
+**The gate line does not see a name the root re-exports from another
+crate.** The generator does not follow `pub use keepclone_document::…`,
+so the document's `Note` at the root beside the vocabulary's would
+report nothing, and bind wrongly the day a generator version or a
+`rust_input` change lets it see both. `keepclone-core`'s
+`tests/root_names.rs` is the check for that. It reads `lib.rs` and
+`messages.rs` as text, and fails while a root name is a different item
+from the vocabulary type of the same name. It lets an item taken from
+`application` under its own name pass, and judges a rename by the item
+it names. It refuses any `pub use …::*` at the root, because a text
+reading cannot see what a glob brings. It does not read a nested group
+(`a::{b::{C}, D}`) or a `pub use` written inside a macro call; `lib.rs`
+has neither.
 
 ## The crate in `rust_input` is named with dashes
 

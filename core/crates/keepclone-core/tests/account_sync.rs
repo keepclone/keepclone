@@ -11,8 +11,9 @@ mod support;
 mod unreadable_note;
 
 use keepclone_core::account_api::PassOutcome;
+use keepclone_core::document_api::Heading;
 use keepclone_core::{
-    Account, AccountError, Heading, LabelEntry, LabelPurge, MetaKey, MetaValue,
+    Account, AccountError, LabelEntry, LabelPurge, MetaKey, MetaValue,
     NoteOperation, ServerConfig, Storage,
 };
 use keepclone_crypto::keyring::Keyring;
