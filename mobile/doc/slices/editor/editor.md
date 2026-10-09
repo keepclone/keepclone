@@ -99,7 +99,8 @@ it reaches nothing of the editor back.
 
 `shared`, through the one question — the trash's and the delete
 forever's, which the list asks too and so lives here — the panel
-before the first draw, and the shared sentences.
+before the first draw, the shared sentences, and the dialog a
+not-built control answers with, which the list's drawer shows too.
 
 `colour`, through the palette and its sheet: the screen is drawn on
 the note's colour as the palette paints it, its controls wear the

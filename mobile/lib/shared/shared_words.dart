@@ -16,3 +16,13 @@ const String coreIsGone = '$coreUnreachable. Try again.';
 /// What a screen says when the core refused because this device is no
 /// longer signed in to its account.
 const String signedOut = 'This device is no longer signed in to the account.';
+
+/// What a Delete forever says when the core refused it because this
+/// device holds a change of the note it cannot read yet: that change may
+/// be a restore, and the note stays in the trash as this device last read
+/// it. No remedy is named: it depends on the cause (a key arrives by
+/// itself, a newer format needs an update), and the sync screen says it.
+/// The trash's Delete forever and the editor's say it alike.
+const String notDeletedOverAnUnreadChange =
+    'Not deleted: another device changed this note, and this device cannot '
+    'read that change yet.';

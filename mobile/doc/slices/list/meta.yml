@@ -52,20 +52,19 @@ may_depend_on:
   - slice: editor
     via:
       - mobile/lib/notes/editor/note_editor_screen.dart
-      - mobile/lib/notes/editor/widgets/say_why_disabled.dart
       - mobile/lib/notes/editor/widgets/confirm_trash.dart
       - mobile/lib/notes/editor/widgets/confirm_delete_forever.dart
     why: >
-      A card and the plus both push the editor, which is what a route
-      is; the port is the screen and nothing under it. The drawer's
-      second port is the sentence a control belonging to a later unit
-      answers with — one sentence said in one place, rather than the
-      same words written twice. The third is the question asked before
-      notes go to the trash, which the batch bar and the editor's more
-      sheet ask in the same words; it lives in the editor because this
-      edge already runs that way. The fourth is the question asked
-      before one trashed note is deleted forever, which the trash and
-      the editor ask alike, there for the same reason.
+      Three ports: the screen and two questions. A card and the plus
+      both push the editor, which is what a route is; that is the
+      screen. The first question is the one asked before notes go to
+      the trash, which the batch bar and the editor's more sheet ask in
+      the same words; it lives in the editor because this edge already
+      runs that way. The second is the one asked before one trashed
+      note is deleted forever, which the trash and the editor ask
+      alike, there for the same reason. Nothing else under the screen
+      is reached: a sentence the list and the editor both say lives in
+      `shared`.
 
   - slice: labels
     via:
@@ -99,8 +98,10 @@ may_depend_on:
     why: >
       Emptying the trash asks through the one `confirmStep`, the list
       shows the one panel when its view or its settings could not be
-      read, and a core that did not answer or a device signed out is
-      said in the shared words.
+      read, and a core that did not answer, a device signed out or a
+      delete forever refused over an unread change is said in the
+      shared words. The drawer's not-built tile answers with the dialog
+      the editor's not-built controls show too.
 
 approved_exceptions: []
 

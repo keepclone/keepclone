@@ -4,8 +4,6 @@ import '../../core/core_bindings.dart' as core;
 import '../../core/core_client.dart';
 import '../../core/core_notes.dart';
 import '../../shared/shared_words.dart';
-import '../editor/widgets/say_why_disabled.dart'
-    show notDeletedOverAnUnreadChange;
 import 'act_on_selection.dart';
 import 'open_notes_view.dart';
 

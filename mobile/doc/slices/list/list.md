@@ -88,9 +88,10 @@ the space each needs is left and named.
 
 ## Its edges
 
-`core`, through `mobile/lib/core/**`; `editor` and `sync` through one
-screen or widget each, which is what a route or a hosted surface is —
-and `sync` also through the presence, which the list hands to the
+`core`, through `mobile/lib/core/**`; `editor` through its screen,
+which is what a route is, and the two questions below and nothing
+else; `sync` through its two hosted surfaces — and also through the
+presence, which the list hands to the
 pictures it draws and the editor it pushes, and through `RunCovered`,
 the type of the pause the list hands the surfaces it hosts, so the
 routes they push cover the list as its own do; `pictures` through the
@@ -99,6 +100,7 @@ packing, the tile and what a tile reaches;
 sheet; and `colour` through the palette a card is filled from and the
 sheet the batch bar opens. The questions before a trash and before a
 delete forever are the editor's, which asks them too. `shared` through
-the one question, the panel for a read that failed and the shared
-sentences. Nothing here names `package:keepclone_core`, opens a
-database or reaches a server.
+the one question, the panel for a read that failed, the shared
+sentences and the dialog a not-built drawer tile answers with, which
+the editor's not-built controls show too. Nothing here names
+`package:keepclone_core`, opens a database or reaches a server.

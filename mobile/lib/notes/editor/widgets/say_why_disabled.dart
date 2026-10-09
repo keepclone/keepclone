@@ -105,16 +105,6 @@ void sayItWasDeletedForever(
 void sayItWasNotDeleted(ScaffoldMessengerState messenger) =>
     _sayOver(messenger, '$coreUnreachable, so the note was not deleted.');
 
-/// What a Delete forever says when the core refused it because this
-/// device holds a change of the note it cannot read yet: that change may
-/// be a restore, and the note stays in the trash as this device last read
-/// it. No remedy is named: it depends on the cause (a key arrives by
-/// itself, a newer format needs an update), and the sync screen says it.
-/// The trash's own Delete forever says it too.
-const notDeletedOverAnUnreadChange =
-    'Not deleted: another device changed this note, and this device cannot '
-    'read that change yet.';
-
 /// What the screen under a closed editor says when the core refused the
 /// delete forever that closed it over a change it cannot read yet
 /// ([notDeletedOverAnUnreadChange]). Taken as the messenger, as
@@ -215,21 +205,4 @@ Future<void> _copy(String typed) async {
     // Said nowhere else: the sentence is already gone with its action.
     _logger.warning('the clipboard did not take the typing: $went');
   }
-}
-
-/// What a control that belongs to a later unit answers.
-Future<void> sayItIsNotBuiltYet(BuildContext context, String what) {
-  return showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(what),
-      content: const Text('This is not built yet.'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('OK'),
-        ),
-      ],
-    ),
-  );
 }

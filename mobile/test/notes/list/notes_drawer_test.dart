@@ -183,6 +183,38 @@ void main() {
     expect(find.bySemanticsLabel('Edit labels'), findsOneWidget);
   });
 
+  testWidgets('Help & feedback closes the drawer and says it is not built '
+      'yet, over the list', (tester) async {
+    final shown = await _open(tester);
+
+    await tester.scrollUntilVisible(
+      find.text('Help & feedback'),
+      100,
+      scrollable: find.descendant(
+        of: find.byType(Drawer),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.tap(find.text('Help & feedback'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Drawer), findsNothing);
+    final dialog = find.byType(AlertDialog);
+    expect(
+      find.descendant(of: dialog, matching: find.text('Help & feedback')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: dialog,
+        matching: find.text('This is not built yet.'),
+      ),
+      findsOneWidget,
+    );
+    check(_pushed).isEmpty();
+    check(shown).isEmpty();
+  });
+
   for (final (tile, asked) in [
     ('Edit', 'labels'),
     ('Create new label', 'create'),

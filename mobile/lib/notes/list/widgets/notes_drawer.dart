@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../core/core_bindings.dart';
-import '../../editor/widgets/say_why_disabled.dart';
+import '../../../shared/not_built_yet.dart';
 import '../notes_destination.dart';
 
 /// The left navigation pane, laid out the way Keep's is: destinations,

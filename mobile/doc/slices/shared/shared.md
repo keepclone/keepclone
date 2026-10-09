@@ -14,8 +14,13 @@ lib/shared/
                        filled Try again
   shared_words.dart    the sentences more than one slice says: a core
                        that did not answer, in full and as the fragment
-                       the editor's "…, so …" sentences build on, and a
-                       device no longer signed in
+                       the editor's "…, so …" sentences build on, a
+                       device no longer signed in, and a delete forever
+                       refused over a change this device cannot read yet
+  not_built_yet.dart   sayItIsNotBuiltYet: the dialog a control that
+                       belongs to a later unit answers with, titled with
+                       what was tapped; the drawer's tiles and the
+                       editor's controls show it
   relative_time.dart   "3 hours ago": the one way the app says how long
                        ago, and "Sep 12" past a week, of a DateTime;
                        sync's words, the more sheet and the devices
