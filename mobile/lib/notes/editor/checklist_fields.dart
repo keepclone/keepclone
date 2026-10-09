@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'note_body_controller.dart';
+import 'widgets/caret_anchor.dart';
 
 /// One checklist row's field: its controller, its focus, and what the
 /// shell last accepted from it.
@@ -37,6 +38,10 @@ final class RowField {
   late int answeredLine = line;
   final controller = NoteBodyController();
   late final FocusNode focusNode;
+
+  /// What the `#` picker reads this row's caret from and follows. It
+  /// holds nothing to dispose, and goes with the row.
+  final anchor = CaretAnchor();
 
   /// The row's text as the shell last accepted it: the diff baseline,
   /// as `_shown` is for the body's one field.

@@ -19,6 +19,11 @@ import 'package:keepclone/core/core_bindings.dart' show Label;
 /// accents and `ß` folded, the label trash left out — is the core's
 /// `LabelsMatching`, asked by the screen; the create row waits for none
 /// of it.
+///
+/// It is at most 280 by 220 and takes less where its parent gives less:
+/// cut short, its rows scroll inside it. Where it stands is
+/// `AtTheCaret`'s; the card has no margin, so the box it is laid out in
+/// is the card that is seen.
 class InlineLabelPicker extends StatelessWidget {
   const InlineLabelPicker({
     required this.token,
@@ -40,6 +45,7 @@ class InlineLabelPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
+      margin: EdgeInsets.zero,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 280, maxHeight: 220),
         child: ListView(

@@ -36,7 +36,9 @@ SC  what is pinned and what scrolls
 ```
 
 The title and the chips are inside the scroll view because Keep scrolls
-them away with the body. Only the app bar and the strip are outside it.
+them away with the body. Only the app bar, the strip and the `#`
+picker are outside it; the picker follows its line
+([below](#the-picker-stands-under-the-line-being-typed)).
 The note's pictures are above the title, edge to edge and every row of
 them, which is where Keep draws them; the packing is the card's
 (`architecture/pictures.md`), so the two never disagree about a note.
@@ -1832,9 +1834,93 @@ deleted, and a deleted row takes nothing off any other. The token
 comes off through the field's controller, so a row's delete reaches
 the core down the row's keystroke path, as a backspace there would.
 
-The picker stays in the body's slot, under the whole checklist, so on
-a long list it is drawn below the ticked section. Where it is drawn is
-`B044`'s to settle, for the body and the rows alike.
+### The picker stands under the line being typed
+
+As in Keep, the list opens right under the line the `#token` is on,
+in the body and in a checklist row, ticked or not, and moves with
+that line.
+
+```yaml
+where:     its top 4 dp under the caret's line; its left at the `#`,
+           held inside the note's 16 dp margin; at most 280 by 220
+the side:  under the line while its full height fits there; otherwise
+           on the side with more room, cut to that room, its rows
+           scrolling inside it — Android's own drop-down list does the
+           same
+covers:    only the note's own text. It is clipped to the visible note
+           area — the `Scaffold` body, between the app bar and the
+           bottom strip, which stands on the keyboard — and a line
+           scrolled past an edge takes the picker with it, cut there
+follows:   the line in the same frame. The side and the height are
+           chosen again on every keystroke, caret move, edit that
+           redraws the screen, and scroll that moves the field
+```
+
+```text
+OD  who holds what
+
+NoteEditorScreen ── _bodyAnchor ──────────┐
+   │                                      │ CaretAnchor: a LayerLink and
+   │  RowField ── anchor (one per row) ───┤ the key of the field's
+   │                                      │ CaretAnchorTarget
+SizedBox.expand > Stack                   │
+   ├─ the note's scroll view ── field ────┘ (the target, inside it)
+   └─ Positioned.fill > AtTheCaret: ClipRect > follower of that link
+                                             > InlineLabelPicker
+```
+
+`widgets/caret_anchor.dart` holds the anchor and `widgets/at_the_caret.dart`
+the placement. The screen picks the anchor by `_underCaret`'s row id:
+the body's when it is null, else the row's own, which lives and dies
+with its `RowField`.
+
+The picker is not a child of the note's `Column`: on a short note it
+would stand past the column's end, where no tap reaches it. It is not
+an `OverlayPortal` either, which draws over the app bar and the strip.
+Over the scroll view in the `Stack`, a tap on it reaches neither the
+text beneath nor `RaiseKeyboardOnTap`.
+
+### The picker reads the field in its own layout
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/widgets/at_the_caret.dart
+    - mobile/lib/notes/editor/widgets/caret_anchor.dart
+    - mobile/lib/notes/editor/note_editor_screen.dart
+```
+
+Where the picker goes depends on where the field has just laid out
+its lines, so it is decided in the follower's own layout, not in
+`build` and not after the frame. Read in `build`, the field still has
+the lines of the frame before; read after the frame, the picker stands
+one frame at the line a wrapping word has just left. Three things make
+the layout read correct:
+
+- **The field is laid out first.** A field whose text changed marks
+  the `Stack` for layout: nothing between them is a relayout boundary,
+  since the scroll view gets loose constraints. The `Stack` is
+  shallower than the follower and lays the scroll view out before its
+  positioned child.
+- **The follower is laid out every time the screen draws.** The
+  token's text changing relays it out by itself; a line moved by
+  another device's edit above it does not, so `update` marks it.
+- **Every scroll that moves the field lays the follower out again.**
+  A scroll only repaints, and the link alone would carry the picker
+  with the line while keeping the side and height chosen for where the
+  line was. That goes wrong when a `#` is typed on a line scrolled out
+  of view: the field scrolls the line back after the frame, and a
+  picker sized for the old place is cut by the app bar. The follower
+  listens to each scroll position above the field (`CaretAnchor.scrolls`).
+- **The field's size is read inside `invokeLayoutCallback`.**
+  `RenderEditable.getLocalRectForCaret` reads the field's own size,
+  and a plain layout of another render object asserts on that.
+
+The `Stack` does not clip a positioned child that fills it — it clips
+only what overflows it — so the `ClipRect` is what keeps the picker off
+the app bar and the strip. And the `Stack` fills the body through
+`SizedBox.expand`: sized by the scroll view, it would end under a short
+note and cut the picker there.
 
 ### The focus moving between two rows is said by the editor, not by a `Focus`
 

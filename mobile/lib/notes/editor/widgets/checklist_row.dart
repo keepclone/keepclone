@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../checklist_fields.dart';
+import 'caret_anchor.dart';
 
 /// The columns every checklist row stands in, drawn rows included, so
 /// the words of an item, a greyed parent and `List item` all begin in
@@ -208,20 +209,23 @@ class _RowText extends StatelessWidget {
       height: 1.25,
       decoration: checked ? TextDecoration.lineThrough : null,
     );
-    return TextField(
-      controller: field.controller,
-      focusNode: field.focusNode,
-      readOnly: readOnly,
-      maxLines: null,
-      keyboardType: TextInputType.multiline,
-      textInputAction: TextInputAction.newline,
-      textCapitalization: TextCapitalization.sentences,
-      style: style,
-      cursorWidth: 1,
-      cursorColor: theme.colorScheme.onSurface,
-      decoration: const InputDecoration(
-        border: InputBorder.none,
-        isCollapsed: true,
+    return CaretAnchorTarget(
+      anchor: field.anchor,
+      child: TextField(
+        controller: field.controller,
+        focusNode: field.focusNode,
+        readOnly: readOnly,
+        maxLines: null,
+        keyboardType: TextInputType.multiline,
+        textInputAction: TextInputAction.newline,
+        textCapitalization: TextCapitalization.sentences,
+        style: style,
+        cursorWidth: 1,
+        cursorColor: theme.colorScheme.onSurface,
+        decoration: const InputDecoration(
+          border: InputBorder.none,
+          isCollapsed: true,
+        ),
       ),
     );
   }

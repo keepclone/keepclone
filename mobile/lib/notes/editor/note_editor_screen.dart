@@ -34,6 +34,8 @@ import 'note_checklist_body.dart';
 import 'note_pictures.dart';
 import 'note_title_field.dart';
 import 'open_note_editor.dart';
+import 'widgets/at_the_caret.dart';
+import 'widgets/caret_anchor.dart';
 import 'widgets/checklist_menu.dart';
 import 'widgets/confirm_delete_forever.dart';
 import 'widgets/confirm_trash.dart';
@@ -52,7 +54,8 @@ final _logger = Logger('NoteEditorScreen');
 ///
 /// Everything of the note is in one scroll view — Keep scrolls the
 /// title away with the body, and the chips belong under it. Only the
-/// app bar and the bottom strip are outside it.
+/// app bar, the bottom strip and the `#` picker over the note are
+/// outside it; the picker follows its line through the scroll.
 ///
 /// Whether the note takes edits is read off the note, never handed in:
 /// a note trashed anywhere while it is open locks in place, and one
@@ -106,6 +109,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   final _collage = GlobalKey();
   final _titleFocus = FocusNode();
   final _bodyFocus = FocusNode();
+
+  /// The body's caret, for the `#` picker; a row's is its own.
+  final _bodyAnchor = CaretAnchor();
 
   /// Held by a `Focus` around the checklist's rows, so it has the focus
   /// exactly when one of them does — the rows' counterpart of
@@ -700,7 +706,6 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     required Color? fill,
     required Color? control,
   }) {
-    final typed = _underCaret;
     final readOnly = !_editable;
     final note = SingleChildScrollView(
       child: Column(
@@ -757,13 +762,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                     controller: _editor.body,
                     focusNode: _bodyFocus,
                     readOnly: readOnly,
-                  ),
-                if (typed != null)
-                  InlineLabelPicker(
-                    token: typed.hashtag.token,
-                    labels: _pickerRows,
-                    onCreate: (name) => unawaited(_create(name, typed)),
-                    onPick: (label) => unawaited(_pick(label, typed)),
+                    anchor: _bodyAnchor,
                   ),
                 NoteLabelChips(
                   labels: _editor.labels,
@@ -776,6 +775,21 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         ],
       ),
     );
+    final picker = _pickerAtTheCaret();
+    // The whole visible note area, however short the note: the picker
+    // is placed and clipped in it, and stands over the scroll view, so
+    // a tap on it reaches neither the text beneath nor the wrappers.
+    return SizedBox.expand(
+      child: Stack(
+        children: [
+          _takingTaps(note),
+          if (picker != null) Positioned.fill(child: picker),
+        ],
+      ),
+    );
+  }
+
+  Widget _takingTaps(Widget note) {
     if (_editor.trashed || _editor.unreadable) {
       // A `Listener` and not a gesture: it never enters the arena, so
       // selecting and scrolling a locked note still work. A picture is
@@ -793,6 +807,32 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     return RaiseKeyboardOnTap(
       focusNode: _editor.showsCheckboxes ? _rowsFocus : _bodyFocus,
       child: note,
+    );
+  }
+
+  /// The `#` picker at the token under the caret, in the field it is
+  /// typed in, or null while there is none — or while that row is not
+  /// drawn.
+  Widget? _pickerAtTheCaret() {
+    final typed = _underCaret;
+    if (typed == null) return null;
+    final rowId = typed.rowId;
+    final anchor = rowId == null
+        ? _bodyAnchor
+        : _editor.rows.drawing(rowId)?.anchor;
+    if (anchor == null) return null;
+    final hashtag = typed.hashtag;
+    return AtTheCaret(
+      anchor: anchor,
+      start: hashtag.start,
+      // The token is what lies between the `#` and the caret.
+      caret: hashtag.start + 1 + hashtag.token.length,
+      child: InlineLabelPicker(
+        token: hashtag.token,
+        labels: _pickerRows,
+        onCreate: (name) => unawaited(_create(name, typed)),
+        onPick: (label) => unawaited(_pick(label, typed)),
+      ),
     );
   }
 
