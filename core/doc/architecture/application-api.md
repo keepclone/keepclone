@@ -1383,7 +1383,6 @@ and never borrows or rewrites the record pass's.
 
 ```yaml
 transfer ends:                               failed   offline
-  an error the server answered               yes      no
   an error on this device                    yes      as the transfer left it
   Unreachable                                yes      yes
   ServerUnavailable / UpgradeRequired /
@@ -2314,10 +2313,11 @@ for it would redraw an editor that did not move.
 **A transfer pass refused with an error still announces what it
 moved.** Each upload's confirmation, each 413's mark and each
 download's bytes commit as they come, so a pass that ends in an error
-after one of them — a 507 whose storage read the server answers with a
-status no call reads, or a fault on this device — has moved pictures
-all the same, and a card or an editor redrawn only on success would
-draw them `Owed` until a later pass completes. The engine therefore
+after one of them — a fault in this device's storage, the only error a
+transfer ends in, since every answer the server gives it is read — has
+moved pictures all the same, and a card or an editor redrawn only on
+success would draw them `Owed` until a later pass completes. The
+engine therefore
 keeps what the transfer moved as each row commits, cleared as the next
 one starts, and the account marks the open notes from that record
 whatever the engine answered. Its end is `PassFinished { Refused }`;
@@ -2327,10 +2327,11 @@ transfer that moved nothing redraws nothing, and one after a pass that
 moved does not announce that pass's pictures again. The activity its
 earlier steps earned stands, and it is recorded as a failed attempt in
 the transfer's own slot (under "The status"), so the status it raises
-reads at least `Blocked` until a transfer completes. No wire
-answer is followed by an error once a download has landed, only a
-fault on this device, so the arrivals of a refused transfer hold by
-construction: the outcome and the refusal read the same record.
+reads at least `Blocked` until a transfer completes. A picture that
+landed is announced by the step that landed it, so a transfer refused
+at a later picture has already said so. The tests make this device's
+storage refuse one chosen write to reach these endings
+(`storage_fault.rs` under `keepclone-storage/tests/support`).
 
 **A pass that changed no open note raises no `NoteChanged`**, so a shell
 is never told to redraw an editor that did not move. A note the pass

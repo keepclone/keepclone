@@ -16,6 +16,7 @@ use keepclone_core::application::{
     ViewFilter, ViewSort,
 };
 use keepclone_core::{Application, SettingValue};
+use two_devices::storage_fault::{RowWrite, refuse_writes};
 use two_devices::{
     CADENCE, DAY, PNG_HEADER, Shell, TwoDevices, a_database_file, attach,
     block_on, cards, checkpoint_on, create_label, create_note, ended,
@@ -2172,49 +2173,50 @@ fn a_large_png() -> Vec<u8> {
 }
 
 /// A note attached through the vocabulary and left open, holding
-/// `bytes` as its one picture. Answers the note.
-fn an_open_note_holding(shell: &mut Shell, bytes: Vec<u8>) -> String {
+/// `bytes` as its one picture. Answers the note and the picture's hash.
+fn an_open_note_holding(shell: &mut Shell, bytes: Vec<u8>) -> (String, String) {
     let note_id = create_note(shell);
     let open = Command::OpenNote {
         note_id: note_id.clone(),
     };
     send(shell, open);
     attach_bytes(shell, &note_id, bytes);
-    note_id
+    let hash = note_of(shell, &note_id).attachments[0].hash.clone();
+    (note_id, hash)
 }
 
-/// A transfer whose second upload the account answers 507, and whose
-/// storage read after it comes back with a status no call expects: the
-/// pass ends in an error with what it did before still committed.
-fn a_transfer_refused_at_the_full_account(
-    devices: &TwoDevices,
+/// A transfer in which this device's storage refuses to record the
+/// upload of `failing` as stored: the account takes the bytes, the row
+/// stays owed, and the pass ends in an error with what it did before
+/// still committed. `location` is the shell's database file.
+fn a_transfer_refused_by_a_storage_fault(
+    location: &str,
     shell: &mut Shell,
+    failing: &str,
     command_id: u32,
 ) -> (Reply, Vec<CoreEvent>) {
-    devices.server.answer_storage_reads_with(Some(418));
+    refuse_writes(location, RowWrite::Update, "blobs", Some(failing));
     let answered = transfer_as(shell, command_id);
-    devices.server.answer_storage_reads_with(None);
     let ended = pass_ended(&answered.1);
     assert!(matches!(ended, PassEnded::Refused { .. }), "{answered:?}");
     answered
 }
 
-/// The first note's picture stored, the second's refused at a full
-/// account, and the pass refused after it.
+/// The first note's picture stored, the second's refused by a fault in
+/// this device's storage, and the pass refused with it.
 #[test]
 fn a_refused_transfer_announces_the_open_note_whose_picture_it_stored() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let (mut shell, location) = devices.shell_over_a_file();
     let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
     let (stored, _) = an_open_note_with_a_picture(&mut shell);
     // Uploads go oldest first, and a tie in address order.
     devices.clock.advance(1_000);
-    let waiting = an_open_note_holding(&mut shell, a_large_png());
-    let room = devices.server.total_bytes() + 512;
-    devices.server.set_limit_bytes(Some(room));
+    let (waiting, failing) = an_open_note_holding(&mut shell, a_large_png());
 
-    let (_, events) =
-        a_transfer_refused_at_the_full_account(&devices, &mut shell, 2);
+    let (_, events) = a_transfer_refused_by_a_storage_fault(
+        &location, &mut shell, &failing, 2,
+    );
 
     let stored_moved = CoreEvent::NoteChanged {
         note_id: stored.clone(),
@@ -2240,17 +2242,16 @@ fn a_refused_transfer_announces_the_open_note_whose_picture_it_stored() {
 #[test]
 fn a_refused_transfer_announces_the_open_note_whose_picture_it_refused() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let (mut shell, location) = devices.shell_over_a_file();
     open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
-    let refused = an_open_note_holding(&mut shell, a_large_png());
+    let (refused, _) = an_open_note_holding(&mut shell, a_large_png());
     devices.clock.advance(1_000);
-    an_open_note_with_a_picture(&mut shell);
+    let (_, failing) = an_open_note_with_a_picture(&mut shell);
     devices.server.set_max_blob_bytes(1024);
-    let no_room = devices.server.total_bytes();
-    devices.server.set_limit_bytes(Some(no_room));
 
-    let (_, events) =
-        a_transfer_refused_at_the_full_account(&devices, &mut shell, 2);
+    let (_, events) = a_transfer_refused_by_a_storage_fault(
+        &location, &mut shell, &failing, 2,
+    );
 
     let refused_moved = CoreEvent::NoteChanged {
         note_id: refused.clone(),
@@ -2260,19 +2261,18 @@ fn a_refused_transfer_announces_the_open_note_whose_picture_it_refused() {
     assert_eq!(in_note(&mut shell, &refused), Delivery::TooLarge);
 }
 
-/// Nothing committed, so nothing is redrawn: the account's full state
-/// is the only news, and it is the status's.
+/// Nothing committed, so nothing is redrawn: the failed attempt is the
+/// only news, and it is the status's.
 #[test]
 fn a_refused_transfer_that_moved_nothing_announces_nothing_it_did_not_move() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let (mut shell, location) = devices.shell_over_a_file();
     open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
-    an_open_note_with_a_picture(&mut shell);
-    let no_room = devices.server.total_bytes();
-    devices.server.set_limit_bytes(Some(no_room));
+    let (_, failing) = an_open_note_with_a_picture(&mut shell);
 
-    let (_, events) =
-        a_transfer_refused_at_the_full_account(&devices, &mut shell, 2);
+    let (_, events) = a_transfer_refused_by_a_storage_fault(
+        &location, &mut shell, &failing, 2,
+    );
 
     let redrawn = |event: &&CoreEvent| {
         matches!(
@@ -2290,15 +2290,14 @@ fn a_refused_transfer_that_moved_nothing_announces_nothing_it_did_not_move() {
 #[test]
 fn a_refused_transfer_does_not_announce_what_the_one_before_it_moved() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let (mut shell, location) = devices.shell_over_a_file();
     an_open_note_with_a_picture(&mut shell);
     transfer_as(&mut shell, 2);
-    an_open_note_holding(&mut shell, a_large_png());
-    let no_room = devices.server.total_bytes();
-    devices.server.set_limit_bytes(Some(no_room));
+    let (_, failing) = an_open_note_holding(&mut shell, a_large_png());
 
-    let (_, events) =
-        a_transfer_refused_at_the_full_account(&devices, &mut shell, 3);
+    let (_, events) = a_transfer_refused_by_a_storage_fault(
+        &location, &mut shell, &failing, 3,
+    );
 
     assert!(note_events(&events).is_empty(), "{events:?}");
 }
@@ -2309,20 +2308,59 @@ fn a_refused_transfer_does_not_announce_what_the_one_before_it_moved() {
 #[test]
 fn a_refused_transfer_keeps_the_activity_its_stored_upload_earned() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let (mut shell, location) = devices.shell_over_a_file();
     an_open_note_with_a_picture(&mut shell);
     devices.clock.advance(1_000);
-    an_open_note_holding(&mut shell, a_large_png());
-    let room = devices.server.total_bytes() + 512;
-    devices.server.set_limit_bytes(Some(room));
+    let (_, failing) = an_open_note_holding(&mut shell, a_large_png());
 
-    let (reply, _) =
-        a_transfer_refused_at_the_full_account(&devices, &mut shell, 2);
+    let (reply, _) = a_transfer_refused_by_a_storage_fault(
+        &location, &mut shell, &failing, 2,
+    );
 
     assert_eq!(reply, Reply::Accepted);
     assert_eq!(status(&mut shell).activity, Activity::Uploading);
     devices.clock.advance(1_000);
     assert_eq!(status(&mut shell).activity, Activity::Idle);
+}
+
+/// A picture that landed before the fault is announced by the step that
+/// landed it, so a pass that fails at the next picture has still said
+/// so; the picture the fault kept from landing is not announced.
+#[test]
+fn a_transfer_refused_after_a_picture_landed_still_announces_it() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let older = titled_note(&mut there, "a holiday");
+    let failing = attach(&mut there, &older, 10, 10).hash;
+    devices.clock.advance(1_000);
+    let newer = titled_note(&mut there, "a birthday");
+    let arriving = attach(&mut there, &newer, 10, 10).hash;
+    pass(&mut there);
+    block_on(there.transfer_pass()).unwrap();
+    let (mut shell, location) = devices.shell_over_a_file();
+    sync(&mut shell);
+    // The most recently updated note's pictures come down first.
+    let table = "blob_contents";
+    refuse_writes(&location, RowWrite::Insert, table, Some(&failing));
+
+    let (_, events) = transfer_as(&mut shell, 2);
+
+    let arrived = CoreEvent::AttachmentsArrived {
+        hashes: vec![arriving],
+    };
+    assert_eq!(arrivals(&events), vec![&arrived], "{events:?}");
+    let arrival = position(&events, |event| *event == arrived);
+    let refused = position(&events, |event| {
+        matches!(
+            event,
+            CoreEvent::PassFinished {
+                ended: PassEnded::Refused { .. },
+                ..
+            }
+        )
+    });
+    assert!(arrival < refused, "{events:?}");
+    assert_eq!(refused, events.len() - 1, "{events:?}");
 }
 
 // ---- a transfer that fails is a failed attempt --------------------------
@@ -2411,25 +2449,19 @@ fn a_transfer_that_cannot_reach_the_server_reads_offline() {
     assert!(answer.last_attempt_failed);
 }
 
-/// The 507 whose storage read is answered with a status no call reads:
-/// the one way a transfer ends in an error. The server answered, so the
-/// device is not offline.
+/// A fault in this device's storage: the one way a transfer ends in an
+/// error. It says nothing about the server, so the device stays as
+/// online as the completed pass before it left it.
 #[test]
 fn a_transfer_refused_with_an_error_is_a_failed_attempt() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
-    a_picture_owed_after_a_completed_pass(&devices, &mut shell);
-    let no_room = devices.server.total_bytes();
-    devices.server.set_limit_bytes(Some(no_room));
+    let (mut shell, location) = devices.shell_over_a_file();
+    let note_id = a_picture_owed_after_a_completed_pass(&devices, &mut shell);
+    let failing = note_of(&mut shell, &note_id).attachments[0].hash.clone();
 
-    a_transfer_refused_at_the_full_account(&devices, &mut shell, 2);
+    a_transfer_refused_by_a_storage_fault(&location, &mut shell, &failing, 2);
 
-    let answer = status(&mut shell);
-    assert!(answer.last_attempt_failed);
-    assert!(!answer.is_offline);
-    assert_eq!(answer.account_state, AccountState::Full);
-    assert_eq!(answer.health, Health::Broken);
-    assert_eq!(answer.remedy, Remedy::FreeSpace);
+    assert_a_failed_attempt(&status(&mut shell));
 }
 
 /// A status no blob answer reads — the backend's 400 for a hash that

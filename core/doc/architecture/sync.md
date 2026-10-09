@@ -278,7 +278,7 @@ and once a storage read is due and shows no room, each record with queued
 deltas is folded into one checkpoint, and only checkpoints are pushed —
 the server stores one when the deltas it lets go free what it adds
 (ADR-0035). A later read showing less stored, or a higher limit, ends the
-state.
+state; a read that answers no figure changes nothing.
 
 **When a full account's storage is read.** The push reads it once
 `READ_WHILE_FULL_EVERY_MILLIS` (a minute) has passed since the last
@@ -299,9 +299,12 @@ the version changes; 401 records `signed_out` until `set_token`; 429 and
 hold the batch `refused-whole-request`, and on a record's delete end the
 record here — save a 409 whose body names `record_changed`, which a
 refusal carries for the step to read (`Refusal::code`); anything else is
-`SyncError::UnexpectedStatus`. `Unreachable` ends the pass as offline:
-no route, a refused connection, a body cut off, or a request bound
-that expired
+`SyncError::UnexpectedStatus`. The storage read is the one record call
+that reads no error into such a status: it only asks whether a full
+account has room again, so an answer carrying no figure changes nothing
+and the pass goes on (`SyncEngine::storage_answered`). `Unreachable`
+ends the pass as offline: no route, a refused connection, a body cut
+off, or a request bound that expired
 ([below](#every-request-is-bounded-by-phase-or-a-silent-server-holds-its-pass)).
 Only 426 and 401 are classified for every caller; the rest belongs to
 the endpoint, because a blob reads four of those statuses differently

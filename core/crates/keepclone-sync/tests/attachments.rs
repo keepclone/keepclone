@@ -16,6 +16,7 @@ use keepclone_sync::{
     FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS, Method, PassOutcome, SyncError,
     TRANSFER_BUDGET_MILLIS, TransferStep,
 };
+use support::storage_fault::{REFUSAL, RowWrite, refuse_writes};
 use support::*;
 
 /// The largest picture that still seals to a blob a server at the
@@ -620,28 +621,62 @@ fn an_upload_refused_with_a_status_no_blob_answer_reads_is_named() {
     );
 }
 
-/// A 507 whose storage read comes back with a status no call expects
-/// ends the pass in an error after the first upload committed: the
-/// engine still says what the pass moved, as the rows do.
+/// The storage read after a 507 only asks whether room came back. An
+/// answer with a status nothing reads carries no figure, so it changes
+/// nothing: the account stays full and the pass goes on to the pictures
+/// it owes this device.
+#[test]
+fn a_storage_read_answered_with_an_unread_status_lets_the_downloads_go_on() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let theirs = laptop.create_note("a holiday");
+    let arriving = attach(&mut laptop, &theirs, b"their picture");
+    laptop.settle();
+    transfer(&mut laptop);
+    let mut phone = account.device();
+    let ours = phone.create_note("a birthday");
+    let waiting = attach(&mut phone, &ours, b"our picture");
+    phone.settle();
+    account
+        .server
+        .set_limit_bytes(Some(account.server.total_bytes()));
+    account.server.answer_storage_reads_with(Some(418));
+
+    let outcome = transfer(&mut phone);
+
+    assert_eq!(outcome.ended, PassOutcome::Completed);
+    assert_eq!(outcome.downloaded, vec![arriving]);
+    assert!(outcome.uploaded.is_empty() && outcome.rejected.is_empty());
+    assert_eq!(phone.status().account_state, AccountState::Full);
+    assert_eq!(
+        phone.engine.blob_state(&waiting).unwrap(),
+        Some(BlobState::Pending),
+    );
+}
+
+/// A fault in this device's storage ends the pass in an error after the
+/// first upload committed: the engine still says what the pass moved, as
+/// the rows do.
 #[test]
 fn a_transfer_refused_after_an_upload_still_names_the_upload() {
     let account = Account::new();
-    let mut device = account.device();
+    let database = temporary_database();
+    let mut device = account.device_at(database.path());
     let first = device.create_note("a holiday");
     let second = device.create_note("a birthday");
     let stored = attach(&mut device, &first, b"small");
     // Uploads go oldest first, and a tie in address order.
     account.clock.advance(1_000);
-    attach(&mut device, &second, &[7; 4096]);
+    let failing = attach(&mut device, &second, b"large");
     device.settle();
-    let room = account.server.total_bytes() + 512;
-    account.server.set_limit_bytes(Some(room));
-    account.server.answer_storage_reads_with(Some(418));
+    let table = "blobs";
+    refuse_writes(database.path(), RowWrite::Update, table, Some(&failing));
 
     let answered = block_on(device.engine.transfer_pass());
 
     assert!(
-        matches!(answered, Err(SyncError::UnexpectedStatus { status: 418 })),
+        matches!(&answered, Err(SyncError::Storage(error))
+            if error.to_string().contains(REFUSAL)),
         "{answered:?}"
     );
     let moved = device.engine.last_transfer_moved();

@@ -313,10 +313,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// none.
     ///
     /// **The marks come from what the pass committed, however it
-    /// answered.** A pass that ends in an error — a storage read after a
-    /// 507 the server answers unclassified, a local fault — keeps every
-    /// upload and 413 before it, and an editor marked only on success
-    /// would draw those pictures owed until a later pass completes.
+    /// answered.** A pass that ends in an error — a fault in this
+    /// device's storage — keeps every upload and 413 before it, and an
+    /// editor marked only on success would draw those pictures owed
+    /// until a later pass completes.
     /// [`Account::last_transfer_moved`] says what that was.
     pub async fn transfer_pass(
         &mut self,

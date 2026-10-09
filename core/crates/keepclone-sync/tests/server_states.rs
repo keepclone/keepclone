@@ -228,6 +228,45 @@ fn a_delta_refused_for_room_does_not_stop_the_next_push_being_a_checkpoint() {
     assert_eq!(fresh.get("theme").as_deref(), Some("d"));
 }
 
+/// The room read asks whether room came back. An answer with a status
+/// nothing reads carries no figure, so the pass goes on as on a read
+/// showing no room: the queued deltas go as one checkpoint.
+#[test]
+fn a_room_read_answered_with_an_unread_status_still_sends_the_checkpoint() {
+    let (account, mut laptop) = a_full_account();
+    let id = laptop.settings_id();
+    laptop.set("theme", "d");
+    laptop.settle();
+    assert_eq!(laptop.status().account_state, AccountState::Full);
+    account.server.answer_storage_reads_with(Some(418));
+
+    laptop.clock.advance(READ_WHILE_FULL_EVERY_MILLIS);
+    let outcome = laptop.pass();
+
+    assert_eq!(outcome, PassOutcome::Completed);
+    let rows = account.server.rows_of(&id);
+    assert_eq!(rows.last().unwrap().kind.as_deref(), Some("checkpoint"));
+    assert_eq!(laptop.status().queued, 0);
+    assert_eq!(laptop.status().account_state, AccountState::Full);
+}
+
+/// The read after an `account_full` refusal is the baseline. One
+/// answered with a status nothing reads sets none, and ends nothing: the
+/// account reads full and the refused delta stays queued.
+#[test]
+fn a_baseline_read_answered_with_an_unread_status_ends_the_pass_as_usual() {
+    let (account, mut laptop) = a_full_account();
+    account.server.answer_storage_reads_with(Some(418));
+    laptop.set("theme", "d");
+
+    let outcome = laptop.settle();
+
+    assert_eq!(outcome, PassOutcome::Completed);
+    let status = laptop.status();
+    assert_eq!(status.account_state, AccountState::Full);
+    assert_eq!(status.queued, 1);
+}
+
 #[test]
 fn the_exit_flush_after_a_recent_pull_pushes_without_pulling() {
     let account = Account::new();

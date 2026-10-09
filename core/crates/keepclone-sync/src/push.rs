@@ -331,13 +331,21 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 
     /// Judges what the storage read came back with, in a transaction
     /// that reads the cursor again: the call may have been out while
-    /// anything else ran. A read that does not come back changes nothing.
+    /// anything else ran.
+    ///
+    /// **Any answer that carries no figure changes nothing**, a status
+    /// no record call reads included, and the pass goes on: the read only
+    /// asks whether room came back, and the account already reads full.
+    /// A 401 or a 426 is still recorded as the account's state, and a
+    /// fault on this device's storage is still an error.
     pub(crate) fn storage_answered(
         &mut self,
         answer: Answer,
     ) -> Result<(), SyncError> {
-        let Exchange::Answered(answer) = self.record_answer_of(answer)? else {
-            return Ok(());
+        let answer = match self.record_answer_of(answer) {
+            Ok(Exchange::Answered(answer)) => answer,
+            Ok(_) | Err(SyncError::UnexpectedStatus { .. }) => return Ok(()),
+            Err(error) => return Err(error),
         };
         let Ok(figure) = serde_json::from_slice::<StorageFigure>(&answer)
         else {

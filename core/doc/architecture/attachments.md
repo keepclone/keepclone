@@ -435,7 +435,9 @@ What each answer to an upload does:
 ```yaml
 200 / 201:        confirmed; the row leaves the pending set
 507 account_full: the row stays pending, the account becomes full, and
-                  no further blob is sent until a storage read shows room
+                  no further blob is sent until a storage read shows room.
+                  A read that answers no figure changes nothing, and the
+                  pass goes on to its downloads
 413 blob_too_large: the row stays pending and is marked, for good. No
                   pass sends it again and nothing clears the mark: the
                   person removes or replaces the picture. With the cap
