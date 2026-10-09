@@ -101,7 +101,9 @@ releases it or sets it aside with a typed reason:
 
 ```
 rejected-permanently     (the server said never; see classification)
-frozen-by-quarantine     (ADR-0024: the record is quarantined on pull)
+frozen-by-quarantine     (ADR-0024: the record is quarantined on pull;
+                          not for a missing-history hold, which keeps
+                          only the checkpoint off)
 needs-a-newer-writer     (ADR-0026: the record's read-only rung)
 ```
 
