@@ -81,8 +81,9 @@ pub enum BlobExchange {
     Refused,
     /// The server answered and the body never came whole: cut off, or
     /// stalled past its bound. An upload or a delete ends its pass as
-    /// unreachable. A download puts that address off and the transfer
-    /// goes on: the failure is about the picture, not the route.
+    /// unreachable. A download puts that address off, since the failure
+    /// is about the picture, not the route: a transfer goes on, and a
+    /// drawing's own download is answered unreachable.
     BodyLost,
 }
 
