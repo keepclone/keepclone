@@ -2167,7 +2167,8 @@ fn a_pass_says_the_labels_moved_before_its_notices() {
 
 // ---- a refused transfer -------------------------------------------------
 
-/// A picture no ceiling here refuses and no account's room takes twice.
+/// A picture no ceiling here refuses, and past a 1 KiB cap on the
+/// account.
 fn a_large_png() -> Vec<u8> {
     [PNG_HEADER, &[7; 4096]].concat()
 }
