@@ -633,18 +633,36 @@ same instant, or every restatement would raise `StatusChanged`.
 
 ## The projection, and how a range is computed
 
-A view holds the cards it last answered. `ViewCount` is their length,
-`ViewWindow` clones a range of them, and one private method rebuilds
-every open view and says what moved:
+A view holds the cards it last answered, each with the key that
+placed it, and the number of the newest write it includes
+(`changed_records`, [`storage.md`](storage.md#a-derived-table-is-invalidated-by-the-database-never-by-its-writers)).
+`ViewCount` is their length, `ViewWindow` clones a range of them, and
+one private method brings every open view up to date and says what
+moved:
 
 ```text
 reproject(origin) -> Vec<CoreEvent>
+  reading = the notes written after the oldest view's number, and the
+            notes held open; the pictures' standing; the labels
   for each open view, in id order:
-    cards = project(sort, filter)
-    if let Some((from, to)) = moved_range(&view.cards, &cards)
+    before = the view's cards
+    if reading is whole, names no other record, and the standing is
+       the one the view was drawn against:
+        each note written or open: taken out, placed again by its key
+        each note gone: taken out
+        each card trashed before the trash's seven days: taken out
+    else:
+        cards = project(sort, filter)          # a walk of every note
+    if let Some((from, to)) = moved_range(before, the view's cards)
         push ViewChanged { view_id, from, to, origin }
-    view.cards = cards
+  let the database forget what every view has read
 ```
+
+**One function places a note**, for a walk and for a note placed again
+(`Drawing::place`), so the two cannot come to disagree about a card or
+its key. A card left where it was is the one the view already held,
+shared rather than built again, so the diff compares it by its address
+and pays only for the cards a write touched.
 
 **That is the whole of the back-pressure answer: at most one
 `ViewChanged` per open view per command or pass, never one per record.**
@@ -668,7 +686,11 @@ to refresh.
 answered and raises nothing.** There is no channel in a reprojection to
 carry a failure, and a list gone blank is worse than one a moment stale;
 the next command that reads the account fails in the caller's hands,
-where it can be answered.
+where it can be answered. **It walks every note at its next
+reprojection**, so it is whole again at the first one that succeeds:
+a view that kept following the numbers past an update it never applied
+would hold the cards that update missed for good, which is the failure
+`T030` says must not grow.
 
 ### A card diff, not an id diff, is what keeps a list fresh
 
@@ -683,10 +705,10 @@ Both spikes upstream of this API diffed the **ids** a view answered, and
 both left a stale list behind: under the manual order another device's
 edit changes what a card draws without moving it, so an id diff reports
 nothing and the shell goes on drawing a preview that is gone. The view
-therefore holds `Vec<Card>` and `moved_range` compares cards by
-equality. The cost is a card per note per open view and a rebuild per
-pass — accepted for a baseline, and not acceptable for an account of ten
-thousand notes.
+therefore holds its cards and `moved_range` compares cards by
+equality. The cost is a card per note per open view, held; a write
+re-places only the cards of the notes it wrote, and the diff compares a
+card it left alone by its address ("What a reprojection costs").
 
 Do not "optimise" the view back to holding ids, and do not exclude a
 field from `Card`'s `PartialEq` to make a diff quieter: every field on a
@@ -719,31 +741,52 @@ positions its cards left behind — `from` may be inside the new cards and
 
 ## What a reprojection costs
 
-**A projection reads every note the device holds and builds a card for
-each one the filter admits**, once per open view per command, per
-step of a record pass that applied rows and at its end.
-It reads the closed notes from the note index and the open one from
-its session, so a projection decodes no row that has not changed since
-it was last read (`sync.md`, "The tables"; `storage.md`, "A derived
-table is invalidated by the database, never by its writers"). The index
-sits under `Account::notes()`, so `project` and everything on this page
-are handed the same `Note` a decode would give them.
+**A view that follows a write reads the notes the write touched**, once
+per command, per step of a record pass that applied rows and at its
+end: the notes numbered since the oldest view was drawn and the notes
+held open, read once for every view (`Account::note_changes_since`).
+A closed note comes from the note index and an open one from its
+session, so nothing decodes a row that has not changed since it was
+last read (`sync.md`, "The tables"; `storage.md`, "A derived table is
+invalidated by the database, never by its writers"). A keystroke reads
+one note, whatever the account holds.
 
-What is left is a walk: every note's entry is read and parsed, and every
-admitted note becomes a card, per view, per command. At 1,000 notes that
-is a few milliseconds a view; at 10,000 it is the whole of a keystroke's
-cost (below). A projection that rebuilds only the cards a write touched
-is where that goes next, and nothing on this page's surface changes when
-it does.
+**A walk of every note is what a view falls back to**, and what its
+first draw is (`project`, over `Account::notes()`): every note's entry
+read and parsed, and every admitted note made a card. It costs a few
+milliseconds a view at 1,000 notes and 45-50 at 10,000. A view walks
+when what it cannot place by note moved — a record that is not a note,
+which may be the labels or the settings naming them, or the pictures'
+standing, which an attach, an upload or a delete moves — and after its
+own update failed. A label's rename and an upload therefore cost a
+walk of each open view, as every write did before; a keystroke, a
+list command on a note and a page a pull applied do not.
 
 ```yaml
-Notes view, two views open, release, host, ms (median of 5; decodes):
-                        N = 1,000       N = 10,000
-  first OpenView        140-152 (1000)  1506-1617 (10000)  # fills the index
-  second OpenView       3.3-4.0 (0)     44-48 (0)
-  SetPinned, closed     10.6-10.9 (4)   115-157 (4)
-  steady Edit, open     9.0-10.5 (0)    114-151 (0)
+Notes view, two views open, release, host, ms (median of 5; decodes;
+nothing owed / one picture owed):
+                      N = 1,000                 N = 10,000
+  first OpenView      145-163 (1000)            1481-1700 (10000)
+  second OpenView     3.9-4.3 (0)               44-52 (0)
+  Status              0.2-0.3 (0)               2.0-2.9 (0)
+  SetPinned, closed   4.3-5.2 (4)               34-43 (4)
+  steady Edit, open   0.7-1.0 (0)               3.1-4.0 (0)
+  SyncPass, open      4.7-6.2 (0)               53-65 (0)
+the same at 7284e180, before a view followed the writes:
+  SetPinned, closed   11.4-14.4 (4)             135-183 (4)
+  steady Edit, open   8.3-11.6 (0)              103-146 (0)
+  SyncPass, open      13-19 (0)                 165-233 (0)
+host load (uptime) 1.2-4 beside each run; taken by what_a_view_costs_at_scale
 ```
+
+What is left of a steady keystroke at 10,000 is the write (0.4 ms),
+the views (0.8 ms for two) and the status: the ledger's read of
+whether any record owes an edit, a scan of `sync_records` the database
+answers (about 2 ms), and the three picture answers, which are queries
+("The status: two axes, already classified"). What is left of a
+`SetPinned` and a tick is mostly the trash's next instant, read again
+after them by a walk of every note for its trash stamp, 31-37 ms at
+10,000 ("The trash keeps a note seven days").
 
 The first view after an empty index — a new file, a sign-in, cleared
 account data — decodes every note once and writes its entry; every
@@ -1386,7 +1429,9 @@ work either fact out itself: a `Note` read per id needs an `OpenNote`
 first, a session an editor may share, so the core answers both. The
 status is restated after every writing command, so the list is built
 only when a probe of the blob table finds a refused row; without one it
-costs no note decode.
+costs no note decode. With one it reads only the notes that may name a
+refused picture, as the owed list below reads the owed ones, and never
+every note: a picture can stay refused for good.
 
 **A picture still on its way names its note, and moves no axis
 either.** `notes_with_pictures_owed` lists, in note-id order, the notes
@@ -1409,21 +1454,25 @@ note names lives only in its document.
   when a note gains its first owed picture or loses its last — an
   attach, a transfer pass, a removal, or a pull taking the picture off
   the note. Trash and restore do not move it.
-- **The same probe first.** `Account::notes_with_owed_attachments` asks
-  the blob table whether anything is owed (`owes_uploads`) and decodes no
-  note when nothing is; otherwise it walks `Account::notes()`, which
-  reads an open note from its session rather than its row, for the
-  reason the trap below gives. While a picture waits, that is a second
-  walk beside `not_on_device`'s, over the same index, each note's entry
-  parsed once more. What it adds is the difference between the two
-  columns below, 2.6 ms at 1,000 notes and 40 ms at 10,000.
+- **The same probe first, then a query.**
+  `Account::notes_with_owed_attachments` asks the blob table whether
+  anything is owed (`owes_uploads`) and reads no note when nothing is.
+  Otherwise it reads only the notes that may name an owed picture
+  (`blobs::notes_maybe_naming_undelivered`): those whose index entry
+  names an owed address, found by a query over `note_index_addresses`
+  and `blobs`; every note the index misses, which `changed_records`
+  names (`storage.md`); and every note held open, read from its session
+  rather than its row, for the reason the trap below gives. Which of
+  them name one is then read off each note, as a walk read it off every
+  note, so the rules above hold by construction. Before, this was a
+  second walk of every note beside the count's: 40 ms at 10,000.
 
   ```yaml
   Command::Status, two views open, release, host, ms, median of 5,
-  no note decoded in any cell:
-                       nothing owed    one picture owed
-    N = 1,000          0.86            3.4
-    N = 10,000         15.3            55.3
+  no note decoded in any cell; the same at 7284e180 in brackets:
+                       nothing owed       one picture owed
+    N = 1,000          0.2 (0.8-0.9)      0.3 (3.4-3.6)
+    N = 10,000         2.0-2.9 (13-15)    2.2-2.4 (47-55)
   taken by: what_a_view_costs_at_scale in keystroke_over_a_session.rs,
     the notes built below the facade (doc/toolbox.md, the
     keystroke_over_a_session row)
@@ -1461,17 +1510,19 @@ trap:
 The status is restated after every writing command, a keystroke
 included, and `attachments_not_on_device` has no source but the notes
 themselves: a pull writes no `blobs` row, so what a note names lives
-only in its document. The count therefore reads every note. **It must
-not decode the open note's row.** That row keeps every change since the
-note was last compacted, and an open note is never compacted, so it
+only in its document. The count therefore reads what every note names.
+**It must not decode the open note's row.** That row keeps every change
+since the note was last compacted, and an open note is never compacted, so it
 grows with every keystroke of the session. Loro's decode costs per
 change held, not per byte: 0.24 ms at the start of a session and 3.0 ms
 after 1,600 keystrokes, while the row grew 7%.
 
 So `blobs::not_on_device` reads the note the engine's kept copy
 describes from that copy (`sync.md`, "An open record's document is kept
-decoded between keystrokes") and every other note from the note index,
-which holds the addresses it names (`storage.md`). It reads the
+decoded between keystrokes"), and every other note's addresses from the
+note index, which holds them (`storage.md`): one query over
+`note_index_addresses`, joined to the held rows and to `blob_contents`,
+with a note the index misses decoded apart and filled. It reads the
 copy in place: it never takes it, keeps it or decodes into it, because
 a count must not change what the next keystroke finds. The copy is used
 only while the row is byte for byte what it was decoded from, so a pull
@@ -1493,10 +1544,12 @@ doubles a keystroke over the session. It compares two timings, which a
 loaded host moves apart, so it asserts only when the measurement's row
 runs it. In every `cargo test`, `application_index.rs` holds a steady
 keystroke, the count its status runs included, to zero note rows
-decoded. What the account's size adds is
-not a decode: every other note is read from the note index, once here
-and once for each open view's reprojection ("What a reprojection
-costs").
+decoded. What the account's size adds is not a decode, and not a walk
+either: the count is a query over the addresses the notes name, and a
+view re-reads only the notes written since it was drawn ("What a
+reprojection costs"). `attachments.rs` holds the count, the owed list
+and the refused list to what a walk of every note answers, on an
+account holding each kind of note a query could miss.
 
 ### A tick reads the open note from the kept copy
 
@@ -1658,20 +1711,22 @@ the phone's figure is stays open until a device measures it.
 pass.** The record pass is steps the same way (`application/record.rs`):
 a page's step is its transaction, the open notes' refresh and, when it
 applied rows, one reprojection of every open view; a push's step is
-its seal or its ack. On a first sync of 10,000 notes the reprojection
-per page is 44% of the pass: each page's step pays a walk of every note
-the device holds so far, where a pass held to its end paid one.
-Reprojecting once at the drain instead would give that back and leave
-the list still until the last page, which is a behaviour this page does
-not choose:
+its seal or its ack. Each page's step re-places in every open view
+only the notes that page wrote ("What a reprojection costs"), so on a
+first sync of 10,000 notes two open views add little to the pass;
+when each step walked every note the device held so far, they added
+about a third. The list follows every page:
 
 ```yaml
-a first sync, release, host, ms, median of 3 (a shared, loaded host):
+a first sync, release, host, ms, median of 3 (load 1.4-5):
                           the whole pass   its longest step   steps
-  N = 1,000,  two views        496               54              12
-  N = 1,000,  no view          436               43              12
-  N = 10,000, two views       9857              162             102
-  N = 10,000, no view         5563              101             102
+  N = 1,000,  two views     542-549            55-58            12
+  N = 1,000,  no view       558-566            54-60            12
+  N = 10,000, two views    7697-8062          136               102
+  N = 10,000, no view      7407-8489          121-137           102
+  at 7284e180, load 1.4:
+  N = 10,000, two views      12525             283              102
+  N = 10,000, no view         8052             175              102
   the calls are the fake server's, answered as they are polled, so the
   whole pass here holds no network wait
 taken by: what_a_command_waits_behind_a_record_pass in

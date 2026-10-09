@@ -330,10 +330,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// sync crate): a keystroke reads one note, not every note. The notes
     /// a session holds open are re-placed every time too, from their
     /// sessions, so a card never waits on a session catching up with its
-    /// row. It walks every note instead when what
-    /// it cannot place moved — a record that is not a note, the
-    /// pictures' standing — and when it has nothing to follow from: a
-    /// failed update, or a database rebuilt under it.
+    /// row. It walks every note instead when what it cannot place moved —
+    /// a record that is not a note, the pictures' standing — and when it
+    /// has nothing to follow from: a failed update, or a database rebuilt
+    /// under it.
     ///
     /// A view whose update fails keeps the cards it last answered and
     /// raises nothing: there is no channel here to carry the failure, and

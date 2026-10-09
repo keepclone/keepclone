@@ -310,8 +310,8 @@ rows they decode, ticks 1-5 against 44-48; the same tick and a steady
 keystroke with 1, 20 and 100 closed notes, with the note rows each
 decodes; a view at 1,000 and 10,000 notes, with and without a picture
 owed — the first `OpenView` (which fills the note index), the second,
-a `Status`, a `SetPinned` on a closed note and a steady `Edit`, five
-each
+a `Status`, a `SetPinned` on a closed note, a steady `Edit` and a
+`SyncPass` with the note open, five each
 ([`application-api.md`](../core/doc/architecture/application-api.md#what-a-reprojection-costs));
 what a command waits behind a transfer pass that uploads a picture, at
 1,000 and 10,000 notes — the whole pass, calls included, against its

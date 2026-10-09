@@ -231,8 +231,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ///
     /// **The views are rebuilt only after a step that applied rows**, and
     /// at the pass's end: a step that sent a delete, acked a push or read
-    /// the storage changes no card, and a rebuild walks every note the
-    /// views list. The open notes are asked every step: the refresh
+    /// the storage changes no card, and a reprojection reads the notes
+    /// written since, and every note when the labels moved. The open
+    /// notes are asked every step: the refresh
     /// knows which moved, and one that nothing reached costs no decode.
     fn record_events(&mut self, reproject: bool) -> Vec<CoreEvent> {
         let mut events = Vec::new();
