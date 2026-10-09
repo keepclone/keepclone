@@ -103,18 +103,63 @@ Flutter's defaults are wrong for a secret, and two of them are wrong
 | `textCapitalization` | `none` | `services/text_input.dart:528` | stated anyway — an all-caps keyboard turns a passphrase into one that opens nothing |
 | `maxLines` | `1`, asserted for an obscured field | `editable_text.dart:934` | a recovery code is one line |
 
-Two more facts that belong to the reader rather than to the code:
+One more fact that belongs to the reader rather than to the code: an
+obscured, writable field's selection toolbar offers `selectAll` and
+`paste` only — no copy, no cut (`editable_text.dart:940-947`,
+`:2643-2645`). **Revealing the field gives it a copy action**, and that
+copy goes through `Clipboard.setData`, unmarked (next section).
 
-- an obscured, writable field's selection toolbar offers `selectAll`
-  and `paste` only — no copy, no cut (`editable_text.dart:940-947`,
-  `:2643-2645`). **Revealing the field gives it a copy action.**
-- `Clipboard.setData` carries no sensitivity flag
-  (`services/clipboard.dart:14-23`, `:34-39`), so anything copied is in
-  Android 13+'s clipboard preview and in every clipboard-history app on
-  the device. The recovery kit has a copy button all the same: the
-  selection toolbar reaches the same action, so removing the button
-  would buy a step rather than a property, and mistyping a 24-character
-  recovery code is a real failure mode.
+## Flutter's clipboard cannot mark a copy sensitive
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/auth/recovery_kit_dialog.dart
+    - mobile/lib/auth/sensitive_clipboard.dart
+```
+
+`Clipboard.setData` sends the text and nothing else
+(`services/clipboard.dart` in the pinned SDK), and the engine's Android
+side builds a plain `ClipData` from it. So a copy made through it is in
+Android 13+'s copy preview, in SwiftKey's paste suggestions, and in
+every clipboard history on the device.
+
+Android has a mark for this: the boolean extra
+`android.content.extra.IS_SENSITIVE` on the clip's `ClipDescription`
+(`ClipDescription.EXTRA_IS_SENSITIVE`, API 33; the key is written out
+so it can be set on every version, as Android's guidance asks).
+`copySensitive` in `sensitive_clipboard.dart` sets it, over the app's
+own method channel to `SensitiveClipboard.kt`, which `MainActivity.kt`
+registers. The clip's label is a fixed word, and nothing on either
+side logs the text or puts it in an error.
+
+Every copy the kit dialog makes goes through it:
+
+| copy | how it is routed |
+|---|---|
+| `Copy and close` | `_saveIt` calls `copySensitive` |
+| the selection toolbar's Copy | `contextMenuBuilder` rebuilds Flutter's own items and swaps the Copy item's action; every other item stays as Flutter builds it |
+| a keyboard's copy shortcut | an `Actions` above the `SelectableText` overrides `CopySelectionTextIntent`, which `EditableText` registers as overridable |
+
+A copy Android refuses closes the dialog and records the kit saved all
+the same, and logs the error's type alone. There is no fallback to
+`Clipboard.setData`: it would land the kit unmarked, unseen.
+
+What the mark does, and what it does not:
+
+- Android 13 and later hide a marked clip in the system's copy preview.
+- A keyboard or clipboard history hides or skips it only if that app
+  reads the mark. Whether SwiftKey and Samsung's clipboard do is known
+  only from a handset, and that check has not been run yet.
+- It does not stop a paste, in this app or any other.
+- It cannot take back a plain copy a history kept earlier.
+- The clipboard is not cleared after a delay: that would not remove an
+  entry a history already kept.
+
+The kit has a copy button all the same: the selection toolbar reaches
+the clipboard too, so removing the button would buy a step rather than
+a property, and mistyping a 24-character recovery code is a real
+failure mode.
 
 ## The cleartext caution, and where its verdict is decided
 

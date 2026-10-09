@@ -92,7 +92,9 @@ tool/measure/                  the same seam against the real library and
 packages/keepclone_core/       the generated Dart half of the binding
 android/app/src/main/jniLibs/  what `cargo ndk` writes; build output
 android/…/MainActivity.kt      loads the library, then hands the TLS
-                               verifier a JNI context
+                               verifier a JNI context; registers the
+                               app's one channel, the sensitive copy
+                               (SensitiveClipboard.kt)
 ```
 
 ## How the shell reaches the core

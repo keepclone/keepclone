@@ -1,10 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:logging/logging.dart';
 
 import '../core/core_bindings.dart';
 import '../core/core_client.dart';
 import '../core/core_settings.dart';
 import 'secret_crossing.dart';
+import 'sensitive_clipboard.dart';
+
+final _logger = Logger('RecoveryKitDialog');
 
 /// Why the kit is being shown, which is all that changes about it.
 enum RecoveryKitPurpose {
@@ -129,10 +134,12 @@ class _RecoveryKitDialogState extends State<_RecoveryKitDialog> {
     setState(() => _leaving = true);
     if (copyFirst) {
       try {
-        await Clipboard.setData(ClipboardData(text: kit));
-      } on Object {
+        await copySensitive(kit);
+      } on Object catch (error) {
         // A clipboard that refused is not a reason to keep the kit on
-        // screen, and it is not this dialog's to report.
+        // screen, and it is not this dialog's to report. The type alone
+        // is logged: a message could quote the kit.
+        _logger.warning('The kit was not copied: ${error.runtimeType}');
       }
     }
     try {
@@ -208,10 +215,16 @@ class _RecoveryKitDialogState extends State<_RecoveryKitDialog> {
             ),
             child: kit == null
                 ? const Text('Opening the kit…')
-                : SelectableText(
-                    kit,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontFamily: 'monospace',
+                // Every copy of the kit goes through [copySensitive]: the
+                // keyboard's shortcut here, the toolbar's Copy below.
+                : Actions(
+                    actions: {CopySelectionTextIntent: _MarkedCopyAction()},
+                    child: SelectableText(
+                      kit,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFamily: 'monospace',
+                      ),
+                      contextMenuBuilder: _toolbarWithMarkedCopy,
                     ),
                   ),
           ),
@@ -232,5 +245,65 @@ class _RecoveryKitDialogState extends State<_RecoveryKitDialog> {
         ),
       ],
     );
+  }
+}
+
+/// Flutter's own selection toolbar, with its Copy routed through
+/// [copySensitive]. Every other item is left as Flutter builds it.
+Widget _toolbarWithMarkedCopy(BuildContext context, EditableTextState field) {
+  final items = [
+    for (final item in field.contextMenuButtonItems)
+      item.type == ContextMenuButtonType.copy
+          ? item.copyWith(onPressed: () => _copyFromToolbar(field))
+          : item,
+  ];
+  return AdaptiveTextSelectionToolbar.buttonItems(
+    anchors: field.contextMenuAnchors,
+    buttonItems: items,
+  );
+}
+
+/// What Flutter's Copy does on Android, but marked: the selection is
+/// copied, the toolbar goes, and the selection collapses to its end.
+void _copyFromToolbar(EditableTextState field) {
+  final value = field.textEditingValue;
+  unawaited(_copySelected(value));
+  field.hideToolbar(false);
+  field.userUpdateTextEditingValue(
+    value.copyWith(
+      selection: TextSelection.collapsed(offset: value.selection.end),
+    ),
+    SelectionChangedCause.toolbar,
+  );
+}
+
+/// A keyboard's copy shortcut, in place of the one `EditableText`
+/// registers as overridable from above it.
+class _MarkedCopyAction extends ContextAction<CopySelectionTextIntent> {
+  @override
+  void invoke(CopySelectionTextIntent intent, [BuildContext? context]) {
+    // A cut: the kit is read-only, so nothing is cut or copied, as
+    // Flutter's own action does for a read-only field.
+    if (intent.collapseSelection) {
+      return;
+    }
+    final field = context?.findAncestorStateOfType<EditableTextState>();
+    if (field != null) {
+      unawaited(_copySelected(field.textEditingValue));
+    }
+  }
+}
+
+/// Copies what is selected, if anything is. Neither path records the
+/// kit saved or closes the dialog: a part of the kit is not the kit.
+Future<void> _copySelected(TextEditingValue value) async {
+  final selection = value.selection;
+  if (!selection.isValid || selection.isCollapsed) {
+    return;
+  }
+  try {
+    await copySensitive(selection.textInside(value.text));
+  } on Object catch (error) {
+    _logger.warning('A part of the kit was not copied: ${error.runtimeType}');
   }
 }

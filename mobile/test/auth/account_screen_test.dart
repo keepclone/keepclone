@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/account_screen.dart';
 import 'package:keepclone/auth/secret_crossing.dart';
 import 'package:keepclone/core/core_bindings.dart' hide Card;
+import 'package:logging/logging.dart';
 
 import '../support/core_harness.dart';
 import '../support/fake_core_client.dart';
@@ -182,7 +183,96 @@ void main() {
       await tester.pumpAndSettle();
 
       check(core.commands).contains(const Command.markRecoveryKitSaved());
-      check(copied.single).contains(_code);
+      check(copied.marked.single).contains(_code);
+    });
+
+    group('is copied only marked sensitive', () {
+      testWidgets('by Copy and close', (tester) async {
+        final copied = _clipboardOf(tester);
+        await _pump(tester);
+        await tester.tap(find.text('Recovery kit'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Copy and close'));
+        await tester.pumpAndSettle();
+
+        check(copied.marked.single)
+          ..contains('kc_minted')
+          ..contains(_code);
+        check(copied.plain).isEmpty();
+      });
+
+      testWidgets('by the selection toolbar, which keeps the dialog open', (
+        tester,
+      ) async {
+        final copied = _clipboardOf(tester);
+        final core = await _pump(tester);
+        await tester.tap(find.text('Recovery kit'));
+        await tester.pumpAndSettle();
+
+        await tester.longPress(find.byType(SelectableText));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Select all'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Copy'));
+        await tester.pumpAndSettle();
+
+        check(copied.marked.single)
+          ..contains('kc_minted')
+          ..contains(_code);
+        check(copied.plain).isEmpty();
+        expect(find.text('Copy'), findsNothing);
+        _checkStillOpen(core);
+      });
+
+      testWidgets('by a keyboard shortcut, which keeps the dialog open', (
+        tester,
+      ) async {
+        final copied = _clipboardOf(tester);
+        final core = await _pump(tester);
+        await tester.tap(find.text('Recovery kit'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byType(SelectableText));
+        await tester.pumpAndSettle();
+        await _pressControlAnd(tester, LogicalKeyboardKey.keyA);
+        await _pressControlAnd(tester, LogicalKeyboardKey.keyC);
+        await tester.pumpAndSettle();
+
+        check(copied.marked.single)
+          ..contains('kc_minted')
+          ..contains(_code);
+        check(copied.plain).isEmpty();
+        _checkStillOpen(core);
+      });
+    });
+
+    testWidgets('a copy the platform refuses still records it saved and '
+        'leaves, with a log line that holds none of it', (tester) async {
+      final logged = _logOf(tester);
+      final copied = _clipboardOf(
+        tester,
+        refuseWith: PlatformException(
+          code: 'refused',
+          message: 'could not copy $_code',
+        ),
+      );
+      final core = await _pump(tester);
+      await tester.tap(find.text('Recovery kit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Copy and close'));
+      await tester.pumpAndSettle();
+
+      check(copied.plain).isEmpty();
+      check(
+        core.commands.whereType<Command_MarkRecoveryKitSaved>().length,
+      ).equals(1);
+      expect(find.text('Devices and keys'), findsOneWidget);
+      expect(find.textContaining(_code), findsNothing);
+      final line = logged.single;
+      check(line.level).equals(Level.WARNING);
+      for (final part in [_code, 'kc_minted', 'notes.example.com']) {
+        check('${line.message} ${line.error}').not((it) => it.contains(part));
+      }
     });
 
     testWidgets('says a key was made for it, and what that means', (
@@ -343,27 +433,81 @@ void main() {
   });
 }
 
-/// What the platform's clipboard was handed, in the order it was.
+/// What reached the clipboard, in the order it did: [marked] over the
+/// app's own sensitive channel, [plain] through Flutter's
+/// `Clipboard.setData`, which a copy of the kit must never reach.
+final class _Clipboard {
+  final marked = <String>[];
+  final plain = <String>[];
+}
+
+/// The app's own channel, named as `MainActivity.kt` registers it.
+const _sensitiveClipboard = MethodChannel('keepclone/sensitive_clipboard');
+
+/// Installs both clipboards, since neither channel has a handler in a
+/// widget test: without one the copy never answers, and the write that
+/// follows it never runs.
 ///
-/// The channel has no handler in a widget test, so one is installed
-/// here: without it the copy never answers, and the write that follows
-/// it never runs.
-List<String> _clipboardOf(WidgetTester tester, {Future<void>? until}) {
-  final copied = <String>[];
+/// A marked copy waits for [until], and throws [refuseWith] if given.
+_Clipboard _clipboardOf(
+  WidgetTester tester, {
+  Future<void>? until,
+  Object? refuseWith,
+}) {
+  final clipboard = _Clipboard();
   final messenger = tester.binding.defaultBinaryMessenger;
-  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-    if (call.method == 'Clipboard.setData') {
-      copied.add((call.arguments as Map<Object?, Object?>)['text']! as String);
+  messenger.setMockMethodCallHandler(_sensitiveClipboard, (call) async {
+    if (call.method == 'copy') {
+      clipboard.marked.add(_textOf(call));
       // A copy that does not answer at once is what makes the write
       // behind it observable while it is in flight.
       await until;
+      if (refuseWith != null) {
+        throw refuseWith;
+      }
     }
     return null;
   });
-  addTearDown(
-    () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
-  );
-  return copied;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      clipboard.plain.add(_textOf(call));
+    }
+    return null;
+  });
+  addTearDown(() {
+    messenger.setMockMethodCallHandler(_sensitiveClipboard, null);
+    messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+  });
+  return clipboard;
+}
+
+String _textOf(MethodCall call) =>
+    (call.arguments as Map<Object?, Object?>)['text']! as String;
+
+/// Every log record written while the test runs.
+List<LogRecord> _logOf(WidgetTester tester) {
+  final records = <LogRecord>[];
+  final listening = Logger.root.onRecord.listen(records.add);
+  addTearDown(listening.cancel);
+  return records;
+}
+
+/// A copy of a part of the kit is not the kit: the dialog stays, and
+/// nothing is recorded saved.
+void _checkStillOpen(FakeCoreClient core) {
+  expect(find.text('Copy and close'), findsOneWidget);
+  check(
+    core.commands,
+  ).not((it) => it.contains(const Command.markRecoveryKitSaved()));
+}
+
+Future<void> _pressControlAnd(
+  WidgetTester tester,
+  LogicalKeyboardKey key,
+) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  await tester.sendKeyEvent(key);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
 }
 
 /// A secret as it crosses, with the plaintext kept so an assertion that

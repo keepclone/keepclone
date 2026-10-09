@@ -3,6 +3,7 @@ package dev.keepclone.keepclone
 import android.os.Bundle
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
     /**
@@ -21,6 +22,15 @@ class MainActivity : FlutterActivity() {
         System.loadLibrary(CORE_LIBRARY)
         val verifier = initRustlsVerifier(applicationContext)
         Log.i(TAG, "rustls verifier init=$verifier")
+    }
+
+    /** The app's own channels: the clipboard copy that marks a secret. */
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        SensitiveClipboard.register(
+            flutterEngine.dartExecutor.binaryMessenger,
+            applicationContext,
+        )
     }
 
     private companion object {

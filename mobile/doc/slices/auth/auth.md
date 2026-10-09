@@ -21,6 +21,8 @@ lib/auth/
   show_recovery_kit.dart     the kit asked for: minted, then shown; the
                              account's row and settings' row both
   secret_crossing.dart       the only file here naming either crossing
+  sensitive_clipboard.dart   the copy Android marks sensitive, over the
+                             app's own channel to MainActivity
   server_address.dart        pure: what can be said about typed text
   widgets/                   the secret field, the refusal sentences
                              and the button that spins; the one
