@@ -1596,9 +1596,9 @@ the tick after the first on a note open only to be read, the tick
 after the one that pulled into it, and a keystroke after a colour the
 note already had; `application_index.rs` does the same with closed
 notes beside it, and `account_sync.rs` at the account for a note
-several devices wrote. Those run in every `cargo test`, and each fails
-when the seal, the refresh or the transfer's walk decodes the open
-note.
+several devices wrote. A tick that moves nothing, in each of the three
+files, fails when the seal, the refresh or the transfer's walk decodes
+the open note; all of them run in every `cargo test`.
 `keystroke_over_a_session.rs` holds the guard (a tick after 1,500
 keystrokes costs at most twice one at the start, at the account, in
 memory, the one note alone), which compares two timings and so asserts

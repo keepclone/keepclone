@@ -327,8 +327,8 @@ assert, so they are `#[ignore]`d.
 So are the file's three guards, which assert only when this row runs
 them. Each compares one timing with another, and a loaded host can
 push that ratio past its bound with the code unchanged, so none is in
-the plain `cargo test`. There a test that counts the note rows decoded
-holds what each guard stands for:
+the plain `cargo test`. There a test that counts work rather than
+time holds what each guard stands for:
 
 | Guard | Bound | Held in `cargo test` by |
 | --- | --- | --- |
