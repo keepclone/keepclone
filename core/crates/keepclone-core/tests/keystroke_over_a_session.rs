@@ -8,14 +8,18 @@
 //! while typing, the keystroke and the tick as closed notes grow, a view
 //! over 1,000 and 10,000 notes, and a note merged from many pulled rows
 //! — print rather than assert, so they are ignored;
-//! `doc/toolbox.md` says how to run them. So is the guard on a note
-//! closed and opened again, which is too slow for a debug build. Two
-//! tests are not, both on a device holding the one note: the
-//! count of pictures not on this device that follows every keystroke,
-//! and the tick every five seconds, each cost as much late in a session
-//! as at its start (`core/doc/architecture/application-api.md`, "The
-//! count of pictures not on this device reads the open note from the
-//! kept copy" and "A tick reads the open note from the kept copy").
+//! `doc/toolbox.md` says how to run them. So are the three guards, which
+//! assert only when that row runs them. Each compares one timing with
+//! another, which a loaded host can push past its bound with the code
+//! unchanged: a note closed and opened again types as fast as one never
+//! closed, and on a device holding the one note, the count of pictures
+//! not on this device that follows every keystroke and the tick every
+//! five seconds each cost as much late in a session as at its start
+//! (`core/doc/architecture/application-api.md`, "The count of pictures
+//! not on this device reads the open note from the kept copy" and "A
+//! tick reads the open note from the kept copy"). The ordinary suite
+//! holds what each stands for by a test that counts work rather than
+//! time; each guard names its own.
 #![allow(clippy::unwrap_used)]
 
 #[path = "support/two_devices.rs"]
@@ -412,7 +416,15 @@ fn report(name: &str, samples: &Samples) {
 /// decide the ratio; the facade's constant parts hide the growth there
 /// too. The one note alone, because twenty others add a constant that
 /// would hide it (arm A).
+///
+/// A loaded host slows one window and not the other, so it runs with
+/// the measurements. `application_index.rs`'s
+/// `a_steady_keystroke_decodes_no_note_row` holds the claim in the
+/// ordinary suite: it counts the note rows a keystroke decodes, the
+/// count its status runs included, and fails when the count decodes the
+/// open note's row instead of reading the kept copy.
 #[test]
+#[ignore = "a ratio of timings a busy host breaks: doc/toolbox.md runs it"]
 fn the_count_a_keystroke_runs_costs_the_same_late_in_a_session() {
     let (phone, mut device) = arrange_at(Start::Fresh, 0, None);
     device.open_note(&phone.note_id).unwrap();
@@ -443,7 +455,21 @@ fn the_count_a_keystroke_runs_costs_the_same_late_in_a_session() {
 /// The one note alone, so the open note's term is not hidden under the
 /// closed notes' decodes, and at the account, because the facade's
 /// session is too slow in a debug build to type 1,650 keystrokes into.
+///
+/// A loaded host slows some ticks and not others, so it runs with the
+/// measurements. Three tests hold the claim in the ordinary suite by
+/// counting the note rows a tick and the keystroke after it decode:
+/// `account_sync.rs`'s
+/// `a_tick_decodes_an_open_note_many_devices_wrote_not_at_all`, at the
+/// account as here, and `application_sync.rs`'s
+/// `a_tick_that_moves_nothing_decodes_the_open_note_not_at_all` and
+/// `application_index.rs`'s
+/// `a_tick_that_moves_nothing_decodes_no_note_row_once_filled`, through
+/// the application. Each fails when the seal, the refresh or the
+/// transfer's walk decodes the open note's row instead of reading the
+/// kept copy.
 #[test]
+#[ignore = "a ratio of timings a busy host breaks: doc/toolbox.md runs it"]
 fn a_tick_costs_the_same_late_in_a_session() {
     let (phone, mut device) = arrange_at(Start::Fresh, 0, None);
     device.open_note(&phone.note_id).unwrap();

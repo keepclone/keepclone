@@ -126,8 +126,11 @@ vector files under `core/crates/keepclone-crypto/vectors/`, so a green
 run says the Rust `aead-1` agrees with the committed vectors — they are
 the reference, not a fixture, and nothing regenerates them. It reaches
 no network and no browser; the wasm half of the same suite is a check of
-its own. What is `#[ignore]`d is not part of it — the live sync tests and
-the fork's re-seal measurement — and each has a row of its own below.
+its own. What is `#[ignore]`d is not part of it — the live sync tests,
+the fork's re-seal measurement, and the keystroke measurement and its
+guards — and each has a row of its own below. A test that compares one
+timing with another is ignored and run by its measurement's row, and
+the claim it makes is held here by a test that counts work instead.
 
 One test runs Argon2id at the settled cost of 64 MiB and takes about a
 second; the rest run at a cheap cost, so a slow suite is a regression
@@ -319,11 +322,22 @@ what a command waits behind a record pass on a first sync of 1,000 and
 against its longest step, and the steps it took;
 and one note merged from 300 pulled rows beside the same text typed
 here, its first view and its second. They print rather than
-assert, so they are `#[ignore]`d. So is one guard, a note reopened
-every 400 keystrokes costing at most 1.3 times one never closed, which
-takes 30-40 s in a debug build and asserts when this row runs it. The
-two tests in the file that are not ignored are the guards, the count
-after a keystroke and the tick, which run in every `cargo test`.
+assert, so they are `#[ignore]`d.
+
+So are the file's three guards, which assert only when this row runs
+them. Each compares one timing with another, and a loaded host can
+push that ratio past its bound with the code unchanged, so none is in
+the plain `cargo test`. There a test that counts the note rows decoded
+holds what each guard stands for:
+
+| Guard | Bound | Held in `cargo test` by |
+| --- | --- | --- |
+| a note reopened every 400 keystrokes against one never closed | 1.3x | `keepclone-document`'s `reopened_for_editing.rs` |
+| the count after keystroke 1,600 against the first | 2x | `application_index.rs`, `a_steady_keystroke_decodes_no_note_row` |
+| ticks 44-48 against ticks 1-5 | 2x | `account_sync.rs`, `a_tick_decodes_an_open_note_many_devices_wrote_not_at_all`; `application_sync.rs`, `a_tick_that_moves_nothing_decodes_the_open_note_not_at_all`; `application_index.rs`, `a_tick_that_moves_nothing_decodes_no_note_row_once_filled` |
+
+A guard that fails here is read beside the load (`uptime`): run it
+again at a lower load before calling it a regression.
 
 Release and `--test-threads=1`, for the reasons the row above gives;
 the host is shared, so read a cell with a ±30% band and the slope over

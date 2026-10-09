@@ -1489,7 +1489,11 @@ one 200-line note, release, median Edit around keystroke N:
 and the guard, which fails when the count after the 1,600th keystroke
 costs more than twice the count after the first. It times the count and
 not the whole keystroke: in a debug build the store's export alone
-doubles a keystroke over the session. What the account's size adds is
+doubles a keystroke over the session. It compares two timings, which a
+loaded host moves apart, so it asserts only when the measurement's row
+runs it. In every `cargo test`, `application_index.rs` holds a steady
+keystroke, the count its status runs included, to zero note rows
+decoded. What the account's size adds is
 not a decode: every other note is read from the note index, once here
 and once for each open view's reprojection ("What a reprojection
 costs").
@@ -1590,10 +1594,15 @@ engine makes; `application_sync.rs` holds a tick that moves nothing,
 and the keystroke after it, to zero decodes of the open note, and so
 the tick after the first on a note open only to be read, the tick
 after the one that pulled into it, and a keystroke after a colour the
-note already had.
+note already had; `application_index.rs` does the same with closed
+notes beside it, and `account_sync.rs` at the account for a note
+several devices wrote. Those run in every `cargo test`, and each fails
+when the seal, the refresh or the transfer's walk decodes the open
+note.
 `keystroke_over_a_session.rs` holds the guard (a tick after 1,500
 keystrokes costs at most twice one at the start, at the account, in
-memory, the one note alone) and the release measurement
+memory, the one note alone), which compares two timings and so asserts
+only when the measurement's row runs it, and the release measurement
 (`doc/toolbox.md`):
 
 ```yaml
