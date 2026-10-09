@@ -2721,6 +2721,10 @@ tests/application_rows.rs     the held rows, the quarantine, the retry
                               and the copies a fork kept
 tests/application_account.rs  the settings, the labels, the devices,
                               and what a restarted shell is told
+tests/application_label_race.rs
+                              one label changed on two devices before
+                              either has synced: the list, the chips
+                              and whether each device is told
 ```
 
 The two permanent failures those last files settle are named after what

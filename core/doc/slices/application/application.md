@@ -97,7 +97,9 @@ tests/           the facade against the vectors, a file that survives a
                  a command's check in the transaction that writes it,
                  application_rows.rs over what is not moving,
                  application_account.rs over the settings, the labels
-                 and the devices, and session.rs over the phases and
+                 and the devices, application_label_race.rs over one
+                 label changed on two devices at once, and session.rs
+                 over the phases and
                  the secrets claim, and live_sync.rs,
                  live_convergence.rs, live_account.rs and
                  live_session.rs against a server (every test ignored;
