@@ -648,8 +648,10 @@ meanwhile answers `Accepted`, stamps nothing, sends nothing and raises
 no `PassFinished` — and the schedule names no transfer until the
 running one ends, so a shell that follows it never asks.
 
-A cancel — `Background`, `GoingAway`, a sign-out, the server's drop —
-forgets the plan and raises `PassFinished { Cancelled }`. What the
+A cancel — `Background`, `GoingAway`, a sign-out, the server's drop, a
+removal of the picture going up
+([below](#a-removal-stops-its-pictures-upload)) — forgets the plan and
+raises `PassFinished { Cancelled }`. What the
 earlier steps committed stays and the rest is still owed; how the last
 transfer ended is left as it was. **The call is not the pass's to take
 back**: it is out at the network, and its answer may still arrive. Each
