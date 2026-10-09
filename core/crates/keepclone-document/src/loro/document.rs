@@ -862,7 +862,9 @@ fn text_field(target: &ContainerID) -> Option<TextField> {
 /// One step of Loro's delta as this crate's own, in the unit both count
 /// in: Unicode scalar values, because loro-internal's `wasm` feature —
 /// the one thing that would make them UTF-16 — is off in every build
-/// here, the `wasm32` target included.
+/// here, the `wasm32` target included. `tests/text_changes.rs` holds
+/// that on both targets; the wasm32 run is `wasm-pack test --node`
+/// (doc/toolbox.md).
 fn text_edit(delta: &TextDelta) -> TextEdit {
     match delta {
         TextDelta::Retain { retain, .. } => TextEdit::Retain(*retain),

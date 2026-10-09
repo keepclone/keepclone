@@ -356,21 +356,51 @@ same second. The price is more, smaller change headers; the state-size
 measurement runs with it on. This is not the undo manager's merge
 interval, which is a different setting (see Undo).
 
-### Loro's cursor positions are event indices, not characters
+### Loro's cursor positions and text deltas count events, not characters
 
 ```yaml
 trap:
   binds:
     - core/crates/keepclone-document/src/loro/document.rs
     - core/crates/keepclone-document/src/loro/body.rs
+    - core/crates/keepclone-document/tests/text_changes.rs
+    - core/crates/keepclone-document/Cargo.toml
 ```
 
 `LoroText::get_cursor` takes and `LoroDoc::get_cursor_pos` returns an
-*event* index. That equals a Unicode index only while Loro's `wasm`
-feature is off. Every position crossing a cursor goes through
+*event* index, and the `Retain` and `Delete` steps of a text delta Loro
+reports count in the same unit. It equals a Unicode index only while
+loro-internal's `wasm` feature is off; with it on, it counts UTF-16
+units, which differ after any character outside the Basic Multilingual
+Plane, an emoji for one.
+
+Every position crossing a cursor goes through
 `convert_pos(…, PosType::Unicode, PosType::Event)` and back, in
 `anchor`, `resolve` and `character_id`; a raw index would pass every
-native test and still be wrong in a build with the feature on.
+native test and still be wrong in a build with the feature on. A delta
+has no such conversion: `text_edit` copies Loro's counts, so it is
+right only while the feature is off in every build, the browser's too.
+
+Two things hold that today:
+
+- **Cargo refuses the feature.** loro-internal 1.16.0's `wasm` feature
+  asks for `wasm-bindgen = "=0.2.100"`; `Cargo.lock` holds 0.2.128, and
+  the document crate's `wasm-bindgen-test = "=0.3.78"` asks for exactly
+  0.2.128, so no update can move the lock back. Any crate in the
+  workspace that turns the feature on gets a resolution error from
+  every `cargo` command.
+- **The wasm run fails on the unit.** `tests/text_changes.rs` asserts
+  the counts past astral characters, for an import and for a local
+  commit, natively under `cargo test` and on `wasm32-unknown-unknown`
+  under `wasm-pack test --node` (`doc/toolbox.md`). This is the guard
+  left once a Loro release drops that exact pin.
+
+The wasm run resolves the document crate's features alone, not unified
+with the browser binding's. A crate added to `keepclone-wasm` alone
+that turned the feature on would not reach the run; it would reach the
+resolution error above while the pin holds. The same toolbox row
+says how to ask which of loro-internal's features the browser build
+turns on.
 
 ### A received note opens blank, never as a new note
 

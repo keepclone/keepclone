@@ -499,6 +499,41 @@ cd core && cargo clippy --target wasm32-unknown-unknown \
     -p keepclone-wasm -- -D warnings
 ```
 
+### `cd core && wasm-pack test --node crates/keepclone-document --test text_changes`
+
+**Who** both · **Reference**
+[`core/doc/architecture/document.md`](../core/doc/architecture/document.md)
+
+Does the note document, built for the browser, count an edit's
+offsets in Unicode scalars? It runs `tests/text_changes.rs` on
+`wasm32-unknown-unknown` under Node, through `wasm-bindgen-test`. The
+answer is decided by which of Loro's features that build turns on, and
+no native line sees it (the trap "Loro's cursor positions and text
+deltas count events, not characters"). A pass prints `running N
+tests`, N above zero, and `test result: ok`.
+
+**A run that prints `no tests to run!` exits 0 and has tested
+nothing.** On wasm32 only a `#[wasm_bindgen_test]` runs, and the file
+turns its `#[test]`s into those with one `use`. That is also why the
+line names `--test text_changes`: the crate's other test files are
+native-only, and the run would print that line for each of them.
+
+It needs no browser, no `clang` and no network once
+`wasm-bindgen-test` and the runner are fetched. `wasm-pack` fetches the
+runner with the `wasm-bindgen` CLI, at the version `core/Cargo.lock`
+names; `wasm-bindgen-test` is pinned exactly in the document crate's
+`Cargo.toml` and moves with every `wasm-bindgen` bump. `wasm-pack`
+starts `cargo` inside the crate's directory; it still reads `core/`'s
+`rust-toolchain.toml` and `.cargo/config.toml`, which both lie above
+it. The second line asks which of loro-internal's features the browser
+build turns on; `wasm` among them is the break the trap is about.
+
+```sh
+cd core && wasm-pack test --node crates/keepclone-document --test text_changes
+cd core && cargo tree --target wasm32-unknown-unknown -p keepclone-wasm \
+    -e features -i loro-internal
+```
+
 ### `node core/bindings/wasm/check/check.mjs --browser <firefox|chromium>`
 
 **Who** both · **Reference**

@@ -34,9 +34,11 @@ and run against a backend of your own (`doc/toolbox.md`,
 `doc/architecture/sync.md`).
 
 The wasm build, the browser check and the Flutter binding's build, test
-and regeneration each have a row in `doc/toolbox.md`; none is part of
-the three lines above, and `doc/architecture/bindings.md` beside this
-file says when each is the question.
+and regeneration each have a row in `doc/toolbox.md`, and
+`doc/architecture/bindings.md` beside this file says when each is the
+question. The document crate's test run on wasm32 has a row there too,
+and `doc/architecture/document.md` says why it exists. None is part of
+the three lines above.
 
 ## Layout
 

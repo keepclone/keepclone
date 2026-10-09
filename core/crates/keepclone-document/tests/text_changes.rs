@@ -5,6 +5,11 @@
 //! (B041, R1): the transform above this crate takes an operation's own
 //! effect from the first change reported for it, so "how many changes
 //! one operation makes" has to be a checked fact.
+//!
+//! The file runs on the browser target as well, under
+//! `wasm-pack test --node` (doc/toolbox.md): Loro counts its deltas in
+//! UTF-16 when loro-internal's `wasm` feature is on, and only a run built
+//! for wasm32 sees the features that build resolves.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -14,6 +19,10 @@ use keepclone_document::{
     Document, LoroDocument, Mark, TextChange, TextEdit, TextField,
 };
 use support::*;
+// On wasm32 every `#[test]` below is a wasm-bindgen test, which is what
+// the runner there executes.
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 use TextEdit::{Delete, Insert, Retain};
 
@@ -70,6 +79,26 @@ fn a_local_commit_is_reported_as_an_import_is() {
     let changes = watching.take_text_changes();
     assert_eq!(changes.len(), 1);
     assert_eq!(body(&changes[0]).unwrap(), [Insert(1)]);
+}
+
+#[test]
+fn a_local_commit_reports_what_it_moved_in_unicode_scalars() {
+    let (mut watching, _) = watched("𝄞Oat 🥛");
+
+    watching.insert_text(1, "🍪").unwrap();
+    watching.delete_text(6..7).unwrap();
+    watching.commit();
+
+    let changes = watching.take_text_changes();
+    assert_eq!(changes.len(), 1);
+    // Each astral character is one scalar and two UTF-16 units: the
+    // retain past one, the insert of another and the delete of a third
+    // each read 1, where UTF-16 would read 2.
+    assert_eq!(
+        body(&changes[0]).unwrap(),
+        [Retain(1), Insert(1), Retain(4), Delete(1)]
+    );
+    assert_eq!(watching.lines()[0].text.to_plain(), "𝄞🍪Oat ");
 }
 
 #[test]

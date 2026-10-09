@@ -18,3 +18,10 @@ thiserror = { workspace = true }
 # ADR-0039: the one CRDT crate, pinned exactly (ADR-0010). Only this
 # manifest and src/loro/ may name it; the editor speaks to the trait.
 loro = "=1.16.0"
+
+# The test runner for the browser target: tests/text_changes.rs runs on
+# wasm32 under `wasm-pack test --node` (doc/toolbox.md), because Loro's
+# features in that build decide the unit an offset is counted in. Pinned
+# exactly: each release names one wasm-bindgen, the one Cargo.lock holds.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.78"
