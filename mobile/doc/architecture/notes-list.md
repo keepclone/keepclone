@@ -649,6 +649,20 @@ recorded and the open in flight asks again when its answer lands, so
 the view that ends up open is the last one asked for and the one it
 replaced is closed.
 
+**No view is opened before this device's settings are read.** The
+first view's sort is `Settings.device.noteSort`, and a view's sort is
+fixed when it opens. A destination chosen from the drawer before the
+read answers — in the first moments after start, or after the read
+failed and before `Try again` — is shown as chosen, in the title and
+the drawer's mark, and nothing is sent; the read that succeeds opens
+the view for whichever destination is showing by then, under the
+device's sort. Opening at once would open it under the default
+`Manual`, and the read's own open would then find a view already open
+and leave it in that sort. The sort control and the column toggle do
+nothing until the read answers, for the same reason: the sheet would
+tick `Manual` whatever the device carries, and the toggle would flip
+the default layout rather than the device's.
+
 The labels are drawn in the order `Labels` answered them — the core's
 fold, merged and purged ids already out — and only a label carrying
 `trashed` is dropped. They are read at start, each time the drawer
@@ -702,7 +716,8 @@ stored it: one column for `List`, two for `Grid`, in every destination,
 the trash included, as in Keep. The layout is read in the same
 `Settings` answer as the sort, and no card is drawn before that answer
 lands, so the first cards drawn are in the layout this device last
-chose; until then the toggle's icon is the default's. A settings read
+chose; until then the toggle's icon is the default's, and a tap on it
+does nothing. A settings read
 that is retried reads the layout again. A write the core refuses leaves the layout as it was and
 says so; a tap while a write is out is ignored, and a layout stored
 after the screen went touches nothing. No view is re-opened: the

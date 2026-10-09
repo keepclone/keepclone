@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:checks/checks.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide Card;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/labels/labels_screen.dart';
 import 'package:keepclone/notes/list/notes_list_screen.dart';
 import 'package:keepclone/notes/list/widgets/note_card.dart';
@@ -222,6 +225,60 @@ Future<void> _pump(WidgetTester tester, _Account account) async {
 double _cardWidth(WidgetTester tester) =>
     tester.getSize(find.byType(NoteCard).first).width;
 
+/// A core whose answer to `Settings` is held until [release]: the
+/// moments after start, while this device's settings are being read.
+final class _SettingsHeld implements CoreClient {
+  _SettingsHeld(this._core);
+
+  final FakeCoreClient _core;
+  final _gate = Completer<void>();
+
+  @override
+  Stream<CoreEvent> get events => _core.events;
+
+  @override
+  Sent send(Command command) {
+    final sent = _core.send(command);
+    if (command is! Command_Settings) return sent;
+    return Sent(sent.commandId, _gate.future.then((_) => sent.reply));
+  }
+
+  void release() => _gate.complete();
+}
+
+/// The screen over [core], pumped once: a spinner turns while the
+/// settings are held, so it never settles.
+Future<void> _pumpUnsettled(WidgetTester tester, CoreClient core) async {
+  tester.view.physicalSize = _screen;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: NotesListScreen(
+        core: core,
+        onAccount: () async {},
+        onSettings: () async {},
+      ),
+    ),
+  );
+  await tester.pump();
+}
+
+/// Opens the drawer and taps [entry], without waiting to settle: the
+/// first frame starts each animation and the second ends it.
+Future<void> _chooseUnsettled(WidgetTester tester, String entry) async {
+  await tester.tap(find.byTooltip('Open navigation menu'));
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
+  await tester.tap(find.text(entry));
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
+}
+
+/// The sort every `OpenView` sent so far carried.
+Iterable<ViewSort> _sortsOpened(FakeCoreClient core) =>
+    core.commands.whereType<Command_OpenView>().map((open) => open.sort);
+
 void main() {
   testWidgets('an empty account says so and asks for no window', (
     tester,
@@ -333,6 +390,84 @@ void main() {
 
     check(_cardWidth(tester)).isGreaterThan(_screen.width / 2);
     expect(find.byTooltip('Grid view'), findsOneWidget);
+  });
+
+  group('before this device\'s settings are read', () {
+    testWidgets('a destination chosen after the read failed opens under '
+        'the device\'s sort once a retry has answered', (tester) async {
+      final account = _Account(cards: [_card('a')])
+        ..sort = const ViewSort.title(zToA: false)
+        ..refusingSettings = true;
+      await _pump(tester, account);
+
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Archive'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Archive'), findsOneWidget);
+      account.refusingSettings = false;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+
+      check(
+        _sortsOpened(account.core),
+      ).deepEquals([const ViewSort.title(zToA: false)]);
+      check(
+        account.core.commands.whereType<Command_OpenView>().single.filter,
+      ).equals(const ViewFilter.archive());
+      expect(find.widgetWithText(AppBar, 'Archive'), findsOneWidget);
+    });
+
+    testWidgets('a destination chosen while the read is out opens under '
+        'the device\'s sort when it answers', (tester) async {
+      final account = _Account(cards: [_card('a')])
+        ..sort = const ViewSort.title(zToA: false);
+      final held = _SettingsHeld(account.core);
+      await _pumpUnsettled(tester, held);
+
+      await _chooseUnsettled(tester, 'Archive');
+      held.release();
+      await tester.pumpAndSettle();
+
+      check(
+        _sortsOpened(account.core),
+      ).deepEquals([const ViewSort.title(zToA: false)]);
+      check(
+        account.core.commands.whereType<Command_OpenView>().single.filter,
+      ).equals(const ViewFilter.archive());
+      expect(find.widgetWithText(AppBar, 'Archive'), findsOneWidget);
+    });
+
+    testWidgets('the sort control opens no sheet and writes nothing', (
+      tester,
+    ) async {
+      final account = _Account(cards: [_card('a')]);
+      final held = _SettingsHeld(account.core);
+      await _pumpUnsettled(tester, held);
+
+      await tester.tap(find.byTooltip('Sort order'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Title'), findsNothing);
+      held.release();
+      await tester.pumpAndSettle();
+      check(account.core.commands.whereType<Command_SetNoteSort>()).isEmpty();
+    });
+
+    testWidgets('the column toggle writes nothing', (tester) async {
+      final account = _Account(cards: [_card('a')]);
+      final held = _SettingsHeld(account.core);
+      await _pumpUnsettled(tester, held);
+
+      await tester.tap(find.byTooltip('List view'));
+      await tester.pump(const Duration(seconds: 1));
+      held.release();
+      await tester.pumpAndSettle();
+
+      check(account.core.commands.whereType<Command_SetNoteLayout>()).isEmpty();
+      expect(find.byTooltip('List view'), findsOneWidget);
+    });
   });
 
   testWidgets('the packed height is what the sliver reports', (tester) async {

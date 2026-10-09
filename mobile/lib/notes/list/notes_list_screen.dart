@@ -140,6 +140,13 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// The settings could not be read, so no view was ever asked for.
   var _couldNotStart = false;
 
+  /// This device's settings have been read, so [_sort] and [_layout] are
+  /// its own. Until then no view is opened and the sort control and the
+  /// column toggle do nothing: a view opened under the default sort
+  /// would never be re-opened under the device's, and a sort or layout
+  /// chosen from the defaults could be written over by the read.
+  var _settingsRead = false;
+
   @override
   void initState() {
     super.initState();
@@ -174,7 +181,9 @@ class _NotesListScreenState extends State<NotesListScreen> {
   }
 
   /// Reads this device's sort and layout, and opens the view under the
-  /// sort.
+  /// sort, for whichever destination is showing by then — one chosen
+  /// from the drawer while the read was out, or before a retry, is
+  /// opened here and not before.
   ///
   /// The sort is `Settings.device.noteSort` and nothing here decides it:
   /// it feeds a projection the core owns (`F109`). The layout comes in
@@ -188,6 +197,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
       final settings = await widget.core.settings();
       _sort = settings.device.noteSort;
       _layout = settings.device.noteLayout;
+      _settingsRead = true;
     } on Object {
       if (mounted) setState(() => _couldNotStart = true);
       return;
@@ -717,8 +727,10 @@ class _NotesListScreenState extends State<NotesListScreen> {
 
   /// The sort sheet: the core stores the sort chosen, and the view is
   /// re-opened under it, because a view's sort is fixed when it opens.
-  /// The sort already in force writes nothing and re-opens nothing.
+  /// The sort already in force writes nothing and re-opens nothing, and
+  /// before the settings are read the control does nothing at all.
   Future<void> _chooseSort() async {
+    if (!_settingsRead) return;
     final chosen = await showSortOrderSheet(context, inForce: _sort);
     if (chosen == null || chosen == _sort) return;
     try {
@@ -734,9 +746,10 @@ class _NotesListScreenState extends State<NotesListScreen> {
   }
 
   /// The column toggle: the core stores the other layout, and the list
-  /// is drawn in it once stored, as the sort is.
+  /// is drawn in it once stored, as the sort is. A tap before the
+  /// settings are read, or while a layout is being stored, is ignored.
   Future<void> _toggleLayout() async {
-    if (_storingLayout) return;
+    if (!_settingsRead || _storingLayout) return;
     final chosen = switch (_layout) {
       core.NoteLayout.grid => core.NoteLayout.list,
       core.NoteLayout.list => core.NoteLayout.grid,
@@ -758,6 +771,10 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// A destination from the drawer: the view is closed and another
   /// opened under its filter. No route is pushed.
   ///
+  /// Before the settings are read the destination is only recorded —
+  /// the title and the drawer's mark — and [_start] opens it under the
+  /// device's sort once the read answers.
+  ///
   /// The trash's actions are made on entering it and disposed on
   /// leaving it: a reply that lands after the trash went says nothing.
   Future<void> _show(NotesDestination destination) async {
@@ -767,6 +784,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
       _showing = destination;
       if (destination.isTrash) _trash = _enterTheTrash();
     });
+    if (!_settingsRead) return;
     await _view.showAnother(sort: _sort, filter: destination.filter);
   }
 
