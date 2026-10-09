@@ -331,10 +331,23 @@ What one editor operation costs: the whole operation on a 200-byte, a
 40-byte commit under each journal and synchronous pair, which is what
 says the wait is per transaction rather than per byte; what emptying the
 write-ahead log costs, which a pass pays and a keystroke does not; and
-what a typed character adds to the stored snapshot, typed in sequence at
-one caret and scattered across the note. It prints and asserts nothing,
-so it is `#[ignore]`d and `--nocapture` is what makes the numbers
-visible.
+what a typed character costs the account. That last arm prints the
+stored snapshot's growth for 200 characters typed in sequence and
+scattered, as first measured; then, for four ways of typing (in
+sequence, scattered, a word at a time at scattered places, typed then
+backspaced), what one character adds to the stored form, the state
+alone, the checkpoint a pass seals and the padded deltas, through a
+device and the fake server for 2,000 characters and in a document alone
+for 20,000; how much of the stored form is history and how much of that
+the changes themselves cost; a day of one note as the server saw it; a
+day, a month and ninety days of 2,000 characters a day typed outright;
+and how many characters each pattern types before its checkpoint
+reaches the server's row limit
+([`sync.md`](../core/doc/architecture/sync.md#ninety-days-of-typing-keep-a-note-under-the-row-limit-and-a-list-only-just)).
+Its byte figures do not depend on the host's load; the device rows move
+by about 1% with the peer id a device draws. The whole run takes three
+to six minutes. It prints and asserts nothing, so it is `#[ignore]`d and
+`--nocapture` is what makes the numbers visible.
 
 **`--test-threads=1` is not optional.** Run in parallel the cases stall
 each other and every number moves by up to a factor of two — which is
@@ -342,7 +355,8 @@ how the preparation that produced these first nearly mis-attributed the
 whole finding. Release, because a debug Loro is a different document
 library. Run it when the storage layer, the merge on an edit or the
 document encoding changes, and write the new numbers onto the page
-above.
+above; the character's cost goes on `sync.md`, and is due again when the
+horizon, the checkpoint rule, the padding or the CRDT version changes.
 
 ```sh
 cd core && cargo test --release -p keepclone-sync \

@@ -642,6 +642,178 @@ row due, queued, held or waiting, is left for a later pass: compaction
 reopens the document, which empties a session's undo, and an outbox row
 exports from a version the compacted document must still hold.
 
+## Ninety days of typing keep a note under the row limit, and a list only just
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/pass.rs
+    - core/crates/keepclone-document/src/loro/document.rs
+```
+
+Until a change is ninety days old, every checkpoint of its note carries
+it, so a typed character is in the checkpoint twice: as text, and as
+the change that typed it. The server refuses a row longer than
+1,048,576 characters of `content_json` (`content_too_large`), and the
+device then holds that row for good, so the note stops reaching other
+devices. Nothing copies a note grown large yet (ADR-0039, "Cost
+accepted"). With 2,000 characters a day into one note, ninety days put
+a journal's checkpoint at 51% of the limit and a list's at 94%; the
+list reaches the limit after about 101 days. A longer horizon, or fewer
+keystrokes merged into one change, brings that day closer.
+
+The figures come from `what_a_typed_character_adds_to_the_stored_note`
+in `editor_write_cost.rs`, run by its row in
+[`doc/toolbox.md`](../../../doc/toolbox.md), and were taken on
+2026-10-10; they hold for the Loro version `core/Cargo.lock` pins.
+Characters are drawn at
+random from printable ASCII, so nothing compresses them; seven
+keystrokes a second; a 200-byte note to start from. The largest
+document one row carries is 769,989 bytes: framed, padded, sealed and
+encoded, that is 1,048,576 characters.
+
+**One character, in four places.** Bytes of the document for the first
+three, `content_json` characters for the sealed checkpoint and the
+deltas (characters and bytes are one number there: the envelope is
+ASCII, and `content_bytes` is its `octet_length`):
+
+```yaml
+measured: 2,000 characters through a device and the fake server, a pass
+          every five seconds of typing; then 20,000 typed into a document
+          alone, the second figure, to see whether the cost stays flat
+stored:   export_local(), what the device keeps
+state:    export_checkpoint(), the note with no history
+checkpoint: export_checkpoint_at(now - 90 days), what a pass seals
+deltas:   the delta rows the passes sealed, over the characters typed
+```
+
+| per typed character | stored | state | checkpoint | sealed | deltas | history |
+|---|---|---|---|---|---|---|
+| in sequence (a journal) | 2.22, 2.18 | 1.03, 1.01 | 2.31, 2.22 | 3.07, 2.97 | 21.6 | 49%, 53% |
+| scattered, one at a time | 7.14, 7.53 | 3.26, 3.38 | 7.21, 7.54 | 9.90, 10.07 | 24.5 | 53%, 55% |
+| a word of six, scattered (a list) | 3.78, 3.76 | 1.99, 1.95 | 3.86, 3.81 | 5.46, 5.15 | 23.1 | 45%, 48% |
+| typed, then backspaced | 1.59, 1.56 | 0.03, 0.00 | 1.82, 1.62 | 2.56, 2.29 | 42.3 | 86%, 98% |
+
+`history` is the share of the stored form that is not the state. The
+first measurement's 2.67 and 9.23 bytes were 200 characters, where the
+note's fixed part still shows; 2.2 and 7.1 to 7.5 are the slope.
+
+**What the history is made of.** The same keystrokes committed as one
+change instead of one change a second save 1.2 bytes a change typed in
+sequence, 1.8 to 2.1 for a list and 1.1 typed then deleted: 14% to 21%
+of the history. Scattered one at a time, they save nothing: there the
+history is each character's own operation, its id and its place, and
+not the change around it. So merging keystrokes harder could take at
+most a fifth off; the rest is the operations, and only a cut removes
+them. Deleted text keeps costing about 1.6 bytes a character until the
+horizon.
+
+**Flat, except where a caret wanders.** Typed in sequence, as a list or
+typed then deleted, the stored form moves by 2% or less between 2,000
+and 20,000 characters; the checkpoint falls a little (2.31 to 2.22,
+1.82 to 1.62) as its fixed part spreads over more characters.
+Scattered one at a time rises 5%, and a list's stored form rises from
+3.76 bytes a character at 20,000 to 3.97 at ninety days: a
+multiplication from 20,000 would have put its ninety-day checkpoint 7%
+too low. So the day, the month and ninety days are typed outright, not
+multiplied.
+
+**A delta costs its padding, not its typing.** Every delta the passes
+sealed was 941 characters: the 512-byte floor of
+[ADR-0041](../../../doc/adr/0041-note-payloads-are-padded.md), sealed
+and encoded. Five seconds of typing at seven keystrokes a second is 27
+characters a keystroke, whatever was typed, and slower typing pays more
+a character. The day's measured 21 to 24 is lower only because a pass
+that seals a checkpoint seals no delta.
+
+**A day, a month, ninety days.** 2,000 characters a day into one note,
+seven a second, one change a second; sealed figures in `content_json`
+characters:
+
+| profile | days | changes | stored B | state B | sealed checkpoint | of the limit | history | held at most | uploaded at most |
+|---|---|---|---|---|---|---|---|---|---|
+| journal | 1 | 286 | 4,946 | 2,486 | 7,085 | 1% | 50% | 28,340 | 116,241 |
+| journal | 30 | 8,572 | 131,118 | 60,616 | 180,483 | 17% | 54% | 721,932 | 3,408,113 |
+| journal | 90 | 25,715 | 391,924 | 180,665 | 535,469 | 51% | 54% | 2,141,876 | 10,214,595 |
+| list | 1 | 286 | 8,074 | 4,397 | 11,864 | 1% | 46% | 47,456 | 121,020 |
+| list | 30 | 8,572 | 233,057 | 120,641 | 317,016 | 30% | 48% | 1,268,064 | 3,544,646 |
+| list | 90 | 25,715 | 714,797 | 371,501 | 983,299 | 94% | 48% | 3,933,196 | 10,662,425 |
+
+`of the limit` is the sealed checkpoint over 1,048,576. The last two
+columns are bounds, not runs:
+
+```yaml
+held at most: 4 x the sealed checkpoint, plus one delta. The server
+              keeps three checkpoints (ADR-0040, Retention), each no
+              larger than the newest, and TailAsLargeAsCheckpoint seals a
+              checkpoint once the deltas after the newest weigh at least
+              as much as it, so the tail can pass the newest checkpoint
+              by up to one delta, 941 characters. The column leaves that
+              delta out; it changes no verdict
+uploaded at most: 2 x the deltas (one per five seconds of typing, 941
+              characters each) + one checkpoint. A checkpoint is sealed
+              only after deltas of its own weight, so no more
+              checkpoint than delta goes up, and one more at most
+measured, one day through a device (two runs):
+  journal: uploaded 88,630 and 83,169; held 19,037 and 22,806, 2.7 and
+           3.2 checkpoints; 12 or 11 checkpoints and 46 or 47 deltas
+           for 58 passes
+  list:    uploaded 90,933; held 32,197, 2.7 checkpoints; 9
+           checkpoints and 49 deltas for 58 passes
+```
+
+Each pass sealed one row of the note, so no delta carried more than
+five seconds of typing. Past the horizon a checkpoint is the state plus
+ninety days of history, and the stored form of a note a shell keeps
+open keeps all of it. After ninety days of the profile the stored form
+is 392 KB for a journal and 715 KB for a list, 25,715 changes either
+way: what a keystroke's write rewrites
+([`storage.md`](storage.md#what-a-keystroke-waits-for)) and what
+opening the note decodes.
+
+**Characters typed before the checkpoint reaches the row limit.** Inside
+the horizon the checkpoint grows by its own slope; past it, by the
+state's, on top of ninety days of history:
+
+```yaml
+journal:  550,908 characters, 275 days of the profile
+list:     202,843 characters, 101 days
+scattered one at a time: 102,097 characters, 51 days; read from 20,000
+          typed, and its cost rises with the note, so sooner
+typed then deleted: never; past the horizon its checkpoint stays put
+```
+
+Google Keep stops a note at about 20,000 characters, so a note this
+large exists only here; what Keep's heaviest notes look like is the
+last row, a short note edited for a long time, and that one never
+reaches the limit.
+
+**Against the follow-up bars.** Neither is met, and nothing was filed.
+
+```yaml
+A - ninety days of either profile puts a checkpoint past the row
+    limit (a bug in v2.1): not met. The list is at 94%, the journal at
+    51%
+B - one note holds more than 10 MiB on the server (a task with no
+    milestone): not met. At most 3.9 million characters for the list
+    after ninety days, 2.1 million for the journal
+```
+
+What the bars leave open is the list past day 101. At ninety days its
+history is 48% of its checkpoint, under half, so cutting history harder
+would not keep it under the limit for long: at 2.06 bytes a character,
+the state alone reaches the limit at about 373,000 characters, 187 days.
+Copying a note grown large (ADR-0039) is what would.
+
+The figures move by the peer id a device draws, about 1% and only in the
+rows through a device (typed then deleted stored 1.58 bytes a character
+in one run, 1.59 in another); the rows typed alone use one fixed peer
+and come out the same on every run. Typing alone skips the editor and
+writes each character with the document's own insert, which is what
+the editor writes for a character that is not a line break: ninety days
+of the journal through the editor stored 33 bytes more, of 391,924, and
+sealed the same checkpoint.
+
 ## A record's local bytes must keep its history
 
 ```yaml
