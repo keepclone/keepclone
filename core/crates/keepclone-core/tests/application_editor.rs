@@ -12,8 +12,8 @@ use keepclone_core::application::{
 };
 use keepclone_core::{Application, NoteOperation, SettingValue};
 use two_devices::{
-    CADENCE, Device, PNG_HEADER, Shell, TwoDevices, block_on, open_view, pass,
-    send, send_as, sync_as, transfer,
+    CADENCE, Device, PNG_HEADER, Shell, TwoDevices, attach, block_on,
+    open_view, pass, send, send_as, sync_as, transfer,
 };
 
 /// A note created, titled and left **open** — which is what a note a
@@ -1755,6 +1755,33 @@ fn a_hash_the_account_does_not_hold_is_its_own_refusal() {
         Reply::Refused {
             failure: Failure::BlobNotYetStored { hash },
         }
+    );
+}
+
+/// Bytes that hash to the address but do not open under this account's
+/// keys are their own refusal, about the picture and no note, and not
+/// `Internal`: a shell draws the picture as broken. The bytes are sealed
+/// under an epoch this device's keyring does not hold.
+#[test]
+fn a_picture_whose_bytes_do_not_open_is_its_own_refusal() {
+    let account = TwoDevices::new();
+    let mut rotated = account.device_with_a_newer_epoch();
+    let note_id = rotated.create_note().unwrap();
+    let hash = attach(&mut rotated, &note_id, 4, 3).hash;
+    block_on(rotated.transfer_pass()).unwrap();
+    assert!(account.server.blob(&hash).is_some(), "never uploaded");
+    let mut shell = account.shell();
+
+    let answered = send(&mut shell, Command::AttachmentBytes { hash });
+
+    assert!(
+        matches!(
+            answered,
+            Reply::Refused {
+                failure: Failure::PictureUnreadable { .. }
+            }
+        ),
+        "{answered:?}"
     );
 }
 

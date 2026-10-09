@@ -22,10 +22,19 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// asked for and none would ever close. Opening the editor is
     /// [`crate::application::Command::OpenNote`], and the shell sends it
     /// next.
+    ///
+    /// **A failure to create names no note**: the account mints the id
+    /// and returns none when it fails, so that refusal goes through the
+    /// list's mapping, which has no variant that carries a note id. A
+    /// `NoSuchNote` from reading another note while ranking this one is
+    /// a defect, and answers `Internal`.
     pub(super) fn create_note(&mut self) -> Reply {
         let note_id = match self.account.create_note() {
             Ok(note_id) => note_id,
-            Err(error) => return refused(error, ""),
+            Err(error) => {
+                let failure = refusal(error);
+                return Reply::Refused { failure };
+            }
         };
         match self.account.close_note(&note_id) {
             Ok(()) => Reply::NoteCreated { note_id },
