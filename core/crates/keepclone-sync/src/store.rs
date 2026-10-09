@@ -28,7 +28,9 @@
 //!                  kept sealed, by seq
 //! sync_waiting:    rows from the server whose import waits on history
 //!                  this device has not read yet, kept sealed, by seq;
-//!                  imported again whenever a row of their record applies
+//!                  imported again whenever a row of their record applies,
+//!                  and moved to the quarantine as missing their history
+//!                  if they still wait once a pull has drained the log
 //! sync_cursor:     one row: the cursor, when a pull last drained the
 //!                  log, and the account's state
 //! sync_notices:    a copy a fork made, until the shell acknowledges it
@@ -42,7 +44,7 @@ use keepclone_storage::rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::SyncError;
 use crate::header::RecordType;
-use crate::status::{AccountState, HoldReason};
+use crate::status::{AccountState, HoldReason, error_types};
 use crate::wire::{RowKind, StorageFigure};
 
 pub struct RecordRow {
@@ -725,6 +727,9 @@ pub fn quarantine(db: &Connection) -> Result<Vec<QuarantineRow>, SyncError> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Whether the quarantine holds any row of the record: this device lacks
+/// a row the account has, so no checkpoint of it is sealed and nothing
+/// may delete it here.
 pub fn is_quarantined(
     db: &Connection,
     record_id: &str,
@@ -732,6 +737,24 @@ pub fn is_quarantined(
     Ok(db.query_row(
         "SELECT EXISTS (SELECT 1 FROM sync_quarantine WHERE record_id = ?1)",
         params![record_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Whether the quarantine holds a row of the record that freezes it
+/// inbound and outbound: any held row but one missing its history. That
+/// one freezes only the checkpoint, which [`is_quarantined`] answers; a
+/// delta pushed or applied beside it lets the server delete nothing, and
+/// later rows need not wait behind a row that may never apply (ADR-0024's
+/// 2026-10-09 revision).
+pub fn is_frozen_by_quarantine(
+    db: &Connection,
+    record_id: &str,
+) -> Result<bool, SyncError> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sync_quarantine \
+             WHERE record_id = ?1 AND error_type <> ?2)",
+        params![record_id, error_types::MISSING_HISTORY],
         |row| row.get(0),
     )?)
 }
@@ -779,16 +802,42 @@ pub fn waiting_rows_of(
         "SELECT seq, record_id, client_change_id, kind, envelope \
          FROM sync_waiting WHERE record_id = ?1 ORDER BY seq",
     )?;
-    let rows = statement.query_map(params![record_id], |row| {
-        Ok(SealedRow {
-            seq: row.get(0)?,
-            record_id: row.get(1)?,
-            client_change_id: row.get(2)?,
-            kind: row.get(3)?,
-            envelope: row.get(4)?,
-        })
-    })?;
+    let rows = statement.query_map(params![record_id], sealed_from)?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Every waiting row whose history no row the server holds will carry,
+/// oldest first, read after a pull that drained the log: a row of a
+/// record that holds a quarantined row is left out, since the held row
+/// may be what carries it, and so is a row of a record owing a fetch,
+/// which brings the record's rows again.
+pub fn rows_missing_history(
+    db: &Connection,
+) -> Result<Vec<SealedRow>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT seq, record_id, client_change_id, kind, envelope \
+         FROM sync_waiting AS waiting \
+         WHERE NOT EXISTS (SELECT 1 FROM sync_quarantine AS held \
+                 WHERE held.record_id = waiting.record_id) \
+             AND NOT EXISTS (SELECT 1 FROM sync_records AS record \
+                 WHERE record.record_id = waiting.record_id \
+                     AND record.refetch_due = 1) \
+         ORDER BY seq",
+    )?;
+    let rows = statement.query_map([], sealed_from)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn sealed_from(
+    row: &Row<'_>,
+) -> keepclone_storage::rusqlite::Result<SealedRow> {
+    Ok(SealedRow {
+        seq: row.get(0)?,
+        record_id: row.get(1)?,
+        client_change_id: row.get(2)?,
+        kind: row.get(3)?,
+        envelope: row.get(4)?,
+    })
 }
 
 pub fn is_waiting(db: &Connection, record_id: &str) -> Result<bool, SyncError> {

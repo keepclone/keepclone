@@ -424,10 +424,10 @@ fn a_delete_over_a_row_held_in_the_quarantine_is_refused() {
     assert!(live(&account, &id), "{:?}", account.server.rows_of(&id));
 }
 
-/// A row waiting on history this device has not read sits below a row
-/// it applied: the delete names a seq below the waiting one, and the
-/// server refuses. Named after the applied row alone, it would purge the
-/// waiting one.
+/// A row waiting on history no row carries is held as missing it once the
+/// pull drains, and sits below a row the device applied: the delete
+/// names a seq below the held one, and the server refuses. Named after
+/// the applied row alone, it would purge the held one.
 #[test]
 fn a_delete_over_a_row_waiting_below_an_applied_one_is_refused() {
     let account = Account::new();

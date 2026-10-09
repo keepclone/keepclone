@@ -11,7 +11,8 @@
 //!                            cursor in one transaction; a note behind the
 //!                            horizon forks; once drained, a note a
 //!                            rejoin's re-read never named ends as a
-//!                            tombstone ends it
+//!                            tombstone ends it, and a row still
+//!                            waiting on its history is held
 //! 5 fetch                    every row the server holds of a note a fork
 //!                            reset, and of a record whose delete step 3
 //!                            had refused
@@ -583,6 +584,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let drained = page.snapshots.is_empty();
         if drained {
             self.settle_the_reread()?;
+            self.hold_rows_missing_history()?;
         }
         // A page that does not move the cursor would be asked for
         // forever; the server advances it even past an empty page.
@@ -707,6 +709,25 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             self.pass_moved.received.saturating_add(count);
         self.received_records.extend(ended);
         Ok(())
+    }
+
+    /// The log has been read to its end: a row still waiting on its
+    /// history builds on one no row the server holds will carry, and is
+    /// held (`apply.rs`). One transaction, only on a drained pull, after
+    /// the re-read is settled: a read cut off part-way may not yet have
+    /// reached the row that releases it.
+    fn hold_rows_missing_history(&mut self) -> Result<(), SyncError> {
+        let reader = Reader {
+            keyring: &self.keyring,
+            app_version: &self.config.app_version,
+            now_millis: self.clock.now_millis(),
+            settings_id: &self.settings_id,
+            peer: self.peer,
+            note_rows: &self.note_rows,
+            open_records: &self.open_records,
+        };
+        self.storage
+            .transaction(|db| reader.hold_rows_missing_history(db))
     }
 
     fn finish_pull(&mut self) -> Result<(), SyncError> {

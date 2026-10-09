@@ -110,7 +110,9 @@ sync_outbox:     sealed rows in the order they were sealed: kind,
 sync_quarantine: rows from the server that did not apply, by seq, with an
                  error type and the app version they failed in
 sync_waiting:    rows from the server whose import waits on history not
-                 read yet, sealed, by seq (step 0006)
+                 read yet, sealed, by seq (step 0006); one still waiting
+                 when a pull drains moves to sync_quarantine as
+                 missing-history
 sync_cursor:     one row: the cursor, the account's state, the app version
                  a 426 was seen in, when a pull last drained, and the
                  storage baseline read after an account_full refusal
@@ -161,7 +163,9 @@ SD  sync_pass
 
  1 retry quarantine   oldest first; a record's chain stops at its first
                       row that still does not apply; a released row that
-                      waits on history becomes a waiting row
+                      waits on history becomes a waiting row, unless it
+                      was held as missing-history: that one stays held
+                      and stops no chain
  2 send blob deletes  DELETE /attachment/blobs/{address} for each address
                       this device owes; first, so on a full account the
                       room a delete frees is free before the edit's
@@ -187,7 +191,8 @@ SD  sync_pass
                       record's waiting rows are imported again whenever a
                       row of it applies; every row but a tombstone clears
                       its record's rejoin mark, and a pull that drains
-                      ends each note still marked as a tombstone would;
+                      ends each note still marked as a tombstone would,
+                      then holds a row still waiting as missing-history;
                       a row of a record deleted here is dropped
  5 refetch            records:fetch every note a fork reset, and every
                       record whose delete was refused: that one is
@@ -431,6 +436,7 @@ trap:
     - core/crates/keepclone-sync/src/apply.rs
     - core/crates/keepclone-sync/src/store.rs
     - core/crates/keepclone-sync/src/seal.rs
+    - core/crates/keepclone-sync/src/pass.rs
 ```
 
 A checkpoint lets go only of what its writer had pulled, so a delta
@@ -489,12 +495,45 @@ a dropped row is its writer's to replay after its own rebuild, as a row
 let go is (ADR-0040;
 `a_rebuild_drops_a_row_waiting_beside_the_record_it_rebuilds`).
 
-**It is not a hold.** Nothing is wrong with it, and in the ordinary case
-its checkpoint arrives in the same drain: it holds none of its record's
-later rows behind it, freezes no outbox, and is not reported. What it
-forbids is a checkpoint of the record and a compaction, since this
-device's state lacks it while the cursor is past it ("A checkpoint is
-sealed only in a sync that pulled").
+**While it waits it is not a hold.** Nothing is wrong with it, and in
+the ordinary case its checkpoint arrives in the same drain: it holds none
+of its record's later rows behind it, freezes no outbox, and is not
+reported. What it forbids is a checkpoint of the record and a compaction,
+since this device's state lacks it while the cursor is past it ("A
+checkpoint is sealed only in a sync that pulled").
+
+**One still waiting once a pull has drained the log is held, as
+`missing-history`.** In a well-formed log none is: a delta waits because
+a checkpoint's compaction took what it builds on, and that checkpoint was
+stored above it in the same transaction, so the drain has read it. One
+still waiting builds on a row no checkpoint will carry: another client's
+delta pushed without its predecessor, the purge call naming a delta no
+checkpoint covers, or a server restored from an older backup. Left
+waiting, it would forbid the note's checkpoint for good with nothing on
+the sync screen, and turn every Delete forever into a delete the server
+refuses and a fetch that brings the row back to wait again.
+
+So the drained pull's last transaction, after the re-read is settled,
+moves every such row to the quarantine, stamped with the record type its
+header gives. Two are left waiting: a row whose record holds a
+quarantined row, since that row may be what carries the history (a
+checkpoint under a key epoch not held yet), and a row whose record owes a
+fetch, which brings the record's rows again. A pull cut off part-way
+moves nothing.
+
+Held, the row is reported, its remedy a report: no action of the
+person's brings the history back. Delete forever and the trash's sweep
+leave its note alone, and its delete names a seq below it, as for any
+held row. It freezes only what it froze while waiting, the checkpoint
+and the compaction: the record's later rows apply beside it and its
+outbox goes out, since a delta lets the server delete nothing (ADR-0024's
+2026-10-09 revision). The retry at each pass's start keeps it held while
+it still waits, and it stops no chain; one that applies is released as
+any held row is, so a checkpoint carrying its history releases it at the
+next pass (`a_row_missing_its_history_applies_once_a_checkpoint_carries_it`).
+A later row of the record that builds on it waits in `sync_waiting`,
+unreported, behind it, since its record already shows. Its arrival
+counted as received work; the move counts nowhere (ADR-0032 §4).
 
 ## A local edit's import never waits, and is refused if it does
 

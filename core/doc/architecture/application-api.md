@@ -345,8 +345,10 @@ days", below).
 
 Only the quarantine counts, not a row waiting on history: that history
 is fetchable, so the server's refusal and the fetch after it bring the
-note back whole. A held row that arrives after the tap is the server's
-to refuse, as for any restore not yet pulled.
+note back whole. A row still waiting once a pull has drained the log is
+held as `missing-history` (`sync.md`), and counts: no fetch brings what
+it builds on. A held row that arrives after the tap is the server's to
+refuse, as for any restore not yet pulled.
 
 ## What `Start` drops, and why a view has to be closed
 

@@ -342,9 +342,12 @@ fn remedy_of(rungs: &Rungs, update_required: bool, full: bool) -> Remedy {
     if full {
         return Remedy::FreeSpace;
     }
+    // A row missing its history came from another client, a purge or a
+    // restore from backup: nothing this person does brings it back.
     if rungs.rejected_permanently
         || says(error_types::MALFORMED_ENVELOPE)
         || says(error_types::MALFORMED_PAYLOAD)
+        || says(error_types::MISSING_HISTORY)
     {
         return Remedy::Report;
     }

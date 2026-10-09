@@ -5,7 +5,8 @@
 //! over is a row lost; a row this build cannot apply is kept sealed in
 //! the quarantine and tried again on every pass (ADR-0024). A record with
 //! a held row is frozen inbound — a later row of it is held behind it, so
-//! rows apply in the order they were written — and outbound, by the gate.
+//! rows apply in the order they were written — and outbound, by the gate;
+//! unless every row it holds is one missing its history, below.
 //!
 //! **A row waiting on its history is kept beside the document, never in
 //! it** (ADR-0040 r7). A delta that survived its record's checkpoint sits
@@ -14,10 +15,17 @@
 //! stored document is Loro's snapshot of what applied and drops a
 //! waiting import, so the sealed row goes to `sync_waiting` in the page's
 //! transaction and is imported again, in the same transaction, whenever
-//! a row of its record applies. It is not a hold: it freezes neither the
-//! record's later rows nor its outbox, and is not reported; it only keeps
-//! the record from being checkpointed or compacted here, since this
-//! device's state lacks it while the cursor is past it.
+//! a row of its record applies. While it waits it is not a hold: it
+//! freezes neither the record's later rows nor its outbox, and is not
+//! reported; it only keeps the record from being checkpointed or
+//! compacted here, since this device's state lacks it while the cursor is
+//! past it.
+//!
+//! **A row still waiting once a pull has drained the log is held as
+//! missing its history**: no row the server holds will carry what it
+//! builds on. It is reported, retried every pass, and keeps the record
+//! from being checkpointed or compacted, as it did while waiting; it
+//! freezes nothing else (ADR-0024's 2026-10-09 revision).
 //!
 //! **One row is let go rather than held**: an account record's row
 //! written against history a cut of that record has dropped. That is a
@@ -149,7 +157,7 @@ impl Reader<'_> {
             kind: row.kind.clone(),
             envelope: row.content_json.clone().unwrap_or_default(),
         };
-        if store::is_quarantined(db, &row.record_id)? {
+        if store::is_frozen_by_quarantine(db, &row.record_id)? {
             let behind = Unapplied {
                 error_type: error_types::BEHIND_A_HELD_VERSION,
                 record_type: None,
@@ -281,6 +289,12 @@ impl Reader<'_> {
     /// Every held row, oldest first; a record's chain stops at its first
     /// row that still does not apply. A released row that waits on
     /// history leaves the quarantine for the waiting rows.
+    ///
+    /// **A row held as missing its history stays held while it still
+    /// waits, and stops no chain.** Sent back to the waiting rows, the
+    /// next drained pull would hold it again, and the status would change
+    /// twice a pass for nothing; stopping the chain would hold behind it
+    /// the very row that may carry its history.
     pub fn retry_quarantine(
         &self,
         db: &Connection,
@@ -298,6 +312,10 @@ impl Reader<'_> {
                     store::release(db, held.seq)?;
                     row_applied(db, &sealed)?;
                     self.import_waiting(db, &held.record_id, resets)?
+                }
+                Read::Waiting { applied } if is_missing_history(&held) => {
+                    applied
+                        && self.import_waiting(db, &held.record_id, resets)?
                 }
                 Read::Waiting { applied } => {
                     store::release(db, held.seq)?;
@@ -325,6 +343,41 @@ impl Reader<'_> {
             }
         }
         Ok(())
+    }
+
+    /// After a pull that read the log to its end: every row still waiting
+    /// is held as missing its history, stamped with the record type its
+    /// header gives ([`store::rows_missing_history`] says which rows).
+    ///
+    /// In a well-formed log none is left by then. A delta waits because a
+    /// checkpoint's compaction took what it builds on, and that checkpoint
+    /// was stored above it in the same transaction, so the drain has read
+    /// it. One still waiting builds on a row no checkpoint will carry:
+    /// another client's, or one a purge or a restore from backup lost.
+    /// Held, it is reported and retried; it counts as no received work,
+    /// since its arrival already did.
+    pub(crate) fn hold_rows_missing_history(
+        &self,
+        db: &Connection,
+    ) -> Result<(), SyncError> {
+        for row in store::rows_missing_history(db)? {
+            let reason = Unapplied {
+                error_type: error_types::MISSING_HISTORY,
+                record_type: self.record_type_of(&row),
+            };
+            store::stop_waiting(db, row.seq)?;
+            store::hold_row(db, &self.held(&row, reason, None))?;
+        }
+        Ok(())
+    }
+
+    /// The record type a row's header gives; a waiting row opened once, so
+    /// it opens again unless the keyring changed meanwhile.
+    fn record_type_of(&self, row: &SealedRow) -> Option<RecordType> {
+        let body =
+            open_record(self.keyring, &row.record_id, &row.envelope).ok()?;
+        let (header, _) = header::split(&body).ok()?;
+        RecordType::from_wire(&header.record_type)
     }
 
     /// Opens a row and imports it into its record, and says what came of
@@ -425,6 +478,10 @@ fn refused(
         error_type,
         record_type,
     }))
+}
+
+fn is_missing_history(held: &QuarantineRow) -> bool {
+    held.error_type == error_types::MISSING_HISTORY
 }
 
 /// A held row as it was pulled, for reading it again.

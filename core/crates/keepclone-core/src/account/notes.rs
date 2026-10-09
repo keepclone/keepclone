@@ -803,7 +803,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// its fetch brings back would be held again, so it would be gone
     /// here until they apply. A row waiting on history does not count:
     /// the fetch after the refusal brings that history, and the note
-    /// back whole. The trash check comes first, so a note outside the
+    /// back whole. One still waiting after a drained pull is held as
+    /// missing its history, and counts: no fetch brings what it builds
+    /// on, so the refusal and the fetch would repeat on every tap. The
+    /// trash check comes first, so a note outside the
     /// trash answers [`DeletedForever::NotInTrash`] whatever it holds.
     ///
     /// [`SyncEngine::checked_write`]: keepclone_sync::SyncEngine::checked_write

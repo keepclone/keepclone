@@ -494,6 +494,13 @@ impl FakeServer {
         });
     }
 
+    /// The log loses the row at `seq` and keeps every other: what a
+    /// server restored from an older backup, or the purge call naming a
+    /// delta no checkpoint covers, does to a row a later one builds on.
+    pub fn lose_row(&self, seq: i64) {
+        self.0.borrow_mut().log.retain(|row| row.seq != seq);
+    }
+
     /// Every reason a pushed row was refused with, in order.
     pub fn refusals(&self) -> Vec<String> {
         self.0.borrow().refusals.clone()

@@ -1,8 +1,8 @@
 //! Notes through the engine: checkpoints cut at the horizon, a device's
 //! own history compacted, the copy a device behind the horizon makes, a
-//! delta read before the checkpoint it survived, a row of which only part
-//! applies, and the copy a device owing an edit of a note purged elsewhere
-//! makes.
+//! delta read before the checkpoint it survived, a row whose history the
+//! log lost, a row of which only part applies, and the copy a device owing
+//! an edit of a note purged elsewhere makes.
 #![allow(clippy::unwrap_used)]
 
 mod support;
@@ -628,10 +628,11 @@ fn a_surviving_delta_read_before_the_process_ended_waits_for_the_next() {
     seals_a_checkpoint_of(&account, &mut next, &id);
 }
 
-/// A delta whose predecessor was never pushed waits for good. While it
-/// does, the device's state lacks it and its cursor is past it, so the
-/// note is neither checkpointed nor compacted here; but the note is not
-/// frozen: its own edit still goes out, as a delta.
+/// A delta whose predecessor was never pushed waits for good, and is held
+/// as missing its history once the pull drains. While it is, the device's
+/// state lacks it and its cursor is past it, so the note is neither
+/// checkpointed nor compacted here; but the note is not frozen: its own
+/// edit still goes out, as a delta.
 ///
 /// The laptop's own checkpoint is sealed before the row arrives and
 /// stored after, so the note owes a compaction while the row waits.
@@ -676,7 +677,7 @@ fn a_row_waiting_on_its_history_neither_checkpoints_nor_compacts_its_note() {
     assert_eq!(rows.last().unwrap().kind.as_deref(), Some("delta"));
     let status = laptop.status();
     assert_eq!((status.queued, status.held.len()), (0, 0));
-    assert!(status.quarantined.is_empty());
+    held_for_missing_history(&mut laptop);
     let imported =
         SyncSurface::import(&mut laptop.stored_note(&id), &before_horizon);
     let kept_history = matches!(imported, Ok(outcome) if outcome.applied);
@@ -749,6 +750,145 @@ fn a_waiting_row_the_checkpoint_cannot_take_is_held_as_behind_it() {
     assert_eq!(held[0].error_type, error_types::BEHIND_CHECKPOINT);
     assert!(fresh.engine.fork_notices().unwrap().is_empty());
     assert_eq!(fresh.note_text(&id), "list milk eggs");
+}
+
+// ---- a row whose history the log lost (ADR-0024) -------------------------
+
+/// The phone writes `milk`, a checkpoint, which `reader` reads; then
+/// ` and` and ` eggs`, a delta each; and the log loses ` and`, as a server
+/// restored from an older backup does. ` eggs` builds on ` and`, which no
+/// row the server holds will ever carry.
+fn a_row_whose_history_is_lost<P: CheckpointPolicy>(
+    account: &Account,
+    reader: &mut Device<P>,
+) -> (Device<FirstRowOnly>, String) {
+    let mut phone = account.device().with_policy(FirstRowOnly);
+    let id = phone.create_note("milk");
+    phone.settle();
+    reader.pass();
+    phone.type_into(&id, " and");
+    phone.settle();
+    let lost = account.server.rows_of(&id).last().unwrap().seq;
+    phone.type_into(&id, " eggs");
+    phone.settle();
+    account.server.lose_row(lost);
+    (phone, id)
+}
+
+/// The one row the device holds, held as missing its history.
+fn held_for_missing_history<P: CheckpointPolicy>(device: &mut Device<P>) {
+    let held = device.status().quarantined;
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].error_type, error_types::MISSING_HISTORY);
+    assert_eq!(held[0].record_type, Some(RecordType::Note));
+}
+
+/// The pull drains with ` eggs` still waiting, so nothing the log holds
+/// will carry ` and`: the row is held, and the note reads as before.
+#[test]
+fn a_row_whose_history_the_log_lost_is_held_once_the_pull_drains() {
+    let account = Account::new();
+    let mut reader = account.device();
+    let (_phone, id) = a_row_whose_history_is_lost(&account, &mut reader);
+
+    reader.pass();
+
+    held_for_missing_history(&mut reader);
+    assert_eq!(reader.note_text(&id), "milk");
+}
+
+/// A device that never read `milk` reads only ` eggs`, of which nothing
+/// applies: no note is listed, and the row is held all the same.
+#[test]
+fn a_row_whose_history_is_lost_is_held_on_a_device_holding_nothing() {
+    let account = Account::new();
+    let mut phone = account.device().with_policy(FirstRowOnly);
+    let id = phone.create_note("milk");
+    phone.settle();
+    let first = account.server.rows_of(&id)[0].seq;
+    phone.type_into(&id, " eggs");
+    phone.settle();
+    account.server.lose_row(first);
+    let mut fresh = account.device();
+
+    fresh.pass();
+
+    held_for_missing_history(&mut fresh);
+    assert!(fresh.note_ids().is_empty(), "{:?}", fresh.note_ids());
+}
+
+/// The row freezes nothing but the checkpoint (ADR-0024's 2026-10-09
+/// revision): the reader's own edit reaches the account as a delta, and
+/// no outbox row of the note is held.
+#[test]
+fn an_edit_to_a_note_missing_history_reaches_the_account_as_a_delta() {
+    let account = Account::new();
+    let mut reader = account.device().with_policy(AlwaysCheckpoint);
+    let (_phone, id) = a_row_whose_history_is_lost(&account, &mut reader);
+    reader.pass();
+    let before = account.server.rows_of(&id).len();
+
+    reader.type_into(&id, " toast");
+    reader.settle();
+
+    let rows = account.server.rows_of(&id);
+    assert_eq!(rows.len(), before + 1, "the edit did not reach the account");
+    assert_eq!(rows.last().unwrap().kind.as_deref(), Some("delta"));
+    let status = reader.status();
+    assert_eq!((status.queued, status.held.len()), (0, 0));
+    held_for_missing_history(&mut reader);
+}
+
+/// The phone's checkpoint carries ` and`. It is not held behind the row
+/// missing it, so it applies as it arrives; the next pass's retry then
+/// applies the row, and the reader checkpoints the note again.
+#[test]
+fn a_row_missing_its_history_applies_once_a_checkpoint_carries_it() {
+    let account = Account::new();
+    let mut reader = account.device().with_policy(AlwaysCheckpoint);
+    let (phone, id) = a_row_whose_history_is_lost(&account, &mut reader);
+    reader.pass();
+    let mut phone = phone.with_policy(AlwaysCheckpoint);
+    phone.type_into(&id, " toast");
+    phone.settle();
+    let rows = account.server.rows_of(&id);
+    assert_eq!(rows.last().unwrap().kind.as_deref(), Some("checkpoint"));
+
+    reader.pass();
+    reader.pass();
+
+    assert!(reader.status().quarantined.is_empty());
+    assert_eq!(reader.note_text(&id), "milk and eggs toast");
+    seals_a_checkpoint_of(&account, &mut reader, &id);
+}
+
+/// The checkpoint ` jam` waits on is sealed under a key epoch the fresh
+/// device does not hold yet. It is held, and may be what carries the
+/// history ` jam` waits on, so ` jam` is not taken for a row whose
+/// history is lost; once the key arrives both apply.
+#[test]
+fn a_row_waiting_on_a_held_checkpoint_is_not_held_as_missing_history() {
+    let account = Account::new();
+    let (mut phone, id) = a_note_on_the_phone(&account);
+    let newer = rotated(&account.keyring);
+    phone.engine.set_keyring(newer.clone()).unwrap();
+    let mut tablet = account.device();
+    let mut phone =
+        race_a_checkpoint(&account, phone, &mut [(&mut tablet, " jam")], &id);
+    let mut fresh = account.device();
+    fresh.pass();
+    let held = fresh.status().quarantined;
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].error_type, error_types::UNDECRYPTABLE_ENVELOPE);
+
+    fresh.engine.set_keyring(newer).unwrap();
+
+    phone.pass();
+    let whole = phone.note_text(&id);
+    for word in ["list", " milk", " eggs", " jam"] {
+        assert!(whole.contains(word), "{whole}");
+    }
+    holds_whole(&mut fresh, &id, &whole);
 }
 
 // ---- a row of which part applies and the rest waits ---------------------
@@ -948,6 +1088,10 @@ fn a_row_applied_in_part_on_a_blank_document_waits_for_its_checkpoint() {
     let sealed = sealed_row(keyring, &id, RecordType::Note, &checkpoint);
     account.server.inject(&id, "checkpoint", &sealed);
 
+    // The first pull drained with ` jam` still waiting, so it is held as
+    // missing its history: the checkpoint applies in this pass, and the
+    // held row at the next one's retry.
+    fresh.pass();
     fresh.pass();
 
     let whole = fresh.note_text(&id);

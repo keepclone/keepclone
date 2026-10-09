@@ -20,7 +20,8 @@ SyncEngine::sync_pass()
   3. pull to drain      -> apply each row or hold it; the cursor persisted
                            with each page's effects; a note behind the
                            horizon forks; a row of a record deleted here
-                           is dropped
+                           is dropped; once drained, a row still waiting
+                           on its history is held
   4. refetch            -> the rows of every note a fork reset, and of
                            every record whose delete was refused
   5. account records    -> a losing labels or devices record merged into
@@ -110,8 +111,10 @@ cursor only moves forward, so a row passed over is a row lost. A row this
 device cannot open — no key for its epoch, a suite it does not implement —
 and one it opens but cannot read — a `type` it does not know, a `min_read`
 above its generation, bytes its document refuses — are kept sealed in a
-quarantine keyed by `seq`. A later row of the same record is held behind
-it, so rows apply in the order they were written, and every pass retries
+quarantine keyed by `seq`. So is a row whose import still waits on its
+history once a pull has drained the log: no row the server holds will
+carry it. A later row of the same record is held behind any other held
+row, so rows apply in the order they were written, and every pass retries
 the quarantine before it pulls, which is what makes a keyring arriving or
 an upgrade repair the account with nothing to press. A failure that is not
 a row — a database that refuses a write — ends the pass as an error
@@ -124,7 +127,9 @@ or holds it with a typed reason:
 
 ```yaml
 frozen-by-quarantine:  a row of the record from the server is held, so this
-                       device's state lacks something the account has
+                       device's state lacks something the account has; a
+                       row held as missing its history freezes no outbox
+                       row (ADR-0024's 2026-10-09 revision)
 needs-a-newer-writer:  the record's newest applied row asks for a newer
                        writer (min_write above this build's generation,
                        ADR-0026)

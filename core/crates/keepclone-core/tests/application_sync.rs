@@ -18,10 +18,10 @@ use keepclone_core::application::{
 use keepclone_core::{Application, SettingValue};
 use two_devices::{
     CADENCE, DAY, PNG_HEADER, Shell, TwoDevices, a_database_file, attach,
-    block_on, cards, checkpoint_on, create_label, create_note, label_names,
-    labels_events, lifecycle, open_view, pass, pass_ended, record_outcome,
-    schedule, send, send_as, status, status_events, sync, sync_as, titled_note,
-    transfer, transfer_as, transferred, type_body,
+    block_on, cards, checkpoint_on, create_label, create_note, ended,
+    label_names, labels_events, lifecycle, open_view, pass, pass_ended,
+    record_outcome, schedule, send, send_as, status, status_events, sync,
+    sync_as, titled_note, transfer, transfer_as, transferred, type_body,
 };
 
 /// The loop the schedule runs on, as `sync_scheduler.dart` ran it.
@@ -490,6 +490,89 @@ fn a_quarantined_row_nobody_could_read_is_systemic_and_alarms() {
     assert_eq!(answer.health, Health::Broken);
     assert_eq!(answer.severity, Severity::Systemic);
     assert_eq!(answer.loudness, Loudness::Alarm);
+}
+
+/// Another device writes a note and then changes it, a row each, and the
+/// account loses the first, as a server restored from an older backup
+/// does: a device that never read it reads only a change that builds on
+/// it, and waits on it for good.
+fn a_note_whose_first_row_the_account_lost(devices: &TwoDevices) {
+    let mut writer = devices.device();
+    let note_id = titled_note(&mut writer, "milk");
+    devices.clock.advance(CADENCE);
+    pass(&mut writer);
+    let first = devices.server.rows_of(&note_id)[0].seq;
+    type_body(&mut writer, &note_id, 0, "eggs");
+    devices.clock.advance(CADENCE);
+    pass(&mut writer);
+    devices.server.lose_row(first);
+}
+
+/// No action of the person's brings the history back: the row came from
+/// another client, a purge or a restore, and is worth a bug report.
+#[test]
+fn a_note_change_whose_history_is_lost_is_local_and_asks_for_a_report() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    a_note_whose_first_row_the_account_lost(&devices);
+
+    sync(&mut shell);
+
+    let answer = status(&mut shell);
+    assert_eq!(answer.quarantined_count, 1);
+    assert_eq!(answer.health, Health::Broken);
+    assert_eq!(answer.severity, Severity::Local);
+    assert_eq!(answer.loudness, Loudness::Warn);
+    assert_eq!(answer.remedy, Remedy::Report);
+    assert_eq!(answer.systemic_remedy, Remedy::None);
+}
+
+#[test]
+fn a_settings_change_missing_history_is_systemic_and_asks_for_a_report() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let mut writer = devices.device();
+    let settings_id = writer.settings_id().to_owned();
+    let theme = |value: &str| Some(SettingValue::Text(value.to_owned()));
+    writer.settings_set("theme", theme("dark")).unwrap();
+    devices.clock.advance(CADENCE);
+    pass(&mut writer);
+    let first = devices.server.rows_of(&settings_id)[0].seq;
+    writer.settings_set("theme", theme("light")).unwrap();
+    devices.clock.advance(CADENCE);
+    pass(&mut writer);
+    devices.server.lose_row(first);
+
+    sync(&mut shell);
+
+    let answer = status(&mut shell);
+    assert_eq!(answer.quarantined_count, 1);
+    assert_eq!(answer.severity, Severity::Systemic);
+    assert_eq!(answer.loudness, Loudness::Alarm);
+    assert_eq!(answer.remedy, Remedy::Report);
+    assert_eq!(answer.systemic_remedy, Remedy::Report);
+}
+
+/// The row stays held through every step of a pass that brings nothing:
+/// it never leaves the quarantine at the pass's start to be held again
+/// once its pull drains, which would flip the health twice a pass.
+#[test]
+fn a_change_missing_its_history_stays_held_through_every_step_of_a_pass() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    a_note_whose_first_row_the_account_lost(&devices);
+    sync(&mut shell);
+
+    let (_, mut events) = send_as(&mut shell, 2, Command::SyncPass);
+    let mut held = vec![status(&mut shell).quarantined_count];
+    while !ended(&events, 2) {
+        let Some(call) = shell.take_call() else { break };
+        events.extend(shell.arrived(block_on(call)));
+        held.push(status(&mut shell).quarantined_count);
+    }
+
+    assert!(held.len() >= 2, "no call was answered: {held:?}");
+    assert!(held.iter().all(|count| *count == 1), "{held:?}");
 }
 
 #[test]

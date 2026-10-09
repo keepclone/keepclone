@@ -446,11 +446,17 @@ fn records_with_queued_deltas(
     Ok(records)
 }
 
+/// Why the record's outbox rows may not go now, if at all. A row held as
+/// missing its history freezes no outbox row (ADR-0024's 2026-10-09
+/// revision): a delta lets the server delete nothing; no checkpoint of the
+/// record is sealed while the row is held or waits ([`Sealer::kind_for`]);
+/// and one sealed before it was read names a position below it, so the
+/// server's compaction leaves it.
 fn gate_hold(
     db: &Connection,
     record_id: &str,
 ) -> Result<Option<HoldReason>, SyncError> {
-    if store::is_quarantined(db, record_id)? {
+    if store::is_frozen_by_quarantine(db, record_id)? {
         return Ok(Some(HoldReason::FrozenByQuarantine));
     }
     let newest_min_write = store::record(db, record_id)?

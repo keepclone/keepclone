@@ -45,6 +45,14 @@ rationale:
       quarantining would turn a transient local fault into permanent
       per-record damage, so the owning domain declares the difference and
       the catch never widens.
+  - id: r6
+    kind: logical
+    claim: >-
+      A row whose history no row the server holds will carry may never
+      apply, so freezing its record would hold the person's edits and the
+      record's later rows for good. The only freeze it needs is the
+      checkpoint's: a checkpoint sealed without it would let the server
+      delete it, and a delta lets the server delete nothing.
 alternatives:
   - name: Skipping an unreadable record and advancing the cursor
     rejected_because: >-
@@ -58,6 +66,16 @@ alternatives:
     rejected_because: >-
       Per-record atomicity makes it unnecessary rather than merely
       unpleasant: a throw mid-apply leaves nothing behind to reset.
+  - name: Freezing a record whose row misses its history in both directions
+    rejected_because: >-
+      The person's edits to the note would stay on one device for as long
+      as the gap lasts, which may be for ever, to protect a row no delta
+      can delete (RFC003, option A).
+  - name: Leaving a row whose history never comes waiting, unreported
+    rejected_because: >-
+      The note lacks the change, every Delete forever is refused by the
+      server and the note comes back, and the sync screen says everything
+      is synced (RFC003, option C).
 refines: [ADR-0021, ADR-0018]
 depends_on: [ADR-0023]
 # Reverse edges are derived, never written:
@@ -65,6 +83,8 @@ depends_on: [ADR-0023]
 binds:
   - core/doc/architecture/sync.md
   - core/crates/keepclone-sync/src/apply.rs
+  - core/crates/keepclone-sync/src/seal.rs
+  - core/crates/keepclone-sync/src/store.rs
   - core/crates/keepclone-core/src/application/rows.rs
   - core/crates/keepclone-core/src/account/notes.rs
 detail:
@@ -346,3 +366,47 @@ lock — a device that syncs while locked reads nothing it cannot yet decrypt
   where the person saw it, as "What the user sees" asks. A row that
   arrives after the tap is the server's to refuse, and the note returns
   once its rows apply.
+
+- **2026-10-09** — **A row whose history no row carries is held, and
+  freezes only the checkpoint** (`B147`, RFC003's option B). A pulled
+  delta waits beside its record until the row carrying what it builds on
+  applies ([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
+  r7). In a well-formed log that row is read in the same drain. One still
+  waiting once a pull has drained the log builds on history the server no
+  longer has and no row will carry: another client's delta pushed without
+  its predecessor, the purge call naming a delta no checkpoint covers, or
+  a server restored from an older backup. Such a row is now held, with
+  the error type `missing-history`, so it is reported, with a report as
+  its remedy, and retried every pass like any held row (r6). Two parts of
+  §2's freeze are lifted for it, and only for it:
+
+  - **Outbound: its record's outbox rows are not held.** §2 holds them
+    because a checkpoint sealed without the held row would let the server
+    delete it (r3). No checkpoint of the record is sealed while this row
+    is held, as none was while it waited, and one sealed before the row
+    was read names a position below it. A delta lets the server delete
+    nothing. So the freeze stays where it protects the row, and the
+    person's edits to the note keep reaching their other devices; frozen,
+    they would stay on this one for as long as the gap lasts, which may
+    be for ever. The note is not shown read-only, since its edits go out.
+  - **Inbound: later rows of its record are not held behind it.** §4
+    keeps the chain so rows apply in the order they were written. This
+    row may never apply, and a chain stopped behind it would hold for
+    good the very checkpoint that may carry its history. Later rows apply
+    beside it; one that builds on it waits, as any row missing its
+    history does. The retry keeps it held while it still waits, and it
+    stops no chain.
+
+  **Delete forever stays refused** (the entry above). This device lacks
+  the held row, so the delete names a seq below it
+  ([ADR-0013](0013-deletion-via-tombstone-and-purge.md), `B182`); the
+  server refuses it, and the fetch after the refusal brings the row back
+  to wait again. Allowed, the note would leave and come back on every
+  tap, with no reason given; refused, the person is told why. The trash's
+  sweep, what a delete names and the sweep window's settings read also
+  read the row as held, since each asks whether this device lacks a row
+  the account has.
+
+  Every other error type keeps the whole freeze. One store read,
+  `is_frozen_by_quarantine`, leaves this one out, and it is the read the
+  gate and the inbound order use; `is_quarantined` reads every held row.

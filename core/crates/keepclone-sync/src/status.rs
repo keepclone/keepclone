@@ -180,6 +180,11 @@ pub mod error_types {
     /// behind makes a copy.
     pub const BEHIND_CHECKPOINT: &str = "behind-checkpoint";
     pub const BEHIND_A_HELD_VERSION: &str = "behind-a-held-version";
+    /// A pulled row still waiting on its history after a pull that read
+    /// the log to its end: no row the server holds carries what it builds
+    /// on. Its record is frozen only against a checkpoint, never inbound
+    /// or outbound (ADR-0024's 2026-10-09 revision).
+    pub const MISSING_HISTORY: &str = "missing-history";
     /// A push the server refused as a whole, naming no row.
     pub const REFUSED_WHOLE_REQUEST: &str = "refused-whole-request";
 }
