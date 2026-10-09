@@ -814,6 +814,44 @@ here or anywhere — unlocks silently with the keyboard down until a tap.
 A snackbar's Restore restores in place and keeps the editor open; the
 more sheet's Restore restores and leaves.
 
+### A locked note's fields turn read-only, not unselectable
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/note_body_field.dart
+    - mobile/lib/notes/editor/note_title_field.dart
+    - mobile/lib/notes/editor/widgets/checklist_row.dart
+    - mobile/lib/notes/editor/note_editor_screen.dart
+```
+
+A note in the trash takes no character, but a long press still
+selects its text and the toolbar's Copy still copies it. The same
+holds for every lock: the read and write locks (below) say so for
+their own cases. Two things keep it, and the code names neither:
+
+```yaml
+the fields:  the body, the title and each checklist row's text are
+             TextFields with readOnly set and
+             enableInteractiveSelection left unset. Flutter's default
+             keeps selection on. A field that ties it to readOnly
+             takes the selection away, and nothing else changes
+the screen:  _takingTaps answers a tap on a locked note with a
+             Listener, which never enters the gesture arena, so the
+             field's own long press and drag still select
+```
+
+`readOnly` alone is what keeps the typing out: a read-only field opens
+no connection to the keyboard, and its toolbar offers no Cut or Paste.
+
+**Why the text stays selectable:** a kept copy (ADR-0027) can hold
+text found nowhere else, and so can a note locked by a write the core
+would not store. Copying it out is the only way to keep it. Google
+Keep has neither, and does not let a trashed note's text be selected;
+this app differs on purpose (`doc/differences-from-keep.md`).
+`test/notes/editor/note_editor_trash_selection_test.dart` selects and
+copies in each of the three fields by a long press.
+
 ## A note gone from the account closes the editor
 
 ```yaml

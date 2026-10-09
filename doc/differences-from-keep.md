@@ -100,11 +100,14 @@ one. The maintainer judged Keep's result a bug and chose consistency on
 review of F097
 ([`document.md`](../core/doc/architecture/document.md), "Checkboxes").
 
-## A trashed or frozen note's text can be selected
+## A trashed or locked note's text can be selected
 
-Keep does not let you select the text of a trashed note. The current
-client keeps a selection range on a note it will not let you edit, so
-its text can be copied off the device: this app can have a conflict
-copy whose text is worth rescuing, which Keep never has. The editor's
-fields turn read-only there, not unselectable
-([`editor.md`](../mobile/doc/architecture/editor.md)).
+Keep does not let you select the text of a trashed note. This app lets
+you select and copy the text of a note it will not let you edit: one in
+the trash, or one it locked because it could not read the note again
+or could not store a change to it. Such a note can hold text worth
+copying out: a kept copy's (a note the sync made when two devices'
+edits could not be joined), or a change the app never stored. Keep has
+neither, so it has no need for this. The editor's fields turn
+read-only there, not unselectable
+([`editor.md`](../mobile/doc/architecture/editor.md#a-locked-notes-fields-turn-read-only-not-unselectable)).
