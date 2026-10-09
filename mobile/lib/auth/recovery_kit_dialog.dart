@@ -115,8 +115,13 @@ class _RecoveryKitDialogState extends State<_RecoveryKitDialog> {
   /// "Saved" rather than "Done": it records the person's answer, which
   /// is all anything can know — nothing here can tell whether the kit
   /// reached a safe place (`doc/recovery.md`).
+  ///
+  /// It leaves only if its own route is still the top one: back, or the
+  /// open phase ending, can pop the dialog while this awaits, and a
+  /// second pop would take the screen beneath.
   Future<void> _saveIt({required bool copyFirst}) async {
     final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
     final kit = _kit;
     if (kit == null || _leaving) {
       return;
@@ -137,7 +142,9 @@ class _RecoveryKitDialogState extends State<_RecoveryKitDialog> {
       // the account screen goes on saying the kit is not saved, which
       // is the honest answer.
     }
-    navigator.pop(true);
+    if (route != null && route.isCurrent) {
+      navigator.pop(true);
+    }
   }
 
   void _close() {

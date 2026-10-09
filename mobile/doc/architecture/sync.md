@@ -342,7 +342,10 @@ beneath both.
 A pushed route is **not** under `SyncRunning`: the navigator that pushes
 it is `MaterialApp`'s, above the phase. So the sync screen and the copy
 review are handed the presence as a constructor argument rather than
-reading it from their context.
+reading it from their context. Such a route still ends with the phase:
+the phase leaving `open` pops every route over the list
+(`mobile/doc/slices/app/app.md`), so the sync screen's countdown, which
+asks for the schedule every second, stops with its route.
 
 ## The copy the core kept
 

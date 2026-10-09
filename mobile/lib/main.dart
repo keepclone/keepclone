@@ -209,8 +209,24 @@ class _PhaseRouteState extends State<PhaseRoute> {
 
   void _followed(CoreEvent event) {
     if (event case CoreEvent_PhaseChanged(:final phase) when mounted) {
+      if (_phase is Phase_Open && phase is! Phase_Open) {
+        _closeWhatIsOverTheNotes();
+      }
       setState(() => _phase = phase);
     }
+  }
+
+  /// Pops every route pushed over the open phase — a page, a dialog or a
+  /// sheet — back to this one, as the account screen's own sign-out
+  /// does.
+  ///
+  /// They sit on `MaterialApp`'s navigator, above this route and not
+  /// under it, so the swap below them ends none of them: the sync
+  /// screen would go on asking for the schedule, and an editor would
+  /// stay over the connect screen. Each answers its opener as
+  /// dismissed, and animates out over the new phase's screen.
+  void _closeWhatIsOverTheNotes() {
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   /// The account, from the list's drawer. The list pauses its view
@@ -274,7 +290,8 @@ class _PhaseRouteState extends State<PhaseRoute> {
   /// [SyncRunning] is the root of the phase and not a part of the list:
   /// it has to keep the timer going while the editor or the account is
   /// pushed over the list, and it has to stop when the phase leaves
-  /// `open`.
+  /// `open`. What is pushed over the list is not under it, and ends with
+  /// the phase through [_closeWhatIsOverTheNotes].
   Widget _open() {
     _offerTheKit();
     return SyncRunning(

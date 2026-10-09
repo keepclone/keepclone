@@ -145,6 +145,31 @@ void main() {
     ).equals(1);
   });
 
+  testWidgets('a change that lands after the screen was closed from '
+      'outside leaves the screen beneath', (tester) async {
+    final screen = await _pump(tester, overAPage: true);
+    await _type(tester, 'New passphrase', 'correct horse');
+    await _type(tester, 'Repeat the new passphrase', 'correct horse');
+    screen.crossing.holdOpen = Completer<void>();
+    await tester.ensureVisible(find.text('Set passphrase'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Set passphrase'));
+    await tester.pump();
+
+    // What the open phase ending does to every route over it.
+    tester
+        .state<NavigatorState>(find.byType(Navigator))
+        .popUntil((route) => route.isFirst);
+    await tester.pump();
+    screen.crossing.holdOpen!.complete();
+    await tester.pumpAndSettle();
+
+    check(
+      screen.core.commands.whereType<Command_SetPassphrase>(),
+    ).length.equals(1);
+    expect(find.text(_beneath), findsOneWidget);
+  });
+
   group('what the account refuses', () {
     testWidgets('a wrong secret says so and changes nothing', (tester) async {
       await _pump(tester, hasOne: true, refusal: const Failure.wrongSecret());
@@ -242,6 +267,7 @@ Future<_Screen> _pump(
   bool hasOne = false,
   Failure? reading,
   Failure? refusal,
+  bool overAPage = false,
 }) async {
   final crossing = _Crossing();
   final core = FakeCoreClient(
@@ -259,11 +285,26 @@ Future<_Screen> _pump(
       _ => const Reply.done(),
     },
   );
-  await CoreHarness(
-    core: core,
-  ).pump(tester, (core) => PassphraseScreen(core: core, crossing: crossing));
+  final harness = CoreHarness(core: core);
+  final passphrase = PassphraseScreen(core: core, crossing: crossing);
+  if (!overAPage) {
+    await harness.pump(tester, (_) => passphrase);
+    return _Screen(core, crossing);
+  }
+  await harness.pump(tester, (_) => const Scaffold(body: Text(_beneath)));
+  unawaited(
+    tester
+        .state<NavigatorState>(find.byType(Navigator))
+        .push(MaterialPageRoute<void>(builder: (_) => passphrase)),
+  );
+  await tester.pumpAndSettle();
   return _Screen(core, crossing);
 }
+
+/// What the first route says, under the screen pushed over it as the
+/// account screen pushes it, so a pop that goes one route too far has a
+/// page to take.
+const _beneath = 'the account';
 
 /// Taps a control the form may have scrolled past: this screen says
 /// what a passphrase is for above its fields, and the button is below

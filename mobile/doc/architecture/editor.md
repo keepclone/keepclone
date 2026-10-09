@@ -1053,9 +1053,9 @@ refusal's, or the core's when the first read met trouble — and Delete
 sends nothing: no trash window is read and no question is asked. Back
 is the way out, and it discards a new note unread (the section on a
 new note's pictures). The account being gone
-does not close the editor here; in-app sign-out already pops every
-route, and an editor left over the connect screen by the server's drop
-is `B069`'s.
+does not close the editor here: the phase leaving `open` pops every
+route over the list, the editor with it, whether the person signed out
+here or the server dropped the device (`mobile/doc/slices/app/app.md`).
 
 ## A way out leaves on its first use, and throws nothing, when the core does not answer
 
@@ -1202,16 +1202,23 @@ a pick out when Delete is answered:
                             replaces it ("Back waits for the pick the
                             person made", above)
 a sign-out's pop while the Trash is out:
-                            cannot happen. The account screen's
-                            popUntil(isFirst), after its SignOut
-                            answers, can close an editor opened while
-                            the sign-out ran (back during it is not
-                            stopped). But the core runs SignOut to its
-                            end before it takes another command
-                            (session.rs: SignOut does not park), so
-                            the TrashWindow Delete asks first waits
-                            behind it, and no Trash is out when the
-                            pop comes
+                            cannot happen. The phase leaving open,
+                            and the account screen's popUntil(isFirst)
+                            after its SignOut answers, can close an
+                            editor opened while the sign-out ran (back
+                            during it is not stopped). But the core
+                            runs SignOut to its end before it takes
+                            another command (session.rs: SignOut does
+                            not park), so the TrashWindow Delete asks
+                            first waits behind it, and no Trash is out
+                            when the pop comes
+the server's drop while the Trash is out:
+                            the phase leaving open pops the editor,
+                            and the core answers the Trash NoAccount
+                            during the exit animation; the trash pops
+                            nothing more, since its route is no longer
+                            the current one, and offers nothing to
+                            undo. Delete forever leaves the same way
 dismissal:                  the list's rules — it replaces whatever is
                             up, persist: false so it goes by itself
 ```

@@ -1827,6 +1827,32 @@ void main() {
       expect(find.text(_trashNotice), findsOneWidget);
     });
 
+    testWidgets('a Delete forever landing as the editor is closed from '
+        'outside leaves the screen beneath', (tester) async {
+      final note = _Note(body: 'milk', trashedAt: 1);
+      final gate = _Gate(note.client)..holdsDeleteForever = true;
+      final pops = _Pops();
+      await _pumpPushed(tester, note, core: gate, pops: pops);
+      await _openTheMoreSheet(tester);
+      await tester.tap(find.text('Delete forever'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pump();
+      final before = pops.count;
+
+      // What the open phase ending does to every route over it.
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .popUntil((route) => route.isFirst);
+      await tester.pump();
+      gate.release();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text('write a note'), findsOneWidget);
+      check(pops.count - before).equals(1);
+    });
+
     testWidgets('a Trash the core refuses is followed by no notice', (
       tester,
     ) async {
@@ -2503,25 +2529,29 @@ final class _Note {
   }
 }
 
-/// The shared fake with its reads of the note, or its `Trash`, held
-/// back, so a test can look at the frames before the answer lands.
+/// The shared fake with its reads of the note, its `Trash` or its
+/// `DeleteForever` held back, so a test can look at the frames before
+/// the answer lands.
 final class _Gate implements CoreClient {
   _Gate(this.inner);
 
   final FakeCoreClient inner;
   var holdsReads = false;
   var holdsTrash = false;
+  var holdsDeleteForever = false;
   final _gates = <Completer<void>>[];
 
   bool _holds(Command command) => switch (command) {
     Command_Note() => holdsReads,
     Command_Trash() => holdsTrash,
+    Command_DeleteForever() => holdsDeleteForever,
     _ => false,
   };
 
   void release() {
     holdsReads = false;
     holdsTrash = false;
+    holdsDeleteForever = false;
     for (final gate in _gates) {
       gate.complete();
     }

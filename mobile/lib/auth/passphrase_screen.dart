@@ -166,12 +166,17 @@ class _PassphraseScreenState extends State<PassphraseScreen> {
   /// Every failure here is one a person can act on from where they are
   /// — a wrong secret by retyping it, an unreachable server by trying
   /// later — so none of them navigates away.
+  ///
+  /// It leaves only if its own route is still the top one: back, or the
+  /// open phase ending, can pop it while the change is out, and a
+  /// second pop would take the screen beneath.
   Future<void> _changing(
     Future<void> Function() change, {
     required String done,
   }) async {
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
     setState(() {
       _busy = true;
       _said = null;
@@ -193,7 +198,9 @@ class _PassphraseScreenState extends State<PassphraseScreen> {
     }
     setState(() => _busy = false);
     messenger.showSnackBar(SnackBar(content: Text(done)));
-    navigator.pop();
+    if (route != null && route.isCurrent) {
+      navigator.pop();
+    }
   }
 
   void _stopWith(String sentence) {

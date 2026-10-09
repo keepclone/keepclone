@@ -1269,6 +1269,41 @@ void main() {
       ).equals(2);
     });
 
+    testWidgets('Keep the copy landing as the review is closed from outside '
+        'leaves the page beneath', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+      world.replies.holdNext(const Command.keepCopyContent(copyId: 'copy-1'));
+      await world.choose(tester, keepTheCopyLabel);
+
+      await _closeFromOutsideAndRelease(tester, world);
+
+      expect(find.byType(CopyReviewScreen), findsNothing);
+      expect(find.byType(Scaffold), findsOneWidget);
+      expect(find.text(copyMovedToTrash), findsOneWidget);
+    });
+
+    testWidgets('a notice found dealt with as the review is closed from '
+        'outside leaves the page beneath', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+      world.notices = const [];
+      world.replies.holdNext(const Command.keepCopyContent(copyId: 'copy-1'));
+      await world.choose(tester, keepTheCopyLabel);
+
+      await _closeFromOutsideAndRelease(tester, world);
+
+      expect(find.byType(CopyReviewScreen), findsNothing);
+      expect(find.byType(Scaffold), findsOneWidget);
+      expect(find.text(_dealtWithSentence), findsOneWidget);
+    });
+
     testWidgets('a refusal of Keep both after the review was left is said '
         'on the page beneath', (tester) async {
       final world = _World(
@@ -1291,6 +1326,21 @@ void main() {
 }
 
 const _dealtWithSentence = 'This copy has already been dealt with.';
+
+/// Pops the review as the open phase ending pops every route over it,
+/// and lets the held reply land one frame later, while the review is
+/// still animating out and so still mounted.
+Future<void> _closeFromOutsideAndRelease(
+  WidgetTester tester,
+  _World world,
+) async {
+  tester
+      .state<NavigatorState>(find.byType(Navigator))
+      .popUntil((route) => route.isFirst);
+  await tester.pump();
+  await world.replies.release(tester);
+}
+
 const _signedOutSentence = 'This device is no longer signed in to the account.';
 
 /// Each way out of the review and the notes that draw it.

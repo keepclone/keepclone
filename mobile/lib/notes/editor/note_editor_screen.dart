@@ -1026,8 +1026,14 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// cannot read yet, is said over the screen beneath, through the
   /// messenger taken before the question: a delete that did nothing must
   /// not look like one that worked.
+  ///
+  /// It pops only its own route, as the trash does: one popped while the
+  /// delete was out — the open phase ending pops every route over it —
+  /// is still mounted through its exit animation.
   Future<void> _confirmDeleteForever() async {
     final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
     final going = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
@@ -1047,7 +1053,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     if (going ?? false) {
       final answer = await _editor.deleteForever();
       if (mounted && !_closingGone) {
-        Navigator.of(context).pop();
+        if (route != null && route.isCurrent) navigator.pop();
         switch (answer) {
           case WayOutAnswer.notAnswered:
             sayItWasNotDeleted(messenger);

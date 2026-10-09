@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:checks/checks.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/account_screen.dart';
@@ -222,6 +223,27 @@ void main() {
       ).equals(1);
     });
 
+    testWidgets('a save that lands after its dialog was closed from '
+        'outside leaves the screen beneath', (tester) async {
+      final held = Completer<void>();
+      _clipboardOf(tester, until: held.future);
+      await _pump(tester, overAPage: true);
+      await tester.tap(find.text('Recovery kit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Copy and close'));
+      await tester.pump();
+
+      // What the open phase ending does to every route over it.
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .popUntil((route) => route.isFirst);
+      await tester.pump();
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text(_beneath), findsOneWidget);
+    });
+
     testWidgets('a kit that will not open says so, and closes', (tester) async {
       await _pump(tester, crossing: _ThrowingCrossing());
       await tester.tap(find.text('Recovery kit'));
@@ -369,6 +391,7 @@ Future<FakeCoreClient> _pump(
   bool alreadyRestored = false,
   bool unavailable = false,
   SecretCrossing crossing = const _Crossing(),
+  bool overAPage = false,
 }) async {
   final core = FakeCoreClient(
     answering: (command) => switch (command) {
@@ -406,8 +429,29 @@ Future<FakeCoreClient> _pump(
       _ => const Reply.done(),
     },
   );
-  await CoreHarness(
-    core: core,
-  ).pump(tester, (core) => AccountScreen(core: core, crossing: crossing));
+  final harness = CoreHarness(core: core);
+  if (!overAPage) {
+    await harness.pump(
+      tester,
+      (core) => AccountScreen(core: core, crossing: crossing),
+    );
+    return core;
+  }
+  await harness.pump(tester, (_) => const Scaffold(body: Text(_beneath)));
+  await _push(tester, AccountScreen(core: core, crossing: crossing));
   return core;
+}
+
+/// What the first route says, under the account screen pushed over it.
+const _beneath = 'the notes';
+
+/// [screen] pushed over the first route, as the list's drawer pushes the
+/// account, so a pop that goes one route too far has a page to take.
+Future<void> _push(WidgetTester tester, Widget screen) async {
+  unawaited(
+    tester
+        .state<NavigatorState>(find.byType(Navigator))
+        .push(MaterialPageRoute<void>(builder: (_) => screen)),
+  );
+  await tester.pumpAndSettle();
 }

@@ -314,14 +314,14 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
     bool Function(Failure failure) rereadOn = _never,
   }) async {
     setState(() => _acting = true);
-    final navigator = Navigator.of(context);
+    final leave = _popThisRouteOnly();
     final messenger = ScaffoldMessenger.of(context);
     try {
       await outcome();
     } on CoreRefused catch (refused) {
       final failure = refused.failure;
       if (failure is Failure_NoSuchNotice) {
-        return _leaveDealtWith(navigator, messenger, failure);
+        return _leaveDealtWith(leave, messenger, failure);
       }
       if (mounted && rereadOn(failure)) return _reread();
       return _refused(messenger, refusalSentenceFor(failure));
@@ -330,7 +330,7 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
     }
     // Only the pop is the screen's: one left by back while the command
     // was on its way still landed, and the page beneath says so.
-    if (mounted) navigator.pop();
+    leave();
     afterwards?.call(messenger);
   }
 
@@ -338,12 +338,25 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   /// its way: the page beneath is where they now are, and the choice
   /// they pressed did not happen.
   void _leaveDealtWith(
-    NavigatorState navigator,
+    VoidCallback leave,
     ScaffoldMessengerState messenger,
     Failure failure,
   ) {
-    if (mounted) navigator.pop();
+    leave();
     _say(messenger, SnackBar(content: Text(refusalSentenceFor(failure))));
+  }
+
+  /// Pops this screen's route, taken now, only if it is still the top
+  /// one when called. Back, or the open phase ending, can pop it while a
+  /// command is out, and the route stays mounted through its exit
+  /// animation: `mounted` alone would let a second pop take the page
+  /// beneath.
+  VoidCallback _popThisRouteOnly() {
+    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
+    return () {
+      if (route != null && route.isCurrent) navigator.pop();
+    };
   }
 
   /// The redrawn screen is the sentence: the copy alone where the note

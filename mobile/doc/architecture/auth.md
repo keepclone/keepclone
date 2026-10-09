@@ -255,6 +255,16 @@ the reply that caused it lands. So every `State` in this slice re-reads
 will need afterwards is captured before the await rather than read out
 of a `BuildContext` that may no longer be in the tree.
 
+**Before a pop, `mounted` is not enough.** A route popped from outside —
+by back, or by the phase leaving `open`, which pops every route over it
+(`mobile/doc/slices/app/app.md`) — stays mounted through its exit
+animation, and a pop from it then takes the screen beneath: once the
+phase has moved, that is the connect screen, and the app is left empty.
+So a screen that leaves after a reply takes its `ModalRoute` before the
+await and pops only while that route is still current, as the recovery
+kit's Saved and the passphrase change do, and as the editor and the
+copy review do in their own slices.
+
 ## Where the recovery kit is shown, and where it is not
 
 `Command.recoveryKit` mints an API key and answers it beside this

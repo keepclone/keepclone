@@ -72,6 +72,37 @@ also what re-announces the status and every unacknowledged notice, and
 there is no way to ask for those again but a second `Command.start`. A
 start sent again after a refusal goes out under the same listener.
 
+### Leaving the open phase pops every route pushed over it
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/main.dart
+```
+
+The route swaps the widget `MaterialApp.home` draws, and nothing else.
+Every screen, dialog and sheet the open phase pushes — the sync screen,
+an editor, the account, the kit question — sits on `MaterialApp`'s one
+navigator, above the home route and not under it, so the swap alone
+ends none of them. The connect screen is drawn beneath them, the sync
+screen goes on asking for the schedule every second, and an editor
+stays open over an account that is closed.
+
+So a `PhaseChanged` that moves the phase off `open` first pops every
+route above the first, as the account screen's own sign-out does, and
+only then draws the new phase. Each popped dialog answers its opener as
+dismissed, and each page animates out over the new phase's screen. No
+route is pushed in any other phase, and the core announces a phase only
+when it moves, so no other move pops anything.
+
+The popped routes stay mounted through their exit animation, and the
+core answers every command in flight `NoAccount` at once on the
+server's drop — inside that animation. A screen that closes itself
+after a reply therefore checks that its own route is still the current
+one, never `mounted` alone: otherwise its pop takes the connect screen
+and leaves the app empty
+([`architecture/auth.md`](../../architecture/auth.md#what-a-screen-must-re-check-after-every-await)).
+
 ## A start the keystore did not answer is sent again
 
 `Command.start` reads the keyring and the device token through the

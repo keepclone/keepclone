@@ -14,6 +14,7 @@ import 'package:logging/logging.dart';
 
 import 'support/core_harness.dart';
 import 'support/fake_core_client.dart';
+import 'sync/status_fixture.dart';
 
 void main() {
   setUp(resetRecoveryKitOffer);
@@ -119,6 +120,88 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text(_signedOutSentence), findsOneWidget);
+  });
+
+  group('the server dropping an open account', () {
+    testWidgets('closes the sync screen and lands on the sentence', (
+      tester,
+    ) async {
+      final harness = CoreHarness(core: _openAccount());
+      await _pumpRoute(tester, harness);
+      await _openTheSyncScreen(tester);
+      expect(find.textContaining('Next sync in'), findsOneWidget);
+
+      await _dropTheAccount(tester, harness);
+
+      expect(find.widgetWithText(AppBar, 'Sync'), findsNothing);
+      expect(find.text(_signedOutSentence), findsOneWidget);
+    });
+
+    testWidgets('leaves nothing asking for the schedule', (tester) async {
+      final harness = CoreHarness(core: _openAccount());
+      await _pumpRoute(tester, harness);
+      await _openTheSyncScreen(tester);
+      await _dropTheAccount(tester, harness);
+      final asked = _schedules(harness.core);
+
+      for (var second = 0; second < 5; second++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      check(_schedules(harness.core)).equals(asked);
+    });
+
+    testWidgets('closes the account screen', (tester) async {
+      final harness = CoreHarness(core: _openAccount());
+      await _pumpRoute(tester, harness);
+      await _openTheAccount(tester);
+      expect(find.text('Devices and keys'), findsOneWidget);
+
+      await _dropTheAccount(tester, harness);
+
+      expect(find.text('Devices and keys'), findsNothing);
+      expect(find.text(_signedOutSentence), findsOneWidget);
+    });
+
+    testWidgets('closes an open note', (tester) async {
+      final harness = CoreHarness(core: _openAccount());
+      await _pumpRoute(tester, harness);
+      await tester.tap(find.byTooltip('New note'));
+      await tester.pumpAndSettle();
+      expect(find.text(_notesBody), findsOneWidget);
+
+      await _dropTheAccount(tester, harness);
+
+      expect(find.text(_notesBody), findsNothing);
+      expect(find.text(_signedOutSentence), findsOneWidget);
+    });
+
+    testWidgets('closes the recovery kit question', (tester) async {
+      final harness = CoreHarness(core: _openAccount(kitSaved: false));
+      await _pumpRoute(tester, harness);
+      expect(find.text('Save your recovery kit?'), findsOneWidget);
+
+      await _dropTheAccount(tester, harness);
+
+      expect(find.text('Save your recovery kit?'), findsNothing);
+      expect(find.text(_signedOutSentence), findsOneWidget);
+    });
+  });
+
+  testWidgets('signing out from the account screen lands on the connect '
+      'screen, and says so', (tester) async {
+    final harness = CoreHarness(core: _openAccount(signingOut: true));
+    await _pumpRoute(tester, harness);
+    await _openTheAccount(tester);
+
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign out and delete'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Devices and keys'), findsNothing);
+    expect(find.text('Server address'), findsOneWidget);
+    expect(find.textContaining('This device is signed out'), findsOneWidget);
   });
 
   testWidgets(
@@ -671,33 +754,111 @@ const _signedOutSentence =
     'This device was signed out. Its notes are still here — join the same '
     'account again to sync them.';
 
-/// An open account with no notes, answering what the list asks on
-/// arrival.
-FakeCoreClient _openAccount() => FakeCoreClient(
-  answering: (command) => switch (command) {
-    Command_Start() => const Reply.started(),
-    Command_Phase() => const Reply.phase(phase: Phase.open()),
-    Command_Settings() => const Reply.settings(
-      settings: Settings(
-        account: AccountSettings(
-          snapshotCadenceSeconds: 60,
-          recoveryKitSaved: true,
-        ),
-        device: DeviceSettings(
-          noteSort: ViewSort.manual(),
-          noteLayout: NoteLayout.grid,
+/// An open account with no notes, answering what the list, the sync
+/// screen, the account screen and a new note ask on arrival.
+///
+/// The next sync is an hour away, so the sync screen counts down and
+/// asks for the schedule every second. [signingOut] makes `SignOut`
+/// move the phase before it answers, as the core does.
+FakeCoreClient _openAccount({bool kitSaved = true, bool signingOut = false}) {
+  late final FakeCoreClient core;
+  Reply signedOut() {
+    if (signingOut) {
+      core.raise(const CoreEvent.phaseChanged(phase: Phase.noAccount()));
+    }
+    return const Reply.done();
+  }
+
+  core = FakeCoreClient(
+    answering: (command) => switch (command) {
+      Command_Start() => const Reply.started(),
+      Command_Phase() => const Reply.phase(phase: Phase.open()),
+      Command_Settings() => Reply.settings(
+        settings: Settings(
+          account: AccountSettings(
+            snapshotCadenceSeconds: 60,
+            recoveryKitSaved: kitSaved,
+          ),
+          device: const DeviceSettings(
+            noteSort: ViewSort.manual(),
+            noteLayout: NoteLayout.grid,
+          ),
         ),
       ),
+      Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
+      Command_ViewCount() => const Reply.counted(
+        count: 0,
+        pinnedCount: 0,
+        archivedCount: 0,
+      ),
+      Command_Status() => Reply.status(status: aStatus(lastSyncedAt: 1)),
+      Command_Notices() => const Reply.notices(notices: []),
+      Command_Schedule() => Reply.schedule(
+        schedule: Schedule(
+          nextPassAt: DateTime.now()
+              .add(const Duration(hours: 1))
+              .millisecondsSinceEpoch,
+          passInFlight: false,
+        ),
+      ),
+      Command_HeldRows() => const Reply.heldRows(held: [], quarantined: []),
+      Command_Passphrase() => const Reply.passphrase(set_: false),
+      Command_CreateNote() => const Reply.noteCreated(noteId: 'made-1'),
+      Command_Note() => Reply.noteRead(
+        note: aNote(title: '', body: _notesBody),
+      ),
+      Command_SignOut() => signedOut(),
+      _ => const Reply.done(),
+    },
+  );
+  return core;
+}
+
+/// The body of the note the account's new note reads back.
+const _notesBody = 'what the note says';
+
+Future<void> _pumpRoute(WidgetTester tester, CoreHarness harness) =>
+    harness.pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
+
+/// The sync screen, from the indicator in the list's bar. A few frames
+/// rather than a settle: the countdown draws one every second.
+Future<void> _openTheSyncScreen(WidgetTester tester) async {
+  await tester.tap(find.bySemanticsLabel('Sync status'));
+  for (var frame = 0; frame < 4; frame++) {
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+}
+
+/// The account screen, from the list's drawer.
+Future<void> _openTheAccount(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Open navigation menu'));
+  await tester.pumpAndSettle();
+  await tester.scrollUntilVisible(
+    find.text('Account'),
+    100,
+    scrollable: find.descendant(
+      of: find.byType(Drawer),
+      matching: find.byType(Scrollable),
     ),
-    Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
-    Command_ViewCount() => const Reply.counted(
-      count: 0,
-      pinnedCount: 0,
-      archivedCount: 0,
-    ),
-    _ => const Reply.done(),
-  },
-);
+  );
+  await tester.tap(find.text('Account'));
+  await tester.pumpAndSettle();
+}
+
+/// The server's sign-out, as the core announces it, and the frames that
+/// take whatever closes off the screen.
+Future<void> _dropTheAccount(WidgetTester tester, CoreHarness harness) async {
+  harness.core.raise(const CoreEvent.phaseChanged(phase: _droppedByTheServer));
+  for (var frame = 0; frame < 4; frame++) {
+    await tester.pump(const Duration(milliseconds: 250));
+  }
+}
+
+int _schedules(FakeCoreClient core) =>
+    core.commands.whereType<Command_Schedule>().length;
 
 /// A theme choice over a keystore that holds nothing and keeps nothing:
 /// what the route is handed where the theme is not what is tested.
