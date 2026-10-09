@@ -145,7 +145,8 @@ then shows the text as it came. A presence check — `lastSyncedAt ==
 null`, `trashedAt != null` — stays on the raw field: it asks whether
 there is one, not when.
 
-The getters do not go local. A parsed `…Z` stamp is a UTC `DateTime`,
+The getters do not all answer the same zone: a millis or seconds
+reading answers a local `DateTime`, and a parsed `…Z` stamp a UTC one,
 so the words that say a calendar day (`relativeTimeOrDate`, in
 `lib/shared/relative_time.dart`) take the local day themselves;
 otherwise a stamp near midnight is said on the day before or after.

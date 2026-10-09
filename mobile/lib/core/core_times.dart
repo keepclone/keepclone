@@ -20,8 +20,10 @@
 ///
 /// A getter answers null where the field is absent, and for a server
 /// stamp also where the text does not parse; the screen that shows the
-/// stamp says the text as it came. Nothing here goes local: the words
-/// that read a calendar day do that (`lib/shared/relative_time.dart`).
+/// stamp says the text as it came. A millis or seconds reading answers
+/// a local `DateTime` and a parsed stamp a UTC one, so the words that
+/// read a calendar day go local themselves
+/// (`lib/shared/relative_time.dart`).
 library;
 
 import 'core_bindings.dart';
