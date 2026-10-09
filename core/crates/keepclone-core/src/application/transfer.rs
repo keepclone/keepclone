@@ -19,6 +19,10 @@
 //! Each step is told whether a drawing's ask is waiting or out
 //! (`calls.rs`), read from the parked commands as the step starts: while
 //! one is, the step downloads nothing, and the link is the drawing's.
+//!
+//! A writing command or a record step that lets go of the picture whose
+//! upload is out — no note here names it any more — cancels the pass:
+//! its bytes would go up only to be deleted.
 
 use keepclone_sync::{Answer, Carries, Clock, Http, Request};
 
@@ -101,6 +105,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// stays, the rest stays owed, and the answer to its call, if it
     /// comes, finds another ticket. How the last transfer ended is left
     /// as it was — a cancel is neither a success nor a failure.
+    ///
+    /// Called when the app leaves, at a sign-out or the server's drop,
+    /// and when a write lets go of the picture the call out uploads
+    /// ([`Application::stop_upload_of_removed_picture`]).
     pub(super) fn cancel_transfer(&mut self) -> Vec<CoreEvent> {
         let Some(in_flight) = self.sync.transfer.take() else {
             return Vec::new();
@@ -110,6 +118,29 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             command_id: in_flight.command_id,
             ended: PassEnded::Cancelled,
         }]
+    }
+
+    /// Cancels the transfer pass in flight when its call out is an upload
+    /// of a picture no note here names any more — taken off its note,
+    /// its note deleted forever here, or its note's delete pulled — and
+    /// hands back the cancel's events; none otherwise. Run after every
+    /// writing command and every record step, before the status is
+    /// restated, so the restated status no longer reads `Uploading`.
+    ///
+    /// A read that fails leaves the upload running and raises nothing:
+    /// the read is of this device's own database, the command's other
+    /// reads meet the same fault and say so, and the upload ends on its
+    /// own without losing anything.
+    pub(super) fn stop_upload_of_removed_picture(&mut self) -> Vec<CoreEvent> {
+        let uploading =
+            self.sync.transfer.as_ref().is_some_and(InFlight::uploading);
+        if !uploading {
+            return Vec::new();
+        }
+        match self.account.uploading_a_removed_picture() {
+            Ok(true) => self.cancel_transfer(),
+            Ok(false) | Err(_) => Vec::new(),
+        }
     }
 
     /// What a step leaves behind: the activity it earned, the pass

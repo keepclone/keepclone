@@ -314,9 +314,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// the open one from the kept copy. A command or a record pass may
     /// write a note between two steps, so the plan can be one free old:
     /// at worst that is one call per address, each answered on a row
-    /// read in the step that sends it — an address a note dropped is
-    /// answered 410 once its delete has gone, or stored and freed by the
-    /// next free.
+    /// read in the step that sends it. An address dropped here owes a
+    /// delete, so it is not sent, and an upload of it already out is
+    /// the caller's to cancel ([`SyncEngine::uploading_a_removed_blob`]);
+    /// one another device's edit dropped is answered 410 once its delete
+    /// has gone, or stored and freed by the next free.
     ///
     /// A pass already in flight is forgotten: its answer, when it comes,
     /// finds nothing to step.
@@ -419,6 +421,28 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.transfer.is_some()
     }
 
+    /// Whether the transfer's call out is an upload of an address this
+    /// device now owes a delete of: a removal, a note deleted forever
+    /// here, or a pulled delete has left no note naming the picture
+    /// while it went up. What a caller cancels the pass on
+    /// ([`SyncEngine::transfer_cancel`]), since the bytes would go up
+    /// only to be deleted. One read by key while an upload is out, and
+    /// none otherwise.
+    ///
+    /// A removal another device made reaches here as an edit, which
+    /// owes no delete (ADR-0014 §5): that upload is not answered yes,
+    /// and runs on.
+    pub fn uploading_a_removed_blob(&mut self) -> Result<bool, SyncError> {
+        let Some(Out::Upload { address, .. }) =
+            self.transfer.as_ref().and_then(|plan| plan.out.as_ref())
+        else {
+            return Ok(false);
+        };
+        let address = address.clone();
+        self.storage
+            .transaction(|db| blobs::owes_delete(db, &address))
+    }
+
     /// What the transfer pass that ran last moved. Cleared as a pass
     /// starts, so one that ended before asking the server anything
     /// answers nothing.
@@ -484,14 +508,21 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 
     /// The next owed address whose bytes this device still holds, and
     /// the bytes, read in the step that sends them.
+    ///
+    /// An address this device now owes a delete of is skipped: a note
+    /// named it when the pass was planned, and a removal since has left
+    /// none naming it. Its bytes would go up only to be deleted.
     fn next_upload(
         &mut self,
         uploads: &mut VecDeque<String>,
     ) -> Result<Option<(String, Vec<u8>)>, SyncError> {
         while let Some(address) = uploads.pop_front() {
-            let held = self
-                .storage
-                .transaction(|db| blobs::bytes_of(db, &address))?;
+            let held = self.storage.transaction(|db| {
+                if blobs::owes_delete(db, &address)? {
+                    return Ok(None);
+                }
+                blobs::bytes_of(db, &address)
+            })?;
             if let Some(bytes) = held {
                 return Ok(Some((address, bytes)));
             }

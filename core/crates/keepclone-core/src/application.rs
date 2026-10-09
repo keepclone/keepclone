@@ -244,6 +244,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// is what makes the shell's list the core's answer rather than a
     /// copy it has to remember to refresh. A refusal moved nothing, so
     /// nothing is reprojected and no event is raised.
+    ///
+    /// A write that let go of the picture the transfer is uploading
+    /// cancels that pass, and its end is the last event
+    /// ([`Application::stop_upload_of_removed_picture`]).
     fn write_and_follow(
         &mut self,
         command_id: u32,
@@ -259,6 +263,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         if moves_the_trash {
             self.trash_due_may_move();
         }
+        let stopped = self.stop_upload_of_removed_picture();
         let origin = Origin::Local { command_id };
         let mut events = self.reproject(origin);
         // **A list command on a note an editor holds open is that
@@ -276,6 +281,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             events.extend(self.announce_labels());
         }
         events.extend(self.restate());
+        events.extend(stopped);
         (reply, events)
     }
 

@@ -2370,7 +2370,14 @@ PassFinished { command_id, ended }:
   coalesced, a cancelled one included, naming that command; the last
   event of the step that ended it, among the last of the lifecycle
   command that cancelled it, and on a sign-out or the server's drop
-  the first, ahead of PhaseChanged.
+  the first, ahead of PhaseChanged. A transfer whose upload out is of a
+  picture no note here names any more is cancelled by the writing
+  command or the record step that let go of it (a removal, a delete
+  forever, a pulled delete): its Cancelled is that command's last
+  event, after its StatusChanged, and in a record step it comes after
+  the step's StatusChanged and before the record pass's own
+  PassFinished when the same step ended that pass
+  (attachments.md, "A removal stops its picture's upload").
   ended is Record { outcome } | Transfer { transfer } |
   Refused { failure } | Cancelled
 LabelsChanged:

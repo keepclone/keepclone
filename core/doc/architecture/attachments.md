@@ -260,7 +260,13 @@ remove_attachment(note_id, address) -> Edit:
   takes the entry off and queues the blob's delete in the same
   transaction, unless a note still names the address by then. The
   removal is no undo step (ADR-0014 §5, as Keep): the bytes go with
-  it, so no undo or redo puts the entry back
+  it, so no undo or redo puts the entry back. An upload of that
+  picture already out is dropped: the application cancels the transfer
+  pass (below, "A removal stops its picture's upload")
+uploading_a_removed_picture() -> bool:
+  whether the transfer's call out is an upload of an address this
+  device now owes a delete of; false without a read while no upload is
+  out. What the application cancels the pass on
 transfer_pass() -> TransferOutcome:
   the pass beside sync_pass. It names the addresses it uploaded, the
   ones a 413 refused, the ones rejected with a status no blob answer
@@ -690,6 +696,57 @@ The two classifiers exist for the same reason. For a record, a 404 or a
 instructions to a device: an address never stored may still receive its
 bytes, and a deleted one never will.
 
+### A removal stops its picture's upload
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/transfer.rs
+    - core/crates/keepclone-sync/src/transfer.rs
+```
+
+A picture taken off its note, its note deleted forever here, or its
+note's delete pulled while its upload is out would otherwise go up
+whole and then be deleted: on a slow link minutes of `Uploading`, a
+sync screen saying changes have not reached the server with no picture
+listed, and every other picture waiting behind it. So after every
+writing command and every record step the application asks whether the
+transfer's call out is an upload of an address this device now owes a
+delete of (`Account::uploading_a_removed_picture`), and if so cancels
+the pass as a departure does: the ticket changes, the phone's loop
+drops the call, and `PassFinished { Cancelled }` is the command's last
+event, after its status, so the status it restates no longer reads
+`Uploading`. An upload not sent yet is skipped the same way, in the
+step that would send it (`next_upload`). The next transfer is due at
+once when the cancelled one started 5 s or more before, and its free
+lets the removed row go once the record pass has sent its delete.
+
+```text
+SC  the transfer's upload out, against a removal
+
+  upload of A out ──a command or record step queues A's delete──▶
+      cancelled; the call dropped; the rest owed to the next pass
+  upload of A out ──a keystroke, another picture removed──▶ unchanged
+  A queued, not sent ──A's delete queued──▶ skipped; the pass goes on
+  download out ──anything──▶ unchanged
+```
+
+**"Removed" is "this device owes a delete of the address"**: one read
+of `blob_deletes` by key, whether or not a wait holds the delete back.
+Every act that queues a delete has just found no note naming the
+address, so no walk of the notes runs per command; the read runs only
+while an upload is out. A stop the read gets wrong costs one upload
+sent again whole and never a picture: the row stays pending with its
+bytes. That is the case of a note deleted here whose delete the server
+refuses — the note comes back naming the picture, and it goes up on a
+pass after the return. A removal another device made arrives as an
+edit, which owes no delete (ADR-0014 §5), so that upload runs on and
+is answered 410 or stored and freed; it needs another device to remove
+a picture this one has not finished sending. **Every removal still
+sends its `DELETE`**, also for a picture whose upload was stopped: the
+dropped body may have been stored all the same, and the marker counts
+no bytes.
+
 ### A transfer that ends `Completed` may leave pictures owed
 
 ```yaml
@@ -912,11 +969,16 @@ downloads its order, most recently updated note first. Between two
 steps a command or a record pass may write a note — take a picture off
 it, delete it forever — so the plan can be one free old; that costs at
 worst one call per address and loses nothing. Each call is decided on
-a row read in the step that sends it (the bytes an upload sends, what a
-download is still owed), and each answer is written in a transaction of
-its own: an upload of a picture a note dropped is stored and freed by
-the next free, or answered 410 once the delete the drop queued has
-gone; a download of one no note names is freed the same way. The
+a row read in the step that sends it (the bytes an upload sends, and
+whether a delete of the address is owed; what a download is still
+owed), and each answer is written in a transaction of its own. A
+picture dropped here owes a delete, so its upload is not sent, and one
+already out is cancelled
+([above](#a-removal-stops-its-pictures-upload)). An upload of a picture
+another device's edit dropped owes no delete here (ADR-0014 §5): it is
+stored and freed by the next free, or answered 410 once that device's
+delete has gone. A download of one no note names is freed the same way.
+The
 delete itself is its own table (`blob_deletes`), which no transfer step
 touches, so it is never left unsent. `tests/application_transfer.rs`
 pins each order. Handing the walk out, never in, is what keeps the

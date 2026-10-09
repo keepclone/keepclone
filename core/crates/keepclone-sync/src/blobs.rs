@@ -391,6 +391,17 @@ pub fn queue_delete(db: &Connection, address: &str) -> Result<(), SyncError> {
     Ok(())
 }
 
+/// Whether this device owes the account a delete of `address`, whether
+/// or not a wait holds it back: an act that left no note naming the
+/// address queued it ([`queue_delete`]). One read by key.
+pub fn owes_delete(db: &Connection, address: &str) -> Result<bool, SyncError> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM blob_deletes WHERE address = ?1)",
+        params![address],
+        |row| row.get(0),
+    )?)
+}
+
 /// No delete of `address` is sent until the server answers the delete of
 /// `note_id`, deleted here and naming it: a refusal brings the note back
 /// naming it.

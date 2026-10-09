@@ -10,6 +10,9 @@
 //! at once, the last asked first, one per picture, and the transfer's
 //! downloads held behind them.
 //!
+//! And a removal while a picture goes up: one that stops the upload of
+//! the picture it let go of, and one that leaves the call out alone.
+//!
 //! A call here is held by not polling it: the fake server answers the
 //! moment a call is polled, so a call not yet polled is one whose answer
 //! has not come back.
@@ -26,7 +29,8 @@ use keepclone_sync::{FIRST_STALL_WAIT_MILLIS, LONGEST_WAIT_MILLIS, Method};
 use two_devices::{
     CADENCE, PNG_HEADER, Shell, TwoDevices, answer_every_call, attach,
     block_on, create_note, ended, lifecycle, pass, pass_ended, schedule, send,
-    send_as, status, sync, titled_note, transfer, transferred,
+    send_as, status, status_events, sync, sync_as, titled_note, transfer,
+    transferred,
 };
 
 /// Where every blob call goes.
@@ -502,19 +506,321 @@ fn a_cancelled_passs_late_answer_is_not_taken_for_the_next_passs() {
     assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
 }
 
-// ---- a command that writes a note between two steps ----------------
+// ---- a removal while a picture goes up -----------------------------
 
-/// The note is deleted forever while its picture's upload is out, and a
-/// record pass sends the delete before the upload's answer is back: the
-/// upload is answered 410, and the account holds the marker and no
-/// bytes, with nothing owed either way.
+/// Takes the picture `hash` off the open note `note_id`, under command
+/// id 5: the answer and every event it raised.
+fn remove_picture(
+    shell: &mut Shell,
+    note_id: &str,
+    hash: &str,
+) -> (Reply, Vec<CoreEvent>) {
+    let view = note_of(shell, note_id).view;
+    let remove = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation: Operation::RemoveAttachment {
+            hash: hash.to_owned(),
+        },
+        view,
+    };
+    send_as(shell, 5, remove)
+}
+
+/// Whether the transfer pass `command_id` started ends `events`,
+/// cancelled, and no other pass ended among them.
+fn cancelled_last(events: &[CoreEvent], command_id: u32) -> bool {
+    let cancelled = CoreEvent::PassFinished {
+        command_id,
+        ended: PassEnded::Cancelled,
+    };
+    events.last() == Some(&cancelled) && pass_ends(events) == 1
+}
+
+/// Whether the account holds the marker a device's delete leaves at
+/// `address`, and no bytes there.
+fn only_a_marker_at(devices: &TwoDevices, address: &str) -> bool {
+    devices.server.blob_is_deleted(address)
+        && devices.server.blob(address).is_none()
+}
+
+/// A picture taken off its note while its upload is out: the removal
+/// cancels the transfer before it restates the status, the call is
+/// dropped unanswered, and the account ends with the removal's marker.
 #[test]
-fn a_note_deleted_forever_while_its_picture_goes_up_converges() {
+fn a_picture_removed_while_it_goes_up_stops_its_upload() {
     let devices = TwoDevices::new();
     let mut shell = a_shell_that_has_read_the_cap(&devices);
     let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
     let call = a_transfer_with_its_call_out(&mut shell, 2);
 
+    let (reply, events) = remove_picture(&mut shell, &note_id, &hash);
+
+    assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
+    assert!(cancelled_last(&events, 2), "{events:?}");
+    assert!(!shell.calls_in_flight().contains(&call.ticket()));
+    assert_ne!(status(&mut shell).activity, Activity::Uploading);
+    let typed = keystroke(&mut shell, &note_id);
+    assert_eq!(status_events(&typed), 0, "restated stale: {typed:?}");
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    assert!(only_a_marker_at(&devices, &hash));
+}
+
+/// A keystroke into an open note, and the events it raised.
+fn keystroke(shell: &mut Shell, note_id: &str) -> Vec<CoreEvent> {
+    let view = note_of(shell, note_id).view;
+    let typed = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation: Operation::InsertText {
+            at: 0,
+            text: "x".to_owned(),
+        },
+        view,
+    };
+    let (reply, events) = send_as(shell, 6, typed);
+    assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
+    events
+}
+
+/// Whether the account was ever sent a `PUT` of `address`.
+fn put_sent(devices: &TwoDevices, address: &str) -> bool {
+    devices
+        .server
+        .blob_requests()
+        .iter()
+        .any(|(method, path)| *method == Method::Put && path.ends_with(address))
+}
+
+/// What the status reads once the removal has reached the account and
+/// the transfer after it has run, the dropped call never answered:
+/// nothing owed, for this picture or any note.
+#[test]
+fn a_picture_removed_while_it_goes_up_leaves_nothing_owed_after_two_passes() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
+    let _dropped = a_transfer_with_its_call_out(&mut shell, 2);
+    remove_picture(&mut shell, &note_id, &hash);
+
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    devices.clock.advance(INTERVAL);
+    let (_, events) = transfer(&mut shell);
+
+    assert!(
+        matches!(pass_ended(&events), PassEnded::Transfer { .. }),
+        "{events:?}"
+    );
+    let status = status(&mut shell);
+    assert!(!status.has_undelivered_work, "{status:?}");
+    assert!(status.notes_with_pictures_owed.is_empty());
+}
+
+/// A note deleted forever here while its picture's upload is out: the
+/// delete cancels the transfer, and once the server has taken the
+/// note's delete the account holds a marker and no bytes.
+#[test]
+fn a_note_deleted_forever_while_its_picture_goes_up_stops_the_upload() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
+    let call = a_transfer_with_its_call_out(&mut shell, 2);
+    let close = Command::CloseNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, close), Reply::Done);
+    let trash = Command::Trash {
+        note_id: note_id.clone(),
+    };
+    let (trashed, trash_events) = send_as(&mut shell, 4, trash);
+
+    let delete = Command::DeleteForever { note_id };
+    let (deleted, events) = send_as(&mut shell, 5, delete);
+
+    assert_eq!(trashed, Reply::Done);
+    assert_eq!(pass_ends(&trash_events), 0, "{trash_events:?}");
+    assert_eq!(deleted, Reply::Done);
+    assert!(cancelled_last(&events, 2), "{events:?}");
+    assert!(!shell.calls_in_flight().contains(&call.ticket()));
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    assert!(only_a_marker_at(&devices, &hash));
+    devices.clock.advance(INTERVAL);
+    transfer(&mut shell);
+    assert!(!status(&mut shell).has_undelivered_work);
+}
+
+/// Another device deletes the note forever while this device's upload of
+/// its picture is out: the record step here that applies the pulled
+/// delete cancels the transfer, before the record pass's own end.
+#[test]
+fn a_note_deleted_forever_elsewhere_stops_the_upload_of_its_picture() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
+    let close = Command::CloseNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, close), Reply::Done);
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    let call = a_transfer_with_its_call_out(&mut shell, 2);
+    let mut there = devices.shell();
+    sync(&mut there);
+    let trash = Command::Trash {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut there, trash), Reply::Done);
+    let delete = Command::DeleteForever { note_id };
+    assert_eq!(send(&mut there, delete), Reply::Done);
+    devices.clock.advance(CADENCE);
+    sync(&mut there);
+
+    let (_, events) = sync_as(&mut shell, 8);
+
+    let cancelled = CoreEvent::PassFinished {
+        command_id: 2,
+        ended: PassEnded::Cancelled,
+    };
+    let at = events.iter().position(|event| *event == cancelled);
+    let ended_at = events.iter().position(|event| {
+        matches!(event, CoreEvent::PassFinished { command_id: 8, .. })
+    });
+    assert!(at.is_some() && at < ended_at, "{events:?}");
+    assert!(!shell.calls_in_flight().contains(&call.ticket()));
+    devices.clock.advance(INTERVAL);
+    sync(&mut shell);
+    assert!(only_a_marker_at(&devices, &hash));
+    transfer(&mut shell);
+    assert!(!status(&mut shell).has_undelivered_work);
+}
+
+/// Two pictures owed, the first's upload out, the second taken off its
+/// note: the first goes up, the pass sends nothing for the second, and
+/// the account ends with the second's marker alone.
+#[test]
+fn a_picture_removed_before_its_turn_is_not_sent() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let (_, first) = an_open_note_with_a_picture(&mut shell);
+    devices.clock.advance(1_000);
+    let (second_note, second) =
+        an_open_note_holding(&mut shell, [PNG_HEADER, &[2]].concat());
+    let call = a_transfer_with_its_call_out(&mut shell, 2);
+    let (_, removed) = remove_picture(&mut shell, &second_note, &second);
+
+    let mut events = shell.arrived(block_on(call));
+    events.extend(answer_every_call(&mut shell));
+
+    assert_eq!(pass_ends(&removed), 0, "{removed:?}");
+    assert_eq!(transferred(&events).uploaded, 1, "{events:?}");
+    assert!(devices.server.blob(&first).is_some());
+    assert!(!put_sent(&devices, &second));
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    assert!(only_a_marker_at(&devices, &second));
+}
+
+/// What leaves a transfer's call out waited on: a keystroke, the removal
+/// of another picture than the one going up, and the removal of the
+/// picture a download is fetching. The pass ends as a transfer.
+fn the_call_out_is_still_waited_on(
+    arrange: impl Fn(&TwoDevices, &mut Shell) -> Box<dyn Fn(&mut Shell)>,
+) {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let act = arrange(&devices, &mut shell);
+    let call = a_transfer_with_its_call_out(&mut shell, 2);
+
+    act(&mut shell);
+
+    assert!(shell.calls_in_flight().contains(&call.ticket()));
+    let mut events = shell.arrived(block_on(call));
+    events.extend(answer_every_call(&mut shell));
+    assert!(
+        matches!(pass_ended(&events), PassEnded::Transfer { .. }),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_keystroke_leaves_the_upload_out_waited_on() {
+    the_call_out_is_still_waited_on(|_, shell| {
+        let (note_id, _) = an_open_note_with_a_picture(shell);
+        Box::new(move |shell| {
+            let typed = type_into(shell, &note_id, "typed ");
+            assert!(matches!(typed, Reply::Edited { .. }), "{typed:?}");
+        })
+    });
+}
+
+#[test]
+fn removing_another_picture_leaves_the_upload_out_waited_on() {
+    the_call_out_is_still_waited_on(|devices, shell| {
+        an_open_note_with_a_picture(shell);
+        devices.clock.advance(1_000);
+        let (note_id, hash) =
+            an_open_note_holding(shell, [PNG_HEADER, &[2]].concat());
+        Box::new(move |shell| {
+            let (_, events) = remove_picture(shell, &note_id, &hash);
+            assert_eq!(pass_ends(&events), 0, "{events:?}");
+        })
+    });
+}
+
+#[test]
+fn removing_the_picture_a_download_fetches_leaves_it_waited_on() {
+    the_call_out_is_still_waited_on(|devices, shell| {
+        let mut there = devices.device();
+        let theirs = titled_note(&mut there, "a holiday");
+        let hash = attach(&mut there, &theirs, 10, 10).hash;
+        pass(&mut there);
+        block_on(there.transfer_pass()).unwrap();
+        sync(shell);
+        let open = Command::OpenNote {
+            note_id: theirs.clone(),
+        };
+        assert_eq!(send(shell, open), Reply::Done);
+        Box::new(move |shell| {
+            let (_, events) = remove_picture(shell, &theirs, &hash);
+            assert_eq!(pass_ends(&events), 0, "{events:?}");
+        })
+    });
+}
+
+/// Bytes the server stored just before the removal: the upload's answer,
+/// handed in after it, writes nothing and raises nothing, and the next
+/// record pass's delete leaves the marker.
+#[test]
+fn a_picture_stored_just_before_its_removal_is_deleted_after() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
+    let call = a_transfer_with_its_call_out(&mut shell, 2);
+    let arrival = block_on(call);
+    let stored_before_the_removal = devices.server.blob(&hash).is_some();
+    let (removed, _) = remove_picture(&mut shell, &note_id, &hash);
+
+    let late = shell.arrived(arrival);
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+
+    assert!(matches!(removed, Reply::Edited { .. }), "{removed:?}");
+    assert!(stored_before_the_removal);
+    assert!(late.is_empty(), "{late:?}");
+    assert!(only_a_marker_at(&devices, &hash));
+    assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
+}
+
+/// A note deleted forever here, restored on another device before the
+/// delete reached the account: the server refuses the delete and the
+/// note comes back naming its picture. The stopped upload costs one
+/// upload sent again, on the transfer after the return.
+#[test]
+fn a_stopped_upload_goes_again_once_a_refused_delete_brings_its_note_back() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
     let close = Command::CloseNote {
         note_id: note_id.clone(),
     };
@@ -523,52 +829,32 @@ fn a_note_deleted_forever_while_its_picture_goes_up_converges() {
         note_id: note_id.clone(),
     };
     assert_eq!(send(&mut shell, trash), Reply::Done);
-    assert_eq!(
-        send(&mut shell, Command::DeleteForever { note_id }),
-        Reply::Done
-    );
     devices.clock.advance(CADENCE);
     sync(&mut shell);
-    let events = shell.arrived(block_on(call));
-    devices.clock.advance(INTERVAL);
-    sync(&mut shell);
-    transfer(&mut shell);
-
-    assert!(
-        matches!(pass_ended(&events), PassEnded::Transfer { .. }),
-        "{events:?}"
-    );
-    assert!(devices.server.blob_is_deleted(&hash));
-    assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
-}
-
-/// The picture is taken off its note while its upload is out, and the
-/// upload lands first: the account stores it, and the next record pass
-/// sends the delete the removal queued.
-#[test]
-fn a_picture_removed_while_it_goes_up_is_deleted_after_it_lands() {
-    let devices = TwoDevices::new();
-    let mut shell = a_shell_that_has_read_the_cap(&devices);
-    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
-    let call = a_transfer_with_its_call_out(&mut shell, 2);
-
-    let view = note_of(&mut shell, &note_id).view;
-    let remove = Command::Edit {
+    let mut there = devices.shell();
+    sync(&mut there);
+    let restore = Command::Restore {
         note_id: note_id.clone(),
-        operation: Operation::RemoveAttachment { hash: hash.clone() },
-        view,
     };
-    let removed = send(&mut shell, remove);
-    shell.arrived(block_on(call));
-    let stored_before_the_pass = devices.server.blob(&hash).is_some();
+    assert_eq!(send(&mut there, restore), Reply::Done);
+    devices.clock.advance(CADENCE);
+    sync(&mut there);
+    let _dropped = a_transfer_with_its_call_out(&mut shell, 2);
+    let delete = Command::DeleteForever { note_id };
+    let (_, stopped) = send_as(&mut shell, 5, delete);
+
     devices.clock.advance(CADENCE);
     sync(&mut shell);
+    devices.clock.advance(INTERVAL);
+    let (_, events) = transfer(&mut shell);
 
-    assert!(matches!(removed, Reply::Edited { .. }), "{removed:?}");
-    assert!(stored_before_the_pass);
-    assert!(devices.server.blob_is_deleted(&hash));
+    assert!(cancelled_last(&stopped, 2), "{stopped:?}");
+    assert_eq!(transferred(&events).uploaded, 1, "{events:?}");
+    assert!(devices.server.blob(&hash).is_some());
     assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
 }
+
+// ---- a command that writes a note between two steps ----------------
 
 /// A record pass between two steps runs to its end and answers; the
 /// transfer's answer is taken after it, and both land.

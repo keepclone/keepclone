@@ -436,6 +436,17 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         self.engine.transfer_cancel();
     }
 
+    /// Whether the transfer's call out is an upload of a picture this
+    /// device now owes a delete of, which no note here names any more:
+    /// the pass to cancel, so the bytes do not go up only to be deleted
+    /// ([`keepclone_sync::SyncEngine::uploading_a_removed_blob`]). False
+    /// while no upload is out, without a read.
+    pub fn uploading_a_removed_picture(
+        &mut self,
+    ) -> Result<bool, AccountError> {
+        Ok(self.engine.uploading_a_removed_blob()?)
+    }
+
     /// Ends every picture's wait, keeping its length: what a person's
     /// *Sync now* asks for. A picture told "not yet" and one whose
     /// download stalled are asked for on the next transfer pass; one

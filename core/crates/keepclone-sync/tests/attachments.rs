@@ -880,24 +880,26 @@ fn a_picture_whose_delete_is_still_owed_keeps_the_only_copy_of_it() {
     assert!(!holds(&mut device, &address));
 }
 
+/// The same address on another note before anything was freed: still the
+/// only copy there is, and now one a note names again. The delete the
+/// removal queued is still owed and goes all the same, so the bytes are
+/// not sent ahead of it only to be deleted.
 #[test]
-fn a_picture_named_again_before_the_free_is_kept_and_still_uploaded() {
+fn a_picture_named_again_while_its_delete_is_owed_is_kept_and_not_sent() {
     let account = Account::new();
     let mut device = account.device();
     let first = device.create_note("a holiday");
     let second = device.create_note("a birthday");
     let address = attach(&mut device, &first, b"the picture");
     unname(&mut device, &first, &address);
-    // The same address on another note before anything was freed: still
-    // the only copy there is, and now one a note names again.
     also_name(&mut device, &second, &address);
 
     let outcome = transfer(&mut device);
 
     assert_eq!(outcome.freed, 0);
-    assert_eq!(outcome.uploaded.len(), 1);
+    assert!(outcome.uploaded.is_empty(), "{outcome:?}");
     assert!(holds(&mut device, &address));
-    assert!(account.server.blob(&address).is_some());
+    assert!(account.server.blob_requests().is_empty());
 }
 
 #[test]
