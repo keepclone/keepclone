@@ -1873,9 +1873,11 @@ fn a_revocation_seals_what_an_editor_holds_open_before_the_account_closes() {
 }
 
 /// Three notes held open, each owing an edit made after the last pass:
-/// its due date is a cadence away and this clock does not move, so
-/// only a close that seals it brings it forward. In id order, which is
-/// the order a close goes through them.
+/// its due date is a cadence away, and this clock does not move. A
+/// close that seals it brings that date forward to now, and so does
+/// every pass while the note is open, so a test of the seal reads the
+/// date before a pass runs ([`due_at_of`]). In id order, which is the
+/// order a close goes through them.
 fn three_notes_being_written(shell: &mut Shell) -> Vec<String> {
     let mut note_ids: Vec<String> =
         (0..3).map(|_| a_note_being_written(shell)).collect();
@@ -1885,6 +1887,33 @@ fn three_notes_being_written(shell: &mut Shell) -> Vec<String> {
         type_into(shell, note_id, LAST_KEYSTROKE);
     }
     note_ids
+}
+
+/// When the device's store has the note's unsent edit due, read off
+/// the file: what a seal wrote, before any pass could bring it forward
+/// on its own.
+fn due_at_of(device: &Device, note_id: &str) -> Option<i64> {
+    let connection = Connection::open(device.database.path()).unwrap();
+    connection
+        .query_row(
+            "SELECT due_at FROM sync_records WHERE record_id = ?1",
+            [note_id],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// Whether the seal at the close brought both later notes' edits
+/// forward, past the first note's, which was refused and stays a
+/// cadence away.
+fn sealed_after_the_refused_one(device: &Device, note_ids: &[String]) {
+    let due: Vec<Option<i64>> =
+        note_ids.iter().map(|id| due_at_of(device, id)).collect();
+    assert!(
+        due[1] < due[0] && due[2] < due[0],
+        "the two sealed notes owe their edit at once and the refused one \
+         on its cadence: {due:?}"
+    );
 }
 
 /// The ids among `note_ids` the application still answers as open.
@@ -1925,6 +1954,7 @@ fn a_start_refused_by_one_seal_still_closes_every_note() {
 
     let refused = send(&mut shell, Command::Start);
     let open_after = still_open(&mut shell, &note_ids);
+    sealed_after_the_refused_one(&device, &note_ids);
     stop_refusing_writes(&device);
     let rows_before: Vec<usize> =
         note_ids.iter().map(|id| server.rows_of(id).len()).collect();
@@ -1947,7 +1977,7 @@ fn a_start_refused_by_one_seal_still_closes_every_note() {
     );
     assert!(
         rows_after[1] > rows_before[1] && rows_after[2] > rows_before[2],
-        "the two sealed notes owed their edit at once: \
+        "the pass sent what the seals made due: \
          {rows_before:?} -> {rows_after:?}"
     );
     assert_eq!(started, Reply::Started);
@@ -1968,6 +1998,7 @@ fn a_sign_out_refused_by_one_seal_still_closes_every_note() {
     let refused = send(&mut shell, Command::SignOut);
     let phase_after = phase_of(&mut shell);
     let open_after = still_open(&mut shell, &note_ids);
+    sealed_after_the_refused_one(&device, &note_ids);
     stop_refusing_writes(&device);
     let signed_out = send(&mut shell, Command::SignOut);
 
