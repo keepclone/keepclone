@@ -15,9 +15,9 @@ abstract interface class CoreClient {
   /// **It carries events and nothing else.** It never carries an error,
   /// so a listener needs no `onError` and a screen cannot forget one;
   /// what it can do is close, which is what a second `start()` does to
-  /// the stream nobody is on any more. A core that will not start is not
-  /// reported here either — every command answers that, as a thrown
-  /// `CoreUnavailable`.
+  /// the stream nobody is on any more. A core that will not start closes
+  /// it rather than reporting there — every command answers that, as a
+  /// thrown `CoreUnavailable`.
   Stream<CoreEvent> get events;
 
   /// Sends a command and answers its id before its reply.

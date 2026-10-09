@@ -1,8 +1,12 @@
 import 'dart:async';
 
+import 'package:logging/logging.dart';
+
 import 'core_bindings.dart';
 import 'core_client.dart';
 import 'secure_store_adapter.dart';
+
+final _logger = Logger('BridgeCoreClient');
 
 /// [CoreClient] over the real bridge.
 ///
@@ -22,11 +26,24 @@ import 'secure_store_adapter.dart';
 /// counts the next one's offsets as if the last had landed. Waiting for
 /// the reply is what orders them: this isolate learns of nothing
 /// earlier that says the command was posted.
+///
+/// **The lane starts once `start()` has answered**, however it
+/// answered. `start()` is a job on frb's thread pool and `dispatch` a
+/// task on its runtime, so a command handed over earlier could reach the
+/// core first: on a re-subscribe it would raise into the stream being
+/// dropped, and on a cold start it would be refused `NotStarted`.
 final class BridgeCoreClient implements CoreClient {
-  BridgeCoreClient(this._bindings, Stream<CoreEvent> raised)
-    : _events = raised.handleError(_theVerdictOnStart).asBroadcastStream();
+  /// [started] is what `start()` answered: the stream the core raises
+  /// into, once the core holds it.
+  BridgeCoreClient(this._bindings, Future<Stream<CoreEvent>> started)
+    : _events = Stream.fromFuture(
+        started.catchError(_nothingRaised),
+      ).asyncExpand((raised) => raised).asBroadcastStream(),
+      _lastAnswered = started.then(_handOver, onError: _theRefusalOnStart);
 
-  /// Starts the core over `store` and hands back the client on it.
+  /// Starts the core over `store` and hands back the client on it, at
+  /// once: [events] can be listened to and commands sent before the
+  /// core has started, and they reach it after.
   ///
   /// The core raises nothing unasked before the shell's first command,
   /// so a listener attached before `Command.start` misses nothing. One
@@ -49,19 +66,26 @@ final class BridgeCoreClient implements CoreClient {
     );
   }
 
-  /// `start()` has a `Stream` where its `Result` would be, so a core
-  /// that could not open its database says so **as an error on that
-  /// stream** rather than by throwing
-  /// (`core/doc/architecture/bindings.md`). It stops here.
-  ///
-  /// Nothing is lost by stopping it: the same verdict is what every
-  /// command then answers, as a thrown `CoreUnavailable` carrying the
-  /// same `kind` and `message`, so a screen meets it where it is
-  /// already handling refusals. Letting it through as well would give
-  /// every listener an error to remember — and a screen that forgot
-  /// would raise an unhandled async error beside the refusal it was
-  /// drawing.
-  static void _theVerdictOnStart(Object _) {}
+  /// A core that did not start raises nothing, so [events] closes
+  /// rather than carrying the refusal: a stream that can carry an error
+  /// is one every screen has to remember an `onError` for.
+  static Stream<CoreEvent> _nothingRaised(Object _) => const Stream.empty();
+
+  static void _handOver(Stream<CoreEvent> _) {}
+
+  /// A core that did not start is logged here and nowhere else: each
+  /// command after it is handed over all the same and throws the
+  /// `CoreUnavailable` `dispatch` answers, so a screen meets it where
+  /// it already handles refusals.
+  static void _theRefusalOnStart(Object refusal) =>
+      _logger.warning('the core did not start: ${_described(refusal)}');
+
+  /// `CoreUnavailable` has no `toString` of its own, so its kind and
+  /// message are spelled here.
+  static String _described(Object refusal) => switch (refusal) {
+    CoreUnavailable(:final kind, :final message) => '${kind.name}: $message',
+    _ => '$refusal',
+  };
 
   final CoreBindings _bindings;
   final Stream<CoreEvent> _events;
@@ -74,14 +98,16 @@ final class BridgeCoreClient implements CoreClient {
   int _lastCommandId = 0;
 
   /// Completes when the last command sent has answered, however it
-  /// answered. The next command is handed over after it.
-  Future<void> _lastAnswered = Future.value();
+  /// answered — or, before the first, when `start()` has. The next
+  /// command is handed over after it.
+  Future<void> _lastAnswered;
 
   @override
   Stream<CoreEvent> get events => _events;
 
   /// Mints the id and answers it at once; the command itself reaches
-  /// the bindings once every command sent before it has answered.
+  /// the bindings once `start()` and every command sent before it have
+  /// answered.
   ///
   /// **A command whose work is a call is sent outside the lane**: the
   /// device list, a revocation, a picture's bytes. The core parks each

@@ -10,6 +10,7 @@ import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/core_notes.dart';
 import 'package:keepclone/core/core_views.dart';
 import 'package:keepclone/core/secure_store_adapter.dart';
+import 'package:logging/logging.dart';
 
 import '../notes/editor/note_fixture.dart';
 import '../support/fake_core_client.dart';
@@ -17,7 +18,7 @@ import '../support/fake_core_client.dart';
 void main() {
   test('a command is given an id before its reply lands', () async {
     final bindings = _RecordingBindings(answering: (_) => Completer<Reply>());
-    final client = BridgeCoreClient(bindings, const Stream.empty());
+    final client = BridgeCoreClient(bindings, _startedQuietly());
 
     final first = client.send(const Command.phase());
     final second = client.send(const Command.phase());
@@ -35,7 +36,7 @@ void main() {
     test('a second command is handed to the bindings only once the first '
         'has answered', () async {
       final bindings = _HeldBindings();
-      final client = BridgeCoreClient(bindings, const Stream.empty());
+      final client = BridgeCoreClient(bindings, _startedQuietly());
 
       client.send(const Command.phase());
       client.send(const Command.phase());
@@ -51,7 +52,7 @@ void main() {
     test('ids are minted at send, in send order, and answered at once, '
         'while only the first has reached the bindings', () async {
       final bindings = _HeldBindings();
-      final client = BridgeCoreClient(bindings, const Stream.empty());
+      final client = BridgeCoreClient(bindings, _startedQuietly());
 
       final ids = [
         for (var index = 0; index < 3; index++)
@@ -71,7 +72,7 @@ void main() {
     test('a command that throws, is refused or cannot be called does not '
         'hold up the next', () async {
       final bindings = _HeldBindings()..throwingWhenCalled.add(3);
-      final client = BridgeCoreClient(bindings, const Stream.empty());
+      final client = BridgeCoreClient(bindings, _startedQuietly());
       const gone = CoreUnavailable(
         kind: CoreUnavailableKind.stopped,
         message: 'the core thread is gone',
@@ -100,7 +101,7 @@ void main() {
     test('a reply nobody awaited that fails is not swallowed: its error '
         'still surfaces from sent.reply', () async {
       final bindings = _HeldBindings();
-      final client = BridgeCoreClient(bindings, const Stream.empty());
+      final client = BridgeCoreClient(bindings, _startedQuietly());
       const gone = CoreUnavailable(
         kind: CoreUnavailableKind.stopped,
         message: 'the core thread is gone',
@@ -119,7 +120,7 @@ void main() {
 
     test('replies complete in the order the commands were sent', () async {
       final bindings = _HeldBindings()..answeringAtOnce.add(2);
-      final client = BridgeCoreClient(bindings, const Stream.empty());
+      final client = BridgeCoreClient(bindings, _startedQuietly());
       final completed = <int>[];
 
       for (final _ in [1, 2]) {
@@ -138,7 +139,7 @@ void main() {
     test('it waits for the commands before it, so bytes asked after an '
         'attach see the picture', () async {
       final bindings = _HeldBindings();
-      final client = BridgeCoreClient(bindings, const Stream.empty());
+      final client = BridgeCoreClient(bindings, _startedQuietly());
 
       client.send(const Command.phase());
       client.send(const Command.attachmentBytes(hash: 'a-picture'));
@@ -158,7 +159,7 @@ void main() {
         const Command.attachmentBytes(hash: 'a-picture'),
       ]) {
         final bindings = _HeldBindings();
-        final client = BridgeCoreClient(bindings, const Stream.empty());
+        final client = BridgeCoreClient(bindings, _startedQuietly());
 
         client.send(parked);
         client.send(const Command.phase());
@@ -172,10 +173,95 @@ void main() {
     });
   });
 
+  group('no command reaches the core before start() has answered', () {
+    test('on a cold start, the first command waits for it', () async {
+      final bindings = _HeldBindings(holdingStarts: true);
+      final client = _starting(bindings);
+
+      client.send(const Command.start());
+      await pumpEventQueue();
+      final beforeTheAnswer = [...bindings.dispatched];
+      bindings.starts.single.complete(const Stream.empty());
+      await pumpEventQueue();
+
+      check(
+        because: 'it would be refused NotStarted',
+        beforeTheAnswer,
+      ).isEmpty();
+      check(bindings.dispatched).deepEquals([1]);
+    });
+
+    test('on a re-subscribe, the new client\'s first command waits for its '
+        'own start, not the first client\'s', () async {
+      final bindings = _HeldBindings(holdingStarts: true);
+      final first = _starting(bindings);
+      bindings.starts.first.complete(const Stream.empty());
+      first.send(const Command.phase());
+      await pumpEventQueue();
+      bindings.answer(1);
+
+      final second = _starting(bindings);
+      second.send(const Command.start());
+      await pumpEventQueue();
+      final beforeTheAnswer = [...bindings.dispatched];
+      bindings.starts.last.complete(const Stream.empty());
+      await pumpEventQueue();
+
+      check(
+        because: 'its events would go to the stream being dropped',
+        beforeTheAnswer,
+      ).deepEquals([1]);
+      check(bindings.dispatched).deepEquals([1, 1]);
+    });
+
+    test('a command answered by its own call waits for it as well', () async {
+      for (final parked in [
+        const Command.devices(),
+        const Command.revokeDevice(deviceRowId: 'a-row'),
+        const Command.attachmentBytes(hash: 'a-picture'),
+      ]) {
+        final bindings = _HeldBindings(holdingStarts: true);
+        final client = _starting(bindings);
+
+        client.send(parked);
+        await pumpEventQueue();
+        final beforeTheAnswer = [...bindings.dispatched];
+        bindings.starts.single.complete(const Stream.empty());
+        await pumpEventQueue();
+
+        check(because: '$parked', beforeTheAnswer).isEmpty();
+        check(because: '$parked', bindings.dispatched).deepEquals([1]);
+      }
+    });
+
+    test('every listener attached before it answered hears every event '
+        'raised after', () async {
+      final bindings = _HeldBindings(holdingStarts: true);
+      final client = _starting(bindings);
+      final route = <CoreEvent>[];
+      final sync = <CoreEvent>[];
+      client.events.listen(route.add);
+      client.events.listen(sync.add);
+      final raised = StreamController<CoreEvent>();
+      const announced = [
+        CoreEvent.phaseChanged(phase: Phase.enrolled()),
+        CoreEvent.statusChanged(),
+      ];
+
+      bindings.starts.single.complete(raised.stream);
+      announced.forEach(raised.add);
+      await pumpEventQueue();
+
+      check(route).deepEquals(announced);
+      check(sync).deepEquals(announced);
+      await raised.close();
+    });
+  });
+
   test('the id is known while the reply is still pending', () async {
     final pending = Completer<Reply>();
     final bindings = _RecordingBindings(answering: (_) => pending);
-    final client = BridgeCoreClient(bindings, const Stream.empty());
+    final client = BridgeCoreClient(bindings, _startedQuietly());
 
     final sent = client.send(const Command.phase());
     var answered = false;
@@ -248,32 +334,55 @@ void main() {
     );
   });
 
-  test('a core that will not start leaves no error on the stream', () async {
-    final refusal = const CoreUnavailable(
-      kind: CoreUnavailableKind.cannotOpen,
-      message: 'the database would not open',
-    );
-    final bindings = _RecordingBindings(
-      answering: (_) => Completer<Reply>()..completeError(refusal),
-      starting: Stream<CoreEvent>.error(refusal),
-    );
-    final client = BridgeCoreClient.starting(
-      bindings: bindings,
-      databasePath: 'unused',
-      store: _NoStore(),
-    );
+  test(
+    'a core that will not start leaves no error uncaught and none on '
+    'the stream, logs why, and every command throws CoreUnavailable',
+    () async {
+      const refusal = CoreUnavailable(
+        kind: CoreUnavailableKind.cannotOpen,
+        message: 'the database would not open',
+      );
+      const notStarted = CoreUnavailable(
+        kind: CoreUnavailableKind.notStarted,
+        message: 'the core has not been started',
+      );
+      final bindings = _RecordingBindings(
+        answering: (_) => Completer<Reply>()..completeError(notStarted),
+        starting: () => Future.error(refusal),
+      );
+      final unhandled = <Object>[];
+      final seen = <CoreEvent>[];
+      var closed = false;
+      final logged = <String>[];
+      final logging = Logger.root.onRecord.listen(
+        (record) => logged.add(record.message),
+      );
+      Object? thrown;
 
-    final seen = <CoreEvent>[];
-    // No `onError`, which is what a screen writes and what this is
-    // about: the verdict on `start()` reaches it as the refusal every
-    // command throws, and an unhandled async error beside that is a
-    // thing nobody should have to remember.
-    client.events.listen(seen.add);
-    await pumpEventQueue();
+      await runZonedGuarded(() async {
+        final client = _starting(bindings);
+        // No `onError`, which is what a screen writes and what this is
+        // about: a stream that could carry the refusal is one every
+        // screen would have to remember an `onError` for.
+        client.events.listen(seen.add, onDone: () => closed = true);
+        await pumpEventQueue();
+        thrown = await _settled(client.send(const Command.phase()).reply);
+      }, (error, _) => unhandled.add(error));
+      await logging.cancel();
 
-    check(seen).isEmpty();
-    await check(client.phase()).throws<CoreUnavailable>();
-  });
+      check(unhandled).isEmpty();
+      check(seen).isEmpty();
+      check(
+        because: 'a core that did not start raises nothing',
+        closed,
+      ).isTrue();
+      check(thrown).equals(notStarted);
+      check(bindings.commandIds).deepEquals([1]);
+      check(logged).deepEquals([
+        'the core did not start: cannotOpen: the database would not open',
+      ]);
+    },
+  );
 
   test('the typed surface answers the value a screen wants', () async {
     final core = FakeCoreClient(
@@ -330,23 +439,24 @@ void main() {
 final class _RecordingBindings implements CoreBindings {
   _RecordingBindings({
     required this.answering,
-    this.starting = const Stream.empty(),
+    this.starting = _startedQuietly,
   });
 
   final Completer<Reply> Function(Command command) answering;
 
-  /// What `start()` answers — a `Stream` and not a `Future`, so the
-  /// verdict on starting arrives on it.
-  final Stream<CoreEvent> starting;
+  /// What `start()` answers, made when it is called: a future made
+  /// earlier and failed would be an unhandled error before the client
+  /// could listen to it.
+  final Future<Stream<CoreEvent>> Function() starting;
   final List<int> commandIds = [];
 
   @override
-  Stream<CoreEvent> start({
+  Future<Stream<CoreEvent>> start({
     required String databasePath,
     required Future<StoreEntry> Function(String name) read,
     required Future<StoreWrite> Function(String name, String value) write,
     required Future<StoreWrite> Function(String name) remove,
-  }) => starting;
+  }) => starting();
 
   @override
   Future<Reply> dispatch({required int commandId, required Command command}) {
@@ -357,6 +467,17 @@ final class _RecordingBindings implements CoreBindings {
 
 const _refusal = Reply.refused(failure: Failure.noSuchView(viewId: 'v1'));
 
+/// A `start()` that has answered, over a core that raises nothing.
+Future<Stream<CoreEvent>> _startedQuietly() =>
+    Future.value(const Stream.empty());
+
+/// The client as the app makes it, over [bindings].
+BridgeCoreClient _starting(CoreBindings bindings) => BridgeCoreClient.starting(
+  bindings: bindings,
+  databasePath: 'unused',
+  store: _NoStore(),
+);
+
 /// What a reply settled on, its value or its error, listened to from
 /// the start so an error is not left unhandled while it waits.
 Future<Object> _settled(Future<Reply> reply) =>
@@ -365,6 +486,15 @@ Future<Object> _settled(Future<Reply> reply) =>
 /// Bindings whose every reply is held until the test gives it, so what
 /// reached them while an earlier one was out can be read.
 final class _HeldBindings implements CoreBindings {
+  _HeldBindings({this.holdingStarts = false});
+
+  /// Whether `start()`'s answer is held too, in [starts], rather than
+  /// given at once over a core that raises nothing.
+  final bool holdingStarts;
+
+  /// Each held `start()`'s answer, in the order they were called.
+  final List<Completer<Stream<CoreEvent>>> starts = [];
+
   /// The ids handed over, in the order they were.
   final List<int> dispatched = [];
 
@@ -384,12 +514,19 @@ final class _HeldBindings implements CoreBindings {
       _held.remove(commandId)!.completeError(error);
 
   @override
-  Stream<CoreEvent> start({
+  Future<Stream<CoreEvent>> start({
     required String databasePath,
     required Future<StoreEntry> Function(String name) read,
     required Future<StoreWrite> Function(String name, String value) write,
     required Future<StoreWrite> Function(String name) remove,
-  }) => const Stream.empty();
+  }) {
+    if (!holdingStarts) {
+      return _startedQuietly();
+    }
+    final started = Completer<Stream<CoreEvent>>();
+    starts.add(started);
+    return started.future;
+  }
 
   @override
   Future<Reply> dispatch({required int commandId, required Command command}) {

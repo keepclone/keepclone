@@ -21,16 +21,16 @@ export 'package:keepclone_core/keepclone_core.dart'
 abstract interface class CoreBindings {
   /// Subscribes the event stream and starts the core.
   ///
-  /// The stream is answered at once and the verdict arrives on it: a
-  /// core that could not open its database puts an error there rather
-  /// than throwing here, because the generated signature has a
-  /// `Stream` where the `Result` would be.
+  /// **The future answers once the core has started, or once a second
+  /// call has re-subscribed**: the new stream is the one the core raises
+  /// into from then on. A core that could not start throws
+  /// `CoreUnavailable` from it. A `dispatch` made before it answered
+  /// can reach the core first (`core/doc/architecture/bindings.md`).
   ///
-  /// **That is this seam's only error, and `BridgeCoreClient` is where
-  /// it stops.** What a screen sees is `CoreClient.events`, which
-  /// carries events and never an error; the verdict reaches it instead
-  /// as the `CoreUnavailable` every command throws.
-  Stream<generated.CoreEvent> start({
+  /// **`BridgeCoreClient` is where that throw stops.** It sends no
+  /// command before the future has answered, and what a screen sees is
+  /// `CoreClient.events`, which carries events and never an error.
+  Future<Stream<generated.CoreEvent>> start({
     required String databasePath,
     required Future<generated.StoreEntry> Function(String name) read,
     required Future<generated.StoreWrite> Function(String name, String value)
@@ -49,7 +49,7 @@ final class GeneratedCoreBindings implements CoreBindings {
   const GeneratedCoreBindings();
 
   @override
-  Stream<generated.CoreEvent> start({
+  Future<Stream<generated.CoreEvent>> start({
     required String databasePath,
     required Future<generated.StoreEntry> Function(String name) read,
     required Future<generated.StoreWrite> Function(String name, String value)

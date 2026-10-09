@@ -166,7 +166,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<Span> keepcloneCoreApplicationMessagesSpanDefault();
 
-  Stream<CoreEvent> crateApiStart({
+  Future<Stream<CoreEvent>> crateApiStart({
     required String databasePath,
     required FutureOr<StoreEntry> Function(String) read,
     required FutureOr<StoreWrite> Function(String, String) write,
@@ -1081,47 +1081,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "span_default", argNames: []);
 
   @override
-  Stream<CoreEvent> crateApiStart({
+  Future<Stream<CoreEvent>> crateApiStart({
     required String databasePath,
     required FutureOr<StoreEntry> Function(String) read,
     required FutureOr<StoreWrite> Function(String, String) write,
     required FutureOr<StoreWrite> Function(String) remove,
-  }) {
+  }) async {
     final sink = RustStreamSink<CoreEvent>();
-    unawaited(
-      handler.executeNormal(
-        NormalTask(
-          callFfi: (port_) {
-            final serializer = SseSerializer(generalizedFrbRustBinding);
-            sse_encode_StreamSink_core_event_Sse(sink, serializer);
-            sse_encode_String(databasePath, serializer);
-            sse_encode_DartFn_Inputs_String_Output_store_entry_AnyhowException(
-              read,
-              serializer,
-            );
-            sse_encode_DartFn_Inputs_String_String_Output_store_write_AnyhowException(
-              write,
-              serializer,
-            );
-            sse_encode_DartFn_Inputs_String_Output_store_write_AnyhowException(
-              remove,
-              serializer,
-            );
-            pdeCallFfi(
-              generalizedFrbRustBinding,
-              serializer,
-              funcId: 29,
-              port: port_,
-            );
-          },
-          codec: SseCodec(
-            decodeSuccessData: sse_decode_unit,
-            decodeErrorData: sse_decode_core_unavailable,
-          ),
-          constMeta: kCrateApiStartConstMeta,
-          argValues: [sink, databasePath, read, write, remove],
-          apiImpl: this,
+    await handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_StreamSink_core_event_Sse(sink, serializer);
+          sse_encode_String(databasePath, serializer);
+          sse_encode_DartFn_Inputs_String_Output_store_entry_AnyhowException(
+            read,
+            serializer,
+          );
+          sse_encode_DartFn_Inputs_String_String_Output_store_write_AnyhowException(
+            write,
+            serializer,
+          );
+          sse_encode_DartFn_Inputs_String_Output_store_write_AnyhowException(
+            remove,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 29,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_core_unavailable,
         ),
+        constMeta: kCrateApiStartConstMeta,
+        argValues: [sink, databasePath, read, write, remove],
+        apiImpl: this,
       ),
     );
     return sink.stream;

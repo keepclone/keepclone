@@ -37,11 +37,20 @@ pub fn version() -> String {
 /// thread and the database are not. `database_path` is read by the first
 /// call only — one process holds one session.
 ///
+/// **It returns once the new sink is installed, or once the slot holds
+/// the actor**, and `stream_dart_await` makes the Dart side a
+/// `Future<Stream<CoreEvent>>` that answers then: an `Err` is thrown
+/// from that future as `CoreUnavailable`. A shell that sends its first
+/// command after the future has answered is the only thing that orders
+/// this pool job against `dispatch` on frb's runtime
+/// (`core/doc/architecture/bindings.md`).
+///
 /// Every callback is fallible, because the infallible form turns a Dart
 /// throw into a Rust panic (`core/doc/architecture/bindings.md`). The
 /// shell's adapter answers rather than throws all the same, and times
 /// its own platform call out: nothing on this side cancels a callback
 /// that never answers.
+#[frb(stream_dart_await)]
 pub fn start(
     sink: StreamSink<CoreEvent>,
     database_path: String,
