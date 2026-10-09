@@ -763,8 +763,10 @@ walk of each open view; a keystroke, a list command on a note and a
 page a pull applied do not.
 
 ```yaml
-Notes view, two views open, release, host, ms (median of 5; decodes;
-nothing owed / one picture owed):
+Notes view, two views open, release, host, ms (decodes; each range
+over two runs, nothing owed and one picture owed; Status, SetPinned,
+Edit and SyncPass the median of 5 per run, the four rows above them
+one sample per run, since each is the first or second of its kind):
                       N = 1,000                 N = 10,000
   over an emptied index, on a database of its own:
   first Start         29-34 (1000)              385-425 (10000)

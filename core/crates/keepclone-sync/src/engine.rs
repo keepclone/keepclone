@@ -188,8 +188,10 @@ pub(crate) struct KeptDocument {
 /// crate goes through [`NoteRowDecodes::note`], and nothing else here
 /// calls `LoroDocument::from_local` on a row.
 ///
-/// An atomic rather than a cell only so a `&` reaches it from inside a
-/// transaction that holds other fields of the engine; nothing races.
+/// An atomic, because a walk that fills many index entries decodes on
+/// worker threads that all count here at once (`note_index.rs`,
+/// `fill_misses`); a `&` also reaches it from inside a transaction that
+/// holds other fields of the engine.
 #[derive(Default)]
 pub(crate) struct NoteRowDecodes(AtomicU64);
 
