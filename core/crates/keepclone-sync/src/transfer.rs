@@ -134,8 +134,28 @@ pub enum Downloaded {
     /// The bytes do not hash to the address they were asked for. They
     /// are kept nowhere, and this process asks for the address no more.
     AddressMismatch { actual: String },
-    /// Unreachable, a 5xx, a 426 or a 401.
+    /// Unreachable, a 5xx, a 426 or a 401. A body that stalled after its
+    /// headers, and a stall's put-off, are unreachable here too: what a
+    /// drawing is told. A transfer pass reads a stall apart.
     Ended(PassOutcome),
+}
+
+/// What a `GET`'s answer is to whoever asked: a download's answer, or a
+/// body that stalled after the server answered.
+///
+/// Apart from [`Downloaded`] because its two readers part on a stall: a
+/// drawing is told [`Downloaded::Ended`] unreachable, and a transfer
+/// pass goes on to its next download (ADR-0032's 2026-10-06 revision: a
+/// stall is the picture's to say, not the device's).
+enum Fetched {
+    Answered(Downloaded),
+    Stalled,
+}
+
+/// What a drawing is told of a stall: the same unreachable whether the
+/// body stalled now or a stall's put-off answers without a request.
+fn stall_answer() -> Downloaded {
+    Downloaded::Ended(PassOutcome::Unreachable)
 }
 
 /// What the transfer pass that ran last moved, by address, each entry
@@ -569,8 +589,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         // asked for on each would spend a picture bound of the link each
         // time. The answer is the one the stall gave.
         if self.stall_put_off(address) {
-            let stalled = Downloaded::Ended(PassOutcome::Unreachable);
-            return Ok(DownloadStart::PutOff(stalled));
+            return Ok(DownloadStart::PutOff(stall_answer()));
         }
         let now = self.clock.now_millis();
         self.wanted_blobs.entry(address.to_owned()).or_insert(Wait {
@@ -587,14 +606,18 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 
     /// The second half: what the `GET` sent at `sent_at` came back with,
     /// in transactions that read the rows again, since anything may have
-    /// run while it was out.
+    /// run while it was out. A body that stalled puts the address off
+    /// and is answered unreachable.
     pub fn download_answer(
         &mut self,
         address: &str,
         sent_at: i64,
         answer: Answer,
     ) -> Result<Downloaded, SyncError> {
-        self.downloaded(address, sent_at, answer)
+        Ok(match self.downloaded(address, sent_at, answer)? {
+            Fetched::Answered(downloaded) => downloaded,
+            Fetched::Stalled => stall_answer(),
+        })
     }
 
     /// An upload's answer, and whatever it asks for next.
@@ -697,6 +720,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// A download's answer in a pass, and the pass's next call. Ends
     /// `Completed` once the budget is spent, the rest left for a later
     /// pass in the same order.
+    ///
+    /// **A stalled body does not end the pass.** The server answered, so
+    /// the failure is that picture's: it is put off and the pass goes on,
+    /// as after a 404. A route that really dropped shows on the next call
+    /// or the record pass.
     fn download_step(
         &mut self,
         plan: TransferPlan,
@@ -705,16 +733,16 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         answer: Answer,
     ) -> Result<TransferStep, SyncError> {
         match self.downloaded(address, sent_at, answer)? {
-            Downloaded::Bytes(_) => {
+            Fetched::Answered(Downloaded::Bytes(_)) => {
                 self.transfer_moved.downloaded.push(address.to_owned());
             }
-            Downloaded::Deleted => {
+            Fetched::Answered(Downloaded::Deleted) => {
                 self.transfer_moved.deleted.push(address.to_owned());
             }
-            Downloaded::Ended(ended) => {
+            Fetched::Answered(Downloaded::Ended(ended)) => {
                 return Ok(self.transfer_ended(plan.freed, ended));
             }
-            _ => {}
+            Fetched::Answered(_) | Fetched::Stalled => {}
         }
         if self.spent_budget(plan.started) {
             let freed = plan.freed;
@@ -772,13 +800,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         address: &str,
         sent_at: i64,
         answer: Answer,
-    ) -> Result<Downloaded, SyncError> {
-        Ok(match self.blob_answer(answer)? {
+    ) -> Result<Fetched, SyncError> {
+        Ok(Fetched::Answered(match self.blob_answer(answer)? {
             BlobExchange::Answered(bytes) => {
                 let actual = address_of(&bytes);
                 if actual != address {
                     self.refused_blobs.insert(address.to_owned());
-                    return Ok(Downloaded::AddressMismatch { actual });
+                    let mismatch = Downloaded::AddressMismatch { actual };
+                    return Ok(Fetched::Answered(mismatch));
                 }
                 self.storage.transaction(|db| {
                     blobs::store_downloaded(db, address, &bytes, sent_at)
@@ -797,11 +826,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             }
             BlobExchange::Ended(ended) => Downloaded::Ended(ended),
             // The server answered and the bytes stalled: the failure
-            // is about this address, so it is put off and the next
-            // pass starts on another.
+            // is about this address, so it is put off, and neither a
+            // pass nor a drawing asks for it until the wait is over.
             BlobExchange::BodyLost => {
                 self.put_off_stalled(address);
-                Downloaded::Ended(PassOutcome::Unreachable)
+                return Ok(Fetched::Stalled);
             }
             // 404, and every other refusal a download has no meaning
             // for: the bytes may still be on their way.
@@ -809,7 +838,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 self.wait_longer(address, sent_at);
                 Downloaded::NotYetStored
             }
-        })
+        }))
     }
 
     /// The next wait for an address the account has nothing at yet:

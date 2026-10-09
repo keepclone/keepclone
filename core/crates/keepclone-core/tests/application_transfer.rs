@@ -2,8 +2,9 @@
 //! command dispatched while each of its calls is out is answered, and the
 //! pass then ends as one no command interrupted; one pass in flight; a
 //! cancel on the way to the background; what a command that writes a
-//! note between two steps leaves; and the transfer a person's *Sync now*
-//! makes due, with every picture's wait ended.
+//! note between two steps leaves; the transfer a person's *Sync now*
+//! makes due, with every picture's wait ended; and what a download whose
+//! body stalls leaves the status reading.
 //!
 //! A call here is held by not polling it: the fake server answers the
 //! moment a call is polled, so a call not yet polled is one whose answer
@@ -14,7 +15,7 @@
 mod two_devices;
 
 use keepclone_core::application::{
-    Activity, Call, Command, CoreEvent, Health, LifecycleEvent, Note,
+    Activity, Call, Command, CoreEvent, Failure, Health, LifecycleEvent, Note,
     Operation, PassEnded, PassOutcome, Reply,
 };
 use keepclone_sync::Method;
@@ -624,8 +625,8 @@ fn two_pictures_waited_on(
     let stalled = attach(&mut sent_up, &older, 10, 10).hash;
     pass(&mut sent_up);
     block_on(sent_up.transfer_pass()).unwrap();
-    // The newer note's picture is asked for first, so the stall that ends
-    // the pass comes after the 404.
+    // The newer note's picture is asked for first, so the stall comes
+    // after the 404.
     devices.clock.advance(60_000);
     let mut not_sent_yet = devices.device();
     let newer = titled_note(&mut not_sent_yet, "a birthday");
@@ -758,4 +759,114 @@ fn the_transfer_a_tap_makes_due_clears_a_failed_transfer_once_it_ends() {
     assert_eq!(after.health, Health::Healthy);
     assert!(!after.is_offline);
     assert!(!after.last_attempt_failed);
+}
+
+// ---- a download whose body stalls ----------------------------------
+
+/// Another device's picture, its note pulled here by a record pass that
+/// completed, whose body the server stops sending once its headers are
+/// out. Answers the picture's address.
+fn a_picture_whose_body_stalls(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> String {
+    let mut there = devices.device();
+    let theirs = titled_note(&mut there, "a holiday");
+    let address = attach(&mut there, &theirs, 10, 10).hash;
+    pass(&mut there);
+    block_on(there.transfer_pass()).unwrap();
+    assert_eq!(sync(shell), PassOutcome::Completed);
+    devices.server.stall_body_of(&address);
+    address
+}
+
+/// ADR-0032's 2026-10-06 revision: a stall is the picture's to say. The
+/// server answered, so the device is not offline, and nothing failed.
+#[test]
+fn a_transfer_whose_download_stalls_reads_neither_offline_nor_failed() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let address = a_picture_whose_body_stalls(&devices, &mut shell);
+    devices.server.clear_requests();
+
+    let (_, events) = transfer(&mut shell);
+    let after = status(&mut shell);
+
+    assert!(asked_for(&devices, &address));
+    assert_eq!(transferred(&events).outcome, PassOutcome::Completed);
+    assert!(!after.is_offline);
+    assert!(!after.last_attempt_failed);
+    assert_eq!(after.health, Health::Healthy);
+}
+
+/// The transfer keeps a slot of its own: a stall clears nothing the
+/// record pass said, so one that found no route keeps the device
+/// offline.
+#[test]
+fn a_stalled_transfer_after_an_unreachable_record_pass_leaves_it_offline() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let address = a_picture_whose_body_stalls(&devices, &mut shell);
+    devices.server.set_unreachable(true);
+    assert_eq!(sync(&mut shell), PassOutcome::Unreachable);
+    devices.server.set_unreachable(false);
+    devices.server.clear_requests();
+
+    let (_, events) = transfer(&mut shell);
+    let after = status(&mut shell);
+
+    assert!(asked_for(&devices, &address));
+    assert_eq!(transferred(&events).outcome, PassOutcome::Completed);
+    assert!(after.is_offline);
+}
+
+/// A body that came after its headers is proof of a route, so it clears
+/// the offline a transfer that found none left in the transfer's slot.
+#[test]
+fn a_stalled_transfer_clears_the_offline_an_unreachable_transfer_left() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let address = a_picture_whose_body_stalls(&devices, &mut shell);
+    devices.server.set_unreachable(true);
+    transfer(&mut shell);
+    devices.server.set_unreachable(false);
+    let before = status(&mut shell);
+    devices.server.clear_requests();
+
+    transfer(&mut shell);
+    let after = status(&mut shell);
+
+    assert!(before.is_offline);
+    assert!(asked_for(&devices, &address));
+    assert!(!after.is_offline);
+    assert!(!after.last_attempt_failed);
+}
+
+/// A drawing's own download of a stalled picture is refused offline,
+/// and inside the stall's put-off the same with no request: the stall
+/// reaches no status through it. What the tile says of a stall is
+/// F153's.
+#[test]
+fn a_drawing_of_a_stalled_picture_is_refused_offline_and_asks_once() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let address = a_picture_whose_body_stalls(&devices, &mut shell);
+    let draw = || Command::AttachmentBytes {
+        hash: address.clone(),
+    };
+    devices.server.clear_requests();
+
+    let first = send(&mut shell, draw());
+    let asked_first = asked_for(&devices, &address);
+    devices.server.clear_requests();
+    let again = send(&mut shell, draw());
+
+    let offline = Reply::Refused {
+        failure: Failure::Offline,
+    };
+    assert_eq!(first, offline);
+    assert!(asked_first);
+    assert_eq!(again, offline);
+    assert!(!asked_for(&devices, &address), "inside the put-off");
+    assert!(!status(&mut shell).is_offline);
 }

@@ -1070,35 +1070,86 @@ fn downloads_asked(server: &FakeServer) -> Vec<String> {
         .collect()
 }
 
-/// The server answered, so the failure is about that picture: without
-/// the put-off, a picture too slow for its bound is asked for first on
-/// every pass and nothing behind it comes down.
-#[test]
-fn a_download_whose_body_stalls_is_put_off_and_the_next_pass_starts_on_another()
-{
-    let account = Account::new();
-    let (mut phone, first, second) = a_phone_owing_two_downloads(&account);
-    account.server.stall_body_of(&first);
-
-    let stalled = transfer(&mut phone);
-    account.server.clear_requests();
-    let next = transfer(&mut phone);
-
-    assert_eq!(stalled.ended, PassOutcome::Unreachable);
-    assert!(stalled.downloaded.is_empty());
-    assert!(downloads_asked(&account.server)[0].ends_with(&second));
-    assert_eq!(next.downloaded, [second]);
-    account.clock.advance(FIRST_STALL_WAIT_MILLIS);
-    account.server.unstall_blobs();
-    assert_eq!(transfer(&mut phone).downloaded, [first]);
-}
-
 /// Whether a download of `address` was asked for since the requests
 /// were last cleared.
 fn asked_for(server: &FakeServer, address: &str) -> bool {
     downloads_asked(server)
         .iter()
         .any(|path| path.ends_with(address))
+}
+
+/// A laptop's picture, already on the account, that the phone has
+/// pulled the note of and not downloaded. Answers the phone and the
+/// address.
+fn a_phone_owing_one_download(account: &Account) -> (Device, String) {
+    let mut laptop = account.device();
+    let note_id = laptop.create_note("a holiday");
+    let address = attach(&mut laptop, &note_id, b"the picture");
+    laptop.settle();
+    transfer(&mut laptop);
+    let mut phone = account.device();
+    phone.pass();
+    (phone, address)
+}
+
+/// The server answered, so a stall is about that picture and not the
+/// route (ADR-0032, 2026-10-06): the pass ends as one in which nothing
+/// failed, and the picture stays owed, put off.
+#[test]
+fn a_transfer_whose_only_download_stalls_ends_completed_and_still_owes_it() {
+    let account = Account::new();
+    let (mut phone, address) = a_phone_owing_one_download(&account);
+    account.server.stall_body_of(&address);
+
+    let stalled = transfer(&mut phone);
+    account.server.clear_requests();
+    transfer(&mut phone);
+
+    assert_eq!(stalled.ended, PassOutcome::Completed);
+    assert!(stalled.downloaded.is_empty());
+    assert!(!holds(&mut phone, &address));
+    assert!(!asked_for(&account.server, &address), "inside the put-off");
+}
+
+/// A stall costs one picture and not the pass: the pass puts it off and
+/// goes on to the next owed download.
+#[test]
+fn a_download_whose_body_stalls_is_put_off_and_the_pass_goes_on_to_the_next() {
+    let account = Account::new();
+    let (mut phone, first, second) = a_phone_owing_two_downloads(&account);
+    account.server.stall_body_of(&first);
+
+    let stalled = transfer(&mut phone);
+
+    assert_eq!(stalled.ended, PassOutcome::Completed);
+    assert_eq!(stalled.downloaded, [second]);
+    account.clock.advance(FIRST_STALL_WAIT_MILLIS);
+    account.server.unstall_blobs();
+    assert_eq!(transfer(&mut phone).downloaded, [first]);
+}
+
+/// A stall that spends the pass's budget ends it `Completed`. Without
+/// the put-off, a picture too slow for its bound is asked for first on
+/// every pass and nothing behind it comes down.
+#[test]
+fn a_stall_that_spends_the_budget_ends_the_pass_and_the_next_starts_on_another()
+{
+    let account = Account::new();
+    let (mut phone, first, second) = a_phone_owing_two_downloads(&account);
+    account.server.stall_body_of(&first);
+    let clock = account.clock.clone();
+    account
+        .server
+        .on_each_stall(move || clock.advance(TRANSFER_BUDGET_MILLIS));
+
+    let stalled = transfer(&mut phone);
+    account.server.clear_requests();
+    let next = transfer(&mut phone);
+
+    assert_eq!(stalled.ended, PassOutcome::Completed);
+    assert!(stalled.downloaded.is_empty());
+    assert!(downloads_asked(&account.server)[0].ends_with(&second));
+    assert_eq!(next.downloaded, [second]);
 }
 
 /// Each stall costs the pass the picture's whole bound, and the next

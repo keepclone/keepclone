@@ -123,9 +123,9 @@ impl SyncState {
     ///
     /// **An upload refused with a status no blob answer reads fails a
     /// completed transfer**: the row stays owed and is sent, and refused,
-    /// again on every pass. A 413, a 507 and a download that is not there
-    /// yet do not: the picture's tile, the account's state and the wait
-    /// each say those (ADR-0032).
+    /// again on every pass. A 413, a 507, a download that is not there
+    /// yet and one whose body stalled do not: the picture's tile, the
+    /// account's state and the wait each say those (ADR-0032).
     pub(super) fn record_transfer(
         &mut self,
         ended: PassOutcome,
