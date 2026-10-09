@@ -2583,7 +2583,12 @@ a record pass's, a transfer pass's, a parked command's; a `'static`
 future owning a clone of the `Http` port and the request, nothing of
 the application — sends it beside its loop, and hands what it
 resolves to back through `arrived`, then collects the parked
-commands' replies with `take_answers`. `calls_in_flight` names the
+commands' replies with `take_answers`. A drawing's download is handed
+out only while fewer than two are out, the ask made last first, and an
+ask its turn answers from this device leaves a reply and no call; while
+any drawing waits, a transfer step downloads nothing
+([`attachments.md`](attachments.md#a-drawings-downloads-go-two-at-a-time-the-last-asked-first)).
+`calls_in_flight` names the
 tickets something still waits on, so a binding holding a call of
 another ticket drops it: that pass was cancelled, and an answer that
 came anyway is ignored by ticket. Tickets are unique in the process,
@@ -2594,7 +2599,8 @@ compile (ADR-0038, "One writer, and what it serialises"). The phone's
 loop is `bindings.md`'s; a worker's mailbox takes the answer the same
 way. `dispatch` is `serve` for a caller with nothing else to serve
 meanwhile, the tests': it drives a parked command's call to its answer
-in place, and leaves a pass's calls to `take_call`.
+in place, a drawing's with no count of what else is out, and leaves a
+pass's calls to `take_call`.
 
 ## The tests
 

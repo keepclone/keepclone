@@ -15,6 +15,10 @@
 //! transfer until the running one ends. Each call carries a ticket, and
 //! an answer whose ticket is not the call out belongs to a pass that
 //! was cancelled: it writes nothing and raises nothing.
+//!
+//! Each step is told whether a drawing's ask is waiting or out
+//! (`calls.rs`), read from the parked commands as the step starts: while
+//! one is, the step downloads nothing, and the link is the drawing's.
 
 use keepclone_sync::{Answer, Carries, Clock, Http, Request};
 
@@ -61,7 +65,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
         self.sync.last_transfer_at = Some(self.account.now_millis());
         let before = self.account.attachment_standing().ok();
-        let stepped = self.account.transfer_start();
+        let drawings = self.drawings();
+        let stepped = self.account.transfer_start(drawings);
         (
             Reply::Accepted,
             self.after_step(command_id, before, stepped),
@@ -78,7 +83,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             return Vec::new();
         };
         let before = self.account.attachment_standing().ok();
-        let stepped = self.account.transfer_answer(answer);
+        let drawings = self.drawings();
+        let stepped = self.account.transfer_answer(answer, drawings);
         self.after_step(in_flight.command_id, before, stepped)
     }
 

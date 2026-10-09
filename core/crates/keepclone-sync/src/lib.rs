@@ -93,8 +93,8 @@ pub use status::{
     QuarantineDetail, SyncStatus, error_types,
 };
 pub use transfer::{
-    DownloadStart, Downloaded, FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS,
-    LONGEST_STALL_WAIT_MILLIS, LONGEST_WAIT_MILLIS, TRANSFER_BUDGET_MILLIS,
-    TransferMoved, TransferOutcome, TransferStep,
+    DownloadStart, Downloaded, Drawings, FIRST_STALL_WAIT_MILLIS,
+    FIRST_WAIT_MILLIS, LONGEST_STALL_WAIT_MILLIS, LONGEST_WAIT_MILLIS,
+    TRANSFER_BUDGET_MILLIS, TransferMoved, TransferOutcome, TransferStep,
 };
 pub use wire::RowKind;

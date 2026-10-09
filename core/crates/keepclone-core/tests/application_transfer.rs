@@ -6,7 +6,9 @@
 //! makes due, with every picture's wait ended; what a download whose
 //! body stalls leaves the status reading; and what the status names of a
 //! picture not on this device, with one picture tried again from its
-//! tile.
+//! tile; and a screen of pictures not on this device: two downloads out
+//! at once, the last asked first, one per picture, and the transfer's
+//! downloads held behind them.
 //!
 //! A call here is held by not polling it: the fake server answers the
 //! moment a call is polled, so a call not yet polled is one whose answer
@@ -17,10 +19,10 @@
 mod two_devices;
 
 use keepclone_core::application::{
-    Activity, Call, Command, CoreEvent, Failure, Health, LifecycleEvent, Note,
-    Operation, PassEnded, PassOutcome, Reply, Status,
+    Activity, Answering, Arrival, Call, Command, CoreEvent, Failure, Health,
+    LifecycleEvent, Note, Operation, PassEnded, PassOutcome, Reply, Status,
 };
-use keepclone_sync::{LONGEST_WAIT_MILLIS, Method};
+use keepclone_sync::{FIRST_STALL_WAIT_MILLIS, LONGEST_WAIT_MILLIS, Method};
 use two_devices::{
     CADENCE, PNG_HEADER, Shell, TwoDevices, answer_every_call, attach,
     block_on, create_note, ended, lifecycle, pass, pass_ended, schedule, send,
@@ -1197,4 +1199,368 @@ fn a_drawing_that_lands_nothing_raises_no_arrival() {
     assert!(matches!(not_yet, Reply::Refused { .. }), "{not_yet:?}");
     assert!(!arrived(&stall_events), "{stall_events:?}");
     assert!(!arrived(&not_yet_events), "{not_yet_events:?}");
+}
+
+// ---- a screen of pictures not on this device -----------------------
+
+/// `count` pictures of another device's, each on a note of its own, the
+/// notes pulled here and the bytes not. Answers the addresses in the
+/// order they were attached.
+fn pictures_not_on_this_device(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+    count: usize,
+) -> Vec<String> {
+    let mut there = devices.device();
+    let addresses = (0..count)
+        .map(|_| {
+            let theirs = titled_note(&mut there, "a holiday");
+            attach(&mut there, &theirs, 10, 10).hash
+        })
+        .collect();
+    pass(&mut there);
+    block_on(there.transfer_pass()).unwrap();
+    assert_eq!(sync(shell), PassOutcome::Completed);
+    addresses
+}
+
+/// Each picture asked for as a tile's drawing asks, in order, and each
+/// parked. Answers the parked ids.
+fn ask_for(shell: &mut Shell, addresses: &[String]) -> Vec<u64> {
+    let mut parked = Vec::new();
+    for (at, address) in (20..).zip(addresses) {
+        let (answering, _) = block_on(shell.serve(at, drawing(address)));
+        let Answering::Later { parked: id } = answering else {
+            panic!("the drawing was answered at once: {answering:?}");
+        };
+        parked.push(id);
+    }
+    parked
+}
+
+/// Every call the shell hands out now, each sent and its answer held:
+/// out at the network, and not yet handed back.
+fn send_every_call(shell: &mut Shell) -> Vec<Arrival> {
+    let mut out = Vec::new();
+    while let Some(call) = shell.take_call() {
+        out.push(block_on(call));
+    }
+    out
+}
+
+/// The pictures asked for since the requests were last cleared, in the
+/// order the server received them.
+fn downloads_asked(devices: &TwoDevices) -> Vec<String> {
+    devices
+        .server
+        .blob_requests()
+        .into_iter()
+        .filter(|(method, _)| *method == Method::Get)
+        .filter_map(|(_, path)| path.rsplit('/').next().map(str::to_owned))
+        .collect()
+}
+
+/// A screen of five missing pictures asks for all five at once: two go
+/// out, a third only once one of them is answered, and every ask is
+/// answered with its bytes in the end.
+#[test]
+fn a_screen_of_missing_pictures_has_two_downloads_out_at_once() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let addresses = pictures_not_on_this_device(&devices, &mut shell, 5);
+    let parked = ask_for(&mut shell, &addresses);
+
+    let mut out = send_every_call(&mut shell);
+    let first_out = out.len();
+    let mut most_out = first_out;
+    let mut answers = Vec::new();
+    while !out.is_empty() {
+        shell.arrived(out.remove(0));
+        out.extend(send_every_call(&mut shell));
+        most_out = most_out.max(out.len());
+        answers.extend(shell.take_answers());
+    }
+
+    assert_eq!(first_out, 2);
+    assert_eq!(most_out, 2);
+    answers.sort_by_key(|(id, _)| *id);
+    let answered: Vec<u64> = answers.iter().map(|(id, _)| *id).collect();
+    assert_eq!(answered, parked);
+    let bytes = Reply::Bytes {
+        bytes: PNG_HEADER.to_vec(),
+    };
+    assert!(
+        answers.iter().all(|(_, reply)| *reply == bytes),
+        "{answers:?}"
+    );
+}
+
+/// The ask made last goes out next, so the screen asked for last fills
+/// first: three asked, two out, then a fourth asked — opening a note —
+/// goes out before the first, which waited longer.
+#[test]
+fn the_picture_asked_for_last_goes_out_next() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let addresses = pictures_not_on_this_device(&devices, &mut shell, 4);
+    ask_for(&mut shell, &addresses[..3]);
+    devices.server.clear_requests();
+
+    let mut out = send_every_call(&mut shell);
+    ask_for(&mut shell, &addresses[3..]);
+    while !out.is_empty() {
+        shell.arrived(out.remove(0));
+        out.extend(send_every_call(&mut shell));
+    }
+
+    let order = [2, 1, 3, 0].map(|at| addresses[at].clone());
+    assert_eq!(downloads_asked(&devices), order);
+}
+
+/// A card's tile and the editor ask for one picture under two keys: one
+/// download goes, and the ask waiting its turn is answered from the
+/// bytes it left, with no download of its own.
+#[test]
+fn a_second_ask_for_a_picture_is_answered_from_the_first_ones_download() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let picture =
+        pictures_not_on_this_device(&devices, &mut shell, 1).remove(0);
+    ask_for(&mut shell, &[picture.clone(), picture.clone()]);
+    devices.server.clear_requests();
+
+    answer_every_call(&mut shell);
+
+    let answers = shell.take_answers();
+    assert_eq!(downloads_asked(&devices), [picture]);
+    let bytes = Reply::Bytes {
+        bytes: PNG_HEADER.to_vec(),
+    };
+    assert_eq!(answers.len(), 2, "{answers:?}");
+    assert!(
+        answers.iter().all(|(_, reply)| *reply == bytes),
+        "{answers:?}"
+    );
+}
+
+/// A picture the account has not stored yet, asked for twice: the second
+/// ask goes out only once the first is answered "not yet", never beside
+/// it, and both are told so.
+#[test]
+fn two_asks_for_one_picture_never_have_two_downloads_out() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let mut there = devices.device();
+    let theirs = titled_note(&mut there, "a holiday");
+    let picture = attach(&mut there, &theirs, 10, 10).hash;
+    pass(&mut there);
+    sync(&mut shell);
+    ask_for(&mut shell, &[picture.clone(), picture.clone()]);
+
+    let first = send_every_call(&mut shell);
+    let out_at_first = first.len();
+    first.into_iter().for_each(|arrival| {
+        shell.arrived(arrival);
+    });
+    let second = send_every_call(&mut shell);
+    let out_after = second.len();
+    second.into_iter().for_each(|arrival| {
+        shell.arrived(arrival);
+    });
+
+    assert_eq!((out_at_first, out_after), (1, 1));
+    let answers = shell.take_answers();
+    assert_eq!(answers.len(), 2, "{answers:?}");
+    assert!(
+        answers.iter().all(|(_, reply)| matches!(
+            reply,
+            Reply::Refused {
+                failure: Failure::BlobNotYetStored { .. }
+            }
+        )),
+        "{answers:?}"
+    );
+}
+
+/// Two asks for a picture whose body stalls: the one that goes out puts
+/// the picture off, and the one waiting its turn is answered offline from
+/// that put-off, with no download of its own.
+#[test]
+fn an_ask_waiting_behind_a_stall_of_its_picture_is_answered_offline() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let picture =
+        pictures_not_on_this_device(&devices, &mut shell, 1).remove(0);
+    devices.server.stall_body_of(&picture);
+    ask_for(&mut shell, &[picture.clone(), picture.clone()]);
+    devices.server.clear_requests();
+
+    answer_every_call(&mut shell);
+
+    let answers = shell.take_answers();
+    assert_eq!(downloads_asked(&devices), [picture]);
+    let offline = Reply::Refused {
+        failure: Failure::Offline,
+    };
+    assert_eq!(answers.len(), 2, "{answers:?}");
+    assert!(
+        answers.iter().all(|(_, reply)| *reply == offline),
+        "{answers:?}"
+    );
+}
+
+/// A note of this device's own whose picture the account has not got,
+/// and two pictures of another device's not on this one: the first is
+/// drawn, the second only a transfer would fetch. Answers the two.
+fn an_upload_owed_and_two_pictures_missing(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> (String, String, String) {
+    let mut addresses = pictures_not_on_this_device(devices, shell, 2);
+    let (_, own) = an_open_note_with_a_picture(shell);
+    let fetched = addresses.remove(1);
+    (own, addresses.remove(0), fetched)
+}
+
+/// What a transfer run while a drawing waits sent: whether its upload
+/// went, and the pictures it asked for, with the drawing's own call
+/// `out` — sent and held — or still waiting its turn. Only the pass's
+/// own calls are sent until it ends. Then the drawing is answered, and
+/// what the next transfer asked for is answered too.
+fn a_transfer_beside_a_drawing(out: bool) -> Beside {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let (own, drawn, fetched) =
+        an_upload_owed_and_two_pictures_missing(&devices, &mut shell);
+    ask_for(&mut shell, std::slice::from_ref(&drawn));
+    let held = if out {
+        send_every_call(&mut shell)
+    } else {
+        Vec::new()
+    };
+    devices.server.clear_requests();
+
+    let (_, mut events) = send_as(&mut shell, 2, Command::TransferPass);
+    while !ended(&events, 2) {
+        let call = shell.take_call().unwrap();
+        events.extend(shell.arrived(block_on(call)));
+    }
+    let uploaded = devices.server.blob(&own).is_some();
+    let during = downloads_asked(&devices);
+    held.into_iter().for_each(|arrival| {
+        shell.arrived(arrival);
+    });
+    answer_every_call(&mut shell);
+    devices.server.clear_requests();
+    transfer(&mut shell);
+
+    Beside {
+        uploaded,
+        during,
+        after: downloads_asked(&devices),
+        fetched,
+    }
+}
+
+/// What [`a_transfer_beside_a_drawing`] saw.
+struct Beside {
+    uploaded: bool,
+    /// The pictures the transfer beside the drawing asked for.
+    during: Vec<String>,
+    /// The pictures the transfer after it asked for.
+    after: Vec<String>,
+    /// The picture only a transfer would fetch.
+    fetched: String,
+}
+
+/// ADR-0014 §8 puts the transfer's downloads behind what a drawing waits
+/// on, for the link too: while a drawing's ask waits its turn, the
+/// transfer asks for no picture and its upload still goes; once it is
+/// answered, the next transfer downloads.
+#[test]
+fn a_transfer_downloads_nothing_while_a_drawing_waits_its_turn() {
+    let beside = a_transfer_beside_a_drawing(false);
+
+    assert!(beside.during.is_empty(), "{:?}", beside.during);
+    assert!(beside.uploaded);
+    assert_eq!(beside.after, [beside.fetched]);
+}
+
+/// The same while the drawing's download is out.
+#[test]
+fn a_transfer_downloads_nothing_while_a_drawings_download_is_out() {
+    let beside = a_transfer_beside_a_drawing(true);
+
+    assert!(beside.during.is_empty(), "{:?}", beside.during);
+    assert!(beside.uploaded);
+    assert_eq!(beside.after, [beside.fetched]);
+}
+
+/// A drawing that waited ten minutes for its turn and then stalled is
+/// put off from when it went out, not from when it was asked for: once
+/// the first stall wait is over it asks again. Counted from the ask, the
+/// wait would be twice the queue's ten minutes.
+#[test]
+fn a_drawing_that_waited_its_turn_is_put_off_from_when_it_went_out() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let addresses = pictures_not_on_this_device(&devices, &mut shell, 3);
+    let waited = addresses[0].clone();
+    let parked = ask_for(&mut shell, &addresses)[0];
+    devices.server.stall_body_of(&waited);
+
+    let out = send_every_call(&mut shell);
+    devices.clock.advance(10 * 60_000);
+    out.into_iter().for_each(|arrival| {
+        shell.arrived(arrival);
+    });
+    answer_every_call(&mut shell);
+    let stalled = shell
+        .take_answers()
+        .into_iter()
+        .find(|(id, _)| *id == parked);
+    devices.server.unstall_blobs();
+    devices.clock.advance(FIRST_STALL_WAIT_MILLIS);
+    devices.server.clear_requests();
+    let again = send(&mut shell, drawing(&waited));
+
+    let offline = Reply::Refused {
+        failure: Failure::Offline,
+    };
+    assert_eq!(stalled, Some((parked, offline)));
+    assert!(matches!(again, Reply::Bytes { .. }), "{again:?}");
+    assert_eq!(downloads_asked(&devices), [waited]);
+}
+
+/// B169's property, with asks waiting their turn: a keystroke and the
+/// status are answered at once.
+#[test]
+fn a_keystroke_and_the_status_are_answered_while_pictures_wait_their_turn() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let addresses = pictures_not_on_this_device(&devices, &mut shell, 4);
+    let (note_id, _) = an_open_note_with_a_picture(&mut shell);
+    let view = note_of(&mut shell, &note_id).view;
+    ask_for(&mut shell, &addresses);
+    let _out = send_every_call(&mut shell);
+
+    let keystroke = Command::Edit {
+        note_id,
+        operation: Operation::InsertText {
+            at: 0,
+            text: "x".to_owned(),
+        },
+        view,
+    };
+    let (typed, _) = block_on(shell.serve(90, keystroke));
+    let (status, _) = block_on(shell.serve(91, Command::Status));
+
+    assert!(
+        matches!(&typed, Answering::Now(reply) if matches!(**reply, Reply::Edited { .. })),
+        "{typed:?}"
+    );
+    assert!(
+        matches!(&status, Answering::Now(reply) if matches!(**reply, Reply::Status { .. })),
+        "{status:?}"
+    );
 }

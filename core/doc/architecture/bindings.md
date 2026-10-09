@@ -586,7 +586,7 @@ would not, since `dispatch` is not a pool job.
 on, so a command the core parks on its call is a future on frb's
 runtime until the network answers, not a worker blocked on a channel.
 A screen of tiles whose pictures are not on this device parks as many
-downloads as it draws, more than the phone has cores, and the lane's
+asks as it draws, more than the phone has cores, and the lane's
 next command is still polled at once and answered as soon as the
 actor has served it, except while `start()` holds the actor's slot
 across a re-subscribe, when a dispatch the previous isolate handed
@@ -596,8 +596,11 @@ answered. `actor.rs`'s
 `a_keystroke_is_answered_while_more_downloads_park_than_threads` is
 the check: four downloads parked on a two-worker runtime, and a
 keystroke answered while none of them has been. Nothing here limits
-how many downloads are out at once, as nothing did in the Dart client
-the shell replaces; a limit, if one is needed, belongs in the core.
+how many downloads are out at once: the core's `take_call` hands out at
+most two drawings' downloads, the last asked first, and the rest wait
+in the application, holding no thread
+([`attachments.md`](attachments.md#a-drawings-downloads-go-two-at-a-time-the-last-asked-first)).
+The actor's tests drive a stand-in, so they say nothing of that limit.
 
 **The shell hands over no command before `start()` has answered.**
 `start` is a job on frb's thread pool (`frb_generated.rs`,

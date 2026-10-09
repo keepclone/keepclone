@@ -7,7 +7,9 @@
 //!               revocation or a picture's download is parked on its call
 //! take_call     each call waiting to go out, once; 'static, owning a
 //!               clone of the port and its request and nothing of the
-//!               application, so no borrow can be held across the wait
+//!               application, so no borrow can be held across the wait.
+//!               A drawing's download only while fewer than
+//!               DRAWINGS_OUT_AT_ONCE are out, the ask made last first
 //! arrived       an answer, routed by its ticket to the pass or command
 //!               waiting on it; one nothing waits on writes nothing
 //! take_answers  the replies of parked commands that came back
@@ -16,13 +18,21 @@
 //! **Tickets are unique in the process**, not per application: a call
 //! sent before a sign-out may answer after the next account has opened,
 //! and must not be taken for that account's call.
+//!
+//! **A drawing's ask waits its turn.** It is parked with no request; at
+//! its turn this device is read again, and the download is made only if
+//! the picture is still not here and not put off. One picture has at
+//! most one drawing's download out, and while any ask waits or is out a
+//! transfer step downloads nothing (`transfer.rs`): the link is the
+//! screen's.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 
-use keepclone_sync::{Answer, Clock, Http, Request};
+use keepclone_sync::{Answer, Clock, Drawings, Http, Request};
 
 use super::devices::device;
 use super::editor::bytes_reply;
@@ -31,6 +41,17 @@ use super::{Application, Origin, refusal};
 use crate::account::{AccountError, BytesStart};
 
 static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
+
+/// How many drawings' downloads are out at once, at most.
+///
+/// A drawing downloads the whole picture — the server reads none, so it
+/// serves no small copy as Keep's does (ADR-0001) — and downloads sharing
+/// a link each get a share of it: twenty out at once finish together,
+/// near twenty times one alone, and no tile fills until nearly all do.
+/// Two keeps the first picture to about two pictures' time on a slow
+/// link, and on a fast one has the next request out while the last
+/// one's body comes. Chosen, not measured.
+const DRAWINGS_OUT_AT_ONCE: usize = 2;
 
 /// A ticket no call has carried before in this process.
 pub(super) fn next_ticket() -> u64 {
@@ -115,6 +136,11 @@ enum Waiting {
     Revocation {
         device_row_id: String,
     },
+    /// A drawing's ask waiting its turn to download: no request made.
+    Drawing {
+        address: String,
+    },
+    /// A drawing's download, out since `sent_at`.
     Bytes {
         address: String,
         sent_at: i64,
@@ -127,8 +153,9 @@ impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
     /// **A command whose work is a call is parked there** — the device
     /// list, a revocation, a picture this device has not got — and every
     /// other command is served meanwhile; its reply comes with the call's
-    /// answer. Every other command is answered here, a pass with
-    /// `Accepted`.
+    /// answer. A picture's ask waits its turn before its call is made
+    /// ([`Application::take_call`]). Every other command is answered
+    /// here, a pass with `Accepted`.
     pub async fn serve(
         &mut self,
         command_id: u32,
@@ -158,6 +185,9 @@ impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
     /// One command, its answer, and every event it raised, a parked
     /// command's call driven here to its answer: the whole command in
     /// one call, for a caller that has nothing else to serve meanwhile.
+    ///
+    /// A picture's download goes at once here, whatever else is out: the
+    /// caller has nothing else out to share the link with.
     pub async fn dispatch(
         &mut self,
         command_id: u32,
@@ -173,7 +203,9 @@ impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
                 return (reply, events);
             }
             let Some(call) = self.take_parked_call(parked) else {
-                return (lost_call(), events);
+                // A drawing answered at its turn leaves a reply, no call.
+                let reply = self.take_answer(parked).unwrap_or_else(lost_call);
+                return (reply, events);
             };
             events.extend(self.arrived(call.await));
         }
@@ -182,6 +214,9 @@ impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
     /// The next call waiting to go out, once: a binding asks after every
     /// command and every answer it hands back until this answers none,
     /// and sends each beside the loop that holds this application.
+    ///
+    /// The passes' calls first, then the other parked commands', then a
+    /// drawing's download ([`Application::take_drawing_call`]).
     pub fn take_call(&mut self) -> Option<Call> {
         if let Some(call) = self.take_record_call() {
             return Some(call);
@@ -189,12 +224,58 @@ impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
         if let Some(call) = self.take_transfer_call() {
             return Some(call);
         }
-        let parked = self
+        let ready = self
             .parked
             .iter()
             .find(|(_, parked)| parked.request.is_some())
-            .map(|(id, _)| *id)?;
-        self.take_parked_call(parked)
+            .map(|(id, _)| *id);
+        match ready {
+            Some(parked) => self.take_parked_call(parked),
+            None => self.take_drawing_call(),
+        }
+    }
+
+    /// The next drawing's download, while fewer than
+    /// [`DRAWINGS_OUT_AT_ONCE`] are out: the ask made last among those
+    /// whose picture has no drawing's download out.
+    ///
+    /// **The last asked goes first** because no ask is ever withdrawn: a
+    /// tile that left the screen cannot say so, so the screen the person
+    /// is on now is the one that asked last. An ask its turn answers from
+    /// this device sends nothing, and the next one is tried.
+    fn take_drawing_call(&mut self) -> Option<Call> {
+        while self.drawings_out().len() < DRAWINGS_OUT_AT_ONCE {
+            let parked = self.next_drawing()?;
+            if let Some(call) = self.take_parked_call(parked) {
+                return Some(call);
+            }
+        }
+        None
+    }
+
+    /// The pictures a drawing's download is out for, one entry per call.
+    fn drawings_out(&self) -> Vec<&str> {
+        self.parked
+            .values()
+            .filter_map(|parked| match &parked.waiting {
+                Waiting::Bytes { address, .. } => Some(address.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The ask waiting its turn that goes next: the largest id, which
+    /// [`next_ticket`] made last, whose picture has no download out.
+    fn next_drawing(&self) -> Option<u64> {
+        let out: BTreeSet<&str> = self.drawings_out().into_iter().collect();
+        self.parked
+            .iter()
+            .rev()
+            .find(|(_, parked)| match &parked.waiting {
+                Waiting::Drawing { address } => !out.contains(address.as_str()),
+                _ => false,
+            })
+            .map(|(id, _)| *id)
     }
 
     /// A call carrying `request` under `ticket`, owning a clone of the
@@ -207,25 +288,51 @@ impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
-    /// The call the command parked as `parked` waits to send, once.
+    /// The call the command parked as `parked` waits to send, once; for a
+    /// drawing's ask, its turn first ([`Application::start_drawing`]),
+    /// with no count of what else is out.
     pub(super) fn take_parked_call(&mut self, parked: u64) -> Option<Call> {
+        self.start_drawing(parked);
         let waiting = self.parked.get_mut(&parked)?;
         let request = waiting.request.take()?;
         let ticket = waiting.ticket;
         Some(self.call(ticket, request))
     }
 
-    /// A picture's bytes: answered now from this device, or parked on the
-    /// download it needs.
+    /// A picture's bytes: answered now from this device, or parked to
+    /// wait its turn for the download it needs.
     fn bytes(&mut self, address: String) -> Answering {
+        match self.account.attachment_bytes_asked(&address) {
+            Some(answered) => Answering::now(bytes_reply(answered)),
+            None => Answering::Later {
+                parked: self.queue_drawing(address),
+            },
+        }
+    }
+
+    /// A drawing's ask at its turn. This device is read again: bytes
+    /// another download landed meanwhile, a deletion learnt or a stall's
+    /// put-off answer it with no request, the reply kept for
+    /// [`Application::take_answers`]. Otherwise its download is made now,
+    /// and the wait its answer starts counts from now, not from the ask.
+    /// Nothing for any other parked command.
+    fn start_drawing(&mut self, parked: u64) {
+        let address = match self.parked.get(&parked) {
+            Some(Parked {
+                waiting: Waiting::Drawing { address },
+                ..
+            }) => address.clone(),
+            _ => return,
+        };
         match self.account.attachment_bytes_start(&address) {
             BytesStart::Answered(answered) => {
-                Answering::now(bytes_reply(answered))
+                self.parked.remove(&parked);
+                self.answers.push((parked, bytes_reply(answered)));
             }
             BytesStart::Call { request, sent_at } => {
-                let waiting = Waiting::Bytes { address, sent_at };
-                Answering::Later {
-                    parked: self.park(request, waiting),
+                if let Some(entry) = self.parked.get_mut(&parked) {
+                    entry.request = Some(request);
+                    entry.waiting = Waiting::Bytes { address, sent_at };
                 }
             }
         }
@@ -234,7 +341,8 @@ impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
 
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// [`Command::TryPictureAgain`]: one picture's waits ended, so the
-    /// drawing the shell sends next asks for it at once. Served now and
+    /// drawing the shell sends next asks for it without waiting them out,
+    /// and goes before every drawing asked earlier. Served now and
     /// never parked, since it sends nothing itself; it moves no status
     /// field, so nothing is restated.
     pub(super) fn try_picture_again(&mut self, address: &str) -> Reply {
@@ -296,6 +404,36 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         Some(self.answers.remove(at).1)
     }
 
+    /// Whether a drawing's ask waits its turn or has its download out:
+    /// what each transfer step is told as it starts, read fresh, so it
+    /// ends with the last ask's answer.
+    pub(super) fn drawings(&self) -> Drawings {
+        let waiting = self.parked.values().any(|parked| {
+            matches!(
+                parked.waiting,
+                Waiting::Drawing { .. } | Waiting::Bytes { .. }
+            )
+        });
+        if waiting {
+            Drawings::Waiting
+        } else {
+            Drawings::NoneWaiting
+        }
+    }
+
+    /// Parks a drawing's ask to wait its turn, under a new id and the
+    /// ticket its download will carry.
+    fn queue_drawing(&mut self, address: String) -> u64 {
+        let parked = next_ticket();
+        let entry = Parked {
+            ticket: next_ticket(),
+            request: None,
+            waiting: Waiting::Drawing { address },
+        };
+        self.parked.insert(parked, entry);
+        parked
+    }
+
     /// Parks a command on `request`, under a new id and a new ticket.
     fn park(&mut self, request: Request, waiting: Waiting) -> u64 {
         let parked = next_ticket();
@@ -332,6 +470,18 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         };
         let mut events = Vec::new();
         let reply = match entry.waiting {
+            // No call carries an ask still waiting its turn, so no answer
+            // is its: it keeps waiting.
+            Waiting::Drawing { address } => {
+                let waiting = Waiting::Drawing { address };
+                let entry = Parked {
+                    ticket: entry.ticket,
+                    request: None,
+                    waiting,
+                };
+                self.parked.insert(parked, entry);
+                return events;
+            }
             Waiting::Devices => self.devices_reply(answer),
             Waiting::DeviceList { device_row_id } => {
                 match self.revocation(&device_row_id, answer) {

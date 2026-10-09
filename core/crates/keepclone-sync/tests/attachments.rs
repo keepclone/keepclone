@@ -17,9 +17,9 @@ use keepclone_document::{
 use keepclone_sync::wire::DEFAULT_MAX_BLOB_BYTES;
 use keepclone_sync::{
     AccountState, BlobState, Carries, CheckpointPolicy, Clock, Downloaded,
-    FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS, Http,
+    Drawings, FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS, Http,
     LONGEST_STALL_WAIT_MILLIS, Method, PassOutcome, SyncError,
-    TRANSFER_BUDGET_MILLIS, TransferStep,
+    TRANSFER_BUDGET_MILLIS, TransferOutcome, TransferStep,
 };
 use support::storage_fault::{REFUSAL, RowWrite, refuse_writes};
 use support::*;
@@ -624,6 +624,53 @@ fn an_upload_refused_with_a_status_no_blob_answer_reads_is_named() {
         device.engine.blob_state(&address).unwrap(),
         Some(BlobState::Pending),
     );
+}
+
+/// A pass driven step by step beside `drawings`, as the application
+/// drives one, each request sent to the account.
+fn transfer_beside<P: CheckpointPolicy>(
+    account: &Account,
+    device: &mut Device<P>,
+    drawings: Drawings,
+) -> TransferOutcome {
+    let mut step = device.engine.transfer_start_beside(drawings).unwrap();
+    loop {
+        let request = match step {
+            TransferStep::Ended(outcome) => return outcome,
+            TransferStep::Call(request) => request,
+        };
+        let answer = block_on(account.server.send(request));
+        step = device
+            .engine
+            .transfer_answer_beside(answer, drawings)
+            .unwrap();
+    }
+}
+
+/// While a drawing waits, a pass sends what it owes and downloads
+/// nothing, and ends `Completed`; the next pass with none waiting
+/// downloads (ADR-0014 §8).
+#[test]
+fn a_pass_beside_a_waiting_drawing_uploads_and_downloads_nothing() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let theirs = laptop.create_note("a holiday");
+    let arriving = attach(&mut laptop, &theirs, b"their picture");
+    laptop.settle();
+    transfer(&mut laptop);
+    let mut phone = account.device();
+    let ours = phone.create_note("a birthday");
+    let going = attach(&mut phone, &ours, b"our picture");
+    phone.settle();
+
+    let held = transfer_beside(&account, &mut phone, Drawings::Waiting);
+    let after = transfer_beside(&account, &mut phone, Drawings::NoneWaiting);
+
+    assert_eq!(held.ended, PassOutcome::Completed);
+    assert_eq!(held.uploaded, vec![going]);
+    assert!(held.downloaded.is_empty(), "{:?}", held.downloaded);
+    assert_eq!(after.ended, PassOutcome::Completed);
+    assert_eq!(after.downloaded, vec![arriving]);
 }
 
 /// The storage read after a 507 only asks whether room came back. An

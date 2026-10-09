@@ -249,7 +249,13 @@ attach_picture(note_id, bytes, width, height, mime) -> AttachmentRef:
   remove_attachment, from the viewer
 attachment_bytes(address) -> Vec<u8>:
   this device's bytes opened, or one download for what it does not hold.
-  Asking also puts the address on what a pass fetches
+  Asking also puts the address on what a pass fetches. Its two halves:
+  attachment_bytes_asked answers from this device or a stall and marks
+  the address wanted, with no request; attachment_bytes_start, at the
+  ask's turn, reads the device again and makes the download, its
+  sent_at the clock then. Through the application at most two drawings'
+  downloads are out at once, the last asked first
+  (below, "A drawing's downloads go two at a time")
 remove_attachment(note_id, address) -> Edit:
   takes the entry off and queues the blob's delete in the same
   transaction, unless a note still names the address by then. The
@@ -504,7 +510,8 @@ SD  transfer_pass
  download  what the notes name and this device holds no bytes for, once
            this session's pull has reached the end of the log: what a
            drawing is waiting on first, the most recently updated note's
-           next
+           next; nothing while a drawing's own download waits its turn
+           or is out
 ```
 
 The deletes are not in it. They are an act (ADR-0014 §5) and they go out
@@ -581,7 +588,11 @@ server answered, so the stall is the picture's and not the device's
 drawing's own download of it is still refused as unreachable. No
 headers at all is about the route: it ends the pass unreachable and
 puts nothing off. A person's *Sync now* ends both waits and keeps their
-length; a refused address is no wait, and stays refused.
+length; a refused address is no wait, and stays refused. **While a
+drawing's own download waits its turn or is out, a pass starts no
+download**: its uploads go on, and it then ends `Completed` with the
+downloads left to a later pass
+([below](#a-drawings-downloads-go-two-at-a-time-the-last-asked-first)).
 
 **The pass is steps, with the network between them.** Its first step
 is the free and its walk, one transaction, and the first request; each
@@ -769,9 +780,10 @@ transfer due (`application-api.md`). The return to the front and a
 scheduled transfer end no wait: they are not a person asking. The same
 revision's retry on the picture's tile is a person asking too, for one
 picture: `SyncEngine::end_picture_wait` ends that address's waits,
-keeping their length, and the tile's next drawing asks at once; every
-other picture's wait stands, so the link stays protected from the
-pictures nobody tapped.
+keeping their length, and the tile's next drawing asks without waiting
+out the stall, ahead of every drawing asked before it; every other
+picture's wait stands, so the link stays protected from the pictures
+nobody tapped.
 
 **The stall's instant is kept beside its wait** (`Stall::stalled_at`),
 written by `put_off_stalled` and moved by nothing else, so the sync
@@ -781,6 +793,71 @@ next stall moves both. The status reads the addresses still missing
 that have an entry here (`stalled_pictures`) and the latest instant
 among them (`last_stall_at`); the entry goes when the bytes land or the
 account answers deleted.
+
+### A drawing's downloads go two at a time, the last asked first
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/calls.rs
+    - core/crates/keepclone-sync/src/transfer.rs
+```
+
+Downloads that share a link each get a share of it, so twenty pictures
+asked for at once all finish near the end, at about twenty times one
+picture's time: a screen of tiles stays grey for minutes on a slow
+link, then fills at once. Keep does not show this, because its server
+reads each picture and serves a small copy for a tile, a few kilobytes.
+Here the server reads nothing (ADR-0001), so every tile costs the
+whole picture, up to 2560 pixels across, and the order the downloads
+go in decides when the first tile fills.
+
+So the application holds a drawing's `AttachmentBytes` in its parked
+commands with no request, and `take_call` hands out a drawing's
+download only while fewer than `DRAWINGS_OUT_AT_ONCE` (2) are out:
+the first picture arrives in about two pictures' time. Two rather
+than one, so a fast link has the next request out while the last
+body comes, and one stalling picture holds half the downloads rather
+than all of them; chosen, not measured. The passes' calls and the
+other parked commands — the device list, a revocation — are not
+counted and go at once, as before.
+
+```yaml
+the order:     the ask made last goes next. No ask is withdrawn — a
+               tile that left the screen cannot say so — so the screen
+               the person is on is the one that asked last: opening a
+               note, or a tap to try a picture again, goes before the
+               list behind it. A screen's own tiles fill from the last
+               one built
+its turn:      the device is read again first. Bytes another download
+               landed, a deletion learnt, a stall's put-off answer the
+               ask with no request; otherwise the download is made then,
+               and its sent_at is the clock then, so a stall's put-off
+               counts from when it went out, never the time it queued
+one per picture: an ask whose picture already has a drawing's download
+               out waits behind it, and at its turn is answered from
+               what that one left. A card tile and the editor ask for
+               one picture under two keys; a second download of a
+               picture half down costs the whole picture again
+the transfer:  while any drawing's ask waits or is out, a transfer step
+               starts no download (`Drawings`, read from the parked
+               commands as each step starts and stored nowhere). ADR-0014
+               §8 puts the transfer's downloads behind what a drawing
+               waits on; this keeps them behind it on the link as well.
+               Its uploads, the free and the limits read go on
+dispatch:      `Application::dispatch` and `Session::dispatch` drive one
+               command's call in place and are not counted: a caller
+               with nothing else to serve has nothing else out
+```
+
+**An ask that left the screen still downloads in its turn.** On a phone
+the full copy downloads every picture anyway (ADR-0014 §8), so it costs
+no extra bytes, only its place in the order. A screen that keeps asking
+— a person scrolling a long list for minutes — holds the transfer's
+downloads all the while; every ask is a picture the full copy wants
+too. A transfer's download already out when a drawing asks for the same
+picture is not stopped, so that picture can be fetched twice, once per
+transfer step at most.
 
 ### An entry's hash is the one string on a record that becomes a URL
 

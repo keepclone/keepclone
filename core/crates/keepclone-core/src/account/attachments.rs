@@ -25,7 +25,7 @@ use keepclone_document::{
 };
 use keepclone_sync::{
     Answer, BlobState, BlobsNotOnDevice, Clock, DownloadStart, Downloaded,
-    Http, Request, SyncError, TransferStep, Undelivered,
+    Drawings, Http, Request, SyncError, TransferStep, Undelivered,
 };
 
 use super::{
@@ -259,11 +259,14 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Asking also puts the address on what a transfer pass fetches, so
     /// a device that keeps only what it draws gets the bytes without
     /// this call being made a second time.
+    ///
+    /// The download's `sent_at` is the clock now: a caller that holds the
+    /// ask until a download may go out calls this at that turn, after
+    /// [`Account::attachment_bytes_asked`], so the time it waited is not
+    /// counted as the call's.
     pub fn attachment_bytes_start(&mut self, address: &str) -> BytesStart {
-        match self.held_bytes(address) {
-            Ok(Some(answered)) => return BytesStart::Answered(answered),
-            Ok(None) => {}
-            Err(error) => return BytesStart::Answered(Err(error)),
+        if let Some(answered) = self.held_answer(address) {
+            return BytesStart::Answered(answered);
         }
         match self.engine.download_start(address) {
             Ok(DownloadStart::Call { request, sent_at }) => {
@@ -273,6 +276,37 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
                 BytesStart::Answered(self.opened(address, stalled))
             }
             Err(error) => BytesStart::Answered(Err(error.into())),
+        }
+    }
+
+    /// The picture at `address` asked for by a caller that sends its
+    /// download later: answered now when this device holds it, knows it
+    /// is gone, or a stall put it off; otherwise none, and the address is
+    /// on what a transfer pass fetches, as
+    /// [`Account::attachment_bytes_start`] puts it there.
+    pub fn attachment_bytes_asked(
+        &mut self,
+        address: &str,
+    ) -> Option<Result<Vec<u8>, AccountError>> {
+        if let Some(answered) = self.held_answer(address) {
+            return Some(answered);
+        }
+        match self.engine.want_download(address) {
+            Ok(None) => None,
+            Ok(Some(stalled)) => Some(self.opened(address, stalled)),
+            Err(error) => Some(Err(error.into())),
+        }
+    }
+
+    /// This device's own answer for `address` when it has one, a failed
+    /// read included.
+    fn held_answer(
+        &mut self,
+        address: &str,
+    ) -> Option<Result<Vec<u8>, AccountError>> {
+        match self.held_bytes(address) {
+            Ok(held) => held,
+            Err(error) => Some(Err(error)),
         }
     }
 
@@ -376,16 +410,23 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     ///
     /// Each step marks the open notes naming what it moved, as the whole
     /// pass does, so a note is reported once, by the step that moved it.
-    pub fn transfer_start(&mut self) -> TransferStepped {
-        let answered = self.engine.transfer_start();
+    ///
+    /// While `drawings` says a drawing waits, the step starts no download
+    /// ([`Drawings`]); the caller says it again at every step.
+    pub fn transfer_start(&mut self, drawings: Drawings) -> TransferStepped {
+        let answered = self.engine.transfer_start_beside(drawings);
         self.stepped(keepclone_sync::TransferMoved::default(), answered)
     }
 
     /// The step a transfer call's answer takes, and the next request or
-    /// the end.
-    pub fn transfer_answer(&mut self, answer: Answer) -> TransferStepped {
+    /// the end; beside `drawings`, as [`Account::transfer_start`].
+    pub fn transfer_answer(
+        &mut self,
+        answer: Answer,
+        drawings: Drawings,
+    ) -> TransferStepped {
         let before = self.engine.last_transfer_moved();
-        let answered = self.engine.transfer_answer(answer);
+        let answered = self.engine.transfer_answer_beside(answer, drawings);
         self.stepped(before, answered)
     }
 

@@ -994,6 +994,46 @@ fn a_sign_out_while_a_page_is_out_cancels_the_pass_and_answers_the_parked() {
     assert!(!device.still_bound());
 }
 
+/// A sign-out with drawings out and one waiting its turn answers every
+/// one of them that there is no account any more: none is dropped.
+#[test]
+fn a_sign_out_answers_every_drawing_out_or_waiting_its_turn() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let mut parked = Vec::new();
+    for (command_id, digit) in (2..).zip(["a", "b", "c"]) {
+        let drawing = Command::AttachmentBytes {
+            hash: digit.repeat(64),
+        };
+        let (answering, _) = block_on(shell.serve(command_id, drawing));
+        let Answering::Later { parked: id } = answering else {
+            panic!("the drawing was answered at once: {answering:?}");
+        };
+        parked.push(id);
+    }
+    let mut out = Vec::new();
+    while let Some(call) = shell.take_call() {
+        out.push(call);
+    }
+
+    send(&mut shell, Command::SignOut);
+
+    let no_account = Reply::Refused {
+        failure: Failure::NoAccount,
+    };
+    let mut answers = shell.take_answers();
+    answers.sort_by_key(|(id, _)| *id);
+    let expected: Vec<(u64, Reply)> = parked
+        .into_iter()
+        .map(|id| (id, no_account.clone()))
+        .collect();
+    assert_eq!(answers, expected);
+    assert!(shell.calls_in_flight().is_empty());
+}
+
 /// The trigger that refuses every write of one note's row, which is how
 /// an editor that will not seal is arranged: closing it brings its edit
 /// due, and that write is refused.

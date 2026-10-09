@@ -13,7 +13,8 @@
 //! download  what the notes name and this device holds no bytes for,
 //!           once this session's pull has reached the end of the log:
 //!           what a drawing is waiting on first, the most recently
-//!           updated note's next
+//!           updated note's next; none while a drawing's own download
+//!           waits its turn or is out (`Drawings`)
 //! ```
 //!
 //! **The pass is steps, and the network is between them.** A step is a
@@ -200,6 +201,21 @@ pub struct TransferMoved {
     pub deleted: Vec<String>,
 }
 
+/// Whether a drawing's download is waiting its turn or out beside a
+/// transfer step. While one is, the step starts no download: what a
+/// drawing waits on goes before the transfer's downloads (ADR-0014 §8),
+/// on the link as well as in the queue's order.
+///
+/// Handed to each step as it starts and read only inside it, so it
+/// cannot outlive the last drawing: whoever holds the drawings says it
+/// again at the next step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Drawings {
+    #[default]
+    NoneWaiting,
+    Waiting,
+}
+
 /// How a drawing's download starts.
 pub enum DownloadStart {
     /// The request to send, and the clock reading its answer's wait is
@@ -239,6 +255,9 @@ pub(crate) struct TransferPlan {
     by_recency: Vec<String>,
     /// The downloads still to ask for, once the uploads are done.
     downloads: Option<VecDeque<String>>,
+    /// Whether a drawing waits beside the step running now: set as each
+    /// step starts, never read from an earlier one.
+    drawings: Drawings,
     /// The call out.
     out: Option<Out>,
 }
@@ -302,6 +321,15 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// A pass already in flight is forgotten: its answer, when it comes,
     /// finds nothing to step.
     pub fn transfer_start(&mut self) -> Result<TransferStep, SyncError> {
+        self.transfer_start_beside(Drawings::NoneWaiting)
+    }
+
+    /// [`SyncEngine::transfer_start`] beside `drawings`: while a drawing
+    /// waits, the step starts no download.
+    pub fn transfer_start_beside(
+        &mut self,
+        drawings: Drawings,
+    ) -> Result<TransferStep, SyncError> {
         self.transfer = None;
         self.transfer_moved = TransferMoved::default();
         if let Some(stopped) = self.stopped()? {
@@ -324,6 +352,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             uploads,
             by_recency: freed.notes.by_note_recency(),
             downloads: None,
+            drawings,
             out: None,
         };
         if self.owes_limits_read() {
@@ -345,8 +374,19 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         &mut self,
         answer: Answer,
     ) -> Result<TransferStep, SyncError> {
+        self.transfer_answer_beside(answer, Drawings::NoneWaiting)
+    }
+
+    /// [`SyncEngine::transfer_answer`] beside `drawings`: while a drawing
+    /// waits, the step starts no download.
+    pub fn transfer_answer_beside(
+        &mut self,
+        answer: Answer,
+        drawings: Drawings,
+    ) -> Result<TransferStep, SyncError> {
         let mut plan =
             self.transfer.take().ok_or(SyncError::NoTransferInFlight)?;
+        plan.drawings = drawings;
         match plan.out.take().ok_or(SyncError::NoTransferInFlight)? {
             // Whatever it answered, the pass goes on to its uploads: a
             // read that failed leaves the number as it was.
@@ -466,10 +506,17 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// (ADR-0014 §8): a note that is about to be deleted, or whose
     /// picture another device has already removed, would otherwise be
     /// downloaded on the way past.
+    ///
+    /// None while a drawing waits beside the step ([`Drawings`]): the
+    /// pass then ends `Completed`, and the next one fetches what is
+    /// still owed.
     fn next_download(
         &mut self,
         plan: &mut TransferPlan,
     ) -> Result<Option<String>, SyncError> {
+        if plan.drawings == Drawings::Waiting {
+            return Ok(None);
+        }
         if plan.downloads.is_none() {
             if !self.pulled_to_end {
                 return Ok(None);
@@ -590,7 +637,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// The first half of a drawing's download: the address remembered as
-    /// wanted, and its request — or the answer a stall already gave.
+    /// wanted, and its request — or the answer a stall already gave. The
+    /// `sent_at` is the clock now, so the request is made as it goes out.
     ///
     /// A string that is not a content address is
     /// [`SyncError::NotABlobAddress`] before anything is remembered or
@@ -600,6 +648,29 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         &mut self,
         address: &str,
     ) -> Result<DownloadStart, SyncError> {
+        if let Some(answer) = self.want_download(address)? {
+            return Ok(DownloadStart::PutOff(answer));
+        }
+        let path = blob_path(address)?;
+        let request = self.blob_request(Method::Get, &path, Vec::new());
+        Ok(DownloadStart::Call {
+            request,
+            sent_at: self.clock.now_millis(),
+        })
+    }
+
+    /// A drawing is waiting on this address: remembered as wanted, so a
+    /// pass fetches it first, and no request made — or the answer a
+    /// stall already gave. What an ask that waits for its turn to
+    /// download does first; [`SyncEngine::download_start`] at the turn.
+    ///
+    /// A string that is not a content address is
+    /// [`SyncError::NotABlobAddress`], as in
+    /// [`SyncEngine::download_start`].
+    pub fn want_download(
+        &mut self,
+        address: &str,
+    ) -> Result<Option<Downloaded>, SyncError> {
         if !is_address(address) {
             return Err(SyncError::NotABlobAddress {
                 address: address.to_owned(),
@@ -609,19 +680,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         // asked for on each would spend the link a stall each time. The
         // answer is the one the stall gave.
         if self.stall_put_off(address) {
-            return Ok(DownloadStart::PutOff(stall_answer()));
+            return Ok(Some(stall_answer()));
         }
         let now = self.clock.now_millis();
         self.wanted_blobs.entry(address.to_owned()).or_insert(Wait {
             ask_again_at: now,
             waited_millis: 0,
         });
-        let path = blob_path(address)?;
-        let request = self.blob_request(Method::Get, &path, Vec::new());
-        Ok(DownloadStart::Call {
-            request,
-            sent_at: now,
-        })
+        Ok(None)
     }
 
     /// The second half: what the `GET` sent at `sent_at` came back with,

@@ -148,7 +148,9 @@ where
                 return (reply, events);
             }
             let Some(call) = self.take_call_for(parked) else {
-                return (refused(lost()), events);
+                // A drawing answered at its turn leaves a reply, no call.
+                let reply = self.take_answer(parked);
+                return (reply.unwrap_or_else(|| refused(lost())), events);
             };
             events.extend(self.arrived(call.await).await);
         }
