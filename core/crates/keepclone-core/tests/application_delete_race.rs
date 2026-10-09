@@ -4,6 +4,12 @@
 //! its pictures, and with nothing to tell it from a restore pulled
 //! (ADR-0013, ADR-0018).
 //!
+//! And the other way round: the phone trashes a note the laptop deletes
+//! forever, and the phone's Undo — a restore — comes after the deletion
+//! was pulled. It is refused as `NoSuchNote`, which is what the editor's
+//! Undo turns into "This note was deleted forever.", and it writes
+//! nothing.
+//!
 //! Every claim is driven through the application over the fake server,
 //! as a shell drives it.
 #![allow(clippy::unwrap_used)]
@@ -12,13 +18,13 @@
 mod two_devices;
 
 use keepclone_core::application::{
-    Command, LifecycleEvent, PassOutcome, Reply, ViewFilter, ViewSort,
+    Command, Failure, LifecycleEvent, PassOutcome, Reply, ViewFilter, ViewSort,
 };
 use keepclone_core::{Application, Note};
 use keepclone_sync::Method;
 use two_devices::{
     CADENCE, DAY, Shell, TwoDevices, attach, ids, lifecycle, open_view,
-    schedule, send, sync, titled_note, transfer,
+    schedule, send, status, sync, titled_note, transfer,
 };
 
 const WEEK: i64 = 7 * DAY;
@@ -279,4 +285,113 @@ fn a_delete_forever_nobody_raced_still_purges_the_note_and_its_pictures() {
         assert!(view(shell, ViewFilter::Trash).is_empty());
         assert_eq!(notices(shell), 0);
     }
+}
+
+/// Where the phone's trash was when the laptop's delete forever reached
+/// it.
+#[derive(Clone, Copy)]
+enum PhoneTrash {
+    /// Sent before the laptop deleted the note: the laptop deleted it
+    /// from its own trash.
+    Sent,
+    /// Still on the phone: the laptop had trashed and deleted the note
+    /// itself, and the phone trashed it before its next pull.
+    Owed,
+}
+
+/// A note of the phone's, out of the trash on both devices.
+fn a_note_on_both(devices: &TwoDevices) -> (Shell, Shell, String) {
+    let mut device = devices.device();
+    let note_id = titled_note(&mut device, "milk");
+    let mut phone = Application::new(device);
+    devices.clock.advance(CADENCE);
+    assert_eq!(sync(&mut phone), PassOutcome::Completed);
+    let mut laptop = devices.shell();
+    sync(&mut laptop);
+    assert_eq!(view(&mut laptop, ViewFilter::Notes), vec![note_id.clone()]);
+    (phone, laptop, note_id)
+}
+
+/// The account, and the phone that has pulled the laptop's delete
+/// forever of a note it trashed.
+struct Pulled {
+    devices: TwoDevices,
+    phone: Shell,
+    note_id: String,
+}
+
+/// The phone trashes the note and the laptop deletes it forever, in the
+/// order `phone_trash` names; then the phone pulls the deletion.
+fn trashed_here_deleted_there(phone_trash: PhoneTrash) -> Pulled {
+    let devices = TwoDevices::new();
+    let (mut phone, mut laptop, note_id) = a_note_on_both(&devices);
+    match phone_trash {
+        PhoneTrash::Sent => {
+            trash(&mut phone, &note_id);
+            devices.clock.advance(CADENCE);
+            assert_eq!(sync(&mut phone), PassOutcome::Completed);
+            sync(&mut laptop);
+            delete_forever(&mut laptop, &note_id);
+            assert_eq!(sync(&mut laptop), PassOutcome::Completed);
+        }
+        PhoneTrash::Owed => {
+            trash(&mut laptop, &note_id);
+            delete_forever(&mut laptop, &note_id);
+            assert_eq!(sync(&mut laptop), PassOutcome::Completed);
+            trash(&mut phone, &note_id);
+            assert!(status(&mut phone).has_undelivered_work);
+        }
+    }
+    devices.clock.advance(CADENCE);
+    assert_eq!(sync(&mut phone), PassOutcome::Completed);
+    Pulled {
+        devices,
+        phone,
+        note_id,
+    }
+}
+
+/// The Undo is refused naming the note, and leaves nothing behind: no
+/// note in either list, no copy, nothing owed or held, and the account
+/// still holding the note as deleted after the phone's next pass.
+fn the_undo_is_refused_and_writes_nothing(phone_trash: PhoneTrash) {
+    let Pulled {
+        devices,
+        mut phone,
+        note_id,
+    } = trashed_here_deleted_there(phone_trash);
+    let undo = Command::Restore {
+        note_id: note_id.clone(),
+    };
+
+    let answer = send(&mut phone, undo);
+
+    let failure = Failure::NoSuchNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(answer, Reply::Refused { failure });
+    assert!(view(&mut phone, ViewFilter::Notes).is_empty());
+    assert!(view(&mut phone, ViewFilter::Trash).is_empty());
+    assert_eq!(notices(&mut phone), 0);
+    devices.clock.advance(CADENCE);
+    assert_eq!(sync(&mut phone), PassOutcome::Completed);
+    let after = status(&mut phone);
+    assert_eq!((after.queued, after.held_count), (0, 0));
+    assert!(!after.has_undelivered_work);
+    let rows = devices.server.rows_of(&note_id);
+    assert!(rows.len() == 1 && rows[0].deleted, "{rows:?}");
+}
+
+/// F148's order: the trash reached the laptop, which deleted the note
+/// from its own trash.
+#[test]
+fn an_undo_after_a_delete_forever_pulled_is_refused_as_no_such_note() {
+    the_undo_is_refused_and_writes_nothing(PhoneTrash::Sent);
+}
+
+/// The by-hand device check's order: the deletion is pulled while the
+/// phone's trash is still owed.
+#[test]
+fn an_undo_of_a_trash_owed_when_the_delete_forever_arrives_is_refused() {
+    the_undo_is_refused_and_writes_nothing(PhoneTrash::Owed);
 }
