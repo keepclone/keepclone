@@ -376,6 +376,45 @@ fn a_name_a_trashed_label_answers_to_brings_it_back_under_its_own_id() {
     );
 }
 
+/// The shell reaches this from a rename row left open while a pull
+/// trashes the label: renaming a label is asking to use it, so the label
+/// leaves the trash under the name typed.
+#[test]
+fn a_rename_brings_a_trashed_label_back_under_its_own_id_and_new_name() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note = create_note(&mut shell);
+    let work = create_label(&mut shell, "Work");
+    send(
+        &mut shell,
+        Command::AddLabel {
+            note_id: note,
+            label_id: work.clone(),
+        },
+    );
+    trash_label(&mut shell, &work);
+
+    let answer = send(
+        &mut shell,
+        Command::RenameLabel {
+            label_id: work.clone(),
+            name: "Office".to_owned(),
+        },
+    );
+
+    assert_eq!(answer, Reply::Done);
+    let listed = labels(&mut shell);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0].id, work, "the label it always was");
+    assert_eq!(listed[0].name, "Office");
+    assert!(!listed[0].trashed, "out of the trash");
+    assert_eq!(
+        labels_on_the_card(&mut shell),
+        vec!["Office"],
+        "with the notes that carried it"
+    );
+}
+
 #[test]
 fn a_rename_onto_a_name_another_label_holds_is_refused_naming_the_holder() {
     let devices = TwoDevices::new();
@@ -594,14 +633,53 @@ fn a_label_already_deleted_forever_is_no_such_label() {
 
     let answer = purge_label(&mut shell, &shopping);
 
-    assert_eq!(
-        answer,
-        Reply::Refused {
-            failure: Failure::NoSuchLabel {
-                label_id: shopping.clone()
-            }
-        }
-    );
+    assert_eq!(answer, no_such_label(&shopping));
+}
+
+/// A purge is final: no command a labels screen drawn before it can still
+/// send brings the label back. The account's rows are what is counted,
+/// after a pass: a write that left every list as it was — the purge's
+/// marker cleared, which a later rename would bring the name back
+/// through — still lands there.
+#[test]
+fn a_label_deleted_forever_is_no_label_to_trash_restore_or_rename() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let shopping = create_label(&mut shell, "shopping");
+    trash_label(&mut shell, &shopping);
+    assert_eq!(purge_label(&mut shell, &shopping), Reply::Done);
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    let rows = devices.server.log().len();
+    let label_id = || shopping.clone();
+
+    for command in [
+        Command::TrashLabel {
+            label_id: label_id(),
+        },
+        Command::RestoreLabel {
+            label_id: label_id(),
+        },
+        Command::RenameLabel {
+            label_id: label_id(),
+            name: "errands".to_owned(),
+        },
+    ] {
+        assert_eq!(send(&mut shell, command), no_such_label(&shopping));
+    }
+
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    assert!(labels(&mut shell).is_empty(), "no label came back");
+    assert_eq!(devices.server.log().len(), rows, "and nothing was written");
+}
+
+fn no_such_label(label_id: &str) -> Reply {
+    Reply::Refused {
+        failure: Failure::NoSuchLabel {
+            label_id: label_id.to_owned(),
+        },
+    }
 }
 
 /// **The permanent failure the labels settle: an operation that loses a
