@@ -362,7 +362,8 @@ the same.
 
 ```yaml
 NoAccount:   server info, create, enrol, the repair-and-enrol, sign-out
-Enrolled:    server info, open, enrol again, sign-out
+Enrolled:    server info, open, enrol again, the repair-and-enrol,
+             sign-out
 Open:        every account command, plus the passphrase, the repair, the
              recovery kit and the API keys
 ```

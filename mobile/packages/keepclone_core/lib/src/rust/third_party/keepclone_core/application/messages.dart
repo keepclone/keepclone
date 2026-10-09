@@ -1134,8 +1134,9 @@ sealed class Failure with _$Failure {
   /// The device is enrolled and the account has not been opened.
   const factory Failure.accountNotOpen() = Failure_AccountNotOpen;
 
-  /// [`Command::Open`], [`Command::Enrol`] or
-  /// [`Command::RestoreKeysAndEnrol`] on an account already open.
+  /// [`Command::Open`], [`Command::Enrol`],
+  /// [`Command::RestoreKeysAndEnrol`] or [`Command::CreateAccount`] on
+  /// an account already open.
   const factory Failure.accountAlreadyOpen() = Failure_AccountAlreadyOpen;
   const factory Failure.notAKeepcloneServer() = Failure_NotAKeepcloneServer;
   const factory Failure.registrationClosed() = Failure_RegistrationClosed;

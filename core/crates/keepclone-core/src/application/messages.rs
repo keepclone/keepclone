@@ -906,8 +906,9 @@ pub enum Failure {
     NoAccount,
     /// The device is enrolled and the account has not been opened.
     AccountNotOpen,
-    /// [`Command::Open`], [`Command::Enrol`] or
-    /// [`Command::RestoreKeysAndEnrol`] on an account already open.
+    /// [`Command::Open`], [`Command::Enrol`],
+    /// [`Command::RestoreKeysAndEnrol`] or [`Command::CreateAccount`] on
+    /// an account already open.
     AccountAlreadyOpen,
     NotAKeepcloneServer,
     RegistrationClosed,

@@ -206,6 +206,10 @@ where
     /// `Enrol` while merely enrolled is allowed on purpose — it is how a
     /// device moves to another account, and the enrolment already
     /// decides what that does to the database.
+    ///
+    /// An open account refuses every way onto an account, `CreateAccount`
+    /// with them: an account made there could not be joined without
+    /// signing out of this one first.
     fn out_of_phase(&self, command: &Command) -> Option<Failure> {
         if matches!(
             command,
@@ -233,6 +237,9 @@ where
             },
             Phase::Open => match command {
                 Command::Open { .. } => Some(Failure::AccountAlreadyOpen),
+                Command::CreateAccount { .. } => {
+                    Some(Failure::AccountAlreadyOpen)
+                }
                 _ if joins => Some(Failure::AccountAlreadyOpen),
                 _ => None,
             },

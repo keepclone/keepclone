@@ -26,7 +26,8 @@ use keepclone_core::{
 };
 use keepclone_crypto::vault;
 use keepclone_storage::rusqlite::Connection;
-use keepclone_sync::{Http, Request, Response, Unreachable};
+use keepclone_storage::rusqlite::types::Value;
+use keepclone_sync::{Http, Method, Request, Response, Unreachable};
 use support::{
     FakeSecureStore, ManualClock, TemporaryDatabase, block_on,
     temporary_database,
@@ -351,28 +352,128 @@ fn an_account_command_on_an_enrolled_device_is_refused_and_moves_nothing() {
     let device = Device::new(&server);
     let mut shell = device.session();
     enrolled(&mut shell);
-    let before = device.secrets.names();
+    let mut commands = account_commands();
+    commands.push(Command::CreateAccount {
+        base_url: SERVER.to_owned(),
+    });
 
-    for command in account_commands() {
-        let refused = send(&mut shell, command.clone());
-        assert_eq!(
-            failure_of(refused),
-            Failure::AccountNotOpen,
-            "{command:?} needs the account open"
-        );
+    refused_and_moves_nothing(
+        &mut shell,
+        &device,
+        commands,
+        Failure::AccountNotOpen,
+    );
+}
+
+/// Everything a command could move on a device, read from outside the
+/// session: every row of every table, every secret-store entry with its
+/// value, and every request the server was sent.
+///
+/// Rows and not the file's bytes: the database runs on a write-ahead
+/// log, so a write lands beside the main file and leaves it as it was.
+#[derive(Debug, PartialEq)]
+struct Snapshot {
+    rows: Vec<String>,
+    secrets: Vec<(String, Option<String>)>,
+    requests: Vec<(Method, String)>,
+}
+
+impl Snapshot {
+    fn of(device: &Device) -> Self {
+        let secrets = device.secrets.names().into_iter();
+        Self {
+            rows: rows_of(device),
+            secrets: secrets
+                .map(|name| {
+                    let value = device.secrets.peek(&name);
+                    (name, value)
+                })
+                .collect(),
+            requests: device.server.requests(),
+        }
+    }
+}
+
+/// Every row of every table, each one named by its table, over a
+/// connection of its own beside the session's.
+fn rows_of(device: &Device) -> Vec<String> {
+    let connection = Connection::open(device.database.path()).unwrap();
+    let mut tables = connection
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .unwrap();
+    let names: Vec<String> = tables
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let mut rows: Vec<String> = names
+        .iter()
+        .flat_map(|table| rows_in(&connection, table))
+        .collect();
+    rows.sort();
+    rows
+}
+
+fn rows_in(connection: &Connection, table: &str) -> Vec<String> {
+    let mut statement = connection
+        .prepare(&format!("SELECT * FROM \"{table}\""))
+        .unwrap();
+    let width = statement.column_count();
+    statement
+        .query_map([], |row| {
+            let values = (0..width)
+                .map(|at| row.get::<_, Value>(at))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(format!("{table} {values:?}"))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// Sends each command, and asserts what a refusal by phase promises:
+/// the device holds every row, entry and value it held, the server was
+/// sent nothing, nothing was announced, the phase is where it was — and
+/// every command was answered `failure`.
+///
+/// The state is asserted before the answers, so a gate that stopped
+/// refusing shows what the command it let through moved.
+fn refused_and_moves_nothing(
+    shell: &mut Shell,
+    device: &Device,
+    commands: Vec<Command>,
+    failure: Failure,
+) {
+    let phase = phase_of(shell);
+    let before = Snapshot::of(device);
+
+    let mut answered = Vec::new();
+    let mut announced = Vec::new();
+    for command in commands {
+        let (reply, events) = send_watched(shell, command.clone());
+        answered.push((command, reply));
+        announced.extend(events);
     }
 
-    assert_eq!(device.secrets.names(), before, "nothing was written");
-    assert_eq!(phase_of(&mut shell), Phase::Enrolled);
-    assert!(
-        server.enrolled_device_ids().len() == 1,
-        "and nothing reached the server"
-    );
+    assert_eq!(Snapshot::of(device), before, "nothing moved");
+    assert_eq!(announced, Vec::new(), "nothing was announced");
+    assert_eq!(phase_of(shell), phase);
+    for (command, reply) in answered {
+        assert_eq!(
+            reply,
+            Reply::Refused {
+                failure: failure.clone()
+            },
+            "{command:?}"
+        );
+    }
 }
 
 /// Every command that needs an open account, the editor session's
 /// included: the routing rule is over what a command needs, not over a
-/// list one unit keeps up to date.
+/// list one unit keeps up to date. Every lifecycle command an open
+/// account takes is here, those that write when they run included, so a
+/// gate that let one through has something to show.
 fn account_commands() -> Vec<Command> {
     let note_id = "a-note".to_owned();
     vec![
@@ -418,8 +519,18 @@ fn account_commands() -> Vec<Command> {
             hash: "a-hash".to_owned(),
         },
         Command::Passphrase,
+        Command::SetPassphrase {
+            current: None,
+            passphrase: SecretString::from(TYPED_SECRET),
+        },
+        Command::RemovePassphrase { current: None },
+        Command::RestoreKeys,
         Command::RecoveryKit,
         Command::ApiKeys,
+        Command::MintApiKey,
+        Command::RevokeApiKey {
+            key_id: "a-key".to_owned(),
+        },
         // One of each group the sync surface adds, so the routing rule
         // is asked about them too.
         Command::Status,
@@ -441,72 +552,106 @@ fn account_commands() -> Vec<Command> {
     ]
 }
 
-#[test]
-fn every_account_command_on_a_device_with_no_account_says_so() {
-    let server = FakeServer::new();
-    let device = Device::new(&server);
-    let mut shell = device.session();
-
-    for command in account_commands() {
-        let refused = send(&mut shell, command.clone());
-        assert_eq!(
-            failure_of(refused),
-            Failure::NoAccount,
-            "{command:?} needs an account"
-        );
-    }
-
-    let refused = send(
-        &mut shell,
-        Command::Open {
-            app_version: APP_VERSION.to_owned(),
-        },
-    );
-    assert_eq!(failure_of(refused), Failure::NoAccount);
+/// The commands a device with no account refuses: every account command,
+/// and opening an account it does not hold.
+fn no_account_commands() -> Vec<Command> {
+    let mut commands = account_commands();
+    commands.push(Command::Open {
+        app_version: APP_VERSION.to_owned(),
+    });
+    commands
 }
 
 #[test]
-fn opening_an_account_that_is_already_open_is_refused() {
+fn every_account_command_on_a_device_with_no_account_says_so_and_moves_nothing()
+{
     let server = FakeServer::new();
     let device = Device::new(&server);
     let mut shell = device.session();
-    enrolled(&mut shell);
-    opened(&mut shell);
 
-    let refused = send(
+    refused_and_moves_nothing(
         &mut shell,
-        Command::Open {
-            app_version: APP_VERSION.to_owned(),
-        },
+        &device,
+        no_account_commands(),
+        Failure::NoAccount,
     );
+}
 
-    assert_eq!(failure_of(refused), Failure::AccountAlreadyOpen);
-    assert_eq!(phase_of(&mut shell), Phase::Open);
+/// The one device with no account that holds something to lose: the
+/// work it had not synced, and the only keyring that reads it.
+#[test]
+fn every_account_command_on_a_device_the_server_signed_out_says_so_and_moves_nothing()
+ {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    dropped_by_the_server(&mut shell, &server);
+    assert_eq!(phase_of(&mut shell), SIGNED_OUT);
+
+    refused_and_moves_nothing(
+        &mut shell,
+        &device,
+        no_account_commands(),
+        Failure::NoAccount,
+    );
+}
+
+/// An open account with a note in an editor and an edit not yet sealed:
+/// a way onto an account that ran would close the editor and seal it.
+fn open_and_writing(shell: &mut Shell) {
+    enrolled(shell);
+    opened(shell);
+    a_note_being_written(shell);
 }
 
 #[test]
-fn joining_another_account_while_one_is_open_is_refused() {
+fn opening_an_account_that_is_already_open_is_refused_and_moves_nothing() {
     let server = FakeServer::new();
     let device = Device::new(&server);
     let mut shell = device.session();
-    enrolled(&mut shell);
-    opened(&mut shell);
+    open_and_writing(&mut shell);
+    let open = Command::Open {
+        app_version: APP_VERSION.to_owned(),
+    };
 
-    let refused = enrol_with(
+    refused_and_moves_nothing(
         &mut shell,
-        &SecretString::from(server.mint_api_key()),
-        None,
+        &device,
+        vec![open],
+        Failure::AccountAlreadyOpen,
     );
-    assert_eq!(failure_of(refused), Failure::AccountAlreadyOpen);
+}
 
-    let refused = send(
-        &mut shell,
+/// No shell sends `CreateAccount` from an open account, and an account
+/// made there could not be joined without signing out of this one.
+#[test]
+fn joining_or_creating_another_account_while_one_is_open_is_refused_and_moves_nothing()
+ {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    open_and_writing(&mut shell);
+    let commands = vec![
+        Command::Enrol {
+            base_url: SERVER.to_owned(),
+            api_key: SecretString::from(server.mint_api_key()),
+            secret: None,
+        },
         Command::RestoreKeysAndEnrol {
             base_url: SERVER.to_owned(),
             api_key: SecretString::from(server.mint_api_key()),
         },
+        Command::CreateAccount {
+            base_url: SERVER.to_owned(),
+        },
+    ];
+
+    refused_and_moves_nothing(
+        &mut shell,
+        &device,
+        commands,
+        Failure::AccountAlreadyOpen,
     );
-    assert_eq!(failure_of(refused), Failure::AccountAlreadyOpen);
 }
 
 #[test]

@@ -2776,8 +2776,9 @@ SC  the phases, what each takes, and what moves between them
   ┌─────────────────────────────────────────────────────────────────┐ │
   │ Enrolled                                                         │ │
   │   keyring + token held, database bound; the Account is not open  │ │
-  │   takes  Start · Phase · ServerInfo · Open · SignOut · Enrol     │ │
-  │   an account command   -> Failure::AccountNotOpen                │ │
+  │   takes  Start · Phase · ServerInfo · Open · SignOut · Enrol ·   │ │
+  │          RestoreKeysAndEnrol                                     │ │
+  │   every other command  -> Failure::AccountNotOpen                │ │
   └───────────────┬──────────────────────────────────────────────────┘ │
                   │ Open { app_version }   (opens AND bootstraps)      │
                   │    -> Reply::Opened { bootstrap }                  │
@@ -2791,7 +2792,8 @@ SC  the phases, what each takes, and what moves between them
   │     plus Passphrase · SetPassphrase · RemovePassphrase ·         │ │
   │          RestoreKeys · RecoveryKit · ApiKeys · MintApiKey ·      │ │
   │          RevokeApiKey · SignOut                                  │ │
-  │   Open | Enrol         -> Failure::AccountAlreadyOpen            │ │
+  │   Open · Enrol · RestoreKeysAndEnrol · CreateAccount             │ │
+  │                        -> Failure::AccountAlreadyOpen            │ │
   └───────────────┬──────────────────────────────────────────────────┘ │
                   ├─ SignOut ──────────────────────────────────────────┘
                   └─ the server said SignedOut  (a refusal, either
@@ -2887,14 +2889,19 @@ NoAccount:  Start, Phase, ServerInfo, CreateAccount, Enrol,
 Enrolled:   Start, Phase, ServerInfo, Open, SignOut, Enrol,
             RestoreKeysAndEnrol                 -> run
             everything else                     -> Failure::AccountNotOpen
-Open:       everything but Open, Enrol and RestoreKeysAndEnrol
-                                                -> run or delegate
-            Open, Enrol, RestoreKeysAndEnrol    -> Failure::AccountAlreadyOpen
+Open:       everything but Open, Enrol, RestoreKeysAndEnrol and
+            CreateAccount                       -> run or delegate
+            Open, Enrol, RestoreKeysAndEnrol,
+            CreateAccount                       -> Failure::AccountAlreadyOpen
 ```
 
 A command that does not fit is **refused rather than attempted**, so
 nothing it would have written is written — on disk or in the secret
-store.
+store — nothing reaches the server, and no event is raised.
+
+`CreateAccount` is refused while an account is open, as every other way
+onto an account is: no shell sends it there, and an account made there
+could not be joined without signing out of this one first.
 
 `Enrol` while merely `Enrolled` is allowed on purpose: it is how a
 device moves to another account, and `Enrolment::bind` already decides
