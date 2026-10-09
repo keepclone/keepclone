@@ -1486,6 +1486,32 @@ fn a_transfer_downloads_nothing_while_a_drawing_waits_its_turn() {
     assert_eq!(beside.after, [beside.fetched]);
 }
 
+/// The hold is read at every step, not only as a pass starts: a drawing
+/// asked while the pass's first download is out stops the pass from
+/// downloading the next picture, and the pass ends with the one it had.
+#[test]
+fn a_drawing_asked_mid_pass_stops_the_passs_next_download() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let addresses = pictures_not_on_this_device(&devices, &mut shell, 3);
+    devices.server.clear_requests();
+    let (_, mut events) = send_as(&mut shell, 2, Command::TransferPass);
+    let first = block_on(shell.take_call().unwrap());
+    let fetching = downloads_asked(&devices);
+    let drawn = addresses
+        .iter()
+        .find(|address| !fetching.contains(address))
+        .unwrap();
+    ask_for(&mut shell, std::slice::from_ref(drawn));
+
+    events.extend(shell.arrived(first));
+
+    assert_eq!(fetching.len(), 1, "{fetching:?}");
+    assert!(ended(&events, 2), "the pass went on: {events:?}");
+    assert_eq!(transferred(&events).downloaded, 1);
+    assert_eq!(downloads_asked(&devices), fetching);
+}
+
 /// The same while the drawing's download is out.
 #[test]
 fn a_transfer_downloads_nothing_while_a_drawings_download_is_out() {
@@ -1555,12 +1581,16 @@ fn a_keystroke_and_the_status_are_answered_while_pictures_wait_their_turn() {
     let (typed, _) = block_on(shell.serve(90, keystroke));
     let (status, _) = block_on(shell.serve(91, Command::Status));
 
+    let now = |answering: &Answering| match answering {
+        Answering::Now(reply) => Some((**reply).clone()),
+        Answering::Later { .. } => None,
+    };
     assert!(
-        matches!(&typed, Answering::Now(reply) if matches!(**reply, Reply::Edited { .. })),
+        matches!(now(&typed), Some(Reply::Edited { .. })),
         "{typed:?}"
     );
     assert!(
-        matches!(&status, Answering::Now(reply) if matches!(**reply, Reply::Status { .. })),
+        matches!(now(&status), Some(Reply::Status { .. })),
         "{status:?}"
     );
 }

@@ -90,7 +90,9 @@ the editor:
   AttachmentBytes(hash) -> Bytes { bytes }
   TryPictureAgain(hash) -> Done: that picture's waits ended, keeping
                            their length, so the next AttachmentBytes
-                           asks at once; every other wait stands
+                           asks without waiting them out, before every
+                           drawing asked earlier; every other wait
+                           stands
 the account:
   SyncPass              -> Accepted, at once; its end is the event
                            PassFinished { command_id, ended }
