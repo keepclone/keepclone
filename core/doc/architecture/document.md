@@ -1987,6 +1987,9 @@ trap:
   binds:
     - core/crates/keepclone-document/src/loro/horizon.rs
     - core/crates/keepclone-document/src/loro/map_record.rs
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-sync/src/engine.rs
+    - core/crates/keepclone-core/src/account/notes.rs
 ```
 
 `LoroDoc::decode_import_blob_meta` reads no header alone. For a
@@ -2014,11 +2017,6 @@ envelope (`fast_snapshot.rs:250-254`, loro-internal 1.16.0) is read
 from the source, and no test reaches it, since forging the checksum is
 not worth a dependency. The unit tests beside each check pin the order: a blank document is
 answered `Some(true)` for bytes the metadata refuses.
-
-A document holding history still reads the metadata, because its answer
-needs the mode and the start frontiers. That includes the second import
-of a compacted row's `for_editing` and the store's keystroke deltas,
-each an updates blob parsed twice.
 
 "Blank" is an empty version, which counts only applied changes. A
 document holding nothing but a parked delta reads as blank, and Loro,
@@ -2053,6 +2051,51 @@ The read cost a fresh row 40% more than its decode and a typed-in one
 3-6%, inside the ±30% band the measurement row is read with; it added
 a quarter to a half to the import of a full row's updates that
 `for_editing` makes.
+
+**A document holding history still reads the metadata, and the read
+stands on every path.** Its answer needs the mode and the start
+frontiers. Four paths import into such a document. On three of them the
+bytes are updates this process has just exported, so the read can only
+answer "readable", and the import then parses them again: the second
+import of a compacted row's `for_editing`, a keystroke's delta into the
+store's kept copy (`merge_edit`), and an arrived edit into the open
+session (`refresh_open_note`). The fourth is a pull's row merged into
+the stored note (`apply.rs`), which may be a checkpoint and needs the
+answer.
+
+```text
+release, the same note, µs, median of 50, the read and the operation
+interleaved, 0-1,600 keystrokes held
+path                        the read  what the person waits for  share
+compacted row, for_editing   14-65    the whole reopen 410-5,376  1.2-3.5%
+keystroke, merge_edit        12-21    the steady Edit 843-1,420   1.3-2.0%
+arrived edit, typed session  12-14    export + import 419-2,372   0.6-3.1%
+arrived edit, nobody typed    9-12    export + import 84-95       11-13%
+                                      with read_note's decode
+                                      185-410                     3.0-6.5%
+pull into the held note      13-15    its import 240-2,567        0.5-5.5%
+```
+
+The read is a fixed cost of about 10-20 µs on a one-keystroke delta,
+and grows with the changes since the root on the reopen. A way past it
+for the first three paths would hand a document the other document
+rather than bytes, export the updates it lacks and import them without
+the check. It is not built: nowhere is the read a tenth of what the
+person waits for, and a second import path is code a reader has to
+trust. The arrived edit into a note nobody typed in is past a tenth only
+against the export and the import alone; the refresh first decodes the
+row the pull wrote (`read_note`), and then writes the note back through
+`merge_edit`, which reads again. The pull keeps the read whatever its
+share: the only other way to a row's mode is Loro's header read by hand,
+a binary format this project does not own.
+
+The steady Edit is the application's (the toolbox row
+`keystroke_over_a_session`, arms A and D); the other figures come from
+a probe on Loro alone, not kept, with a second device typing one
+character into the note at each step for the arrived edit and the pull.
+With that second device's edits in the row, a compacted reopen takes
+about twice as long (1.4-10.9 ms) and its read 35-226 µs, still
+2.1-2.5%.
 
 ### A map record's cut is refused by the crate, never by Loro
 
