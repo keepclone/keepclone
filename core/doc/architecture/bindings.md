@@ -589,19 +589,30 @@ A screen of tiles whose pictures are not on this device parks as many
 downloads as it draws, more than the phone has cores, and the lane's
 next command is still polled at once and answered as soon as the
 actor has served it, except while `start()` holds the actor's slot
-across a re-subscribe, when a dispatch blocks a runtime worker on that
-lock instead of a pool worker (T052). `actor.rs`'s
+across a re-subscribe, when a dispatch the previous isolate handed
+over blocks a runtime worker on that lock instead of a pool worker
+(T052); the new isolate's client hands over none before `start()` has
+answered. `actor.rs`'s
 `a_keystroke_is_answered_while_more_downloads_park_than_threads` is
 the check: four downloads parked on a two-worker runtime, and a
 keystroke answered while none of them has been. Nothing here limits
 how many downloads are out at once, as nothing did in the Dart client
 the shell replaces; a limit, if one is needed, belongs in the core.
 
-**It does not order `start()`.** `start` is a job on frb's thread pool
-(`frb_generated.rs`, `wrap_normal`), outside the queue and apart from
-the runtime `dispatch` runs on, so on a re-subscribe the first
-`Command.start` can reach the actor before it and raise into the sink
-being dropped.
+**The shell hands over no command before `start()` has answered.**
+`start` is a job on frb's thread pool (`frb_generated.rs`,
+`wrap_normal`), apart from the runtime `dispatch` runs on, so frb does
+not order it against the first `dispatch` either. A `Command.start`
+handed over at once could reach the actor first: on a re-subscribe it
+would raise the phase, the status and every unacknowledged notice into
+the sink being dropped, and on a cold start it would find the slot
+empty and be refused `NotStarted`. `actor::start` returns only once
+the new sink is installed or the slot is filled, and
+`#[frb(stream_dart_await)]` on `start` makes the Dart call a `Future`
+that answers then (below). `BridgeCoreClient` starts its lane from
+that future, so every command, the three beside the lane included,
+reaches the bindings after it. `test/core/core_client_test.dart` holds
+`start()`'s answer and is the check.
 
 ## `start()` is idempotent, and a hot restart is what makes it so
 
@@ -628,17 +639,20 @@ unhandled exception on the first event after one. What it costs is that
 a second `Command::Start` drops every open view, so a shell holding view
 ids reopens them.
 
-Two edges of that slot are true today and untested by design, because
-neither is reachable without a thread that has died. **Recovering from a
+One edge of that slot is true today and untested by design, because it
+is not reachable without a thread that has died. **Recovering from a
 dead actor takes two `start()` calls**: the first meets a thread that
 will not answer, returns `Stopped` and empties the slot, and only the
 second spawns a fresh one — respawning inside the failing call would
-hide a defect behind a silently new session. And **a `send()` racing the
-very first `start()` answers `CoreUnavailable { NotStarted }`** rather
-than waiting for it, because the slot is filled only once `start()`
-returns.
+hide a defect behind a silently new session.
 
-## `start()` answers a `Stream`, and the error is its first event
+**A `dispatch` made before the first `start()` has returned answers
+`CoreUnavailable { NotStarted }`** rather than waiting for it, because
+the slot is filled only once `start()` returns (`actor.rs`'s
+`a_command_before_the_first_start_is_core_unavailable`). The Flutter
+shell makes no such call: its lane starts once `start()` has answered.
+
+## `start()` answers a `Future` of its `Stream`, and throws its refusal
 
 ```yaml
 trap:
@@ -649,30 +663,39 @@ trap:
 ```
 
 `start` takes a `StreamSink<CoreEvent>`, and the generator turns the
-whole Dart signature inside out for it:
+whole Dart signature inside out for it: the sink becomes what the call
+answers. Left at that, the Dart `start` answers a `Stream` at once and
+hands the Rust call to frb **unawaited**. There is then nothing to wait
+on, and the `Err` half of `Result<(), CoreUnavailable>` completes that
+unawaited future with an error: an uncaught async error, not an event on
+the stream (`flutter_rust_bridge_codegen` 2.13.0,
+`generator/wire/dart/spec_generator/misc/api_impl_body.rs`).
+
+`#[frb(stream_dart_await)]` on `start` makes the generator await the
+call instead:
 
 ```dart
-Stream<CoreEvent> start({required String databasePath, …});
-Future<Reply>     dispatch({required int commandId, required Command command});
+Future<Stream<CoreEvent>> start({required String databasePath, …});
+Future<Reply>             dispatch({required int commandId, required Command command});
 ```
 
-There is no awaitable `Ok`. The `Err` half of
-`Result<(), CoreUnavailable>` reaches Dart as **an error on that
-stream**, not as a thrown future, and the call itself answers a `Stream`
-immediately whether or not the database opened. A screen that wrote
-`await start(...)` would wait for ever. `dispatch`'s own refusal is an
-ordinary throw — `CoreUnavailable` is generated as a `FrbException`
-with `kind` and `message`.
+The future answers once the Rust `start` has returned, and its `Err` is
+thrown from it as `CoreUnavailable`, generated as a `FrbException` with
+`kind` and `message`, as `dispatch`'s refusal is. The stream exists
+before the call returns and buffers from then (`RustStreamSink`,
+`listenAndBuffer`), so an event raised between the answer and the first
+listener is not lost. The attribute changes the Dart half only:
+`frb_generated.rs` is the same with it and without it.
 
-**The shell absorbs that error at the seam, and on purpose.**
-`BridgeCoreClient` puts a `handleError` in front of the broadcast
-stream, so `CoreClient.events` carries events and never an error. Two
-reasons: the same verdict is what every command then throws, carrying
-the same `kind` and `message`, so nothing is lost; and a stream that can
-carry an error is one every screen has to remember an `onError` for, and
-the one that forgets raises an unhandled async error beside the refusal
-it is already drawing. Anything that has to know why the core is not
-there asks a command.
+**The shell absorbs that refusal at the seam, and on purpose.**
+`BridgeCoreClient` logs it and starts its lane all the same, so
+`CoreClient.events` carries events and never an error: a start that
+failed closes it. A stream that can carry an error is one every screen
+has to remember an `onError` for, and the one that forgets raises an
+unhandled async error beside the refusal it is already drawing. Each
+command after a failed start throws what `dispatch` answers —
+`NotStarted`, since the slot stayed empty — and not the start's own
+reason, which reaches the log alone.
 
 ## `api.rs` and the two generated halves are a serial merge point
 
