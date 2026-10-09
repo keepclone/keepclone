@@ -241,7 +241,7 @@ CD  the shape                                   (dashed: a generated binding)
         ▼ wasm-bindgen                                   ▼ .xcframework, .so per ABI
  ┌────────────────────── keepclone-core (Rust) ──────────────────────┐
  │ document · notes · labels · settings · auth · search              │
- │ sync: gateway, engine, outbox, rungs, quarantine, rejoin, blobs   │
+ │ sync: engine, outbox, rungs, quarantine, rejoin, blobs            │
  │ crypto: XChaCha20-Poly1305, Argon2id, HKDF, X25519                │
  │ storage: SQLite, rusqlite natively, sqlite-wasm-rs with OPFS      │
  │ ports the shell fills: SecureStore, Clock, Http                   │

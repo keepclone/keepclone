@@ -221,13 +221,12 @@ back into two switches is a mechanical edit.
   registry or routing seam — ADR-0016's `RecordGateway.markDirty` and
   the assembler it installs, ADR-0018's gateway and `RecordHandler`
   in its revisions, ADR-0024 §6, ADR-0026 §5, ADR-0027 §3, ADR-0030's
-  routing seam, ADR-0033's gateway carrying a colour twice,
-  ADR-0034's `RecordGateway.unknownFieldsIn`, and the `sync: gateway`
-  line of ADR-0038's diagram — in the core it means this dispatch:
-  `RecordType`'s methods and the type-to-document mapping in
-  `records.rs`. A third class of record, sharing between accounts for
-  one, reopens the question; a trait the classes implement is the
-  shape to weigh then.
+  routing seam, ADR-0033's gateway carrying a colour twice, and
+  ADR-0034's `RecordGateway.unknownFieldsIn` — in the core it means
+  this dispatch: `RecordType`'s methods and the type-to-document
+  mapping in `records.rs`. A third class of record, sharing between
+  accounts for one, reopens the question; a trait the classes
+  implement is the shape to weigh then.
 
 - **2026-09-16** — [ADR-0022](0022-features-are-modules.md) is superseded by
   [ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md), and the edge
