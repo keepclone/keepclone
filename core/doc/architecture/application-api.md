@@ -520,7 +520,10 @@ in the wrong place in a sorted list.
 **`pinned_count` exists because a windowed shell cannot find where the
 Pinned section ends by scanning.** Which notes are in it is rule state
 and the core answers it. It is 0 in the trash, which draws no such
-section, and a pinned archived note in a label view is not in it.
+section, and a pinned archived note in a label view is not in it. A
+card in either still says `pinned: true`: the card carries the note's
+own flags, which a restore or an unarchive brings back, and the
+sections come from the counts.
 
 **`archived_count` is the same answer for where a label view's Archive
 section starts**: how many trailing cards stand in it, and 0 in every
@@ -656,7 +659,8 @@ moved:
 reproject(origin) -> Vec<CoreEvent>
   reading = the notes written after the oldest view's number, and the
             notes held open; the pictures' standing; the labels
-  for each open view, in id order:
+  for each open view, in the order of its id as a string (view-10
+  before view-2):
     before = the view's cards
     if reading is whole, names no other record, and the standing is
        the one the view was drawn against:
@@ -1328,8 +1332,11 @@ and the rule is the half that must not be written twice (`P001` r3).
 
 ```yaml
 Schedule:
-  next_pass_at:           five seconds after the last pass, or now;
-                          absent while a record pass is in flight
+  next_pass_at:           five seconds after the last pass was sent,
+                          or now; absent while a record pass is in
+                          flight. A pass is stamped when it is sent, so
+                          one the person asked for moves the next
+                          automatic one five seconds out
   pass_in_flight:         a record pass is in flight, from its Accepted
                           to the step that ends it
   next_transfer_at:       the same loop, for the pictures; absent while
@@ -1371,10 +1378,10 @@ syncs while it is open. The trash's instant is not gated by either:
 emptying the trash needs no pass. A shell in the background arms no
 timer anyway, so a backgrounded app empties when it comes back, at once.
 
-**Lifecycle is a command, not a port.** The four ports are traits the
+**Lifecycle is a command, not a port.** The three ports are traits the
 core calls *out* through; this is the shell telling the core, and a
-trait for it would be a callback into a shell — the shape F108 removed
-for `Image`. `Foreground` makes a pass due now; `Background` stops the
+trait for it would be a callback into a shell, which ADR-0038 keeps out
+of the core. `Foreground` makes a pass due now; `Background` stops the
 schedule and seals and sends what is owed; `GoingAway` seals and sends
 and leaves the schedule alone, because the process is ending and what
 the core would want next is nobody's question — and a shell that says it
@@ -2862,11 +2869,12 @@ anything to dispatch to. `Start` already means "the shell is
 ```yaml
 Session::new / new_with:  synchronous, Result. The phase starts
                           NoAccount and is not announced
-Command::Start:           re-reads KEYRING_ENTRY, DEVICE_TOKEN_ENTRY and
-                          account_settings_id, settles the phase and a
-                          NoAccount's cause from the three, drops
-                          every open view when the account is open, and
-                          answers Started. PhaseChanged only if it moved,
+Command::Start:           with no account open, re-reads KEYRING_ENTRY,
+                          DEVICE_TOKEN_ENTRY and account_settings_id
+                          and settles the phase and a NoAccount's cause
+                          from the three; with one open, reads none of
+                          them, keeps Open and drops every open view.
+                          Answers Started. PhaseChanged only if it moved,
                           and the open account's own announcement — the
                           status and any unacknowledged notice — carried
                           through behind it

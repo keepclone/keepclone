@@ -1,12 +1,14 @@
 //! The whole path from a server address to an open account, driven
 //! through one `dispatch` against a real backend.
 //!
-//! **Nothing here names a crate but `keepclone-core`.** That is the
+//! **Nothing here uses a crate but `keepclone-core`.** That is the
 //! point of the file: it is what says a native binding can construct
 //! the thing it dispatches to while seeing the facade and nothing
 //! behind it — no HTTP client, no clock, no engine. Every `use` line
 //! below is a line of proof, and the standard library is reached for by
-//! its full path so that none of them is anything else.
+//! its full path so that none of them is anything else. The one other
+//! crate named is `tokio`, in `#[tokio::test]`: it runs the test, as a
+//! binding's own runtime would, and nothing dispatched to comes from it.
 //!
 //! Every test is `#[ignore]`d, because each needs a backend: bring up a
 //! stack of your own as `backend/README.md` says, never the shared one,

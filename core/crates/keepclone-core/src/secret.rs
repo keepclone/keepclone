@@ -17,6 +17,11 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 /// drops. [`SecretString::reveal`] is the one way back to the string,
 /// which is what makes every place that needs the secret itself a line a
 /// reviewer can find.
+///
+/// Its `PartialEq` is the derived one and not constant-time. It is there
+/// because `Command` carries secrets and derives `PartialEq`, for tests
+/// that compare commands; nothing checks a secret by comparing it, and a
+/// check that did would need a constant-time comparison instead.
 #[derive(Clone, Default, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct SecretString(String);
 

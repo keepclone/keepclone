@@ -26,6 +26,9 @@ pub(super) fn card_of(
         id: id.to_owned(),
         title: note.title.clone(),
         preview: preview_of(note, bounds),
+        // The note's own flag in every view, the trash included: the
+        // sections come from the view's counts, and a restore brings the
+        // flag back.
         pinned: standing.pinned,
         archived: standing.archived,
         colour: text(note, MetaKey::Colour).map(str::to_owned),

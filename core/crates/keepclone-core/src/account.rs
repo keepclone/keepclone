@@ -246,6 +246,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     }
 
     /// Deletes a record from the account; the next pass purges it there.
+    ///
+    /// It takes any record id, an account record's included, and no
+    /// application path calls it: the trash deletes a note through
+    /// `delete_forever` (`account/notes.rs`), and only tests call this,
+    /// all on notes. An account record deleted here, the settings one
+    /// say, keeps a tombstone that refuses every later write of it
+    /// ([`keepclone_sync::SyncError::RecordDeleted`]).
     pub fn delete_record(
         &mut self,
         record_id: &str,

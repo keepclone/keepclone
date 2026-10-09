@@ -61,9 +61,9 @@
 //! **Step 7 is why a note somebody is writing reaches their other
 //! devices.** The cadence is "sealed once this long has passed without
 //! another edit" (ADR-0016), so a note held open by an editor pushes its
-//! own due date ahead of every pass and used to go out only when the
-//! note closed. A pass now brings every open record due first and seals
-//! it like any other. Sealing reads the stored record and never the
+//! own due date ahead of every pass and would go out only when the note
+//! closed. So a pass brings every open record due first and seals it
+//! like any other. Sealing reads the stored record and never the
 //! shell's live session, so an undo stack and its anchors survive it;
 //! step 12 is the one that reopens a document, and it still skips
 //! everything open.

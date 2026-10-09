@@ -857,11 +857,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 
     /// Every record a shell holds open owes its edit now.
     ///
-    /// **A pass is what decides when an edit goes out**, and an open
-    /// record was the one thing no pass could reach: the cadence
+    /// **A pass is what decides when an edit goes out**, and without
+    /// this an open record is the one thing no pass reaches: the cadence
     /// (ADR-0016) is "this long without another edit", so a person typing
-    /// pushes the due date ahead of every pass and only
-    /// [`SyncEngine::close`] ever brought it back. A note nobody has
+    /// pushes the due date ahead of every pass, and only
+    /// [`SyncEngine::close`] would bring it back. A note nobody has
     /// edited owes nothing — its `due_at` is `NULL` — so this queues
     /// nothing for it.
     ///

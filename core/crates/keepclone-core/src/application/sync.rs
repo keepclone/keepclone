@@ -32,9 +32,10 @@ pub(super) struct SyncState {
     /// user: a first pass must not wait for an event a shell may never
     /// send.
     pub(super) lifecycle: LifecycleEvent,
-    /// Stamped when the pass is dispatched, as the Dart tick stamped its
-    /// own start. A pass the user asked for therefore moves the next
-    /// automatic one five seconds out rather than keeping a phase.
+    /// Stamped when the pass is dispatched, not when it ends, so the
+    /// interval runs from start to start. A pass the user asked for
+    /// therefore moves the next automatic one five seconds out rather
+    /// than keeping a phase.
     pub(super) last_pass_at: Option<i64>,
     pub(super) last_transfer_at: Option<i64>,
     /// How the last pass or flush of this process ended; `None` before

@@ -2,6 +2,8 @@
 //! commands a shell drives it with, and the views a screen windows.
 //!
 //! ```text
+//! session    the three phases a device is in, what each accepts, and
+//!            the one entry point every command goes through
 //! messages   the vocabulary: Command, Reply, CoreEvent, Card. Plain
 //!            serde data, free of any cfg, and it imports no document
 //!            type — so a browser build compiles it too
@@ -13,6 +15,9 @@
 //! notes      the note commands, mapped onto the facade
 //! editor     the editor session: the note a screen edits, every
 //!            operation it runs, undo and the carets it holds
+//! view_log   what an open note absorbed that the shell has not drawn,
+//!            and the transform that lands an operation where it was
+//!            typed
 //! sync       when a pass is due, the lifecycle a shell feeds it, and
 //!            the event that says the answer moved
 //! calls      what is out at the network: the call a binding sends, the
@@ -29,6 +34,8 @@
 //!            schedule, and the emptying at it and at a start
 //! labels     the label commands
 //! devices    the devices on the account, their names and a revocation
+//! lifecycle  the lifecycle commands an open account answers: the
+//!            passphrase, the repair, the recovery kit and the API keys
 //! ```
 //!
 //! What this module does **not** own is the thread, the mailbox, the

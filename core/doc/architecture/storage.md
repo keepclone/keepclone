@@ -157,7 +157,8 @@ emptied faster than a 200 KB one.
 **It is not free, and it is on the same thread as the editor.** A
 keystroke that arrives while a pass is checkpointing waits for it, so
 the tail of a keystroke is a frame or two once every five seconds rather
-than the 14 ms every keystroke used to pay. Two hundred keystrokes over
+than the 14 ms SQLite's defaults charge every keystroke (the table
+above). Two hundred keystrokes over
 the bridge measured a median of 982 µs and a slowest of 1 426 µs, so
 nothing of that size showed there; a second connection for reads
 ([`attachments.md`](attachments.md#the-re-seal-holds-the-pull-pages-transaction))

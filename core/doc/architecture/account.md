@@ -332,8 +332,16 @@ hands back an `Account` — and the `DeviceRow`, `ApiKeyRow` and
 `MintedKey` shapes in `api.rs` carry it too, since only the account's own
 commands read them.
 
-**`Session` carries that `cfg`, and its default ports depend on it.**
-`Session<S, H = NativeHttp, C = SystemClock>` is behind the same native
+### `Session`'s default ports are safe only behind the native gate
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/session.rs
+```
+
+`Session` carries the `Account`'s `cfg`, and its default ports depend
+on it. `Session<S, H = NativeHttp, C = SystemClock>` is behind the same native
 gate as `Application`, which is the only thing that makes those defaults
 safe: `SystemTime::now()` *compiles* for `wasm32-unknown-unknown` and
 panics when it is called, so a browser build that took the default clock

@@ -47,9 +47,8 @@ pub(super) fn name_contains(name: &str, query: &str) -> bool {
 /// The key [`compare_names`] compares: lower-cased, `ß` expanded, and
 /// every accent stripped to its base letter.
 ///
-/// `ß` is expanded before the table runs because the table maps it to a
-/// single `s`, which would file "Straße" beside "Strase" rather than
-/// beside "Strasse".
+/// The table maps `ß` to two letters, `ss`, rather than to a single `s`,
+/// so "Straße" files beside "Strasse" and not beside "Strase".
 pub(super) fn fold_name(name: &str) -> String {
     let mut folded = String::with_capacity(name.len());
     for letter in name.chars().flat_map(char::to_lowercase) {

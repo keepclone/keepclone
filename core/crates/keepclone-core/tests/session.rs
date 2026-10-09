@@ -1460,7 +1460,8 @@ fn no_secret_given_or_answered_reaches_any_string_this_api_produces() {
 }
 
 /// The message `Application` builds for a command that reached the wrong
-/// half of it — the one place a whole command used to be formatted.
+/// half of it: the one message built out of a command, so the one place
+/// a command carrying a secret could be formatted into a string.
 fn wrong_half_message(device: &Device, api_key: &SecretString) -> String {
     let secrets = device.secrets.clone();
     let storage = Storage::open(device.database.path()).unwrap();

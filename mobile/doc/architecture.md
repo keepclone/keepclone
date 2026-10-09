@@ -18,7 +18,7 @@ An index. Each page below is the whole of its scope.
 | [`architecture/pictures.md`](architecture/pictures.md) | a note's pictures: the picker and why a photo's shape is the decoder's answer, the collage the card and the editor share, a tile's states and its mark, why a failed load is evicted before it loads again, the presence handed across every push, and the viewer |
 | [`architecture/settings.md`](architecture/settings.md) | the settings screen: the menus the shell offers and the bounds the core keeps, why the trash's seven days are no row, the theme mode the shell keeps and why it survives a sign-out, the dark theme, and the standing kit row |
 | [`architecture/sync.md`](architecture/sync.md) | whether the notes are getting through: the timer over the core's schedule, what the core answers about sync and what it does not, the lifecycle mapping, the copy a horizon kept, and the four traps under them |
-| [`slices/README.md`](../doc/slices/README.md) | how the shell is cut, and why the binding package is the core's and not this registry's |
+| [`slices/README.md`](slices/README.md) | how the shell is cut, and why the binding package is the core's and not this registry's |
 
 What is *not* here, deliberately:
 

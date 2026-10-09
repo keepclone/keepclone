@@ -98,7 +98,7 @@ blob_delete_waits: (address, waits_on): an address a note deleted here
 
 Rows rather than files beside the database: one code path natively and
 in the worker, one already-proven way to reach it
-(`Storage::transaction`), no fifth port where ADR-0038 names four, and
+(`Storage::transaction`), no fourth port where ADR-0038 names three, and
 no filesystem a browser has not got. It costs a database that grows to
 hundreds of megabytes and a read that allocates a whole blob — which the
 Dart client pays too, both ways — and it buys the property the whole
