@@ -15,10 +15,14 @@ use keepclone_core::{
     Account, AccountError, AttachmentRef, ENVELOPE_OVERHEAD_BYTES, Enrolment,
     KEYRING_ENTRY, MAX_PIXELS, ServerConfig, Storage, SystemClock,
 };
+use std::collections::BTreeSet;
+
+use keepclone_crypto::blob_envelope::is_address;
 use keepclone_crypto::keyring::Keyring;
-use keepclone_storage::rusqlite::Connection;
-use keepclone_sync::Method;
+use keepclone_document::{Document, LoroDocument, MetaKey, MetaValue};
+use keepclone_storage::rusqlite::{Connection, params};
 use keepclone_sync::wire::DEFAULT_MAX_BLOB_BYTES;
+use keepclone_sync::{Method, RecordType};
 use support::{FakeSecureStore, block_on, temporary_database};
 
 /// What a shell's picker hands over: the bytes, and the size its
@@ -458,6 +462,223 @@ fn an_open_notes_owed_picture_is_listed_from_its_session_not_its_row() {
     let owed = account.notes_with_owed_attachments();
 
     assert_eq!(owed.unwrap(), vec![note_id]);
+}
+
+// ---- the status's three answers against a walk of every note -------------
+
+/// An address nobody on this device holds bytes for.
+fn an_address(fill: char) -> String {
+    fill.to_string().repeat(64)
+}
+
+/// A note's stored bytes naming `hashes`, written by another device: what
+/// no command here can make, since a picture reaches a note only with its
+/// bytes.
+fn a_note_naming(hashes: &[&str], trashed: bool) -> Vec<u8> {
+    let mut note = LoroDocument::new(9, 1_700_000_000);
+    note.insert_title(0, "named").unwrap();
+    for hash in hashes {
+        let entry = keepclone_document::AttachmentRef {
+            hash: (*hash).to_owned(),
+            mime: "image/png".to_owned(),
+            width: Some(4),
+            height: Some(3),
+        };
+        note.add_attachment(&entry).unwrap();
+    }
+    if trashed {
+        let stamp = MetaValue::Integer(1_700_000_000);
+        note.set_meta(MetaKey::TrashedAt, stamp).unwrap();
+    }
+    note.commit();
+    note.export_local().unwrap()
+}
+
+/// A row written from beside the account, as a pull would leave it.
+fn store_row(location: &str, note_id: &str, document: &[u8], tombstoned: bool) {
+    Connection::open(location)
+        .unwrap()
+        .execute(
+            "INSERT INTO sync_records (record_id, type, document, tombstoned) \
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                note_id,
+                RecordType::Note.wire_name(),
+                document,
+                tombstoned
+            ],
+        )
+        .unwrap();
+}
+
+/// Runs `sql` beside the account.
+fn beside(location: &str, sql: &str) {
+    Connection::open(location)
+        .unwrap()
+        .execute_batch(sql)
+        .unwrap();
+}
+
+/// The three answers as a walk of every note reads them, with the rules
+/// each list keeps (B107, F135): every note naming an owed picture,
+/// trashed ones included; every live note naming a refused one, with how
+/// many; and every well-formed address a note names that this device
+/// holds no bytes for, each once.
+fn walked_answers(
+    account: &mut Account<FakeServer, SystemClock>,
+    location: &str,
+) -> (Vec<String>, Vec<(String, usize)>, usize) {
+    let undelivered = account.undelivered_attachments().unwrap();
+    let notes = account.notes().unwrap();
+    let held: BTreeSet<String> = {
+        let db = Connection::open(location).unwrap();
+        let mut statement =
+            db.prepare("SELECT address FROM blob_contents").unwrap();
+        statement
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let hashes = |note: &keepclone_document::Note| -> Vec<String> {
+        note.attachments
+            .iter()
+            .map(|entry| entry.hash.clone())
+            .collect()
+    };
+    let owed = notes
+        .iter()
+        .filter(|listing| {
+            hashes(&listing.note)
+                .iter()
+                .any(|hash| undelivered.owed.contains(hash))
+        })
+        .map(|listing| listing.id.clone())
+        .collect();
+    let refused = notes
+        .iter()
+        .filter(|listing| !listing.note.meta.contains_key(&MetaKey::TrashedAt))
+        .map(|listing| {
+            let count = hashes(&listing.note)
+                .iter()
+                .filter(|hash| undelivered.too_large.contains(*hash))
+                .count();
+            (listing.id.clone(), count)
+        })
+        .filter(|(_, count)| *count > 0)
+        .collect();
+    let missing: BTreeSet<String> = notes
+        .iter()
+        .flat_map(|listing| hashes(&listing.note))
+        .filter(|hash| is_address(hash) && !held.contains(hash))
+        .collect();
+    (owed, refused, missing.len())
+}
+
+/// **The owed list, the refused list and the count of pictures not on
+/// this device answer what a walk of every note answers**, on an account
+/// holding each kind of note a query over the index has to get right: one
+/// with an entry, one written since the last read and so without, the
+/// open one, a trashed one, a deleted one, a tombstoned row whose entry
+/// was left behind, two notes naming one address, and an address that is
+/// not well formed. The entry of the note written since is taken away
+/// before each answer, so each one has to read it apart.
+#[test]
+fn the_status_answers_what_a_walk_of_every_note_answers() {
+    let database = temporary_database();
+    let location = database.path();
+    let mut account = account_on_file(location);
+    let indexed = account.create_note().unwrap();
+    let owed = attach(&mut account, &indexed, &png(b"owed"), 4, 4).unwrap();
+    let refused = attach(&mut account, &indexed, &png(b"refused"), 4, 4)
+        .unwrap()
+        .hash;
+    let confirmed = attach(&mut account, &indexed, &png(b"stored"), 4, 4)
+        .unwrap()
+        .hash;
+    account.close_note(&indexed).unwrap();
+    let owed = owed.hash;
+    beside(
+        location,
+        &format!(
+            "UPDATE blobs SET too_large = 1 WHERE address = '{refused}'; \
+             UPDATE blobs SET state = 'confirmed' \
+                 WHERE address = '{confirmed}'"
+        ),
+    );
+    let (named_twice, kept_by_a_tombstone, open_only) =
+        (an_address('a'), an_address('b'), an_address('c'));
+    let trashed = "a1111111-0000-4000-8000-000000000001";
+    let deleted = "a1111111-0000-4000-8000-000000000002";
+    let misshapen = "a1111111-0000-4000-8000-000000000003";
+    store_row(
+        location,
+        trashed,
+        &a_note_naming(&[&refused, &owed], true),
+        false,
+    );
+    store_row(
+        location,
+        deleted,
+        &a_note_naming(&[&open_only], false),
+        false,
+    );
+    let named = a_note_naming(&["../not-an-address", &named_twice], false);
+    store_row(location, misshapen, &named, false);
+    account.notes().unwrap();
+    beside(
+        location,
+        &format!("DELETE FROM sync_records WHERE record_id = '{deleted}'"),
+    );
+    let tombstone = "a1111111-0000-4000-8000-000000000004";
+    let left_behind = a_note_naming(&[&refused, &kept_by_a_tombstone], false);
+    store_row(location, tombstone, &left_behind, true);
+    beside(
+        location,
+        &format!(
+            "INSERT INTO note_index (record_id, note) VALUES ('{tombstone}', \
+                 '{{}}'); \
+             INSERT INTO note_index_addresses (record_id, position, address) \
+                 VALUES ('{tombstone}', 0, '{refused}'), \
+                 ('{tombstone}', 1, '{kept_by_a_tombstone}')"
+        ),
+    );
+    let unindexed = "a1111111-0000-4000-8000-000000000005";
+    let only_since = an_address('d');
+    let since = a_note_naming(&[&owed, &named_twice, &only_since], false);
+    store_row(location, unindexed, &since, false);
+    let open = "a1111111-0000-4000-8000-000000000006";
+    store_row(
+        location,
+        open,
+        &a_note_naming(&[&owed, &open_only], false),
+        false,
+    );
+    account.open_note(open).unwrap();
+    let unindex = format!(
+        "DELETE FROM note_index WHERE record_id = '{unindexed}'; \
+         DELETE FROM note_index_addresses WHERE record_id = '{unindexed}'"
+    );
+
+    beside(location, &unindex);
+    let owed_notes = account.notes_with_owed_attachments().unwrap();
+    beside(location, &unindex);
+    let refused_notes = account.notes_with_refused_attachments().unwrap();
+    beside(location, &unindex);
+    let missing = account.attachments_not_on_device().unwrap();
+
+    let (walked_owed, walked_refused, walked_missing) =
+        walked_answers(&mut account, location);
+    assert_eq!(owed_notes, walked_owed);
+    let refused_notes: Vec<(String, usize)> = refused_notes
+        .into_iter()
+        .map(|note| (note.note_id, note.count))
+        .collect();
+    assert_eq!(refused_notes, walked_refused);
+    assert_eq!(missing, walked_missing);
+    assert_eq!(walked_owed.len(), 4, "{walked_owed:?}");
+    assert_eq!(walked_refused, vec![(indexed.clone(), 1)]);
+    assert_eq!(walked_missing, 3);
 }
 
 /// The sign-out drops every table and builds the schema again, so the

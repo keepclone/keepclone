@@ -43,7 +43,8 @@ pub use devices::{ApiKeyListing, DeviceListing, MintedApiKey};
 pub use keys::RecoveryKit;
 pub use labels::{ForkNotice, LabelPurge};
 pub use notes::{
-    DeletedForever, NoteHistory, NoteListing, NoteMove, NoteOperation,
+    DeletedForever, NoteChanges, NoteHistory, NoteListing, NoteMove,
+    NoteOperation,
 };
 pub(crate) use notes::{TRASH_KEEPS_DAYS, trash_due_at, trash_window_start};
 

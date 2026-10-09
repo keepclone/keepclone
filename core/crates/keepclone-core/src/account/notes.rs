@@ -11,7 +11,9 @@ use keepclone_document::{
     MetaKey, MetaValue, Note, RankError, Session, TextChange, Timestamp,
     editor, rank_between,
 };
-use keepclone_sync::{CheckedWrite, Clock, Edited, Http, new_random_id};
+use keepclone_sync::{
+    CheckedWrite, Clock, Edited, HeldNote, Http, new_random_id,
+};
 
 use super::{Account, AccountError};
 
@@ -20,6 +22,25 @@ use super::{Account, AccountError};
 pub struct NoteListing {
     pub id: String,
     pub note: Note,
+}
+
+/// What was written after a number a reader holds, as
+/// [`Account::note_changes_since`] lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteChanges {
+    /// The newest number given when this was read: a reader that took
+    /// these in is current through it. Lower than the number asked about
+    /// when the account's data was cleared, and then nothing since that
+    /// number can be told.
+    pub through: i64,
+    /// A record that is not a note was written: the labels, or the
+    /// settings that say which labels record is the account's.
+    pub others: bool,
+    /// Every note written since and every note a session holds open,
+    /// still held, in id order.
+    pub listed: Vec<NoteListing>,
+    /// The notes written since that this device no longer holds.
+    pub gone: Vec<String>,
 }
 
 /// What an open note's undo and redo buttons show. Read with every edit,
@@ -271,8 +292,55 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// it ([`keepclone_sync::SyncEngine::held_notes`]); an open one from
     /// its session, as [`Self::note`] reads it.
     pub fn notes(&mut self) -> Result<Vec<NoteListing>, AccountError> {
-        let mut listed = Vec::new();
-        for held in self.engine.held_notes()? {
+        let held = self.engine.held_notes()?;
+        self.listed(held)
+    }
+
+    /// What was written after `since` — a number an earlier answer or
+    /// [`Self::newest_change`] gave — listed as [`Self::notes`] lists a
+    /// note: every note written since and every note a session holds
+    /// open, that this device still holds; the ones written since that it
+    /// no longer holds; and whether another record was written.
+    ///
+    /// It reads only those notes
+    /// ([`keepclone_sync::SyncEngine::note_changes_since`]): what a view
+    /// following a keystroke reads, where [`Self::notes`] reads every one.
+    pub fn note_changes_since(
+        &mut self,
+        since: i64,
+    ) -> Result<NoteChanges, AccountError> {
+        let changes = self.engine.note_changes_since(since)?;
+        Ok(NoteChanges {
+            through: changes.through,
+            others: changes.others,
+            listed: self.listed(changes.held)?,
+            gone: changes.gone,
+        })
+    }
+
+    /// The newest number a written record has been given: what a reader
+    /// that has just read every note is current through.
+    pub fn newest_change(&mut self) -> Result<i64, AccountError> {
+        Ok(self.engine.newest_change()?)
+    }
+
+    /// Lets go of what was written at `through` or before, which no open
+    /// view will ask [`Self::note_changes_since`] for again.
+    pub fn forget_changes_through(
+        &mut self,
+        through: i64,
+    ) -> Result<(), AccountError> {
+        Ok(self.engine.forget_changes_through(through)?)
+    }
+
+    /// Held notes as a list shows them: a closed one as the engine read
+    /// it, an open one from its session, as [`Self::note`] reads it.
+    pub(super) fn listed(
+        &mut self,
+        held: Vec<HeldNote>,
+    ) -> Result<Vec<NoteListing>, AccountError> {
+        let mut listed = Vec::with_capacity(held.len());
+        for held in held {
             let note = match held.note {
                 Some(note) if !self.open_notes.contains_key(&held.note_id) => {
                     note

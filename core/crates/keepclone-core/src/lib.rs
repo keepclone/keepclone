@@ -36,9 +36,9 @@ mod storage;
 pub use account::{
     Account, AccountError, AccountStatus, ApiKeyListing, AttachmentStanding,
     DeletedForever, DeviceListing, ForkNotice, KeptCopy, KeptNote, LabelPurge,
-    MintedApiKey, NoteListing, NoteMove, NoteOperation, PassMoved, RecoveryKit,
-    ServerConfig, SettingValue, SystemClock, TransferMoved, TransferOutcome,
-    UndeliveredAttachments,
+    MintedApiKey, NoteChanges, NoteListing, NoteMove, NoteOperation, PassMoved,
+    RecoveryKit, ServerConfig, SettingValue, SystemClock, TransferMoved,
+    TransferOutcome, UndeliveredAttachments,
 };
 
 /// What [`Account`] itself speaks in, for a caller holding one directly

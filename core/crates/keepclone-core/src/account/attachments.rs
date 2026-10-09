@@ -434,9 +434,11 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// when there are none. A trashed note is left out: nothing can be
     /// done about it in the trash, and a restore brings it back here.
     ///
-    /// Asks the blob table first, and decodes no note unless a refused
-    /// row exists: the status is read after every writing command, and a
-    /// walk of every note there would be one per keystroke.
+    /// Asks the blob table first, and reads no note unless a refused row
+    /// exists. Then it reads only the notes that may name one: the
+    /// status is read after every writing command, and a walk of every
+    /// note there would be one per keystroke for as long as a picture
+    /// stays refused, which can be for good.
     pub fn notes_with_refused_attachments(
         &mut self,
     ) -> Result<Vec<RefusedPictures>, AccountError> {
@@ -445,7 +447,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         }
         let refused = self.engine.undelivered_blobs()?.too_large;
         Ok(self
-            .notes()?
+            .notes_maybe_naming_undelivered(true)?
             .into_iter()
             .filter(|listing| !is_trashed(&listing.note))
             .filter_map(|listing| refused_in(listing, &refused))
@@ -457,11 +459,11 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// empty when nothing is owed. A trashed note's picture still goes
     /// up, so it is still waiting.
     ///
-    /// Asks the blob table first and decodes no note while nothing is
-    /// owed, as [`Account::notes_with_refused_attachments`] does. The
-    /// walk goes through [`Account::notes`], which reads an open note
-    /// from its session: its row grows with every keystroke, and this
-    /// runs after each one.
+    /// Asks the blob table first and reads no note while nothing is
+    /// owed, as [`Account::notes_with_refused_attachments`] does, and
+    /// then only the notes that may name an owed picture. An open note
+    /// is read from its session: its row grows with every keystroke, and
+    /// this runs after each one.
     pub fn notes_with_owed_attachments(
         &mut self,
     ) -> Result<Vec<String>, AccountError> {
@@ -470,11 +472,25 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         }
         let owed = self.engine.undelivered_blobs()?.owed;
         Ok(self
-            .notes()?
+            .notes_maybe_naming_undelivered(false)?
             .into_iter()
             .filter(|listing| names_one_of(&listing.note, &owed))
             .map(|listing| listing.id)
             .collect())
+    }
+
+    /// The notes that may name a picture this device still owes —
+    /// refused as too large when `too_large` — in id order, as
+    /// [`Account::notes`] lists them: a superset, from a query over the
+    /// device's index rather than a walk of every note
+    /// ([`keepclone_sync::SyncEngine::notes_maybe_naming_undelivered`]).
+    /// Which of them name one is read off each note, as the walk read it.
+    fn notes_maybe_naming_undelivered(
+        &mut self,
+        too_large: bool,
+    ) -> Result<Vec<NoteListing>, AccountError> {
+        let held = self.engine.notes_maybe_naming_undelivered(too_large)?;
+        self.listed(held)
     }
 
     /// How many pictures the notes on this device name and it holds no

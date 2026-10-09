@@ -261,6 +261,43 @@ fn a_steady_keystroke_decodes_no_note_row() {
     assert_eq!(status(&mut shell).notes_with_pictures_owed, vec![owing]);
 }
 
+/// **A keystroke reads no closed note**: every closed note's entry is
+/// made unreadable from beside the application, so a reader meeting one
+/// would decode its row. The notes list and a label's view follow the
+/// keystrokes and the status is restated after each, and no row is
+/// decoded: the views re-place the note typed into and nothing else.
+#[test]
+fn a_keystroke_reads_no_closed_note() {
+    let devices = TwoDevices::new();
+    let database = temporary_database();
+    let location = database.path();
+    let mut shell = a_shell_on(&devices, location);
+    let label_id = create_label(&mut shell, "food");
+    for title in ["milk", "bread", "cheese"] {
+        let note_id = a_note(&mut shell, title);
+        let label_id = label_id.clone();
+        run(&mut shell, Command::AddLabel { note_id, label_id });
+    }
+    let notes = manual_view(&mut shell);
+    open_view(&mut shell, ViewSort::Manual, ViewFilter::Label { label_id });
+    let typed = a_note(&mut shell, "typed");
+    open(&mut shell, &typed);
+    type_into(&mut shell, &typed, "x");
+    let db = Connection::open(location).unwrap();
+    let broken = db.execute("UPDATE note_index SET note = '{'", []).unwrap();
+    assert_eq!(broken, 3);
+
+    let rows = decoded(&mut shell, |shell| {
+        type_into(shell, &typed, "y");
+        type_into(shell, &typed, "z");
+    });
+
+    assert_eq!(rows, 0);
+    let shown = cards(&mut shell, &notes);
+    let line = &card(&shown, &typed).unwrap().preview.lines[0];
+    assert_eq!(line.runs[0].text, "zyx");
+}
+
 /// **A tick that moves nothing decodes no note row** once a tick has
 /// filled the index: the pass's reprojection, the transfer's one walk,
 /// the picture count after both, and the keystroke after them.

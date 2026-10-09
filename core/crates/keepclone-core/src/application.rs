@@ -104,7 +104,7 @@ use keepclone_document::{LabelEntry, Labels, MetaKey, MetaValue};
 use keepclone_sync::{Clock, Http};
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-use crate::account::{Account, AccountError};
+use crate::account::{Account, AccountError, AttachmentStanding};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use cards::card_of;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -118,7 +118,7 @@ use sync::SyncState;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use trash::TrashDue;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-use views::{Standing, View, admits, carries, moved_range, order_key};
+use views::{Current, Placed, Standing, View, admits, carries, order_key};
 
 /// The one owner of an account, and the surface a binding drives.
 ///
@@ -316,7 +316,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             .collect()
     }
 
-    /// Rebuilds every open view and says which range of each one moved.
+    /// Brings every open view up to date and says which range of each one
+    /// moved.
     ///
     /// **At most one event per open view per command or step of a pass**,
     /// and never one per record: the whole of the back-pressure answer is
@@ -324,38 +325,173 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// The diff is over the cards and not their ids, so an edit that
     /// changes what a card draws without moving it is reported.
     ///
-    /// A view whose projection will not build keeps the cards it last
-    /// answered and raises nothing: there is no channel here to carry
-    /// the failure, and a list that has gone blank is worse than one
-    /// that is a moment stale. The next command to read the account
-    /// fails in the caller's hands, where it can be answered.
+    /// **A view re-places only the notes the database numbered as
+    /// written since it was last drawn** (`changed_records.rs` in the
+    /// sync crate): a keystroke reads one note, not every note. The notes
+    /// a session holds open are re-placed every time too, from their
+    /// sessions, so a card never waits on a session catching up with its
+    /// row. It walks every note instead when what
+    /// it cannot place moved — a record that is not a note, the
+    /// pictures' standing — and when it has nothing to follow from: a
+    /// failed update, or a database rebuilt under it.
+    ///
+    /// A view whose update fails keeps the cards it last answered and
+    /// raises nothing: there is no channel here to carry the failure, and
+    /// a list that has gone blank is worse than one that is a moment
+    /// stale. It walks every note at the next reprojection, so it is
+    /// whole again at the first one that succeeds. The next command to
+    /// read the account fails in the caller's hands, where it can be
+    /// answered.
     fn reproject(&mut self, origin: Origin) -> Vec<CoreEvent> {
-        let open: Vec<(String, ViewSort, ViewFilter)> = self
-            .views
-            .iter()
-            .map(|(id, view)| {
-                (id.clone(), view.sort.clone(), view.filter.clone())
-            })
-            .collect();
+        let reading = self.read_changes();
+        let view_ids: Vec<String> = self.views.keys().cloned().collect();
         let mut events = Vec::new();
-        for (view_id, sort, filter) in open {
-            let Ok(cards) = self.project(&sort, &filter) else {
-                continue;
-            };
-            let Some(view) = self.views.get_mut(&view_id) else {
-                continue;
-            };
-            if let Some((from, to)) = moved_range(&view.cards, &cards) {
-                events.push(CoreEvent::ViewChanged {
-                    view_id,
-                    from,
-                    to,
-                    origin,
-                });
-            }
-            view.cards = cards;
+        for view_id in view_ids {
+            events.extend(self.follow(view_id, reading.as_ref(), origin));
         }
+        self.forget_changes();
         events
+    }
+
+    /// What every view that follows the writes needs, read once for all
+    /// of them; `None` when no open view does.
+    fn read_changes(&mut self) -> Option<Result<Reading, AccountError>> {
+        let since = self
+            .views
+            .values()
+            .filter_map(|view| view.current.as_ref())
+            .map(|current| current.through)
+            .min()?;
+        Some(self.reading_since(since))
+    }
+
+    fn reading_since(&mut self, since: i64) -> Result<Reading, AccountError> {
+        let changes = self.account.note_changes_since(since)?;
+        let pictures = self.account.attachment_standing()?;
+        let labels = self.account.labels_snapshot()?;
+        let filtered =
+            self.views.values().filter_map(|view| match &view.filter {
+                ViewFilter::Label { label_id } => Some(label_id),
+                _ => None,
+            });
+        let carried = changes
+            .listed
+            .iter()
+            .flat_map(|listing| &listing.note.labels);
+        let resolved = resolve_all(&labels, filtered.chain(carried));
+        let trashed_after =
+            crate::account::trash_window_start(self.account.seconds());
+        Ok(Reading {
+            changes,
+            pictures,
+            resolved,
+            trashed_after,
+        })
+    }
+
+    /// One view brought up to date, and the event that says what moved.
+    fn follow(
+        &mut self,
+        view_id: String,
+        reading: Option<&Result<Reading, AccountError>>,
+        origin: Origin,
+    ) -> Option<CoreEvent> {
+        let view = self.views.get(&view_id)?;
+        let before = view.snapshot();
+        let follows = match (&view.current, reading) {
+            (Some(current), Some(Ok(reading))) => reading.serves(current),
+            _ => false,
+        };
+        let followed = match (follows, reading) {
+            (true, Some(Ok(reading))) => {
+                self.replace_written(&view_id, reading);
+                Ok(())
+            }
+            (_, Some(Err(_))) => Err(()),
+            _ => self.redraw(&view_id, reading).map_err(|_| ()),
+        };
+        let view = self.views.get_mut(&view_id)?;
+        if followed.is_err() {
+            view.current = None;
+            return None;
+        }
+        let (from, to) = view.moved_since(&before)?;
+        Some(CoreEvent::ViewChanged {
+            view_id,
+            from,
+            to,
+            origin,
+        })
+    }
+
+    /// The notes `reading` names, placed again in the view: each one
+    /// written since or held open re-placed or left out, each one gone
+    /// taken out, and the trash's days applied to every card held.
+    fn replace_written(&mut self, view_id: &str, reading: &Reading) {
+        let Some(view) = self.views.get_mut(view_id) else {
+            return;
+        };
+        let (sort, filter) = (view.sort.clone(), view.filter.clone());
+        let drawing = Drawing {
+            sort: &sort,
+            filter: &filter,
+            resolved: &reading.resolved,
+            pictures: &reading.pictures,
+            trashed_after: reading.trashed_after,
+        };
+        for note_id in &reading.changes.gone {
+            view.remove(note_id);
+        }
+        for listing in &reading.changes.listed {
+            view.replace(&listing.id, drawing.place(listing));
+        }
+        view.age(reading.trashed_after);
+        view.current = Some(Current {
+            through: reading.changes.through,
+            pictures: reading.pictures.clone(),
+        });
+    }
+
+    /// The view drawn again from a walk of every note.
+    fn redraw(
+        &mut self,
+        view_id: &str,
+        reading: Option<&Result<Reading, AccountError>>,
+    ) -> Result<(), AccountError> {
+        let Some(view) = self.views.get(view_id) else {
+            return Ok(());
+        };
+        let (sort, filter) = (view.sort.clone(), view.filter.clone());
+        let through = match reading {
+            Some(Ok(reading)) => reading.changes.through,
+            _ => self.account.newest_change()?,
+        };
+        let (placed, pictures) = self.project(&sort, &filter)?;
+        if let Some(view) = self.views.get_mut(view_id) {
+            view.redraw(placed, Current { through, pictures });
+        }
+        Ok(())
+    }
+
+    /// Lets the database forget what every open view has read: with no
+    /// view open, everything, since a view opened later walks every note.
+    ///
+    /// **A trim the file refuses is let go.** What it would have removed
+    /// is numbered at or below every view's mark, so no view reads it
+    /// again; it costs a larger table, and the next trim tries again.
+    fn forget_changes(&mut self) {
+        let through = match self.views.is_empty() {
+            true => Some(i64::MAX),
+            false => self
+                .views
+                .values()
+                .filter_map(|view| view.current.as_ref())
+                .map(|current| current.through)
+                .min(),
+        };
+        if let Some(through) = through {
+            self.account.forget_changes_through(through).ok();
+        }
     }
 
     /// The commands that move the account rather than read it.
@@ -505,18 +641,25 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     fn open_view(&mut self, sort: ViewSort, filter: ViewFilter) -> Reply {
-        let mut view = View::new(sort, filter);
-        match self.project(&view.sort, &view.filter) {
-            Ok(cards) => view.cards = cards,
+        let drawn = self.account.newest_change().and_then(|through| {
+            let (placed, pictures) = self.project(&sort, &filter)?;
+            Ok((placed, Current { through, pictures }))
+        });
+        let view = match drawn {
+            Ok((placed, current)) => View::new(sort, filter, placed, current),
             Err(error) => {
                 return Reply::Refused {
                     failure: refusal(error),
                 };
             }
-        }
+        };
         self.next_view += 1;
         let view_id = format!("view-{}", self.next_view);
         self.views.insert(view_id.clone(), view);
+        // The walk filled the index, so what the database numbered for
+        // its misses can go now, and not at the next write: the status's
+        // queries read every row still there.
+        self.forget_changes();
         Reply::ViewOpened { view_id }
     }
 
@@ -547,63 +690,41 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
-    /// Every card a view over `sort` and `filter` holds, in its order.
+    /// Every card a view over `sort` and `filter` holds, in its order,
+    /// and the pictures' standing they were drawn against.
     ///
     /// It reads every note the device stores and builds a card for each
     /// one the filter admits: a walk of the account per projection, over
     /// the device's index of what each note says, so a note is decoded
     /// only when its row changed since a reader last met it
-    /// ([`Account::notes`]).
+    /// ([`Account::notes`]). What a first view and every fallback costs;
+    /// a view that follows a write re-places what changed instead
+    /// ([`Application::reproject`]).
     fn project(
         &mut self,
         sort: &ViewSort,
         filter: &ViewFilter,
-    ) -> Result<Vec<Card>, AccountError> {
+    ) -> Result<(Vec<Placed>, AttachmentStanding), AccountError> {
         let listings = self.account.notes()?;
         let resolved = self.resolve_carried(&listings, filter)?;
-        let target = match filter {
-            ViewFilter::Label { label_id } => {
-                Some(resolved.get(label_id).map_or("", |(into, _)| into))
-            }
-            _ => None,
-        };
-        // The preview follows the view because it follows the card the
-        // view draws: the trash's tile is fixed and holds less.
-        let bounds = match filter {
-            ViewFilter::Trash => PreviewBounds::TRASH,
-            _ => PreviewBounds::LIST,
-        };
-        let trashed_after =
-            crate::account::trash_window_start(self.account.seconds());
         // Once per projection, never once per picture: every card's
         // pictures are answered against the same read.
         let pictures = self.account.attachment_standing()?;
-        let mut placed = Vec::new();
-        for listing in &listings {
-            let standing = Standing::of(&listing.note);
-            if !admits(filter, &standing, trashed_after) {
-                continue;
-            }
-            if let Some(target) = target
-                && !carries(&listing.note.labels, &resolved, target)
-            {
-                continue;
-            }
-            let names = names_of(&listing.note.labels, &resolved);
-            let key =
-                order_key(sort, &listing.id, &listing.note, &standing, filter);
-            let card = card_of(
-                &listing.id,
-                &listing.note,
-                &standing,
-                names,
-                &bounds,
-                &pictures,
-            );
-            placed.push((key, card));
-        }
-        placed.sort_by(|left, right| left.0.cmp(&right.0));
-        Ok(placed.into_iter().map(|(_, card)| card).collect())
+        let drawing = Drawing {
+            sort,
+            filter,
+            resolved: &resolved,
+            pictures: &pictures,
+            trashed_after: crate::account::trash_window_start(
+                self.account.seconds(),
+            ),
+        };
+        let mut placed: Vec<Placed> = listings
+            .iter()
+            .filter_map(|listing| drawing.place(listing))
+            .collect();
+        placed.sort_by(|left, right| left.key.cmp(&right.key));
+        Ok((placed, pictures))
     }
 
     /// Where every label id in play ends up: the one the view filters on,
@@ -627,6 +748,104 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 /// Where each label id ends up: its surviving id and that id's entry.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 type Resolved = BTreeMap<String, (String, LabelEntry)>;
+
+/// What the views that follow the writes are brought up to date with,
+/// read once per reprojection for all of them.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+struct Reading {
+    changes: crate::account::NoteChanges,
+    pictures: AttachmentStanding,
+    /// Every label the changed notes carry and every view filters on.
+    resolved: Resolved,
+    /// The oldest trash stamp the trash still shows.
+    trashed_after: i64,
+}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+impl Reading {
+    /// Whether a view drawn against `current` can be brought up to date
+    /// by re-placing the notes this names. Not when a card input other
+    /// than a note moved — another record, which may be the labels, or
+    /// the pictures' standing — nor when the numbering went back, which
+    /// a database built again does.
+    fn serves(&self, current: &Current) -> bool {
+        !self.changes.others
+            && self.changes.through >= current.through
+            && self.pictures == current.pictures
+    }
+}
+
+/// How a view draws a note: its order and filter, and what every card
+/// in one answer is drawn against.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+struct Drawing<'a> {
+    sort: &'a ViewSort,
+    filter: &'a ViewFilter,
+    resolved: &'a Resolved,
+    pictures: &'a AttachmentStanding,
+    trashed_after: i64,
+}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+impl Drawing<'_> {
+    /// The note's card where it stands in the view, or `None` when the
+    /// view does not admit it. One function for a walk of every note and
+    /// for a note placed again, so the two cannot come to disagree.
+    fn place(&self, listing: &crate::account::NoteListing) -> Option<Placed> {
+        let standing = Standing::of(&listing.note);
+        if !admits(self.filter, &standing, self.trashed_after) {
+            return None;
+        }
+        if let Some(target) = self.target()
+            && !carries(&listing.note.labels, self.resolved, target)
+        {
+            return None;
+        }
+        let names = names_of(&listing.note.labels, self.resolved);
+        let key = order_key(
+            self.sort,
+            &listing.id,
+            &listing.note,
+            &standing,
+            self.filter,
+        );
+        let card = card_of(
+            &listing.id,
+            &listing.note,
+            &standing,
+            names,
+            self.bounds(),
+            self.pictures,
+        );
+        Some(Placed {
+            key,
+            trashed_at: standing.trashed_at,
+            card,
+        })
+    }
+
+    /// The label a label's view holds, through the alias chain; `None`
+    /// in every other view.
+    fn target(&self) -> Option<&str> {
+        match self.filter {
+            ViewFilter::Label { label_id } => Some(
+                self.resolved
+                    .get(label_id)
+                    .map_or("", |(into, _)| into.as_str()),
+            ),
+            _ => None,
+        }
+    }
+
+    /// The preview follows the view because it follows the card the view
+    /// draws: the trash's tile is fixed and holds less.
+    fn bounds(&self) -> &'static PreviewBounds {
+        match self.filter {
+            ViewFilter::Trash => &PreviewBounds::TRASH,
+            _ => &PreviewBounds::LIST,
+        }
+    }
+}
 
 /// Every one of `ids` resolved against one read of the labels record,
 /// which is what a caller asking about many ids reads once. An id that

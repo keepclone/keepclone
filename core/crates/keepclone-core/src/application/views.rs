@@ -1,34 +1,151 @@
 //! What an open view is: which notes it holds, in what order, and the
 //! diff that says which of its cards moved.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use keepclone_document::{MetaKey, MetaValue, Note};
 
 use super::messages::{Card, ViewFilter, ViewSort};
+use crate::account::AttachmentStanding;
 
 /// One open view: what it was opened over, and the cards it last
-/// answered.
+/// answered, each with what it is ordered by.
 ///
 /// **It holds the cards and not their ids.** Another device's edit under
 /// the manual order changes what a card draws without moving it, and a
 /// diff of ids reports nothing — so the shell would go on drawing a
 /// preview that is gone.
+///
+/// **It keeps what places a card again**, so a reprojection re-places
+/// only the notes written since and keeps every other card where it is
+/// ([`View::replace`]); a walk of every note is the fallback, not the
+/// rule.
 pub(super) struct View {
     pub sort: ViewSort,
     pub filter: ViewFilter,
-    pub cards: Vec<Card>,
+    /// The cards in their order. Each is shared with the reprojection
+    /// before it until it is placed again, so the diff of two answers
+    /// compares a card left where it was by its address alone.
+    placed: Vec<Arc<Placed>>,
+    /// Where each note's card stands, by the key it was placed under.
+    keys: BTreeMap<String, OrderKey>,
+    /// What the cards were drawn against, or `None` when the next
+    /// reprojection walks every note: a view whose update failed.
+    pub current: Option<Current>,
 }
 
+/// What a view's cards were drawn against: the number of the newest write
+/// they include, and the pictures' standing their attachments answer.
+pub(super) struct Current {
+    pub through: i64,
+    pub pictures: AttachmentStanding,
+}
+
+/// One card where it stands in a view, with what placed it there.
+pub(super) struct Placed {
+    pub key: OrderKey,
+    /// The note's trash stamp: the one input of a view's answer that the
+    /// clock moves without a write ([`admits`]).
+    pub trashed_at: Option<i64>,
+    pub card: Card,
+}
+
+/// **Two placed cards are equal when their cards are.** The key only
+/// says where a card stands, and the positional diff already sees a card
+/// that moved; equal by the card, it is the card diff the trap "A card
+/// diff, not an id diff" asks for. `Eq` is what lets `Arc` answer two
+/// handles on one card by their address, without comparing the card.
+impl PartialEq for Placed {
+    fn eq(&self, other: &Self) -> bool {
+        self.card == other.card
+    }
+}
+
+impl Eq for Placed {}
+
 impl View {
-    pub fn new(sort: ViewSort, filter: ViewFilter) -> Self {
-        Self {
+    /// A view over `sort` and `filter` holding `placed`, which is in its
+    /// order, drawn against `current`.
+    pub fn new(
+        sort: ViewSort,
+        filter: ViewFilter,
+        placed: Vec<Placed>,
+        current: Current,
+    ) -> Self {
+        let mut view = Self {
             sort,
             filter,
-            cards: Vec::new(),
+            placed: Vec::new(),
+            keys: BTreeMap::new(),
+            current: None,
+        };
+        view.redraw(placed, current);
+        view
+    }
+
+    /// Every card drawn again from a walk of every note.
+    pub fn redraw(&mut self, placed: Vec<Placed>, current: Current) {
+        self.keys = placed
+            .iter()
+            .map(|placed| (placed.card.id.clone(), placed.key.clone()))
+            .collect();
+        self.placed = placed.into_iter().map(Arc::new).collect();
+        self.current = Some(current);
+    }
+
+    /// The cards as they stand, shared, for a diff against the next
+    /// answer.
+    pub fn snapshot(&self) -> Vec<Arc<Placed>> {
+        self.placed.clone()
+    }
+
+    /// The range of positions not what they were in `before`, an earlier
+    /// [`View::snapshot`]: [`moved_range`] over the two, where a card
+    /// left where it was compares by its address alone.
+    pub fn moved_since(&self, before: &[Arc<Placed>]) -> Option<(u32, u32)> {
+        moved_range(before, &self.placed)
+    }
+
+    /// Takes the note's card out, wherever it stands; a note the view
+    /// does not hold is left as it is.
+    pub fn remove(&mut self, note_id: &str) {
+        let Some(key) = self.keys.remove(note_id) else {
+            return;
+        };
+        let at = self.placed.partition_point(|placed| placed.key < key);
+        if self.placed.get(at).is_some_and(|placed| placed.key == key) {
+            self.placed.remove(at);
         }
     }
 
+    /// The note's card placed again: taken out, and put back where its
+    /// key now stands, or left out when the view no longer admits it.
+    pub fn replace(&mut self, note_id: &str, placed: Option<Placed>) {
+        self.remove(note_id);
+        let Some(placed) = placed else { return };
+        let at = self
+            .placed
+            .partition_point(|standing| standing.key < placed.key);
+        self.keys.insert(note_id.to_owned(), placed.key.clone());
+        self.placed.insert(at, Arc::new(placed));
+    }
+
+    /// Takes out every card whose note was trashed before
+    /// `trashed_after`: the trash's seven days, which pass with no write.
+    pub fn age(&mut self, trashed_after: i64) {
+        let keys = &mut self.keys;
+        self.placed.retain(|placed| {
+            let kept = placed.trashed_at.is_none_or(|at| at >= trashed_after);
+            if !kept {
+                keys.remove(&placed.card.id);
+            }
+            kept
+        });
+    }
+
     pub fn count(&self) -> u32 {
-        u32::try_from(self.cards.len()).unwrap_or(u32::MAX)
+        u32::try_from(self.placed.len()).unwrap_or(u32::MAX)
     }
 
     /// How many of the leading cards are pinned, which is where the
@@ -39,8 +156,7 @@ impl View {
     /// in that view's Archive section.
     pub fn pinned_count(&self) -> u32 {
         let pinned = self
-            .cards
-            .iter()
+            .cards()
             .take_while(|card| leads(card.pinned, card.archived, &self.filter))
             .count();
         narrow(pinned)
@@ -52,8 +168,7 @@ impl View {
     /// is.
     pub fn archived_count(&self) -> u32 {
         let archived = self
-            .cards
-            .iter()
+            .cards()
             .rev()
             .take_while(|card| {
                 in_the_archive_section(card.archived, &self.filter)
@@ -68,7 +183,11 @@ impl View {
     pub fn window(&self, offset: u32, count: u32) -> Vec<Card> {
         let from = usize::try_from(offset).unwrap_or(usize::MAX);
         let take = usize::try_from(count).unwrap_or(usize::MAX);
-        self.cards.iter().skip(from).take(take).cloned().collect()
+        self.cards().skip(from).take(take).cloned().collect()
+    }
+
+    fn cards(&self) -> impl DoubleEndedIterator<Item = &Card> {
+        self.placed.iter().map(|placed| &placed.card)
     }
 }
 
@@ -178,7 +297,7 @@ pub(super) fn carries(
 /// order, because two notes written in one batch carry one
 /// second-resolution stamp and an order that could not tell them apart
 /// would be free to shuffle them.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct OrderKey {
     in_the_archive_section: bool,
     behind_the_pinned: bool,
@@ -193,7 +312,7 @@ pub(super) struct OrderKey {
 
 /// The one term an order turns on, and the only one a direction flips.
 /// Every note in one view carries the same variant.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Axis {
     /// ADR-0015's rank string. A note carrying none stands before one
     /// that does, which is where a note nobody has placed belongs.
