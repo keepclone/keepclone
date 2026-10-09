@@ -8,6 +8,7 @@ import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/editor/note_editor_screen.dart';
 import 'package:keepclone/notes/list/notes_list_screen.dart';
 import 'package:keepclone/notes/list/widgets/note_card.dart';
+import 'package:logging/logging.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
@@ -253,11 +254,13 @@ final class _Withholding implements CoreClient {
   void release() => _gate.complete();
 }
 
-/// The screen over any core, and an account route that may throw.
+/// The screen over any core, and an account or settings route that may
+/// throw.
 Future<void> _pumpOver(
   WidgetTester tester,
   CoreClient core, {
   Future<void> Function()? onAccount,
+  Future<void> Function()? onSettings,
 }) async {
   tester.view.physicalSize = _screen;
   tester.view.devicePixelRatio = 1;
@@ -267,12 +270,39 @@ Future<void> _pumpOver(
       home: NotesListScreen(
         core: core,
         onAccount: onAccount ?? () async {},
-        onSettings: () async {},
+        onSettings: onSettings ?? () async {},
       ),
     ),
   );
   await tester.pumpAndSettle();
 }
+
+/// Taps [entry] at the foot of the drawer, scrolled to first.
+Future<void> _openFromTheDrawerFoot(WidgetTester tester, String entry) async {
+  await tester.tap(find.byTooltip('Open navigation menu'));
+  await tester.pumpAndSettle();
+  await tester.scrollUntilVisible(
+    find.text(entry),
+    100,
+    scrollable: find.descendant(
+      of: find.byType(Drawer),
+      matching: find.byType(Scrollable),
+    ),
+  );
+  await tester.tap(find.text(entry));
+  await tester.pumpAndSettle();
+}
+
+/// Every record logged from here to the end of the test.
+List<LogRecord> _recordLogs() {
+  final records = <LogRecord>[];
+  final listening = Logger.root.onRecord.listen(records.add);
+  addTearDown(listening.cancel);
+  return records;
+}
+
+Iterable<LogRecord> _severe(List<LogRecord> records) =>
+    records.where((record) => record.level >= Level.SEVERE);
 
 Future<void> _select(WidgetTester tester, List<String> ids) async {
   await tester.longPress(find.text(ids.first));
@@ -1177,18 +1207,7 @@ void main() {
         keep.core,
         onAccount: () async => throw StateError('the route would not open'),
       );
-      await tester.tap(find.byTooltip('Open navigation menu'));
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('Account'),
-        100,
-        scrollable: find.descendant(
-          of: find.byType(Drawer),
-          matching: find.byType(Scrollable),
-        ),
-      );
-      await tester.tap(find.text('Account'));
-      await tester.pumpAndSettle();
+      await _openFromTheDrawerFoot(tester, 'Account');
       expect(
         find.text('Your account could not be opened. Try again.'),
         findsOneWidget,
@@ -1199,6 +1218,57 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(NoteCard), findsNWidgets(2));
+    });
+
+    testWidgets('an account route that throws logs what was thrown, once, '
+        'with no note text', (tester) async {
+      final keep = _Keep([_Note('groceries')]);
+      final thrown = StateError('the route would not open');
+      await _pumpOver(tester, keep.core, onAccount: () async => throw thrown);
+      final records = _recordLogs();
+
+      await _openFromTheDrawerFoot(tester, 'Account');
+
+      final record = _severe(records).single;
+      check(record.level).equals(Level.SEVERE);
+      check(record.error).identicalTo(thrown);
+      check(record.stackTrace).isNotNull();
+      check(record.message).not((it) => it.contains('groceries'));
+      expect(
+        find.text('Your account could not be opened. Try again.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a settings route that throws logs what was thrown, and '
+        'says so', (tester) async {
+      final keep = _Keep([_Note('a')]);
+      final thrown = StateError('the route would not open');
+      await _pumpOver(tester, keep.core, onSettings: () async => throw thrown);
+      final records = _recordLogs();
+
+      await _openFromTheDrawerFoot(tester, 'Settings');
+
+      final record = _severe(records).single;
+      check(record.error).identicalTo(thrown);
+      check(record.stackTrace).isNotNull();
+      expect(
+        find.text('Settings could not be opened. Try again.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an account or settings route left normally logs '
+        'nothing', (tester) async {
+      final keep = _Keep([_Note('a')]);
+      await _pumpOver(tester, keep.core);
+      final records = _recordLogs();
+
+      await _openFromTheDrawerFoot(tester, 'Account');
+      await _openFromTheDrawerFoot(tester, 'Settings');
+
+      check(_severe(records)).isEmpty();
+      expect(find.textContaining('could not be opened'), findsNothing);
     });
 
     testWidgets('the archive\'s bar unarchives and says so', (tester) async {

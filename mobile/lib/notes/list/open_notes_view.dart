@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:logging/logging.dart';
 
 import '../../core/core_bindings.dart';
 import '../../core/core_client.dart';
 import '../../core/core_views.dart';
+
+final _logger = Logger('OpenNotesView');
 
 /// Why the list could not be drawn, as far as a screen needs to know.
 ///
@@ -248,6 +251,10 @@ class OpenNotesView extends ChangeNotifier {
   /// paused, and resumes it however that ends. Answers whether it ended
   /// without throwing, for the caller to say so.
   ///
+  /// What was thrown is logged as `SEVERE` with its stack trace: a push
+  /// throws only on a bug, and the caller's sentence is for the person,
+  /// not for the developer who has to fix it.
+  ///
   /// The resume is in a `finally`: pauses are counted, and one left
   /// standing by a route that threw would keep the view quiet for good.
   Future<bool> pausedDuring(Future<void> Function() elsewhere) async {
@@ -255,7 +262,8 @@ class OpenNotesView extends ChangeNotifier {
     try {
       await elsewhere();
       return true;
-    } on Object {
+    } on Object catch (error, stackTrace) {
+      _logger.severe('a route over the list could not open', error, stackTrace);
       return false;
     } finally {
       await resume();

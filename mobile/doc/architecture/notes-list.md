@@ -76,6 +76,9 @@ push sites to this screen. One call — `OpenNotesView.pausedDuring`, which
 every push and the account route go through — is what makes it hard to
 have one without the other: it resumes in a `finally`, so a route that
 throws leaves the list live and the screen says it could not open it.
+It also logs what was thrown, as `SEVERE` with its stack trace: a push
+throws only on a bug, and the sentence alone tells the developer
+nothing.
 
 **The sync surfaces' routes are pushes too.** The indicator and the
 systemic-hold banner push the sync screen, the copy notice the copy
