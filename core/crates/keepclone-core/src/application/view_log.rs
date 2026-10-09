@@ -355,7 +355,7 @@ pub(super) struct ViewIsStale;
 /// A mark's range, whose two ends hold on opposite ways (V3) and which
 /// is one range whatever it was drawn around: a mark is two anchors, and
 /// text inserted between them is inside it.
-fn over(
+pub(super) fn over(
     range: Range<usize>,
     at: &impl Fn(usize, Anchoring) -> usize,
 ) -> Range<usize> {

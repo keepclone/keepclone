@@ -512,8 +512,14 @@ fn account_commands() -> Vec<Command> {
             view: 0,
         },
         Command::ResolveCaret {
-            note_id,
+            note_id: note_id.clone(),
             anchor_id: 1,
+        },
+        Command::MarksOn {
+            note_id,
+            at: 0,
+            end: 0,
+            view: 0,
         },
         Command::AttachmentBytes {
             hash: "a-hash".to_owned(),

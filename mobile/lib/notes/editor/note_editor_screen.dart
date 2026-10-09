@@ -12,7 +12,8 @@ import 'package:keepclone/core/core_bindings.dart'
         Failure_NoSuchLabel,
         Failure_NoSuchNote,
         Failure_SignedOut,
-        Label;
+        Label,
+        Mark;
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/core_notes.dart';
 import 'package:keepclone/core/core_times.dart';
@@ -117,7 +118,17 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// exactly when one of them does — the rows' counterpart of
   /// [_bodyFocus] for everything that asks "is the caret in the body".
   final _rowsFocus = FocusNode(skipTraversal: true);
-  var _formatting = false;
+
+  /// Whether the formatting strip replaces the bottom bar. The editor
+  /// is told of every change: it asks the core which marks are on only
+  /// while the strip is shown.
+  bool get _formatting => _formattingShown;
+  set _formatting(bool shown) {
+    _formattingShown = shown;
+    _editor.markupShown(shown: shown);
+  }
+
+  var _formattingShown = false;
 
   /// The labels the `#` picker draws: the core's answer to the latest
   /// token asked, kept while the next answer is out.
@@ -927,6 +938,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     if (_formatting && _editable) {
       return MarkupToolbar(
         heading: _editor.headingUnderCaret,
+        bold: _editor.markIsOn(Mark.bold),
+        italic: _editor.markIsOn(Mark.italic),
+        underline: _editor.markIsOn(Mark.underline),
         onHeading: (heading) => unawaited(_editor.setHeading(heading)),
         onMark: (mark) => unawaited(_editor.toggleMark(mark)),
         onClearMarks: () => unawaited(_editor.clearMarks()),

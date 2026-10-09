@@ -87,6 +87,8 @@ the editor:
   Redo(note_id)         -> Edited { .. }, or NoteInTrash
   HoldCaret(id, at)     -> CaretHeld { anchor_id }
   ResolveCaret(id, tok) -> CaretAt { at }
+  MarksOn(id, at, end, view)
+                        -> MarksOn { bold, italic, underline }
   AttachmentBytes(hash) -> Bytes { bytes }
   TryPictureAgain(hash) -> Done: that picture's waits ended, keeping
                            their length, so the next AttachmentBytes
@@ -894,6 +896,12 @@ SD  a note being written, and what the shell holds
        │            (a pass pulls somebody else's insertion)
        │            NoteChanged { id, Remote }
   ResolveCaret(id, 1) ▶ CaretAt { at: 12 }
+  Edit(id, ToggleMark { at: 12, end: 12, Bold })
+       │                          a press under the caret: pending,
+       │                          nothing written
+  MarksOn(id, 12, 12, view) ▶ MarksOn { bold: true, .. }
+       │                          read where the next keystroke lands;
+       │                          the press stays pending
   CloseNote(id) ──▶ Done          the stack and every caret go
 ```
 
@@ -961,6 +969,14 @@ TryPictureAgain is a command beside it, and asks nothing itself:
   nothing
 Undo and Redo are commands and not Operations:
   they are session-level, and an Operation is what a keystroke maps to
+MarksOn is a read command of its own, not a field on Edited:
+  Edited is sent without the selection — a caret move is CaretMoved,
+  which carries no position, and another device's edit reaches the
+  screen as a Note read with no Edited at all — so a field would need a
+  second message change and still miss those. It answers
+  Session::mark_is_on per mark, the pending toggle included: a caret
+  read as a typed character's position is (the caret tie), a range as
+  ToggleMark's is. It writes nothing; refused as HoldCaret is
 ```
 
 **An anchor never leaves the core.** `HoldCaret` answers a number, and a

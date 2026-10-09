@@ -530,6 +530,18 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(self.open_session_of(note_id)?.anchor(at)?)
     }
 
+    /// Whether the mark's button shows as on for `range` of the open
+    /// note's body ([`Session::mark_is_on`]): the pending toggle under a
+    /// caret, every character's mark over a range. Writes nothing.
+    pub fn note_mark_is_on(
+        &self,
+        note_id: &str,
+        range: Range<usize>,
+        mark: Mark,
+    ) -> Result<bool, AccountError> {
+        Ok(self.open_session_of(note_id)?.mark_is_on(range, mark)?)
+    }
+
     /// Whether `at` is a line's start in the open note's body.
     pub fn note_starts_a_line(
         &self,

@@ -212,6 +212,12 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Command::ResolveCaret { note_id, anchor_id } => {
                 self.resolve_caret(&note_id, anchor_id)
             }
+            Command::MarksOn {
+                note_id,
+                at,
+                end,
+                view,
+            } => self.marks_on(&note_id, at..end, view),
             Command::Status => self.status_reply(),
             Command::Schedule => self.schedule_reply(),
             Command::HeldRows => self.held_rows(),

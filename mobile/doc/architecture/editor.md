@@ -1315,19 +1315,40 @@ it. It costs nothing on Default, where what the chips stop painting is
 the surface behind them. `frontend/`'s `chipsWithoutAFill` is the same
 answer.
 
-## What the markup strip can show, and what it cannot
+## The markup strip's marks are the core's answer, asked while it is shown
 
-The heading controls draw which of the three is on; **the mark controls
-draw no on-state at all**, and the difference is not an oversight.
+Every control but Clear formatting draws whether it is on, with one
+fill, as Keep draws them. The heading is read off the note the core
+hands over. **Bold, italic and underline are asked of the core**
+(`Command.marksOn`), never read off the runs here: under a *caret* a
+mark can be the session's **pending toggle** — pressed, nothing typed
+yet — which only the core's session knows, and what a caret inherits
+from the text around it is the document's rule.
 
-A line's heading is on the note the core hands over, so it can be read
-exactly. Whether bold is on is not: over a range it is whether every
-character but the `\n`s carries it, which the runs do answer — but under
-a *caret* it is the session's **pending toggle**, which is the session's
-and never crosses the bridge. A control that is right over a selection
-and guessing under a caret is worse than one that says nothing, so the
-three marks are buttons and not toggles until the core offers the
-answer.
+```yaml
+asked:     the selection the strip acts on (`_bodySelection`: the one
+           field's, or the caret's row's with its line start added), in
+           scalars, start first, with the view the field shows
+when:      once as the strip opens, then at every caret hold — a
+           keystroke, a caret move, a row taking the focus, and the
+           draw after an undo, a redo or another device's edit — and
+           after every press of the strip
+only while the strip is shown: typing with it closed sends no
+           message more than it did; with it open each keystroke costs
+           one more read
+never awaited: the keystroke goes on without the answer
+newest:    a counter, as the caret holds have; an older ask's answer
+           landing after a newer one is not drawn
+failure:   CoreUnavailable locks, as every ask does. Anything else draws
+           all three off, which claims nothing, is logged once, and asks
+           for no read: a read does not cure an offset counted wrong,
+           and the draw after it would ask again
+```
+
+The answer rides on a command of its own rather than on the edit's
+answer: an edit is sent without the selection, a caret move is a
+`CaretMoved` with no position, and another device's edit reaches the
+screen as a read with no edit answered at all.
 
 ## Checklist mode
 
@@ -1950,7 +1971,8 @@ not in Dart:   what a list marker is, when one continues, how numbered
                checklist is, which section a row is in, what order the
                rows read in, what a tick carries with it, where a dropped
                row lands and at what level, which notes a view holds,
-               which labels a typed token finds
+               which labels a typed token finds, which marks are on at
+               the caret or over a selection
 not sorted:    nothing under lib/notes/editor/ sorts, ranks or compares
                rows; the core answers the order and the shell draws it
 not compared:  no two label names are compared for sameness; the `#`

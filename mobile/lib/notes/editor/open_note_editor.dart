@@ -29,6 +29,11 @@ typedef _Typed = ({bool inTitle, String countedIn});
 /// A typed operation as it was sent, kept to be sent again.
 typedef _Sent = ({Operation operation, bool decidesCaret});
 
+/// Which marks the formatting strip draws as on.
+typedef _Marks = ({bool bold, bool italic, bool underline});
+
+const _Marks _noMarks = (bold: false, italic: false, underline: false);
+
 /// Why the field and the core may have parted, and therefore why the
 /// field has to be written back from the note.
 ///
@@ -285,6 +290,22 @@ class OpenNoteEditor extends ChangeNotifier {
   /// Whether a way out that met trouble has been logged. A way out
   /// neither locks nor throws, so that is all it does.
   var _loggedWayOutTrouble = false;
+
+  /// Whether the formatting strip is shown. Only then is the core asked
+  /// which marks are on, so typing with the strip closed costs no
+  /// message more than it did.
+  var _markupShown = false;
+
+  /// The core's answer to the newest ask of which marks are on; all off
+  /// before it answers, after it fails and while the strip is closed.
+  _Marks _marks = _noMarks;
+
+  /// Counts the asks, so an answer about a selection that is gone is
+  /// not drawn over the newer one's.
+  var _marksRequest = 0;
+
+  /// Whether an ask of the marks that failed has been logged.
+  var _loggedMarksTrouble = false;
 
   /// The note as the core last answered it, or null before it opens.
   Note? get note => _note;
@@ -882,7 +903,12 @@ class OpenNoteEditor extends ChangeNotifier {
   /// runs, so an anchor taken once a remote edit has landed names a
   /// position in the already-moved text — which is the raw offset the
   /// anchor exists to replace.
+  ///
+  /// The strip's marks are asked after at every hold
+  /// ([_askMarksOn]): a hold is made wherever the caret, or the text
+  /// under it, may have moved.
   void _holdCaret(int units) {
+    _askMarksOn();
     if (units < 0 || !acceptsEdits) {
       return;
     }
@@ -1579,6 +1605,97 @@ class OpenNoteEditor extends ChangeNotifier {
     return headingAtUnits(note, _shown, _bodySelection.baseOffset);
   }
 
+  /// Whether the strip draws [mark] as on: the core's answer for the
+  /// selection the strip acts on, never read here off the text. Off
+  /// while the strip is closed, until the core answers, and when it
+  /// cannot.
+  bool markIsOn(Mark mark) => switch (mark) {
+    Mark.bold => _marks.bold,
+    Mark.italic => _marks.italic,
+    Mark.underline => _marks.underline,
+  };
+
+  /// The screen says whether the formatting strip is shown. Opening it
+  /// asks the core once which marks are on; every caret hold asks again
+  /// while it stays open. Closing it stops the asks, and an answer
+  /// still out is not drawn.
+  void markupShown({required bool shown}) {
+    if (shown == _markupShown) {
+      return;
+    }
+    _markupShown = shown;
+    _marksRequest += 1;
+    _marks = _noMarks;
+    _askMarksOn();
+  }
+
+  /// Asks the core which marks are on at [_bodySelection], in scalars
+  /// and in the view the field shows, while the strip is shown. Never
+  /// awaited: whatever led here, a keystroke included, goes on without
+  /// it, and only the newest ask's answer is drawn.
+  void _askMarksOn() {
+    if (!_markupShown || !acceptsEdits) {
+      return;
+    }
+    final request = ++_marksRequest;
+    final selection = _bodySelection;
+    if (!selection.isValid) {
+      _drawMarks(_noMarks);
+      return;
+    }
+    unawaited(
+      _core
+          .marksOn(
+            noteId: noteId,
+            at: scalarsBefore(_shown, selection.start),
+            end: scalarsBefore(_shown, selection.end),
+            view: _view,
+          )
+          .then(
+            (marks) {
+              if (request == _marksRequest) {
+                _drawMarks((
+                  bold: marks.bold,
+                  italic: marks.italic,
+                  underline: marks.underline,
+                ));
+              }
+            },
+            onError: (Object went) =>
+                _marksFailed(went, newest: request == _marksRequest),
+          ),
+    );
+  }
+
+  void _drawMarks(_Marks marks) {
+    if (marks == _marks) {
+      return;
+    }
+    _marks = marks;
+    _notify();
+  }
+
+  /// An ask of the marks that did not answer them. `CoreUnavailable`
+  /// locks, as every ask does. Anything else draws all three off, which
+  /// claims nothing, and is logged once. **No read is asked for**: a
+  /// read does not cure an offset this shell counted wrong, and the
+  /// draw it led to would ask again, without end.
+  void _marksFailed(Object went, {required bool newest}) {
+    if (went is CoreUnavailable) {
+      _inTrouble(went);
+      return;
+    }
+    if (newest) {
+      _drawMarks(_noMarks);
+    }
+    if (_loggedMarksTrouble || unreadable) {
+      return;
+    }
+    _loggedMarksTrouble = true;
+    final what = went is CoreRefused ? went.failure.runtimeType : went;
+    _logger.warning('the core did not say which marks are on: $what');
+  }
+
   /// The selection in body units: the one field's, or the caret's row's
   /// with its line's start added. The markup strip acts on either the
   /// same way (V11), because a mark and a heading are per line in both.
@@ -2083,7 +2200,9 @@ class OpenNoteEditor extends ChangeNotifier {
     }
   }
 
-  /// A mark or a heading: the operation, then the runs repainted.
+  /// A mark or a heading: the operation, then the runs repainted and
+  /// the strip's marks asked after, since a press under a caret moves
+  /// them with no text moving.
   ///
   /// **The reconcile is asked for again at the end.** A refusal's own
   /// reconcile, or another device's edit, asked while the operation was
@@ -2093,6 +2212,7 @@ class OpenNoteEditor extends ChangeNotifier {
   Future<void> _styled(Operation operation) async {
     await _operation(operation);
     await refresh();
+    _askMarksOn();
     _reconcileWhenReady();
   }
 

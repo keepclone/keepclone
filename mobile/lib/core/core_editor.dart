@@ -4,7 +4,7 @@ import 'core_bindings.dart';
 import 'core_client.dart';
 
 /// One note being written: the session, the operations, undo and redo,
-/// the carets the core holds and a picture's bytes.
+/// the carets the core holds, which marks are on and a picture's bytes.
 ///
 /// **Every offset here counts Unicode scalar values**, `\n`s included —
 /// not UTF-16 code units, which is what a Dart text field speaks. The
@@ -97,6 +97,26 @@ extension CoreEditor on CoreClient {
           _ => null,
         },
       );
+
+  /// Which of bold, italic and underline the formatting strip shows as
+  /// on for the selection `at..end`: what a press, or a character typed
+  /// there, would act on. Under a caret that is a toggle pressed there
+  /// since the caret last moved, else the mark of the character before
+  /// it; over a range, a mark every character of it carries. `view` is
+  /// as [edit]'s. It reads and changes nothing, the pressed toggle
+  /// included; refused as [holdCaret] is.
+  Future<Reply_MarksOn> marksOn({
+    required String noteId,
+    required int at,
+    required int end,
+    required int view,
+  }) => reading(
+    Command.marksOn(noteId: noteId, at: at, end: end, view: view),
+    (reply) => switch (reply) {
+      Reply_MarksOn marks => marks,
+      _ => null,
+    },
+  );
 
   /// The picture's bytes, from this device or by one download. It reads
   /// and changes nothing, which is why it is a command and not an

@@ -37,7 +37,7 @@ use super::messages::{
 };
 use super::preview::heading_of;
 use super::view_log::{
-    Anchoring, ViewLog, normalised, rebase_operation, written_by,
+    Anchoring, ViewLog, normalised, over, rebase_operation, written_by,
 };
 use super::views::{Standing, text};
 use super::{Application, refusal};
@@ -403,6 +403,68 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             return Ok(Anchoring::Forward);
         }
         Ok(Anchoring::Backward)
+    }
+
+    /// Which marks the strip shows as on for `range`, counted in `view`.
+    ///
+    /// **Read where the press or the keystroke would act**: a caret
+    /// where a character typed there lands ([`Self::held_offset`]), a
+    /// range as a toggle over it is read ([`over`]). Asked of the
+    /// session as it stands, so a toggle pressed under the caret is in
+    /// the answer, and nothing is written.
+    pub(super) fn marks_on(
+        &mut self,
+        note_id: &str,
+        range: std::ops::Range<u32>,
+        view: u32,
+    ) -> Reply {
+        if let Err(error) = self.absorb_unseen(note_id) {
+            return refused(error, note_id);
+        }
+        if !self.log_of(note_id).holds(view) {
+            return self.view_out_of_date(note_id, view);
+        }
+        let range = offset(range.start)..offset(range.end);
+        let marked = self
+            .marked_range(note_id, range, view)
+            .and_then(|range| self.marks_over(note_id, range));
+        match marked {
+            Ok(reply) => reply,
+            Err(error) => refused(error, note_id),
+        }
+    }
+
+    /// Where a selection the shell drew against `view` stands in the
+    /// document: a caret tied the caret's way, a range by its two ends.
+    fn marked_range(
+        &mut self,
+        note_id: &str,
+        range: std::ops::Range<usize>,
+        view: u32,
+    ) -> Result<std::ops::Range<usize>, AccountError> {
+        if range.start == range.end {
+            let at = self.held_offset(note_id, range.start, view)?;
+            return Ok(at..at);
+        }
+        let log = self.log_of(note_id);
+        Ok(over(range, &|at, anchoring| {
+            log.map_offset(view, TextField::Body, at, anchoring)
+        }))
+    }
+
+    /// The three marks over a range of the document, one rule each.
+    fn marks_over(
+        &self,
+        note_id: &str,
+        range: std::ops::Range<usize>,
+    ) -> Result<Reply, AccountError> {
+        let on =
+            |mark| self.account.note_mark_is_on(note_id, range.clone(), mark);
+        Ok(Reply::MarksOn {
+            bold: on(StoredMark::Bold)?,
+            italic: on(StoredMark::Italic)?,
+            underline: on(StoredMark::Underline)?,
+        })
     }
 
     /// Where the held caret is now.

@@ -1110,6 +1110,303 @@ fn a_caret_of_another_note_is_no_such_anchor() {
     );
 }
 
+// ---- which marks are on --------------------------------------------------
+
+/// What the strip is asked about `at..end`, counted in `view`.
+fn marks_in(
+    shell: &mut Shell,
+    note_id: &str,
+    range: std::ops::Range<u32>,
+    view: u32,
+) -> Reply {
+    let command = Command::MarksOn {
+        note_id: note_id.to_owned(),
+        at: range.start,
+        end: range.end,
+        view,
+    };
+    send(shell, command)
+}
+
+/// Bold, italic and underline, in the strip's order, for `at..end` in
+/// the view the core holds.
+fn marks_on(
+    shell: &mut Shell,
+    note_id: &str,
+    range: std::ops::Range<u32>,
+) -> (bool, bool, bool) {
+    let view = current_view(shell, note_id);
+    flags(&marks_in(shell, note_id, range, view))
+}
+
+fn flags(reply: &Reply) -> (bool, bool, bool) {
+    match reply {
+        Reply::MarksOn {
+            bold,
+            italic,
+            underline,
+        } => (*bold, *italic, *underline),
+        other => panic!("that was not the marks: {other:?}"),
+    }
+}
+
+fn toggled(at: u32, end: u32, mark: Mark) -> Operation {
+    Operation::ToggleMark { at, end, mark }
+}
+
+/// `oat milk`, with `milk` bold.
+fn oat_and_bold_milk(shell: &mut Shell) -> String {
+    let note_id = opened(shell);
+    edited(shell, &note_id, typed_at(0, "oat milk"));
+    edited(shell, &note_id, toggled(4, 8, Mark::Bold));
+    note_id
+}
+
+const OFF: (bool, bool, bool) = (false, false, false);
+const BOLD: (bool, bool, bool) = (true, false, false);
+
+/// C1: what a character typed at the caret would carry, mark by mark.
+#[test]
+fn a_caret_answers_the_marks_of_the_character_before_it() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, typed_at(0, "abcd"));
+    edited(&mut shell, &note_id, toggled(0, 1, Mark::Bold));
+    edited(&mut shell, &note_id, toggled(1, 2, Mark::Italic));
+    edited(&mut shell, &note_id, toggled(2, 3, Mark::Underline));
+    edited(&mut shell, &note_id, Operation::CaretMoved);
+
+    let answers: Vec<_> = (0..=4)
+        .map(|at| marks_on(&mut shell, &note_id, at..at))
+        .collect();
+
+    assert_eq!(
+        answers,
+        [OFF, BOLD, (false, true, false), (false, false, true), OFF]
+    );
+}
+
+/// C2: Keep shows a press under a caret at once, before anything is
+/// typed, and a second press takes it back.
+#[test]
+fn a_press_under_a_caret_answers_on_before_anything_is_typed() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, typed_at(0, "oat"));
+
+    edited(&mut shell, &note_id, toggled(3, 3, Mark::Bold));
+    let pressed = marks_on(&mut shell, &note_id, 3..3);
+    edited(&mut shell, &note_id, toggled(3, 3, Mark::Bold));
+    let pressed_again = marks_on(&mut shell, &note_id, 3..3);
+
+    assert_eq!(pressed, BOLD);
+    assert_eq!(pressed_again, OFF);
+}
+
+#[test]
+fn a_press_under_a_caret_in_bold_text_answers_off() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = oat_and_bold_milk(&mut shell);
+    edited(&mut shell, &note_id, Operation::CaretMoved);
+    assert_eq!(marks_on(&mut shell, &note_id, 8..8), BOLD);
+
+    edited(&mut shell, &note_id, toggled(8, 8, Mark::Bold));
+
+    assert_eq!(marks_on(&mut shell, &note_id, 8..8), OFF);
+}
+
+/// C3: the ask is a read. The note reads the same before and after it,
+/// it raises nothing, it holds no anchor — the next one held takes the
+/// next token — and the press it reported is still what the next
+/// character carries.
+#[test]
+fn asking_which_marks_are_on_changes_nothing() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, typed_at(0, "oat"));
+    edited(&mut shell, &note_id, Operation::CaretMoved);
+    edited(&mut shell, &note_id, toggled(3, 3, Mark::Bold));
+    let first_anchor = hold(&mut shell, &note_id, 3);
+    let before = read(&mut shell, &note_id);
+
+    let ask = Command::MarksOn {
+        note_id: note_id.clone(),
+        at: 3,
+        end: 3,
+        view: before.view,
+    };
+    let (asked, raised) = send_as(&mut shell, 7, ask);
+    let after = read(&mut shell, &note_id);
+    let next_anchor = hold(&mut shell, &note_id, 3);
+    edited(&mut shell, &note_id, typed_at(3, "x"));
+
+    assert_eq!(flags(&asked), BOLD);
+    assert!(raised.is_empty(), "the ask raised {raised:?}");
+    assert_eq!(after, before);
+    assert_eq!(next_anchor, first_anchor + 1, "the ask held an anchor");
+    let bold_x = Span {
+        text: "x".to_owned(),
+        bold: true,
+        ..Span::default()
+    };
+    assert_eq!(read(&mut shell, &note_id).lines[0].spans[1], bold_x);
+}
+
+/// The body after typing `oa`, `between`, then `t`, and one undo.
+fn undone_after_typing_around(between: fn(&mut Shell, &str)) -> String {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, typed_at(0, "oa"));
+    between(&mut shell, &note_id);
+    edited(&mut shell, &note_id, typed_at(2, "t"));
+    undo(&mut shell, &note_id);
+    drawn(&read(&mut shell, &note_id))
+}
+
+/// C3's typing step: an ask between two keystrokes leaves them one
+/// undo step, where a caret move between them makes two.
+#[test]
+fn an_ask_between_two_keystrokes_leaves_them_one_undo_step() {
+    let asked = undone_after_typing_around(|shell, note_id| {
+        marks_on(shell, note_id, 2..2);
+    });
+    let moved = undone_after_typing_around(|shell, note_id| {
+        edited(shell, note_id, Operation::CaretMoved);
+    });
+
+    assert_eq!(asked, "");
+    assert_eq!(moved, "oa", "the control: a caret move ends the step");
+}
+
+/// C4: a press belongs to the caret it was made at.
+#[test]
+fn a_caret_move_drops_the_press_from_the_answer() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, typed_at(0, "oat"));
+    edited(&mut shell, &note_id, toggled(3, 3, Mark::Bold));
+
+    edited(&mut shell, &note_id, Operation::CaretMoved);
+
+    assert_eq!(marks_on(&mut shell, &note_id, 3..3), OFF);
+}
+
+/// C5: as Keep's buttons over a selection, which show a mark only when
+/// all of it carries one.
+#[test]
+fn a_selection_answers_on_only_when_every_character_carries_the_mark() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = oat_and_bold_milk(&mut shell);
+
+    let all_bold = marks_on(&mut shell, &note_id, 4..8);
+    let half_bold = marks_on(&mut shell, &note_id, 2..6);
+    let none_bold = marks_on(&mut shell, &note_id, 0..3);
+
+    assert_eq!(all_bold, BOLD);
+    assert_eq!(half_bold, OFF);
+    assert_eq!(none_bold, OFF);
+}
+
+/// C6: `tea ` lands at the start from the other device and is not drawn
+/// yet. The caret the shell drew after `milk` is read there, not at the
+/// same number in the document, which stands after `oat `.
+#[test]
+fn a_selection_is_read_in_the_view_the_shell_drew() {
+    let account = TwoDevices::new();
+    let mut there = account.device();
+    let mut shell = account.shell();
+    let note_id = oat_and_bold_milk(&mut shell);
+    sync_as(&mut shell, 1);
+    pass(&mut there);
+    there.open_note(&note_id).unwrap();
+    let tea = NoteOperation::InsertText {
+        at: 0,
+        text: "tea ".to_owned(),
+    };
+    there.edit_note(&note_id, tea).unwrap();
+    there.close_note(&note_id).unwrap();
+    pass(&mut there);
+    let drawn_view = current_view(&mut shell, &note_id);
+
+    sync_as(&mut shell, 1);
+    let caret = marks_in(&mut shell, &note_id, 8..8, drawn_view);
+    let selection = marks_in(&mut shell, &note_id, 4..8, drawn_view);
+
+    assert_eq!(drawn(&read(&mut shell, &note_id)), "tea oat milk");
+    assert_eq!(flags(&caret), BOLD);
+    assert_eq!(flags(&selection), BOLD);
+}
+
+#[test]
+fn an_ask_against_a_view_the_core_never_issued_is_view_out_of_date() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = oat_and_bold_milk(&mut shell);
+    let held = current_view(&mut shell, &note_id);
+
+    let refused = marks_in(&mut shell, &note_id, 0..0, held + 1);
+
+    assert_eq!(
+        refused,
+        Reply::Refused {
+            failure: Failure::ViewOutOfDate {
+                note_id,
+                view: held + 1,
+                held,
+            },
+        }
+    );
+}
+
+#[test]
+fn an_ask_past_the_body_is_offset_out_of_range() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = oat_and_bold_milk(&mut shell);
+    let view = current_view(&mut shell, &note_id);
+
+    let caret = marks_in(&mut shell, &note_id, 9..9, view);
+    let range = marks_in(&mut shell, &note_id, 4..9, view);
+
+    let past = |at| Reply::Refused {
+        failure: Failure::OffsetOutOfRange {
+            at,
+            end: 9,
+            length: 8,
+        },
+    };
+    assert_eq!(caret, past(9));
+    assert_eq!(range, past(4));
+}
+
+#[test]
+fn an_ask_of_a_note_no_session_holds_is_note_not_open() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = oat_and_bold_milk(&mut shell);
+    let view = current_view(&mut shell, &note_id);
+    let close = Command::CloseNote {
+        note_id: note_id.clone(),
+    };
+    send(&mut shell, close);
+
+    let refused = marks_in(&mut shell, &note_id, 0..0, view);
+
+    assert_eq!(
+        refused,
+        Reply::Refused {
+            failure: Failure::NoteNotOpen { note_id },
+        }
+    );
+}
+
 // ---- the caret an edit answers -------------------------------------------
 
 /// `milk` / `bread` / `eggs` with the boxes shown, open here and on the

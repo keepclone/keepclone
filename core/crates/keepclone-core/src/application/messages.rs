@@ -219,6 +219,33 @@ pub enum Command {
         note_id: String,
         anchor_id: u32,
     },
+    /// Which of the three marks the formatting strip shows as on for
+    /// the selection `at..end`, answered [`Reply::MarksOn`]: what a
+    /// press, or a character typed there, would act on.
+    ///
+    /// Over a range, a mark is on when every character of it carries
+    /// it. Under a caret (`at == end`), it is the mark a character typed
+    /// there would carry: a toggle pressed there since the caret last
+    /// moved, else the mark of the character before it.
+    ///
+    /// **A command of its own, not a field on [`Reply::Edited`]**: an
+    /// edit is sent without the selection, a caret move reaches the core
+    /// as [`Operation::CaretMoved`] with no position, and another
+    /// device's edit reaches the screen as a read of the note with no
+    /// edit answered at all.
+    ///
+    /// It writes nothing: the pressed toggle and the typing step stay as
+    /// they were. Refused as [`Command::HoldCaret`] is:
+    /// [`Failure::ViewOutOfDate`], [`Failure::OffsetOutOfRange`] and
+    /// [`Failure::NoteNotOpen`].
+    MarksOn {
+        note_id: String,
+        at: u32,
+        end: u32,
+        /// The view `at` and `end` were counted in, as
+        /// [`Command::Edit`]'s.
+        view: u32,
+    },
     /// The picture's bytes, from this device or by one download
     /// (ADR-0014 §6). Changes nothing.
     ///
@@ -672,6 +699,13 @@ pub enum Reply {
     },
     CaretAt {
         at: u32,
+    },
+    /// Which marks [`Command::MarksOn`] found on, each named as
+    /// [`Span`]'s.
+    MarksOn {
+        bold: bool,
+        italic: bool,
+        underline: bool,
     },
     Bytes {
         bytes: Vec<u8>,

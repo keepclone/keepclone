@@ -5,15 +5,18 @@ import 'package:keepclone/core/core_bindings.dart';
 /// levels and body text, then the three character marks and a clear,
 /// with a close pinned at the end.
 ///
-/// **The heading controls show which one is on and the mark controls do
-/// not.** A line's heading is on the note the core hands over, so it can
-/// be drawn exactly. Whether a mark is on is not: under a caret it is
-/// the session's pending toggle, which never crosses the bridge, and a
-/// button that is right about half the time is worse than one that says
-/// nothing.
+/// **Every control but Clear formatting shows whether it is on**, with
+/// one fill, as Keep draws both groups. The heading is read off the
+/// note the core hands over. The three marks are the core's answer for
+/// the caret or the selection, passed in: under a caret a mark can be
+/// a toggle pressed there and not yet typed, which only the core's
+/// session knows. Clear formatting is an act, never a state.
 class MarkupToolbar extends StatelessWidget {
   const MarkupToolbar({
     required this.heading,
+    required this.bold,
+    required this.italic,
+    required this.underline,
     required this.onHeading,
     required this.onMark,
     required this.onClearMarks,
@@ -22,6 +25,9 @@ class MarkupToolbar extends StatelessWidget {
   });
 
   final Heading heading;
+  final bool bold;
+  final bool italic;
+  final bool underline;
   final ValueChanged<Heading> onHeading;
   final ValueChanged<Mark> onMark;
   final VoidCallback onClearMarks;
@@ -62,21 +68,25 @@ class MarkupToolbar extends StatelessWidget {
                     _Character(
                       icon: Icons.format_bold,
                       name: 'Bold',
+                      on: bold,
                       onPressed: () => onMark(Mark.bold),
                     ),
                     _Character(
                       icon: Icons.format_italic,
                       name: 'Italic',
+                      on: italic,
                       onPressed: () => onMark(Mark.italic),
                     ),
                     _Character(
                       icon: Icons.format_underlined,
                       name: 'Underline',
+                      on: underline,
                       onPressed: () => onMark(Mark.underline),
                     ),
                     _Character(
                       icon: Icons.format_clear,
                       name: 'Clear formatting',
+                      on: false,
                       onPressed: onClearMarks,
                     ),
                   ],
@@ -128,25 +138,35 @@ class _Block extends StatelessWidget {
   }
 }
 
-/// A mark control. It carries no on-state, for the reason the class
-/// above it gives.
+/// A mark control: an icon, and the heading control's fill when on.
 class _Character extends StatelessWidget {
   const _Character({
     required this.icon,
     required this.name,
+    required this.on,
     required this.onPressed,
   });
 
   final IconData icon;
   final String name;
+  final bool on;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
+    final colours = Theme.of(context).colorScheme;
     return IconButton(
       onPressed: onPressed,
       tooltip: name,
-      icon: Icon(icon, semanticLabel: name),
+      isSelected: on,
+      style: IconButton.styleFrom(
+        backgroundColor: on ? colours.secondaryContainer : null,
+      ),
+      icon: Icon(
+        icon,
+        semanticLabel: name,
+        color: on ? colours.onSurface : null,
+      ),
     );
   }
 }

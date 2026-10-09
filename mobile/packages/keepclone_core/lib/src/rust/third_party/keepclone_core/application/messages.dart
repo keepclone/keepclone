@@ -525,6 +525,35 @@ sealed class Command with _$Command {
     required int anchorId,
   }) = Command_ResolveCaret;
 
+  /// Which of the three marks the formatting strip shows as on for
+  /// the selection `at..end`, answered [`Reply::MarksOn`]: what a
+  /// press, or a character typed there, would act on.
+  ///
+  /// Over a range, a mark is on when every character of it carries
+  /// it. Under a caret (`at == end`), it is the mark a character typed
+  /// there would carry: a toggle pressed there since the caret last
+  /// moved, else the mark of the character before it.
+  ///
+  /// **A command of its own, not a field on [`Reply::Edited`]**: an
+  /// edit is sent without the selection, a caret move reaches the core
+  /// as [`Operation::CaretMoved`] with no position, and another
+  /// device's edit reaches the screen as a read of the note with no
+  /// edit answered at all.
+  ///
+  /// It writes nothing: the pressed toggle and the typing step stay as
+  /// they were. Refused as [`Command::HoldCaret`] is:
+  /// [`Failure::ViewOutOfDate`], [`Failure::OffsetOutOfRange`] and
+  /// [`Failure::NoteNotOpen`].
+  const factory Command.marksOn({
+    required String noteId,
+    required int at,
+    required int end,
+
+    /// The view `at` and `end` were counted in, as
+    /// [`Command::Edit`]'s.
+    required int view,
+  }) = Command_MarksOn;
+
   /// The picture's bytes, from this device or by one download
   /// (ADR-0014 §6). Changes nothing.
   ///
@@ -1947,6 +1976,14 @@ sealed class Reply with _$Reply {
   }) = Reply_Edited;
   const factory Reply.caretHeld({required int anchorId}) = Reply_CaretHeld;
   const factory Reply.caretAt({required int at}) = Reply_CaretAt;
+
+  /// Which marks [`Command::MarksOn`] found on, each named as
+  /// [`Span`]'s.
+  const factory Reply.marksOn({
+    required bool bold,
+    required bool italic,
+    required bool underline,
+  }) = Reply_MarksOn;
   const factory Reply.bytes({required Uint8List bytes}) = Reply_Bytes;
   const factory Reply.phase({required Phase phase}) = Reply_Phase;
   const factory Reply.serverDescribed({required ServerDescription server}) =
