@@ -295,7 +295,7 @@ class _NameADeviceState extends State<_NameADevice> {
           TextField(
             controller: _name,
             autofocus: true,
-            decoration: const InputDecoration(hintText: 'Pixel 8'),
+            decoration: const InputDecoration(hintText: 'Enter device name'),
             onSubmitted: (named) => Navigator.of(context).pop(named),
           ),
           const SizedBox(height: 24),

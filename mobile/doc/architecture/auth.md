@@ -161,6 +161,28 @@ the clipboard too, so removing the button would buy a step rather than
 a property, and mistyping a 24-character recovery code is a real
 failure mode.
 
+## Flutter's "next" on a secret field lands on its own eye
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/auth/widgets/secret_field.dart
+```
+
+`TextInputAction.next` with no `onEditingComplete` calls
+`focusNode.nextFocus()` (`widgets/editable_text.dart:3784-3785`), which
+walks reading order. The next focusable thing after a secret field is
+its own reveal toggle, an `IconButton` in the suffix: the eye takes the
+focus and the keyboard closes. A test that checks only the keyboard
+action passes; one that checks which field has the focus does not.
+
+So `SecretField` takes the field Enter moves to by name (`nextField`)
+and requests its focus in `onEditingComplete`. A field with a
+`nextField` asks the keyboard for "next" and calls no `onSubmitted`;
+one without asks for "done", closes the keyboard and submits. Taking
+the eye out of traversal would also work, and would leave a hardware
+keyboard's Tab no way to reach it.
+
 ## The cleartext caution, and where its verdict is decided
 
 A person typing `http://notes.example.com` is told, under the field and
@@ -177,6 +199,10 @@ in-app waiver for a certificate it does not trust; it says nothing that
 forbids plain HTTP, and `F106` measures the cleartext question on its
 own. A warning that explains and does not block is the smallest thing
 that is true here.
+
+It wears a struck padlock (`Icons.no_encryption_outlined`) in the
+scheme's `error` colour. The scheme has no warning role, and its
+`tertiary`, seeded from amber, is a green that reads as safe.
 
 **The verdict is `lib/auth/server_address.dart`**, a pure function with
 a table test, and it is a deliberate exception to "no rule in Dart":
@@ -303,8 +329,9 @@ account on this server, joined by this device; an account cannot be
 removed from the app; to sync the notes you have, cancel and enter the
 account's API key — and only `Create account` sends `CreateAccount`.
 Cancel, the barrier and back answer no, send nothing and keep every
-field. A yes runs the ladder: `CreateAccount`, then `Enrol` with the
-key it minted; the refusal table below has what each refusal shows.
+field, and the keyboard stays shut. A yes runs the ladder:
+`CreateAccount`, then `Enrol` with the key it minted; the refusal
+table below has what each refusal shows.
 
 The question is `confirmStep` in `lib/shared/confirm_step.dart`, the
 one yes-or-no dialog of the app, which the account, devices and
@@ -312,6 +339,35 @@ passphrase screens ask with too. A
 flag set before the dialog is built makes a second tap in the same
 frame ask nothing, for the reason `_leaving` exists below: the barrier
 is a frame late, and two yeses would be two accounts.
+
+## A dialog gives the focus back to the field that had it
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/auth/connect_screen.dart
+    - mobile/lib/auth/passphrase_screen.dart
+```
+
+A tap on a button takes no focus, so the field being typed in still
+has it when a question opens. When the question's route pops, the
+screen's route restores the focus it remembered: the field is focused
+again and the keyboard rises over the form, covering the control that
+was just tapped. Android's own dialogs leave the keyboard as it was.
+
+So the screen drops the focus before it asks:
+`FocusManager.instance.primaryFocus?.unfocus()` before "Create a new
+account?" and before "Remove the passphrase?". Unfocusing the field
+itself clears the memory of its enclosing scope, the route's
+(`widgets/focus_manager.dart:927-940`, `unfocus` with the default
+`UnfocusDisposition.scope`), so the pop has nothing to give back.
+`FocusScope.of(context).unfocus()` unfocuses the route's scope instead:
+it clears the scope above the route and leaves the field in the
+route's memory.
+
+It is done at each call site, not in `confirmStep`: the notes screens
+ask through the same function, and there going back to the field being
+typed in is right.
 
 ## What each refusal shows
 

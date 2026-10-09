@@ -14,6 +14,13 @@ import 'package:flutter/material.dart';
 /// [label] names the field in a few words: Flutter draws a label on one
 /// line and cuts it with an ellipsis, so anything longer goes in
 /// [helper], which wraps.
+///
+/// Enter moves on or submits. With [nextField] set, the keyboard's
+/// action key reads "next" and Enter puts the focus in that field, so
+/// the keyboard stays open; [onSubmitted] is not called. Without it,
+/// the key reads "done", Enter closes the keyboard and calls
+/// [onSubmitted]. [focusNode] is this field's own, for a field before
+/// it to name as its [nextField].
 class SecretField extends StatefulWidget {
   const SecretField({
     required this.controller,
@@ -22,6 +29,8 @@ class SecretField extends StatefulWidget {
     this.hint,
     this.enabled = true,
     this.onSubmitted,
+    this.focusNode,
+    this.nextField,
     super.key,
   });
 
@@ -31,6 +40,8 @@ class SecretField extends StatefulWidget {
   final String? hint;
   final bool enabled;
   final VoidCallback? onSubmitted;
+  final FocusNode? focusNode;
+  final FocusNode? nextField;
 
   @override
   State<SecretField> createState() => _SecretFieldState();
@@ -39,10 +50,19 @@ class SecretField extends StatefulWidget {
 class _SecretFieldState extends State<SecretField> {
   var _hidden = true;
 
+  /// Named rather than left to Flutter's "next", which walks reading
+  /// order and lands on this field's own eye: the keyboard closes.
+  void _moveOn() {
+    widget.controller.clearComposing();
+    widget.nextField?.requestFocus();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final movesOn = widget.nextField != null;
     return TextField(
       controller: widget.controller,
+      focusNode: widget.focusNode,
       enabled: widget.enabled,
       obscureText: _hidden,
       enableSuggestions: false,
@@ -53,6 +73,7 @@ class _SecretFieldState extends State<SecretField> {
       autofillHints: const <String>[],
       textCapitalization: TextCapitalization.none,
       maxLines: 1,
+      textInputAction: movesOn ? TextInputAction.next : TextInputAction.done,
       decoration: InputDecoration(
         labelText: widget.label,
         hintText: widget.hint,
@@ -64,7 +85,8 @@ class _SecretFieldState extends State<SecretField> {
           onPressed: () => setState(() => _hidden = !_hidden),
         ),
       ),
-      onSubmitted: (_) => widget.onSubmitted?.call(),
+      onEditingComplete: movesOn ? _moveOn : null,
+      onSubmitted: movesOn ? null : (_) => widget.onSubmitted?.call(),
     );
   }
 }

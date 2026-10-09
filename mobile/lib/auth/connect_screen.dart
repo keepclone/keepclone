@@ -51,6 +51,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   final _address = TextEditingController();
   final _apiKey = TextEditingController();
   final _secret = TextEditingController();
+  final _secretField = FocusNode();
 
   /// What the server said about itself, once it has answered.
   ServerDescription? _server;
@@ -80,6 +81,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       controller.clear();
       controller.dispose();
     }
+    _secretField.dispose();
     super.dispose();
   }
 
@@ -88,6 +90,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     setState(() {
       _server = null;
       _keysAreMissing = false;
+      _said = null;
     });
   }
 
@@ -166,8 +169,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
     });
   }
 
+  /// The field being typed in lets go first: the question's route hands
+  /// focus back on Cancel, and the keyboard would rise over the create
+  /// control.
   Future<bool> _askForANewAccount() async {
     _asking = true;
+    FocusManager.instance.primaryFocus?.unfocus();
     try {
       return await confirmStep(
         context,
@@ -342,6 +349,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       label: 'API key',
       hint: 'kc_…',
       enabled: !_busy,
+      nextField: _secretField,
     ),
     const SizedBox(height: 16),
     SecretField(
@@ -352,6 +360,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
           'Your passphrase works here too. Leave empty when creating a '
           'new account.',
       enabled: !_busy,
+      focusNode: _secretField,
       onSubmitted: _connect,
     ),
     const SizedBox(height: 16),
@@ -442,7 +451,7 @@ class _CleartextCaution extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(Icons.lock_open_outlined, color: theme.colorScheme.tertiary),
+        Icon(Icons.no_encryption_outlined, color: theme.colorScheme.error),
         const SizedBox(width: 8),
         Expanded(
           child: Text(

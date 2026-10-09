@@ -148,6 +148,23 @@ void main() {
     );
   });
 
+  group('the rename hint names no particular phone', () {
+    for (final row in ['This device', 'Pixel 8']) {
+      testWidgets('an emptied name on $row asks for one in plain words', (
+        tester,
+      ) async {
+        await _pump(tester);
+        await tester.tap(find.text(row));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField), '');
+        await tester.pump();
+
+        expect(find.text('Enter device name'), findsOneWidget);
+      });
+    }
+  });
+
   group('revoking', () {
     testWidgets('another device is confirmed, then revoked by its row', (
       tester,

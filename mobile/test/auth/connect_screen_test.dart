@@ -75,6 +75,18 @@ void main() {
       expect(find.text('Test connection'), findsOneWidget);
     });
 
+    testWidgets('editing the address takes away what the old one answered', (
+      tester,
+    ) async {
+      await _pump(tester, serverInfo: const Failure.offline());
+      await _testConnection(tester);
+
+      await tester.enterText(_field('Server address'), '$_address/');
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Could not reach that server'), findsNothing);
+    });
+
     testWidgets('a build below the server floor is a dead end naming both', (
       tester,
     ) async {
@@ -100,6 +112,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('This address is not encrypted'), findsOne);
+    });
+
+    testWidgets('it wears a struck padlock in the error colour', (
+      tester,
+    ) async {
+      await _pump(tester);
+      await tester.enterText(
+        _field('Server address'),
+        'http://notes.example.com',
+      );
+      await tester.pumpAndSettle();
+
+      final icon = tester.widget<Icon>(
+        find.byIcon(Icons.no_encryption_outlined),
+      );
+      final scheme = Theme.of(tester.element(find.byWidget(icon))).colorScheme;
+      check(icon.color).equals(scheme.error);
     });
 
     testWidgets('an address on this network does not', (tester) async {
@@ -154,6 +183,26 @@ void main() {
       check(
         screen.core.commands.whereType<Command_Enrol>().single.secret,
       ).isNull();
+    });
+
+    testWidgets('Enter in the API key moves on to the recovery code', (
+      tester,
+    ) async {
+      final screen = await _pump(tester);
+      await _testConnection(tester);
+      await tester.showKeyboard(_field('API key'));
+      await tester.enterText(_field('API key'), 'kc_1');
+
+      await _pressEnter(tester, 'API key');
+
+      check(_hasFocus(tester, 'Recovery code')).isTrue();
+      check(tester.testTextInput.isVisible).isTrue();
+      check(screen.core.commands.whereType<Command_Enrol>()).isEmpty();
+
+      await tester.enterText(_field('Recovery code'), 'secret');
+      await _pressEnter(tester, 'Recovery code');
+
+      check(screen.core.commands.whereType<Command_Enrol>()).length.equals(1);
     });
 
     testWidgets('no key typed asks for one and sends nothing', (tester) async {
@@ -239,6 +288,26 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Create a new account?'), findsOneWidget);
+    });
+
+    testWidgets('Cancel leaves the keyboard shut and every control in place', (
+      tester,
+    ) async {
+      _aPhone(tester);
+      await _pump(tester);
+      await _testConnection(tester);
+      final drawn = _positions(tester);
+      await tester.showKeyboard(_field('Recovery code'));
+
+      await tester.tap(find.text('Create a new account instead'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      check(_hasFocus(tester, 'Recovery code')).isFalse();
+      check(_hasFocus(tester, 'API key')).isFalse();
+      check(tester.testTextInput.isVisible).isFalse();
+      check(_positions(tester)).deepEquals(drawn);
     });
 
     testWidgets('a create the server refuses says so, and asks again', (
@@ -535,6 +604,24 @@ void main() {
       expect(find.textContaining('kc_minted'), findsNothing);
     });
 
+    testWidgets('keeps its key through an edit of the address', (tester) async {
+      final screen = await _pump(tester, enrol: const Failure.offline());
+      await _testConnection(tester);
+      await _createANewAccount(tester);
+
+      await tester.enterText(_field('Server address'), '$_address/');
+      await tester.pumpAndSettle();
+      expect(find.text('Join the account just created'), findsNothing);
+      await _testConnection(tester);
+      await tester.tap(find.text('Join the account just created'));
+      await tester.pumpAndSettle();
+
+      check(
+        screen.core.commands.whereType<Command_CreateAccount>().length,
+      ).equals(1);
+      check(screen.core.commands.whereType<Command_Enrol>().length).equals(2);
+    });
+
     testWidgets('offers no second account once one has been made', (
       tester,
     ) async {
@@ -721,6 +808,16 @@ Future<void> _createANewAccount(WidgetTester tester) async {
 
 Finder _field(String label) =>
     find.ancestor(of: find.text(label), matching: find.byType(TextField));
+
+/// Presses the keyboard's action key in the focused field: the key
+/// sends the action the field asked the keyboard for.
+Future<void> _pressEnter(WidgetTester tester, String label) async {
+  final field = tester.widget<TextField>(_field(label));
+  await tester.testTextInput.receiveAction(
+    field.textInputAction ?? TextInputAction.done,
+  );
+  await tester.pumpAndSettle();
+}
 
 TextEditingController _controller(WidgetTester tester, String label) =>
     tester.widget<TextField>(_field(label)).controller!;

@@ -116,6 +116,44 @@ void main() {
             .current,
       ).isA<_Handle>();
     });
+
+    testWidgets('Cancel on removing it leaves the keyboard shut', (
+      tester,
+    ) async {
+      await _pump(tester, hasOne: true);
+      await _type(tester, 'Current passphrase', 'old one');
+
+      await _tap(tester, 'Remove passphrase');
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      check(_hasFocus(tester, 'Current passphrase')).isFalse();
+      check(tester.testTextInput.isVisible).isFalse();
+      check(_controller(tester, 'Current passphrase').text).equals('old one');
+    });
+
+    testWidgets('Enter moves from field to field and saves from the last', (
+      tester,
+    ) async {
+      final screen = await _pump(tester, hasOne: true);
+      await _type(tester, 'Current passphrase', 'old one');
+
+      await _pressEnter(tester, 'Current passphrase');
+      check(_hasFocus(tester, 'New passphrase')).isTrue();
+      check(tester.testTextInput.isVisible).isTrue();
+
+      await _type(tester, 'New passphrase', 'a new phrase');
+      await _pressEnter(tester, 'New passphrase');
+      check(_hasFocus(tester, 'Repeat passphrase')).isTrue();
+      check(tester.testTextInput.isVisible).isTrue();
+      check(screen.core.commands.whereType<Command_SetPassphrase>()).isEmpty();
+
+      await _type(tester, 'Repeat passphrase', 'a new phrase');
+      await _pressEnter(tester, 'Repeat passphrase');
+      check(
+        screen.core.commands.whereType<Command_SetPassphrase>(),
+      ).length.equals(1);
+    });
   });
 
   testWidgets('a change in flight cannot be sent twice', (tester) async {
@@ -429,6 +467,23 @@ Future<void> _type(WidgetTester tester, String label, String text) async {
 
 Finder _field(String label) =>
     find.ancestor(of: find.text(label), matching: find.byType(TextField));
+
+bool _hasFocus(WidgetTester tester, String label) => tester
+    .widget<EditableText>(
+      find.descendant(of: _field(label), matching: find.byType(EditableText)),
+    )
+    .focusNode
+    .hasFocus;
+
+/// Presses the keyboard's action key in the focused field: the key
+/// sends the action the field asked the keyboard for.
+Future<void> _pressEnter(WidgetTester tester, String label) async {
+  final field = tester.widget<TextField>(_field(label));
+  await tester.testTextInput.receiveAction(
+    field.textInputAction ?? TextInputAction.done,
+  );
+  await tester.pumpAndSettle();
+}
 
 TextEditingController _controller(WidgetTester tester, String label) =>
     tester.widget<TextField>(_field(label)).controller!;

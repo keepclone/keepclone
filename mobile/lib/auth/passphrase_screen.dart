@@ -41,6 +41,8 @@ class _PassphraseScreenState extends State<PassphraseScreen> {
   final _current = TextEditingController();
   final _fresh = TextEditingController();
   final _again = TextEditingController();
+  final _freshField = FocusNode();
+  final _againField = FocusNode();
 
   /// Whether the account carries a passphrase, or null while that is
   /// being read.
@@ -66,6 +68,8 @@ class _PassphraseScreenState extends State<PassphraseScreen> {
       controller.clear();
       controller.dispose();
     }
+    _freshField.dispose();
+    _againField.dispose();
     super.dispose();
   }
 
@@ -123,7 +127,11 @@ class _PassphraseScreenState extends State<PassphraseScreen> {
   /// Removing leaves the recovery code as the only way in, which is a
   /// state a person can be in perfectly safely — so the confirmation
   /// names what changes rather than warning about loss.
+  ///
+  /// The field being typed in lets go first: the question's route hands
+  /// focus back on Cancel, and the keyboard would rise over the form.
   Future<void> _remove() async {
+    FocusManager.instance.primaryFocus?.unfocus();
     final said = await confirmStep(
       context,
       title: 'Remove the passphrase?',
@@ -248,6 +256,7 @@ class _PassphraseScreenState extends State<PassphraseScreen> {
                   label: 'Current passphrase',
                   helper: 'The recovery code works here too',
                   enabled: !_busy,
+                  nextField: _freshField,
                 ),
                 const SizedBox(height: 16),
               ],
@@ -256,12 +265,15 @@ class _PassphraseScreenState extends State<PassphraseScreen> {
                 label: 'New passphrase',
                 helper: 'At least $_leastCharacters characters',
                 enabled: !_busy,
+                focusNode: _freshField,
+                nextField: _againField,
               ),
               const SizedBox(height: 16),
               SecretField(
                 controller: _again,
                 label: 'Repeat passphrase',
                 enabled: !_busy,
+                focusNode: _againField,
                 onSubmitted: _save,
               ),
               const SizedBox(height: 24),
