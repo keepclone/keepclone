@@ -205,6 +205,11 @@ class GoldenPathError(RuntimeError):
     pass
 
 
+class NoScreenDump(Exception):
+    """A screen dump that wrote no file, carrying what uiautomator said:
+    with nothing on the device to read, it writes nothing and exits 0."""
+
+
 def step(message: str) -> None:
     print(f"\n== {message}")
 
@@ -296,19 +301,34 @@ class Device:
         last_error: Exception | None = None
         for _ in range(retries):
             try:
-                self.shell("rm", "-f", DUMP_ON_DEVICE)
-                self.shell("uiautomator", "dump", DUMP_ON_DEVICE)
-                with tempfile.TemporaryDirectory() as directory:
-                    local = Path(directory) / "dump.xml"
-                    self.adb("pull", DUMP_ON_DEVICE, str(local))
-                    tree = ET.parse(local)
+                tree = self._dump_once()
                 self._last_tree = tree
                 return tree
-            except (subprocess.CalledProcessError, ET.ParseError) as error:
+            except (
+                NoScreenDump, subprocess.CalledProcessError, ET.ParseError
+            ) as error:
                 last_error = error
                 time.sleep(1.0)
+        if isinstance(last_error, NoScreenDump):
+            raise GoldenPathError(
+                f"no window to read on the device: {retries} screen dumps "
+                f"in a row wrote nothing (uiautomator: {last_error}), so "
+                "the app drew nothing -- still launching, stopped, or "
+                "starved"
+            )
         assert last_error is not None
         raise last_error
+
+    def _dump_once(self) -> ET.ElementTree:
+        self.shell("rm", "-f", DUMP_ON_DEVICE)
+        dumped = self.shell("uiautomator", "dump", DUMP_ON_DEVICE)
+        said = f"{dumped.stdout} {dumped.stderr}".strip()
+        with tempfile.TemporaryDirectory() as directory:
+            local = Path(directory) / "dump.xml"
+            pulled = self.adb("pull", DUMP_ON_DEVICE, str(local), check=False)
+            if pulled.returncode != 0:
+                raise NoScreenDump(said or "nothing")
+            return ET.parse(local)
 
     def pull_database(self, destination: Path) -> None:
         """Copies the core's SQLite file off the device, with its sidecars.
