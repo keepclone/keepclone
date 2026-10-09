@@ -80,9 +80,9 @@ pub enum BlobExchange {
     /// nothing a blob call does differs by which refusal it was.
     Refused,
     /// The server answered and the body never came whole: cut off, or
-    /// stalled past its bound. The pass ends as unreachable; for a
-    /// download it also says the failure is about that address, not
-    /// the route.
+    /// stalled past its bound. An upload or a delete ends its pass as
+    /// unreachable. A download puts that address off and the transfer
+    /// goes on: the failure is about the picture, not the route.
     BodyLost,
 }
 
