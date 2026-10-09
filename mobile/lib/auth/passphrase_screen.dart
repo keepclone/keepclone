@@ -260,7 +260,7 @@ class _PassphraseScreenState extends State<PassphraseScreen> {
               const SizedBox(height: 16),
               SecretField(
                 controller: _again,
-                label: 'Repeat the new passphrase',
+                label: 'Repeat passphrase',
                 enabled: !_busy,
                 onSubmitted: _save,
               ),

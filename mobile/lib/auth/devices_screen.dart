@@ -281,25 +281,40 @@ class _NameADeviceState extends State<_NameADevice> {
 
   @override
   Widget build(BuildContext context) {
+    // The buttons scroll with the field, unlike every other dialog
+    // here: sideways at the largest font the keyboard leaves about
+    // 30 dp beside fixed buttons, too little for the field to be seen.
+    // Save is one scroll away, or the keyboard's own action.
     return AlertDialog(
       scrollable: true,
       title: const Text('Name this device'),
-      content: TextField(
-        controller: _name,
-        autofocus: true,
-        decoration: const InputDecoration(hintText: 'Pixel 8'),
-        onSubmitted: (named) => Navigator.of(context).pop(named),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _name,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: 'Pixel 8'),
+            onSubmitted: (named) => Navigator.of(context).pop(named),
+          ),
+          const SizedBox(height: 24),
+          OverflowBar(
+            alignment: MainAxisAlignment.end,
+            spacing: 8,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(_name.text),
+                child: const Text('Save'),
+              ),
+            ],
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(_name.text),
-          child: const Text('Save'),
-        ),
-      ],
     );
   }
 }

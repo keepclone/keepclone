@@ -28,7 +28,7 @@ void main() {
     ) async {
       final screen = await _pump(tester);
       await _type(tester, 'New passphrase', 'correct horse');
-      await _type(tester, 'Repeat the new passphrase', 'correct horse');
+      await _type(tester, 'Repeat passphrase', 'correct horse');
       await _tap(tester, 'Set passphrase');
       await tester.pumpAndSettle();
 
@@ -43,7 +43,7 @@ void main() {
     testWidgets('a passphrase that is too short is not sent', (tester) async {
       final screen = await _pump(tester);
       await _type(tester, 'New passphrase', 'short');
-      await _type(tester, 'Repeat the new passphrase', 'short');
+      await _type(tester, 'Repeat passphrase', 'short');
       await _tap(tester, 'Set passphrase');
       await tester.pumpAndSettle();
 
@@ -54,7 +54,7 @@ void main() {
     testWidgets('two that do not match are not sent', (tester) async {
       final screen = await _pump(tester);
       await _type(tester, 'New passphrase', 'correct horse');
-      await _type(tester, 'Repeat the new passphrase', 'correct mouse');
+      await _type(tester, 'Repeat passphrase', 'correct mouse');
       await _tap(tester, 'Set passphrase');
       await tester.pumpAndSettle();
 
@@ -81,7 +81,7 @@ void main() {
       final screen = await _pump(tester, hasOne: true);
       await _type(tester, 'Current passphrase', 'old one');
       await _type(tester, 'New passphrase', 'a new phrase');
-      await _type(tester, 'Repeat the new passphrase', 'a new phrase');
+      await _type(tester, 'Repeat passphrase', 'a new phrase');
       await _tap(tester, 'Change passphrase');
       await tester.pumpAndSettle();
 
@@ -122,7 +122,7 @@ void main() {
     final screen = await _pump(tester, hasOne: true);
     await _type(tester, 'Current passphrase', 'old one');
     await _type(tester, 'New passphrase', 'a new phrase');
-    await _type(tester, 'Repeat the new passphrase', 'a new phrase');
+    await _type(tester, 'Repeat passphrase', 'a new phrase');
     screen.crossing.holdOpen = Completer<void>();
 
     await tester.ensureVisible(find.text('Change passphrase'));
@@ -149,7 +149,7 @@ void main() {
       'outside leaves the screen beneath', (tester) async {
     final screen = await _pump(tester, overAPage: true);
     await _type(tester, 'New passphrase', 'correct horse');
-    await _type(tester, 'Repeat the new passphrase', 'correct horse');
+    await _type(tester, 'Repeat passphrase', 'correct horse');
     screen.crossing.holdOpen = Completer<void>();
     await tester.ensureVisible(find.text('Set passphrase'));
     await tester.pumpAndSettle();
@@ -175,7 +175,7 @@ void main() {
       await _pump(tester, hasOne: true, refusal: const Failure.wrongSecret());
       await _type(tester, 'Current passphrase', 'guess');
       await _type(tester, 'New passphrase', 'a new phrase');
-      await _type(tester, 'Repeat the new passphrase', 'a new phrase');
+      await _type(tester, 'Repeat passphrase', 'a new phrase');
       await _tap(tester, 'Change passphrase');
       await tester.pumpAndSettle();
 

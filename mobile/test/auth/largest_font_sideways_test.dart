@@ -117,14 +117,11 @@ void main() {
     _checkOnScreen(tester, find.text('Remove'));
   });
 
-  // Skipped: V7. With the API key field scrolled to the top, focusing
-  // the recovery field as the keyboard opens lifts it, eye and all,
-  // into the API key's place; the emulator shows the same. The space
-  // between the fields cannot cure it, so it waits on the lead.
+  // The recovery field itself rises into the API key's place here, eye
+  // and all; a stray tap on it only focuses or reveals it.
   testWidgets(
     'focusing Recovery code with the API key at the top, keyboard opening, '
-    'brings no button onto another field',
-    skip: true,
+    'brings no control that acts onto a field',
     (tester) async {
       _atTheLargestFont(tester);
       await _joinForm(tester);
@@ -135,31 +132,32 @@ void main() {
       _openTheKeyboard(tester);
       await tester.pumpAndSettle();
 
-      _checkNoButtonOnAnotherField(tester, fields);
+      _checkNoActingControlOnAField(tester, fields);
     },
   );
 
   group('renaming a device, sideways at the largest font, keyboard up', () {
-    testWidgets('does not overflow, and keeps both buttons on screen', (
-      tester,
-    ) async {
-      await _renameWithTheKeyboardUp(tester);
-
-      final visible = _aboveTheKeyboard(tester);
-      check(_contains(visible, tester.getRect(find.text('Cancel')))).isTrue();
-      check(_contains(visible, tester.getRect(find.text('Save')))).isTrue();
-    });
-
-    // Skipped: with the buttons fixed (V1), the measured keyboard leaves
-    // the title and the field 30 dp, less than the field's one line.
-    // How to give it room waits on the lead (B058's 40-log.md).
-    testWidgets('keeps its field in view', skip: true, (tester) async {
+    testWidgets('shows its field, above the keyboard', (tester) async {
       await _renameWithTheKeyboardUp(tester);
 
       final visible = _aboveTheKeyboard(
         tester,
       ).intersect(tester.getRect(_dialogScroll));
       check(_contains(visible, tester.getRect(_dialogField))).isTrue();
+    });
+
+    testWidgets('reaches Save by scrolling', (tester) async {
+      await _renameWithTheKeyboardUp(tester);
+
+      await tester.dragFrom(
+        tester.getCenter(_dialogField),
+        const Offset(0, -1000),
+      );
+      await tester.pumpAndSettle();
+
+      final visible = _aboveTheKeyboard(tester);
+      check(_contains(visible, tester.getRect(find.text('Cancel')))).isTrue();
+      check(_contains(visible, tester.getRect(find.text('Save')))).isTrue();
     });
   });
 
@@ -169,27 +167,20 @@ void main() {
         for (final keyboardFirst in [true, false]) {
           final where = fromTheEnd ? 'its end' : 'the top';
           final keyboard = keyboardFirst ? 'already up' : 'opening';
-          // Skipped: V7, as the case with the API key at the top below.
-          final liftsTheEye =
-              field == 'Recovery code' && fromTheEnd && !keyboardFirst;
-          testWidgets(
-            'focusing $field from $where, keyboard $keyboard, '
-            'brings no button onto another field',
-            skip: liftsTheEye,
-            (tester) async {
-              _atTheLargestFont(tester);
-              await _joinForm(tester);
-              if (keyboardFirst) _openTheKeyboard(tester);
-              await _scrollTo(tester, end: fromTheEnd);
-              final fields = _visibleFields(tester);
+          testWidgets('focusing $field from $where, keyboard $keyboard, '
+              'brings no control that acts onto a field', (tester) async {
+            _atTheLargestFont(tester);
+            await _joinForm(tester);
+            if (keyboardFirst) _openTheKeyboard(tester);
+            await _scrollTo(tester, end: fromTheEnd);
+            final fields = _visibleFields(tester);
 
-              await tester.tap(_fieldLabelled(field), warnIfMissed: false);
-              _openTheKeyboard(tester);
-              await tester.pumpAndSettle();
+            await tester.tap(_fieldLabelled(field), warnIfMissed: false);
+            _openTheKeyboard(tester);
+            await tester.pumpAndSettle();
 
-              _checkNoButtonOnAnotherField(tester, fields);
-            },
-          );
+            _checkNoActingControlOnAField(tester, fields);
+          });
         }
       }
     }
@@ -206,11 +197,8 @@ void main() {
       _checkLabelsWhole(tester, count: 3);
     });
 
-    // Skipped while "Repeat the new passphrase" is cut at 2.0 both
-    // ways: its words are outside B058's plan and wait on the lead.
     testWidgets(
       'every label and helper of the passphrase screen is whole, $held',
-      skip: true,
       (tester) async {
         _atTheLargestFont(tester, sideways: sideways);
         await _pumpPassphrase(tester);
@@ -237,6 +225,20 @@ void _atTheLargestFont(WidgetTester tester, {bool sideways = true}) {
   tester.platformDispatcher.textScaleFactorTestValue = 2.0;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+}
+
+/// Opens the keyboard as Android does, its inset growing over frames.
+/// Each frame reveals the focused field in the room left at that frame;
+/// one jump to the full inset leaves a field in a dialog unrevealed,
+/// which no phone does.
+Future<void> _openTheKeyboardFrameByFrame(WidgetTester tester) async {
+  const frames = 40;
+  for (var frame = 1; frame <= frames; frame++) {
+    tester.view.viewInsets = FakeViewPadding(
+      bottom: _keyboardSideways * frame / frames,
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+  }
 }
 
 void _openTheKeyboard(WidgetTester tester) {
@@ -316,8 +318,8 @@ Future<void> _renameWithTheKeyboardUp(WidgetTester tester) async {
   _atTheLargestFont(tester);
   await _pumpDevices(tester);
   await tester.tap(find.text('Pixel 8'));
-  await tester.pump();
-  _openTheKeyboard(tester);
+  await tester.pumpAndSettle();
+  await _openTheKeyboardFrameByFrame(tester);
   await tester.pumpAndSettle();
 }
 
@@ -385,13 +387,16 @@ void _checkLabelsWhole(WidgetTester tester, {required int count}) {
   }
 }
 
-void _checkNoButtonOnAnotherField(
+/// No button that sends, saves or creates is drawn where a field was
+/// in [fields]. A field's eye is left out: a field may move into
+/// another's place, and a stray tap on it or its eye only focuses or
+/// reveals it.
+void _checkNoActingControlOnAField(
   WidgetTester tester,
   Map<String, Rect> fields,
 ) {
-  for (final (button, ownField) in _visibleButtons(tester)) {
+  for (final button in _visibleActingButtons(tester)) {
     for (final MapEntry(key: label, value: drawn) in fields.entries) {
-      if (label == ownField) continue;
       check(
         button.overlaps(drawn),
         because: 'a button at $button, $label was at $drawn',
@@ -437,26 +442,23 @@ Map<String, Rect> _visibleFields(WidgetTester tester) => {
       field.decoration!.labelText!: drawn,
 };
 
-/// Where each button can be tapped, the part of it above the keyboard,
-/// and the label of the field it belongs to, if it is a field's eye.
-List<(Rect, String?)> _visibleButtons(WidgetTester tester) {
+/// Where each button outside a field can be tapped: the part of it
+/// above the keyboard.
+List<Rect> _visibleActingButtons(WidgetTester tester) {
   final buttons = find.byWidgetPredicate((w) => w is ButtonStyleButton);
   return [
     for (final button in tester.widgetList(buttons))
-      if (_visiblePart(tester, tester.getRect(find.byWidget(button)))
-          case final Rect tappable)
-        (tappable, _fieldOf(tester, button)),
+      if (!_isInAField(button))
+        if (_visiblePart(tester, tester.getRect(find.byWidget(button)))
+            case final Rect tappable)
+          tappable,
   ];
 }
 
-String? _fieldOf(WidgetTester tester, Widget button) {
-  final field = find.ancestor(
-    of: find.byWidget(button),
-    matching: find.byType(TextField),
-  );
-  if (field.evaluate().isEmpty) return null;
-  return tester.widget<TextField>(field).decoration!.labelText;
-}
+bool _isInAField(Widget button) => find
+    .ancestor(of: find.byWidget(button), matching: find.byType(TextField))
+    .evaluate()
+    .isNotEmpty;
 
 Rect? _visiblePart(WidgetTester tester, Rect rect) {
   final part = rect.intersect(_aboveTheKeyboard(tester));

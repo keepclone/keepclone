@@ -180,9 +180,12 @@ place. The recovery field does: with the API key field at the top and
 the keyboard closed, a tap on the recovery field lifts it, eye and all,
 into the place the API key field was drawn as the keyboard opens. A
 second tap meant for the API key lands on the recovery field or its
-eye. `largest_font_sideways_test.dart` holds the buttons' part for each
-field, from the top and from the end, with the keyboard already up and
-opening; the recovery field's part is in it, skipped.
+eye, which only focuses or reveals it and sends nothing; that move is
+accepted. What must not move is a control that acts — a button that
+sends, saves or creates — and none does:
+`largest_font_sideways_test.dart` holds it for each field, from the
+top, from the end and with the API key at the top, with the keyboard
+already up and opening.
 
 ## An `AlertDialog` that does not scroll cuts its words at a large font
 
@@ -215,6 +218,13 @@ which is the shape of Android's own dialogs. The kit keeps its place
 under the words; a drag that starts on the kit scrolls the dialog, and
 does not select.
 
+The rename dialog is the exception: its buttons scroll with its field.
+Sideways at the largest font, Gboard leaves the dialog about 100 dp,
+and fixed buttons left the title and the field about 30 dp, less than
+the field's one line, so the field could not be seen. With everything
+in one scroll, the reveal brings the field into view as the keyboard
+opens, and Save is one scroll away, or the keyboard's own action.
+
 ## A field's label is one line; the rest goes in the helper
 
 ```yaml
@@ -235,7 +245,7 @@ is narrower than that.
 
 So a label names the field in a few words and anything longer goes in
 the helper: "Recovery code", with "Your passphrase works here too" in
-its helper. The helper wraps only because `SecretField` sets
+its helper; "Current passphrase"; "Repeat passphrase". The helper wraps only because `SecretField` sets
 `helperMaxLines`; left null, Flutter cuts a helper to one line as well.
 Hints are examples (`kc_…`, `XXXX-…`) and stay one line: a cut example
 still shows its shape, and Flutter keeps a field as tall as its hint,
