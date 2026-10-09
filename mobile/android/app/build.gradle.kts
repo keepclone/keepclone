@@ -3,7 +3,8 @@ import groovy.json.JsonSlurper
 plugins {
     id("com.android.application")
     id("kotlin-android")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    // The Flutter Gradle Plugin must be applied after the Android and
+    // Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -38,13 +39,18 @@ fun rustlsVerifierMavenRepository(): java.net.URI {
             .get()
 
     @Suppress("UNCHECKED_CAST")
-    val packages = (JsonSlurper().parseText(metadata) as Map<String, Any>)["packages"] as List<Map<String, Any>>
+    val packages =
+        (JsonSlurper().parseText(metadata) as Map<String, Any>)["packages"]
+            as List<Map<String, Any>>
     val crate =
-        packages.firstOrNull { it["name"] == "rustls-platform-verifier-android" }
+        packages.firstOrNull {
+            it["name"] == "rustls-platform-verifier-android"
+        }
             ?: error(
-                "rustls-platform-verifier-android is not in the core's graph for " +
-                    "aarch64-linux-android. The AAR this app packs lives inside that " +
-                    "crate; without it the first TLS handshake fails at run time.",
+                "rustls-platform-verifier-android is not in the core's " +
+                    "graph for aarch64-linux-android. The AAR this app " +
+                    "packs lives inside that crate; without it the first " +
+                    "TLS handshake fails at run time.",
             )
     return file(crate["manifest_path"] as String)
         .parentFile

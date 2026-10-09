@@ -119,9 +119,6 @@ class Card {
     required this.attachments,
   });
 
-  static Future<Card> default_() =>
-      RustLib.instance.api.keepcloneCoreApplicationMessagesCardDefault();
-
   @override
   int get hashCode =>
       id.hashCode ^
@@ -2254,9 +2251,11 @@ class Status {
   final bool isStuck;
   final bool lastAttemptFailed;
 
-  /// Derived from the pass, which is the only source that cannot lie:
-  /// a device on wifi with no route to a private server is connected
-  /// and unreachable. Nothing feeds the core connectivity.
+  /// Derived from the passes, the record pass's and the transfer
+  /// pass's, which are the only source that cannot lie: a device on
+  /// wifi with no route to a private server is connected and
+  /// unreachable. True while either last found the server
+  /// unreachable. Nothing feeds the core connectivity.
   final bool isOffline;
 
   /// How many pictures the notes name that can still arrive on this

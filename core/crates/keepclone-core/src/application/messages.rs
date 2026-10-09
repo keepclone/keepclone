@@ -1174,7 +1174,7 @@ pub enum PassOutcome {
 /// laid out. Everything a card's height depends on is here, and the
 /// note's body is not: a shell that had to parse a body to lay a card out
 /// would be reading the note twice.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
     /// What a tap opens, and what an event names.
@@ -1411,9 +1411,11 @@ pub struct Status {
     pub is_stale: bool,
     pub is_stuck: bool,
     pub last_attempt_failed: bool,
-    /// Derived from the pass, which is the only source that cannot lie:
-    /// a device on wifi with no route to a private server is connected
-    /// and unreachable. Nothing feeds the core connectivity.
+    /// Derived from the passes, the record pass's and the transfer
+    /// pass's, which are the only source that cannot lie: a device on
+    /// wifi with no route to a private server is connected and
+    /// unreachable. True while either last found the server
+    /// unreachable. Nothing feeds the core connectivity.
     pub is_offline: bool,
     /// How many pictures the notes name that can still arrive on this
     /// device and are not here yet. A picture that can never arrive is
