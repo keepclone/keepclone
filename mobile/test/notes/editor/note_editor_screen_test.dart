@@ -1565,7 +1565,7 @@ void main() {
   });
 
   group("the more sheet's Delete asks first", () {
-    testWidgets("it asks with the account's window, and trashes nothing "
+    testWidgets("it asks with the days the core answers, and trashes nothing "
         'while it asks', (tester) async {
       final note = _Note(body: 'milk')..trashWindowDays = 30;
       await _pumpPushed(tester, note);
@@ -2316,8 +2316,8 @@ final class _Note {
   var refusesLabelsCarried = false;
   var refusesAddLabel = false;
 
-  /// The account's trash window `TrashWindow` answers; not 7, so a
-  /// question that said a fixed week reads differently.
+  /// The days `TrashWindow` answers; not 7, so a question that said a
+  /// fixed week reads differently.
   var trashWindowDays = 14;
   var refusesTrashWindow = false;
 

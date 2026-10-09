@@ -651,7 +651,7 @@ void main() {
       expect(find.byType(NoteCard), findsNWidgets(3));
     });
 
-    testWidgets('trashing asks first, naming the account\'s window', (
+    testWidgets('trashing asks first, naming the days the core answers', (
       tester,
     ) async {
       final keep = _Keep([_Note('a'), _Note('b')]);

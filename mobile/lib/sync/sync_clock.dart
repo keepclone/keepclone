@@ -49,9 +49,10 @@ LifecycleEvent? lifecycleEventFor(AppLifecycleState state) => switch (state) {
 /// **Absolute instants and no period.** One [Timer] is armed at the
 /// earliest of the schedule's instants — the two passes, the status's
 /// own change and the trash's emptying — and the schedule is re-read
-/// after every action rather than assumed to have stayed put. Nothing in this slice repeats
-/// on a period of its own: a period here would drift from the rule the
-/// core owns, which is exactly what `F109` removed.
+/// after every action rather than assumed to have stayed put. Nothing
+/// in this slice repeats on a period of its own: a period here would
+/// drift from the rule the core owns, which is exactly what `F109`
+/// removed.
 ///
 /// **An instant already past fires once.** It is armed at zero, and the
 /// instant it fired at is remembered per kind, so a core that keeps

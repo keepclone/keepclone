@@ -388,7 +388,7 @@ void main() {
       expect(find.textContaining('7 days'), findsNothing);
     });
 
-    /// The seven days are no setting any more (ADR-0013): the core
+    /// The seven days are the core's, not a setting (ADR-0013): it
     /// answers Keep's seven, and the banner says so.
     testWidgets('states the seven days the core answers', (tester) async {
       final trash = _Trash([_Note('a')])..windowDays = 7;
