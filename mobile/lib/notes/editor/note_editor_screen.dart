@@ -88,6 +88,10 @@ class NoteEditorScreen extends StatefulWidget {
   State<NoteEditorScreen> createState() => _NoteEditorScreenState();
 }
 
+/// A `#token` under the caret, and the field it was read from: the body
+/// when [rowId] is null, otherwise the checklist row of that id.
+typedef _TokenAt = ({HashtagUnderCaret hashtag, String? rowId});
+
 class _NoteEditorScreenState extends State<NoteEditorScreen> {
   late final OpenNoteEditor _editor;
   late final _arrivals = PictureArrivals(widget.core);
@@ -156,6 +160,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     // the body taking the focus back puts a token under the caret too.
     _bodyFocus.addListener(_bodyChanged);
     _editor.body.addListener(_bodyChanged);
+    _editor.addListener(_rowsChanged);
     unawaited(_open());
   }
 
@@ -396,15 +401,28 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   // The `#` picker
   // -----------------------------------------------------------------
 
-  HashtagUnderCaret? get _hashtag {
-    if (!_editor.acceptsEdits || !_bodyFocus.hasFocus) {
+  /// The `#token` under the caret of the field holding the focus: the
+  /// body's, or on a checklist the focused row's — ticked or not, each
+  /// row has a field of its own.
+  _TokenAt? get _underCaret {
+    if (!_editor.acceptsEdits) {
       return null;
     }
-    final selection = _editor.body.selection;
+    if (_bodyFocus.hasFocus) {
+      final hashtag = _hashtagIn(_editor.body.value);
+      return hashtag == null ? null : (hashtag: hashtag, rowId: null);
+    }
+    final row = _editor.rows.focused;
+    final hashtag = row == null ? null : _hashtagIn(row.controller.value);
+    return hashtag == null ? null : (hashtag: hashtag, rowId: row!.id);
+  }
+
+  static HashtagUnderCaret? _hashtagIn(TextEditingValue value) {
+    final selection = value.selection;
     if (!selection.isCollapsed) {
       return null;
     }
-    return hashtagUnderCaret(_editor.body.text, selection.baseOffset);
+    return hashtagUnderCaret(value.text, selection.baseOffset);
   }
 
   /// The core is asked which labels a token matches each time the token
@@ -413,7 +431,18 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// folds accents, and a fold here would be a second one.
   void _bodyChanged() {
     _redraw();
-    final token = _hashtag?.token;
+    _askWhenTheTokenChanged();
+  }
+
+  /// A row's text, caret or focus changing reaches the screen as the
+  /// editor's notification, which redraws it; the focus moving from one
+  /// row to another is one too (`OpenNoteEditor`'s rows' focus).
+  void _rowsChanged() {
+    if (_editor.showsCheckboxes) _askWhenTheTokenChanged();
+  }
+
+  void _askWhenTheTokenChanged() {
+    final token = _underCaret?.hashtag.token;
     if (token == null || token == _askedFor) return;
     unawaited(_askAbout(token));
   }
@@ -433,31 +462,27 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// `Create "<typed>"`: the name goes to the core as typed, and
   /// whether it is a label already is the core's answer. A name in use
   /// ends on the label that holds it, as the old client's did.
-  Future<void> _create(String name, HashtagUnderCaret hashtag) =>
-      _label(hashtag, () async {
-        try {
-          return await _editor.createLabel(name);
-        } on CoreRefused catch (refused) {
-          if (refused.failure case Failure_LabelNameInUse(:final labelId)) {
-            return labelId;
-          }
-          rethrow;
-        } finally {
-          unawaited(_reaskForTheToken());
-        }
-      });
+  Future<void> _create(String name, _TokenAt typed) => _label(typed, () async {
+    try {
+      return await _editor.createLabel(name);
+    } on CoreRefused catch (refused) {
+      if (refused.failure case Failure_LabelNameInUse(:final labelId)) {
+        return labelId;
+      }
+      rethrow;
+    } finally {
+      unawaited(_reaskForTheToken());
+    }
+  });
 
-  Future<void> _pick(Label label, HashtagUnderCaret hashtag) =>
-      _label(hashtag, () async => label.id);
+  Future<void> _pick(Label label, _TokenAt typed) =>
+      _label(typed, () async => label.id);
 
   /// Every tap on the `#` picker ends here: in the label on the note
-  /// and the `#token` off the body, or in one sentence with the token
-  /// left where it was typed. A note locked meanwhile takes neither;
-  /// the lock has said why.
-  Future<void> _label(
-    HashtagUnderCaret hashtag,
-    Future<String> Function() labelId,
-  ) async {
+  /// and the `#token` off the field it was typed in, or in one sentence
+  /// with the token left where it was typed. A note locked meanwhile
+  /// takes neither; the lock has said why.
+  Future<void> _label(_TokenAt typed, Future<String> Function() labelId) async {
     final String? sentence;
     try {
       final id = await labelId();
@@ -473,23 +498,37 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       return;
     }
     if (sentence == null) {
-      _takeOff(hashtag);
+      _takeOff(typed);
     } else {
       _say(sentence);
     }
   }
 
-  /// Takes the `#token` off the body, if it still reads as it was typed.
+  /// Takes the `#token` off the field it was typed in, if that field
+  /// still reads it as it was typed.
   ///
   /// The field is written the way the platform would write it, so the
-  /// delete goes to the core down the same path a backspace does.
-  void _takeOff(HashtagUnderCaret hashtag) {
+  /// delete goes to the core down the same path a backspace does. A row
+  /// is looked up by its id now, not the field the tap saw: a create is
+  /// out for a round trip, in which the row can be redrawn, moved by
+  /// another device's edit, or deleted — and then nothing is taken off.
+  void _takeOff(_TokenAt typed) {
     if (!mounted) return;
-    final text = _editor.body.text;
-    final typed = '#${hashtag.token}';
-    if (!text.startsWith(typed, hashtag.start)) return;
-    _editor.body.value = TextEditingValue(
-      text: text.replaceRange(hashtag.start, hashtag.start + typed.length, ''),
+    final rowId = typed.rowId;
+    final field = rowId == null
+        ? _editor.body
+        : _editor.rows.drawing(rowId)?.controller;
+    if (field == null) return;
+    final hashtag = typed.hashtag;
+    final text = field.text;
+    final spelled = '#${hashtag.token}';
+    if (!text.startsWith(spelled, hashtag.start)) return;
+    field.value = TextEditingValue(
+      text: text.replaceRange(
+        hashtag.start,
+        hashtag.start + spelled.length,
+        '',
+      ),
       selection: TextSelection.collapsed(offset: hashtag.start),
     );
   }
@@ -560,7 +599,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// focus still in the sheet, as soon as the body takes it back.
   Future<void> _reaskForTheToken() async {
     _askedFor = null;
-    final token = _hashtag?.token;
+    final token = _underCaret?.hashtag.token;
     if (token != null) await _askAbout(token);
   }
 
@@ -655,7 +694,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     required Color? fill,
     required Color? control,
   }) {
-    final hashtag = _hashtag;
+    final typed = _underCaret;
     final readOnly = !_editable;
     final note = SingleChildScrollView(
       child: Column(
@@ -713,12 +752,12 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                     focusNode: _bodyFocus,
                     readOnly: readOnly,
                   ),
-                if (hashtag != null)
+                if (typed != null)
                   InlineLabelPicker(
-                    token: hashtag.token,
+                    token: typed.hashtag.token,
                     labels: _pickerRows,
-                    onCreate: (name) => unawaited(_create(name, hashtag)),
-                    onPick: (label) => unawaited(_pick(label, hashtag)),
+                    onCreate: (name) => unawaited(_create(name, typed)),
+                    onPick: (label) => unawaited(_pick(label, typed)),
                   ),
                 NoteLabelChips(
                   labels: _editor.labels,

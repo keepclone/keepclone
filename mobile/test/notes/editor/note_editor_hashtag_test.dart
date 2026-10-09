@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart' hide Card;
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/editor/note_editor_screen.dart';
+import 'package:keepclone/notes/editor/widgets/inline_label_picker.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
@@ -28,6 +29,12 @@ const _zurich = Label(
 );
 const _azure = Label(id: 'l-azure', name: 'Azure', trashed: false, aliases: []);
 const _zug = Label(id: 'l-zug', name: 'Zug', trashed: false, aliases: []);
+const _groceries = Label(
+  id: 'l-groceries',
+  name: 'Groceries',
+  trashed: false,
+  aliases: [],
+);
 
 /// The titles of the picker's rows, top to bottom.
 List<String> _rows(WidgetTester tester) => [
@@ -39,6 +46,11 @@ List<String> _asked(FakeCoreClient client, {int from = 0}) => [
   for (final command
       in client.commands.skip(from).whereType<Command_LabelsMatching>())
     command.query,
+];
+
+List<Operation> _edits(FakeCoreClient client, {int from = 0}) => [
+  for (final command in client.commands.skip(from).whereType<Command_Edit>())
+    command.operation,
 ];
 
 void main() {
@@ -319,6 +331,157 @@ void main() {
     check(added.single.labelId).equals('made');
     check(_bodyField(tester).controller!.text).equals('eggs milk #gym');
   });
+
+  group('in a checklist row', () {
+    testWidgets('a token typed in an item is asked of the core, and its '
+        'answer is drawn under the create row', (tester) async {
+      final account = _Account(onFile: [_groceries, _work])
+        ..items = [_item('a', 'milk'), _item('b', 'eggs')];
+      await _pump(tester, account);
+
+      await _typeInRow(tester, account, 'b', 'eggs #gro');
+
+      check(_asked(account.client)).deepEquals(['gro']);
+      check(_rows(tester)).deepEquals(['Create "gro"', 'Groceries']);
+    });
+
+    testWidgets('a token typed in a ticked item is offered as in an '
+        'unticked one', (tester) async {
+      final account = _Account(onFile: [_groceries])
+        ..items = [_item('a', 'milk'), _item('b', 'eggs', ticked: true)];
+      await _pump(tester, account);
+
+      await _typeInRow(tester, account, 'b', 'eggs #gro');
+
+      check(_asked(account.client)).deepEquals(['gro']);
+      check(_rows(tester)).deepEquals(['Create "gro"', 'Groceries']);
+    });
+
+    testWidgets('a pick puts the label on the note and takes the token off '
+        'that item, as an edit, and off no other', (tester) async {
+      final account = _Account(onFile: [_groceries])
+        ..items = [_item('a', 'eggs #gro'), _item('b', 'milk')];
+      await _pump(tester, account);
+      await _typeInRow(tester, account, 'b', 'milk #gro');
+      final from = account.client.commands.length;
+
+      await tester.tap(find.byKey(const Key('pick-l-groceries')));
+      await tester.pumpAndSettle();
+
+      final added = account.client.commands.whereType<Command_AddLabel>();
+      check(added.single.labelId).equals('l-groceries');
+      check(
+        _edits(account.client, from: from),
+      ).deepEquals([const Operation.deleteText(at: 15, end: 19)]);
+      check(_rowTexts(tester)).deepEquals(['eggs #gro', 'milk ']);
+    });
+
+    testWidgets('a create in use ends on the label holding the name, and '
+        'the token comes off the item', (tester) async {
+      final account = _Account(onFile: [_groceries])
+        ..items = [_item('a', 'milk')]
+        ..createAnswers = const Reply.refused(
+          failure: Failure.labelNameInUse(
+            name: 'groceries',
+            labelId: 'l-groceries',
+          ),
+        );
+      await _pump(tester, account);
+      await _typeInRow(tester, account, 'a', 'milk #groceries');
+
+      await tester.tap(find.text('Create "groceries"'));
+      await tester.pumpAndSettle();
+
+      final added = account.client.commands.whereType<Command_AddLabel>();
+      check(added.single.labelId).equals('l-groceries');
+      check(_rowTexts(tester)).deepEquals(['milk ']);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('a create refused otherwise is said, and the item keeps '
+        'its token, with no edit sent', (tester) async {
+      final account = _Account(onFile: [_groceries])
+        ..items = [_item('a', 'milk')]
+        ..createAnswers = const Reply.refused(failure: Failure.signedOut());
+      await _pump(tester, account);
+      await _typeInRow(tester, account, 'a', 'milk #gym');
+      final from = account.client.commands.length;
+
+      await tester.tap(find.text('Create "gym"'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('This device is no longer signed in to the account.'),
+        findsOneWidget,
+      );
+      check(_rowTexts(tester)).deepEquals(['milk #gym']);
+      check(account.client.commands.whereType<Command_AddLabel>()).isEmpty();
+      check(_edits(account.client, from: from)).isEmpty();
+    });
+
+    testWidgets('the focus moving on to an item with no token under its '
+        'caret closes the picker', (tester) async {
+      final account = _Account(onFile: [_groceries, _work])
+        ..items = [
+          _item('a', 'milk'),
+          _item('b', 'bread #wo'),
+          _item('c', 'eggs'),
+        ];
+      await _pump(tester, account);
+      await _typeInRow(tester, account, 'a', 'milk #gro');
+      await tester.showKeyboard(_rowField('bread #wo'));
+      await tester.pumpAndSettle();
+      final drawnBefore = find.byType(InlineLabelPicker).evaluate().length;
+
+      await tester.showKeyboard(_rowField('eggs'));
+      await tester.pumpAndSettle();
+
+      check(drawnBefore).equals(1);
+      expect(find.byType(InlineLabelPicker), findsNothing);
+    });
+
+    testWidgets('the focus moving on to an item with a token under its '
+        'caret asks about that token and draws its answer', (tester) async {
+      final account = _Account(onFile: [_groceries, _work])
+        ..items = [
+          _item('a', 'milk'),
+          _item('b', 'bread'),
+          _item('c', 'eggs #wo'),
+        ];
+      await _pump(tester, account);
+      await _typeInRow(tester, account, 'a', 'milk #gro');
+      await tester.showKeyboard(_rowField('bread'));
+      await tester.pumpAndSettle();
+
+      await tester.showKeyboard(_rowField('eggs #wo'));
+      await tester.pumpAndSettle();
+
+      check(_asked(account.client)).deepEquals(['gro', 'wo']);
+      check(_rows(tester)).deepEquals(['Create "wo"', 'Work']);
+    });
+
+    testWidgets('an item another device deleted while a create was out '
+        'gets the label on the note, and no other item changes', (
+      tester,
+    ) async {
+      final account = _Account(onFile: [_work])
+        ..items = [_item('a', 'eggs'), _item('b', 'milk #gym')];
+      final core = _CreateHeld(account.client);
+      await _pumpOver(tester, account, core);
+      await _typeInRow(tester, account, 'a', 'eggs #gym');
+      await tester.tap(find.text('Create "gym"'));
+      await tester.pump();
+
+      account.itemsElsewhere([_item('b', 'milk #gym')]);
+      await tester.pumpAndSettle();
+      core.answerTheCreate();
+      await tester.pumpAndSettle();
+
+      final added = account.client.commands.whereType<Command_AddLabel>();
+      check(added.single.labelId).equals('made');
+      check(_rowTexts(tester)).deepEquals(['milk #gym']);
+    });
+  });
 }
 
 Future<void> _pump(WidgetTester tester, _Account account) => CoreHarness(
@@ -356,6 +519,43 @@ Future<void> _typeInTheBody(
 TextField _bodyField(WidgetTester tester) =>
     tester.widgetList<TextField>(find.byType(TextField)).last;
 
+/// One checklist item: the row's id, its text, and whether it is ticked.
+typedef _Item = ({String id, String text, bool ticked});
+
+_Item _item(String id, String text, {bool ticked = false}) =>
+    (id: id, text: text, ticked: ticked);
+
+/// The item field showing `text` now.
+Finder _rowField(String text) => find.byWidgetPredicate(
+  (widget) => widget is TextField && widget.controller?.text == text,
+);
+
+/// Types `text` into the item `id`, and has the core hold it as typed.
+Future<void> _typeInRow(
+  WidgetTester tester,
+  _Account account,
+  String id,
+  String text,
+) async {
+  final items = account.items!;
+  final field = _rowField(items.firstWhere((item) => item.id == id).text);
+  account.items = [
+    for (final item in items)
+      item.id == id ? _item(id, text, ticked: item.ticked) : item,
+  ];
+  await tester.tap(field);
+  await tester.pump();
+  await tester.enterText(field, text);
+  await tester.pumpAndSettle();
+}
+
+/// The items' texts as drawn, unticked first; the title's field, drawn
+/// above them, is left out.
+List<String> _rowTexts(WidgetTester tester) => [
+  for (final field in tester.widgetList<TextField>(find.byType(TextField)))
+    field.controller!.text,
+].skip(1).toList();
+
 /// The account's labels and the one note, as the core answers them.
 final class _Account {
   _Account({required this.onFile, this.matching = const {}}) {
@@ -378,6 +578,10 @@ final class _Account {
   /// What the note reads as; the test sets it to what it types.
   String body = 'milk ';
 
+  /// The note's items while it is a checklist, in line order; null
+  /// while it is a text note reading as [body].
+  List<_Item>? items;
+
   /// What `CreateLabel` answers; a new label under `made` when unset.
   Reply? createAnswers;
 
@@ -389,6 +593,12 @@ final class _Account {
   /// What a pass that pulled another device's trash raises.
   void trashElsewhere() {
     _trashedAt = 1;
+    client.raise(_remoteChange);
+  }
+
+  /// What a pass that pulled another device's edit of the items raises.
+  void itemsElsewhere(List<_Item> next) {
+    items = next;
     client.raise(_remoteChange);
   }
 
@@ -404,9 +614,7 @@ final class _Account {
   );
 
   Reply _answer(Command command) => switch (command) {
-    Command_Note() => Reply.noteRead(
-      note: noteSaying(body, trashedAt: _trashedAt),
-    ),
+    Command_Note() => Reply.noteRead(note: _read()),
     Command_Edit() => const Reply.edited(
       changed: true,
       automatic: false,
@@ -419,6 +627,23 @@ final class _Account {
     Command_AddLabel() => _added(),
     _ => const Reply.done(),
   };
+
+  Note _read() {
+    final items = this.items;
+    if (items == null) return noteSaying(body, trashedAt: _trashedAt);
+    return checklistOf(
+      [for (final item in items) lineSaying(item.text, checked: item.ticked)],
+      unchecked: [
+        for (final (line, item) in items.indexed)
+          if (!item.ticked) rowOf(line, id: item.id),
+      ],
+      checked: [
+        for (final (line, item) in items.indexed)
+          if (item.ticked) rowOf(line, id: item.id),
+      ],
+      trashedAt: _trashedAt,
+    );
+  }
 
   Reply _matched(String query) {
     if (matchingRefused case final refusal?) {

@@ -1811,15 +1811,19 @@ class OpenNoteEditor extends ChangeNotifier {
   /// A row taking the focus from another is a caret move, even when the
   /// tap lands on the offset that row already had and so reports no
   /// value at all. Without it two items typed in turn undo as one.
+  ///
+  /// The listeners hear of every row gaining or losing the focus: the
+  /// focus moving between two rows reaches no `Focus` around them, and
+  /// the `#` picker reads the token in the row holding it.
   void _rowFocused(RowField row) {
-    if (!row.focusNode.hasFocus ||
-        !acceptsEdits ||
-        _closed ||
-        row == _caretRow) {
-      return;
+    if (row.focusNode.hasFocus &&
+        acceptsEdits &&
+        !_closed &&
+        row != _caretRow) {
+      _caretRow = row;
+      _rowCaretMoved(row);
     }
-    _caretRow = row;
-    _rowCaretMoved(row);
+    _notify();
   }
 
   /// A tap on another row reports twice — the focus, then the selection

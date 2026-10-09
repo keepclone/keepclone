@@ -1768,8 +1768,8 @@ drawn at their new level, and the composing row is not touched.
 
 ## The `#` picker decides no name's sameness
 
-A `#` opening a word in the body offers `Create "<typed>"` first, for
-every token, and under it the labels the core's `LabelsMatching`
+A `#` opening a word in the body, or in a checklist row, offers
+`Create "<typed>"` first, for every token, and under it the labels the core's `LabelsMatching`
 answers for the token: the active ones whose name contains it, case,
 accents and `ß` ignored by `name_order`'s fold, so `#zurich` offers
 "Zürich". That is a search and nothing more; whether `work` is the name
@@ -1778,9 +1778,13 @@ fold (`ß` as `ss`, case folded, accents kept), and a lower-casing here
 would offer or hide the row by another rule.
 
 ```yaml
+read from: the field holding the focus, at its collapsed caret: the
+           body's, or on a checklist the focused row's, ticked or not;
+           a greyed context row has no field and offers nothing
 asked:     each time the token under the caret changes, the body
-           taking the focus back included; nothing before a `#` is
-           under the caret, and a bare `#` asks for every label
+           taking the focus back and the focus moving to another row
+           included; nothing before a `#` is under the caret, and a
+           bare `#` asks for every label
 drawn:     the answer as given, in its order, under the Create row,
            which is drawn from the token alone and waits for nothing
 while out: the rows last drawn stay; an answer a later ask overtook
@@ -1806,10 +1810,39 @@ locked while a create was out: no AddLabel; the token stays, and the
 ```
 
 The token comes off only after the core took the label, so a refusal
-has nothing to put back; it comes off only if the body still spells it
-where it was. A create is out for a round trip, and another device's
-edit can move the token meanwhile: the offset the tap saw then names
-other text, which a delete by offset alone would take instead.
+has nothing to put back; it comes off only if the field it was typed in
+still spells it where it was. A create is out for a round trip, and
+another device's edit can move the token meanwhile: the offset the tap
+saw then names other text, which a delete by offset alone would take
+instead. A row is found again by its id, never by its line or by the
+field the tap saw: the row may have moved, been redrawn or been
+deleted, and a deleted row takes nothing off any other. The token
+comes off through the field's controller, so a row's delete reaches
+the core down the row's keystroke path, as a backspace there would.
+
+The picker stays in the body's slot, under the whole checklist, so on
+a long list it is drawn below the ticked section. Where it is drawn is
+`B044`'s to settle, for the body and the rows alike.
+
+### The focus moving between two rows is said by the editor, not by a `Focus`
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/note_editor_screen.dart
+    - mobile/lib/notes/editor/open_note_editor.dart
+```
+
+Flutter notifies only the focus nodes whose focus changed: those on
+one side of the move and not the other. The `Focus` the screen keeps
+around the rows (`_rowsFocus`) is an ancestor of both rows, so it hears
+nothing when the focus goes from one row to the next. The screen learns
+of it because the editor notifies its listeners whenever a row gains
+or loses the focus (`_rowFocused`). Leaning on the `CaretMoved` that
+the move sends is not enough: its answer notifies, but a second move
+with nothing typed between sends no `CaretMoved`, and a core that does
+not answer notifies nothing. Without the notification the picker keeps
+offering the token of a row the person has left.
 
 ## Where the rules are not
 
