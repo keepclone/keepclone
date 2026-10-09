@@ -16,10 +16,12 @@ mod support;
 mod two_devices;
 
 use keepclone_core::application::{
-    Answering, Command, CoreEvent, Failure, NoteLayout, Reply, ViewFilter,
-    ViewSort,
+    Answering, Command, CoreEvent, Device, Failure, NoteLayout, Reply,
+    ViewFilter, ViewSort,
 };
-use keepclone_core::{Application, Enrolment, KEYRING_ENTRY, Storage};
+use keepclone_core::{
+    Application, DEVICE_ID_KEY, Enrolment, KEYRING_ENTRY, Storage,
+};
 use keepclone_crypto::keyring::Keyring;
 use support::{FakeSecureStore, TemporaryDatabase, temporary_database};
 use two_devices::{
@@ -1116,6 +1118,105 @@ fn a_device_revoked_by_mistake_is_refused_and_nothing_is_revoked() {
     );
 }
 
+/// **This device is the row carrying the id its database holds.** A
+/// server that flags another row `current` draws this device as one to
+/// remove; the core refuses all the same, and the list keeps the
+/// server's word.
+#[test]
+fn this_device_is_refused_even_where_the_server_flags_another() {
+    let server = FakeServer::new();
+    let clock = ManualClock::new();
+    let first = Installation::first(&server);
+    let second = Installation::beside(&first);
+    server.flag_as_current(&second.own_device_id().unwrap());
+    let mut shell = first.shell(&clock);
+    let ours = listed_row(&mut shell, &first.own_device_id().unwrap());
+    assert!(!ours.current, "the list keeps the server's wrong flag");
+
+    let reply = send(
+        &mut shell,
+        Command::RevokeDevice {
+            device_row_id: ours.id.clone(),
+        },
+    );
+
+    assert_eq!(
+        reply,
+        Reply::Refused {
+            failure: Failure::ThisDeviceCannotBeRevoked
+        }
+    );
+    assert_eq!(listed_devices(&mut shell).len(), 2, "nothing was revoked");
+}
+
+/// The other half of the flag not deciding: another device the server
+/// flags as the one asking is revoked like any other.
+#[test]
+fn another_device_the_server_flags_as_this_one_is_revoked() {
+    let server = FakeServer::new();
+    let clock = ManualClock::new();
+    let first = Installation::first(&server);
+    let second = Installation::beside(&first);
+    server.flag_as_current(&second.own_device_id().unwrap());
+    let mut shell = first.shell(&clock);
+    let theirs = listed_row(&mut shell, &second.own_device_id().unwrap());
+    assert!(theirs.current, "the list keeps the server's wrong flag");
+
+    let reply = send(
+        &mut shell,
+        Command::RevokeDevice {
+            device_row_id: theirs.id.clone(),
+        },
+    );
+
+    assert_eq!(reply, Reply::Done);
+    let left: Vec<String> = listed_devices(&mut shell)
+        .into_iter()
+        .map(|row| row.device_id)
+        .collect();
+    assert_eq!(left, vec![first.own_device_id().unwrap()]);
+}
+
+/// **A database that holds no id of its own falls back on the flag.**
+/// A move onto this account from another, without a sign-out, clears
+/// the id and puts none back; the server's word is the only one left.
+#[test]
+fn a_database_holding_no_id_refuses_the_row_the_server_flags_current() {
+    let server = FakeServer::new();
+    let clock = ManualClock::new();
+    let first = Installation::first(&server);
+    let moved = Installation::moved_beside(&first);
+    assert_eq!(moved.own_device_id(), None, "the move left no id");
+    let mut shell = moved.shell(&clock);
+    let flagged = listed_devices(&mut shell)
+        .into_iter()
+        .find(|row| row.current)
+        .unwrap();
+
+    let reply = send(
+        &mut shell,
+        Command::RevokeDevice {
+            device_row_id: flagged.id.clone(),
+        },
+    );
+
+    assert_eq!(
+        reply,
+        Reply::Refused {
+            failure: Failure::ThisDeviceCannotBeRevoked
+        }
+    );
+    assert_eq!(listed_devices(&mut shell).len(), 2, "nothing was revoked");
+}
+
+/// The listed row carrying `device_id`.
+fn listed_row(shell: &mut Shell, device_id: &str) -> Device {
+    listed_devices(shell)
+        .into_iter()
+        .find(|row| row.device_id == device_id)
+        .unwrap()
+}
+
 /// Both of a revocation's calls wait at the network without holding the
 /// core, the list and the delete: a command sent while each is out is
 /// answered, and the revocation's own reply comes with the second.
@@ -1319,6 +1420,24 @@ impl Installation {
         };
         installation.enrol(&recovery_code(&first.secrets));
         installation
+    }
+
+    /// Another device of the same account, whose database held another
+    /// account and joins this one without a sign-out between.
+    fn moved_beside(first: &Installation) -> Self {
+        let elsewhere = Self::first(&FakeServer::new());
+        let installation = Self {
+            server: first.server.clone(),
+            ..elsewhere
+        };
+        installation.enrol(&recovery_code(&first.secrets));
+        installation
+    }
+
+    /// The id this device's database holds, as enrolment wrote it.
+    fn own_device_id(&self) -> Option<String> {
+        let storage = Storage::open(self.database.path()).unwrap();
+        storage.meta_get(DEVICE_ID_KEY).unwrap()
     }
 
     /// Enrols this database, minting the key it uses. The device id is

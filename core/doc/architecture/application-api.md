@@ -2372,7 +2372,13 @@ a shell one of them would make it guess.
 `ThisDeviceCannotBeRevoked`. Signing this device out empties this
 database and keeps the notes — a different act, with a different
 warning, and `F111`'s path through `Enrolment::sign_out`. Keep's own
-list words the two differently for the same reason.
+list words the two differently for the same reason. The core knows its
+own row by the `device_id` its database holds, not by the server's
+`current` flag, so a server that flags the wrong row neither lets this
+device revoke itself nor stops a revoke of another. The flag decides
+only on a database that holds no id: one that moved onto this account
+from another without a sign-out. A row's `current` stays the server's
+word, which is what a shell draws "Sign out" or "Remove" from.
 
 **A revoke reads the list before it sends anything**, so a row the
 account does not hold is `NoSuchDevice` and nothing was revoked on the

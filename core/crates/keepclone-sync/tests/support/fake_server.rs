@@ -177,6 +177,9 @@ struct Account {
     /// been: a device whose upload landed and whose answer was lost.
     lose_next_adoption_answer: bool,
     revoked_tokens: Vec<String>,
+    /// The device id the device list flags `current`, whoever asks: a
+    /// server that answers the flag wrongly. `None` flags the caller.
+    flagged_current: Option<String>,
 }
 
 #[derive(Clone)]
@@ -263,6 +266,14 @@ impl FakeServer {
             .iter()
             .map(|device| device.device_id.clone())
             .collect()
+    }
+
+    /// The device list flags the device enrolled as `device_id` as the
+    /// one asking, and no other, whichever device asks: a server that
+    /// answers `current` wrongly.
+    pub fn flag_as_current(&self, device_id: &str) {
+        self.0.borrow_mut().account.flagged_current =
+            Some(device_id.to_owned());
     }
 
     /// The server stops accepting `token`, as a revocation does.
@@ -933,7 +944,10 @@ impl Account {
                     "device_id": device.device_id,
                     "created_at": "2026-09-20T10:00:00Z",
                     "last_seen_at": "2026-09-20T10:00:00Z",
-                    "current": Some(device.token.as_str()) == bearer,
+                    "current": match &self.flagged_current {
+                        Some(flagged) => *flagged == device.device_id,
+                        None => Some(device.token.as_str()) == bearer,
+                    },
                 })
             })
             .collect();

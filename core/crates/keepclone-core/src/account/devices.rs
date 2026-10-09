@@ -11,6 +11,7 @@ use keepclone_sync::{Clock, Http, Method, Request};
 use super::keys::read;
 use super::{Account, AccountError};
 use crate::api::{ApiKeyRow, DEVICES_PATH, DeviceRow, KEYS_PATH, MintedKey};
+use crate::device::DEVICE_ID_KEY;
 use crate::secret::SecretString;
 
 /// One device on the account, as a list shows it.
@@ -26,7 +27,9 @@ pub struct DeviceListing {
     /// When it enrolled, as the server timestamps it.
     pub created_at: String,
     pub last_seen_at: String,
-    /// Whether this is the device asking.
+    /// Whether this is the device asking, as the server says. A shell
+    /// draws the row from it; the refusal to revoke this device does not
+    /// rest on it while this database holds an id of its own.
     pub current: bool,
 }
 
@@ -86,6 +89,15 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
                 current: row.current,
             })
             .collect())
+    }
+
+    /// The id this device enrolled on the account under, as its database
+    /// holds it. `None` on a database that moved here from another
+    /// account without a sign-out: the move's clear took the id and put
+    /// none back. Read and never minted, since a minted id is one the
+    /// account does not list.
+    pub(crate) fn own_device_id(&self) -> Result<Option<String>, AccountError> {
+        Ok(self.engine.meta(DEVICE_ID_KEY)?)
     }
 
     /// Signs a device out for good, by the row id its listing carries.

@@ -37,7 +37,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// **The device that is asking cannot revoke itself.** Signing this
     /// device out empties this database and keeps the notes, which is a
     /// different act with a different warning; revoking is about the
-    /// other devices on the list. The list is read first, so a row the
+    /// other devices on the list. Which row is this device's is the
+    /// core's own answer, by the id it holds, and not the server's flag
+    /// (`is_this_device`). The list is read first, so a row the
     /// account does not hold is answered rather than sent — and nothing
     /// is revoked on the way to finding that out. A row revoked elsewhere
     /// between the two calls answers the second one's 404, as
@@ -56,10 +58,26 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 device_row_id: device_row_id.to_owned(),
             });
         };
-        if listing.current {
+        if self.is_this_device(listing)? {
             return Err(Failure::ThisDeviceCannotBeRevoked);
         }
         Ok(self.account.revoke_device_request(device_row_id))
+    }
+
+    /// Whether `listing` is the device asking: the row carrying the id
+    /// this database holds, whatever the server flags.
+    ///
+    /// **The server's `current` decides only where no id is held**, on
+    /// a database that moved here from another account without a
+    /// sign-out. Read beside the id, the flag would let a wrong server
+    /// stop a revoke of another device; it is the only word left where
+    /// the id is gone.
+    fn is_this_device(&self, listing: &DeviceListing) -> Result<bool, Failure> {
+        let held = self.account.own_device_id().map_err(refusal)?;
+        Ok(match held {
+            Some(own) => own == listing.device_id,
+            None => listing.current,
+        })
     }
 }
 
