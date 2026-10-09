@@ -36,7 +36,8 @@ abstract final class NoteCardGeometry {
   static const titleGap = 4.0;
 
   /// Between the preview and the label strip. There only when there is a
-  /// strip — which is labels, or something on the note to play.
+  /// strip — which is labels, something on the note to play, or a copy
+  /// mark.
   static const labelStripGap = 8.0;
 
   /// How many rows of a note's collage this card draws, and therefore
@@ -46,8 +47,8 @@ abstract final class NoteCardGeometry {
   /// which is Keep's own answer.
   static const attachmentGridRows = 2;
 
-  /// The round play icon's box, which is the strip's leading entry on a
-  /// note holding something that is not a picture.
+  /// The round play icon's box, which leads the strip, after any copy
+  /// chip, on a note holding something that is not a picture.
   ///
   /// Under a chip's height at every text scale, so it never sets the
   /// height of a run it shares with one. It does not grow with the
@@ -143,11 +144,24 @@ abstract final class NoteCardGeometry {
     final hidden = labels.length - maxLabelEntries + 1;
     return [...shown, 'and $hidden more'];
   }
+
+  /// What the copy chip says, which is the strip's first entry while
+  /// the core answers a mark (ADR-0027), and is measured as a label
+  /// chip with these words would be. It is outside [maxLabelEntries]:
+  /// the mark is a fact about the note, not one of its labels.
+  ///
+  /// Keep has no kept copies, so nothing here is Keep's wording. One
+  /// phrase per side and none per cause: a card only has to tell the
+  /// two notes apart, and the editor says why.
+  static String copyNoticeWords(core.CardCopyNotice notice) => switch (notice) {
+    core.CardCopyNotice.keptCopy => 'Kept copy',
+    core.CardCopyNotice.hasKeptCopy => 'Has a kept copy',
+  };
 }
 
 /// A note's card in the list: the space its pictures take, a title, the
-/// note's own text as the editor renders it, and up to three of its
-/// labels.
+/// note's own text as the editor renders it, up to three of its labels,
+/// and a chip while it is a kept copy or has one.
 ///
 /// **That is everything it shows.** It carries no control to pin or
 /// archive the note, and says nothing about either state: both are the
@@ -384,9 +398,13 @@ class _TextRows extends StatelessWidget {
         ),
         const SizedBox(height: NoteCardGeometry.titleGap),
         CardPreviewView(plan: preview),
-        if (card.labels.isNotEmpty || plays) ...[
+        if (card.labels.isNotEmpty || plays || card.copyNotice != null) ...[
           const SizedBox(height: NoteCardGeometry.labelStripGap),
-          _LabelStrip(labels: card.labels, plays: plays),
+          _LabelStrip(
+            labels: card.labels,
+            plays: plays,
+            copyNotice: card.copyNotice,
+          ),
         ],
       ],
     );
@@ -450,18 +468,27 @@ class ReservedAttachmentBoxes extends StatelessWidget {
 /// **The strip clears `canvasColor`**, because a `Chip` paints an opaque
 /// one behind itself whatever its own `backgroundColor` says — grey
 /// blobs over a coloured card. Nothing here is a control, so nothing
-/// here has a fill to justify.
+/// here has a fill to justify but the copy chip, whose fill is what
+/// tells it from a label.
 class _LabelStrip extends StatelessWidget {
-  const _LabelStrip({required this.labels, required this.plays});
+  const _LabelStrip({
+    required this.labels,
+    required this.plays,
+    required this.copyNotice,
+  });
 
   final List<String> labels;
 
   /// Whether the note holds something the collage does not draw, which
-  /// the strip leads with one play icon for.
+  /// the strip shows one play icon for, after any copy chip.
   final bool plays;
+
+  /// The core's copy mark, which leads the strip as a filled chip.
+  final core.CardCopyNotice? copyNotice;
 
   @override
   Widget build(BuildContext context) {
+    final copyNotice = this.copyNotice;
     return Theme(
       data: Theme.of(context).copyWith(canvasColor: Colors.transparent),
       child: Wrap(
@@ -469,10 +496,46 @@ class _LabelStrip extends StatelessWidget {
         runSpacing: NoteCardGeometry.labelGap,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
+          if (copyNotice != null) _CopyChip(notice: copyNotice),
           if (plays) const _PlayIcon(),
           for (final entry in NoteCardGeometry.labelStripEntries(labels))
             _LabelChip(text: entry),
         ],
+      ),
+    );
+  }
+}
+
+/// Says the note is a kept copy, or has one, while the copy's notice
+/// stands (ADR-0027).
+///
+/// **A label chip's box, filled.** Its outline is drawn in the fill's own
+/// colour at a label chip's width, so `NoteCardGeometry.labelChipSize`
+/// predicts it as it does a label; the fill is what tells it from the
+/// outlined labels beside it. Not a control, as no chip here is: a tap
+/// opens the note, and the editor is where the copy is explained.
+class _CopyChip extends StatelessWidget {
+  const _CopyChip({required this.notice});
+
+  final core.CardCopyNotice notice;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final fill = theme.colorScheme.secondaryContainer;
+    return Chip(
+      label: Text(NoteCardGeometry.copyNoticeWords(notice)),
+      labelStyle: theme.textTheme.labelMedium?.copyWith(
+        color: theme.colorScheme.onSecondaryContainer,
+      ),
+      backgroundColor: fill,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: NoteCardGeometry.labelChipDensity,
+      padding: NoteCardGeometry.labelChipPadding,
+      labelPadding: NoteCardGeometry.labelChipLabelPadding,
+      side: BorderSide(
+        color: fill,
+        width: NoteCardGeometry.labelChipBorderWidth,
       ),
     );
   }

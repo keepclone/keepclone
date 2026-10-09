@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'messages.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What every device on the account reads.
 class AccountSettings {
@@ -117,6 +117,11 @@ class Card {
   /// Empty rather than absent on a note holding no picture.
   final List<CardAttachment> attachments;
 
+  /// What the card says about a copy this device kept, while that
+  /// copy's notice stands; `None` on every other note, and on every
+  /// note on a device that holds no notice (ADR-0027).
+  final CardCopyNotice? copyNotice;
+
   const Card({
     required this.id,
     required this.title,
@@ -127,6 +132,7 @@ class Card {
     required this.labels,
     required this.showsCheckboxes,
     required this.attachments,
+    this.copyNotice,
   });
 
   @override
@@ -139,7 +145,8 @@ class Card {
       colour.hashCode ^
       labels.hashCode ^
       showsCheckboxes.hashCode ^
-      attachments.hashCode;
+      attachments.hashCode ^
+      copyNotice.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -154,7 +161,8 @@ class Card {
           colour == other.colour &&
           labels == other.labels &&
           showsCheckboxes == other.showsCheckboxes &&
-          attachments == other.attachments;
+          attachments == other.attachments &&
+          copyNotice == other.copyNotice;
 }
 
 /// One picture or file on the note, as the collage plans it.
@@ -204,6 +212,21 @@ class CardAttachment {
           width == other.width &&
           height == other.height &&
           delivery == other.delivery;
+}
+
+/// Which side of a kept copy a card is (ADR-0027). The mark follows the
+/// notice and not the copy's own document: every answer to the review
+/// ends the notice, and with it both marks.
+///
+/// A note that is a kept copy and also the note of another notice is a
+/// [`CardCopyNotice::KeptCopy`]: one mark per card, and the copy is the
+/// one the person has to tell apart.
+enum CardCopyNotice {
+  /// The card is the copy a notice names.
+  keptCopy,
+
+  /// The card is the note a notice's copy was made from.
+  hasKeptCopy,
 }
 
 /// What the card draws of the note's body, already cut to what one card
@@ -826,6 +849,29 @@ sealed class Command with _$Command {
   /// second is, as [`Command::AttachmentBytes`] is.
   const factory Command.revokeDevice({required String deviceRowId}) =
       Command_RevokeDevice;
+}
+
+/// A kept copy as its editor draws it (ADR-0027).
+class CopyNotice {
+  final NoticeCause cause;
+
+  /// The note the copy was made from, while this device holds it, the
+  /// trash included; `None` once it is gone, which a copy kept because
+  /// the note was deleted elsewhere always is.
+  final String? noteId;
+
+  const CopyNotice({required this.cause, this.noteId});
+
+  @override
+  int get hashCode => cause.hashCode ^ noteId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CopyNotice &&
+          runtimeType == other.runtimeType &&
+          cause == other.cause &&
+          noteId == other.noteId;
 }
 
 @freezed
@@ -1537,6 +1583,12 @@ class Note {
   final bool canUndo;
   final bool canRedo;
 
+  /// Why this note is a kept copy and where the note it was made from
+  /// is, while the copy's notice stands on this device; `None` on every
+  /// other note. The note a copy was made from carries none here: only
+  /// its card says so.
+  final CopyNotice? copyNotice;
+
   const Note({
     required this.view,
     required this.title,
@@ -1553,6 +1605,7 @@ class Note {
     this.updatedAt,
     required this.canUndo,
     required this.canRedo,
+    this.copyNotice,
   });
 
   static Future<Note> default_() =>
@@ -1574,7 +1627,8 @@ class Note {
       colour.hashCode ^
       updatedAt.hashCode ^
       canUndo.hashCode ^
-      canRedo.hashCode;
+      canRedo.hashCode ^
+      copyNotice.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1595,7 +1649,8 @@ class Note {
           colour == other.colour &&
           updatedAt == other.updatedAt &&
           canUndo == other.canUndo &&
-          canRedo == other.canRedo;
+          canRedo == other.canRedo &&
+          copyNotice == other.copyNotice;
 }
 
 /// How the list lays its cards out: side by side, or one under another.

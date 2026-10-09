@@ -87,7 +87,8 @@
             "colour": null,
             "labels": [],
             "showsCheckboxes": false,
-            "attachments": []
+            "attachments": [],
+            "copyNotice": null
           }
         ]
       },
@@ -134,7 +135,8 @@
           "colour": null,
           "updatedAt": 1700000000,
           "canUndo": false,
-          "canRedo": false
+          "canRedo": false,
+          "copyNotice": null
         }
       },
       "events": []
@@ -201,7 +203,8 @@
           "colour": null,
           "updatedAt": 1700000000,
           "canUndo": false,
-          "canRedo": false
+          "canRedo": false,
+          "copyNotice": null
         }
       },
       "events": []

@@ -629,6 +629,8 @@ const _: fn() = || {
         let _: bool = Card.shows_checkboxes;
         let _: Vec<keepclone_core::application::messages::CardAttachment> =
             Card.attachments;
+        let _: Option<keepclone_core::application::messages::CardCopyNotice> =
+            Card.copy_notice;
     }
     {
         let CardAttachment =
@@ -742,6 +744,13 @@ let _: String = name;
 let _: String = name;
  },keepclone_core::application::messages::Command::RevokeDevice { device_row_id } => { let _: String = device_row_id;
  } }
+    {
+        let CopyNotice =
+            None::<keepclone_core::application::messages::CopyNotice>.unwrap();
+        let _: keepclone_core::application::messages::NoticeCause =
+            CopyNotice.cause;
+        let _: Option<String> = CopyNotice.note_id;
+    }
     match None::<keepclone_core::application::messages::CoreEvent>.unwrap() { keepclone_core::application::messages::CoreEvent::ViewChanged { view_id,from,to,origin } => { let _: String = view_id;
 let _: u32 = from;
 let _: u32 = to;
@@ -867,6 +876,8 @@ let _: i64 = most;
         let _: Option<i64> = Note.updated_at;
         let _: bool = Note.can_undo;
         let _: bool = Note.can_redo;
+        let _: Option<keepclone_core::application::messages::CopyNotice> =
+            Note.copy_notice;
     }
     {
         let NoteWithPicturesTooLarge = None::<
@@ -1615,6 +1626,9 @@ impl SseDecode for keepclone_core::application::messages::Card {
         let mut var_attachments = <Vec<
             keepclone_core::application::messages::CardAttachment,
         >>::sse_decode(deserializer);
+        let mut var_copyNotice = <Option<
+            keepclone_core::application::messages::CardCopyNotice,
+        >>::sse_decode(deserializer);
         return keepclone_core::application::messages::Card {
             id: var_id,
             title: var_title,
@@ -1625,6 +1639,7 @@ impl SseDecode for keepclone_core::application::messages::Card {
             labels: var_labels,
             shows_checkboxes: var_showsCheckboxes,
             attachments: var_attachments,
+            copy_notice: var_copyNotice,
         };
     }
 }
@@ -1650,6 +1665,20 @@ impl SseDecode for keepclone_core::application::messages::CardAttachment {
             width: var_width,
             height: var_height,
             delivery: var_delivery,
+        };
+    }
+}
+
+impl SseDecode for keepclone_core::application::messages::CardCopyNotice {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => keepclone_core::application::messages::CardCopyNotice::KeptCopy,
+1 => keepclone_core::application::messages::CardCopyNotice::HasKeptCopy,
+            _ => unreachable!("Invalid variant for CardCopyNotice: {}", inner),
         };
     }
 }
@@ -2030,6 +2059,23 @@ impl SseDecode for keepclone_core::application::messages::Command {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseDecode for keepclone_core::application::messages::CopyNotice {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut var_cause =
+            <keepclone_core::application::messages::NoticeCause>::sse_decode(
+                deserializer,
+            );
+        let mut var_noteId = <Option<String>>::sse_decode(deserializer);
+        return keepclone_core::application::messages::CopyNotice {
+            cause: var_cause,
+            note_id: var_noteId,
+        };
     }
 }
 
@@ -3058,6 +3104,9 @@ impl SseDecode for keepclone_core::application::messages::Note {
         let mut var_updatedAt = <Option<i64>>::sse_decode(deserializer);
         let mut var_canUndo = <bool>::sse_decode(deserializer);
         let mut var_canRedo = <bool>::sse_decode(deserializer);
+        let mut var_copyNotice = <Option<
+            keepclone_core::application::messages::CopyNotice,
+        >>::sse_decode(deserializer);
         return keepclone_core::application::messages::Note {
             view: var_view,
             title: var_title,
@@ -3074,6 +3123,7 @@ impl SseDecode for keepclone_core::application::messages::Note {
             updated_at: var_updatedAt,
             can_undo: var_canUndo,
             can_redo: var_canRedo,
+            copy_notice: var_copyNotice,
         };
     }
 }
@@ -3279,6 +3329,38 @@ impl SseDecode for Option<SecretString> {
     ) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<SecretString>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode
+    for Option<keepclone_core::application::messages::CardCopyNotice>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<keepclone_core::application::messages::CardCopyNotice>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<keepclone_core::application::messages::CopyNotice> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(
+                <keepclone_core::application::messages::CopyNotice>::sse_decode(
+                    deserializer,
+                ),
+            );
         } else {
             return None;
         }
@@ -4437,6 +4519,7 @@ impl flutter_rust_bridge::IntoDart
             self.0.labels.into_into_dart().into_dart(),
             self.0.shows_checkboxes.into_into_dart().into_dart(),
             self.0.attachments.into_into_dart().into_dart(),
+            self.0.copy_notice.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4484,6 +4567,33 @@ impl
     fn into_into_dart(
         self,
     ) -> FrbWrapper<keepclone_core::application::messages::CardAttachment> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::CardCopyNotice>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self.0 {
+                    keepclone_core::application::messages::CardCopyNotice::KeptCopy => 0.into_dart(),
+keepclone_core::application::messages::CardCopyNotice::HasKeptCopy => 1.into_dart(),
+                    _ => unreachable!(),
+                }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::CardCopyNotice>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::CardCopyNotice>,
+    > for keepclone_core::application::messages::CardCopyNotice
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::CardCopyNotice> {
         self.into()
     }
 }
@@ -4736,6 +4846,33 @@ impl
     fn into_into_dart(
         self,
     ) -> FrbWrapper<keepclone_core::application::messages::Command> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::CopyNotice>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.cause.into_into_dart().into_dart(),
+            self.0.note_id.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::CopyNotice>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::CopyNotice>,
+    > for keepclone_core::application::messages::CopyNotice
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::CopyNotice> {
         self.into()
     }
 }
@@ -5584,6 +5721,7 @@ impl flutter_rust_bridge::IntoDart
             self.0.updated_at.into_into_dart().into_dart(),
             self.0.can_undo.into_into_dart().into_dart(),
             self.0.can_redo.into_into_dart().into_dart(),
+            self.0.copy_notice.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6954,6 +7092,7 @@ impl SseEncode for keepclone_core::application::messages::Card {
         <Vec<String>>::sse_encode(self.labels, serializer);
         <bool>::sse_encode(self.shows_checkboxes, serializer);
         <Vec<keepclone_core::application::messages::CardAttachment>>::sse_encode(self.attachments, serializer);
+        <Option<keepclone_core::application::messages::CardCopyNotice>>::sse_encode(self.copy_notice, serializer);
     }
 }
 
@@ -6972,6 +7111,18 @@ impl SseEncode for keepclone_core::application::messages::CardAttachment {
             self.delivery,
             serializer,
         );
+    }
+}
+
+impl SseEncode for keepclone_core::application::messages::CardCopyNotice {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <i32>::sse_encode(match self {keepclone_core::application::messages::CardCopyNotice::KeptCopy => { 0 }
+keepclone_core::application::messages::CardCopyNotice::HasKeptCopy => { 1 }
+ _ => { unimplemented!(""); }}, serializer);
     }
 }
 
@@ -7168,6 +7319,19 @@ keepclone_core::application::messages::Command::RenameDevice{device_id,name} => 
 keepclone_core::application::messages::Command::RevokeDevice{device_row_id} => { <i32>::sse_encode(70, serializer); <String>::sse_encode(device_row_id, serializer);
  }
  _ => { unimplemented!(""); }}
+    }
+}
+
+impl SseEncode for keepclone_core::application::messages::CopyNotice {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <keepclone_core::application::messages::NoticeCause>::sse_encode(
+            self.cause, serializer,
+        );
+        <Option<String>>::sse_encode(self.note_id, serializer);
     }
 }
 
@@ -8020,6 +8184,10 @@ impl SseEncode for keepclone_core::application::messages::Note {
         <Option<i64>>::sse_encode(self.updated_at, serializer);
         <bool>::sse_encode(self.can_undo, serializer);
         <bool>::sse_encode(self.can_redo, serializer);
+        <Option<keepclone_core::application::messages::CopyNotice>>::sse_encode(
+            self.copy_notice,
+            serializer,
+        );
     }
 }
 
@@ -8169,6 +8337,38 @@ impl SseEncode for Option<SecretString> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <SecretString>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode
+    for Option<keepclone_core::application::messages::CardCopyNotice>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <keepclone_core::application::messages::CardCopyNotice>::sse_encode(
+                value, serializer,
+            );
+        }
+    }
+}
+
+impl SseEncode for Option<keepclone_core::application::messages::CopyNotice> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <keepclone_core::application::messages::CopyNotice>::sse_encode(
+                value, serializer,
+            );
         }
     }
 }

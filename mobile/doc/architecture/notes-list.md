@@ -118,7 +118,8 @@ cannot do lazily: which index a scroll offset maps to, past the frontier.
 ## A card's height is known before the card exists
 
 `note_card_metrics.dart` walks the rows the widget draws — the collage,
-the title, the gap, the preview, the label strip — measuring each run
+the title, the gap, the preview, the label strip with its copy chip,
+play icon and labels — measuring each run
 with a `TextPainter` configured the way the `Text` above it is, and takes
 every fixed number from `NoteCardGeometry`.
 
@@ -198,6 +199,30 @@ The density adjustment is applied at half strength on the vertical axis
 and not at all on the horizontal one — `_RenderChip` only ever applies
 the vertical half. The prediction matrix is what notices if a Flutter
 release moves any of this.
+
+## A kept copy's chip leads the label strip
+
+While a copy's notice stands on this device, the core answers
+`Card.copy_notice`: `KeptCopy` on the copy, `HasKeptCopy` on the note it
+was made from (ADR-0027). The card draws it as the strip's first entry,
+before the play icon and the labels, in the words
+`NoteCardGeometry.copyNoticeWords` holds: "Kept copy", "Has a kept
+copy". It is outside the three-entry label budget, so no label is
+dropped for it.
+
+Keep has no kept copies. What Keep does show as a fact about a note is
+a chip at the card's foot, a reminder or a label, so the mark is one of
+those and no louder. It is filled with the scheme's
+`secondaryContainer`, which is what tells it from an outlined label,
+and its outline is drawn in the fill's colour at a label chip's width.
+Its box is therefore a label chip's box, and the metric predicts it
+with `labelChipSize` like any label ("A `Chip`'s outline is layout, not
+paint"). It is not a control: a tap on it opens the note, as a tap
+anywhere on the card does.
+
+The list works nothing out. The mark comes and goes with the core's
+answer, so *Not now* leaves it, and every outcome of the review takes
+it away with the `ViewChanged` the core raises.
 
 ## A section per masonry, an index space per section
 

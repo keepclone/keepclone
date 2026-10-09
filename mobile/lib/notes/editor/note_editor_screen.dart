@@ -40,6 +40,7 @@ import 'widgets/caret_anchor.dart';
 import 'widgets/checklist_menu.dart';
 import 'widgets/confirm_delete_forever.dart';
 import 'widgets/confirm_trash.dart';
+import 'widgets/copy_notice_line.dart';
 import 'widgets/delete_checked_items_dialog.dart';
 import 'widgets/editor_bottom_bar.dart';
 import 'widgets/hashtag_under_caret.dart';
@@ -108,6 +109,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// The collage, so a tap on a picture of a trashed note opens it
   /// rather than saying the note cannot be edited.
   final _collage = GlobalKey();
+
+  /// The kept copy's line, so a tap on its button on a locked note opens
+  /// the note rather than saying why this one takes no edit.
+  final _copyLine = GlobalKey();
   final _titleFocus = FocusNode();
   final _bodyFocus = FocusNode();
 
@@ -624,6 +629,32 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   // -----------------------------------------------------------------
+  // The note a kept copy was made from
+  // -----------------------------------------------------------------
+
+  /// Pushes the editor of the note this copy was made from over this
+  /// one, so back returns here. Not the review: the editor may not reach
+  /// `sync/`, and the note is all the review would have added.
+  ///
+  /// This copy is read again on the way back, writing no value: what
+  /// was done there — a delete forever, say — moves this line and
+  /// raises nothing this editor hears.
+  Future<void> _openTheNote(String noteId) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => NoteEditorScreen(
+          core: widget.core,
+          noteId: noteId,
+          presence: widget.presence,
+          picker: widget.picker,
+          now: widget.now,
+        ),
+      ),
+    );
+    if (mounted) await _editor.refresh();
+  }
+
+  // -----------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -758,6 +789,12 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                       ),
                   ],
                 ),
+                if (_editor.copyNotice case final notice?)
+                  CopyNoticeLine(
+                    key: _copyLine,
+                    notice: notice,
+                    onOpenTheNote: (noteId) => unawaited(_openTheNote(noteId)),
+                  ),
                 if (_editor.showsCheckboxes)
                   Focus(
                     focusNode: _rowsFocus,
@@ -807,7 +844,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       // still opened, to be looked at.
       return Listener(
         onPointerUp: (event) {
-          if (!_onTheCollage(event.position)) _sayWhyLocked();
+          if (_onTheCollage(event.position)) return;
+          if (_on(_copyLine, event.position)) return;
+          _sayWhyLocked();
         },
         child: note,
       );
@@ -851,8 +890,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   // The pictures
   // -----------------------------------------------------------------
 
-  bool _onTheCollage(Offset position) {
-    final box = _collage.currentContext?.findRenderObject();
+  bool _onTheCollage(Offset position) => _on(_collage, position);
+
+  /// Whether [position] is inside the widget [key] is on, which is what
+  /// keeps a tap on the collage or the copy's line from saying why a
+  /// locked note takes no edit: both still answer.
+  static bool _on(GlobalKey key, Offset position) {
+    final box = key.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return false;
     return (Offset.zero & box.size).contains(box.globalToLocal(position));
   }

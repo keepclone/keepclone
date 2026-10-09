@@ -1,17 +1,20 @@
 //! What is not moving, as rows a screen lists: the outbox gate's three
 //! reasons (ADR-0028), the quarantine (ADR-0024), the retry each offers,
 //! and the copies a device behind the horizon kept (ADR-0027), with the
-//! three ways the review of one ends.
+//! three ways the review of one ends and the marks a card and an editor
+//! draw while it stands.
 //!
 //! The rows are restated here rather than handed over as the facade's,
 //! for the same reason `PassOutcome` is: [`super::messages`] carries no
 //! `cfg` and imports nothing of the engine, so a browser build compiles
 //! it. The conversion is one hand-written function per row.
 
+use keepclone_document::MetaKey;
 use keepclone_sync::{Clock, DELETED_ELSEWHERE_CAUSE, HORIZON_CAUSE, Http};
 
+use super::cards::{KeptCopies, kept_copies};
 use super::messages::{
-    CoreEvent, Failure, HeldRow, HoldReason, Notice, NoticeCause,
+    CopyNotice, CoreEvent, Failure, HeldRow, HoldReason, Notice, NoticeCause,
     QuarantinedRow, RecordKind, Reply, RowKind,
 };
 use super::notes::refused;
@@ -136,6 +139,52 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Err(error) => return refused(error, copy_id),
         };
         Reply::Refused { failure }
+    }
+
+    /// The marks the cards draw for the notices that stand
+    /// ([`super::messages::Card::copy_notice`]). A notice whose cause
+    /// this build does not know marks nothing, as it is in no list.
+    pub(super) fn kept_copies(
+        &mut self,
+    ) -> Result<KeptCopies, account::AccountError> {
+        let held = self.account.fork_notices()?;
+        let notices: Vec<Notice> = held.iter().filter_map(notice).collect();
+        Ok(kept_copies(&notices))
+    }
+
+    /// What the editor of `copy_id` says about it, while a notice names
+    /// it as the copy ([`super::messages::Note::copy_notice`]).
+    ///
+    /// **The note is offered while this device holds it**, the trash
+    /// included: a note deleted for good, here or elsewhere, has nothing
+    /// to open. Only its absence is read, never its content.
+    pub(super) fn copy_notice_of(
+        &mut self,
+        copy_id: &str,
+    ) -> Result<Option<CopyNotice>, account::AccountError> {
+        let held = self.account.fork_notices()?;
+        let Some(standing) = held
+            .iter()
+            .filter_map(notice)
+            .find(|notice| notice.copy_id == copy_id)
+        else {
+            return Ok(None);
+        };
+        let note_id = match self
+            .account
+            .note_meta(&standing.note_id, MetaKey::TrashedAt)
+        {
+            Ok(_) => Some(standing.note_id),
+            Err(
+                account::AccountError::NoSuchNote
+                | account::AccountError::RecordDeleted,
+            ) => None,
+            Err(error) => return Err(error),
+        };
+        Ok(Some(CopyNotice {
+            cause: standing.cause,
+            note_id,
+        }))
     }
 
     /// The note the notice for `copy_id` names; `None` when no notice

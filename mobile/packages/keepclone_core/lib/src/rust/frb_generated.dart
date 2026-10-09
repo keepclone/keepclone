@@ -1484,9 +1484,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CardCopyNotice dco_decode_box_autoadd_card_copy_notice(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_card_copy_notice(raw);
+  }
+
+  @protected
   Command dco_decode_box_autoadd_command(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_command(raw);
+  }
+
+  @protected
+  CopyNotice dco_decode_box_autoadd_copy_notice(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_copy_notice(raw);
   }
 
   @protected
@@ -1619,8 +1631,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Card dco_decode_card(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return Card(
       id: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -1631,6 +1643,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       labels: dco_decode_list_String(arr[6]),
       showsCheckboxes: dco_decode_bool(arr[7]),
       attachments: dco_decode_list_card_attachment(arr[8]),
+      copyNotice: dco_decode_opt_box_autoadd_card_copy_notice(arr[9]),
     );
   }
 
@@ -1648,6 +1661,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       height: dco_decode_opt_box_autoadd_u_32(arr[4]),
       delivery: dco_decode_delivery(arr[5]),
     );
+  }
+
+  @protected
+  CardCopyNotice dco_decode_card_copy_notice(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return CardCopyNotice.values[raw as int];
   }
 
   @protected
@@ -1921,6 +1940,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw Exception("unreachable");
     }
+  }
+
+  @protected
+  CopyNotice dco_decode_copy_notice(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return CopyNotice(
+      cause: dco_decode_notice_cause(arr[0]),
+      noteId: dco_decode_opt_String(arr[1]),
+    );
   }
 
   @protected
@@ -2476,8 +2507,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Note dco_decode_note(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return Note(
       view: dco_decode_u_32(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -2494,6 +2525,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updatedAt: dco_decode_opt_box_autoadd_i_64(arr[12]),
       canUndo: dco_decode_bool(arr[13]),
       canRedo: dco_decode_bool(arr[14]),
+      copyNotice: dco_decode_opt_box_autoadd_copy_notice(arr[15]),
     );
   }
 
@@ -2643,6 +2675,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         : dco_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
             raw,
           );
+  }
+
+  @protected
+  CardCopyNotice? dco_decode_opt_box_autoadd_card_copy_notice(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_card_copy_notice(raw);
+  }
+
+  @protected
+  CopyNotice? dco_decode_opt_box_autoadd_copy_notice(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_copy_notice(raw);
   }
 
   @protected
@@ -3326,9 +3370,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CardCopyNotice sse_decode_box_autoadd_card_copy_notice(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_card_copy_notice(deserializer));
+  }
+
+  @protected
   Command sse_decode_box_autoadd_command(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_command(deserializer));
+  }
+
+  @protected
+  CopyNotice sse_decode_box_autoadd_copy_notice(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_copy_notice(deserializer));
   }
 
   @protected
@@ -3477,6 +3535,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_labels = sse_decode_list_String(deserializer);
     var var_showsCheckboxes = sse_decode_bool(deserializer);
     var var_attachments = sse_decode_list_card_attachment(deserializer);
+    var var_copyNotice = sse_decode_opt_box_autoadd_card_copy_notice(
+      deserializer,
+    );
     return Card(
       id: var_id,
       title: var_title,
@@ -3487,6 +3548,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       labels: var_labels,
       showsCheckboxes: var_showsCheckboxes,
       attachments: var_attachments,
+      copyNotice: var_copyNotice,
     );
   }
 
@@ -3507,6 +3569,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       height: var_height,
       delivery: var_delivery,
     );
+  }
+
+  @protected
+  CardCopyNotice sse_decode_card_copy_notice(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return CardCopyNotice.values[inner];
   }
 
   @protected
@@ -3819,6 +3888,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw UnimplementedError('');
     }
+  }
+
+  @protected
+  CopyNotice sse_decode_copy_notice(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_cause = sse_decode_notice_cause(deserializer);
+    var var_noteId = sse_decode_opt_String(deserializer);
+    return CopyNotice(cause: var_cause, noteId: var_noteId);
   }
 
   @protected
@@ -4531,6 +4608,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_updatedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_canUndo = sse_decode_bool(deserializer);
     var var_canRedo = sse_decode_bool(deserializer);
+    var var_copyNotice = sse_decode_opt_box_autoadd_copy_notice(deserializer);
     return Note(
       view: var_view,
       title: var_title,
@@ -4547,6 +4625,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updatedAt: var_updatedAt,
       canUndo: var_canUndo,
       canRedo: var_canRedo,
+      copyNotice: var_copyNotice,
     );
   }
 
@@ -4704,6 +4783,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       return (sse_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
         deserializer,
       ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  CardCopyNotice? sse_decode_opt_box_autoadd_card_copy_notice(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_card_copy_notice(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  CopyNotice? sse_decode_opt_box_autoadd_copy_notice(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_copy_notice(deserializer));
     } else {
       return null;
     }
@@ -5564,9 +5669,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_card_copy_notice(
+    CardCopyNotice self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_card_copy_notice(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_command(Command self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_command(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_copy_notice(
+    CopyNotice self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_copy_notice(self, serializer);
   }
 
   @protected
@@ -5746,6 +5869,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.labels, serializer);
     sse_encode_bool(self.showsCheckboxes, serializer);
     sse_encode_list_card_attachment(self.attachments, serializer);
+    sse_encode_opt_box_autoadd_card_copy_notice(self.copyNotice, serializer);
   }
 
   @protected
@@ -5760,6 +5884,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_u_32(self.width, serializer);
     sse_encode_opt_box_autoadd_u_32(self.height, serializer);
     sse_encode_delivery(self.delivery, serializer);
+  }
+
+  @protected
+  void sse_encode_card_copy_notice(
+    CardCopyNotice self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -6056,6 +6189,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(70, serializer);
         sse_encode_String(deviceRowId, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_copy_notice(CopyNotice self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_notice_cause(self.cause, serializer);
+    sse_encode_opt_String(self.noteId, serializer);
   }
 
   @protected
@@ -6708,6 +6848,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_i_64(self.updatedAt, serializer);
     sse_encode_bool(self.canUndo, serializer);
     sse_encode_bool(self.canRedo, serializer);
+    sse_encode_opt_box_autoadd_copy_notice(self.copyNotice, serializer);
   }
 
   @protected
@@ -6856,6 +6997,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         self,
         serializer,
       );
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_card_copy_notice(
+    CardCopyNotice? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_card_copy_notice(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_copy_notice(
+    CopyNotice? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_copy_notice(self, serializer);
     }
   }
 

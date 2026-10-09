@@ -8,7 +8,8 @@ built: partial
 built_note: >-
   in the core, the copy a device too far behind makes and the notice it
   keeps (F098); the Android shell shows the notice and its review
-  (F127); the web shell's notice is not built (F099)
+  (F127), and marks both notes' cards and the copy's editor while the
+  notice stands (F124); the web shell's notice is not built (F099)
 decided: 2026-08-09
 revised: [2026-09-16, 2026-09-17, 2026-09-23, 2026-09-24, 2026-09-25]
 rationale:

@@ -32,8 +32,8 @@ use keepclone_sync::{Clock, Http};
 
 use super::cards::attachments_of;
 use super::messages::{
-    ChecklistRow, Command, Failure, Heading, Line, Mark, Note, Operation,
-    Reply, Span,
+    ChecklistRow, Command, CopyNotice, Failure, Heading, Line, Mark, Note,
+    Operation, Reply, Span,
 };
 use super::preview::heading_of;
 use super::view_log::{
@@ -265,9 +265,19 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Ok(labels) => labels,
             Err(error) => return refused(error, note_id),
         };
+        let copy_notice = match self.copy_notice_of(note_id) {
+            Ok(copy_notice) => copy_notice,
+            Err(error) => return refused(error, note_id),
+        };
         let view = self.log_of(note_id).view();
+        let read = Read {
+            history,
+            view,
+            pictures: &pictures,
+            copy_notice,
+        };
         Reply::NoteRead {
-            note: note_of(&stored, labels, history, view, &pictures),
+            note: note_of(&stored, labels, read),
         }
     }
 
@@ -934,14 +944,23 @@ fn checklist_or_title(operation: Operation) -> NoteOperation {
     }
 }
 
-/// The note as the editor screen draws it.
-fn note_of(
-    note: &StoredNote,
-    labels: Vec<String>,
+/// What a read of an open note answers beside the note itself: its
+/// session's, the pictures' standing and the ledger's.
+struct Read<'a> {
     history: NoteHistory,
     view: u32,
-    pictures: &AttachmentStanding,
-) -> Note {
+    pictures: &'a AttachmentStanding,
+    copy_notice: Option<CopyNotice>,
+}
+
+/// The note as the editor screen draws it.
+fn note_of(note: &StoredNote, labels: Vec<String>, read: Read<'_>) -> Note {
+    let Read {
+        history,
+        view,
+        pictures,
+        copy_notice,
+    } = read;
     let standing = Standing::of(note);
     let checklist = checklist_of(note);
     Note {
@@ -960,6 +979,7 @@ fn note_of(
         updated_at: note.updated_at,
         can_undo: history.can_undo,
         can_redo: history.can_redo,
+        copy_notice,
     }
 }
 

@@ -313,7 +313,8 @@
           "colour": null,
           "updatedAt": 1700000000,
           "canUndo": true,
-          "canRedo": false
+          "canRedo": false,
+          "copyNotice": null
         }
       },
       "events": []

@@ -375,6 +375,11 @@ class OpenNoteEditor extends ChangeNotifier {
   bool get pinned => _note?.pinned ?? false;
   bool get archived => _note?.archived ?? false;
 
+  /// Why the note is a kept copy and where the note it was made from
+  /// is, as the core last read it; null on every other note, and once
+  /// the copy's review is answered.
+  CopyNotice? get copyNotice => _note?.copyNotice;
+
   /// The note's colour as the core last read it, `#RRGGBB` as stored,
   /// or null on Default. What the screen paints; a pick is never
   /// painted ahead of the read that follows it.

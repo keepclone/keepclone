@@ -355,9 +355,13 @@ A device away for longer than the compaction horizon cannot have its
 edit merged, and one that owed an edit of a note deleted for good on
 another device has no note to merge it into; either way the core keeps
 the edit as an ordinary note ranked above every other (`ADR-0027`,
-`ADR-0013`). Nothing about that note says it is a copy — the account
-simply shows a duplicate at the top, or a note the person did not make
-here.
+`ADR-0013`). Nothing in that note's document that a screen draws says
+it is a copy. What says so is the notice, and only on the device that
+kept the copy: while it stands, the core marks the copy's card "Kept
+copy" and its note's "Has a kept copy", and the copy's editor says why
+under its title (`notes-list.md`, `editor.md`). The marks end with the
+notice, so every outcome below takes them away, and *Not now* leaves
+them.
 
 The banner is what explains it, where it appears. **What it says is the
 notice's cause** (`copy_words.dart`): "away too long" is false of a note

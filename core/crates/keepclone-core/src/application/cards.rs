@@ -1,12 +1,19 @@
 //! A note as the card a list draws — and sizes, before it lays it out —
 //! and its pictures as both the card and the editor plan them.
 
+use std::collections::BTreeMap;
+
 use keepclone_document::{AttachmentRef, MetaKey, Note};
 
-use super::messages::{Card, CardAttachment, Delivery};
+use super::messages::{Card, CardAttachment, CardCopyNotice, Delivery, Notice};
 use super::preview::{PreviewBounds, preview_of};
 use super::views::{Standing, text};
 use crate::account::{AttachmentStanding, UndeliveredAttachments};
+
+/// Every note a standing notice names, with the mark its card draws: the
+/// card input that is not in any note, read from the ledger once per
+/// answer as the pictures' standing is.
+pub(super) type KeptCopies = BTreeMap<String, CardCopyNotice>;
 
 /// The card for a note, with the label names the strip draws already
 /// resolved and ordered, and its standing already read.
@@ -21,6 +28,7 @@ pub(super) fn card_of(
     labels: Vec<String>,
     bounds: &PreviewBounds,
     pictures: &AttachmentStanding,
+    copies: &KeptCopies,
 ) -> Card {
     Card {
         id: id.to_owned(),
@@ -35,7 +43,21 @@ pub(super) fn card_of(
         labels,
         shows_checkboxes: note.shows_checkboxes(),
         attachments: attachments_of(&note.attachments, pictures),
+        copy_notice: copies.get(id).copied(),
     }
+}
+
+/// The marks the notices answer: the note of each, then the copy of
+/// each, so a note that is both is marked as the copy.
+pub(super) fn kept_copies(notices: &[Notice]) -> KeptCopies {
+    let mut copies = KeptCopies::new();
+    for notice in notices {
+        copies.insert(notice.note_id.clone(), CardCopyNotice::HasKeptCopy);
+    }
+    for notice in notices {
+        copies.insert(notice.copy_id.clone(), CardCopyNotice::KeptCopy);
+    }
+    copies
 }
 
 /// A note's attachments as the collage plans them, on a card and in the

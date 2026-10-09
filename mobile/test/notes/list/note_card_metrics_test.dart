@@ -324,6 +324,49 @@ final _cases = <_CardCase>[
     labels: ['Groceries'],
     attachments: [_picture(1), _memo, _picture(2)],
   ),
+  _CardCase(
+    'a kept copy and nothing else, which still gets a strip',
+    preview: _milk,
+    copyNotice: core.CardCopyNotice.keptCopy,
+  ),
+  _CardCase(
+    'a note with a kept copy, whose words are longer',
+    preview: _milk,
+    copyNotice: core.CardCopyNotice.hasKeptCopy,
+  ),
+  _CardCase(
+    'a kept copy beside three labels, which keep all three',
+    preview: _milk,
+    labels: ['Groceries', 'Household', 'Weekends'],
+    copyNotice: core.CardCopyNotice.keptCopy,
+  ),
+  _CardCase(
+    'a kept copy beside five labels, so the last entry counts the rest',
+    preview: _milk,
+    labels: ['Books', 'Errands', 'Home', 'Ideas', 'Work'],
+    copyNotice: core.CardCopyNotice.hasKeptCopy,
+  ),
+  _CardCase(
+    'a kept copy beside something to play and three labels',
+    preview: _milk,
+    labels: ['Groceries', 'Household', 'Weekends'],
+    attachments: const [_memo],
+    copyNotice: core.CardCopyNotice.keptCopy,
+  ),
+  _CardCase(
+    'a kept copy beside something to play and no labels',
+    preview: _milk,
+    attachments: const [_memo],
+    copyNotice: core.CardCopyNotice.hasKeptCopy,
+  ),
+  _CardCase(
+    'a coloured kept copy with pictures and a label',
+    preview: _milk,
+    labels: ['Groceries'],
+    attachments: _pictures(2),
+    coloured: true,
+    copyNotice: core.CardCopyNotice.keptCopy,
+  ),
 ];
 
 void main() {
@@ -517,6 +560,7 @@ Widget _underTest({
     labels: testCase.labels,
     attachments: testCase.attachments,
     colour: testCase.coloured ? NotePalette.swatches.first.value : null,
+    copyNotice: testCase.copyNotice,
   );
   return _harness(
     textScale: textScale,
@@ -562,6 +606,7 @@ core.Card _card({
   List<String> labels = const [],
   List<core.CardAttachment> attachments = const [],
   String? colour,
+  core.CardCopyNotice? copyNotice,
 }) => core.Card(
   id: 'note-1',
   title: title,
@@ -572,6 +617,7 @@ core.Card _card({
   labels: labels,
   showsCheckboxes: showsCheckboxes,
   attachments: attachments,
+  copyNotice: copyNotice,
 );
 
 class _CardCase {
@@ -583,6 +629,7 @@ class _CardCase {
     this.labels = const [],
     this.attachments = const [],
     this.coloured = false,
+    this.copyNotice,
   });
 
   final String name;
@@ -604,4 +651,7 @@ class _CardCase {
   /// number, which is why it is in the matrix rather than only in a case
   /// of its own.
   final bool coloured;
+
+  /// The core's copy mark, which leads the strip as a chip of its own.
+  final core.CardCopyNotice? copyNotice;
 }

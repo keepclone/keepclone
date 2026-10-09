@@ -190,13 +190,27 @@ class NoteCardMetrics {
   /// The rows the card's padding goes round, summed as the [Column]
   /// holding them sums its children.
   double _textHeight(core.Card card) {
-    final plays = attachmentsFor(card).holdsSomethingToPlay;
-    final entries = NoteCardGeometry.labelStripEntries(card.labels);
+    final boxes = _stripBoxes(card);
     var height =
         _titleHeight(card) + NoteCardGeometry.titleGap + planFor(card).height;
-    if (entries.isEmpty && !plays) return height;
+    if (boxes.isEmpty) return height;
     height += NoteCardGeometry.labelStripGap;
-    return height + _stripHeight(entries, plays: plays);
+    return height + _stripHeight(boxes);
+  }
+
+  /// Every entry of the label strip as the box it takes, in the strip's
+  /// order: the copy chip, the play icon, the labels. The copy chip is a
+  /// label chip's box around other words.
+  List<Size> _stripBoxes(core.Card card) {
+    final copyNotice = card.copyNotice;
+    final plays = attachmentsFor(card).holdsSomethingToPlay;
+    return [
+      if (copyNotice != null)
+        _chipSize(NoteCardGeometry.copyNoticeWords(copyNotice)),
+      if (plays) const Size.square(NoteCardGeometry.playIconSize),
+      for (final entry in NoteCardGeometry.labelStripEntries(card.labels))
+        _chipSize(entry),
+    ];
   }
 
   /// The title row, which is the title alone: this unit draws no marker
@@ -251,14 +265,14 @@ class NoteCardMetrics {
   ///
   /// **Run by run and not a count times a height.** Every chip holds one
   /// line of the same style, so a strip of chips alone is uniform — but
-  /// [plays] puts a 24-pixel icon in front of them, and at a narrow
-  /// width that icon can end up on a run of its own with nothing to set
-  /// the run's height but itself.
+  /// the play icon is a 24-pixel box among them, and at a narrow width
+  /// that icon can end up on a run of its own with nothing to set the
+  /// run's height but itself.
   ///
   /// The arithmetic is `RenderWrap`'s own, including how it groups the
   /// gaps: a finished run contributes its height *and* the gap after it,
   /// and the last contributes only its height (`rendering/wrap.dart`).
-  double _stripHeight(List<String> entries, {required bool plays}) {
+  double _stripHeight(List<Size> boxes) {
     final width = contentWidth;
     final runs = <double>[];
     var runWidth = 0.0;
@@ -283,10 +297,7 @@ class NoteCardMetrics {
       runHeight = math.max(runHeight, box.height);
     }
 
-    if (plays) place(const Size.square(NoteCardGeometry.playIconSize));
-    for (final entry in entries) {
-      place(_chipSize(entry));
-    }
+    boxes.forEach(place);
     if (!placed) return 0;
     var height = 0.0;
     for (final run in runs) {

@@ -1132,6 +1132,34 @@ the gone close:       its own sentence; its CloseNote with no answer is
                       logged
 ```
 
+## A kept copy says so under its title, and opens its note
+
+While a copy's notice stands on this device, the core's `Note` carries
+`copyNotice` (ADR-0027), and the editor draws one line under the title
+(`widgets/copy_notice_line.dart`): what happened, in words true of the
+cause, and `Open the note` at its end while `copyNotice.noteId` is set.
+A copy kept because the note was deleted elsewhere has no note to open,
+and neither has a copy whose note was deleted for good since. The words
+are the editor's own, not the review's: the editor may not reach
+`sync/`.
+
+`Open the note` pushes the note's editor over the copy's, so back
+returns to the copy. It does not open the review, which is `sync/`'s;
+reading the note is the half of the review the editor had no way to.
+On the way back the copy is read again with `refresh`, writing no
+value, because what was done to the note there — a delete forever, say
+— moves the line and raises nothing this editor hears.
+
+**The line is drawn on a locked note too**, a trashed copy included,
+and its button stays live: reading the other note writes neither. A tap
+on the line is kept from the lock's `Listener`, as a tap on the collage
+is, so it opens the note rather than saying why the copy takes no edit.
+
+The line follows the core's answer. Every outcome of the review ends the
+notice, and `AcknowledgeNotice` raises a `NoteChanged` for the copy
+where an editor holds it open, so an open copy loses its line with the
+read that follows.
+
 ## The more sheet says when the note last moved
 
 The sheet is headed as the old client's was: "Edited 3 hours ago" on a

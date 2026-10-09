@@ -51,6 +51,9 @@ pub enum PassOutcome {}
 pub enum Delivery {}
 
 #[frb(non_opaque)]
+pub enum CardCopyNotice {}
+
+#[frb(non_opaque)]
 pub enum LifecycleEvent {}
 
 #[frb(non_opaque)]

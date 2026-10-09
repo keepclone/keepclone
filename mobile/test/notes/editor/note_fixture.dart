@@ -21,6 +21,7 @@ Note noteSaying(
   int view = 0,
   List<CardAttachment> attachments = const [],
   String? colour,
+  CopyNotice? copyNotice,
 }) => noteOfLines(
   [for (final line in text.split('\n')) lineSaying(line)],
   title: title,
@@ -34,6 +35,7 @@ Note noteSaying(
   canRedo: canRedo,
   view: view,
   colour: colour,
+  copyNotice: copyNotice,
 );
 
 Note noteOfLines(
@@ -52,6 +54,7 @@ Note noteOfLines(
   List<ChecklistRow> uncheckedRows = const [],
   List<ChecklistRow> checkedRows = const [],
   String? colour,
+  CopyNotice? copyNotice,
 }) => Note(
   view: view,
   title: title,
@@ -68,6 +71,7 @@ Note noteOfLines(
   updatedAt: updatedAt,
   canUndo: canUndo,
   canRedo: canRedo,
+  copyNotice: copyNotice,
 );
 
 /// A checklist as the core answers it: `lines` in text order, and the

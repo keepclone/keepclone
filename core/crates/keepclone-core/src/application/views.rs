@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use keepclone_document::{MetaKey, MetaValue, Note};
 
+use super::cards::KeptCopies;
 use super::messages::{Card, ViewFilter, ViewSort};
 use crate::account::AttachmentStanding;
 
@@ -36,10 +37,12 @@ pub(super) struct View {
 }
 
 /// What a view's cards were drawn against: the number of the newest write
-/// they include, and the pictures' standing their attachments answer.
+/// they include, the pictures' standing their attachments answer, and
+/// the notices their copy marks answer.
 pub(super) struct Current {
     pub through: i64,
     pub pictures: AttachmentStanding,
+    pub copies: KeptCopies,
 }
 
 /// One card where it stands in a view, with what placed it there.

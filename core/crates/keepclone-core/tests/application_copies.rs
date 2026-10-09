@@ -177,13 +177,14 @@ fn texts(note: &Note) -> Vec<String> {
 }
 
 /// What a note reads as, less what is its own place: the view number,
-/// the edit time and the undo buttons.
+/// the edit time, the undo buttons and the notice it is the copy of.
 fn content(note: &Note) -> Note {
     Note {
         view: 0,
         updated_at: None,
         can_undo: false,
         can_redo: false,
+        copy_notice: None,
         ..note.clone()
     }
 }

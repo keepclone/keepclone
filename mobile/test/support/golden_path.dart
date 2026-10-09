@@ -377,7 +377,33 @@ Note _note(Map<String, Object?> it) => Note(
   updatedAt: _maybeInt(it, 'updatedAt'),
   canUndo: _bool(it, 'canUndo'),
   canRedo: _bool(it, 'canRedo'),
+  copyNotice: _copyNotice(it['copyNotice']),
 );
+
+CopyNotice? _copyNotice(Object? it) => switch (it) {
+  null => null,
+  final Object notice => CopyNotice(
+    cause: _noticeCause(
+      (notice as Map<String, Object?>)['cause']! as Map<String, Object?>,
+    ),
+    noteId: _maybeString(notice, 'noteId'),
+  ),
+};
+
+NoticeCause _noticeCause(Map<String, Object?> it) => switch (_tag(it)) {
+  'horizon' => NoticeCause.horizon,
+  'deletedElsewhere' => NoticeCause.deletedElsewhere,
+  final tag => _unknown('NoticeCause', tag),
+};
+
+CardCopyNotice? _cardCopyNotice(Object? it) => switch (it) {
+  null => null,
+  final Object notice => switch (_tag(notice as Map<String, Object?>)) {
+    'keptCopy' => CardCopyNotice.keptCopy,
+    'hasKeptCopy' => CardCopyNotice.hasKeptCopy,
+    final tag => _unknown('CardCopyNotice', tag),
+  },
+};
 
 ChecklistRow _checklistRow(Map<String, Object?> it) => ChecklistRow(
   line: _int(it, 'line'),
@@ -413,6 +439,7 @@ Card _card(Map<String, Object?> it) => Card(
     it,
     'attachments',
   ).map(_attachment).toList(growable: false),
+  copyNotice: _cardCopyNotice(it['copyNotice']),
 );
 
 CardPreview _preview(Map<String, Object?> it) => CardPreview(

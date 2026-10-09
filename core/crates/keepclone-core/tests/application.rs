@@ -854,6 +854,7 @@ fn a_card_crosses_as_plain_data_and_carries_no_body() {
             "archived",
             "attachments",
             "colour",
+            "copyNotice",
             "id",
             "labels",
             "pinned",
@@ -862,6 +863,7 @@ fn a_card_crosses_as_plain_data_and_carries_no_body() {
             "title",
         ]
     );
+    assert_eq!(card["copyNotice"], serde_json::Value::Null);
     assert_eq!(card["attachments"], serde_json::json!([]));
     assert_eq!(card["preview"]["tickedCount"], 0);
 }

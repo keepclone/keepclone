@@ -90,14 +90,14 @@ mod views;
 pub use calls::{Answering, Arrival, Call};
 pub use messages::{
     AccountSettings, AccountState, Activity, ApiKey, Card, CardAttachment,
-    CardPreview, CarriedLabel, ChecklistRow, Command, CoreEvent, Delivery,
-    Device, DeviceSettings, Failure, Heading, Health, HeldRow, HoldReason,
-    Label, LabelCoverage, LifecycleEvent, Line, Loudness, Mark, NoAccountCause,
-    Note, NoteLayout, NoteWithPicturesTooLarge, Notice, NoticeCause, Operation,
-    Origin, PassEnded, PassOutcome, Phase, PreviewLine, PreviewRun,
-    QuarantinedRow, RecordKind, Remedy, Reply, RowKind, Schedule,
-    ServerDescription, Settings, Severity, Span, Status, Transfer, ViewFilter,
-    ViewSort,
+    CardCopyNotice, CardPreview, CarriedLabel, ChecklistRow, Command,
+    CopyNotice, CoreEvent, Delivery, Device, DeviceSettings, Failure, Heading,
+    Health, HeldRow, HoldReason, Label, LabelCoverage, LifecycleEvent, Line,
+    Loudness, Mark, NoAccountCause, Note, NoteLayout, NoteWithPicturesTooLarge,
+    Notice, NoticeCause, Operation, Origin, PassEnded, PassOutcome, Phase,
+    PreviewLine, PreviewRun, QuarantinedRow, RecordKind, Remedy, Reply,
+    RowKind, Schedule, ServerDescription, Settings, Severity, Span, Status,
+    Transfer, ViewFilter, ViewSort,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use session::Session;
@@ -113,7 +113,7 @@ use keepclone_sync::{Clock, Http};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use crate::account::{Account, AccountError, AttachmentStanding};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-use cards::card_of;
+use cards::{KeptCopies, card_of};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use editor::Editors;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -298,18 +298,21 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         (reply, events)
     }
 
-    /// The notes a command writes, for the [`CoreEvent::NoteChanged`]
-    /// each raises where an editor holds it open: the one it names, or
-    /// for a kept copy the note its notice names and then the copy. The
-    /// notice is read before the write, which ends it. A kept note
-    /// writes the copy alone.
+    /// The notes whose read a command moves, for the
+    /// [`CoreEvent::NoteChanged`] each raises where an editor holds it
+    /// open: the one it names, or for a kept copy the note its notice
+    /// names and then the copy. The notice is read before the write,
+    /// which ends it. A kept note writes the copy alone. An
+    /// acknowledgement writes no note, but the copy's read loses its
+    /// [`Note::copy_notice`], so an editor open on it hears so.
     fn notes_written(&mut self, command: &Command) -> Vec<String> {
         match command {
             Command::KeepCopyContent { copy_id } => {
                 let note_id = self.noticed_note(copy_id).ok().flatten();
                 note_id.into_iter().chain([copy_id.clone()]).collect()
             }
-            Command::KeepNote { copy_id } => vec![copy_id.clone()],
+            Command::KeepNote { copy_id }
+            | Command::AcknowledgeNotice { copy_id } => vec![copy_id.clone()],
             _ => editor::note_id_of(command)
                 .map(str::to_owned)
                 .into_iter()
@@ -351,9 +354,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// a session holds open are re-placed every time too, from their
     /// sessions, so a card never waits on a session catching up with its
     /// row. It walks every note instead when what it cannot place moved —
-    /// a record that is not a note, the pictures' standing — and when it
-    /// has nothing to follow from: a failed update, or a database rebuilt
-    /// under it.
+    /// a record that is not a note, the pictures' standing, the notices a
+    /// card's copy mark follows — and when it has nothing to follow from:
+    /// a failed update, or a database rebuilt under it.
     ///
     /// **A view whose update fails says so through its own pair**: one
     /// `ViewChanged` over every card it held, and a refusal of the reads
@@ -389,6 +392,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     fn reading_since(&mut self, since: i64) -> Result<Reading, AccountError> {
         let changes = self.account.note_changes_since(since)?;
         let pictures = self.account.attachment_standing()?;
+        let copies = self.kept_copies()?;
         let labels = self.account.labels_snapshot()?;
         let filtered =
             self.views.values().filter_map(|view| match &view.filter {
@@ -405,6 +409,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         Ok(Reading {
             changes,
             pictures,
+            copies,
             resolved,
             trashed_after,
         })
@@ -463,6 +468,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             filter: &filter,
             resolved: &reading.resolved,
             pictures: &reading.pictures,
+            copies: &reading.copies,
             trashed_after: reading.trashed_after,
         };
         for note_id in &reading.changes.gone {
@@ -475,6 +481,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         view.current = Some(Current {
             through: reading.changes.through,
             pictures: reading.pictures.clone(),
+            copies: reading.copies.clone(),
         });
     }
 
@@ -492,9 +499,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Some(Ok(reading)) => reading.changes.through,
             _ => self.account.newest_change()?,
         };
-        let (placed, pictures) = self.project(&sort, &filter)?;
+        let (placed, current) = self.project(&sort, &filter, through)?;
         if let Some(view) = self.views.get_mut(view_id) {
-            view.redraw(placed, Current { through, pictures });
+            view.redraw(placed, current);
         }
         Ok(())
     }
@@ -673,10 +680,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     fn open_view(&mut self, sort: ViewSort, filter: ViewFilter) -> Reply {
-        let drawn = self.account.newest_change().and_then(|through| {
-            let (placed, pictures) = self.project(&sort, &filter)?;
-            Ok((placed, Current { through, pictures }))
-        });
+        let drawn = self
+            .account
+            .newest_change()
+            .and_then(|through| self.project(&sort, &filter, through));
         let view = match drawn {
             Ok((placed, current)) => View::new(sort, filter, placed, current),
             Err(error) => {
@@ -745,7 +752,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     /// Every card a view over `sort` and `filter` holds, in its order,
-    /// and the pictures' standing they were drawn against.
+    /// and what they were drawn against, `through` the newest write.
     ///
     /// It reads every note the device stores and builds a card for each
     /// one the filter admits: a walk of the account per projection, over
@@ -758,17 +765,20 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         &mut self,
         sort: &ViewSort,
         filter: &ViewFilter,
-    ) -> Result<(Vec<Placed>, AttachmentStanding), AccountError> {
+        through: i64,
+    ) -> Result<(Vec<Placed>, Current), AccountError> {
         let listings = self.account.notes()?;
         let resolved = self.resolve_carried(&listings, filter)?;
-        // Once per projection, never once per picture: every card's
-        // pictures are answered against the same read.
+        // Once per projection, never once per picture or per card: every
+        // card is answered against the same reads.
         let pictures = self.account.attachment_standing()?;
+        let copies = self.kept_copies()?;
         let drawing = Drawing {
             sort,
             filter,
             resolved: &resolved,
             pictures: &pictures,
+            copies: &copies,
             trashed_after: crate::account::trash_window_start(
                 self.account.seconds(),
             ),
@@ -778,7 +788,12 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             .filter_map(|listing| drawing.place(listing))
             .collect();
         placed.sort_by(|left, right| left.key.cmp(&right.key));
-        Ok((placed, pictures))
+        let current = Current {
+            through,
+            pictures,
+            copies,
+        };
+        Ok((placed, current))
     }
 
     /// Where every label id in play ends up: the one the view filters on,
@@ -809,6 +824,7 @@ type Resolved = BTreeMap<String, (String, LabelEntry)>;
 struct Reading {
     changes: crate::account::NoteChanges,
     pictures: AttachmentStanding,
+    copies: KeptCopies,
     /// Every label the changed notes carry and every view filters on.
     resolved: Resolved,
     /// The oldest trash stamp the trash still shows.
@@ -819,13 +835,14 @@ struct Reading {
 impl Reading {
     /// Whether a view drawn against `current` can be brought up to date
     /// by re-placing the notes this names. Not when a card input other
-    /// than a note moved — another record, which may be the labels, or
-    /// the pictures' standing — nor when the numbering went back, which
-    /// a database built again does.
+    /// than a note moved — another record, which may be the labels, the
+    /// pictures' standing, or the notices, whose end writes no note — nor
+    /// when the numbering went back, which a database built again does.
     fn serves(&self, current: &Current) -> bool {
         !self.changes.others
             && self.changes.through >= current.through
             && self.pictures == current.pictures
+            && self.copies == current.copies
     }
 }
 
@@ -837,6 +854,7 @@ struct Drawing<'a> {
     filter: &'a ViewFilter,
     resolved: &'a Resolved,
     pictures: &'a AttachmentStanding,
+    copies: &'a KeptCopies,
     trashed_after: i64,
 }
 
@@ -870,6 +888,7 @@ impl Drawing<'_> {
             names,
             self.bounds(),
             self.pictures,
+            self.copies,
         );
         Some(Placed {
             key,

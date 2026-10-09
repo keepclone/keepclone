@@ -445,7 +445,21 @@ attachments:     is_image/width/height are the grid plan's only inputs;
                  owes the account the picture's bytes, and whether the
                  account refused them; the same field on a Note's
                  attachments
+copy_notice:     KeptCopy | HasKeptCopy, while a notice on this device
+                 names the note as its copy or as its note; None on every
+                 other note and on every other device. A note that is
+                 both is KeptCopy. One mark for both causes: the card
+                 tells two notes apart, and the editor says why
 ```
+
+**The copy mark follows the notice, never the copy's document.**
+`forked_from` and `copy_cause` are permanent and synced, so a mark built
+on them would outlast *Keep both*, and only the device that kept the
+copy holds its notice (ADR-0027). The ledger is read once per answer,
+as the pictures' standing is, and a view drawn against one set of
+notices walks every note when the set moves: ending a notice writes no
+note, so re-placing the notes written since would leave the mark up
+("The projection, and how a range is computed").
 
 **What the card does not carry**: the body; `updated_at`, which nothing
 on a card draws; anything about the trash's remaining time; and the
@@ -660,12 +674,13 @@ moved:
 ```text
 reproject(origin) -> Vec<CoreEvent>
   reading = the notes written after the oldest view's number, and the
-            notes held open; the pictures' standing; the labels
+            notes held open; the pictures' standing; the notices'
+            copy marks; the labels
   for each open view, in the order of its id as a string (view-10
   before view-2):
     before = the view's cards
-    if reading is whole, names no other record, and the standing is
-       the one the view was drawn against:
+    if reading is whole, names no other record, and the standing and
+       the copy marks are the ones the view was drawn against:
         each note written or open: taken out, placed again by its key
         each note gone: taken out
         each card trashed before the trash's seven days: taken out
@@ -924,6 +939,10 @@ trashed_at is on the Note and not on the Card:
   shell reads "in the trash" as present. OpenNote opens a trashed note
   all the same: the trash screen shows one read-only, and the core
   answers every edit to it NoteInTrash
+copy_notice is the ledger's, not the note's:
+  a kept copy's cause and the note it was made from, while its notice
+  stands on this device ("What is not moving"); read per answer, so it
+  is on the Note of a trashed copy too
 Operation is a sum type, one variant per editor operation:
   never a struct with a `kind` and six nullable fields. U008 priced that
   shape — thirty lines of "this one was required after all" on the way
@@ -2004,6 +2023,16 @@ pass's own answer, so a copy written before a restart still reaches the
 next shell; a cause this build does not know is in no list, because a
 review screen that could not word it is worse than none.
 
+While a notice stands, the copy's `Note` carries
+`copy_notice: CopyNotice { cause, note_id }` and both notes' cards a
+`copy_notice` mark ("The card"). `note_id` is set while this device
+holds the note, the trash included, so an editor offers to open it;
+it is `None` once the note is deleted for good, which a
+`DeletedElsewhere` copy's always is. The note a copy was made from
+carries nothing on its `Note`. `AcknowledgeNotice` writes no note, yet
+it raises `NoteChanged` for the copy where an editor holds it open,
+because the copy's read loses its `copy_notice`.
+
 ### Keeping a copy's content is one command, and moves the pictures
 
 A review ends one of three ways besides closing: `AcknowledgeNotice`
@@ -2453,7 +2482,8 @@ NoteChanged { note_id, origin }:
   refused ones included, after the ViewChanged events, in id order;
   and one for each note a command writes that an editor holds open
   (the note and then the copy, for KeepCopyContent; the copy alone,
-  for KeepNote)
+  for KeepNote and for AcknowledgeNotice, which writes no note but
+  ends the copy's copy_notice)
 NoticeRaised { notice }:
   one per copy this shell has not been told about, after each step of
   a record pass, refused ones included, and on a Start

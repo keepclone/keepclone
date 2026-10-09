@@ -74,7 +74,8 @@
                 "height": 480,
                 "delivery": { "type": "delivered" }
               }
-            ]
+            ],
+            "copyNotice": null
           }
         ]
       },

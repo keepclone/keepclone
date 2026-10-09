@@ -1246,6 +1246,26 @@ pub struct Card {
     pub shows_checkboxes: bool,
     /// Empty rather than absent on a note holding no picture.
     pub attachments: Vec<CardAttachment>,
+    /// What the card says about a copy this device kept, while that
+    /// copy's notice stands; `None` on every other note, and on every
+    /// note on a device that holds no notice (ADR-0027).
+    pub copy_notice: Option<CardCopyNotice>,
+}
+
+/// Which side of a kept copy a card is (ADR-0027). The mark follows the
+/// notice and not the copy's own document: every answer to the review
+/// ends the notice, and with it both marks.
+///
+/// A note that is a kept copy and also the note of another notice is a
+/// [`CardCopyNotice::KeptCopy`]: one mark per card, and the copy is the
+/// one the person has to tell apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum CardCopyNotice {
+    /// The card is the copy a notice names.
+    KeptCopy,
+    /// The card is the note a notice's copy was made from.
+    HasKeptCopy,
 }
 
 /// What the card draws of the note's body, already cut to what one card
@@ -1753,6 +1773,22 @@ pub struct Note {
     /// is never in doubt about a note it has just reopened.
     pub can_undo: bool,
     pub can_redo: bool,
+    /// Why this note is a kept copy and where the note it was made from
+    /// is, while the copy's notice stands on this device; `None` on every
+    /// other note. The note a copy was made from carries none here: only
+    /// its card says so.
+    pub copy_notice: Option<CopyNotice>,
+}
+
+/// A kept copy as its editor draws it (ADR-0027).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyNotice {
+    pub cause: NoticeCause,
+    /// The note the copy was made from, while this device holds it, the
+    /// trash included; `None` once it is gone, which a copy kept because
+    /// the note was deleted elsewhere always is.
+    pub note_id: Option<String>,
 }
 
 /// One line of the body, with the attributes its own `\n` carries.
