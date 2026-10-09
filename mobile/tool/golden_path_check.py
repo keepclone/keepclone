@@ -42,11 +42,21 @@ server, and the core's library packed into `jniLibs/` for the device's ABI
 It builds a **debug** APK itself, since `run-as` reads an app's private
 files only when the app is debuggable.
 
+**A loaded host starves an emulator.** With the host's load average high,
+the emulator loses taps, doubles or drops keys and raises "not
+responding" dialogs, and a run fails on what reads like the server or
+the app. So on an emulator the run waits, after its build, up to three
+minutes for the host's 1-minute load to fall to `--max-load`, and stops
+before `pm clear` if it does not; a phone runs the app on its own CPU,
+so there the load is only printed. Every failure prints the load at
+that moment, and what the screen showed: a sentence of the app's start
+screen, or a system dialog over the app.
+
 Usage:
     WEB_PORT=9191 BACKEND_PORT=8191 docker compose -p <project> up --build -d
     cd mobile
     python3 tool/golden_path_check.py [--device SERIAL] [--skip-build]
-                                      [--server-url URL]
+                                      [--server-url URL] [--max-load N]
 
 Requires a connected, booted device or emulator (`adb devices`).
 """
@@ -56,6 +66,8 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
+import os
 import re
 import sqlite3
 import subprocess
@@ -74,6 +86,8 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 # Where `getApplicationSupportDirectory()` puts the core's database on
 # Android, relative to the app's private directory (`lib/main.dart`).
 DATABASE_ON_DEVICE = "files/keepclone.sqlite"
+# Where each screen dump is written on the device before it is pulled.
+DUMP_ON_DEVICE = "/sdcard/gp_dump.xml"
 
 # The address typed into the connect screen, which is the *device's* view
 # of the server: 10.0.2.2 is the emulator's alias for the host's loopback.
@@ -128,6 +142,34 @@ SYNC_NOW = "Sync now"
 # Sentences the app itself writes, asserted rather than tapped.
 EVERYTHING_SYNCED = "Everything is synced"
 
+# What a field reads with nothing in it: the connect screen's label, the
+# editor's two hints. Never cleared as if it were typed text.
+SERVER_ADDRESS = "Server address"
+TITLE_HINT = "Title"
+BODY_HINT = "Note"
+
+# What the app's start screen says (`mobile/lib/start_screen.dart`:
+# `StartStop`'s sentences, and `_Starting`'s). Never asserted and never
+# tapped: a failure that finds one on screen quotes it beside its own
+# message, since a start that stopped or never ended is why the screens
+# after it never came.
+STARTING = "Starting…"
+KEYSTORE_SLOW = "The phone's keystore is slow to answer. Still trying…"
+KEYSTORE_STOPS = (
+    "The phone's keystore did not answer. Try again.",
+    "The phone's keystore would not hand over keepclone's keys. Try again.",
+)
+START_STOPS = KEYSTORE_STOPS + (
+    "keepclone could not open its notes on this phone.",
+    "keepclone did not start. Try again.",
+)
+
+# The packages whose windows are Android's own dialogs: an app's "isn't
+# responding" dialog is drawn by the system server, package "android".
+# The keyboard and System UI publish packages of their own, so neither is
+# ever taken for a dialog.
+SYSTEM_DIALOG_PACKAGES = frozenset({"android"})
+
 KEY_BACK = 4
 KEY_SPACE = 62
 KEY_MOVE_END = 123
@@ -137,6 +179,19 @@ KEY_DELETE = 67
 # is handed a whole word while the keyboard is still settling after a tap,
 # and the `#` picker recomputes what is under the caret on every keystroke.
 KEYSTROKE_DELAY = 0.15
+
+# How many times a field is tapped while it does not read focused: the
+# first key sent before it does is dropped.
+FOCUS_ATTEMPTS = 3
+
+# The host's 1-minute load average above which an emulator run does not
+# start: recorded runs passed below 6 and failed from 9 up. The 1-minute
+# figure because it is the one that falls soonest once a build ends.
+DEFAULT_MAX_LOAD = 8.0
+# How long the check waits for the load to fall, and how often it reads
+# it: the run's own build raises the load it then reads.
+LOAD_WAIT_SECONDS = 180
+LOAD_POLL_SECONDS = 15
 
 DEBUG_DIR = Path(tempfile.gettempdir()) / "keepclone_golden_path_debug"
 
@@ -181,6 +236,19 @@ class Device:
     def shell(self, *args: str) -> subprocess.CompletedProcess:
         return self.adb("shell", *args)
 
+    @property
+    def last_tree(self) -> ET.ElementTree | None:
+        """The last screen read, which is what a failure was looking at."""
+        return self._last_tree
+
+    def is_emulator(self) -> bool:
+        """Whether this device is an emulator, asked of the device itself:
+        a run without --device has no serial to tell it by."""
+        return any(
+            self.shell("getprop", name).stdout.strip() == "1"
+            for name in ("ro.boot.qemu", "ro.kernel.qemu")
+        )
+
     def tap(self, x: int, y: int) -> None:
         self.shell("input", "tap", str(x), str(y))
 
@@ -220,14 +288,19 @@ class Device:
 
     def dump_ui(self, retries: int = 3) -> ET.ElementTree:
         # A dump occasionally races a transition (the file is not there for
-        # the immediate pull); retried rather than failing the run.
+        # the immediate pull); retried rather than failing the run. The
+        # file is removed first: a dump with no window to read writes
+        # nothing and still exits 0, and the pull then hands back an
+        # earlier screen -- a connect screen "up" while the app was still
+        # starting.
         last_error: Exception | None = None
         for _ in range(retries):
             try:
-                self.shell("uiautomator", "dump", "/sdcard/gp_dump.xml")
+                self.shell("rm", "-f", DUMP_ON_DEVICE)
+                self.shell("uiautomator", "dump", DUMP_ON_DEVICE)
                 with tempfile.TemporaryDirectory() as directory:
                     local = Path(directory) / "dump.xml"
-                    self.adb("pull", "/sdcard/gp_dump.xml", str(local))
+                    self.adb("pull", DUMP_ON_DEVICE, str(local))
                     tree = ET.parse(local)
                 self._last_tree = tree
                 return tree
@@ -514,8 +587,7 @@ def require_server(server_url: str) -> None:
     The address given to the app is the *device's*, so the emulator's alias
     for the host loopback is swapped back for the probe from here.
     """
-    probe = server_url.replace(EMULATOR_HOST_ALIAS, "127.0.0.1")
-    url = probe.rstrip("/") + "/server/info"
+    url = _server_info_from_host(server_url)
     try:
         with urllib.request.urlopen(url, timeout=5) as response:
             info = json.load(response)
@@ -530,6 +602,32 @@ def require_server(server_url: str) -> None:
             "enrols by creating an account"
         )
     ok(f"server at {url} is up, api version {info.get('api_version')}")
+
+
+def _server_info_from_host(server_url: str) -> str:
+    """The server's `/server/info` as the host reaches it: the device's
+    address, with the emulator's alias for the host loopback swapped
+    back."""
+    probe = server_url.replace(EMULATOR_HOST_ALIAS, "127.0.0.1")
+    return probe.rstrip("/") + "/server/info"
+
+
+def server_answers_host(server_url: str) -> str:
+    """Whether the server answers the host *now*, as one clause.
+
+    Asked when the app's connection test failed: a server that still
+    answers here was not reached by the device, which on an emulator
+    under load is the emulator, not the server.
+    """
+    url = _server_info_from_host(server_url)
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:
+            info = json.load(response)
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        return f"the server does not answer the host at {url} either ({error})"
+    if not info.get("registration_open"):
+        return f"the server answers the host at {url}, registration closed"
+    return f"the server still answers the host at {url}"
 
 
 def build_and_install(device: Device, skip_build: bool) -> None:
@@ -572,6 +670,132 @@ def require_packed_core(device: Device, abi: str) -> None:
 
 
 # --------------------------------------------------------------------------
+# The host's load, and what a failure saw
+# --------------------------------------------------------------------------
+
+
+def host_load() -> float:
+    """The host's 1-minute load average: what starves an emulator."""
+    return os.getloadavg()[0]
+
+
+def load_stops_run(load: float, max_load: float, emulator: bool) -> bool:
+    """Whether [load] keeps a run from starting. Only on an emulator: a
+    phone runs the app on its own CPU, and the host only runs adb."""
+    return emulator and load > max_load
+
+
+def require_quiet_host(
+    emulator: bool,
+    max_load: float,
+    read_load=host_load,
+    sleep=time.sleep,
+) -> None:
+    """Waits a bounded time for an emulator's host to quieten, and stops
+    the run when it does not -- before `pm clear`, so a run that cannot
+    pass has not signed the device out. On a phone it only says the load.
+    """
+    load = read_load()
+    if not emulator:
+        ok(f"host load {load:.1f}; a phone runs the app on its own CPU, so "
+           "the load does not stop the run")
+        return
+    waited = 0
+    while load_stops_run(load, max_load, emulator):
+        if waited >= LOAD_WAIT_SECONDS:
+            raise GoldenPathError(_host_too_loaded(load, max_load))
+        print(f"   [wait] host load {load:.1f} is above --max-load "
+              f"{max_load:g}; waited {waited} of {LOAD_WAIT_SECONDS} s")
+        sleep(LOAD_POLL_SECONDS)
+        waited += LOAD_POLL_SECONDS
+        load = read_load()
+    ok(f"host load {load:.1f}, not above --max-load {max_load:g}")
+
+
+def _host_too_loaded(load: float, max_load: float) -> str:
+    return (
+        f"the host's load stayed above --max-load {max_load:g} for "
+        f"{LOAD_WAIT_SECONDS // 60} min (now {load:.1f}). An emulator on a "
+        "host this loaded loses taps and keys, so the run stopped before "
+        "`pm clear`: the debug build is installed, the app's data is as it "
+        "was. Wait for the load to fall, or pass "
+        f"--max-load {math.ceil(load)} to run anyway"
+    )
+
+
+def failure_context(
+    tree: ET.ElementTree | None,
+    load: float,
+    emulator: bool | None,
+    max_load: float,
+) -> list[str]:
+    """What is printed beside a failure's own message: the host's load
+    now, a starved emulator when that is the likely cause, and what the
+    last screen read showed of the app's start or of a system dialog."""
+    lines = [f"host load at failure: {load:.1f} (1-minute average)"]
+    if emulator and load > max_load:
+        lines.append(
+            f"likely cause: a starved emulator. The load is above "
+            f"--max-load {max_load:g}, and an emulator on a host this "
+            "loaded loses taps and keys; run again at a lower load before "
+            "calling this the app's failure or the server's"
+        )
+    return lines + screen_causes(tree)
+
+
+def screen_causes(tree: ET.ElementTree | None) -> list[str]:
+    """What the screen showed that explains a step that never came: the
+    start screen's sentence, a start still running, a system dialog.
+    Nothing on a screen that is the app's own."""
+    if tree is None:
+        return []
+    text = visible_text(tree)
+    causes = [_start_stop_cause(s) for s in START_STOPS if s in text]
+    if STARTING in text:
+        slow = f' and "{KEYSTORE_SLOW}"' if KEYSTORE_SLOW in text else ""
+        causes.append(f'on screen: the app was still starting ("{STARTING}"'
+                      f"{slow})")
+    dialog = system_dialog_text(tree)
+    if dialog is not None:
+        causes.append(f'on screen: a system dialog over the app says '
+                      f'"{dialog}"')
+    return causes
+
+
+def _start_stop_cause(sentence: str) -> str:
+    where = " (the phone's keystore)" if sentence in KEYSTORE_STOPS else ""
+    return f'on screen: the app\'s start stopped with "{sentence}"{where}'
+
+
+def system_dialog_text(tree: ET.ElementTree) -> str | None:
+    """The text of Android's own dialog on screen, joined; None when
+    there is none."""
+    nodes = [
+        node for node in all_nodes(tree)
+        if node.get("package") in SYSTEM_DIALOG_PACKAGES
+    ]
+    if not nodes:
+        return None
+    parts: list[str] = []
+    for node in nodes:
+        for label in labels_of(node):
+            if label and label not in parts:
+                parts.append(label)
+    return " / ".join(parts)
+
+
+def report_failure(
+    message: str, device: Device, emulator: bool | None, max_load: float
+) -> None:
+    print(f"\nGOLDEN PATH FAILED: {message}", file=sys.stderr)
+    context = failure_context(
+        device.last_tree, host_load(), emulator, max_load
+    )
+    for line in context:
+        print(f"   {line}", file=sys.stderr)
+
+
+# --------------------------------------------------------------------------
 # The golden path, one step at a time
 # --------------------------------------------------------------------------
 
@@ -603,7 +827,7 @@ def step_enrol(device: Device, server_url: str) -> None:
     ok("connect screen is up")
 
     step(f"Pointing the app at {server_url}")
-    _set_server_url(device, tree, server_url)
+    _set_server_url(device, server_url)
 
     step("Testing the connection (retrying past the launch splash)")
     tree = tap_until(
@@ -611,13 +835,13 @@ def step_enrol(device: Device, server_url: str) -> None:
         locate=lambda t: find_labelled(t, TEST_CONNECTION),
         predicate=lambda t: find_labelled(t, CREATE_ACCOUNT) is not None,
     )
-    require(
-        find_labelled(tree, CREATE_ACCOUNT) is not None,
-        f"the server at {server_url} never answered the connection test, "
-        "or answered with registration closed",
-        device,
-        "server_never_answered",
-    )
+    if find_labelled(tree, CREATE_ACCOUNT) is None:
+        require(
+            False,
+            _connection_test_failed(tree, server_url),
+            device,
+            "server_never_answered",
+        )
     ok("server answered and offers to create an account")
 
     step("Creating an account")
@@ -635,27 +859,30 @@ def step_enrol(device: Device, server_url: str) -> None:
     ok("account created, this device enrolled, the kit marked saved")
 
 
-def _set_server_url(device: Device, tree: ET.ElementTree, url: str) -> None:
-    """Puts [url] in the address field, which opens empty."""
-    fields = find_text_fields(tree)
-    require(
-        len(fields) >= 1,
-        "no address field on the connect screen",
-        device,
-        "no_address_field",
-    )
-    field = fields[0]
-    current = field.get("text") or ""
-    device.tap(*center(field))
-    time.sleep(2)
-    if current and current != "Server address":
-        device.key_event(KEY_MOVE_END)
-        for _ in range(len(current)):
-            device.key_event(KEY_DELETE)
-    device.type_text(url)
+def _set_server_url(device: Device, url: str) -> None:
+    """Puts [url] in the address field, and says so only once the field
+    reads it back: a key the emulator dropped or doubled is a typing
+    failure, never the server's."""
+    _type_into_field(device, 0, url, "address field", SERVER_ADDRESS)
     device.hide_keyboard()
     time.sleep(1)
-    ok(f"typed {url}")
+    ok(f"the address field holds {url}")
+
+
+def _connection_test_failed(tree: ET.ElementTree, server_url: str) -> str:
+    """The connection test's failure, with the two facts that tell the
+    server from the device: what the address field held, and whether the
+    server still answers the host."""
+    fields = find_text_fields(tree)
+    held = (
+        f"the address field reads {fields[0].get('text')!r}"
+        if fields else "no address field is on screen"
+    )
+    return (
+        f"the server at {server_url} never answered the connection test, "
+        f"or answered with registration closed; {held}; "
+        f"{server_answers_host(server_url)}"
+    )
 
 
 def _save_the_kit(device: Device) -> None:
@@ -701,10 +928,10 @@ def step_create(device: Device) -> None:
 def step_edit(device: Device) -> None:
     """Types a title and a body, and pins the note."""
     step("Typing the title")
-    _type_into_field(device, 0, TITLE_TEXT)
+    _type_into_field(device, 0, TITLE_TEXT, "title", TITLE_HINT)
 
     step("Typing the body")
-    _type_into_field(device, 1, BODY_TEXT)
+    _type_into_field(device, 1, BODY_TEXT, "body", BODY_HINT)
     ok("title and body typed")
 
     step("Pinning the note")
@@ -714,30 +941,55 @@ def step_edit(device: Device) -> None:
     ok("pinned")
 
 
-def _type_into_field(device: Device, index: int, text: str) -> None:
-    """Types [text] into the [index]th field, and makes sure that is what
-    landed: read back, and cleared and retyped once before giving up."""
+def _type_into_field(
+    device: Device, index: int, text: str, name: str, empty: str
+) -> None:
+    """Types [text] into the [index]th field on screen, called [name] in
+    what it prints, and makes sure that is what landed: read back, and
+    cleared and retyped once before giving up. [empty] is what the field
+    reads with nothing in it, which is not cleared."""
     for _ in range(2):
-        fields = find_text_fields(device.dump_ui())
-        require(
-            len(fields) > index,
-            f"no field {index} in the editor",
-            device,
-            f"no_field_{index}",
-        )
-        device.tap(*center(fields[index]))
-        time.sleep(2)
+        current = _focus_field(device, index, name).get("text") or ""
+        if current not in ("", empty):
+            device.key_event(KEY_MOVE_END)
+            for _ in range(len(current)):
+                device.key_event(KEY_DELETE)
         device.type_text(text)
         time.sleep(1)
         fields = find_text_fields(device.dump_ui())
         typed = fields[index].get("text") if len(fields) > index else None
         if typed == text:
             return
-        print(f"   [warn] field reads {typed!r}, not {text!r}; retyping")
-        device.key_event(KEY_MOVE_END)
-        for _ in range(len(typed or "")):
-            device.key_event(KEY_DELETE)
-    require(False, f"the field would not take {text!r}", device, "bad_typing")
+        print(f"   [warn] the {name} reads {typed!r}, not {text!r}; retyping")
+    require(
+        False, f"the {name} would not take {text!r}", device,
+        f"bad_{_slug(name)}",
+    )
+
+
+def _focus_field(device: Device, index: int, name: str):
+    """Taps the [index]th field until it reads focused, at most
+    FOCUS_ATTEMPTS times, and answers it as last read. One that never
+    does is typed into anyway: the read-back decides."""
+    field = _field_on_screen(device, index, name)
+    for _ in range(FOCUS_ATTEMPTS):
+        if field.get("focused") == "true":
+            return field
+        device.tap(*center(field))
+        time.sleep(1)
+        field = _field_on_screen(device, index, name)
+    if field.get("focused") != "true":
+        print(f"   [warn] the {name} never read focused; typing anyway")
+    return field
+
+
+def _field_on_screen(device: Device, index: int, name: str):
+    fields = find_text_fields(device.dump_ui())
+    require(
+        len(fields) > index, f"no {name} on screen", device,
+        f"no_{_slug(name)}",
+    )
+    return fields[index]
 
 
 def step_format(device: Device) -> None:
@@ -1302,26 +1554,45 @@ def main() -> int:
         help="the server the app enrols on, as the device sees it "
         f"(default: {DEFAULT_SERVER_URL})",
     )
+    parser.add_argument(
+        "--max-load",
+        type=float,
+        default=DEFAULT_MAX_LOAD,
+        help="on an emulator, the host's 1-minute load average above which "
+        "the run waits, then stops before clearing the app "
+        f"(default: {DEFAULT_MAX_LOAD:g})",
+    )
     args = parser.parse_args()
 
     device = Device(args.device)
+    emulator: bool | None = None
     try:
         step("Checking what this run needs")
+        print(f"   host load {host_load():.1f} (1-minute average)")
         require_device()
+        emulator = device.is_emulator()
+        ok(f"the device is {'an emulator' if emulator else 'a phone'}")
         require_server(args.server_url)
         build_and_install(device, args.skip_build)
+        step("Checking the host's load before the app's data is cleared")
+        require_quiet_host(emulator, args.max_load)
         run_golden_path(device, args.server_url)
     except GoldenPathError as error:
-        print(f"\nGOLDEN PATH FAILED: {error}", file=sys.stderr)
+        report_failure(str(error), device, emulator, args.max_load)
         return 1
     except subprocess.CalledProcessError as error:
-        print(
-            f"\nGOLDEN PATH FAILED: command {error.cmd} exited "
-            f"{error.returncode}",
-            file=sys.stderr,
+        report_failure(
+            f"command {error.cmd} exited {error.returncode}",
+            device, emulator, args.max_load,
         )
         if error.stderr:
             print(error.stderr, file=sys.stderr)
+        return 1
+    except ET.ParseError as error:
+        report_failure(
+            f"a screen dump would not parse ({error})",
+            device, emulator, args.max_load,
+        )
         return 1
 
     print("\nGOLDEN PATH: ALL CHECKS PASSED")

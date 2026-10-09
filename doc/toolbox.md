@@ -1239,9 +1239,11 @@ time to find.
   the device shell, and non-ASCII characters throw. Wait after the tap,
   send `#` as `KEYCODE_POUND`, and check what the field holds.
 - **Host load causes ANRs.** With the load average above about 10, the
-  app and System UI answer late, taps are lost and ANR dialogs appear,
-  and the golden path's messages then name the server rather than the
-  load. Wait for the load to fall and run again.
+  app and System UI answer late, taps are lost, keys double or drop and
+  ANR dialogs appear. A by-hand step reads what it sees beside
+  `uptime`; the golden path checks the load itself and prints it with
+  every failure (its row below). Wait for the load to fall and run
+  again.
 - **Gboard floats while a hardware keyboard is in use**, so a "keyboard
   open" frame shows no inset. Dock it under Gboard → Physical keyboard →
   Show on-screen keyboard, and take such frames with taps only.
@@ -1277,10 +1279,29 @@ and empty afterwards, and has to join that account again.
 the emulator's route to the host, and a phone on the LAN needs the
 host's LAN address.
 
+**A loaded host fails an emulator run before its own steps.** The
+emulator loses taps, doubles or drops keys and raises ANR dialogs, and
+the app's start can stop at the keystore. So on an emulator the run
+reads the host's 1-minute load average after its build and install;
+above `--max-load` (8 by default) it waits up to three minutes for the
+load to fall, printing it, and then stops before `pm clear`, with the
+app's data as it was. On a phone, which runs the app on its own CPU,
+the load is printed and does not stop the run. Typed fields are read
+back and retyped once, so a mangled server address fails as a typing
+failure, not as the server's. **Read a failure beside the load it
+prints:** every failure gives the load at that moment, names a starved
+emulator when it is above the threshold, and quotes what was on screen
+— the start screen's sentence, or a system dialog over the app. A
+failed connection test also says what the address field held and
+whether the server still answers the host. On an emulator, run it
+again at a lower load before calling a failure the app's or the
+server's.
+
 ```sh
 cd mobile && python3 tool/golden_path_check.py
 cd mobile && python3 tool/golden_path_check.py \
     --server-url http://10.0.2.2:8091
+cd mobile && python3 tool/golden_path_check.py --max-load 12   # run anyway
 cd mobile && python3 tool/golden_path_check.py --device <serial> \
     --server-url http://<host LAN address>:8091 --skip-build
 ```
