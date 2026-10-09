@@ -216,20 +216,27 @@ SD  sync_pass
                       never while the record has a quarantined row or a
                       waiting row; a record owing a cut seals one
                       instead, marked cuts_history, and its queued rows go
- 9 gate               frozen-by-quarantine | needs-a-newer-writer;
-                      rejected-permanently stays until retry_rejected or a
-                      later edit supersedes it
+ 9 gate               recomputes two of the three holds on each queued
+                      row; skips a row the push (step 10) held
+                      rejected-permanently, which only a later edit or
+                      the person's retry releases
 10 push               nothing while a note awaits a rejoin's re-read;
                       otherwise one batch in outbox order; stored rows retired,
                       refused records held; account_full,
                       pulled_through_seq_behind_checkpoint and
                       record_deleted keep rows queued, the last two
-                      answered by one pull in the same pass
+                      answered by one pull: in the same pass after the
+                      first batch when the pass may pull, otherwise in
+                      the next pass
 11 echo               an ack contiguous with the cursor moves the cursor
                       past this device's own rows
 12 compact            every note owing it that is not open and has nothing
                       due, queued, held or waiting
 ```
+
+**The three holds are described once, at the root**: what each means,
+how a row gets it and loses it, and what is not a hold are in
+[`sync-loop.md`](../../../doc/architecture/sync-loop.md#the-outbox-gate).
 
 **The pass is steps, and the network is between them.** A step is a
 plain call on the engine that runs its transactions and answers the

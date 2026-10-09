@@ -123,36 +123,127 @@ instead.
 ## The outbox gate
 
 **The gate** ([ADR-0028](../adr/0028-outbox-gate.md)) releases a queued row
-or holds it with a typed reason:
+or holds it with one of three reasons. "Held" is said of this device's
+outbox rows only; a row from the account that this device cannot apply is
+quarantined (above). Each name below is the `hold_reason` column's value
+and a variant of `HoldReason` in the core and in a shell's binding:
 
 ```yaml
-frozen-by-quarantine:  a row of the record from the server is held, so this
-                       device's state lacks something the account has; a
-                       row held as missing its history freezes no outbox
-                       row (ADR-0024's 2026-10-09 revision)
-needs-a-newer-writer:  the record's newest applied row asks for a newer
-                       writer (min_write above this build's generation,
-                       ADR-0026)
-rejected-permanently:  the server refused the row for good; one poison row
-                       does not wedge the rest
+frozen-by-quarantine:
+  means:   a row of the record from the account is quarantined, so this
+           device's state of the record lacks something the account has
+  set:     by the gate, on every pass, while the quarantine holds a row of
+           the record that is not missing its history; a row quarantined
+           as missing its history freezes no outbox row (ADR-0024's
+           2026-10-09 revision)
+  cleared: by the gate, on the first pass after no such row is left.
+           The quarantine's retry takes a row out when it applies (a
+           keyring arrived, the app was upgraded), when it now waits on
+           its history and moves to the waiting rows, when it is an
+           account record's row a cut dropped and is let go, or when its
+           record is reset by a fork or a rebuild. A row also goes with
+           its record.
+needs-a-newer-writer:
+  means:   the record's newest applied row asks for a newer writer
+           (min_write above this build's generation, ADR-0026)
+  set:     by the gate, on every pass, from the record's newest_min_write
+  cleared: by the gate, on the first pass after the app is upgraded to a
+           generation that reaches it, or after a newer row of the record
+           applies with a lower min_write
+rejected-permanently:
+  means:   the server refused the row for good; one such row does not
+           stop the rest
+  set:
+    - a push's answer refuses the record with any code but account_full,
+      pulled_through_seq_behind_checkpoint and record_deleted: every row
+      of the record in the batch, the row at fault under its code and
+      the others as record_group_refused
+    - the server refuses the whole push request (400, 409, 413, 422):
+      every row in the batch, as refused-whole-request
+    - a record refused as record_deleted that the pull it asked for does
+      not end, because its tombstone was already behind this device's
+      cursor: every row of the record, as record_deleted
+  cleared:
+    - the record's next edit: the record's outbox rows are dropped, and
+      the edit is sealed as one row that carries everything they did. It
+      is a delta from the last version the server stored, or a
+      checkpoint when the record has no stored checkpoint (a new note
+      whose first row was refused), owes a cut, or the policy asks
+    - the person's retry, of every such row (retry_rejected) or of one
+      record's (retry_rejected_record): the next pass sends them once
+      more
+any reason:
+  gone:    with the record's outbox, when the record is deleted here,
+           ended by a tombstone, reset by a fork, rebuilt on a cut,
+           merged away as a losing account record, forgotten for a
+           refetch, or sealed as a cutting checkpoint
 ```
 
 **The first two are recomputed on every pass** from the facts behind them,
 so a keyring that arrived or an app that was upgraded releases the rows
-without anything having to remember it. `rejected-permanently` stays until
-a later edit of the record supersedes it — the next row is a delta from the
-last version the server stored, so it carries everything the held row did —
-or until the user's retry releases it.
+without anything having to remember it. **The gate never clears
+`rejected-permanently`**: the server would refuse the same bytes again.
+The next edit can drop the row because it carries everything the row did.
 
 **A record frozen outbound writes no checkpoint either.** The server lets
-go of the deltas a checkpoint says it holds, and a row held on either side
-is not in it. The same holds while a pulled change waits beside the
-record for one it depends on.
+go of the deltas a checkpoint says it holds, and a row held here or
+quarantined is not in it. The same holds while a pulled change waits
+beside the record for one it depends on.
 
 **Held depth and reasons are readable state**: the engine's status names
 each held and quarantined row — record, `seq`, type when known, kind,
 reason, error type, app version — and never a byte of one
 ([ADR-0024](../adr/0024-unapplicable-records-are-quarantined.md) §9).
+
+### A held row has one of three reasons, and nothing else is a hold
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/status.rs
+    - core/crates/keepclone-core/src/account.rs
+    - core/crates/keepclone-core/src/application/messages.rs
+    - core/crates/keepclone-core/src/application/rows.rs
+    - core/crates/keepclone-core/src/application/status.rs
+    - mobile/lib/sync/sync_words.dart
+```
+
+The core sets the three reasons above and no other. The frozen web
+client's gate page under `frontend/doc/` lists more; it describes that
+client, not the core. A branch written for a state that is not a hold
+never fires: the row in that state has no reason on it. A screen learns
+none of those states from the held rows. A full account and a needed
+upgrade are the status's `account_state`. An unreachable server is its
+`is_offline`. A sign-out never reaches a status: the account drops to
+`NoAccount { cause: SignedOut }`, and a status is refused there. What is
+not a hold, and where the row is meanwhile:
+
+- **An edit not sealed yet**: no row yet; the record owes the edit
+  ([When an edit is sealed](#when-an-edit-is-sealed)).
+- **An edit made on another device at the same time**: this device's row
+  is queued and sent; the two merge
+  ([Echo suppression, and convergence](#echo-suppression-and-convergence)).
+- **A version arriving while the note is open in an editor**: the editor
+  imports it and shows it; nothing is held
+  ([ADR-0040](../adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
+- **A device back after the horizon**: the note's rows are dropped, its
+  edit is kept as a copy, and the copy is queued
+  ([Forks](#forks-a-device-back-after-the-horizon-keeps-its-edit-as-a-copy)).
+- **A full account**: queued; only checkpoints go until there is room
+  ([A full account](#a-full-account)).
+- **A pass that ends signed out, needing an upgrade, unreachable, or
+  answered 5xx or 429**: queued; the next pass that gets through sends it.
+- **A rejoin's re-read not drained yet**: queued; nothing is pushed until
+  it drains ([A device that rejoins](#a-device-that-rejoins-starts-the-log-over)).
+- **A checkpoint refused as behind, or a record refused as deleted**:
+  queued until a pull answers it. That pull is in the same pass after the
+  pass's first batch, when the pass may pull. It is in the next pass after
+  the exit flush that does not pull, and after the batch a behind
+  checkpoint is sent again in ([above](#the-sync-loop)).
+- **A pulled row waiting on its history**: an inbound row, kept beside
+  its record; it freezes no outbox row, and this device's rows of the
+  record are queued and sent
+  ([A record that cannot be applied](#a-record-that-cannot-be-applied-is-held-not-skipped)).
 
 ## A full account
 

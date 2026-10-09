@@ -104,7 +104,9 @@ answers:
   Schedule:  four absolute instants, and whether a record pass is in
              flight
   HeldRows:  the rows this device is not sending and the versions it
-             could not apply, neither carrying a payload
+             could not apply, neither carrying a payload; a held row's
+             three reasons, and what is not a hold, are the root's gate
+             section (doc/architecture/sync-loop.md#the-outbox-gate)
   Notices:   a copy the core kept, by note id, copy id and cause
 does not answer:
   a storage figure:   ADR-0035's bytes-used is in no Reply, so the sync

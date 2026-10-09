@@ -64,11 +64,13 @@ depends_on: [ADR-0013]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0028
 binds:
+  - core/crates/keepclone-sync/src/status.rs
   - core/crates/keepclone-sync/src/seal.rs
   - core/crates/keepclone-sync/src/push.rs
   - core/crates/keepclone-core/src/application/rows.rs
+  - doc/architecture/sync-loop.md
 detail:
-  - doc/architecture.md
+  - doc/architecture/sync-loop.md
 ---
 
 # ADR-0028: The outbox is gated; a held row carries a typed reason
