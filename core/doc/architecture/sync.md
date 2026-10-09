@@ -1311,12 +1311,14 @@ headers:  10 s   sending to the status: connect, TLS, the request, the
                  server thinking. Nothing in it grows with the answer
 body:     20 s   once the headers are in; a large pull page is slow, not
                  broken
-picture:  2 min  instead, on the phase that carries a picture: the
-                 headers phase of a blob PUT (its bytes go out before the
-                 status can come back), the body phase of a blob GET
+picture:  2 min  instead, on the headers phase of a blob PUT (its bytes
+                 go out before the status can come back): the floor
 upload:   max(picture, bytes / 16 KiB/s)
                  the headers phase of a blob PUT grows with its body past
                  the picture bound: 10 MiB is waited for about 11 min
+no_progress: 30 s
+                 instead, on the body phase of a blob GET: each read
+                 within this of the last, and no bound on the whole
 unacknowledged: 30 s
                  bytes sent that the server's machine has not
                  acknowledged, in any phase: the kernel closes the
@@ -1333,8 +1335,9 @@ once, in `RequestBounds::default()` beside the port, and the request
 says which phase carries a picture (`Request::carries`), since a blob
 `GET` and a record `GET` look the same without reading the path. The
 browser's adapter reads the same two: `fetch()` resolving ends the
-headers phase, the `arrayBuffer()` read is the body, and an
-`AbortController` is the timer.
+headers phase, the `arrayBuffer()` read is the body — a blob `GET`'s
+read piece by piece from the body's `reader.read()`, each piece under
+the window — and an `AbortController` is the timer.
 
 **An expired bound is `Unreachable` and keeps nothing.** The pass ends
 offline, as it does for no route (below). The request is dropped and
@@ -1359,9 +1362,26 @@ slower is `Unreachable` within the grown bound, not held for ever. The
 rule lives in `RequestBounds::headers_for`, beside the figures, so the
 browser's adapter reads the same one. It can be long because the
 transfer pass waits at the network without holding the core: a long
-bound holds the one transfer in flight and costs no command. A
-download's body keeps the fixed bound: a download that stalls has a
-put-off of its own sized against it
+bound holds the one transfer in flight and costs no command.
+
+**A download's body is bounded by its progress, not its size.** A
+fixed bound on the whole body cuts every picture larger than the link
+carries in that time and throws its bytes away, every try: under a
+fixed 2 minutes, a 10 MiB picture below about 85 kB/s, and at a server
+cap of 50 MiB anything below about 440 kB/s. So a blob `GET`'s body has
+no whole bound: the native adapter reads it piece by piece
+(`Response::chunk`), each read within `RequestBounds::no_progress`
+(30 s, chosen, not measured) of the one before, and a body that stops
+is `Unreachable` after its headers one window after its last byte,
+however long it had been coming. No figure grows with the picture, so
+a picture at any cap the server publishes is covered, and neither the
+answer's `Content-Length` nor the cap is read; the buffer grows by what
+arrived, never by what the answer states. The rule lives in
+`RequestBounds::body_for`, which says `EachRead` for a download and
+`Whole` for every other body; a record call's body and an upload's
+answer keep `body`, since they are small and a stall there is the
+route's. What a stall costs is then up to the picture: a put-off sized
+from it keeps the picture from holding the transfer
 ([`attachments.md`](attachments.md#a-stalled-downloads-put-off-has-to-outlast-the-stall)).
 
 **A dead pooled connection is ended by the kernel's limit, not by a
@@ -1385,7 +1405,9 @@ grown bound cuts that one. It judges what the server's machine
 acknowledged, not what the local socket accepted, so it also ends a
 picture small enough to sit whole in the socket's buffers; a bound on
 what the socket accepts would leave that one to wait out the grown
-bound.
+bound. A download whose connection dies once its body is coming has
+nothing left to send, so the kernel's limit does not see it; the
+window without a byte ends it in 30 s, on every platform.
 
 `reqwest` offers the option on Android, Linux and Fuchsia only, and
 there its own default is the same 30 s; the adapter sets it so the

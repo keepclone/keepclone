@@ -239,9 +239,11 @@ SyncNow is a SyncPass with the storage read and every picture asked for:
   by the next pass's once it has pushed. It also ends every picture's
   wait — a download told "not yet" (ADR-0014 §6) and one whose body
   stalled — keeping its length, so a picture that fails again waits
-  twice what it last waited; and it forgets when the last transfer
-  started, so the schedule read after it names a transfer due at once
-  and the shell sends TransferPass as it sends any due one. The
+  twice what it last waited, up to that wait's longest (four minutes
+  for "not yet", an hour after a stall), or, after a stall, twice what
+  the stall cost when that is longer; and it forgets when the last
+  transfer started, so the schedule read after it names a transfer due
+  at once and the shell sends TransferPass as it sends any due one. The
   transfer is made due rather than started inside the command, as
   Lifecycle(Foreground) makes one due: one rule on every shell, and
   still one PassFinished per accepted pass command. A transfer in

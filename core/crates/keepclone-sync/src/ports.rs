@@ -29,7 +29,7 @@ pub struct Request {
 }
 
 /// Which phase of a request, if any, moves a picture's bytes, and so
-/// takes [`RequestBounds::picture`] instead of the short bound.
+/// takes a picture's bound instead of the short one.
 ///
 /// Said by whoever builds the request, because a blob `GET` and a
 /// record `GET` look alike to an adapter that does not read the path.
@@ -41,8 +41,20 @@ pub enum Carries {
     /// so the long bound is on the headers phase.
     Upload,
     /// A blob `GET`: the server has answered by the time the bytes
-    /// come, so the long bound is on the body phase.
+    /// come, so the body phase is bounded by its progress alone,
+    /// [`RequestBounds::no_progress`].
     Download,
+}
+
+/// How the body of one answer is bounded once its headers are in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyBound {
+    /// The whole body within this, however it arrives.
+    Whole(Duration),
+    /// Each read within this of the one before, and the whole body
+    /// unbounded: a body that keeps arriving is waited for however long
+    /// it takes, and one that stops ends this long after its last byte.
+    EachRead(Duration),
 }
 
 /// How long each phase of one request may take before it is given up
@@ -69,9 +81,16 @@ pub struct RequestBounds {
     /// Reading the body once the headers are in: a large pull page on a
     /// slow link is slow, not broken.
     pub body: Duration,
-    /// The phase [`Carries`] names: 10 MiB at about 85 kB/s. The floor
-    /// for an upload, whose bound grows past it with its bytes.
+    /// The floor of an upload's headers phase, 10 MiB at about 85 kB/s:
+    /// its bound grows past it with its bytes. A download does not read
+    /// it.
     pub picture: Duration,
+    /// How long a download's body may go without a byte before it is
+    /// given up, however long it has been arriving. No bound grows with
+    /// a picture's size, so a picture at any cap the server sets is
+    /// waited for while it keeps coming, and a body that stopped ends
+    /// this long after its last byte.
+    pub no_progress: Duration,
     /// The slowest link an upload is still waited for on, in bytes a
     /// second: an upload's headers phase is at least its body at this
     /// rate. A picture on a link slower than the fixed bound allows
@@ -99,13 +118,17 @@ impl Default for RequestBounds {
     /// so 10 MiB is waited for about 11 minutes, which costs a person
     /// nothing while the pass waits without holding the core. The
     /// unacknowledged limit is `reqwest`'s own default, 30 s, chosen
-    /// rather than measured.
+    /// rather than measured. A download's 30 s without a byte is chosen
+    /// too: long enough that a radio handing over or a few TCP
+    /// retransmits do not cut a picture that would resume, and short
+    /// enough that a dead connection costs the transfer half a minute.
     fn default() -> Self {
         Self {
             connect: Duration::from_secs(10),
             headers: Duration::from_secs(10),
             body: Duration::from_secs(20),
             picture: Duration::from_secs(120),
+            no_progress: Duration::from_secs(30),
             slowest_upload_bytes_per_second: 16 * 1024,
             unacknowledged: Duration::from_secs(30),
         }
@@ -142,11 +165,13 @@ impl RequestBounds {
         Duration::from_millis(millis)
     }
 
-    /// How long the body may take once the headers are in.
-    pub fn body_for(&self, carries: Carries) -> Duration {
+    /// How the body is bounded once the headers are in: a download's by
+    /// its progress, [`RequestBounds::no_progress`] between reads; every
+    /// other body whole, within [`RequestBounds::body`].
+    pub fn body_for(&self, carries: Carries) -> BodyBound {
         match carries {
-            Carries::Download => self.picture,
-            Carries::Nothing | Carries::Upload => self.body,
+            Carries::Download => BodyBound::EachRead(self.no_progress),
+            Carries::Nothing | Carries::Upload => BodyBound::Whole(self.body),
         }
     }
 }

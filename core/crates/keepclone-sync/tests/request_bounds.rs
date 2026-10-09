@@ -1,8 +1,9 @@
 //! The native adapter's bounds against real sockets on this host: a
 //! server that accepts and never answers, one that reads an upload
 //! late, one that reads it a little at a time, one that sends its
-//! headers and stalls the body, one whose accept queue is full; and a
-//! whole pass over the adapter pointed at the silent one. The kernel's
+//! headers and stalls the body, one that sends a picture slowly and
+//! keeps moving or stops, one whose accept queue is full; and a whole
+//! pass over the adapter pointed at the silent one. The kernel's
 //! limit on unacknowledged bytes is seen only where the adapter sets
 //! it: on Android, Linux and Fuchsia.
 #![allow(clippy::unwrap_used)]
@@ -14,8 +15,8 @@ use std::time::{Duration, Instant};
 use keepclone_crypto::keyring::Keyring;
 use keepclone_storage::Storage;
 use keepclone_sync::{
-    Carries, Http, Method, NativeHttp, PassOutcome, Request, RequestBounds,
-    SyncConfig, SyncEngine, Unreachable,
+    BodyBound, Carries, Http, Method, NativeHttp, PassOutcome, Request,
+    RequestBounds, SyncConfig, SyncEngine, Unreachable,
 };
 use support::ManualClock;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -32,6 +33,7 @@ const SHORT: RequestBounds = RequestBounds {
     headers: Duration::from_millis(300),
     body: Duration::from_millis(300),
     picture: Duration::from_secs(5),
+    no_progress: Duration::from_millis(300),
     slowest_upload_bytes_per_second: 16 * 1024 * 1024,
     unacknowledged: GIVE_UP,
 };
@@ -294,6 +296,147 @@ fn a_connection_is_given_up_after_thirty_seconds_unacknowledged() {
     let bounds = RequestBounds::default();
 
     assert_eq!(bounds.unacknowledged, Duration::from_secs(30));
+}
+
+/// The fixed picture bound short, scaled down from its real 2 minutes,
+/// so a download that keeps moving, a piece every [`STEADY_GAP`],
+/// outlasts it many times over: no fixed bound may cut it.
+const DOWNLOADING: RequestBounds = RequestBounds {
+    picture: Duration::from_millis(500),
+    ..SHORT
+};
+
+/// The time between two pieces of a body that keeps moving: well inside
+/// every short bound.
+const STEADY_GAP: Duration = Duration::from_millis(50);
+
+/// One way a server sends a picture's body: the length its head states,
+/// and that many pieces of that size, one every [`STEADY_GAP`].
+#[derive(Clone, Copy)]
+struct Body {
+    stated: usize,
+    pieces: usize,
+    piece: usize,
+}
+
+impl Body {
+    /// Every byte its head states.
+    const fn whole(pieces: usize, piece: usize) -> Self {
+        Self {
+            stated: pieces * piece,
+            pieces,
+            piece,
+        }
+    }
+
+    /// How long its pieces take to go out.
+    fn arriving_for(self) -> Duration {
+        STEADY_GAP * u32::try_from(self.pieces).unwrap()
+    }
+}
+
+/// Answers 200 with `body`, a piece at a time, and then holds the
+/// connection open: a link that is slow and keeps moving, or one that
+/// stops once it has sent fewer bytes than it stated.
+async fn answer_slowly(mut socket: TcpStream, body: Body) {
+    socket.set_nodelay(true).unwrap();
+    read_request(&mut socket).await;
+    let head =
+        format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.stated);
+    socket.write_all(head.as_bytes()).await.unwrap();
+    for _ in 0..body.pieces {
+        tokio::time::sleep(STEADY_GAP).await;
+        socket.write_all(&vec![7u8; body.piece]).await.unwrap();
+    }
+    tokio::time::sleep(GIVE_UP * 2).await;
+}
+
+/// A download of `body` under `bounds`.
+async fn download_of(
+    bounds: RequestBounds,
+    body: Body,
+) -> (Result<keepclone_sync::Response, Unreachable>, Duration) {
+    let url = server(move |socket| answer_slowly(socket, body)).await;
+    timed_send_within(
+        bounds,
+        request(&url, Method::Get, Vec::new(), Carries::Download),
+    )
+    .await
+}
+
+/// 10 MiB under 85 kB/s, scaled: three times the fixed bound, in small
+/// pieces that never stop for long.
+#[tokio::test]
+async fn a_download_slower_than_the_fixed_bound_that_keeps_moving_completes() {
+    let body = Body::whole(30, 1024);
+
+    let (answer, took) = download_of(DOWNLOADING, body).await;
+
+    assert_eq!(answer.unwrap().body.len(), body.stated);
+    assert!(took > DOWNLOADING.picture * 2, "took {took:?}");
+}
+
+/// 50 MiB on a 10 MiB cap, scaled: at the rate the fixed bound holds ten
+/// pieces in, fifty pieces. Nothing is sized for the cap.
+#[tokio::test]
+async fn a_download_five_times_the_cap_at_the_same_rate_completes() {
+    let fits_the_fixed_bound = Body::whole(10, 64 * 1024);
+    let body = Body::whole(fits_the_fixed_bound.pieces * 5, 64 * 1024);
+
+    let (answer, _) = download_of(DOWNLOADING, body).await;
+
+    assert!(fits_the_fixed_bound.arriving_for() <= DOWNLOADING.picture);
+    assert_eq!(answer.unwrap().body.len(), body.stated);
+}
+
+/// The window runs from the last byte, not from the headers: a body
+/// that came for longer than the window and then stopped ends one
+/// window after it stopped.
+#[tokio::test]
+async fn a_download_that_stops_ends_one_window_after_its_last_byte() {
+    let came = Body::whole(20, 1024);
+    let body = Body {
+        stated: came.stated * 2,
+        ..came
+    };
+    let stopped_at = body.arriving_for();
+    let window = DOWNLOADING.no_progress;
+
+    let (answer, took) = download_of(DOWNLOADING, body).await;
+
+    assert!(stopped_at > window * 2);
+    assert_eq!(answer, Err(Unreachable::AfterHeaders));
+    assert!(took >= stopped_at + window, "took {took:?}");
+    assert!(took < stopped_at + window * 3, "took {took:?}");
+}
+
+#[tokio::test]
+async fn a_download_whose_body_never_starts_ends_within_the_window() {
+    let body = Body {
+        stated: 1000,
+        pieces: 0,
+        piece: 0,
+    };
+    let window = DOWNLOADING.no_progress;
+
+    let (answer, took) = download_of(DOWNLOADING, body).await;
+
+    assert_eq!(answer, Err(Unreachable::AfterHeaders));
+    assert!(took >= window, "took {took:?}");
+    assert!(took < window * 3, "took {took:?}");
+}
+
+#[test]
+fn a_download_is_bounded_by_thirty_seconds_without_a_byte_and_no_whole() {
+    let bounds = RequestBounds::default();
+
+    let download = bounds.body_for(Carries::Download);
+    let record = bounds.body_for(Carries::Nothing);
+    let upload = bounds.body_for(Carries::Upload);
+
+    assert_eq!(download, BodyBound::EachRead(Duration::from_secs(30)));
+    assert_eq!(record, BodyBound::Whole(Duration::from_secs(20)));
+    assert_eq!(upload, BodyBound::Whole(Duration::from_secs(20)));
 }
 
 #[tokio::test]

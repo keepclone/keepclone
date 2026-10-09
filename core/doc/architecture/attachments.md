@@ -566,10 +566,14 @@ opens them** — an epoch this device has not been given yet arrives later,
 and the picture is then drawn without a second download. Bytes that do
 not hash are kept nowhere and the address is refused for the rest of the
 process. A 404 is "not yet" and starts a wait that doubles from two
-seconds to four minutes; a 410 is remembered as deleted. **A body that
-stalled after its headers** (`Unreachable::AfterHeaders`) puts that
-address off for a wait of its own, four minutes doubling to an hour, in
-which neither a pass nor a drawing asks for it
+seconds to four minutes; a 410 is remembered as deleted. A body is
+waited for as long as it keeps arriving, at any size, and stalls once
+no byte has come for 30 s
+([`sync.md`](sync.md#every-request-is-bounded-by-phase-or-a-silent-server-holds-its-pass)).
+**A body that stalled after its headers** (`Unreachable::AfterHeaders`)
+puts that address off for a wait of its own, four minutes doubling to
+an hour and never less than twice what the stall cost, in which
+neither a pass nor a drawing asks for it
 ([below](#a-stalled-downloads-put-off-has-to-outlast-the-stall)). The
 server answered, so the stall is the picture's and not the device's
 (ADR-0032, 2026-10-06): the pass goes on to its next download and ends
@@ -708,17 +712,23 @@ trap:
     - core/crates/keepclone-sync/src/transfer.rs
 ```
 
-A download whose body stalls costs the pass the picture's whole bound,
-2 minutes, before it gives up. That spends the pass's budget, so the
-pass ends `Completed` after it, and the next transfer is due 5 s after
-the last one *started*: it is due the moment the stalled pass ends. A
+A download whose body stalls costs the pass everything from sending the
+call to giving up: next to nothing when the server cuts the body off,
+the 30 s window when the body goes silent, and on top of either as
+long as the picture came before — for a large picture on a slow link,
+many minutes. That spends the pass's budget, so the pass
+ends `Completed` after it, and the next transfer is due 5 s after the
+last one *started*: it is due the moment the stalled pass ends. A
 put-off shorter than the stall is over before the next pass, and the
-picture is asked for again at once, in 2-minute chunks. So a stall has
-its own wait, apart from a 404's: it starts at
-`FIRST_STALL_WAIT_MILLIS`, four minutes, which is at least twice the
-picture bound, so the picture takes at most a third of the time on its
-first repeat; each further stall doubles the wait, up to an hour
-(`LONGEST_STALL_WAIT_MILLIS`), about 3% of the time.
+picture holds the one transfer most of the time. So a stall has its
+own wait, apart from a 404's, and it is never less than twice what the
+stall cost, on the engine's clock: the picture takes at most a third
+of the time on any repeat, however long its stalls run. A stall that
+cost little waits `FIRST_STALL_WAIT_MILLIS`, four minutes; each further
+stall doubles the wait, up to an hour (`LONGEST_STALL_WAIT_MILLIS`),
+about 3% of the time for a stall that cost two minutes. The hour caps
+the doubling, not the floor: a stall that cost 40 minutes waits 80.
+`put_off_stalled` takes the call's `sent_at` for it.
 
 **What the wait protects is the link, not the core.** A transfer pass
 waits at the network without holding the core, and a drawing's
@@ -726,14 +736,15 @@ waits at the network without holding the core, and a drawing's
 this module does not own"), so a stall holds no command. It holds the
 one transfer in flight, every picture queued behind it, and the link:
 a drawing asks each time it is drawn, so without the wait every draw
-of a stalling picture would spend a picture bound on it again.
+of a stalling picture would spend the link a stall on it again.
 
 Three things keep it honest, each with a test in `tests/attachments.rs`:
 
 ```yaml
 counted_after_the_call: the wait runs from the clock read once the call
                         gave up, never the one read before it was sent;
-                        a stall has spent its bound by then
+                        a stall has spent its cost by then, and a long
+                        one waits twice that cost after it
 not_wanted:             the address is kept in `stalled_blobs`, not in
                         `wanted_blobs`, so a stall never moves it to the
                         head of the download queue
@@ -749,9 +760,11 @@ and a stall then starts the four minutes over.
 
 **The wait is the schedule's, not the person's.** ADR-0032's 2026-10-06
 revision has *Sync now* end the wait and try at once, keeping its
-length, so a picture that stalls again waits twice as long before the
-schedule retries it. `SyncEngine::end_picture_waits` does that for a
-stall's wait and a 404's alike, and `SyncNow` calls it and makes a
+length, so a picture that stalls again waits the longer of twice what
+that stall cost and twice its last wait, the doubling capped at the
+hour: after an 80-minute wait, a stall that cost little waits 60.
+`SyncEngine::end_picture_waits` does that for a stall's wait and a
+404's alike, and `SyncNow` calls it and makes a
 transfer due (`application-api.md`). The return to the front and a
 scheduled transfer end no wait: they are not a person asking. The same
 revision's retry on the picture's tile is a person asking too, for one

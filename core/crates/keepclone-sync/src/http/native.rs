@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use crate::ports::{
-    Http, Method, Request, RequestBounds, Response, Unreachable,
+    BodyBound, Http, Method, Request, RequestBounds, Response, Unreachable,
 };
 
 /// Sends a request as given and reads the whole answer, each phase
@@ -50,25 +50,23 @@ impl NativeHttp {
     }
 
     /// Sends and reads, each phase in its bound: the headers phase
-    /// covers the connection and, on an upload, every byte sent.
+    /// covers the connection and, on an upload, every byte sent; a
+    /// download's body is read as it arrives, each read in its bound.
     async fn exchange(
         &self,
         request: Request,
     ) -> Result<Response, Unreachable> {
         let headers =
             self.bounds.headers_for(request.carries, request.body.len());
-        let body = self.bounds.body_for(request.carries);
+        let body_bound = self.bounds.body_for(request.carries);
         let answer = bounded(headers, self.builder(request).send())
             .await
             .ok_or(Unreachable::BeforeHeaders)?;
         let status = answer.status().as_u16();
-        let bytes = bounded(body, answer.bytes())
+        let body = read_body(body_bound, answer)
             .await
             .ok_or(Unreachable::AfterHeaders)?;
-        Ok(Response {
-            status,
-            body: bytes.to_vec(),
-        })
+        Ok(Response { status, body })
     }
 
     fn builder(&self, request: Request) -> reqwest::RequestBuilder {
@@ -118,6 +116,36 @@ fn client_with(bounds: &RequestBounds) -> reqwest::Client {
     ))]
     let builder = builder.tcp_user_timeout(bounds.unacknowledged);
     builder.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// The whole body under `bound`, and `None` if a read fails or the
+/// bound runs out.
+async fn read_body(
+    bound: BodyBound,
+    answer: reqwest::Response,
+) -> Option<Vec<u8>> {
+    match bound {
+        BodyBound::Whole(whole) => bounded(whole, answer.bytes())
+            .await
+            .map(|bytes| bytes.to_vec()),
+        BodyBound::EachRead(each) => read_while_moving(each, answer).await,
+    }
+}
+
+/// The body as it arrives, each read within `each` of the one before.
+///
+/// **The buffer grows by what came, never by the length the answer
+/// states**: a `Content-Length` is the server's to say, and a large one
+/// would otherwise be allocated before a byte had come.
+async fn read_while_moving(
+    each: Duration,
+    mut answer: reqwest::Response,
+) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    while let Some(piece) = bounded(each, answer.chunk()).await? {
+        body.extend_from_slice(&piece);
+    }
+    Some(body)
 }
 
 /// `phase` if it answers within `bound`, and `None` if it fails or runs

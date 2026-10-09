@@ -5,7 +5,9 @@
 
 mod support;
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use keepclone_crypto::blob_envelope::{OVERHEAD_BYTES, open_blob, seal_blob};
 use keepclone_crypto::keyring::Keyring;
@@ -15,8 +17,9 @@ use keepclone_document::{
 use keepclone_sync::wire::DEFAULT_MAX_BLOB_BYTES;
 use keepclone_sync::{
     AccountState, BlobState, Carries, CheckpointPolicy, Clock, Downloaded,
-    FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS, Http, Method, PassOutcome,
-    SyncError, TRANSFER_BUDGET_MILLIS, TransferStep,
+    FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS, Http,
+    LONGEST_STALL_WAIT_MILLIS, Method, PassOutcome, SyncError,
+    TRANSFER_BUDGET_MILLIS, TransferStep,
 };
 use support::storage_fault::{REFUSAL, RowWrite, refuse_writes};
 use support::*;
@@ -1154,10 +1157,11 @@ fn a_stall_that_spends_the_budget_ends_the_pass_and_the_next_starts_on_another()
     assert_eq!(next.downloaded, [second]);
 }
 
-/// Each stall costs the pass the picture's whole bound, and the next
-/// transfer is due 5 s after the last one started: already due. A
-/// put-off shorter than the stall, or one that promotes the address to
-/// the head of the queue, has the core held by it most of the time.
+/// Each stall costs the pass minutes when the picture came for a while
+/// before it stopped, and the next transfer is due 5 s after the last
+/// one started: already due. A put-off shorter than the stall, or one
+/// that promotes the address to the head of the queue, has the core
+/// held by it most of the time.
 #[test]
 fn a_stalled_download_is_not_asked_for_again_on_the_passes_that_follow() {
     let account = Account::new();
@@ -1234,8 +1238,8 @@ fn a_stalled_picture_goes_back_in_recency_order_when_its_put_off_ends() {
     assert!(asked[1].ends_with(&stalled), "asked {asked:?}");
 }
 
-/// A stall spends its whole bound before it gives up, so a wait counted
-/// from the moment the call was sent would already be over.
+/// A stall spends its cost before it gives up, so a wait counted from
+/// the moment the call was sent would already be over.
 #[test]
 fn the_put_off_for_a_stall_runs_from_when_the_call_gave_up() {
     let account = Account::new();
@@ -1251,6 +1255,124 @@ fn the_put_off_for_a_stall_runs_from_when_the_call_gave_up() {
     transfer(&mut phone);
 
     assert!(!asked_for(&account.server, &first));
+}
+
+/// A stall that cost far more than the first wait: a large picture that
+/// came slowly for minutes and then stopped.
+const A_LONG_STALL: i64 = 10 * 60_000;
+
+/// A phone owing one download that stalls, each stall costing what
+/// `cost` holds when it happens. Answers the phone and the address.
+fn a_phone_whose_download_stalls(
+    account: &Account,
+    cost: &Rc<Cell<i64>>,
+) -> (Device, String) {
+    let (phone, address) = a_phone_owing_one_download(account);
+    account.server.stall_body_of(&address);
+    let clock = account.clock.clone();
+    let cost = Rc::clone(cost);
+    account
+        .server
+        .on_each_stall(move || clock.advance(cost.get()));
+    (phone, address)
+}
+
+/// Whether `address` is asked for when the clock moves on by `millis`,
+/// by a transfer pass or by a drawing.
+fn asked_after(
+    account: &Account,
+    phone: &mut Device,
+    address: &str,
+    millis: i64,
+) -> bool {
+    account.clock.advance(millis);
+    account.server.clear_requests();
+    transfer(phone);
+    download(phone, address);
+    asked_for(&account.server, address)
+}
+
+/// A stall that cost longer than half the first wait would have the
+/// picture holding the one transfer most of the time, so it waits twice
+/// what it cost: the picture takes at most a third of the time.
+#[test]
+fn a_stall_that_cost_long_is_put_off_for_twice_its_cost() {
+    let account = Account::new();
+    let cost = Rc::new(Cell::new(A_LONG_STALL));
+    let (mut phone, address) = a_phone_whose_download_stalls(&account, &cost);
+    transfer(&mut phone);
+
+    let asked_inside =
+        asked_after(&account, &mut phone, &address, 2 * A_LONG_STALL - 1_000);
+    let asked_once_over = asked_after(&account, &mut phone, &address, 1_000);
+
+    assert!(!asked_inside, "inside twice the stall's cost");
+    assert!(asked_once_over);
+}
+
+/// The hour caps the doubling, not the floor: a stall that cost more
+/// than half an hour still waits twice what it cost.
+#[test]
+fn a_stall_that_cost_over_half_an_hour_waits_past_the_hour() {
+    let account = Account::new();
+    let stalled_for = 40 * 60_000;
+    let cost = Rc::new(Cell::new(stalled_for));
+    let (mut phone, address) = a_phone_whose_download_stalls(&account, &cost);
+    transfer(&mut phone);
+
+    let asked_inside =
+        asked_after(&account, &mut phone, &address, 2 * stalled_for - 1_000);
+
+    assert!(stalled_for * 2 > LONGEST_STALL_WAIT_MILLIS);
+    assert!(!asked_inside, "inside twice the stall's cost");
+}
+
+/// A stall that cost nothing on the clock doubles from the first wait
+/// and stops at the hour.
+#[test]
+fn a_cheap_stall_repeated_waits_no_longer_than_the_hour() {
+    let account = Account::new();
+    let cost = Rc::new(Cell::new(0));
+    let (mut phone, address) = a_phone_whose_download_stalls(&account, &cost);
+    transfer(&mut phone);
+    for _ in 0..6 {
+        account.clock.advance(LONGEST_STALL_WAIT_MILLIS);
+        transfer(&mut phone);
+    }
+
+    let asked_inside = asked_after(
+        &account,
+        &mut phone,
+        &address,
+        LONGEST_STALL_WAIT_MILLIS - 1_000,
+    );
+    let asked_at_the_hour = asked_after(&account, &mut phone, &address, 1_000);
+
+    assert!(!asked_inside, "inside the hour");
+    assert!(asked_at_the_hour);
+}
+
+/// Sync now ends a long stall's wait at once and keeps its length, so a
+/// stall that cost nothing after it still waits twice that length.
+#[test]
+fn a_cheap_stall_after_sync_now_waits_twice_a_long_stalls_wait() {
+    let account = Account::new();
+    let cost = Rc::new(Cell::new(A_LONG_STALL));
+    let (mut phone, address) = a_phone_whose_download_stalls(&account, &cost);
+    transfer(&mut phone);
+    let long_wait = 2 * A_LONG_STALL;
+    phone.engine.end_picture_waits();
+    cost.set(0);
+
+    let asked_at_once = asked_after(&account, &mut phone, &address, 0);
+    let asked_after_the_long_wait =
+        asked_after(&account, &mut phone, &address, long_wait);
+    let asked_after_twice_it =
+        asked_after(&account, &mut phone, &address, long_wait);
+
+    assert!(asked_at_once);
+    assert!(!asked_after_the_long_wait, "inside twice the long wait");
+    assert!(asked_after_twice_it);
 }
 
 /// A drawing asks for its picture each time it is drawn; within the

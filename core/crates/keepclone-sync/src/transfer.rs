@@ -58,20 +58,26 @@ pub const LONGEST_WAIT_MILLIS: i64 = 4 * 60_000;
 /// How long a device waits before asking again for an address whose
 /// body stalled after the server answered.
 ///
-/// A stall costs the call the picture's whole bound (2 minutes,
-/// `RequestBounds::picture`) before it gives up, and the next transfer
-/// is due 5 s after the last one started, so it is due at once. A wait
-/// shorter than the stall has that picture taking the one transfer in
-/// flight most of the time, and the link with it: every other picture
-/// waits behind it, and a drawing asking for it again spends the link a
-/// picture bound each time. No command waits on it — a download waits
-/// at the network without holding the core. Twice the picture bound
-/// caps the share at a third on the first repeat, and doubling the wait
-/// with each stall shrinks it after.
+/// A stall costs the call from its sending to its end: next to nothing
+/// when the server cuts the body off, the window without a byte (30 s,
+/// `RequestBounds::no_progress`) when it goes silent, and on top of
+/// either however long the picture came before, which for a large one
+/// on a slow link is minutes. The next transfer is due 5 s after
+/// the last one started, so it is due at once. A wait shorter than the
+/// stall has that picture taking the one transfer in flight most of the
+/// time, and the link with it: every other picture waits behind it, and
+/// a drawing asking for it again spends the link a stall each time. No
+/// command waits on it — a download waits at the network without
+/// holding the core. So a stall waits at least twice what it cost,
+/// which caps the share at a third on every repeat
+/// (`SyncEngine::put_off_stalled`), and never less than this, doubling
+/// with each stall, which shrinks a cheap stall's share after. Four
+/// minutes is chosen: eight times a stall that cost the window alone.
 pub const FIRST_STALL_WAIT_MILLIS: i64 = LONGEST_WAIT_MILLIS;
 
-/// The longest the wait after a stall grows to: an hour, when a
-/// stalling picture takes about 3% of the time.
+/// The longest the doubling wait after a stall grows to: an hour, when
+/// a stall that cost two minutes takes about 3% of the time. A stall
+/// that cost more than half an hour waits twice its cost instead.
 pub const LONGEST_STALL_WAIT_MILLIS: i64 = 60 * 60_000;
 
 /// How long one transfer pass spends on blob calls before it ends and
@@ -600,8 +606,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             });
         }
         // A drawing asks again whenever it is drawn; a stalled address
-        // asked for on each would spend a picture bound of the link each
-        // time. The answer is the one the stall gave.
+        // asked for on each would spend the link a stall each time. The
+        // answer is the one the stall gave.
         if self.stall_put_off(address) {
             return Ok(DownloadStart::PutOff(stall_answer()));
         }
@@ -843,7 +849,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             // is about this address, so it is put off, and neither a
             // pass nor a drawing asks for it until the wait is over.
             BlobExchange::BodyLost => {
-                self.put_off_stalled(address);
+                self.put_off_stalled(address, sent_at);
                 return Ok(Fetched::Stalled);
             }
             // 404, and every other refusal a download has no meaning
@@ -873,27 +879,34 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         );
     }
 
-    /// Puts off an address whose body stalled: [`FIRST_STALL_WAIT_MILLIS`],
-    /// then twice the last, up to [`LONGEST_STALL_WAIT_MILLIS`].
+    /// Puts off an address whose body stalled, in the `GET` sent at
+    /// `sent_at`: [`FIRST_STALL_WAIT_MILLIS`], then twice the last, up to
+    /// [`LONGEST_STALL_WAIT_MILLIS`] — and never less than twice what
+    /// the stall cost, from the call's sending to its end, which may
+    /// pass the hour.
     ///
     /// **Counted from the clock after the call**, because the stall has
-    /// already spent the whole body bound: a wait counted from when the
-    /// call was sent could be over before it is written down. And kept
-    /// apart from what a drawing is waiting on, so a stall never moves
-    /// the address to the head of the download queue.
+    /// already spent its cost: a wait counted from when the call was sent
+    /// could be over before it is written down. And kept apart from what
+    /// a drawing is waiting on, so a stall never moves the address to the
+    /// head of the download queue.
     ///
     /// The stall's own instant is written beside the wait: what a sync
     /// screen says of the last failed try.
-    fn put_off_stalled(&mut self, address: &str) {
-        let waited = match self.stalled_blobs.get(address) {
-            Some(stall) => {
-                (stall.wait.waited_millis * 2).min(LONGEST_STALL_WAIT_MILLIS)
-            }
+    fn put_off_stalled(&mut self, address: &str, sent_at: i64) {
+        let doubled = match self.stalled_blobs.get(address) {
+            Some(stall) => stall
+                .wait
+                .waited_millis
+                .saturating_mul(2)
+                .min(LONGEST_STALL_WAIT_MILLIS),
             None => FIRST_STALL_WAIT_MILLIS,
         };
         let now = self.clock.now_millis();
+        let cost = now.saturating_sub(sent_at);
+        let waited = doubled.max(cost.saturating_mul(2));
         let wait = Wait {
-            ask_again_at: now + waited,
+            ask_again_at: now.saturating_add(waited),
             waited_millis: waited,
         };
         let stall = Stall {
@@ -909,10 +922,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// *Sync now* asks for (ADR-0032, ADR-0014 §6).
     ///
     /// **The length of each wait stays**, so a picture that fails again
-    /// waits twice what it last waited, as the schedule's own retry would
-    /// have made it. An address whose bytes did not hash, and a picture
-    /// the account refused as too large, are not waits and stay as they
-    /// are: neither can arrive by asking again.
+    /// waits as the schedule's own retry would have made it: twice what
+    /// it last waited, up to that wait's longest, or after a stall twice
+    /// what the stall cost when that is longer. An address whose bytes
+    /// did not hash, and a picture the account refused as too large, are
+    /// not waits and stay as they are: neither can arrive by asking
+    /// again.
     pub fn end_picture_waits(&mut self) {
         let now = self.clock.now_millis();
         for wait in self.wanted_blobs.values_mut() {

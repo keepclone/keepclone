@@ -227,7 +227,9 @@ the core refused outright and a core that is gone.
 
 **The spinner waits for the record pass, not for the pictures.** The
 transfer the tap made due is sent as the tap's schedule read lands, and
-goes on after the button settles; a stall can hold it for two minutes.
+goes on after the button settles; a large picture on a slow link can
+hold it for minutes while it keeps arriving, and one that stops holds
+it 30 s past its last byte.
 The status read after the transfer ends is what says how the pictures
 went, as for any transfer, and a transfer that ends refused is said
 there and not in the snackbar.

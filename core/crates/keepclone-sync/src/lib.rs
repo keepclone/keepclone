@@ -83,7 +83,8 @@ pub use pass::{
     EXIT_WITHOUT_PULL_MARGIN_MILLIS, HORIZON_MILLIS, RecordPass, RecordStep,
 };
 pub use ports::{
-    Carries, Clock, Http, Method, Request, RequestBounds, Response, Unreachable,
+    BodyBound, Carries, Clock, Http, Method, Request, RequestBounds, Response,
+    Unreachable,
 };
 pub use push::READ_WHILE_FULL_EVERY_MILLIS;
 pub use rejoin::rejoin;
