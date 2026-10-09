@@ -1537,8 +1537,8 @@ pub enum AccountState {
     UpgradeRequired,
     /// Never answered to a shell: the answer that records it also drops
     /// the account to `NoAccount { cause: SignedOut }`, and a `Status`
-    /// is refused there. The engine keeps the record, which is what ends
-    /// an open over a token that outlived the drop.
+    /// is refused there. The engine keeps the record, so an open over a
+    /// token that outlived that drop ends from it without asking.
     SignedOut,
 }
 

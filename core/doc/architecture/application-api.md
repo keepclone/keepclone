@@ -1432,12 +1432,12 @@ facts:      account_state, has_undelivered_work, last_synced_at,
 ```
 
 **`account_state` never reads `SignedOut` to a shell.** The answer
-that records it — a pass, a flush, a refused call or the first sync of
-`Open` — also drops the account to `NoAccount { cause: SignedOut }`
-("the phases"), and `Status` is refused `NoAccount` from then on. So
-no rung, loudness or remedy is derived for it: code for a state no
-shell can read would be dead code. The engine keeps the record, which
-is what drops an `Open` over a token the drop could not remove.
+that records it — a pass, a flush or the first sync of `Open` — also
+drops the account to `NoAccount { cause: SignedOut }` ("the phases"),
+and `Status` is refused `NoAccount` from then on. So no rung, loudness
+or remedy is derived for it: code for a state no shell can read would
+be dead code. The engine keeps the record, so an `Open` over a token
+that drop could not remove drops from it without asking the server.
 
 **A pass, flush or transfer refused with an error is a failed
 attempt.** `last_attempt_failed` answers the last record pass or flush
@@ -2848,10 +2848,15 @@ server, and drops the same way.
 
 **The server's drop always lands.** Its answer is final, and nobody
 asked for the drop who could be told it failed. A keychain that refuses
-to remove the token leaves the token behind; the account closes anyway,
-and the next `Open` that token allows drops at once from the engine's
-record, removing it then. A seal the store refuses does not stop it
-either: the note is closed past the refusal, its edit stays in the
+to remove the token leaves the token behind, and the account closes
+anyway. What the next `Open` over that token does depends on what met
+the refusal. A pass records it in the engine (`http.rs`), so the `Open`
+drops at once from that record, without asking the server, and removes
+the token then. An account call records nothing (`account/keys.rs`
+turns its 401 into a refusal), so an `Open` online meets the 401 in its
+first sync and drops in the same answer, and an `Open` offline opens
+the account until a pass reaches the server. A seal the store refuses
+does not stop the drop either: the note is closed past the refusal, its edit stays in the
 records due on its cadence, and a signed-out device sends nothing until
 it joins again. A sign-out the person asked for keeps its refusal
 (below).

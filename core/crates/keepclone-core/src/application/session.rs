@@ -529,13 +529,15 @@ where
     /// **It always lands**, because the server's answer is final and an
     /// account left open would show a stopped sync as a working one. A
     /// keychain that refuses the removal leaves the token behind, and
-    /// the engine's record of the refusal drops the next `Open` that
-    /// token allows; a seal the store refuses is gone past
-    /// ([`Leaving::Dropped`]). Only a session left holding nothing
+    /// the next `Open` over it drops again: from the engine's record
+    /// when a pass met the refusal, from the server's 401 when an
+    /// account call did — which an `Open` made offline does not reach,
+    /// and that one opens the account. A seal the store refuses is gone
+    /// past ([`Leaving::Dropped`]). Only a session left holding nothing
     /// stays where it is, answering every command `Internal`.
     async fn the_server_signed_this_device_out(&mut self) -> Vec<CoreEvent> {
-        // Refused or not, the drop goes on: what is lost is a token the
-        // server no longer honours, and the next open removes it.
+        // Refused or not, the drop goes on: what stays is a token the
+        // server no longer honours, which the next drop removes.
         let _ = self.secrets.remove(DEVICE_TOKEN_ENTRY).await;
         let mut events = match self.closing(Leaving::Dropped) {
             Ok((enrolment, cancelled)) => {
