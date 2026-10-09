@@ -17,34 +17,35 @@ import '../../support/withholding_core.dart';
 /// cards runs past the bottom.
 const _screen = Size(400, 700);
 
-Card _card(String id, {String? title, int lines = 1}) => Card(
-  id: id,
-  title: title ?? id,
-  preview: CardPreview(
-    lines: [
-      for (var line = 0; line < lines; line++)
-        PreviewLine(
-          runs: [
-            PreviewRun(
-              text: 'line $line of $id',
-              bold: false,
-              italic: false,
-              underline: false,
+Card _card(String id, {String? title, int lines = 1, bool pinned = false}) =>
+    Card(
+      id: id,
+      title: title ?? id,
+      preview: CardPreview(
+        lines: [
+          for (var line = 0; line < lines; line++)
+            PreviewLine(
+              runs: [
+                PreviewRun(
+                  text: 'line $line of $id',
+                  bold: false,
+                  italic: false,
+                  underline: false,
+                ),
+              ],
+              heading: Heading.none,
+              indented: false,
             ),
-          ],
-          heading: Heading.none,
-          indented: false,
-        ),
-    ],
-    tickedCount: 0,
-    truncated: false,
-  ),
-  pinned: false,
-  archived: false,
-  labels: const [],
-  showsCheckboxes: false,
-  attachments: const [],
-);
+        ],
+        tickedCount: 0,
+        truncated: false,
+      ),
+      pinned: pinned,
+      archived: false,
+      labels: const [],
+      showsCheckboxes: false,
+      attachments: const [],
+    );
 
 /// A core answering one view of [cards], with [pinned] of them leading.
 final class _Account {
@@ -312,6 +313,24 @@ void main() {
     // instead of its own slice would repeat the pinned one.
     expect(find.byType(NoteCard), findsNWidgets(3));
     expect(find.text('a'), findsOneWidget);
+  });
+
+  testWidgets('a card the core counts under Others is drawn under Others '
+      'even when its own pinned flag is set', (tester) async {
+    // The core counts one card pinned and the second carries the flag
+    // anyway. Where the list splits is the count, never the flag.
+    final account = _Account(
+      cards: [_card('a', pinned: true), _card('b', pinned: true), _card('c')],
+      pinned: 1,
+    );
+
+    await _pump(tester, account);
+
+    double top(String text) => tester.getTopLeft(find.text(text)).dy;
+    check(top('Pinned')).isLessThan(top('a'));
+    check(top('a')).isLessThan(top('Others'));
+    check(top('Others')).isLessThan(top('b'));
+    check(top('Others')).isLessThan(top('c'));
   });
 
   testWidgets('and no header at all when nothing is pinned', (tester) async {

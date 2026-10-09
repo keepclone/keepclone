@@ -261,6 +261,15 @@ is empty; a label view holding pinned and archived notes and no others
 draws no `Others` at all. A view with only live unpinned notes draws no
 heading: a header over the only section claims there is more below it.
 
+## A card's own `pinned` never sections the list
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/notes_list_screen.dart
+    - mobile/lib/notes/list/open_notes_view.dart
+```
+
 `pinned_count` and `archived_count` are what section the list.
 **`Card.pinned` is never
 read to section it**: no card in Keep or in the client this replaces
@@ -271,6 +280,10 @@ answers a different question — whether the batch bar's pin sets `true`
 or `false` over the selection — and has no other source: no message
 says which of a set of notes are pinned. A grep for `.pinned` under this
 slice answers that one file.
+
+The check is a widget test in `notes_list_screen_test.dart`: a card
+that says pinned, at a place the core's count puts under `Others`, is
+drawn under `Others`.
 
 ## The extent is the packed height, and the scrollbar is honest
 
