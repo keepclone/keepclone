@@ -939,7 +939,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       sayItWasNotMovedToTrash(messenger);
       return;
     }
+    // Asked over this route only while it is still the top one: back,
+    // or the open phase ending, can pop it while the window is read.
     if (!mounted || _editor.gone) return;
+    if (route != null && !route.isCurrent) return;
     final going = await confirmTrashNotes(
       context,
       count: 1,

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/account_screen.dart';
 import 'package:keepclone/auth/secret_crossing.dart';
 import 'package:keepclone/core/core_bindings.dart' hide Card;
+import 'package:keepclone/core/core_client.dart';
 
 import '../support/core_harness.dart';
 import '../support/fake_core_client.dart';
@@ -244,6 +245,25 @@ void main() {
       expect(find.text(_beneath), findsOneWidget);
     });
 
+    testWidgets('a kit minted as the account is closed from outside is not '
+        'shown over the screen beneath', (tester) async {
+      final minted = Completer<void>();
+      await _pump(tester, overAPage: true, mintAfter: minted.future);
+      await tester.tap(find.text('Recovery kit'));
+      await tester.pump();
+
+      // What the open phase ending does to every route over it.
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .popUntil((route) => route.isFirst);
+      await tester.pump();
+      minted.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining(_code), findsNothing);
+      expect(find.text(_beneath), findsOneWidget);
+    });
+
     testWidgets('a kit that will not open says so, and closes', (tester) async {
       await _pump(tester, crossing: _ThrowingCrossing());
       await tester.tap(find.text('Recovery kit'));
@@ -392,6 +412,7 @@ Future<FakeCoreClient> _pump(
   bool unavailable = false,
   SecretCrossing crossing = const _Crossing(),
   bool overAPage = false,
+  Future<void>? mintAfter,
 }) async {
   final core = FakeCoreClient(
     answering: (command) => switch (command) {
@@ -438,8 +459,33 @@ Future<FakeCoreClient> _pump(
     return core;
   }
   await harness.pump(tester, (_) => const Scaffold(body: Text(_beneath)));
-  await _push(tester, AccountScreen(core: core, crossing: crossing));
+  await _push(
+    tester,
+    AccountScreen(
+      core: mintAfter == null ? core : _MintAfter(core, mintAfter),
+      crossing: crossing,
+    ),
+  );
   return core;
+}
+
+/// [FakeCoreClient] whose `RecoveryKit` is answered only once [_after]
+/// completes, so a test can close the screen while the mint is out.
+final class _MintAfter implements CoreClient {
+  _MintAfter(this._core, this._after);
+
+  final FakeCoreClient _core;
+  final Future<void> _after;
+
+  @override
+  Stream<CoreEvent> get events => _core.events;
+
+  @override
+  Sent send(Command command) {
+    final sent = _core.send(command);
+    if (command is! Command_RecoveryKit) return sent;
+    return Sent(sent.commandId, _after.then((_) => sent.reply));
+  }
 }
 
 /// What the first route says, under the account screen pushed over it.

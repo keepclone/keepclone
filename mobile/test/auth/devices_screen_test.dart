@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/devices_screen.dart';
 import 'package:keepclone/auth/secret_crossing.dart';
 import 'package:keepclone/core/core_bindings.dart' hide Card;
+import 'package:keepclone/core/core_client.dart';
 
 import '../support/core_harness.dart';
 import '../support/fake_core_client.dart';
@@ -105,6 +108,25 @@ void main() {
       check(core.commands).contains(const Command.recoveryKit());
       expect(find.text('Key for your new device'), findsOneWidget);
       expect(find.textContaining('kc_minted'), findsOneWidget);
+    });
+
+    testWidgets('one minted as the screen is closed from outside is not '
+        'shown over the screen beneath', (tester) async {
+      final minted = Completer<void>();
+      await _pump(tester, overAPage: true, mintAfter: minted.future);
+      await tester.tap(find.text('Create a key for a new device'));
+      await tester.pump();
+
+      // What the open phase ending does to every route over it.
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .popUntil((route) => route.isFirst);
+      await tester.pump();
+      minted.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Key for your new device'), findsNothing);
+      expect(find.text(_beneath), findsOneWidget);
     });
 
     testWidgets('a key for another device does not talk about fresh keys', (
@@ -211,6 +233,8 @@ Future<FakeCoreClient> _pump(
   Failure? revokeApiKey,
   Failure? recoveryKit,
   bool unavailable = false,
+  bool overAPage = false,
+  Future<void>? mintAfter,
 }) async {
   final core = FakeCoreClient(
     answering: (command) => switch (command) {
@@ -242,8 +266,45 @@ Future<FakeCoreClient> _pump(
       _ => const Reply.done(),
     },
   );
-  await CoreHarness(
-    core: core,
-  ).pump(tester, (core) => DevicesScreen(core: core, crossing: _Crossing()));
+  final screen = DevicesScreen(
+    core: mintAfter == null ? core : _MintAfter(core, mintAfter),
+    crossing: _Crossing(),
+  );
+  final harness = CoreHarness(core: core);
+  if (!overAPage) {
+    await harness.pump(tester, (_) => screen);
+    return core;
+  }
+  await harness.pump(tester, (_) => const Scaffold(body: Text(_beneath)));
+  unawaited(
+    tester
+        .state<NavigatorState>(find.byType(Navigator))
+        .push(MaterialPageRoute<void>(builder: (_) => screen)),
+  );
+  await tester.pumpAndSettle();
   return core;
+}
+
+/// What the first route says, under the screen pushed over it as the
+/// account screen pushes it, so a dialog opened one route too late has
+/// a page to land on.
+const _beneath = 'the account';
+
+/// [FakeCoreClient] whose `RecoveryKit` is answered only once [_after]
+/// completes, so a test can close the screen while the mint is out.
+final class _MintAfter implements CoreClient {
+  _MintAfter(this._core, this._after);
+
+  final FakeCoreClient _core;
+  final Future<void> _after;
+
+  @override
+  Stream<CoreEvent> get events => _core.events;
+
+  @override
+  Sent send(Command command) {
+    final sent = _core.send(command);
+    if (command is! Command_RecoveryKit) return sent;
+    return Sent(sent.commandId, _after.then((_) => sent.reply));
+  }
 }

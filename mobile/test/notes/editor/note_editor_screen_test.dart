@@ -1853,6 +1853,60 @@ void main() {
       check(pops.count - before).equals(1);
     });
 
+    testWidgets('the more sheet, its read refused as the editor is closed '
+        'from outside, is not shown over the screen beneath', (tester) async {
+      final note = _Note(body: 'milk');
+      final gate = _Gate(note.client);
+      await _pumpPushed(tester, note, core: gate);
+      note.refusesEveryRead(const Failure.signedOut());
+      gate.holdsReads = true;
+      await tester.tap(find.bySemanticsLabel('More'));
+      await tester.pump();
+
+      await _closeFromOutsideAndRelease(tester, gate);
+
+      check(tester.takeException()).isNull();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text('Labels'), findsNothing);
+      expect(find.text('write a note'), findsOneWidget);
+    });
+
+    testWidgets('the trash question, its window read as the editor is '
+        'closed from outside, is not asked over the screen beneath', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      final gate = _Gate(note.client);
+      await _pumpPushed(tester, note, core: gate);
+      await _openTheMoreSheet(tester);
+      gate.holdsTrashWindow = true;
+      await tester.tap(find.widgetWithText(ListTile, 'Delete'));
+      await tester.pump();
+
+      await _closeFromOutsideAndRelease(tester, gate);
+
+      expect(find.text('Delete note?'), findsNothing);
+      expect(find.text('write a note'), findsOneWidget);
+      check(note.client.commands.whereType<Command_Trash>()).isEmpty();
+    });
+
+    testWidgets('the label sheet, its read landing as the editor is closed '
+        'from outside, is not opened over the screen beneath', (tester) async {
+      final note = _Note(body: 'milk');
+      final gate = _Gate(note.client);
+      await _pumpPushed(tester, note, core: gate);
+      await _openTheMoreSheet(tester);
+      gate.holdsLabelsCarried = true;
+      await tester.tap(find.widgetWithText(ListTile, 'Labels'));
+      await tester.pump();
+
+      await _closeFromOutsideAndRelease(tester, gate);
+
+      expect(find.text('Label note'), findsNothing);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text('write a note'), findsOneWidget);
+    });
+
     testWidgets('a Trash the core refuses is followed by no notice', (
       tester,
     ) async {
@@ -2156,6 +2210,21 @@ Future<void> _pumpPushed(
   await tester.tap(find.text('write a note'));
   await tester.pumpAndSettle();
   addTearDown(note.client.close);
+}
+
+/// Pops every route over the first, as the open phase ending does, and
+/// lets [gate]'s held answers land one frame later, while the editor is
+/// still animating out and so still mounted.
+Future<void> _closeFromOutsideAndRelease(
+  WidgetTester tester,
+  _Gate gate,
+) async {
+  tester
+      .state<NavigatorState>(find.byType(Navigator))
+      .popUntil((route) => route.isFirst);
+  await tester.pump();
+  gate.release();
+  await tester.pumpAndSettle();
 }
 
 /// Counts the routes popped, so a test sees a second pop that would
@@ -2529,9 +2598,9 @@ final class _Note {
   }
 }
 
-/// The shared fake with its reads of the note, its `Trash` or its
-/// `DeleteForever` held back, so a test can look at the frames before
-/// the answer lands.
+/// The shared fake with its reads of the note, its `Trash`, its
+/// `DeleteForever`, its trash window or its carried labels held back,
+/// so a test can look at the frames before the answer lands.
 final class _Gate implements CoreClient {
   _Gate(this.inner);
 
@@ -2539,12 +2608,16 @@ final class _Gate implements CoreClient {
   var holdsReads = false;
   var holdsTrash = false;
   var holdsDeleteForever = false;
+  var holdsTrashWindow = false;
+  var holdsLabelsCarried = false;
   final _gates = <Completer<void>>[];
 
   bool _holds(Command command) => switch (command) {
     Command_Note() => holdsReads,
     Command_Trash() => holdsTrash,
     Command_DeleteForever() => holdsDeleteForever,
+    Command_TrashWindow() => holdsTrashWindow,
+    Command_LabelsCarried() => holdsLabelsCarried,
     _ => false,
   };
 
@@ -2552,6 +2625,8 @@ final class _Gate implements CoreClient {
     holdsReads = false;
     holdsTrash = false;
     holdsDeleteForever = false;
+    holdsTrashWindow = false;
+    holdsLabelsCarried = false;
     for (final gate in _gates) {
       gate.complete();
     }

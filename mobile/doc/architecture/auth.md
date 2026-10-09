@@ -265,6 +265,14 @@ await and pops only while that route is still current, as the recovery
 kit's Saved and the passphrase change do, and as the editor and the
 copy review do in their own slices.
 
+**The same holds before a dialog or a sheet.** One opened from a popped
+route lands on top of the navigator, over whatever is beneath: the
+connect screen, after the phase moved. So the kit shown from the
+account screen or settings (`show_recovery_kit.dart`), and the kit for
+a new device, are shown only while the route that asked is current;
+the editor's more sheet, its trash question and the label sheet hold
+to the same check.
+
 ## Where the recovery kit is shown, and where it is not
 
 `Command.recoveryKit` mints an API key and answers it beside this

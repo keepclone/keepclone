@@ -121,8 +121,13 @@ class _DevicesScreenState extends State<DevicesScreen> {
   /// Mints a key and shows it beside the recovery code the other device
   /// will also need — the kit as one thing, which is the one command
   /// that answers both without a second reveal.
+  ///
+  /// The kit is shown only while this route is still the top one: back,
+  /// or the open phase ending, can pop it during the mint, and a popped
+  /// route stays mounted through its exit animation.
   Future<void> _keyForANewDevice() async {
     final messenger = ScaffoldMessenger.of(context);
+    final route = ModalRoute.of(context);
     setState(() => _busy = true);
     final Reply_RecoveryKit kit;
     try {
@@ -142,6 +147,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
       return;
     }
     setState(() => _busy = false);
+    if (route != null && !route.isCurrent) {
+      return;
+    }
     await showRecoveryKitDialog(
       context: context,
       core: widget.core,

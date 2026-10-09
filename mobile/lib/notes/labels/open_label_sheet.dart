@@ -16,6 +16,10 @@ import 'widgets/label_sheet.dart';
 ///
 /// [core] is the caller's own client, never a wrapped one: what each
 /// write raises reaches the caller's screens as the core raised it.
+///
+/// The sheet opens only while the caller's route is still the top one:
+/// back, or the open phase ending, can pop it during the read, and a
+/// popped route stays mounted through its exit animation.
 Future<String?> openLabelSheet(
   BuildContext context, {
   required CoreClient core,
@@ -23,6 +27,7 @@ Future<String?> openLabelSheet(
   required RunOverNotes run,
 }) async {
   final actions = LabelSheetActions(core: core, noteIds: noteIds, run: run);
+  final route = ModalRoute.of(context);
   final List<CarriedLabel> labels;
   try {
     labels = await actions.read();
@@ -30,6 +35,7 @@ Future<String?> openLabelSheet(
     return LabelSheetActions.readRefused(error);
   }
   if (!context.mounted) return null;
+  if (route != null && !route.isCurrent) return null;
   await showLabelSheet(context, actions: actions, labels: labels);
   return null;
 }

@@ -223,9 +223,17 @@ class EditorBottomBar extends StatelessWidget {
     return trashed ? 'Deleted $when' : 'Edited $when';
   }
 
+  /// The sheet opens only over its own route while that is still the
+  /// top one: the open phase ending pops the editor while the stamps
+  /// are read, and the route stays mounted through its exit animation,
+  /// so `mounted` alone would open the sheet over the connect screen.
   Future<void> _openMoreSheet(BuildContext context) async {
+    final route = ModalRoute.of(context);
     final stamps = await readStamps();
     if (stamps == null || !context.mounted) {
+      return;
+    }
+    if (route != null && !route.isCurrent) {
       return;
     }
     final heading = _heading(stamps, now());

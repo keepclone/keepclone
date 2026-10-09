@@ -20,15 +20,23 @@ import 'widgets/refusal_text.dart';
 /// shown. It answers true once a dialog was shown and closed, which is
 /// when a caller reads `Settings` again to learn whether the kit was
 /// saved; false when there was no kit to show.
+///
+/// The dialog opens only while the caller's route is still the top one:
+/// back, or the open phase ending, can pop it during the mint, and a
+/// popped route stays mounted through its exit animation. A kit minted
+/// for a screen already left is not shown, as one dismissed is not;
+/// the account's row goes on saying it is not saved.
 Future<bool> showRecoveryKit({
   required BuildContext context,
   required CoreClient core,
   SecretCrossing crossing = const SecretCrossing(),
   VoidCallback? onMinted,
 }) async {
+  final route = ModalRoute.of(context);
   final kit = await _minted(ScaffoldMessenger.of(context), core);
   onMinted?.call();
   if (kit == null || !context.mounted) return false;
+  if (route != null && !route.isCurrent) return false;
   await showRecoveryKitDialog(
     context: context,
     core: core,
