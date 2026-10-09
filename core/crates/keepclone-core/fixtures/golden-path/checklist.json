@@ -1,0 +1,346 @@
+{
+  "about": [
+    "The checklist walk: a note made a checklist, three rows typed, the",
+    "last two nested under the first and the last one ticked, so the",
+    "note read holds an unchecked row with a parent, a checked row with",
+    "a parent, and the greyed parent above it as a context row carrying",
+    "its line's id. Holes, command ids and step names are as typing.json",
+    "says."
+  ],
+  "holes": ["note", "party", "cake", "balloons"],
+  "steps": [
+    {
+      "what": "a new note",
+      "command": { "type": "createNote" },
+      "reply": { "type": "noteCreated", "noteId": "$note" },
+      "events": [{ "type": "statusChanged" }]
+    },
+    {
+      "what": "the editor takes the note",
+      "command": { "type": "openNote", "noteId": "$note" },
+      "reply": { "type": "done" },
+      "events": []
+    },
+    {
+      "what": "the boxes shown",
+      "command": {
+        "type": "edit",
+        "noteId": "$note",
+        "operation": { "type": "showCheckboxes" },
+        "view": 0
+      },
+      "reply": {
+        "type": "edited",
+        "changed": true,
+        "automatic": false,
+        "caret": null,
+        "anchorId": null,
+        "canUndo": true,
+        "canRedo": false
+      },
+      "events": [
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "local", "commandId": 3 }
+        }
+      ]
+    },
+    {
+      "what": "the first row typed",
+      "command": {
+        "type": "edit",
+        "noteId": "$note",
+        "operation": { "type": "insertText", "at": 0, "text": "Party" },
+        "view": 0
+      },
+      "reply": {
+        "type": "edited",
+        "changed": true,
+        "automatic": false,
+        "caret": 5,
+        "anchorId": 1,
+        "canUndo": true,
+        "canRedo": false
+      },
+      "events": [
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "local", "commandId": 4 }
+        }
+      ]
+    },
+    {
+      "what": "a return after it",
+      "command": {
+        "type": "edit",
+        "noteId": "$note",
+        "operation": { "type": "splitLine", "at": 5 },
+        "view": 0
+      },
+      "reply": {
+        "type": "edited",
+        "changed": true,
+        "automatic": false,
+        "caret": 6,
+        "anchorId": 2,
+        "canUndo": true,
+        "canRedo": false
+      },
+      "events": [
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "local", "commandId": 5 }
+        }
+      ]
+    },
+    {
+      "what": "the second row typed",
+      "command": {
+        "type": "edit",
+        "noteId": "$note",
+        "operation": { "type": "insertText", "at": 6, "text": "cake" },
+        "view": 0
+      },
+      "reply": {
+        "type": "edited",
+        "changed": true,
+        "automatic": false,
+        "caret": 10,
+        "anchorId": 3,
+        "canUndo": true,
+        "canRedo": false
+      },
+      "events": [
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "local", "commandId": 6 }
+        }
+      ]
+    },
+    {
+      "what": "a return after it",
+      "command": {
+        "type": "edit",
+        "noteId": "$note",
+        "operation": { "type": "splitLine", "at": 10 },
+        "view": 0
+      },
+      "reply": {
+        "type": "edited",
+        "changed": true,
+        "automatic": false,
+        "caret": 11,
+        "anchorId": 4,
+        "canUndo": true,
+        "canRedo": false
+      },
+      "events": [
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "local", "commandId": 7 }
+        }
+      ]
+    },
+    {
+      "what": "the third row typed",
+      "command": {
+        "type": "edit",
+        "noteId": "$note",
+        "operation": { "type": "insertText", "at": 11, "text": "balloons" },
+        "view": 0
+      },
+      "reply": {
+        "type": "edited",
+        "changed": true,
+        "automatic": false,
+        "caret": 19,
+        "anchorId": 5,
+        "canUndo": true,
+        "canRedo": false
+      },
+      "events": [
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "local", "commandId": 8 }
+        }
+      ]
+    },
+    {
+      "what": "the second row nested under the first",
+      "command": {
+        "type": "edit",
+        "noteId": "$note",
+        "operation": { "type": "indent", "line": 1 },
+        "view": 0
+      },
+      "reply": {
+        "type": "edited",
+        "changed": true,
+        "automatic": false,
+        "caret": null,
+        "anchorId": null,
+        "canUndo": true,
+        "canRedo": false
+      },
+      "events": [
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "local", "commandId": 9 }
+        }
+      ]
+    },
+    {
+      "what": "the third row nested under the first",
+      "command": {
+        "type": "edit",
+        "noteId": "$note",
+        "operation": { "type": "indent", "line": 2 },
+        "view": 0
+      },
+      "reply": {
+        "type": "edited",
+        "changed": true,
+        "automatic": false,
+        "caret": null,
+        "anchorId": null,
+        "canUndo": true,
+        "canRedo": false
+      },
+      "events": [
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "local", "commandId": 10 }
+        }
+      ]
+    },
+    {
+      "what": "the third row ticked",
+      "command": {
+        "type": "edit",
+        "noteId": "$note",
+        "operation": { "type": "setChecked", "line": 2, "checked": true },
+        "view": 0
+      },
+      "reply": {
+        "type": "edited",
+        "changed": true,
+        "automatic": false,
+        "caret": null,
+        "anchorId": null,
+        "canUndo": true,
+        "canRedo": false
+      },
+      "events": [
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "local", "commandId": 11 }
+        }
+      ]
+    },
+    {
+      "what": "the editor reads the checklist: the ticked row in its own section, under its greyed parent",
+      "name": "checklistNote",
+      "command": { "type": "note", "noteId": "$note" },
+      "reply": {
+        "type": "noteRead",
+        "note": {
+          "view": 0,
+          "title": "",
+          "lines": [
+            {
+              "spans": [
+                {
+                  "text": "Party",
+                  "bold": false,
+                  "italic": false,
+                  "underline": false
+                }
+              ],
+              "heading": { "type": "none" },
+              "checked": false,
+              "indented": false
+            },
+            {
+              "spans": [
+                {
+                  "text": "cake",
+                  "bold": false,
+                  "italic": false,
+                  "underline": false
+                }
+              ],
+              "heading": { "type": "none" },
+              "checked": false,
+              "indented": true
+            },
+            {
+              "spans": [
+                {
+                  "text": "balloons",
+                  "bold": false,
+                  "italic": false,
+                  "underline": false
+                }
+              ],
+              "heading": { "type": "none" },
+              "checked": true,
+              "indented": true
+            }
+          ],
+          "labels": [],
+          "attachments": [],
+          "showsCheckboxes": true,
+          "uncheckedRows": [
+            { "line": 0, "id": "$party", "parent": null, "context": false },
+            { "line": 1, "id": "$cake", "parent": 0, "context": false }
+          ],
+          "checkedRows": [
+            { "line": 0, "id": "$party", "parent": null, "context": true },
+            { "line": 2, "id": "$balloons", "parent": 0, "context": false }
+          ],
+          "pinned": false,
+          "archived": false,
+          "trashedAt": null,
+          "colour": null,
+          "updatedAt": 1700000000,
+          "canUndo": true,
+          "canRedo": false
+        }
+      },
+      "events": []
+    },
+    {
+      "what": "the format strip asks which marks the first row carries: none",
+      "name": "marksOnPlainText",
+      "command": {
+        "type": "marksOn",
+        "noteId": "$note",
+        "at": 0,
+        "end": 5,
+        "view": 0
+      },
+      "reply": {
+        "type": "marksOn",
+        "bold": false,
+        "italic": false,
+        "underline": false
+      },
+      "events": []
+    },
+    {
+      "what": "the editor gives the note back",
+      "command": { "type": "closeNote", "noteId": "$note" },
+      "reply": { "type": "done" },
+      "events": []
+    }
+  ]
+}

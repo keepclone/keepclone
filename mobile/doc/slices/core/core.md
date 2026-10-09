@@ -27,8 +27,8 @@ lib/core/secure_store_adapter.dart  the keystore behind the core's one
                                   port; never throws, always times out
 test/support/                     the shared fake, the harness, the
                                   fake that holds its answers, and the
-                                  golden path read from the core's own
-                                  fixture
+                                  golden path's walks read from the
+                                  core's own fixtures
 test/core/                        what this slice claims, with no core
                                   library present
 tool/measure/                     the same seam against the real one:
@@ -36,31 +36,83 @@ tool/measure/                     the same seam against the real one:
                                   against a running backend
 ```
 
-## The fake answers the file the core's own test replays
+## The fake answers the walks the core's own test replays
 
-`core/crates/keepclone-core/fixtures/golden-path.json` holds one path
-over an open account in the vocabulary's own serde JSON — a view opened,
-a note made, a title and a line typed, the note read back, the list
-windowed — with every reply and every event the core raised. Two readers:
-`core/crates/keepclone-core/tests/golden_path.rs` drives each step
-through a real `Session` and asserts the file is what the core answers,
-and `FakeCoreClient.replaying()` answers a widget test from it.
+`core/crates/keepclone-core/fixtures/golden-path/` holds one file per
+walk over an open account, in the vocabulary's own serde JSON, with
+every reply and every event the core raised:
+
+```yaml
+typing:    a view opened, a note made, a title and a line typed, the
+           note read back, the list windowed; the note opened again,
+           its word made bold, and the marks under it asked for
+sync:      another device's note brought in by a pass and drawn, and its
+           later edit arriving in the open note
+pictures:  another device's picture named on a card, then its bytes
+           brought by a transfer pass
+trash:     a note trashed, seen and opened in the trash, restored
+labels:    a label created, put on a note, filtered by and renamed
+checklist: a checklist with a nested row, a ticked row and the greyed
+           parent above it, and the marks over its plain text
+```
+
+Two readers: `core/crates/keepclone-core/tests/golden_path.rs` drives
+each step of each walk through a real `Session`, on an account of its
+own, and asserts the file is what the core answers; and
+`mobile/test/support/golden_path.dart` decodes every step for a widget
+test. One walk per file, because a step added to a walk changes every
+later step's command id, and that change stays inside the one walk.
 
 So the fake is not a guess. A change to the vocabulary that moves a
 reply fails in Rust, where somebody is looking, rather than leaving a
-screen written against a fake that is quietly wrong.
+screen written against a fake that is quietly wrong. A walk is written
+by hand, and the replay's failure, which prints what the core did
+answer, is how a step is filled in.
 
-Two things the file deliberately does not carry. **No secret**: a
+A widget test takes a walk two ways:
+
+- **Replayed in its order**: `FakeCoreClient.replaying(GoldenPath.read(
+  'typing'))` answers each command with the next step and throws on a
+  command out of that order.
+- **One reply by name**: `GoldenPath.read('checklist').reply(
+  'checklistNote')` is the reply of the step the file names so, for a
+  screen that sends its commands in an order of its own, which a real
+  screen does. `test/notes/editor/recorded_checklist_test.dart` draws the
+  editor that way.
+
+`test/core/golden_path_test.dart` decodes every step of every walk, so
+a message name the decoder lacks fails the suite at once rather than
+the first test that happens to read it.
+
+**Another device's actions are not steps.** A step's `before` names an
+arrangement — `anotherDeviceWritesANote`, `anotherDeviceEditsTheNote`,
+`anotherDeviceAttachesAPicture` — which the Rust replay runs on a second
+device of the same account before it sends the step. As a step it would
+put picture bytes or the joining secret into the file, and would shift
+the command ids an `Origin.local` names. The Dart reader does not read
+the field.
+
+**A pass's events come after its reply.** A pass is answered `accepted`
+at once and runs on, so its step splits its events as the binding sends
+them: `events`, what the command raised, before the reply, and
+`eventsAfterReply`, what the pass's calls raised up to its
+`passFinished`, after it. The replaying fake keeps that order, raising
+the second list on a turn of the event loop after the reply, so a screen
+test replaying `sync` or `pictures` sees the order the app sees.
+
+Two things a walk deliberately does not carry. **No secret**: a
 `SecretString` is an opaque handle a shell can only make by calling into
 the core library, and `fvm flutter test` runs without one — so enrolment
-is not in the path and the Rust preamble does it instead. **No encoded
-bytes**: `F099` carries the same file across `postMessage`, where a
-`Vec<u8>` is a number array at four times the size.
+is not in a walk and the Rust preamble does it instead. **No encoded
+bytes**: `F099` carries the same files across `postMessage`, where a
+`Vec<u8>` is a number array at four times the size. A test in
+`golden_path.rs` holds each of the two for every walk.
 
 A value the core mints is written `$name` and is a hole: the Rust replay
 binds it to whatever the real core answered and substitutes it into
 every later command, and the fake uses the name itself, since on that
-side nothing but consistency matters.
+side nothing but consistency matters. A hole spelled twice is one value:
+a checklist's context row and its line's unchecked row share theirs.
 
 ## The interface has two members, and everything typed is an extension
 

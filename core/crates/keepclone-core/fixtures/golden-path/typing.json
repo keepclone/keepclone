@@ -1,11 +1,13 @@
 {
   "about": [
-    "One golden path over an open account, in the vocabulary's own serde",
+    "The typing walk over an open account, in the vocabulary's own serde",
     "JSON: a view opened, a note made, a title and a line typed into it,",
-    "the note read back and the list windowed. It is replayed through a",
-    "real Session by core/crates/keepclone-core/tests/golden_path.rs and",
-    "answered by mobile/test/support/fake_core_client.dart, so the fake a",
-    "screen is written against answers what the core answers.",
+    "the note read back and the list windowed; then the note opened again,",
+    "its word made bold and the marks under it asked for. It is replayed",
+    "through a real Session by core/crates/keepclone-core/tests/",
+    "golden_path.rs and answered by mobile/test/support/",
+    "fake_core_client.dart, so the fake a screen is written against",
+    "answers what the core answers.",
     "",
     "The account is already open when step 1 runs. Enrolment is not in",
     "here on purpose: its commands and replies carry a SecretString, and",
@@ -20,7 +22,10 @@
     "replay binds it the first time it meets it and substitutes it into",
     "every later command; the fake uses the name itself as the value.",
     "Step N is dispatched with command_id N, which is what lets an",
-    "Origin::Local in an event be stated here."
+    "Origin::Local in an event be stated here.",
+    "",
+    "A step's name is what a shell test asks for when it takes that",
+    "step's reply alone, without replaying the steps before it."
   ],
   "holes": ["view", "note"],
   "steps": [
@@ -217,6 +222,105 @@
       "what": "the list gives the view back",
       "command": { "type": "closeView", "viewId": "$view" },
       "reply": { "type": "viewClosed" },
+      "events": []
+    },
+    {
+      "what": "the editor takes the note again",
+      "command": { "type": "openNote", "noteId": "$note" },
+      "reply": { "type": "done" },
+      "events": []
+    },
+    {
+      "what": "the editor reads the note it opened, a view on from before",
+      "command": { "type": "note", "noteId": "$note" },
+      "reply": {
+        "type": "noteRead",
+        "note": {
+          "view": 1,
+          "title": "Shopping",
+          "lines": [
+            {
+              "spans": [
+                {
+                  "text": "milk",
+                  "bold": false,
+                  "italic": false,
+                  "underline": false
+                }
+              ],
+              "heading": { "type": "none" },
+              "checked": false,
+              "indented": false
+            }
+          ],
+          "labels": [],
+          "attachments": [],
+          "showsCheckboxes": false,
+          "uncheckedRows": [],
+          "checkedRows": [],
+          "pinned": false,
+          "archived": false,
+          "trashedAt": null,
+          "colour": null,
+          "updatedAt": 1700000000,
+          "canUndo": false,
+          "canRedo": false
+        }
+      },
+      "events": []
+    },
+    {
+      "what": "the typed word made bold from the format strip",
+      "command": {
+        "type": "edit",
+        "noteId": "$note",
+        "operation": {
+          "type": "toggleMark",
+          "at": 0,
+          "end": 4,
+          "mark": { "type": "bold" }
+        },
+        "view": 1
+      },
+      "reply": {
+        "type": "edited",
+        "changed": true,
+        "automatic": false,
+        "caret": null,
+        "anchorId": null,
+        "canUndo": true,
+        "canRedo": false
+      },
+      "events": [
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "local", "commandId": 13 }
+        }
+      ]
+    },
+    {
+      "what": "the format strip asks which marks the word carries",
+      "name": "marksOnTheBoldWord",
+      "command": {
+        "type": "marksOn",
+        "noteId": "$note",
+        "at": 0,
+        "end": 4,
+        "view": 1
+      },
+      "reply": {
+        "type": "marksOn",
+        "bold": true,
+        "italic": false,
+        "underline": false
+      },
+      "events": []
+    },
+    {
+      "what": "the editor gives the note back again",
+      "command": { "type": "closeNote", "noteId": "$note" },
+      "reply": { "type": "done" },
       "events": []
     }
   ]

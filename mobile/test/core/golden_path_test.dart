@@ -21,11 +21,49 @@ import '../support/golden_path.dart';
 /// with no core library in the process.
 void main() {
   test('the fixture is readable from where the shell runs', () {
-    check(GoldenPath.read().steps).isNotEmpty();
+    check(GoldenPath.read('typing').steps).isNotEmpty();
+  });
+
+  test('every step of every walk decodes', () {
+    final walks = GoldenPath.walks();
+
+    final steps = [for (final walk in walks) ...GoldenPath.read(walk).steps];
+
+    check(walks).deepEquals([
+      'checklist',
+      'labels',
+      'pictures',
+      'sync',
+      'trash',
+      'typing',
+    ]);
+    check(steps).isNotEmpty();
+  });
+
+  test('a recorded reply is taken by its step\'s name, without the steps '
+      'before it', () {
+    final walk = GoldenPath.read('typing');
+
+    final reply = walk.reply('marksOnTheBoldWord');
+
+    check(
+      reply,
+    ).equals(const Reply.marksOn(bold: true, italic: false, underline: false));
+  });
+
+  test('a name no step has is refused, naming it', () {
+    final walk = GoldenPath.read('typing');
+
+    check(() => walk.reply('noSuchStep'))
+        .throws<StateError>()
+        .has((error) => error.message, 'message')
+        .contains('noSuchStep');
   });
 
   testWidgets('a probe drives the golden path over the fake', (tester) async {
-    final harness = CoreHarness(core: FakeCoreClient.replaying());
+    final harness = CoreHarness(
+      core: FakeCoreClient.replaying(GoldenPath.read('typing')),
+    );
 
     await harness.pump(tester, (core) => _Probe(core: core));
     await tester.pumpAndSettle();
@@ -36,7 +74,7 @@ void main() {
   });
 
   testWidgets('an event of a command arrives before its reply', (tester) async {
-    final core = FakeCoreClient.replaying();
+    final core = FakeCoreClient.replaying(GoldenPath.read('typing'));
     final seen = <CoreEvent>[];
     core.events.listen(seen.add);
     addTearDown(core.close);
@@ -56,10 +94,34 @@ void main() {
         .equals(Origin.local(commandId: sent.commandId));
   });
 
+  test('a replayed pass answers first, and raises its events up to '
+      'passFinished after the reply, as the binding does', () async {
+    final walk = GoldenPath.read('sync');
+    final core = FakeCoreClient.replaying(walk);
+    addTearDown(core.close);
+    await core.openView(
+      sort: const ViewSort.lastEdited(oldestFirst: false),
+      filter: const ViewFilter.notes(),
+    );
+    final seen = <CoreEvent>[];
+    core.events.listen(seen.add);
+
+    final reply = await core.send(const Command.syncPass()).reply;
+    await _microtasksDrained();
+    final byTheReply = List.of(seen);
+    await pumpEventQueue();
+
+    final pass = walk.steps[1];
+    check(reply).equals(const Reply.accepted());
+    check(pass.eventsAfterReply.last).isA<CoreEvent_PassFinished>();
+    check(byTheReply).deepEquals(pass.events);
+    check(seen).deepEquals([...pass.events, ...pass.eventsAfterReply]);
+  });
+
   testWidgets('a shell that leaves the path is told which step it is on', (
     tester,
   ) async {
-    final core = FakeCoreClient.replaying();
+    final core = FakeCoreClient.replaying(GoldenPath.read('typing'));
     addTearDown(core.close);
 
     check(() => core.send(const Command.createNote()))
@@ -67,6 +129,15 @@ void main() {
         .has((error) => error.message, 'message')
         .contains('the golden path expects');
   });
+}
+
+/// Every microtask queued so far, and those they queue, run — and no
+/// timer: what a listener has heard by then arrived with the reply, not
+/// after it.
+Future<void> _microtasksDrained() async {
+  for (var turn = 0; turn < 100; turn++) {
+    await Future<void>.value();
+  }
 }
 
 class _Probe extends StatefulWidget {

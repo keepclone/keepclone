@@ -3,29 +3,38 @@ import 'dart:io';
 
 import 'package:keepclone/core/core_bindings.dart';
 
-/// The golden path, read from the file the core's own test replays.
+/// One walk of the golden path, read from the file the core's own test
+/// replays.
 ///
-/// `core/crates/keepclone-core/fixtures/golden-path.json` is shared:
-/// `core/crates/keepclone-core/tests/golden_path.rs` drives every step
-/// through a real `Session` and asserts the file is what the core
-/// answers, and [FakeCoreClient] answers from it here. So a screen
-/// written against the fake is written against what the core does, and a
-/// vocabulary change that moves a reply fails in Rust rather than
-/// silently leaving the fake behind.
+/// `core/crates/keepclone-core/fixtures/golden-path/` holds one file per
+/// walk, and each is shared: `core/crates/keepclone-core/tests/
+/// golden_path.rs` drives every step through a real `Session` and
+/// asserts the file is what the core answers, and [FakeCoreClient]
+/// answers from it here. So a screen written against the fake is written
+/// against what the core does, and a vocabulary change that moves a
+/// reply fails in Rust rather than silently leaving the fake behind.
 ///
-/// The file holds no secret and no encoded bytes, and its enrolment is
-/// not in it — the file says why.
+/// A test takes a walk two ways: replayed in its order, which is
+/// `FakeCoreClient.replaying`, or one reply at a time by the name the
+/// file gives its step ([reply]), for a screen that sends its commands in
+/// an order of its own.
+///
+/// The walks hold no secret and no encoded bytes, and no enrolment — the
+/// typing walk's file says why. Another device's actions are not steps:
+/// the Rust replay runs them before the step that names them, and this
+/// side reads the field naming them not at all.
 final class GoldenPath {
   const GoldenPath(this.steps);
 
   /// From `mobile/`, which is where `fvm flutter test` starts.
-  static const fixture =
-      '../core/crates/keepclone-core/fixtures/golden-path.json';
+  static const directory = '../core/crates/keepclone-core/fixtures/golden-path';
 
-  factory GoldenPath.read([String path = fixture]) {
-    final file = File(path);
+  /// The walk the file `<walk>.json` in [directory] holds. Every step is
+  /// decoded here, so a message this reader lacks throws now.
+  factory GoldenPath.read(String walk) {
+    final file = File('$directory/$walk.json');
     if (!file.existsSync()) {
-      throw StateError('no golden path at $path');
+      throw StateError('no walk $walk in $directory');
     }
     final document =
         jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
@@ -35,32 +44,76 @@ final class GoldenPath {
     return GoldenPath(steps);
   }
 
+  /// Every walk in [directory], by name, in name order.
+  static List<String> walks() {
+    final folder = Directory(directory);
+    if (!folder.existsSync()) {
+      throw StateError('no walks at $directory');
+    }
+    final names = [
+      for (final entry in folder.listSync())
+        if (entry is File && entry.path.endsWith('.json'))
+          entry.uri.pathSegments.last.replaceFirst(RegExp(r'\.json$'), ''),
+    ]..sort();
+    return names;
+  }
+
   final List<GoldenStep> steps;
+
+  /// The step the file names [name]. Throws a [StateError] naming it
+  /// where no step of this walk is called that.
+  GoldenStep step(String name) => steps.firstWhere(
+    (step) => step.name == name,
+    orElse: () => throw StateError('no step named $name in this walk'),
+  );
+
+  /// What the core answered to the step named [name], for a test that
+  /// answers one command with it. Throws as [step] does.
+  Reply reply(String name) => step(name).reply;
 }
 
-/// One command, what it answers, and what it raises before it answers.
+/// One command, what it answers, what it raises before it answers, and
+/// what the pass it started raises after.
 final class GoldenStep {
   const GoldenStep({
     required this.what,
     required this.command,
     required this.reply,
     required this.events,
+    this.eventsAfterReply = const [],
+    this.name,
   });
 
   factory GoldenStep._from(Map<String, Object?> step) => GoldenStep(
     what: step['what']! as String,
+    name: step['name'] as String?,
     command: _command(step['command']! as Map<String, Object?>),
     reply: _reply(step['reply']! as Map<String, Object?>),
-    events: (step['events']! as List<Object?>)
-        .map((event) => _event(event! as Map<String, Object?>))
-        .toList(growable: false),
+    events: _events(step['events']! as List<Object?>),
+    eventsAfterReply: _events(
+      step['eventsAfterReply'] as List<Object?>? ?? const [],
+    ),
   );
 
   final String what;
+
+  /// What a test asks [GoldenPath.reply] for; most steps have none.
+  final String? name;
   final Command command;
   final Reply reply;
+
+  /// What the command raised, which the binding sends before the reply.
   final List<CoreEvent> events;
+
+  /// What the calls of the pass the command started raised, up to the
+  /// pass's end, which the binding sends after the reply. Empty for a
+  /// command that starts no pass.
+  final List<CoreEvent> eventsAfterReply;
 }
+
+List<CoreEvent> _events(List<Object?> events) => events
+    .map((event) => _event(event! as Map<String, Object?>))
+    .toList(growable: false);
 
 /// A value the core mints, written `$name` in the file.
 ///
@@ -97,7 +150,7 @@ List<String> _strings(Map<String, Object?> fields, String name) =>
 String _tag(Map<String, Object?> fields) => fields['type']! as String;
 
 Never _unknown(String kind, String tag) =>
-    throw UnimplementedError('$kind.$tag is in the fixture and not here');
+    throw UnimplementedError('$kind.$tag is in a walk and not here');
 
 Command _command(Map<String, Object?> it) => switch (_tag(it)) {
   'openView' => Command.openView(
@@ -120,6 +173,26 @@ Command _command(Map<String, Object?> it) => switch (_tag(it)) {
     operation: _operation(it['operation']! as Map<String, Object?>),
     view: _int(it, 'view'),
   ),
+  'marksOn' => Command.marksOn(
+    noteId: _string(it, 'noteId'),
+    at: _int(it, 'at'),
+    end: _int(it, 'end'),
+    view: _int(it, 'view'),
+  ),
+  'trash' => Command.trash(noteId: _string(it, 'noteId')),
+  'restore' => Command.restore(noteId: _string(it, 'noteId')),
+  'addLabel' => Command.addLabel(
+    noteId: _string(it, 'noteId'),
+    labelId: _string(it, 'labelId'),
+  ),
+  'labels' => const Command.labels(),
+  'createLabel' => Command.createLabel(name: it['name']! as String),
+  'renameLabel' => Command.renameLabel(
+    labelId: _string(it, 'labelId'),
+    name: it['name']! as String,
+  ),
+  'syncPass' => const Command.syncPass(),
+  'transferPass' => const Command.transferPass(),
   final tag => _unknown('Command', tag),
 };
 
@@ -147,6 +220,16 @@ Reply _reply(Map<String, Object?> it) => switch (_tag(it)) {
     canUndo: _bool(it, 'canUndo'),
     canRedo: _bool(it, 'canRedo'),
   ),
+  'marksOn' => Reply.marksOn(
+    bold: _bool(it, 'bold'),
+    italic: _bool(it, 'italic'),
+    underline: _bool(it, 'underline'),
+  ),
+  'accepted' => const Reply.accepted(),
+  'labels' => Reply.labels(
+    labels: _objects(it, 'labels').map(_label).toList(growable: false),
+  ),
+  'labelCreated' => Reply.labelCreated(labelId: _string(it, 'labelId')),
   final tag => _unknown('Reply', tag),
 };
 
@@ -162,8 +245,52 @@ CoreEvent _event(Map<String, Object?> it) => switch (_tag(it)) {
     origin: _origin(it['origin']! as Map<String, Object?>),
   ),
   'statusChanged' => const CoreEvent.statusChanged(),
+  'attachmentsArrived' => CoreEvent.attachmentsArrived(
+    hashes: _strings(it, 'hashes').map(_hole).toList(growable: false),
+  ),
+  'passFinished' => CoreEvent.passFinished(
+    commandId: _int(it, 'commandId'),
+    ended: _passEnded(it['ended']! as Map<String, Object?>),
+  ),
+  'labelsChanged' => const CoreEvent.labelsChanged(),
   final tag => _unknown('CoreEvent', tag),
 };
+
+PassEnded _passEnded(Map<String, Object?> it) => switch (_tag(it)) {
+  'record' => PassEnded.record(
+    outcome: _passOutcome(it['outcome']! as Map<String, Object?>),
+  ),
+  'transfer' => PassEnded.transfer(
+    transfer: _transfer(it['transfer']! as Map<String, Object?>),
+  ),
+  'cancelled' => const PassEnded.cancelled(),
+  final tag => _unknown('PassEnded', tag),
+};
+
+PassOutcome _passOutcome(Map<String, Object?> it) => switch (_tag(it)) {
+  'completed' => const PassOutcome.completed(),
+  'unreachable' => const PassOutcome.unreachable(),
+  'serverUnavailable' => PassOutcome.serverUnavailable(
+    status: _int(it, 'status'),
+  ),
+  'upgradeRequired' => const PassOutcome.upgradeRequired(),
+  'signedOut' => const PassOutcome.signedOut(),
+  final tag => _unknown('PassOutcome', tag),
+};
+
+Transfer _transfer(Map<String, Object?> it) => Transfer(
+  uploaded: _int(it, 'uploaded'),
+  downloaded: _int(it, 'downloaded'),
+  freed: _int(it, 'freed'),
+  outcome: _passOutcome(it['outcome']! as Map<String, Object?>),
+);
+
+Label _label(Map<String, Object?> it) => Label(
+  id: _string(it, 'id'),
+  name: it['name']! as String,
+  trashed: _bool(it, 'trashed'),
+  aliases: _strings(it, 'aliases').map(_hole).toList(growable: false),
+);
 
 Origin _origin(Map<String, Object?> it) => switch (_tag(it)) {
   'local' => Origin.local(commandId: _int(it, 'commandId')),
@@ -180,7 +307,26 @@ Operation _operation(Map<String, Object?> it) => switch (_tag(it)) {
     at: _int(it, 'at'),
     text: it['text']! as String,
   ),
+  'splitLine' => Operation.splitLine(at: _int(it, 'at')),
+  'toggleMark' => Operation.toggleMark(
+    at: _int(it, 'at'),
+    end: _int(it, 'end'),
+    mark: _mark(it['mark']! as Map<String, Object?>),
+  ),
+  'showCheckboxes' => const Operation.showCheckboxes(),
+  'setChecked' => Operation.setChecked(
+    line: _int(it, 'line'),
+    checked: _bool(it, 'checked'),
+  ),
+  'indent' => Operation.indent(line: _int(it, 'line')),
   final tag => _unknown('Operation', tag),
+};
+
+Mark _mark(Map<String, Object?> it) => switch (_tag(it)) {
+  'bold' => Mark.bold,
+  'italic' => Mark.italic,
+  'underline' => Mark.underline,
+  final tag => _unknown('Mark', tag),
 };
 
 ViewSort _viewSort(Map<String, Object?> it) => switch (_tag(it)) {

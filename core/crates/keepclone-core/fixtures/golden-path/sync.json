@@ -1,0 +1,222 @@
+{
+  "about": [
+    "The sync walk: another device writes a note, a pass brings it into",
+    "this device's list, the editor opens it, and another device's later",
+    "edit arrives in the open note with the next pass.",
+    "",
+    "A step's \"before\" is what another device of the account does",
+    "before the step is sent; core/crates/keepclone-core/tests/",
+    "golden_path.rs runs it, and a shell test does not see it.",
+    "",
+    "A pass is answered at once and runs on: a step's \"events\" are what",
+    "the command raised, which the binding sends before the reply, and",
+    "its \"eventsAfterReply\" what the pass's calls raised up to its end,",
+    "passFinished last, which the binding sends after the reply. Holes,",
+    "command ids and step names are as typing.json says."
+  ],
+  "holes": ["view", "note"],
+  "steps": [
+    {
+      "what": "the list opens a view over the live notes, newest first",
+      "command": {
+        "type": "openView",
+        "sort": { "type": "lastEdited", "oldestFirst": false },
+        "filter": { "type": "notes" }
+      },
+      "reply": { "type": "viewOpened", "viewId": "$view" },
+      "events": []
+    },
+    {
+      "what": "a pass brings in the note another device wrote",
+      "before": "anotherDeviceWritesANote",
+      "command": { "type": "syncPass" },
+      "reply": { "type": "accepted" },
+      "events": [{ "type": "statusChanged" }],
+      "eventsAfterReply": [
+        {
+          "type": "viewChanged",
+          "viewId": "$view",
+          "from": 0,
+          "to": 1,
+          "origin": { "type": "remote" }
+        },
+        { "type": "statusChanged" },
+        { "type": "statusChanged" },
+        {
+          "type": "passFinished",
+          "commandId": 2,
+          "ended": { "type": "record", "outcome": { "type": "completed" } }
+        }
+      ]
+    },
+    {
+      "what": "the list windows the view and draws the arrived note",
+      "name": "arrivedCard",
+      "command": {
+        "type": "viewWindow",
+        "viewId": "$view",
+        "offset": 0,
+        "count": 10
+      },
+      "reply": {
+        "type": "window",
+        "cards": [
+          {
+            "id": "$note",
+            "title": "Packing list",
+            "preview": {
+              "lines": [
+                {
+                  "runs": [
+                    {
+                      "text": "passport",
+                      "bold": false,
+                      "italic": false,
+                      "underline": false
+                    }
+                  ],
+                  "heading": { "type": "none" },
+                  "indented": false
+                }
+              ],
+              "tickedCount": 0,
+              "truncated": false
+            },
+            "pinned": false,
+            "archived": false,
+            "colour": null,
+            "labels": [],
+            "showsCheckboxes": false,
+            "attachments": []
+          }
+        ]
+      },
+      "events": []
+    },
+    {
+      "what": "the editor takes the note",
+      "command": { "type": "openNote", "noteId": "$note" },
+      "reply": { "type": "done" },
+      "events": []
+    },
+    {
+      "what": "the editor reads the note as it arrived",
+      "name": "arrivedNote",
+      "command": { "type": "note", "noteId": "$note" },
+      "reply": {
+        "type": "noteRead",
+        "note": {
+          "view": 0,
+          "title": "Packing list",
+          "lines": [
+            {
+              "spans": [
+                {
+                  "text": "passport",
+                  "bold": false,
+                  "italic": false,
+                  "underline": false
+                }
+              ],
+              "heading": { "type": "none" },
+              "checked": false,
+              "indented": false
+            }
+          ],
+          "labels": [],
+          "attachments": [],
+          "showsCheckboxes": false,
+          "uncheckedRows": [],
+          "checkedRows": [],
+          "pinned": false,
+          "archived": false,
+          "trashedAt": null,
+          "colour": null,
+          "updatedAt": 1700000000,
+          "canUndo": false,
+          "canRedo": false
+        }
+      },
+      "events": []
+    },
+    {
+      "what": "a pass brings another device's edit into the open note",
+      "before": "anotherDeviceEditsTheNote",
+      "command": { "type": "syncPass" },
+      "reply": { "type": "accepted" },
+      "events": [{ "type": "statusChanged" }],
+      "eventsAfterReply": [
+        {
+          "type": "viewChanged",
+          "viewId": "$view",
+          "from": 0,
+          "to": 1,
+          "origin": { "type": "remote" }
+        },
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "remote" }
+        },
+        { "type": "statusChanged" },
+        {
+          "type": "passFinished",
+          "commandId": 6,
+          "ended": { "type": "record", "outcome": { "type": "completed" } }
+        }
+      ]
+    },
+    {
+      "what": "the editor reads the note again, a view on, and draws the edit",
+      "name": "noteEditedElsewhere",
+      "command": { "type": "note", "noteId": "$note" },
+      "reply": {
+        "type": "noteRead",
+        "note": {
+          "view": 1,
+          "title": "Packing list",
+          "lines": [
+            {
+              "spans": [
+                {
+                  "text": "passport, charger",
+                  "bold": false,
+                  "italic": false,
+                  "underline": false
+                }
+              ],
+              "heading": { "type": "none" },
+              "checked": false,
+              "indented": false
+            }
+          ],
+          "labels": [],
+          "attachments": [],
+          "showsCheckboxes": false,
+          "uncheckedRows": [],
+          "checkedRows": [],
+          "pinned": false,
+          "archived": false,
+          "trashedAt": null,
+          "colour": null,
+          "updatedAt": 1700000000,
+          "canUndo": false,
+          "canRedo": false
+        }
+      },
+      "events": []
+    },
+    {
+      "what": "the editor gives the note back",
+      "command": { "type": "closeNote", "noteId": "$note" },
+      "reply": { "type": "done" },
+      "events": []
+    },
+    {
+      "what": "the list gives the view back",
+      "command": { "type": "closeView", "viewId": "$view" },
+      "reply": { "type": "viewClosed" },
+      "events": []
+    }
+  ]
+}

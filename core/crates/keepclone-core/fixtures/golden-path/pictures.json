@@ -1,0 +1,114 @@
+{
+  "about": [
+    "The pictures walk: another device attaches a picture to a note, a",
+    "pass brings the note into this device's list with the picture named",
+    "on its card, and a transfer pass brings the picture's bytes.",
+    "",
+    "The bytes themselves are never here: the picture is attached by",
+    "another device's arrangement, and no step asks for its bytes. A",
+    "step's \"before\", \"eventsAfterReply\", holes, command ids and step",
+    "names are as sync.json and typing.json say."
+  ],
+  "holes": ["view", "note", "picture"],
+  "steps": [
+    {
+      "what": "the list opens a view over the live notes, newest first",
+      "command": {
+        "type": "openView",
+        "sort": { "type": "lastEdited", "oldestFirst": false },
+        "filter": { "type": "notes" }
+      },
+      "reply": { "type": "viewOpened", "viewId": "$view" },
+      "events": []
+    },
+    {
+      "what": "a pass brings in the note another device put a picture on",
+      "before": "anotherDeviceAttachesAPicture",
+      "command": { "type": "syncPass" },
+      "reply": { "type": "accepted" },
+      "events": [{ "type": "statusChanged" }],
+      "eventsAfterReply": [
+        {
+          "type": "viewChanged",
+          "viewId": "$view",
+          "from": 0,
+          "to": 1,
+          "origin": { "type": "remote" }
+        },
+        { "type": "statusChanged" },
+        { "type": "statusChanged" },
+        {
+          "type": "passFinished",
+          "commandId": 2,
+          "ended": { "type": "record", "outcome": { "type": "completed" } }
+        }
+      ]
+    },
+    {
+      "what": "the list draws the card naming the picture, whose bytes this device does not hold yet; the account holds them, so the delivery is delivered",
+      "name": "cardWithAPicture",
+      "command": {
+        "type": "viewWindow",
+        "viewId": "$view",
+        "offset": 0,
+        "count": 10
+      },
+      "reply": {
+        "type": "window",
+        "cards": [
+          {
+            "id": "$note",
+            "title": "Beach",
+            "preview": { "lines": [], "tickedCount": 0, "truncated": false },
+            "pinned": false,
+            "archived": false,
+            "colour": null,
+            "labels": [],
+            "showsCheckboxes": false,
+            "attachments": [
+              {
+                "hash": "$picture",
+                "mime": "image/png",
+                "isImage": true,
+                "width": 640,
+                "height": 480,
+                "delivery": { "type": "delivered" }
+              }
+            ]
+          }
+        ]
+      },
+      "events": []
+    },
+    {
+      "what": "a transfer pass brings the picture's bytes, and its tile hears",
+      "name": "pictureArrived",
+      "command": { "type": "transferPass" },
+      "reply": { "type": "accepted" },
+      "events": [{ "type": "statusChanged" }],
+      "eventsAfterReply": [
+        { "type": "attachmentsArrived", "hashes": ["$picture"] },
+        { "type": "statusChanged" },
+        {
+          "type": "passFinished",
+          "commandId": 4,
+          "ended": {
+            "type": "transfer",
+            "transfer": {
+              "uploaded": 0,
+              "downloaded": 1,
+              "freed": 0,
+              "outcome": { "type": "completed" }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "what": "the list gives the view back",
+      "command": { "type": "closeView", "viewId": "$view" },
+      "reply": { "type": "viewClosed" },
+      "events": []
+    }
+  ]
+}

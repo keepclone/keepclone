@@ -773,9 +773,9 @@ The rename was reverted and nothing of it landed. What it proves is that
 carrying the vocabulary as sum types — rather than as a JSON string,
 which was the alternative considered — turns a core-side rename into a
 compile error in the shell instead of a run-time surprise. Note also
-what it does **not** reach: `fixtures/golden-path.json` spells the field
-in JSON, so a rename leaves the file wrong and the Rust replay is what
-catches it.
+what it does **not** reach: the walks under `fixtures/golden-path/` spell
+the field in JSON, so a rename leaves them wrong and the Rust replay is
+what catches it.
 
 ## The wasm bundle carries no Loro until a caller reaches the account
 

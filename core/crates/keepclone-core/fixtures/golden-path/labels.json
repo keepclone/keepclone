@@ -1,0 +1,220 @@
+{
+  "about": [
+    "The labels walk: a label created, put on a note, shown on its card,",
+    "the list filtered by it, and the label renamed with both views and",
+    "the labels list following. Holes, command ids and step names are as",
+    "typing.json says."
+  ],
+  "holes": ["view", "label", "note", "labelView"],
+  "steps": [
+    {
+      "what": "the list opens a view over the live notes, newest first",
+      "command": {
+        "type": "openView",
+        "sort": { "type": "lastEdited", "oldestFirst": false },
+        "filter": { "type": "notes" }
+      },
+      "reply": { "type": "viewOpened", "viewId": "$view" },
+      "events": []
+    },
+    {
+      "what": "the labels screen creates a label",
+      "command": { "type": "createLabel", "name": "Groceries" },
+      "reply": { "type": "labelCreated", "labelId": "$label" },
+      "events": [{ "type": "labelsChanged" }, { "type": "statusChanged" }]
+    },
+    {
+      "what": "a new note, and the open view hears about it",
+      "command": { "type": "createNote" },
+      "reply": { "type": "noteCreated", "noteId": "$note" },
+      "events": [
+        {
+          "type": "viewChanged",
+          "viewId": "$view",
+          "from": 0,
+          "to": 1,
+          "origin": { "type": "local", "commandId": 3 }
+        }
+      ]
+    },
+    {
+      "what": "the editor takes the note",
+      "command": { "type": "openNote", "noteId": "$note" },
+      "reply": { "type": "done" },
+      "events": []
+    },
+    {
+      "what": "a title typed",
+      "command": {
+        "type": "edit",
+        "noteId": "$note",
+        "operation": { "type": "titleInsert", "at": 0, "text": "Shopping" },
+        "view": 0
+      },
+      "reply": {
+        "type": "edited",
+        "changed": true,
+        "automatic": false,
+        "caret": null,
+        "anchorId": null,
+        "canUndo": true,
+        "canRedo": false
+      },
+      "events": [
+        {
+          "type": "viewChanged",
+          "viewId": "$view",
+          "from": 0,
+          "to": 1,
+          "origin": { "type": "local", "commandId": 5 }
+        },
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "local", "commandId": 5 }
+        }
+      ]
+    },
+    {
+      "what": "the editor gives the note back",
+      "command": { "type": "closeNote", "noteId": "$note" },
+      "reply": { "type": "done" },
+      "events": []
+    },
+    {
+      "what": "the label put on the note",
+      "command": { "type": "addLabel", "noteId": "$note", "labelId": "$label" },
+      "reply": { "type": "done" },
+      "events": [
+        {
+          "type": "viewChanged",
+          "viewId": "$view",
+          "from": 0,
+          "to": 1,
+          "origin": { "type": "local", "commandId": 7 }
+        }
+      ]
+    },
+    {
+      "what": "the card carries the label's name",
+      "name": "labelledCard",
+      "command": {
+        "type": "viewWindow",
+        "viewId": "$view",
+        "offset": 0,
+        "count": 10
+      },
+      "reply": {
+        "type": "window",
+        "cards": [
+          {
+            "id": "$note",
+            "title": "Shopping",
+            "preview": { "lines": [], "tickedCount": 0, "truncated": false },
+            "pinned": false,
+            "archived": false,
+            "colour": null,
+            "labels": ["Groceries"],
+            "showsCheckboxes": false,
+            "attachments": []
+          }
+        ]
+      },
+      "events": []
+    },
+    {
+      "what": "the drawer opens a view over the label",
+      "command": {
+        "type": "openView",
+        "sort": { "type": "lastEdited", "oldestFirst": false },
+        "filter": { "type": "label", "labelId": "$label" }
+      },
+      "reply": { "type": "viewOpened", "viewId": "$labelView" },
+      "events": []
+    },
+    {
+      "what": "the label's view holds the note, none of it archived",
+      "command": { "type": "viewCount", "viewId": "$labelView" },
+      "reply": {
+        "type": "counted",
+        "count": 1,
+        "pinnedCount": 0,
+        "archivedCount": 0
+      },
+      "events": []
+    },
+    {
+      "what": "the labels screen renames the label, and both views hear of it",
+      "command": { "type": "renameLabel", "labelId": "$label", "name": "Food" },
+      "reply": { "type": "done" },
+      "events": [
+        {
+          "type": "viewChanged",
+          "viewId": "$view",
+          "from": 0,
+          "to": 1,
+          "origin": { "type": "local", "commandId": 11 }
+        },
+        {
+          "type": "viewChanged",
+          "viewId": "$labelView",
+          "from": 0,
+          "to": 1,
+          "origin": { "type": "local", "commandId": 11 }
+        },
+        { "type": "labelsChanged" }
+      ]
+    },
+    {
+      "what": "the labels screen reads the labels again",
+      "name": "renamedLabels",
+      "command": { "type": "labels" },
+      "reply": {
+        "type": "labels",
+        "labels": [
+          { "id": "$label", "name": "Food", "trashed": false, "aliases": [] }
+        ]
+      },
+      "events": []
+    },
+    {
+      "what": "the label's view draws the card under the new name",
+      "name": "renamedLabelCard",
+      "command": {
+        "type": "viewWindow",
+        "viewId": "$labelView",
+        "offset": 0,
+        "count": 10
+      },
+      "reply": {
+        "type": "window",
+        "cards": [
+          {
+            "id": "$note",
+            "title": "Shopping",
+            "preview": { "lines": [], "tickedCount": 0, "truncated": false },
+            "pinned": false,
+            "archived": false,
+            "colour": null,
+            "labels": ["Food"],
+            "showsCheckboxes": false,
+            "attachments": []
+          }
+        ]
+      },
+      "events": []
+    },
+    {
+      "what": "the drawer gives the label's view back",
+      "command": { "type": "closeView", "viewId": "$labelView" },
+      "reply": { "type": "viewClosed" },
+      "events": []
+    },
+    {
+      "what": "the list gives its view back",
+      "command": { "type": "closeView", "viewId": "$view" },
+      "reply": { "type": "viewClosed" },
+      "events": []
+    }
+  ]
+}

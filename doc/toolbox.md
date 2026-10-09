@@ -194,12 +194,15 @@ second; the rest run at a cheap cost, so a slow suite is a regression
 and not the unlock repeated.
 
 The facade's own `golden_path` suite is the other file-backed contract in
-here: `core/crates/keepclone-core/fixtures/golden-path.json` is replayed
-through a real `Session` and asserted step by step, and
-`mobile/test/support/fake_core_client.dart` answers a shell from the same
-file. So this line is what keeps the shell's fake honest — a vocabulary
-change that moves a reply fails here rather than in a screen nobody has
-written yet.
+here: every walk under `core/crates/keepclone-core/fixtures/golden-path/`
+— one file each: typing, sync, pictures, trash, labels, checklist — is
+replayed through a real `Session` on an account of its own and asserted
+step by step, and `mobile/test/support/fake_core_client.dart` answers a
+shell from the same files. So this line is what keeps the shell's fake
+honest — a vocabulary change that moves a reply fails here rather than
+in a screen test that drew the old one. A walk is written by hand and
+filled in from this line's failure, which prints what the core answered
+for each step that claims otherwise.
 
 A test that needs a database file gets one under the temporary
 directory (`TMPDIR`, `/tmp` by default), named by its suite's prefix,

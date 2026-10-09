@@ -20,17 +20,20 @@ final class FakeCoreClient implements CoreClient {
     : _answer = answering ?? _alwaysDone,
       _script = null;
 
-  /// The core as `core/crates/keepclone-core/fixtures/golden-path.json`
-  /// records it: every command in the order the file has them, each
-  /// answered by what a real `Session` answered and preceded by the
-  /// events that real `Session` raised.
+  /// The core as one walk under
+  /// `core/crates/keepclone-core/fixtures/golden-path/` records it: every
+  /// command in the order the walk has them, each answered by what a
+  /// real `Session` answered, in the binding's order: the events the
+  /// command raised before the reply, and a pass's events, up to its
+  /// `passFinished`, after it.
   ///
   /// A send out of that order is a failure naming both commands, because
-  /// a screen that drives the path differently is not driving the path
-  /// the core's own test proved.
-  FakeCoreClient.replaying([GoldenPath? path])
+  /// a screen that drives the walk differently is not driving the walk
+  /// the core's own test proved. A screen that sends in an order of its
+  /// own answers with [GoldenPath.reply] instead.
+  FakeCoreClient.replaying(GoldenPath walk)
     : _answer = _alwaysDone,
-      _script = path ?? GoldenPath.read();
+      _script = walk;
 
   final Reply Function(Command command) _answer;
   final GoldenPath? _script;
@@ -47,6 +50,10 @@ final class FakeCoreClient implements CoreClient {
   /// order the bridge keeps. The send that follows takes them.
   final List<CoreEvent> raisesNext = [];
 
+  /// What a replayed pass raises **after** its reply, as the binding
+  /// sends a pass's calls' events once the command has answered.
+  final List<CoreEvent> _raisesAfterReply = [];
+
   @override
   Stream<CoreEvent> get events => _raised.stream;
 
@@ -60,10 +67,33 @@ final class FakeCoreClient implements CoreClient {
       _raised.add(event);
     }
     raisesNext.clear();
-    return Sent(commandId, Future.value(answer));
+    final reply = Future.value(answer);
+    _raiseOnceAnswered(reply);
+    return Sent(commandId, reply);
   }
 
-  /// The next step of the golden path, checked against what was sent.
+  /// Raises what waits for the reply on a turn of the event loop after
+  /// [reply] has completed, as the binding's events reach Dart on a
+  /// channel of their own. A microtask would not do: a broadcast stream
+  /// hands its events over one microtask at a time, interleaved with the
+  /// caller resuming, so the order would be an accident.
+  void _raiseOnceAnswered(Future<Reply> reply) {
+    if (_raisesAfterReply.isEmpty) {
+      return;
+    }
+    final later = List.of(_raisesAfterReply);
+    _raisesAfterReply.clear();
+    unawaited(reply.then((_) => Timer.run(() => _raiseAll(later))));
+  }
+
+  void _raiseAll(List<CoreEvent> events) {
+    if (_raised.isClosed) {
+      return;
+    }
+    events.forEach(_raised.add);
+  }
+
+  /// The next step of the walk, checked against what was sent.
   Reply _replay(Command command) {
     final script = _script!;
     if (_step >= script.steps.length) {
@@ -79,6 +109,7 @@ final class FakeCoreClient implements CoreClient {
       );
     }
     raisesNext.addAll(step.events);
+    _raisesAfterReply.addAll(step.eventsAfterReply);
     return step.reply;
   }
 
