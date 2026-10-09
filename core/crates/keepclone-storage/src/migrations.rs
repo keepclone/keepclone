@@ -195,9 +195,9 @@ const MIGRATIONS: &[&str] = &[
     // wrote it; no writer does (core/doc/architecture/storage.md, "A
     // derived table is invalidated by the database, never by its
     // writers"). A row is renumbered by deleting and inserting it, and
-    // AUTOINCREMENT keeps a number from being handed out twice. The
-    // records the index holds no entry for are numbered now, so that the
-    // table names every note the index misses from the first read on.
+    // AUTOINCREMENT keeps a number from being handed out twice. The step
+    // itself numbers the records the index holds no entry for, so that
+    // the table names every note the index misses from the first read on.
     "CREATE TABLE changed_records (\
         seq INTEGER PRIMARY KEY AUTOINCREMENT, \
         record_id TEXT NOT NULL UNIQUE, \

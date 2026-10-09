@@ -759,8 +759,8 @@ when what it cannot place by note moved — a record that is not a note,
 which may be the labels or the settings naming them, or the pictures'
 standing, which an attach, an upload or a delete moves — and after its
 own update failed. A label's rename and an upload therefore cost a
-walk of each open view, as every write did before; a keystroke, a
-list command on a note and a page a pull applied do not.
+walk of each open view; a keystroke, a list command on a note and a
+page a pull applied do not.
 
 ```yaml
 Notes view, two views open, release, host, ms (median of 5; decodes;
@@ -772,11 +772,7 @@ nothing owed / one picture owed):
   SetPinned, closed   4.3-5.2 (4)               34-43 (4)
   steady Edit, open   0.7-1.0 (0)               3.1-4.0 (0)
   SyncPass, open      4.7-6.2 (0)               53-65 (0)
-the same at 7284e180, before a view followed the writes:
-  SetPinned, closed   11.4-14.4 (4)             135-183 (4)
-  steady Edit, open   8.3-11.6 (0)              103-146 (0)
-  SyncPass, open      13-19 (0)                 165-233 (0)
-host load (uptime) 1.2-4 beside each run; taken by what_a_view_costs_at_scale
+host load (uptime) 2-4 beside each run; taken by what_a_view_costs_at_scale
 ```
 
 What is left of a steady keystroke at 10,000 is the write (0.4 ms),
@@ -1463,16 +1459,15 @@ note names lives only in its document.
   and `blobs`; every note the index misses, which `changed_records`
   names (`storage.md`); and every note held open, read from its session
   rather than its row, for the reason the trap below gives. Which of
-  them name one is then read off each note, as a walk read it off every
-  note, so the rules above hold by construction. Before, this was a
-  second walk of every note beside the count's: 40 ms at 10,000.
+  them name one is then read off each note by the rules a walk of every
+  note would apply, so the rules above hold by construction.
 
   ```yaml
   Command::Status, two views open, release, host, ms, median of 5,
-  no note decoded in any cell; the same at 7284e180 in brackets:
+  no note decoded in any cell:
                        nothing owed       one picture owed
-    N = 1,000          0.2 (0.8-0.9)      0.3 (3.4-3.6)
-    N = 10,000         2.0-2.9 (13-15)    2.2-2.4 (47-55)
+    N = 1,000          0.2                0.3
+    N = 10,000         2.0-2.9            2.2-2.4
   taken by: what_a_view_costs_at_scale in keystroke_over_a_session.rs,
     the notes built below the facade (doc/toolbox.md, the
     keystroke_over_a_session row)
@@ -1713,20 +1708,16 @@ a page's step is its transaction, the open notes' refresh and, when it
 applied rows, one reprojection of every open view; a push's step is
 its seal or its ack. Each page's step re-places in every open view
 only the notes that page wrote ("What a reprojection costs"), so on a
-first sync of 10,000 notes two open views add little to the pass;
-when each step walked every note the device held so far, they added
-about a third. The list follows every page:
+first sync of 10,000 notes two open views add little to the pass, and
+the list follows every page:
 
 ```yaml
-a first sync, release, host, ms, median of 3 (load 1.4-5):
+a first sync, release, host, ms, median of 3 (load 2-5):
                           the whole pass   its longest step   steps
   N = 1,000,  two views     542-549            55-58            12
   N = 1,000,  no view       558-566            54-60            12
   N = 10,000, two views    7697-8062          136               102
   N = 10,000, no view      7407-8489          121-137           102
-  at 7284e180, load 1.4:
-  N = 10,000, two views      12525             283              102
-  N = 10,000, no view         8052             175              102
   the calls are the fake server's, answered as they are polled, so the
   whole pass here holds no network wait
 taken by: what_a_command_waits_behind_a_record_pass in

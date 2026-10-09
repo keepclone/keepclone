@@ -147,8 +147,9 @@ pub(crate) fn misses(
     db: &Connection,
     open: &BTreeSet<String>,
 ) -> Result<Vec<String>, SyncError> {
-    // CROSS JOIN keeps the few rows here the outer loop: with no
-    // statistics SQLite may otherwise walk every row of sync_records.
+    // CROSS JOIN keeps the few rows here the outer loop, which a plain
+    // JOIN also chose on sqlite3 3.37.2 (EXPLAIN QUERY PLAN): it holds
+    // that order whatever plan another SQLite would pick.
     let mut statement = db.prepare(
         "SELECT changed_records.record_id FROM changed_records \
          CROSS JOIN sync_records \
