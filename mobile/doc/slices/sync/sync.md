@@ -23,8 +23,8 @@ lib/sync/
                              the set-aside reasons and the too-large
                              sentence, and isMoving, the one rule for
                              the pulse and the busy button; pure
-                             functions, no widgets. How long ago is the
-                             editor's relativeTime, one wording for both
+                             functions, no widgets. How long ago is
+                             shared's relativeTime, one wording for all
   copy_words.dart            the notice's and the review's wording
   sync_screen.dart           the page the indicator opens
   copy_review_screen.dart    the copy beside the note, the copy alone,
@@ -64,13 +64,13 @@ notes itself, because there is no reply that holds both.
 ## Its edges, and the slices that reach it
 
 `shared`, through `shared_words.dart`, for the core-gone and signed-out
-sentences every screen says alike. `core`, through `mobile/lib/core/**`, for every answer it draws; and
+sentences every screen says alike, and through `relative_time.dart`, so
+"Last synced …" and the more sheet's "Edited …" say time in one
+wording. `core`, through `mobile/lib/core/**`, for every answer it draws; and
 `editor`, through `note_editor_screen.dart`, for the one route out of
 the sync screen into a note: a note holding a picture the server
 refused as too large is put right in its editor, so its card's
-*Open note* pushes that screen, as the list does. And through
-`relative_time.dart`, so "Last synced …" and the more sheet's
-"Edited …" say time in one wording.
+*Open note* pushes that screen, as the list does.
 
 `app` reaches this slice through `sync_running.dart`, which wraps the
 whole open phase; `list` reaches it through the two widgets it hosts,

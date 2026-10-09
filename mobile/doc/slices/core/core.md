@@ -15,6 +15,9 @@ lib/core/core_notes.dart            list's commands, the editor session,
 lib/core/core_editor.dart           the pass and the status, and the
 lib/core/core_sync.dart             account's settings and this
 lib/core/core_settings.dart         device's
+lib/core/core_times.dart          every time the core answers, as a
+                                  DateTime: one getter per field, the
+                                  one place a unit is known
 lib/core/status_presence.dart     StatusPresence: the last Status and a
                                   signal that it may have moved, the
                                   port a pushed editor and the pictures
@@ -98,6 +101,54 @@ The first is `core_bindings.dart` and the second `core_secrets.dart`.
 interface's vocabulary, and a rule that kept them in one slice would
 force a second set of models with a converter between them, which is the
 mapping layer a typed bridge exists to remove.
+
+## The core answers times in three units, and one file reads them
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/core/core_times.dart
+    - mobile/lib/shared/relative_time.dart
+    - mobile/lib/notes/editor/widgets/editor_bottom_bar.dart
+    - mobile/lib/sync/sync_words.dart
+    - mobile/lib/sync/sync_clock.dart
+    - mobile/lib/sync/sync_screen.dart
+    - mobile/lib/notes/editor/note_editor_screen.dart
+    - mobile/lib/auth/devices_screen.dart
+```
+
+```yaml
+Unix millis:       Status.lastSyncedAt, Status.lastStallAt, and
+                   Schedule's nextPassAt, nextTransferAt,
+                   nextStatusChangeAt, nextTrashDueAt
+Unix seconds:      Note.updatedAt, Note.trashedAt
+the server's text: Device.createdAt, Device.lastSeenAt,
+                   ApiKey.createdAt, ApiKey.lastUsedAt — the core
+                   parses none of them
+```
+
+All twelve are `int` or `String` on the generated value, and nothing in
+the type says which unit. A note's stamp read the way the sync words
+read theirs is a note "Edited 20,000 days ago", and only a test of that
+one screen would catch it.
+
+So **no screen turns a core field into a time**. `core_times.dart`
+holds one extension per value and one getter per field, named after it
+with `At` turned into `Time` — `lastSyncedTime`, `nextPassTime`,
+`updatedTime`, `lastSeenTime` — each answering a `DateTime?`. A
+`DateTime` carries no unit, so the mistake cannot be made above this
+file. A getter on the generated value is not a second model: the
+screens still read `Status`, `Note` and `Device` themselves.
+
+A server stamp that does not parse answers null, and the devices screen
+then shows the text as it came. A presence check — `lastSyncedAt ==
+null`, `trashedAt != null` — stays on the raw field: it asks whether
+there is one, not when.
+
+The getters do not go local. A parsed `…Z` stamp is a UTC `DateTime`,
+so the words that say a calendar day (`relativeTimeOrDate`, in
+`lib/shared/relative_time.dart`) take the local day themselves;
+otherwise a stamp near midnight is said on the day before or after.
 
 ## A secret is a handle, and there is one way back
 

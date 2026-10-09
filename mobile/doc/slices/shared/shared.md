@@ -16,6 +16,10 @@ lib/shared/
                        that did not answer, in full and as the fragment
                        the editor's "…, so …" sentences build on, and a
                        device no longer signed in
+  relative_time.dart   "3 hours ago": the one way the app says how long
+                       ago, and "Sep 12" past a week, of a DateTime;
+                       sync's words, the more sheet and the devices
+                       screen say time through it
 ```
 
 ## What it owns, and what it deliberately does not
@@ -25,7 +29,10 @@ a shared sentence is spelled. It owns no **when** and no **which**: the
 screen decides whether to ask, what the question says and what follows
 a yes, and which sentence a refusal gets. So nothing here knows the
 core — no `CoreClient`, no `Failure` — and a question's words stay with
-the slice that asks it, beside the doc that says why it is asked.
+the slice that asks it, beside the doc that says why it is asked. The
+time words take a `DateTime` for the same reason: which unit a core
+field is in is `core`'s to decide (`lib/core/core_times.dart`), and the
+words never learn it.
 
 ## Why it is a slice of its own
 

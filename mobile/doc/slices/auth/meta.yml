@@ -24,19 +24,11 @@ may_depend_on:
       — a new account, signing out, a device or a key removed, the
       passphrase removed — asks through the one `confirmStep`, and the
       devices and passphrase screens show the one panel when their read
-      failed. The words of each question stay here; `shared` spells no
-      account sentence but the signed-out one.
-
-  - slice: editor
-    via:
-      - mobile/lib/notes/editor/relative_time.dart
-    why: >
-      The devices screen says when a device was last seen and when a
-      key was created and last used through `relativeTimeOrDate`: under
-      a week it says `relativeTime`'s words, as "Last synced …" and
-      "Edited …" do, so those cannot drift; from a week on it says a
-      date, which no other screen uses yet. The parse of the server's stamp stays here; the
-      editor reaches nothing of this slice.
+      failed. The devices screen says its times through
+      `relativeTimeOrDate`, the words "Last synced …" and "Edited …"
+      say under a week, so those cannot drift. The words of each
+      question stay here; `shared` spells no account sentence but the
+      signed-out one.
 
 approved_exceptions: []
 

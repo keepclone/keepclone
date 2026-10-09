@@ -1,20 +1,18 @@
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:keepclone/notes/editor/relative_time.dart';
+import 'package:keepclone/shared/relative_time.dart';
 
 final _now = DateTime.utc(2031, 5, 17, 12);
 
 /// What [relativeTime] says of the instant [elapsed] before [_now].
-String _said(Duration elapsed) =>
-    relativeTime(_now.subtract(elapsed).millisecondsSinceEpoch, _now);
+String _said(Duration elapsed) => relativeTime(_now.subtract(elapsed), _now);
 
 /// Noon, local: a date said of an instant near it is the same day on a
 /// host in any time zone.
 final _localNow = DateTime(2031, 5, 17, 12);
 
 /// What [relativeTimeOrDate] says of [when], against [_localNow].
-String _saidOf(DateTime when) =>
-    relativeTimeOrDate(when.millisecondsSinceEpoch, _localNow);
+String _saidOf(DateTime when) => relativeTimeOrDate(when, _localNow);
 
 void main() {
   group('under a minute, or ahead of the clock, is just now', () {
@@ -74,6 +72,29 @@ void main() {
       final when = _localNow.add(const Duration(days: 30));
 
       check(_saidOf(when)).equals('just now');
+    });
+  });
+
+  group('a date is the local calendar day, whatever zone it came in', () {
+    // Only a host off UTC can tell the two days apart: east of it the
+    // stamp just after local midnight is the day before in UTC, west of
+    // it the one just before local midnight is the day after.
+    test('a UTC instant just after local midnight', () {
+      final when = DateTime(2031, 5, 10, 0, 30).toUtc();
+
+      check(_saidOf(when)).equals('May 10');
+    });
+
+    test('a UTC instant just before local midnight', () {
+      final when = DateTime(2031, 5, 9, 23, 30).toUtc();
+
+      check(_saidOf(when)).equals('May 9');
+    });
+
+    test('a UTC instant just after local new year is said in the new year', () {
+      final when = DateTime(2031, 1, 1, 0, 30).toUtc();
+
+      check(_saidOf(when)).equals('Jan 1');
     });
   });
 }

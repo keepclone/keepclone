@@ -13,7 +13,8 @@
 library;
 
 import '../core/core_bindings.dart';
-import '../notes/editor/relative_time.dart';
+import '../core/core_times.dart';
+import '../shared/relative_time.dart';
 import '../shared/shared_words.dart';
 
 /// The one sentence the whole status has.
@@ -61,7 +62,7 @@ const String _setAsideSentence =
 
 /// When a pull last drained the log, for a surface with room to say it.
 String lastSyncedFor(Status status, DateTime now) {
-  final last = status.lastSyncedAt;
+  final last = status.lastSyncedTime;
   if (last == null) return 'Never synced on this device';
   return 'Last synced ${relativeTime(last, now)}';
 }
@@ -114,7 +115,7 @@ String pictureOwedSentenceFor(AccountState state) => switch (state) {
 String? inboundImpact(Status status, DateTime now) {
   if (status.health == Health.healthy) return null;
   if (status.remedy == Remedy.freeSpace) return null;
-  final last = status.lastSyncedAt;
+  final last = status.lastSyncedTime;
   if (last == null) {
     return 'Nothing has come in from the server yet, so notes from your '
         'other devices may be missing.';
@@ -144,7 +145,7 @@ String? picturesNotOnDevice(int count) => switch (count) {
 /// 2026-10-06 revision). The instant is the core's; the age is worked
 /// out here, on every build, so the status never moves with the clock.
 List<String> picturesFailedFor(Status status, DateTime now) {
-  final at = status.lastStallAt;
+  final at = status.lastStallTime;
   if (status.stalledPictures.isEmpty || status.isOffline || at == null) {
     return const [];
   }
@@ -378,7 +379,7 @@ String _brokenSentence(Status status, DateTime now) {
 }
 
 String _staleSentence(Status status, DateTime now) {
-  final last = status.lastSyncedAt;
+  final last = status.lastSyncedTime;
   if (last == null) {
     return 'This device has not synced yet. Check the connection and sync '
         'again.';

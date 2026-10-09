@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-import '../relative_time.dart';
+import '../../../shared/relative_time.dart';
 import 'say_why_disabled.dart';
 
-/// A note's last edit and its trash stamp, in Unix seconds, each null
-/// while the note has none — or has not been read.
-typedef NoteStamps = ({int? updatedAt, int? trashedAt});
+/// A note's last edit and its trash stamp, each null while the note has
+/// none — or has not been read.
+typedef NoteStamps = ({DateTime? updatedTime, DateTime? trashedTime});
 
 /// The strip under the note: add, colour, formatting, undo, redo, more.
 ///
@@ -217,9 +217,9 @@ class EditorBottomBar extends StatelessWidget {
   /// nothing while the stamp its branch reads is missing: a note never
   /// edited is not said to have been edited just now.
   String? _heading(NoteStamps stamps, DateTime now) {
-    final seconds = trashed ? stamps.trashedAt : stamps.updatedAt;
-    if (seconds == null) return null;
-    final when = relativeTime(seconds * 1000, now);
+    final stamp = trashed ? stamps.trashedTime : stamps.updatedTime;
+    if (stamp == null) return null;
+    final when = relativeTime(stamp, now);
     return trashed ? 'Deleted $when' : 'Edited $when';
   }
 

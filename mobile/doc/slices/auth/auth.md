@@ -48,16 +48,16 @@ about the account — and the core has no verdict for it.
 ## Its edges
 
 `core`, through `mobile/lib/core/**`, and `shared`, through the one
-question every account step asks, the panel for a read that failed
-and the signed-out sentence.
+question every account step asks, the panel for a read that failed,
+the signed-out sentence and the time words.
 
-`editor`, through `relative_time.dart` alone: the devices screen says
-its times with `relativeTimeOrDate`. Under a week those are
-`relativeTime`'s words, the ones "Last synced …" uses ("Last seen 3
-days ago"); from a week on they are a date ("Created Sep 12"), which no
-other screen says yet. The core hands the server's stamps over as text, so the
-screen parses them before it says them; text that does not parse is
-shown as it came.
+The devices screen says its times with `shared`'s
+`relativeTimeOrDate`. Under a week those are `relativeTime`'s words,
+the ones "Last synced …" uses ("Last seen 3 days ago"); from a week on
+they are a date ("Created Sep 12"), which no other screen says yet. The
+core hands the server's stamps over as text, and `core`'s
+`core_times.dart` parses them; text that does not parse is shown as it
+came.
 
 Nothing here names
 `package:keepclone_core`, opens a socket, holds a key, or reads the

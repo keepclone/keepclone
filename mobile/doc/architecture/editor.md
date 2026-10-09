@@ -1132,10 +1132,11 @@ one, from `Note.trashedAt` — in the trash, how long the note has been
 there is the stamp with something to say. At most one heading, the one
 the branch `trashed` selects; none while that stamp is missing, so a
 note never edited is not said to have been edited just now, and none
-before the first read. Both stamps are Unix seconds, read raw, and the
-words are `relativeTime` (`lib/notes/editor/relative_time.dart`), which
-sync's "Last synced …" reaches too, so the sheet and the sync screen say
-time the same way.
+before the first read. Both stamps are Unix seconds, read as times
+through `updatedTime` and `trashedTime` (`lib/core/core_times.dart`),
+and the words are `relativeTime` (`lib/shared/relative_time.dart`),
+which sync's "Last synced …" says too, so the sheet and the sync screen
+say time the same way.
 
 The stamps are read from the core each time the sheet opens, not taken
 off the last note drawn: a keystroke the core took as asked re-reads

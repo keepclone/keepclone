@@ -7,6 +7,7 @@ import '../core/core_bindings.dart';
 import '../core/core_client.dart';
 import '../core/core_notes.dart';
 import '../core/core_sync.dart';
+import '../core/core_times.dart';
 
 final _logger = Logger('SyncClock');
 
@@ -108,8 +109,8 @@ class SyncClock {
   Completer<void>? _busy;
   var _asked = false;
 
-  /// The instant each kind last fired at, in Unix millis.
-  final _fired = <DueWork, int>{};
+  /// The instant each kind last fired at.
+  final _fired = <DueWork, DateTime>{};
 
   /// Whoever asked for a pass and waits for it to be over: completed by
   /// the first schedule read that says none is in flight, or when the
@@ -241,16 +242,16 @@ class SyncClock {
   _Due? _earliestOn(Schedule schedule) {
     _Due? earliest;
     for (final due in [
-      (DueWork.pass, schedule.nextPassAt),
-      (DueWork.transfer, schedule.nextTransferAt),
-      (DueWork.statusChange, schedule.nextStatusChangeAt),
-      (DueWork.emptyTrash, schedule.nextTrashDueAt),
+      (DueWork.pass, schedule.nextPassTime),
+      (DueWork.transfer, schedule.nextTransferTime),
+      (DueWork.statusChange, schedule.nextStatusChangeTime),
+      (DueWork.emptyTrash, schedule.nextTrashDueTime),
     ]) {
       final (what, at) = due;
       if (at == null) continue;
       final fired = _fired[what];
-      if (fired != null && at <= fired) continue;
-      if (earliest == null || at < earliest.millis) {
+      if (fired != null && !at.isAfter(fired)) continue;
+      if (earliest == null || at.isBefore(earliest.at)) {
         earliest = _Due(what, at);
       }
     }
@@ -263,7 +264,7 @@ class SyncClock {
     // when it lands. Running this beside it is the overlap the whole
     // guard exists to stop.
     if (_busy != null) return;
-    _fired[due.what] = due.millis;
+    _fired[due.what] = due.at;
     try {
       await _work(() => _run(due.what));
     } on Object catch (error) {
@@ -315,10 +316,8 @@ class SyncClock {
 
 /// One instant, and what it is due for.
 class _Due {
-  _Due(this.what, this.millis);
+  _Due(this.what, this.at);
 
   final DueWork what;
-  final int millis;
-
-  DateTime get at => DateTime.fromMillisecondsSinceEpoch(millis);
+  final DateTime at;
 }

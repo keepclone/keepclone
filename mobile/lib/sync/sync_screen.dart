@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/core_bindings.dart';
 import '../core/core_client.dart';
 import '../core/core_sync.dart';
+import '../core/core_times.dart';
 import '../shared/shared_words.dart';
 import 'sync_presence.dart';
 import 'sync_words.dart';
@@ -241,7 +242,7 @@ class _NextPass extends StatefulWidget {
 
 class _NextPassState extends State<_NextPass> {
   Timer? _tick;
-  int? _at;
+  DateTime? _at;
 
   @override
   void initState() {
@@ -267,7 +268,7 @@ class _NextPassState extends State<_NextPass> {
     }
     if (!mounted) return;
     final read = schedule;
-    if (read != null) setState(() => _at = read.nextPassAt);
+    if (read != null) setState(() => _at = read.nextPassTime);
     _tick?.cancel();
     _tick = Timer(const Duration(seconds: 1), () => unawaited(_reread()));
   }
@@ -276,9 +277,7 @@ class _NextPassState extends State<_NextPass> {
   Widget build(BuildContext context) {
     final at = _at;
     if (at == null) return const SizedBox.shrink();
-    final seconds = DateTime.fromMillisecondsSinceEpoch(
-      at,
-    ).difference(DateTime.now()).inSeconds;
+    final seconds = at.difference(DateTime.now()).inSeconds;
     return Text(
       seconds <= 0 ? 'Syncing now' : 'Next sync in ${seconds}s',
       style: Theme.of(context).textTheme.bodySmall,

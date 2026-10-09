@@ -19,9 +19,6 @@ lib/notes/editor/
   note_title_field.dart      the title, its `next` key, its clear
   note_pictures.dart         the collage above the title, the viewer
                              pushed over it, a pick attached
-  relative_time.dart         "3 hours ago": the one way the app says
-                             how long ago, and "Sep 12" past a week;
-                             sync's words and the devices screen reach it
   input/                     the mapping, and nothing else
   drag/                      the drag as a value, and the handle
   widgets/                   the bars, the chips, the picker, a row,
@@ -89,14 +86,10 @@ is handed across the push, because a pushed route is not under
 `SyncRunning`, and on to the pictures; it is typed as `core`'s
 `StatusPresence` (`lib/core/status_presence.dart`), the `Status` and a
 signal that it may have moved, which `SyncPresence` implements. `sync` reaches
-this slice — the set-aside card's *Open note* pushes the screen, and
-its "Last synced …" says time through `relative_time.dart`, the words
-the more sheet's "Edited …" and "Deleted …" say it in — so the edge
-runs one way.
-
-`auth` reaches `relative_time.dart` too: the devices screen says when
-a device was last seen, and a key created and last used, with
-`relativeTimeOrDate`. Nothing here reaches `auth`.
+this slice — the set-aside card's *Open note* pushes the screen — so
+the edge runs one way. The more sheet's "Edited …" and "Deleted …" say
+time in `shared`'s `relative_time.dart`, the words sync's "Last
+synced …" says it in. Nothing here reaches `auth`.
 
 `labels`, through `open_label_sheet.dart` and `label_words.dart` and
 nothing under them: a label chip and the more sheet's `Labels` open

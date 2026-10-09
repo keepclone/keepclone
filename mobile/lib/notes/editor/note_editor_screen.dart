@@ -15,6 +15,7 @@ import 'package:keepclone/core/core_bindings.dart'
         Label;
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/core_notes.dart';
+import 'package:keepclone/core/core_times.dart';
 import 'package:keepclone/core/status_presence.dart';
 import 'package:logging/logging.dart';
 
@@ -934,7 +935,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       return null;
     }
     final note = read ?? _editor.note;
-    return (updatedAt: note?.updatedAt, trashedAt: note?.trashedAt);
+    return (updatedTime: note?.updatedTime, trashedTime: note?.trashedTime);
   }
 
   /// Asks the list's question with the trash's days, and trashes

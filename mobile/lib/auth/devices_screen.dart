@@ -4,8 +4,9 @@ import '../core/core_account.dart';
 import '../core/core_bindings.dart';
 import '../core/core_client.dart';
 import '../core/core_notes.dart';
-import '../notes/editor/relative_time.dart';
+import '../core/core_times.dart';
 import '../shared/confirm_step.dart';
+import '../shared/relative_time.dart';
 import '../shared/trouble_panel.dart';
 import 'recovery_kit_dialog.dart';
 import 'secret_crossing.dart';
@@ -339,7 +340,7 @@ class _DeviceTile extends StatelessWidget {
     final shown =
         device.name ?? (device.current ? 'This device' : 'Unnamed device');
     final action = device.current ? 'Sign out' : 'Remove';
-    final seen = _said(device.lastSeenAt, now);
+    final seen = _said(device.lastSeenTime, device.lastSeenAt, now);
     return ListTile(
       leading: const Icon(Icons.devices_outlined),
       title: Text(shown),
@@ -370,12 +371,14 @@ class _ApiKeyTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lastUsed = apiKey.lastUsedAt;
-    final created = _said(apiKey.createdAt, now);
+    final created = _said(apiKey.createdTime, apiKey.createdAt, now);
     return ListTile(
       leading: const Icon(Icons.key_outlined),
       title: Text('Created $created'),
       subtitle: Text(
-        lastUsed == null ? 'Not used yet' : 'Last used ${_said(lastUsed, now)}',
+        lastUsed == null
+            ? 'Not used yet'
+            : 'Last used ${_said(apiKey.lastUsedTime, lastUsed, now)}',
       ),
       trailing: IconButton(
         icon: Icon(
@@ -390,19 +393,14 @@ class _ApiKeyTile extends StatelessWidget {
 }
 
 /// A time the server stamped, said as [relativeTimeOrDate] says it, or
-/// as it came when it does not parse.
+/// as the [stamp] came when it did not parse ([when] is null).
 ///
 /// The core hands these stamps over as the server's text on purpose:
-/// nothing in it reads a time, so the parse is the shell's, and here in
-/// the one screen that shows them. `T042`'s conversion of the core's
-/// times into the shell's type is where it would move. Text that does
-/// not parse is still the server's own words, and of more use to a
-/// person than an error.
-String _said(String stamp, DateTime now) {
-  final when = DateTime.tryParse(stamp);
-  if (when == null) return stamp;
-  return relativeTimeOrDate(when.millisecondsSinceEpoch, now);
-}
+/// nothing in it reads a time, so the parse is the shell's, in
+/// `lib/core/core_times.dart`. Text that does not parse is still the
+/// server's own words, and of more use to a person than an error.
+String _said(DateTime? when, String stamp, DateTime now) =>
+    when == null ? stamp : relativeTimeOrDate(when, now);
 
 class _SectionHeader extends StatelessWidget {
   const _SectionHeader({required this.title, required this.subtitle});
