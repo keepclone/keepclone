@@ -46,7 +46,12 @@ src/application/cards.rs     a note as the card a list draws and sizes
 src/application/preview.rs   what a card draws of the body, under the
                  list's bounds or the trash's tighter ones
 src/application/name_order.rs  the fold a reader expects names sorted by
-src/application/notes.rs     the note commands and the trash window
+src/application/notes.rs     the note commands, and the two ways a note
+                 leaves
+src/application/trash.rs     the trash emptied on the core's clock: the
+                 instant on the schedule, held in memory and read
+                 again where it may move, and the emptying at it and
+                 at a start
 src/application/editor.rs    the editor session: the note a screen
                  edits, every Operation it runs, undo and redo, the
                  carets the core holds, the two attachment operations,
@@ -70,8 +75,7 @@ src/application/rows.rs      the held rows, the quarantine, the retry
                  each offers, and the copies a fork kept with the three
                  ways a review of one ends
 src/application/settings.rs  the account's settings and this device's,
-                 typed and bounded, and what a shorter trash window
-                 would take
+                 typed and bounded
 src/application/labels.rs    the label commands; the folding is the
                  document crate's and is never repeated here
 src/application/devices.rs   the devices on the account, their names,

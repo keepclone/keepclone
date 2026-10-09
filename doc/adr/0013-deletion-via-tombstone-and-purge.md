@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-08-13, 2026-08-19, 2026-09-14, 2026-09-24, 2026-09-25, 2026-09-26, 2026-10-07]
+revised: [2026-08-13, 2026-08-19, 2026-09-14, 2026-09-24, 2026-09-25, 2026-09-26, 2026-10-07, 2026-10-09]
 rationale:
   - id: r1
     kind: logical
@@ -69,6 +69,19 @@ alternatives:
       editor moved onto another note, for what one round trip holds; and
       for a note that owed nothing when the tombstone came it makes a
       copy out of a keystroke, which undoes a delete forever.
+  - name: A trash window the account chooses
+    rejected_because: >-
+      Devices disagree about it while it propagates, and the one behind
+      deletes for good what the account still keeps; a device offline
+      when another lengthens it cannot learn of it before it purges.
+  - name: The setting kept, an owed delete re-checked against the window a pull brings
+    rejected_because: >-
+      It still loses a lengthening made while the deleting device is
+      offline, and leaves a gate in the delete path for good.
+  - name: Emptying only at the end of a completed pass
+    rejected_because: >-
+      A device without the network, or told to upgrade, never empties;
+      the pull it waited for is replaced by the refused delete.
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0013
 binds:
@@ -102,14 +115,15 @@ Deleting a note has two stages that are easy to confuse:
    its `seq`, and an account with no device left satisfies that over an empty
    set: nobody is waiting, so its tombstones go too.
 
-The trash period is client-side metadata — the server never learns when a
-note is due to be purged — and it defaults to Keep's 7 days. It is a
-**setting**, carried in the settings record and therefore the account's
-rather than one device's: `NoteService` reads it when a purge runs rather
-than holding the value it was built with. It lives with the notes domain
-rather than with sync, because *when a note has outlived its trash* is a
-notes rule; sync asks each domain what it has finished with and is told a
-list of record ids ([ADR-0023](0023-records-route-to-their-domain.md)).
+The trash period is client-side — the server never learns when a note
+is due to be purged — and it is **Keep's seven days, fixed**: no
+device can be told another figure, so no two devices can disagree
+about when a note comes due. Each device empties its own trash when a
+note's days are up, on its own clock and whether or not it can reach
+the server, and owes the server the `DELETE`. It lives with the notes
+domain rather than with sync, because *when a note has outlived its
+trash* is a notes rule, and the emptying runs on the core's clock
+rather than inside a pass.
 
 It runs **from `trashed_at`**, which is why the payload carries a stamp
 rather than a flag. The clock has to be a property of the note that every
@@ -486,4 +500,32 @@ cost of a permanent trail. That trade was rejected.
   noise, and what it would explain is two people disagreeing. A
   retried `DELETE` answered as already deleted ends the note, and so
   does a fetch that finds the account deleted it.
+
+- **2026-10-09** — **The window is a fixed seven days, and a device
+  empties its own trash on its own clock** (`B183`). The 2026-08-13
+  entry made the window a setting and accepted that two devices
+  disagree about it for the minutes it propagates, because a purge was
+  garbage collection. The trash's sweep (`F126`) made the purge take
+  what the account still kept: a device that had not pulled a
+  lengthened window, held it in the quarantine, or was offline when
+  another device lengthened it, deleted for good notes every other
+  device still kept, with no copy, and no order of pulls closes the
+  offline case. A window no device can change leaves nothing to
+  disagree about, and it is Keep's, which has no such setting; this one
+  was never chosen as a feature, only followed from this record's first
+  wording. The setting, its shortening prompt and the disagreement the
+  2026-08-13 entry accepted are gone.
+
+  **Emptying is a promise about the device, not a step of sync.** A
+  note whose seven days are up leaves the device then, whether or not
+  it can reach the server and whether or not a pass may run — an
+  account told to upgrade runs none; its `DELETE` goes with the next
+  pass that reaches the server. The sweep waited for a completed pull
+  so that a restore made elsewhere was seen first; the refused delete
+  (2026-10-07, `B182`) carries that now: an emptying that raced a
+  restore is refused, and the note comes back. The core names the
+  instant the next note is due on the schedule it hands the shell, so
+  the trash empties while the app is open, and a device whose app stays
+  closed empties when it is next opened
+  ([ADR-0021](0021-foreground-sync-and-best-effort-delivery.md)).
 

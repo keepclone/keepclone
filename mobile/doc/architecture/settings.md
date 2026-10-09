@@ -1,7 +1,7 @@
 # Settings, the theme mode, and the standing kit row
 
 The settings screen draws what the account and this device let a person
-change. Two of its values are the account's and live in the core; one is
+change. One of its values is the account's and lives in the core; one is
 this device's and is the only state the shell keeps. The slice page is
 [`slices/settings/settings.md`](../slices/settings/settings.md).
 
@@ -13,9 +13,6 @@ the screen, top to bottom:
     Theme:                 System default / Light / Dark — this device's,
                            kept by the shell
   Notes:
-    Trash window:          7, 14 or 30 days — Settings.account
-                           .trashWindowDays, SetTrashWindowDays,
-                           TrashDueUnder
     Version snapshots:     2, 5, 10 or 30 seconds — Settings.account
                            .snapshotCadenceSeconds,
                            SetSnapshotCadenceSeconds
@@ -26,33 +23,21 @@ theme under Display options. The drawer's Settings tile pushes the
 screen from the composition root through the list's `onSettings`,
 under the same pause as the account.
 
+**How long the trash keeps a note is no row.** It is Keep's seven days,
+the same on every device, and Keep offers no such setting either
+([ADR-0013](../../../doc/adr/0013-deletion-via-tombstone-and-purge.md)).
+The trash banner and the trash confirmations state the days `TrashWindow`
+answers (`notes-list.md`, `editor.md`).
+
 ## The menus are the shell's, the bounds are the core's
 
-The three windows and four cadences are a menu, not a rule: the core
-takes any window from 1 to 365 days and any cadence from a second to an
-hour, and answers `OutOfRange { value, least, most }` for anything else
-(`core/doc/architecture/application-api.md`). The screen says that
-refusal in words with both bounds — "2 seconds is not a setting this
-account takes: it takes 5 seconds to 3600 seconds." — and clamps
-nothing. After every write, refused or not, `Settings` is read again,
-so what the rows show is always the core's answer.
-
-## The trash window asks the core before every write
-
-```yaml
-trap:
-  binds:
-    - mobile/lib/settings/settings_screen.dart
-```
-
-A new window is written only after `TrashDueUnder(days)` has answered
-for it. A count above zero asks "Shorten the trash window?" first and
-Cancel writes nothing; zero writes at once. **No Dart code compares two
-windows**, not even to skip the question when a window grows: the core
-counts nothing for a window at least as long as the one in force, so
-the answer already carries the direction, and a comparison here would
-be a second copy of that rule. Choosing the window already in force is
-the core's to ignore, which it does.
+The four cadences are a menu, not a rule: the core takes any cadence
+from a second to an hour, and answers `OutOfRange { value, least, most }`
+for anything else (`core/doc/architecture/application-api.md`). The
+screen says that refusal in words with both bounds — "2 seconds is not a
+setting this account takes: it takes 5 seconds to 3600 seconds." — and
+clamps nothing. After every write, refused or not, `Settings` is read
+again, so what the rows show is always the core's answer.
 
 ## The theme mode is the shell's, and it survives a sign-out
 

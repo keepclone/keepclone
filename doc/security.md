@@ -168,10 +168,10 @@ Deriving the id is therefore **defence in depth and a structural invariant**
 feature keys off a well-known landmark — rather than a defence against an
 active host. If the settings payload ever grows into something size-revealing
 (a pinned-label list, per-device config), the available mitigation is to
-write decoy records at account creation. The two user-changeable settings it
-gained in 2026-08 — a trash window and a snapshot cadence, one small integer
-each — do not: the record is still near-constant-size, and both fields are
-absent on an account that has never changed one. Note the trap: decoys can never be
+write decoy records at account creation. The one user-changeable setting
+it carries — the snapshot cadence, one small integer — does not: the
+record is still near-constant-size, and the field is absent on an account
+that has never changed it. Note the trap: decoys can never be
 purged, because whichever record survives a cleanup is the real one.
 
 **Everything the payload knows about itself stays inside the ciphertext.**

@@ -12,8 +12,9 @@ lib/sync/
   sync_running.dart          the port `app` reaches: the timer, the
                              lifecycle observer, and the one presence
                              published down the tree
-  sync_clock.dart            one timer over Schedule's three instants,
-                             and the AppLifecycleState mapping
+  sync_clock.dart            one timer over Schedule's four instants —
+                             the trash's emptying among them — and the
+                             AppLifecycleState mapping
   sync_presence.dart         the Status and the unacknowledged notices,
                              read on mount and refreshed on the stream;
                              core's StatusPresence is the part of it a
@@ -42,7 +43,7 @@ independently is the defect `ADR-0032` exists to prevent.
 
 Three rules follow, and each is a gate line on this slice:
 
-- **Nothing repeats on a period.** The schedule is three absolute
+- **Nothing repeats on a period.** The schedule is four absolute
   instants; one timer is armed at the earliest and re-armed after every
   action, and the sync screen's countdown re-arms a one-shot each
   second. `Timer.periodic` appears nowhere under `lib/sync/`.

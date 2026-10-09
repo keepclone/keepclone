@@ -63,18 +63,27 @@ through the same guard with no code of its own for it. Coming back to
 the front sends `SyncPass`, as a due pass does: a full account's storage
 is read on the core's once-a-minute floor, and no picture's wait ends.
 
-`Schedule` carries three absolute instants and no duration:
-`next_pass_at`, `next_transfer_at` and `next_status_change_at`, each
-Unix millis or absent — and `pass_in_flight`, which only *Sync now*
-reads (below). One `Timer` is armed at the earliest of them.
-When it fires, the matching command is sent, the status is re-read, and
-the schedule is asked for again — so the interval, the backoff and the
-activity floor all stay in one place, which is the core.
+`Schedule` carries four absolute instants and no duration:
+`next_pass_at`, `next_transfer_at`, `next_status_change_at` and
+`next_trash_due_at`, each Unix millis or absent — and `pass_in_flight`,
+which only *Sync now* reads (below). One `Timer` is armed at the
+earliest of them. When it fires, the matching command is sent, the
+status is re-read, and the schedule is asked for again — so the
+interval, the backoff and the activity floor all stay in one place,
+which is the core.
 
 `next_status_change_at` sends nothing. It is the instant the core's own
 answer moves although nothing happened — the one-second activity floor
 lapsing, or the stale or stuck boundary — so what it costs is one
 `Status` read.
+
+`next_trash_due_at` sends `EmptyDueTrash` (`DueWork.emptyTrash`): a
+note's seven days in the trash are up, and the core deletes it from this
+device whether or not a pass can run. The core names it on an account
+told to upgrade and while offline too; only the background, where this
+clock arms nothing (ADR-0021), puts it off, and the app empties at once
+when it comes back. A refusal is logged; the core names the next try a
+pass's interval later.
 
 ## What the core answers, and what it does not
 
@@ -87,7 +96,7 @@ answers:
              with how many (a trashed note is left out), and the notes
              holding a picture not uploaded yet, by id alone (a trashed
              note is listed)
-  Schedule:  three absolute instants, and whether a record pass is in
+  Schedule:  four absolute instants, and whether a record pass is in
              flight
   HeldRows:  the rows this device is not sending and the versions it
              could not apply, neither carrying a payload
@@ -136,7 +145,7 @@ and treats the stream as a refresh signal rather than as the source.
 `StatusChanged` carries no payload anyway: it says "what you would read
 back has moved", and the shell reads it back.
 
-## The schedule is three instants, not a period
+## The schedule is instants, not a period
 
 ```yaml
 trap:

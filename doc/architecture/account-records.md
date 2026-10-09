@@ -81,12 +81,16 @@ does not expose is in [`doc/security.md`](../security.md).
 
 ## Settings
 
-The pointer record, and the account's own two settings: where the label set
-lives, where device names live, whether the recovery kit has been saved, how
-long a trashed note is kept (`trash_window_days`, 7 by default) and how long
-a record stays quiet before its edit is sealed
-(`snapshot_cadence_seconds`, 5 by default). Each pointer is **absent until
-the thing it points at exists**, and each setting is absent until somebody
+The pointer record, and the account's own setting: where the label set
+lives, where device names live, whether the recovery kit has been saved,
+and how long a record stays quiet before its edit is sealed
+(`snapshot_cadence_seconds`, 5 by default). How long the trash keeps a
+note is not here: it is Keep's seven days, fixed, a notes rule
+([ADR-0013](../adr/0013-deletion-via-tombstone-and-purge.md)), and a
+record still carrying a `trash_window_days` key is read past.
+
+Each pointer is **absent until the thing it points at exists**, and each
+setting is absent until somebody
 changes it; a row carries only the keys its edit set or removed, so one
 that does not name a key leaves it alone — and a build predating a key
 cannot delete the account's pointers or reset its settings.

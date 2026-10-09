@@ -903,8 +903,9 @@ trap:
     - core/crates/keepclone-sync/src/blobs.rs
 ```
 
-A delete forever, or the trash's sweep, reaches the server only with
-this device's next pass, which on a phone can be hours later; another
+A delete forever, or the trash's emptying when a note's seven days are
+up, reaches the server only with this device's next pass, which on a
+phone can be hours later — days, for a phone emptying offline; another
 device's restore pushed in between would be among the rows the `DELETE`
 drops, with no copy anywhere. So the `DELETE` names `applied_seq` and
 the server refuses it over a newer row
@@ -921,7 +922,7 @@ that reads that row first:
 SC  a record's way out (each arrow one transaction; a call goes between
     two, never inside one)
 
- live --delete_record (Delete forever, sweep, a merged account
+ live --delete_record (Delete forever, emptying, a merged account
         record)--> [deleted here]
    tombstoned, refetch_due = 0, document empty, outbox, held and
    waiting rows gone; applied_seq kept, unapplied_seq = the lowest

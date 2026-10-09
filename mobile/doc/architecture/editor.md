@@ -1151,7 +1151,7 @@ and not redrawn while it is up.
 
 A live note's Delete asks the list's question before anything is sent:
 "Delete note?", and that the note leaves every device after the
-account's window, the number `TrashWindow` answers. Delete there trashes
+trash's seven days, the number `TrashWindow` answers. Delete there trashes
 and leaves; Cancel, or a tap outside, stays. It is one function,
 `confirmTrashNotes`, so the editor and the list's batch trash say the
 same words; it lives in the editor because the list already reaches the

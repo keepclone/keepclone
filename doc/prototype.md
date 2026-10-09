@@ -29,8 +29,9 @@ how it's built.
 - [x] Note colour: Keep's eleven plus Default, stored as one hex on the
       record and rendered per brightness
       ([ADR-0033](adr/0033-note-colour-is-a-hex-rendered-per-brightness.md))
-- [x] Trash: a deleted note waits out a retention window — 7 days like
-      Keep, or 14 or 30 — before it is purged everywhere
+- [x] Trash: a deleted note waits out Keep's 7 days, the same on every
+      device and no setting, before it is purged everywhere; each device
+      empties its own trash on its own clock, online or not
 - [x] Offline-first: works fully with no server, survives app restart
 - [x] Local undo/redo, scoped to the current editing session
 - [x] Sync in both directions: queued changes push, and remote changes

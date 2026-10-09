@@ -8,8 +8,8 @@ is how they are built and why the theme is the shell's.
 ```text
 lib/settings/
   settings_screen.dart       the kit row while unsaved, Display options
-                             (Theme), Notes (Trash window, Version
-                             snapshots); every account value the core's
+                             (Theme), Notes (Version snapshots); every
+                             account value the core's
   theme_mode_store.dart      the mode in the keystore, under a name the
                              core never names; a read never fails
   theme_choice.dart          the notifier the app root paints from, and
@@ -19,12 +19,11 @@ lib/settings/
 
 ## What it owns, and what it deliberately does not
 
-It owns **the menus and the words**: which three windows and which four
-cadences are offered, and the sentence for each refusal. It owns no
-rule. Whether a value is allowed is the core's `OutOfRange`; whether a
-new trash window costs a note is the core's `TrashDueUnder`, asked
-before every window is written; whether the kit is saved is
-`settings.account.recoveryKitSaved`.
+It owns **the menus and the words**: which four cadences are offered,
+and the sentence for each refusal. It owns no rule. Whether a value is
+allowed is the core's `OutOfRange`; whether the kit is saved is
+`settings.account.recoveryKitSaved`. How long the trash keeps a note is
+no setting at all (ADR-0013), so it has no row here.
 
 It owns **one piece of state outside the core**: this device's theme
 mode. It is bound to no account and says nothing about anybody's notes,

@@ -6,8 +6,9 @@ Two stages, easy to confuse
 **Trashing** is an ordinary edit that sets `trashed_at` inside the note —
 *when* the note was trashed, not merely that it was. The server learns
 nothing special, every device picks it up through normal sync, and restoring
-during the trash window (7 days by default, a setting in the settings record)
-clears the stamp and keeps the note's history.
+during the trash window clears the stamp and keeps the note's history. The
+window is Keep's seven days, fixed: no device can be told another figure,
+so no two devices disagree about when a note comes due.
 
 Trashing is also what **discarding** an empty note is. Backing out of a note
 that was just created and never written in puts it in the trash and says so,
@@ -24,14 +25,19 @@ grant it another seven days. **A note with no `trashed_at` is a live
 note**; absence is the only way a live note is expressed, so nothing else is
 read into it.
 
-**Purging** happens when a client observes the window has elapsed, or
-someone taps Delete forever. The note leaves that device at once — its
+**Purging** happens when a note's seven days are up, or someone taps
+Delete forever. A device empties its own trash on its own clock, whether
+or not it can reach the server and whether or not a pass may run: at
+start, and while the app is open at the instant the core names on its
+schedule ([`application-api.md`](../../core/doc/architecture/application-api.md#the-trash-keeps-a-note-seven-days)).
+The note leaves that device at once — its
 document now, and with the next transfer's free the bytes of each
 picture the account already holds that no other note shows; a picture
 whose only copy is on the device keeps its bytes until the server takes
 the delete, since a refused delete brings the note back naming it — and
 the device sends `DELETE /sync/records/{recordId}?applied_seq=n` with
-its next pass, naming the newest row of the note it applied. The server
+its next pass that reaches the server, naming the newest row of the
+note it applied. The server
 drops every row and writes a tombstone — `deleted = true`, no content —
 in one transaction, **unless the note holds a row above `n`**: a change
 the deleting device never applied, most often a restore another device
@@ -40,8 +46,8 @@ drops nothing, and the device fetches the note back as the account has it
 and shows it there, with no notice — the same note a restore pulled would
 have brought ([`wire-contract.md`](wire-contract.md#a-records-delete-is-the-one-write-refused-over-a-newer-row)).
 A change the device pulled and cannot read yet is refused before that, on
-the device: neither a Delete forever nor the window purges a note it holds
-such a row of, and a Delete forever says why
+the device: neither a Delete forever nor the emptying purges a note it
+holds such a row of, and a Delete forever says why
 ([`application-api.md`](../../core/doc/architecture/application-api.md#a-delete-forever-waits-for-a-change-this-device-cannot-read)).
 Keep never loses a note someone restored, because its trash is emptied
 by the one service that holds the note, and here only the server can
@@ -58,11 +64,11 @@ re-reads the log from the start and finds the deletion by absence, so the
 tombstone was never its evidence.
 
 Correctness never depends on the purge running. Deletion converges through
-the trashed note; the purge is garbage collection. That is also what
-makes the window safe to change: between one device shortening it and another
-pulling the settings record, the two disagree about when a note comes due,
-and nothing rests on their agreeing. Shortening asks first, naming how many
-trashed notes the new window has already expired.
+the trashed note. Which notes survive does depend on the window being the
+same everywhere: a device emptying on a shorter one than the account keeps
+deletes for good what every other device still shows, with no copy, and
+one offline when another changed it cannot learn of it first. That is why
+the window is fixed rather than a setting.
 
 **Resurrection.** A device offline past the trash window with an unpushed
 edit will otherwise bring the note back. On reconnect the client pushes

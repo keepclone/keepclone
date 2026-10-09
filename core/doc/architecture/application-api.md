@@ -96,7 +96,9 @@ the account:
                            makes a transfer due at once, and on a full
                            account reads the storage on that pass
                            rather than on the minute's floor
-  TrashWindow           -> TrashWindow { days }
+  TrashWindow           -> TrashWindow { days }: 7, fixed
+  EmptyDueTrash         -> Done: every note past its seven days
+                           deleted here, with or without a network
 sync:
   Status                -> Status { status }
   Schedule              -> Schedule { schedule }, pass_in_flight
@@ -113,12 +115,10 @@ what is not moving:
   KeepNote(id)          -> Done, or NoSuchNotice, NoSuchNote, NoteInTrash
 settings:
   Settings              -> Settings { account, device }
-  SetTrashWindowDays(d) -> Done, or OutOfRange
   SetSnapshotCadenceSeconds(s)  -> Done, or OutOfRange
   MarkRecoveryKitSaved  -> Done
   SetNoteSort(sort)     -> Done
   SetNoteLayout(layout) -> Done
-  TrashDueUnder(days)   -> TrashDueUnder { count }
 labels:
   Labels                -> Labels { labels }
   LabelsCarried(note_ids)  -> LabelsCarried { labels }
@@ -269,7 +269,7 @@ DeleteForever refuses a note that is not in the trash:
   one card and passes over it in an emptied trash. A restore made on
   another device and not pulled here yet is the server's to answer: the
   delete is refused over it, and the note comes back to this device's
-  views where the account has it, with no notice — as the sweep's
+  views where the account has it, with no notice — as the emptying's
   deletes do (sync.md, "A note's delete is stored state, not a step of
   the pass"). One this device pulled and cannot read is refused here
   instead, after the trash check: NoteHasUnreadChange, below
@@ -296,8 +296,8 @@ A note in the trash takes no write but its two ways out:
   trashed note is ADR-0013's and not refused: the check is on this
   device's commands
 Trash of a note already in the trash writes nothing:
-  Done, and the stamp stays the first trash's, so the window runs from
-  it and the next pass has nothing to push (ADR-0013: the stamp is
+  Done, and the stamp stays the first trash's, so the seven days run
+  from it and the next pass has nothing to push (ADR-0013: the stamp is
   written once, on the way in). What was asked for already holds, and a
   refusal would tell the person a note in the trash could not be put
   there
@@ -339,8 +339,9 @@ fetch brings back after the refusal still will not open, so they are
 held again and no note exists here until they apply — after a key
 arrives or an update. The person would see the note vanish for a
 delete the account never took. Refusing keeps it in the trash, as this
-device last read it, and the shell says why. The trash's sweep leaves
-such a note alone for the same reason ("The trash window", below).
+device last read it, and the shell says why. The trash's emptying leaves
+such a note alone for the same reason ("The trash keeps a note seven
+days", below).
 
 Only the quarantine counts, not a row waiting on history: that history
 is fetchable, so the server's refusal and the fetch after it bring the
@@ -367,12 +368,18 @@ notice is off the engine's ledger, so nothing already dealt with comes
 back. The `Session` in front carries those events out behind its own
 `PhaseChanged`, because it is the entry point a shell actually holds.
 
-**It does not move the schedule.** Being in front of the user is what
+**It makes no pass due.** Being in front of the user is what
 `Lifecycle { Foreground }` says, and a `Start` that quietly made a pass
 due would leave two commands claiming the same thing. A shell that has
 said nothing at all is taken to be in the foreground anyway, so the
 first `Start` of a process needs no lifecycle event before its first
 pass.
+
+**It empties the trash** of every note past its seven days, after the
+editors are closed — so none is left for being open — and before the
+status is restated ("The trash keeps a note seven days", below). An
+emptying that fails does not fail the start: the schedule names the
+next try.
 
 The other half of a restart is the binding's: re-subscribing its event
 sink around the `Start`. Without it a Dart-only hot restart ends in an
@@ -535,55 +542,92 @@ at once: the batch bar reads `Card.archived` to offer `Archive`,
 `Card.archived` answers what a press does; where the section starts is
 `archived_count`, never a scan of the flag.
 
-## The trash window
+## The trash keeps a note seven days
 
-The retention rule is the core's (ADR-0013). `TrashWindow` answers the
-days the account's settings record carries under `trash_window_days`,
-and the `Trash` filter admits a note whose `trashed_at` is inside it.
-A note past the window is in no view at all.
+The retention rule is the core's (ADR-0013), and it is **Keep's seven
+days, fixed** (`account/notes.rs`, `TRASH_KEEPS_DAYS`): no setting, so no
+two devices can disagree about when a note comes due. `TrashWindow`
+answers 7 — the shells ask rather than compile the figure in, so it is
+written once — and the `Trash` filter admits a note whose `trashed_at`
+is inside the seven days. A note past them is in no view at all. A
+settings record that still carries a `trash_window_days` key is read
+past.
 
-**For the view, a setting that will not read falls back to seven days
-rather than refusing.** Anything absent, unreadable or not a positive
-integer is the shipped week there; the sweep below reads it strictly.
-A note hidden by a bad read is a note the user believes is gone.
+**The trash empties itself on the core's clock, not in a pass**
+(`application/trash.rs`, `Account::sweep_trash`). Every device does it on
+its own (ADR-0013: each one runs its own timer), with or without a
+network, and on an account told to upgrade, for which no pass runs. The
+emptying is `DeleteForever`'s act — a tombstone, its pictures' deletes
+held until the note's is taken, `DELETE /sync/records/{id}` owed to the
+next pass that reaches the server — for every note whose stamp is older
+than the seven days' start. The cutoff is the view's own arithmetic
+(`account::trash_window_start`): the emptying deletes exactly what the
+trash stops showing, and a note stamped on the boundary stays. A restore
+made elsewhere meanwhile is the server's to answer: the delete names the
+newest row this device applied, is refused over the restore, and the
+note is fetched back (ADR-0013, 2026-10-07).
 
-**The trash empties itself at the end of a completed sync pass**
-(`record.rs`, `Account::sweep_trash`). Every device does it, on its own
-clock, as the Dart client did (ADR-0013: each one runs its own timer);
-whichever gets there first sends the delete, and a second delete of a
-purged record is answered and forgotten. The sweep is `DeleteForever`'s
-act — a tombstone, its pictures' deletes queued, `DELETE
-/sync/records/{id}` at the next pass's first steps — for every note
-whose stamp is older than the window's start. The cutoff is the view's
-own arithmetic (`account::trash_window_start`): the sweep deletes exactly
-what the trash stops showing, and a note stamped on the boundary stays.
+```text
+when it runs   EmptyDueTrash, which the shell's clock sends at
+               Schedule::next_trash_due_at; and every Start, once the
+               editors are closed
+what it names  the first millisecond the earliest-due note is past its
+               seven days — the millisecond the view stops showing it —
+               among the notes the emptying would take; None while there
+               is none
+when it reads  one walk of the trashed notes, kept in memory and done
+               again by the next schedule built after a write (not a
+               keystroke, its undo or its redo), a CloseNote, a pass step
+               that applied rows, a pass's end, or the exit flush
+```
 
-- **Only a pass that ended `Completed`, and only the application's sync
-  pass.** It reads the account as the pull just left it, so a restore
-  another device made is seen before anything is swept. A pass that did
-  not reach the end has not seen one; the exit flush sends no record
-  deletes, so a sweep there would sit unsent across a background.
-- **The window, the stamps and the tombstones are one transaction**
-  (`checked_write`, ADR-0038 r8); a failure there ends the pass
-  `Refused`, as a failed refresh does.
-- **A note a session holds open waits** until it is closed: the purge
-  is garbage collection, and nobody reading a note in the trash should
-  see it vanish. The first completed pass after the close sweeps it.
+- **The stamps and the tombstones are one transaction** (`checked_write`,
+  ADR-0038 r8). A failure is `EmptyDueTrash`'s refusal, and the next
+  instant named is a pass's interval out, so a database that will not
+  write is not asked in a loop.
+- **A note a session holds open waits** until it is closed: nobody
+  reading a note in the trash should see it vanish. It is not named while
+  open; `CloseNote` reads the trash again and restates the status, so
+  the schedule names it.
 - **A note the quarantine holds a row of waits too** (ADR-0024). The
   held row may be a restore this device cannot open yet — written under
   a key epoch it lacks — so the stamp it still reads is not the
-  account's, and the delete would purge the restored note everywhere.
-- **The sweep reads the window more strictly than the view.** Absent is
-  the week; a settings record that will not read, one the quarantine
-  holds a row of, or a window that is not a positive number of days
-  (a value of another type included) sweeps nothing that pass. The
-  view's fall back hides a note; the sweep's would destroy one the
-  account's longer window still keeps.
-- **Nothing is raised of its own.** The swept notes were already in no
-  view, and the pass's end reprojects every view anyway.
+  account's, and the delete would purge the restored note everywhere. It
+  is not named until its rows apply.
+- **No event of its own.** The emptied notes were already in no view;
+  `EmptyDueTrash` follows the views as any write does.
+- **A pass does not empty the trash.** It only marks the instant to be
+  read again: a pull may bring a note trashed long ago elsewhere, a
+  restore, or a row the quarantine releases.
 
-No card carries a countdown. Keep states the window once, in a banner,
-and puts no per-note deadline on any card.
+No card carries a countdown. Keep states the seven days once, in a
+banner, and puts no per-note deadline on any card.
+
+### The trash's instant is named after the last emptying
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/trash.rs
+    - mobile/lib/sync/sync_clock.dart
+```
+
+The shell's clock fires each kind of instant once and skips one no later
+than the last it fired of that kind (`sync_clock.dart`), so a core that
+named the same past instant again is not asked again. A note can come due
+*behind* an instant already fired: pulled from a device that trashed it
+long ago, closed after its days ran out, released from the quarantine.
+Named at its own due time it would be skipped, and would wait for the
+next start. So a note
+already past its days is named at the moment the core reads it, and never
+at or before the millisecond of the last emptying — at that millisecond
+the shell may just have fired. Naming "now" alone is not enough: in a
+test, and on a fast phone, the close or the pull lands in the same
+millisecond the emptying ran.
+
+The floor is the last emptying and not the last instant named. Reads in
+one millisecond — each step of a pass marks the instant — must name the
+same instant, or every restatement would raise `StatusChanged`.
 
 ## The projection, and how a range is computed
 
@@ -1178,6 +1222,10 @@ Schedule:
   next_status_change_at:  when the core's own answer moves with nothing
                           happening — the activity floor lapsing, the
                           stale boundary, the stuck one
+  next_trash_due_at:      when the next note's seven days in the trash
+                          are up, for EmptyDueTrash; named in every
+                          account state and lifecycle ("The trash keeps
+                          a note seven days")
 ```
 
 **The schedule is how a shell learns a pass ended.** Either pass
@@ -1198,13 +1246,15 @@ while the status reports activity (ADR-0032 r2026-10-06). A shell killed mid-pas
 the schedule on start and finds both due: nothing about a pass in
 flight is durable.
 
-**Three absolute timestamps and no duration.** ADR-0032 §7 keeps
+**Four absolute timestamps and no duration.** ADR-0032 §7 keeps
 anything that moves with the clock off the status, so a republish five
 seconds later is a no-op; a timestamp is stable and the shell subtracts.
-`None` means no pass is due until something changes: the account is
-signed out or needs a newer app — which `pass.rs` already refuses — or
+`None` for a pass means none is due until something changes: the account
+is signed out or needs a newer app — which `pass.rs` already refuses — or
 the shell is in the background, which is ADR-0021's rule that the app
-syncs while it is open.
+syncs while it is open. The trash's instant is not gated by either:
+emptying the trash needs no pass. A shell in the background arms no
+timer anyway, so a backgrounded app empties when it comes back, at once.
 
 **Lifecycle is a command, not a port.** The four ports are traits the
 core calls *out* through; this is the shell telling the core, and a
@@ -1795,10 +1845,12 @@ without a notice.
 
 ```yaml
 Settings:
-  account:  trash_window_days, snapshot_cadence_seconds,
-            recovery_kit_saved
+  account:  snapshot_cadence_seconds, recovery_kit_saved
   device:   note_sort, note_layout
 ```
+
+How long the trash keeps a note is in neither half: it is no setting
+("The trash keeps a note seven days").
 
 **Which half a setting is in is the type's answer, not a convention.**
 An account setting rides the settings record and reaches every device; a
@@ -1827,21 +1879,15 @@ cannot answer any of those, so the theme is platform glue in ADR-0038's
 sense and the shell keeps it (`mobile/doc/architecture/settings.md`).
 
 **A value is bounded, not drawn from a closed set.** The core refuses
-nothing a person could sensibly mean — a window of 1 to 365 days, a
-cadence of 1 second to an hour — and `OutOfRange { value, least, most }`
-says what should have been sent. Which three windows and which four
-cadences a screen offers stays the shell's menu, so a fourth choice is
-not a change to the core.
+nothing a person could sensibly mean — a cadence of 1 second to an hour
+— and `OutOfRange { value, least, most }` says what should have been
+sent. Which four cadences a screen offers stays the shell's menu, so a
+fifth choice is not a change to the core.
 
 **Choosing the value already in force writes nothing**, so an account
 that never changed a setting still has no settings record to point at
 (`doc/security.md`). That rule lives on `keepclone_document::Settings`
 and is not written a second time here.
-
-`TrashDueUnder { days }` counts what a shorter window would stop showing
-that the one in force still shows — the warning a settings screen draws
-before it shortens the window. A window at least as long as the current
-one counts nothing, because a longer window takes nothing away.
 
 ### A label name is folded by the document crate, never by `name_order`
 

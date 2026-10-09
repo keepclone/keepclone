@@ -553,8 +553,8 @@ or in a label's view still holds notes the first run did not change.
 The notice goes by itself: a snackbar carrying an action persists
 unless told otherwise, and an `Undo` still up after the editor was
 opened and closed would take back a decision long since made. Trashing
-asks first, naming the account's window as `TrashWindow` answers it,
-and sends nothing but that read until the answer is yes.
+asks first, naming the trash's seven days as `TrashWindow` answers
+them, and sends nothing but that read until the answer is yes.
 
 The colour sheet and the label sheet are modal bottom sheets, not
 routes: the list stays visible under them, so neither goes through
@@ -816,9 +816,12 @@ What differs is what the trash is:
 
 ```yaml
 which notes, and for how long:  the core's — the Trash filter admits a
-                                note only inside the account's window
-the window line:                TrashWindow's days, above the cards,
-                                permanent; no card carries a deadline
+                                note only inside its seven days, and
+                                the core empties the rest on its own
+                                clock (Schedule.nextTrashDueAt)
+the window line:                TrashWindow's days — 7, fixed — above
+                                the cards, permanent; no card carries a
+                                deadline
 sections:                       one masonry, no Pinned header; the
                                 pinned count is not read
 a tap:                          the editor, as from the list; it
