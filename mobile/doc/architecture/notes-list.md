@@ -537,6 +537,19 @@ again), and one sentence says how many could not be done. `SignedOut`
 and `AccountFull` get their own sentence; nothing the core answered is
 rendered.
 
+**A selection the person changed while a run was out is theirs.** A
+run takes a while — one command per note — and the list stays in
+sight under it, so back, the close control, a tap or a long press can
+land before it ends. Any of those is a later choice than the run: the
+run narrows the selection to its refused notes only if the person has
+not changed it since the run began, and says the refusal either way.
+Back during a run therefore leaves selection mode closed, as in Keep,
+whose batch actions finish at once and have no run to outlive the
+press. `NotesSelection.changesByPerson` counts `select`, `toggle` and
+`clear`, and nothing else: the redraw's prune is the list's doing — a
+note that left the view, or another device's trash — and counting it
+would stop an untouched run from holding its refused notes.
+
 Pin sets a value and never toggles per note: a mixed selection pins,
 and only an all-pinned one unpins. Notes offers `Archive` and the
 archive `Unarchive`, each over the whole selection. A label's view

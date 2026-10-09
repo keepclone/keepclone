@@ -88,6 +88,39 @@ void main() {
 
       check(selection.ids).deepEquals({'b'});
     });
+
+    test('a select, a toggle and a clear are each the person\'s change', () {
+      final selection = NotesSelection();
+
+      selection
+        ..select('a')
+        ..toggle('b')
+        ..clear();
+
+      check(selection.changesByPerson).equals(3);
+    });
+
+    test('a prune and a hold are not the person\'s change', () {
+      final selection = NotesSelection()
+        ..select('a')
+        ..select('b');
+      final before = selection.changesByPerson;
+
+      selection
+        ..keepOnly(['a'])
+        ..holdOnly(['c']);
+
+      check(selection.changesByPerson).equals(before);
+    });
+
+    test('a press that changes nothing is not counted', () {
+      final selection = NotesSelection()..select('a');
+      final before = selection.changesByPerson;
+
+      selection.select('a');
+
+      check(selection.changesByPerson).equals(before);
+    });
   });
 
   group('the pin control', () {

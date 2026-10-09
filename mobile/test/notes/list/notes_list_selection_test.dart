@@ -609,6 +609,128 @@ void main() {
       check(tester.takeException()).isNull();
     });
 
+    testWidgets('back pressed while a batch is out leaves the mode closed '
+        'when it ends, and the refusal is still said', (tester) async {
+      final keep = _Keep([_Note('a'), _Note('b'), _Note('c')])
+        ..refusing.add('b');
+      final withheld = _Withholding(
+        keep.core,
+        (command) => command is Command_SetArchived,
+      );
+      await _pumpOver(tester, withheld);
+      await _select(tester, ['a', 'b']);
+      await _overflow(tester, 'Archive');
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Cancel selection'), findsNothing);
+      check(_isSelected(tester, 'b')).isFalse();
+      expect(
+        find.text('1 note could not be archived. Try again.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the close control tapped while a batch is out leaves the '
+        'mode closed when it ends', (tester) async {
+      final keep = _Keep([_Note('a'), _Note('b')])..refusing.add('b');
+      final withheld = _Withholding(
+        keep.core,
+        (command) => command is Command_SetPinned,
+      );
+      await _pumpOver(tester, withheld);
+      await _select(tester, ['a', 'b']);
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Cancel selection'));
+      await tester.pumpAndSettle();
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Cancel selection'), findsNothing);
+      expect(
+        find.text('1 note could not be pinned. Try again.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a selection made while a batch is out is the one left '
+        'when it ends', (tester) async {
+      final keep = _Keep([_Note('a'), _Note('b'), _Note('c')])
+        ..refusing.add('b');
+      final withheld = _Withholding(
+        keep.core,
+        (command) => command is Command_SetPinned,
+      );
+      await _pumpOver(tester, withheld);
+      await _select(tester, ['a', 'b']);
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pump();
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await _select(tester, ['c']);
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      expect(find.text('1'), findsOneWidget);
+      check(_isSelected(tester, 'c')).isTrue();
+      check(_isSelected(tester, 'b')).isFalse();
+      expect(
+        find.text('1 note could not be pinned. Try again.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a run nobody touched leaves exactly the refused note '
+        'selected, though a note left the view meanwhile', (tester) async {
+      // `c` trashed on another device while the run is out: the redraw
+      // prunes it from the selection, which is the list's doing and not
+      // the person's.
+      final keep = _Keep([_Note('a'), _Note('b'), _Note('c')])
+        ..refusing.add('b');
+      final withheld = _Withholding(
+        keep.core,
+        (command) => command is Command_SetPinned,
+      );
+      await _pumpOver(tester, withheld);
+      await _select(tester, ['a', 'b', 'c']);
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pump();
+
+      keep.notes.last.trashed = true;
+      keep.changedElsewhere();
+      await tester.pump();
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      expect(find.text('1'), findsOneWidget);
+      check(_isSelected(tester, 'b')).isTrue();
+      check(_isSelected(tester, 'a')).isFalse();
+    });
+
+    testWidgets('an archive nobody touched while it ran leaves exactly the '
+        'refused note selected', (tester) async {
+      final keep = _Keep([_Note('a'), _Note('b'), _Note('c')])
+        ..refusing.add('b');
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b']);
+
+      await _overflow(tester, 'Archive');
+
+      expect(find.text('1'), findsOneWidget);
+      check(_isSelected(tester, 'b')).isTrue();
+      check(_isSelected(tester, 'c')).isFalse();
+      expect(
+        find.text('1 note could not be archived. Try again.'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('a run that throws leaves the view live', (tester) async {
       final keep = _Keep([_Note('a')]);
       await _pump(tester, keep);

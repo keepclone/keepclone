@@ -13,6 +13,8 @@ import '../../core/core_bindings.dart';
 class NotesSelection extends ChangeNotifier {
   Set<String> _ids = const {};
 
+  var _changesByPerson = 0;
+
   /// The selected ids, unmodifiable.
   Set<String> get ids => _ids;
 
@@ -20,24 +22,34 @@ class NotesSelection extends ChangeNotifier {
 
   int get count => _ids.length;
 
+  /// How many times the person has changed the selection: a [select],
+  /// [toggle] or [clear] that changed it. A prune ([keepOnly]) and a
+  /// hold ([holdOnly]) are not counted: they are the list's doing.
+  ///
+  /// Read before a run and again after it, it says whether the person
+  /// touched the selection while the run was out.
+  int get changesByPerson => _changesByPerson;
+
   bool contains(String noteId) => _ids.contains(noteId);
 
   /// Adds [noteId]: the long press that starts a selection or adds to
   /// one. A long press never deselects — a tap does.
-  void select(String noteId) => _replace({..._ids, noteId});
+  void select(String noteId) => _changeByPerson({..._ids, noteId});
 
   /// Adds [noteId], or takes it out if it is already in.
   void toggle(String noteId) {
     final next = {..._ids};
     if (!next.remove(noteId)) next.add(noteId);
-    _replace(next);
+    _changeByPerson(next);
   }
 
   /// Leaves the mode: the close control and the system back.
-  void clear() => _replace(const {});
+  void clear() => _changeByPerson(const {});
 
   /// Holds exactly [noteIds] — what a run that was partly refused leaves
-  /// behind, so the person can try those again.
+  /// behind, so the person can try those again. The caller holds them
+  /// only when [changesByPerson] has not moved since the run began: a
+  /// selection the person cleared or changed meanwhile is theirs.
   void holdOnly(Iterable<String> noteIds) => _replace({...noteIds});
 
   /// Drops every selected id the view no longer holds.
@@ -52,6 +64,14 @@ class NotesSelection extends ChangeNotifier {
     final kept = _ids.where(visible.contains).toSet();
     if (kept.length == _ids.length) return;
     _replace(kept);
+  }
+
+  /// Counted before the listeners hear of it, so one that reads
+  /// [changesByPerson] reads this change in it.
+  void _changeByPerson(Set<String> next) {
+    if (setEquals(next, _ids)) return;
+    _changesByPerson++;
+    _replace(next);
   }
 
   void _replace(Set<String> next) {

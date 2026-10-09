@@ -530,10 +530,13 @@ class _NotesListScreenState extends State<NotesListScreen> {
   ///
   /// The pause is what turns one reprojection per note into one redraw,
   /// and the `finally` is what stops a run that throws from leaving the
-  /// list paused for ever. A run the core half-refused leaves the
-  /// selection holding exactly the refused notes, unless
-  /// [holdRefused] is false — an undo, whose notes are not the ones on
-  /// screen — and says how many could not be [done].
+  /// list paused for ever. A run the core half-refused says how many
+  /// could not be [done], and leaves the selection holding exactly the
+  /// refused notes — unless [holdRefused] is false (an undo, whose notes
+  /// are not the ones on screen), or the person changed the selection
+  /// while the run was out. Back, the close control, a tap or a long
+  /// press meanwhile is a later choice than the run, and stands; the
+  /// redraw's own prune is not the person's and does not count.
   Future<BatchOutcome?> _run(
     List<String> noteIds,
     Future<void> Function(String noteId) act, {
@@ -541,6 +544,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     bool holdRefused = true,
   }) async {
     final BatchOutcome outcome;
+    final changesBefore = _selection.changesByPerson;
     _view.pause();
     try {
       outcome = await actOnEach(noteIds, act);
@@ -554,7 +558,8 @@ class _NotesListScreenState extends State<NotesListScreen> {
     // and the selection went with it.
     if (!mounted) return outcome;
     if (!outcome.isClean) {
-      if (holdRefused) _selection.holdOnly(outcome.refused.keys);
+      final untouched = _selection.changesByPerson == changesBefore;
+      if (holdRefused && untouched) _selection.holdOnly(outcome.refused.keys);
       _say(_sentenceForRefused(outcome, done: done));
     }
     return outcome;
