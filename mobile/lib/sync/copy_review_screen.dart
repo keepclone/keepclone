@@ -194,7 +194,7 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text(copyReviewTitle)),
-      body: _body(),
+      body: SafeArea(child: _body()),
     );
   }
 

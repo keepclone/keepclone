@@ -961,6 +961,92 @@ void main() {
       check(run.covering).isFalse();
     });
   });
+
+  group('the system bars', () {
+    /// More rows than the screen holds, so the page scrolls.
+    final rows = [
+      for (var row = 0; row < 12; row++) aHeldRow(recordId: 'record-$row'),
+    ];
+
+    testWidgets('scrolled to its end, the last row ends above the '
+        'navigation bar', (tester) async {
+      _phone(tester);
+      await _World(held: rows).pump(tester);
+
+      await _scrollToTheEnd(tester);
+
+      _checkClearOfTheBars(tester);
+    });
+
+    testWidgets('sideways, the page keeps clear of a side bar', (tester) async {
+      _phone(tester, sideways: true);
+      await _World(held: rows).pump(tester);
+
+      await _scrollToTheEnd(tester);
+
+      _checkClearOfTheBars(tester);
+    });
+  });
+}
+
+/// A Galaxy S23 (1080 × 2340 px at 2.625) drawn edge to edge, as
+/// Android 15 and later draw every app: the status bar is 24 dp and the
+/// three-button navigation bar 48 dp, at the bottom upright and on the
+/// right sideways. Flutter hands the bars to the page as padding.
+void _phone(WidgetTester tester, {bool sideways = false}) {
+  final bars = sideways
+      ? const FakeViewPadding(top: 63, right: 126)
+      : const FakeViewPadding(top: 63, bottom: 126);
+  tester.view
+    ..physicalSize = sideways ? const Size(2340, 1080) : const Size(1080, 2340)
+    ..devicePixelRatio = 2.625
+    ..padding = bars
+    ..viewPadding = bars;
+  addTearDown(tester.view.reset);
+}
+
+/// Scrolls the page to its end, where its last row comes to rest. A
+/// lazy list knows its end only once it has laid it out, so the jump is
+/// repeated until the end stops moving. Fixed pumps, as [_World.pump]
+/// says why.
+Future<void> _scrollToTheEnd(WidgetTester tester) async {
+  final page = tester.state<ScrollableState>(find.byType(Scrollable).first);
+  do {
+    page.position.jumpTo(page.position.maxScrollExtent);
+    await tester.pump();
+  } while (page.position.pixels < page.position.maxScrollExtent);
+}
+
+/// Every line, button and row the page has laid out lies wholly beside
+/// and above the system bars. Its top is not checked: a line scrolled
+/// past rests under the app bar, which is the page's own.
+void _checkClearOfTheBars(WidgetTester tester) {
+  final ratio = tester.view.devicePixelRatio;
+  final bars = tester.view.padding;
+  final screen = tester.view.physicalSize / ratio;
+  final page = find.byType(Scrollable).first;
+  for (final type in [RichText, ButtonStyleButton, RowCard]) {
+    for (final drawn
+        in find.descendant(of: page, matching: find.byType(type)).evaluate()) {
+      final box = drawn.renderObject! as RenderBox;
+      final rect = MatrixUtils.transformRect(
+        box.getTransformTo(null),
+        Offset.zero & box.size,
+      );
+      final what = drawn.widget is RichText
+          ? (drawn.widget as RichText).text.toPlainText()
+          : drawn.widget.toStringShort();
+      check(rect.left, because: what).isGreaterOrEqual(bars.left / ratio);
+      check(
+        rect.right,
+        because: what,
+      ).isLessOrEqual(screen.width - bars.right / ratio);
+      check(
+        rect.bottom,
+        because: what,
+      ).isLessOrEqual(screen.height - bars.bottom / ratio);
+    }
+  }
 }
 
 /// A copy kept of an edit owed on a note deleted for good elsewhere.

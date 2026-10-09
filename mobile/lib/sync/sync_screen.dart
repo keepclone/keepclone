@@ -88,55 +88,61 @@ class _SyncScreenState extends State<SyncScreen> {
     final status = widget.presence.status;
     return Scaffold(
       appBar: AppBar(title: const Text('Sync')),
-      body: status == null
-          ? const Center(child: CircularProgressIndicator())
-          : CustomScrollView(
-              slivers: [
-                SliverToBoxAdapter(
-                  child: CopyNoticeBanner(
-                    presence: widget.presence,
-                    runCovered: widget.runCovered,
-                  ),
-                ),
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                  sliver: SliverToBoxAdapter(
-                    child: _Summary(status: status, presence: widget.presence),
-                  ),
-                ),
-                if (status.notesWithPicturesOwed.isNotEmpty) ...[
-                  const _HeadingSliver(picturesWaitingHeading),
-                  SliverPadding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    sliver: PicturesOwedSection(
-                      noteIds: status.notesWithPicturesOwed,
-                      accountState: status.accountState,
+      body: SafeArea(
+        child: status == null
+            ? const Center(child: CircularProgressIndicator())
+            : CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: CopyNoticeBanner(
                       presence: widget.presence,
+                      runCovered: widget.runCovered,
+                    ),
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                    sliver: SliverToBoxAdapter(
+                      child: _Summary(
+                        status: status,
+                        presence: widget.presence,
+                      ),
+                    ),
+                  ),
+                  if (status.notesWithPicturesOwed.isNotEmpty) ...[
+                    const _HeadingSliver(picturesWaitingHeading),
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      sliver: PicturesOwedSection(
+                        noteIds: status.notesWithPicturesOwed,
+                        accountState: status.accountState,
+                        presence: widget.presence,
+                      ),
+                    ),
+                  ],
+                  if (status.notesWithPicturesNotOnDevice.isNotEmpty) ...[
+                    const _HeadingSliver(picturesMissingHeading),
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      sliver: PicturesMissingSection(
+                        noteIds: status.notesWithPicturesNotOnDevice,
+                        notStored: status.notesWithPicturesNotStored,
+                        trashed: status.trashedNotesWithPicturesNotStored,
+                        presence: widget.presence,
+                      ),
+                    ),
+                  ],
+                  const _HeadingSliver('What is set aside'),
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+                    sliver: SetAsideSection(
+                      presence: widget.presence,
+                      notesWithPicturesTooLarge:
+                          status.notesWithPicturesTooLarge,
                     ),
                   ),
                 ],
-                if (status.notesWithPicturesNotOnDevice.isNotEmpty) ...[
-                  const _HeadingSliver(picturesMissingHeading),
-                  SliverPadding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    sliver: PicturesMissingSection(
-                      noteIds: status.notesWithPicturesNotOnDevice,
-                      notStored: status.notesWithPicturesNotStored,
-                      trashed: status.trashedNotesWithPicturesNotStored,
-                      presence: widget.presence,
-                    ),
-                  ),
-                ],
-                const _HeadingSliver('What is set aside'),
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
-                  sliver: SetAsideSection(
-                    presence: widget.presence,
-                    notesWithPicturesTooLarge: status.notesWithPicturesTooLarge,
-                  ),
-                ),
-              ],
-            ),
+              ),
+      ),
     );
   }
 }

@@ -200,44 +200,46 @@ class _DevicesScreenState extends State<DevicesScreen> {
     final couldNotRead = _couldNotRead;
     return Scaffold(
       appBar: AppBar(title: const Text('Devices')),
-      body: switch ((couldNotRead, devices, keys)) {
-        (final String sentence, _, _) => TroublePanel(
-          sentence: sentence,
-          onRetry: _load,
-        ),
-        (_, null, _) ||
-        (_, _, null) => const Center(child: Text('Reading your account…')),
-        (_, final List<Device> listed, final List<ApiKey> minted) => ListView(
-          children: [
-            for (final device in listed)
-              _DeviceTile(
-                device: device,
-                onRename: () => _rename(device),
-                onRevoke: () => _revoke(device),
-                // This device signs itself out from the account
-                // screen: it is a different act, and the one that
-                // empties this database.
-                onSignOut: () => Navigator.of(context).pop(),
+      body: SafeArea(
+        child: switch ((couldNotRead, devices, keys)) {
+          (final String sentence, _, _) => TroublePanel(
+            sentence: sentence,
+            onRetry: _load,
+          ),
+          (_, null, _) ||
+          (_, _, null) => const Center(child: Text('Reading your account…')),
+          (_, final List<Device> listed, final List<ApiKey> minted) => ListView(
+            children: [
+              for (final device in listed)
+                _DeviceTile(
+                  device: device,
+                  onRename: () => _rename(device),
+                  onRevoke: () => _revoke(device),
+                  // This device signs itself out from the account
+                  // screen: it is a different act, and the one that
+                  // empties this database.
+                  onSignOut: () => Navigator.of(context).pop(),
+                ),
+              const Divider(),
+              const _SectionHeader(
+                title: 'API keys',
+                subtitle:
+                    'A key connects one new device, then keeps working '
+                    'until you revoke it.',
               ),
-            const Divider(),
-            const _SectionHeader(
-              title: 'API keys',
-              subtitle:
-                  'A key connects one new device, then keeps working '
-                  'until you revoke it.',
-            ),
-            for (final key in minted)
-              _ApiKeyTile(apiKey: key, onRevoke: () => _revokeKey(key)),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: FilledButton.tonal(
-                onPressed: _busy ? null : _keyForANewDevice,
-                child: const Text('Create a key for a new device'),
+              for (final key in minted)
+                _ApiKeyTile(apiKey: key, onRevoke: () => _revokeKey(key)),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: FilledButton.tonal(
+                  onPressed: _busy ? null : _keyForANewDevice,
+                  child: const Text('Create a key for a new device'),
+                ),
               ),
-            ),
-          ],
-        ),
-      },
+            ],
+          ),
+        },
+      ),
     );
   }
 }

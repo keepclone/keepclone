@@ -217,14 +217,16 @@ class _PassphraseScreenState extends State<PassphraseScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Passphrase')),
-      body: switch ((_couldNotRead, _hasOne)) {
-        (final String sentence, _) => TroublePanel(
-          sentence: sentence,
-          onRetry: _load,
-        ),
-        (_, null) => const Center(child: Text('Reading your account…')),
-        (_, final bool hasOne) => _form(hasOne),
-      },
+      body: SafeArea(
+        child: switch ((_couldNotRead, _hasOne)) {
+          (final String sentence, _) => TroublePanel(
+            sentence: sentence,
+            onRetry: _load,
+          ),
+          (_, null) => const Center(child: Text('Reading your account…')),
+          (_, final bool hasOne) => _form(hasOne),
+        },
+      ),
     );
   }
 

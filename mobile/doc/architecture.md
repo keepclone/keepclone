@@ -139,3 +139,46 @@ Before there is a phase the route draws the start screen: the core
 starting, and a start that stopped, in a sentence per refusal. A start
 the keystore did not answer is sent again on its own
 (`slices/app/app.md`).
+
+## A scroll view can end under the navigation bar
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/**/*_screen.dart
+```
+
+Since Android 15 the app is drawn edge to edge: the status bar and the
+navigation bar lie over the app's own pixels, and Flutter hands their
+strips to the page as `MediaQuery` padding. A `Scaffold` with an
+`AppBar` takes the top strip for the bar and passes the bottom one and
+the sides on to its `body`. What the body does with them depends on the
+widget, and most do nothing:
+
+```yaml
+ListView, padding left null:  pads its scroll direction (its end clears
+                              the bottom bar) and hands the side strips
+                              to its children; a ListTile honours them, a
+                              Padding, a Column or a button does not
+ListView, padding given:      drops all of it; its end and its sides lie
+                              under the bars
+SingleChildScrollView,
+CustomScrollView:             never pad by it
+SafeArea:                     pads by it, and tells its children it is
+                              used, so a ListTile adds nothing again
+```
+
+So a page that scrolls ends with its last line or button under the
+navigation bar, and sideways a stretched button or heading runs under a
+side bar. Nothing fails in a test that does not set the padding: a hit
+test lands on a button under the bar as well as beside it, because the
+bar is not in the widget tree.
+
+What to write: the page's whole `body:` in a `SafeArea` — every arm,
+so the loading line and the failed read are inside it too. Content then
+stops at the edge of the bar. A page meant to scroll under the bar, as
+Keep's notes list does, cannot take one: it pads its scroll view's end
+by `MediaQuery.paddingOf(context)` and removes that padding for its
+children (`MediaQuery.removePadding`), or a `ListTile` adds the side
+strip a second time. A test holds either by setting
+`tester.view.padding` and checking where the last line is drawn.

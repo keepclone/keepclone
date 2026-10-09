@@ -199,6 +199,148 @@ void main() {
 
     check(core.commands.whereType<Command_Devices>().length).equals(2);
   });
+
+  group('the system bars', () {
+    testWidgets('sideways, every row, the API keys heading and the button '
+        'keep clear of a side bar', (tester) async {
+      _phone(tester, sideways: true);
+      await _pump(tester);
+
+      await _scrollToTheEnd(tester);
+
+      _checkClearOfTheBars(tester);
+    });
+
+    testWidgets('scrolled to its end, the list ends above the navigation '
+        'bar', (tester) async {
+      _phone(tester);
+      await _pump(tester);
+
+      await _scrollToTheEnd(tester);
+
+      _checkClearOfTheBars(tester);
+    });
+
+    testWidgets('sideways, a row keeps its own margin beside a side bar, '
+        'and gains no second one', (tester) async {
+      _phone(tester, sideways: true, bars: FakeViewPadding.zero);
+      await _pump(tester);
+      final withoutBar = _rowEnds(tester);
+
+      _phone(tester, sideways: true);
+      await tester.pumpAndSettle();
+
+      check(_rowEnds(tester)).deepEquals([
+        for (final (leading, trailing) in withoutBar)
+          (leading, trailing - _barWidth),
+      ]);
+    });
+  });
+}
+
+/// The three-button navigation bar's width, in logical pixels.
+const _barWidth = 48.0;
+
+/// A Galaxy S23 (1080 × 2340 px at 2.625) drawn edge to edge, as
+/// Android 15 and later draw every app: the status bar is 24 dp and the
+/// three-button navigation bar 48 dp, at the bottom upright and on the
+/// right sideways. Flutter hands the bars to the page as padding.
+void _phone(
+  WidgetTester tester, {
+  bool sideways = false,
+  FakeViewPadding? bars,
+}) {
+  final drawn =
+      bars ??
+      (sideways
+          ? const FakeViewPadding(top: 63, right: 126)
+          : const FakeViewPadding(top: 63, bottom: 126));
+  tester.view
+    ..physicalSize = sideways ? const Size(2340, 1080) : const Size(1080, 2340)
+    ..devicePixelRatio = 2.625
+    ..padding = drawn
+    ..viewPadding = drawn;
+  addTearDown(tester.view.reset);
+}
+
+/// Scrolls the page to its end, where its last line comes to rest. A
+/// lazy list knows its end only once it has laid it out, so the jump is
+/// repeated until the end stops moving.
+Future<void> _scrollToTheEnd(WidgetTester tester) async {
+  final page = tester.state<ScrollableState>(find.byType(Scrollable).first);
+  do {
+    page.position.jumpTo(page.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+  } while (page.position.pixels < page.position.maxScrollExtent);
+}
+
+/// Where each row's icon starts and its action ends, across the screen.
+List<(double, double)> _rowEnds(WidgetTester tester) => [
+  for (final row in find.byType(ListTile).evaluate())
+    (
+      tester
+          .getRect(
+            find
+                .descendant(
+                  of: find.byWidget(row.widget),
+                  matching: find.byType(Icon),
+                )
+                .first,
+          )
+          .left,
+      tester
+          .getRect(
+            find.descendant(
+              of: find.byWidget(row.widget),
+              matching: find.byType(IconButton),
+            ),
+          )
+          .right,
+    ),
+];
+
+/// Every line and button the page has laid out, and the space the API
+/// keys heading may write in, lie wholly beside and above the system
+/// bars. Its top is not checked: a line scrolled past rests under the
+/// app bar, which is the page's own.
+void _checkClearOfTheBars(WidgetTester tester) {
+  final page = find.byType(Scrollable).first;
+  final heading = find.ancestor(
+    of: find.text('API keys'),
+    matching: find.byType(Column),
+  );
+  _checkBeside(tester, 'the API keys heading', tester.getRect(heading.first));
+  for (final type in [RichText, IconButton, ButtonStyleButton]) {
+    for (final drawn
+        in find.descendant(of: page, matching: find.byType(type)).evaluate()) {
+      final box = drawn.renderObject! as RenderBox;
+      _checkBeside(
+        tester,
+        drawn.widget is RichText
+            ? (drawn.widget as RichText).text.toPlainText()
+            : drawn.widget.toStringShort(),
+        MatrixUtils.transformRect(
+          box.getTransformTo(null),
+          Offset.zero & box.size,
+        ),
+      );
+    }
+  }
+}
+
+void _checkBeside(WidgetTester tester, String what, Rect rect) {
+  final ratio = tester.view.devicePixelRatio;
+  final bars = tester.view.padding;
+  final screen = tester.view.physicalSize / ratio;
+  check(rect.left, because: what).isGreaterOrEqual(bars.left / ratio);
+  check(
+    rect.right,
+    because: what,
+  ).isLessOrEqual(screen.width - bars.right / ratio);
+  check(
+    rect.bottom,
+    because: what,
+  ).isLessOrEqual(screen.height - bars.bottom / ratio);
 }
 
 /// A secret as it crosses, with the plaintext kept so an assertion that
