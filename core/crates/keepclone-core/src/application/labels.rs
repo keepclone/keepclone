@@ -162,7 +162,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 
     /// Renames the label. A name another label answers to is refused
     /// rather than merged into: a merge nobody asked for loses one of the
-    /// two names, and there is no way back to it.
+    /// two names, and there is no way back to it. A trashed label leaves
+    /// the trash, active under the new name, with its id and its notes.
     pub(super) fn rename_label(&mut self, label_id: &str, name: &str) -> Reply {
         if name.trim().is_empty() {
             return Reply::Refused {
@@ -186,8 +187,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
-    /// Hides the label and keeps its name: trashing is reversible, and
-    /// the label comes back under what it was called.
+    /// Hides the label and keeps its name: trashing is reversible. A
+    /// restore brings the label back under that name, a create of a name
+    /// it answers to under the name as typed, and a rename under the new
+    /// name.
     pub(super) fn trash_label(&mut self, label_id: &str) -> Reply {
         self.on_label(label_id, |account| account.trash_label(label_id))
     }

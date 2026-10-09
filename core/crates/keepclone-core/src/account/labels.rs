@@ -90,9 +90,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(created)
     }
 
-    /// Renames a label; `false` for an empty name or one another label
-    /// answers to. The write removes the name that was there, so it cuts
-    /// the record's history.
+    /// Renames a label; `false` for an empty name, one another label
+    /// answers to, or a label deleted for good. A trashed label leaves the
+    /// trash under the new name. The write removes the name that was
+    /// there, so it cuts the record's history.
     pub fn rename_label(
         &mut self,
         label_id: &str,
@@ -104,8 +105,8 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         })
     }
 
-    /// Trashing keeps the name on purpose: it is reversible, and the
-    /// label comes back under it.
+    /// Trashing keeps the name on purpose: it is reversible, and a
+    /// restore brings the label back under it.
     pub fn trash_label(&mut self, label_id: &str) -> Result<(), AccountError> {
         let now = self.seconds();
         self.edit_labels(Write::KeepsEveryName, |labels| {

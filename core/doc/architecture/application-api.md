@@ -2020,12 +2020,16 @@ CreateLabel:   blank              -> LabelNameEmpty
                an active name     -> LabelNameInUse { name, label_id },
                                      the active label holding it
                a trashed name     -> LabelCreated, under the trashed
-                                     label's own id, with its notes
+                                     label's own id, with its notes,
+                                     active under the name as typed
 RenameLabel:   blank              -> LabelNameEmpty
-               no such label      -> NoSuchLabel
+               no such label      -> NoSuchLabel, a purged id included
                another's name     -> LabelNameInUse { name, label_id },
                                      the holder, active or trashed
-Trash/Restore:                    -> Done, or NoSuchLabel
+               a trashed label    -> Done; active under the new name,
+                                     its id and its notes kept
+Trash/Restore: no such label      -> NoSuchLabel, a purged id included
+               otherwise          -> Done
 PurgeLabel:    no such label      -> NoSuchLabel, a purged id included
                not in the trash   -> LabelNotInTrash, nothing written
 Labels:        the active and the trashed, by name_order's fold
@@ -2049,11 +2053,21 @@ without comparing names itself, as the old client's `idForName` did.
 `name` is the name as sent, and a shell renders neither.
 
 **Trashing keeps the name and purging takes it away.** Trashing is
-reversible, so the label comes back under what it was called. A purge
-takes the label off every note that carried it and cuts the labels
-record's history, so the name is in no row the account keeps (ADR-0018,
-`B037`) — and asking for that name again makes a new label, never the
-purged one resurrected.
+reversible, and a label leaves the trash three ways, each under its own
+id and with its notes:
+
+| Command | The name it comes back under |
+|---|---|
+| `RestoreLabel` | the name it was trashed with |
+| `CreateLabel` of a name the label answers to | the name as typed: "work" for a trashed "Work" |
+| `RenameLabel` | the new name |
+
+A purge takes the label off every note that carried it and cuts the
+labels record's history, so the name is in no row the account keeps
+(ADR-0018, `B037`) — and asking for that name again makes a new label,
+never the purged one resurrected. Nothing brings a purged label back:
+`TrashLabel`, `RestoreLabel` and `RenameLabel` of its id answer
+`NoSuchLabel` and write nothing.
 
 On a note an editor holds open, the purge goes through the session too,
 but as no undo step: one commit outside undo takes every id off
@@ -2090,6 +2104,39 @@ off. An alias whose chain ends at a purge, or loops, is in no entry's
 `aliases`: it resolves to nothing. The
 entries and their aliases are answered from one read of the labels
 record, through the document crate's `aliases_by_survivor`.
+
+### A create or a rename brings a trashed label out of the trash
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/account/labels.rs
+    - core/crates/keepclone-core/src/application/labels.rs
+```
+
+`RestoreLabel` is not the only way out of the label trash. A
+`CreateLabel` whose name the document crate's fold matches to a trashed
+label writes that label active again, under its own id and the name as
+typed. A `RenameLabel` of a trashed label writes it active under the
+new name: `Labels::rename` writes `active(name)` whatever state the
+entry was in. Neither refuses, and neither leaves the label in the
+trash.
+
+Both are asking to use the label. A create of a trashed label's name is
+the person wanting that label back, and making a second label beside it
+would leave two labels answering to one name. A rename is an edit of a
+label the person is looking at as one in use. The Android labels screen
+offers no rename on a deleted label; it reaches this only from a rename
+row left open while a pull trashes the label, and the person then sees
+the label they renamed, in use, under the name they typed.
+
+So making `Labels::rename` keep a trashed label trashed, or the
+application refuse a rename of one, is a change of behaviour, not a
+fix: it would need a new `Failure` and a sentence in every shell. A
+shell decides nothing here: it re-reads `Labels` after every write and
+draws the label among those in use because `Labels` says so. The label
+trash is ADR-0018's own tier — Keep deletes a label from every note at
+once and has none — so how a label leaves it is this app's rule.
 
 ### Taking a label off a note takes off every id it resolves from
 
