@@ -2070,9 +2070,7 @@ path                        the read  what the person waits for  share
 compacted row, for_editing   14-65    the whole reopen 410-5,376  1.2-3.5%
 keystroke, merge_edit        12-21    the steady Edit 843-1,420   1.3-2.0%
 arrived edit, typed session  12-14    export + import 419-2,372   0.6-3.1%
-arrived edit, nobody typed    9-12    export + import 84-95       11-13%
-                                      with read_note's decode
-                                      185-410                     3.0-6.5%
+arrived edit, nobody typed   14-21    the whole refresh 498-1,810 1.1-3.0%
 pull into the held note      13-15    its import 240-2,567        0.5-5.5%
 ```
 
@@ -2083,11 +2081,20 @@ rather than bytes, export the updates it lacks and import them without
 the check. It is not built: nowhere is the read a tenth of what the
 person waits for, and a second import path is code a reader has to
 trust. The arrived edit into a note nobody typed in is past a tenth only
-against the export and the import alone; the refresh first decodes the
-row the pull wrote (`read_note`), and then writes the note back through
+against the export and the import alone (9-12 µs of 84-95 µs); what the
+person waits for is the whole refresh, which first decodes the row the
+pull wrote (`read_note`) and then writes the note back through
 `merge_edit`, which reads again. The pull keeps the read whatever its
 share: the only other way to a row's mode is Loro's header read by hand,
 a binary format this project does not own.
+
+The rebuild is also what keeps a compacted note fast. The pull imports
+into its own decode of the row, never into the kept copy, and the next
+`merge_edit` opens the row for editing again. Fed another device's
+edits directly, a compacted copy's keystroke import grows from about
+150 µs to about 1,000 µs over 1,600 keystrokes in the probe; rebuilt,
+it stays at about 35 µs. Importing a pull straight into the kept copy
+would save a decode and pay that.
 
 The steady Edit is the application's (the toolbox row
 `keystroke_over_a_session`, arms A and D); the other figures come from
