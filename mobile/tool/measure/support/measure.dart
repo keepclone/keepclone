@@ -19,8 +19,8 @@ import 'package:keepclone/notes/editor/input/note_text.dart';
 /// the release build is what any quoted number has to come from.
 const _debugLibrary = '../core/target/debug/libkeepclone_flutter.so';
 
-/// Device B, as `cargo build --release -p keepclone-flutter --examples`
-/// writes it.
+/// Device B, as `cargo build --release -p keepclone-flutter --lib
+/// --examples` writes it beside the release library.
 const _secondDevice = '../core/target/release/examples/second_device';
 
 String coreLibraryPath() {
@@ -216,7 +216,7 @@ Future<void> runSecondDevice({
   if (!File(binary).existsSync()) {
     fail(
       'no second device at $binary; run `cd core && cargo build --release '
-      '-p keepclone-flutter --examples` first',
+      '-p keepclone-flutter --lib --examples` first',
     );
   }
   final ran = await Process.run(

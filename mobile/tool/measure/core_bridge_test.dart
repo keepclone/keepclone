@@ -29,7 +29,7 @@ import 'support/measure.dart';
 /// release build.
 ///
 /// ```sh
-/// cd core && cargo build --release -p keepclone-flutter --examples
+/// cd core && cargo build --release -p keepclone-flutter --lib --examples
 /// cd mobile && KEEPCLONE_CORE_LIB=../core/target/release/libkeepclone_flutter.so \
 ///   fvm flutter test tool/measure
 /// ```

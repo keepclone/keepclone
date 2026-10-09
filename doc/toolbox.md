@@ -85,6 +85,61 @@ them reads.
 python3 -m unittest discover -s bin/tests
 ```
 
+### A cargo target serves one checkout
+
+```yaml
+trap:
+  binds:
+    - core/.cargo/config.toml
+```
+
+Every core row below builds into `core/target` of the checkout it runs
+in. Pointed at by a second checkout, through `CARGO_TARGET_DIR` or a
+`build.target-dir` in `core/.cargo/config.toml`, that target hands the
+second checkout code the first one compiled, and cargo says nothing:
+the run reports the crate `Fresh` and executes the other checkout's
+binary.
+
+Two things cargo does make it so. A workspace crate's artifacts are
+named by the crate's place in the workspace, not by the checkout, so
+both checkouts look for the same files. And cargo calls an artifact
+fresh when no source it read is newer than the build, reading the
+source times in the checkout it runs in. A build made in one checkout
+after the other's files were last written is therefore fresh for both.
+A path compiled in with `env!("CARGO_MANIFEST_DIR")` — the crypto
+vectors, the golden path fixture — then points into the other
+checkout, which is often the first thing that shows. Touching every
+source before each build hides it only until the build where the touch
+is forgotten.
+
+To build another commit without a cold target, switch the checkout
+that owns one to it. git rewrites the files that differ, their new
+times are newer than the build, and cargo recompiles what depends on
+them and nothing else.
+
+```sh
+git switch -c <branch> <commit>       # to work on it
+git switch --detach <commit>          # to read it
+cd core && cargo test
+```
+
+### `cd core && cargo clean`
+
+**Who** both · **Reference**
+[A cargo target serves one checkout](#a-cargo-target-serves-one-checkout)
+
+Empties the checkout's `core/target`. A target only grows: cargo
+deletes nothing it built, and a change to a profile, to `Cargo.lock`
+or to the toolchain `core/rust-toolchain.toml` pins builds the
+artifacts it touches again, under new names, beside the old ones;
+nothing reads the old ones again. Emptying it costs one cold build of
+whatever runs next. `du` says what it holds.
+
+```sh
+du -sh core/target
+cd core && cargo clean
+```
+
 ### `cd core && cargo fmt --check`
 
 **Who** both · **Reference** [`core/CLAUDE.md`](../core/CLAUDE.md)
@@ -159,6 +214,10 @@ left them; those two are where to look when a disk fills.
 
 For a count, a baseline or a mutation run, add `--no-fail-fast`: the
 plain run stops at the first failing test binary.
+
+A run tests what this checkout compiled only while `core/target` is
+this checkout's own
+([A cargo target serves one checkout](#a-cargo-target-serves-one-checkout)).
 
 ```sh
 cd core && cargo test
@@ -756,30 +815,37 @@ from the debug line is visibly a debug number.
 cd core && cargo build -p keepclone-flutter
 cd mobile && fvm flutter test tool/measure                  # the version only
 
-cd core && cargo build --release -p keepclone-flutter
-cd core && cargo build --release -p keepclone-flutter --examples
+cd core && cargo build --release -p keepclone-flutter --lib --examples
 cd mobile && KEEPCLONE_CORE_LIB=../core/target/release/libkeepclone_flutter.so \
   fvm flutter test tool/measure                             # the whole slice
 ```
 
-### `cd core && cargo build --release -p keepclone-flutter --examples`
+### `cd core && cargo build --release -p keepclone-flutter --lib --examples`
 
 **Who** both · **Reference**
 [`core/doc/slices/bindings-flutter/bindings-flutter.md`](../core/doc/slices/bindings-flutter/bindings-flutter.md)
 
 Builds device B for the row above, at
-`core/target/release/examples/second_device`. `start()` holds one
-session per process, so the Dart side of the bridge cannot be two
-devices; this is the other one, over the same `Session` and the same
-command vocabulary. It enrols on the account it is given, opens a note
-by id, types and pushes.
+`core/target/release/examples/second_device`, and the release library
+the row above loads, at `core/target/release/libkeepclone_flutter.so`.
+`start()` holds one session per process, so the Dart side of the
+bridge cannot be two devices; this is the other one, over the same
+`Session` and the same command vocabulary. It enrols on the account it
+is given, opens a note by id, types and pushes.
+
+**`--lib` is what writes the library.** With `--examples` alone, cargo
+compiles the library under `target/release/deps/` for the example to
+link, but leaves `target/release/libkeepclone_flutter.so` as an earlier
+build wrote it. The test then runs device B on the change and the
+bridge on the old core, and an older library can stop frb's decoder
+with a panic.
 
 Everything it needs comes from the environment rather than from
 arguments, because all of it but the note id is a secret and an argument
 list is readable from every process on the machine.
 
 ```sh
-cd core && cargo build --release -p keepclone-flutter --examples
+cd core && cargo build --release -p keepclone-flutter --lib --examples
 KEEPCLONE_SERVER_URL=http://localhost:8080 KEEPCLONE_API_KEY=… \
 KEEPCLONE_SECRET=… KEEPCLONE_NOTE_ID=… KEEPCLONE_TEXT=hello \
 KEEPCLONE_DATABASE=$(mktemp -u) \

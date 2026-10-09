@@ -24,8 +24,14 @@ cd core && cargo clippy --all-targets -- -D warnings   # must be clean
 cd core && cargo test
 ```
 
+They build into this checkout's own `core/target`. A target borrowed
+from another checkout serves that checkout's compiled code as if it
+were this one's; `doc/toolbox.md` says why ("A cargo target serves one
+checkout") and how to build another commit without a cold target.
+
 `cargo test` touches no network. The live sync tests are `#[ignore]`d
-and run against a backend of your own (`doc/toolbox.md`, `doc/architecture/sync.md`).
+and run against a backend of your own (`doc/toolbox.md`,
+`doc/architecture/sync.md`).
 
 The wasm build, the browser check and the Flutter binding's build, test
 and regeneration each have a row in `doc/toolbox.md`; none is part of
