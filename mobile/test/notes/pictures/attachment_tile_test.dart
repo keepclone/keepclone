@@ -357,7 +357,7 @@ void main() {
       expect(find.byIcon(Icons.refresh), findsOneWidget);
       expect(
         tester.getSemantics(find.bySemanticsLabel(retryLabel)),
-        containsSemantics(label: retryLabel, isButton: true),
+        isSemantics(label: retryLabel, isButton: true),
       );
       check(tester.getSize(find.byType(AttachmentTile))).equals(_box);
       semantics.dispose();
@@ -415,9 +415,7 @@ void main() {
       expect(find.byType(RawImage), findsNothing);
     });
 
-    testWidgets('a try that fails again wears the glyph again', (
-      tester,
-    ) async {
+    testWidgets('a try that fails again wears the glyph again', (tester) async {
       final (core, _) = await pumpStalled(tester, 'r6');
 
       await tester.tap(find.byType(AttachmentTile));

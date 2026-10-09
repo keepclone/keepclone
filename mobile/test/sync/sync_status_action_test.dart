@@ -105,7 +105,10 @@ void main() {
       check(
         tester.widget<IconButton>(find.byType(IconButton)).tooltip,
       ).equals(sentence);
-      check(_badge(tester).isLabelVisible, because: 'nothing is owed').isFalse();
+      check(
+        _badge(tester).isLabelVisible,
+        because: 'nothing is owed',
+      ).isFalse();
       semantics.dispose();
     });
 

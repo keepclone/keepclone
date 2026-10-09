@@ -273,14 +273,9 @@ void main() {
 
     test('what waits to go out is said first', () {
       final queued = aStatus(queued: 2, attachmentsNotOnDevice: 3);
-      final owed = aStatus(
-        hasUndeliveredWork: true,
-        attachmentsNotOnDevice: 3,
-      );
+      final owed = aStatus(hasUndeliveredWork: true, attachmentsNotOnDevice: 3);
 
-      check(
-        sentenceFor(queued, _now),
-      ).equals('2 changes waiting to be sent');
+      check(sentenceFor(queued, _now)).equals('2 changes waiting to be sent');
       check(sentenceFor(owed, _now)).equals('Changes waiting to be sent');
     });
 
