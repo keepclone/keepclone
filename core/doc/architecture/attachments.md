@@ -281,9 +281,13 @@ missing_attachments() -> AttachmentsNotOnDevice:
   the same pictures by address, the notes naming them, the ones whose
   last download stalled and when the latest did, and the ones the
   account answered "not stored" with the notes naming them: the
-  count's one read and the engine's memory, what the status's four
+  count's one read and the engine's memory, what four of the status's
   fields beside the count are filled from (application-api.md, "The
   status")
+trashed_among(note_ids) -> Vec<String>:
+  those of the notes in the trash, each read by its key from its index
+  entry, the open one from its session: the status's fifth field, asked
+  only for the notes whose picture was not stored
 end_picture_wait(address):
   one picture's waits ended, a 404's and a stall's, keeping their
   length: a person's tap on its tile (TryPictureAgain); every other

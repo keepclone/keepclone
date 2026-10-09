@@ -746,6 +746,34 @@ void main() {
       expect(find.text('Everything is synced'), findsNothing);
     });
 
+    testWidgets('a trashed note whose picture the server does not hold '
+        "names the trash's way out; an untrashed one keeps its own", (
+      tester,
+    ) async {
+      final world = _World(
+        status: aStatus(
+          lastSyncedAt: 1,
+          attachmentsNotOnDevice: 2,
+          notesWithPicturesNotOnDevice: const ['1a2b3c4d5e', 'f6e5d4c3b2'],
+          notesWithPicturesNotStored: const ['1a2b3c4d5e', 'f6e5d4c3b2'],
+          trashedNotesWithPicturesNotStored: const ['f6e5d4c3b2'],
+        ),
+      );
+
+      await world.pump(tester);
+
+      final trashedCard = find.ancestor(
+        of: find.text('Note · f6e5d4c3'),
+        matching: find.byType(RowCard),
+      );
+      expect(
+        find.descendant(of: trashedCard, matching: find.text(_notStoredTrash)),
+        findsOneWidget,
+      );
+      expect(find.text(_notStoredTrash), findsOneWidget);
+      expect(find.text(_notStored), findsOneWidget);
+    });
+
     testWidgets('once the picture lands, its note leaves the section with '
         'its sentence', (tester) async {
       final world = _World(
@@ -957,6 +985,10 @@ const _failedReason =
 const _notStored =
     'Not uploaded by the device that added it. If that device is gone, '
     'delete the picture in the note.';
+
+const _notStoredTrash =
+    'Not uploaded by the device that added it. The note is in the trash: '
+    'restore it and delete the picture, or delete the note forever.';
 
 const _changesWaiting = 'Changes made here have not reached the server yet.';
 

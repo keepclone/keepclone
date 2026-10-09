@@ -564,6 +564,25 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(self.engine.blobs_not_on_device()?.into())
     }
 
+    /// Those of `note_ids` in the trash, in id order: each read by its
+    /// key from the index, the open one from its session, so asking for a
+    /// few reads a few and decodes only a note the index misses. What the
+    /// sync screen needs of a note whose picture the account has not
+    /// stored, whose way out differs in the trash, where the note takes
+    /// no edits.
+    pub fn trashed_among(
+        &mut self,
+        note_ids: &BTreeSet<String>,
+    ) -> Result<Vec<String>, AccountError> {
+        let held = self.engine.held_notes_among(note_ids)?;
+        Ok(self
+            .listed(held)?
+            .into_iter()
+            .filter(|listing| is_trashed(&listing.note))
+            .map(|listing| listing.id)
+            .collect())
+    }
+
     fn open_held(&mut self, sealed: &[u8]) -> Result<Vec<u8>, AccountError> {
         open_blob(self.engine.keyring(), sealed).map_err(|error| {
             AccountError::PictureUnreadable {

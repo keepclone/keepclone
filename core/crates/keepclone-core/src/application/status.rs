@@ -8,6 +8,8 @@
 //! is not a fault, which ADR-0028's 2026-09-17 revision removed, and the
 //! scheduler's own skip vocabulary, which `PassOutcome` already says.
 
+use std::collections::BTreeSet;
+
 use keepclone_sync::{Clock, Http, error_types};
 
 use super::messages::{
@@ -94,6 +96,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         // note naming it synced (ADR-0032 r2026-10-06). Read once, from
         // the query the count has always run.
         let missing = self.account.missing_attachments()?;
+        let trashed_not_stored =
+            self.trashed_among(&missing.notes_not_stored)?;
         Ok(Status {
             activity: self.sync.activity(now),
             health,
@@ -133,7 +137,22 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 .notes_not_stored
                 .into_iter()
                 .collect(),
+            trashed_notes_with_pictures_not_stored: trashed_not_stored,
         })
+    }
+
+    /// Those of `note_ids` in the trash. Reads nothing while `note_ids`
+    /// is empty, which is the ordinary state: the status is restated
+    /// after every keystroke, and this is the one read of notes it makes
+    /// for a picture the account has not stored.
+    fn trashed_among(
+        &mut self,
+        note_ids: &BTreeSet<String>,
+    ) -> Result<Vec<String>, AccountError> {
+        if note_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.account.trashed_among(note_ids)
     }
 
     /// When the core's own answer changes although nothing happens: the

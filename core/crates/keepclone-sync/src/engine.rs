@@ -648,6 +648,26 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         note_index::walked(&mut self.storage, walker, note_index::notes)
     }
 
+    /// The notes among `note_ids` this device holds, read as
+    /// [`SyncEngine::held_notes`] reads each — a closed one from the
+    /// index, an open one by its id alone — and each by its key, so a
+    /// caller asking for a few reads a few. A note not held is left out.
+    pub fn held_notes_among(
+        &mut self,
+        note_ids: &BTreeSet<String>,
+    ) -> Result<Vec<HeldNote>, SyncError> {
+        let walker = Walker {
+            peer: self.peer,
+            rows: &self.note_rows,
+            open: &self.open_records,
+            kept: Some(&self.kept),
+            fills: true,
+        };
+        note_index::walked(&mut self.storage, walker, |db, walker| {
+            note_index::held_among(db, walker, note_ids)
+        })
+    }
+
     /// What was written after `since`, a number an earlier answer or
     /// [`SyncEngine::newest_change`] gave: each note written since, and
     /// each note a shell holds open, read as [`SyncEngine::held_notes`]

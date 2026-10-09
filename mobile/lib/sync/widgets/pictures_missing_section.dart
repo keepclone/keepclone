@@ -25,20 +25,28 @@ import 'row_card.dart';
 /// once it was the note's last missing one.
 ///
 /// A trashed note is listed too, since its picture still comes down; its
-/// editor opens read-only, as the trash does.
+/// editor opens read-only, as the trash does. So a trashed note whose
+/// picture the server does not hold names the trash's way out: restore
+/// the note and delete the picture, or delete the note forever.
 class PicturesMissingSection extends StatelessWidget {
   PicturesMissingSection({
     required this.noteIds,
     required List<String> notStored,
+    required List<String> trashed,
     required this.presence,
     super.key,
-  }) : notStored = notStored.toSet();
+  }) : notStored = notStored.toSet(),
+       trashed = trashed.toSet();
 
   final List<String> noteIds;
 
   /// Those of [noteIds] naming a picture the server answered it does not
   /// hold, from `Status.notesWithPicturesNotStored`.
   final Set<String> notStored;
+
+  /// Those of [notStored] in the trash, from
+  /// `Status.trashedNotesWithPicturesNotStored`.
+  final Set<String> trashed;
 
   /// Handed on to the editor "Open note" pushes.
   final SyncPresence presence;
@@ -48,7 +56,11 @@ class PicturesMissingSection extends StatelessWidget {
     itemCount: noteIds.length,
     itemBuilder: (context, index) => RowCard(
       title: recordTitleFor(RecordKind.note, noteIds[index]),
-      sentence: pictureMissingSentenceFor(noteIds[index], notStored),
+      sentence: pictureMissingSentenceFor(
+        noteIds[index],
+        notStored: notStored,
+        trashed: trashed,
+      ),
       action: OpenNoteButton(noteId: noteIds[index], presence: presence),
     ),
   );

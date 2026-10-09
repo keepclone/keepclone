@@ -2233,7 +2233,7 @@ class Status {
   /// not counted: one the account answered deleted with no bytes
   /// here, and one whose bytes did not hash in this process. One the
   /// account answered "not stored yet" is: this device cannot tell it
-  /// from one on its way (ADR-0014 §6). Off every axis, as the four
+  /// from one on its way (ADR-0014 §6). Off every axis, as the five
   /// fields below are: health, severity, loudness, the remedy, `queued`
   /// and `has_undelivered_work` do not move for a missing picture
   /// (ADR-0032's 2026-10-06 revision).
@@ -2272,6 +2272,13 @@ class Status {
   /// until the account answers again.
   final List<String> notesWithPicturesNotStored;
 
+  /// Those of [`Status::notes_with_pictures_not_stored`] in the trash,
+  /// in note-id order: a trashed note takes no edits, so the screen
+  /// names restoring it, or deleting it forever, as its way out. Read
+  /// from the notes' index entries by key, and only while that list is
+  /// not empty; it follows a trash and a restore.
+  final List<String> trashedNotesWithPicturesNotStored;
+
   const Status({
     required this.activity,
     required this.health,
@@ -2297,6 +2304,7 @@ class Status {
     required this.stalledPictures,
     this.lastStallAt,
     required this.notesWithPicturesNotStored,
+    required this.trashedNotesWithPicturesNotStored,
   });
 
   @override
@@ -2324,7 +2332,8 @@ class Status {
       notesWithPicturesNotOnDevice.hashCode ^
       stalledPictures.hashCode ^
       lastStallAt.hashCode ^
-      notesWithPicturesNotStored.hashCode;
+      notesWithPicturesNotStored.hashCode ^
+      trashedNotesWithPicturesNotStored.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2354,7 +2363,9 @@ class Status {
           notesWithPicturesNotOnDevice == other.notesWithPicturesNotOnDevice &&
           stalledPictures == other.stalledPictures &&
           lastStallAt == other.lastStallAt &&
-          notesWithPicturesNotStored == other.notesWithPicturesNotStored;
+          notesWithPicturesNotStored == other.notesWithPicturesNotStored &&
+          trashedNotesWithPicturesNotStored ==
+              other.trashedNotesWithPicturesNotStored;
 }
 
 /// What one transfer pass moved (ADR-0014 §7).

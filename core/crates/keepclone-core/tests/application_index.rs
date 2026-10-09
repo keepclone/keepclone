@@ -261,9 +261,11 @@ fn a_steady_keystroke_decodes_no_note_row() {
     assert_eq!(status(&mut shell).notes_with_pictures_owed, vec![owing]);
 }
 
-/// **With pictures missing, one of them stalled, a steady keystroke still
-/// decodes no note row**: the notes the status lists come from the query
-/// the count runs, and the stall from the engine's memory.
+/// **With pictures missing, one of them stalled and one never stored, a
+/// steady keystroke still decodes no note row**: the notes the status
+/// lists come from the query the count runs, the stall and the "not
+/// stored" from the engine's memory, and whether a not-stored note is
+/// in the trash from its index entry.
 #[test]
 fn a_steady_keystroke_with_pictures_missing_decodes_no_note_row() {
     let devices = TwoDevices::new();
@@ -274,6 +276,9 @@ fn a_steady_keystroke_with_pictures_missing_decodes_no_note_row() {
     attach(&mut there, &also_missing, 4, 3);
     pass(&mut there);
     block_on(there.transfer_pass()).unwrap();
+    let never_sent = titled_note(&mut there, "a concert");
+    let not_stored = attach(&mut there, &never_sent, 4, 3).hash;
+    pass(&mut there);
     let mut shell = devices.shell();
     sync(&mut shell);
     devices.server.stall_body_of(&stalled);
@@ -281,6 +286,7 @@ fn a_steady_keystroke_with_pictures_missing_decodes_no_note_row() {
         hash: stalled.clone(),
     };
     send(&mut shell, asked);
+    send(&mut shell, Command::AttachmentBytes { hash: not_stored });
     let typed = a_note(&mut shell, "typed");
     open(&mut shell, &typed);
     type_into(&mut shell, &typed, "x");
@@ -291,11 +297,12 @@ fn a_steady_keystroke_with_pictures_missing_decodes_no_note_row() {
     });
 
     let after = status(&mut shell);
-    let mut listed = vec![missing, also_missing];
+    let mut listed = vec![missing, also_missing, never_sent.clone()];
     listed.sort();
     assert_eq!(rows, 0);
     assert_eq!(after.notes_with_pictures_not_on_device, listed);
     assert_eq!(after.stalled_pictures, [stalled]);
+    assert_eq!(after.notes_with_pictures_not_stored, [never_sent]);
 }
 
 /// **A keystroke reads no closed note**: every closed note's entry is

@@ -176,12 +176,26 @@ const String pictureNotStoredSentence =
     'Not uploaded by the device that added it. If that device is gone, '
     'delete the picture in the note.';
 
+/// What a note in the trash says instead of [pictureNotStoredSentence]:
+/// a trashed note takes no edits, so its picture cannot be deleted
+/// there, and the way out is the trash's own.
+const String pictureNotStoredInTrashSentence =
+    'Not uploaded by the device that added it. The note is in the trash: '
+    'restore it and delete the picture, or delete the note forever.';
+
 /// What the card of [noteId] says, against the notes the core names as
-/// holding a picture the server does not have.
-String pictureMissingSentenceFor(String noteId, Set<String> notStored) =>
-    notStored.contains(noteId)
-    ? pictureNotStoredSentence
-    : pictureMissingSentence;
+/// holding a picture the server does not have, and those of them in the
+/// trash.
+String pictureMissingSentenceFor(
+  String noteId, {
+  required Set<String> notStored,
+  required Set<String> trashed,
+}) {
+  if (!notStored.contains(noteId)) return pictureMissingSentence;
+  return trashed.contains(noteId)
+      ? pictureNotStoredInTrashSentence
+      : pictureNotStoredSentence;
+}
 
 /// What a full account costs, and how to free space. Every act it names
 /// frees space the server never refuses to give back (ADR-0035 §4).

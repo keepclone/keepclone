@@ -1015,6 +1015,44 @@ fn a_note_whose_picture_stalls_is_not_listed_as_not_stored() {
     assert!(stalled.notes_with_pictures_not_stored.is_empty());
 }
 
+/// A trashed note takes no edits, so its way out is not the untrashed
+/// one: among the notes whose picture the account has not stored, the
+/// trashed one is marked, the other is not, and a restore takes the
+/// mark off.
+#[test]
+fn a_trashed_note_whose_picture_was_not_stored_is_marked_until_restored() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let kept = titled_note(&mut there, "a birthday");
+    attach(&mut there, &kept, 10, 10);
+    let binned = titled_note(&mut there, "a holiday");
+    attach(&mut there, &binned, 10, 10);
+    pass(&mut there);
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    sync(&mut shell);
+    transfer(&mut shell);
+    let before = status(&mut shell);
+
+    let trash = Command::Trash {
+        note_id: binned.clone(),
+    };
+    send(&mut shell, trash);
+    let trashed = status(&mut shell);
+    let restore = Command::Restore {
+        note_id: binned.clone(),
+    };
+    send(&mut shell, restore);
+    let restored = status(&mut shell);
+
+    let mut both = vec![kept, binned.clone()];
+    both.sort();
+    assert_eq!(before.notes_with_pictures_not_stored, both);
+    assert!(before.trashed_notes_with_pictures_not_stored.is_empty());
+    assert_eq!(trashed.notes_with_pictures_not_stored, both);
+    assert_eq!(trashed.trashed_notes_with_pictures_not_stored, [binned]);
+    assert!(restored.trashed_notes_with_pictures_not_stored.is_empty());
+}
+
 /// Two notes whose pictures both stall, the newer note's first. Answers
 /// the two addresses, the newer note's first.
 fn two_pictures_whose_bodies_stall(

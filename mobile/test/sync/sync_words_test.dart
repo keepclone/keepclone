@@ -364,14 +364,17 @@ void main() {
     test('a note whose picture the server does not hold says who has not '
         'uploaded it and the way out; any other says not downloaded', () {
       const notStored = {'note-2'};
+      String sentence(String noteId) => pictureMissingSentenceFor(
+        noteId,
+        notStored: notStored,
+        trashed: const {},
+      );
 
-      check(pictureMissingSentenceFor('note-2', notStored)).equals(
+      check(sentence('note-2')).equals(
         'Not uploaded by the device that added it. If that device is '
         'gone, delete the picture in the note.',
       );
-      check(
-        pictureMissingSentenceFor('note-1', notStored),
-      ).equals('Not downloaded yet.');
+      check(sentence('note-1')).equals('Not downloaded yet.');
     });
 
     test('something is moving only while healthy and active', () {

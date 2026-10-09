@@ -1390,7 +1390,7 @@ pub struct Status {
     /// not counted: one the account answered deleted with no bytes
     /// here, and one whose bytes did not hash in this process. One the
     /// account answered "not stored yet" is: this device cannot tell it
-    /// from one on its way (ADR-0014 §6). Off every axis, as the four
+    /// from one on its way (ADR-0014 §6). Off every axis, as the five
     /// fields below are: health, severity, loudness, the remedy, `queued`
     /// and `has_undelivered_work` do not move for a missing picture
     /// (ADR-0032's 2026-10-06 revision).
@@ -1424,6 +1424,12 @@ pub struct Status {
     /// memory as the waits are, so a process that starts knows of none
     /// until the account answers again.
     pub notes_with_pictures_not_stored: Vec<String>,
+    /// Those of [`Status::notes_with_pictures_not_stored`] in the trash,
+    /// in note-id order: a trashed note takes no edits, so the screen
+    /// names restoring it, or deleting it forever, as its way out. Read
+    /// from the notes' index entries by key, and only while that list is
+    /// not empty; it follows a trash and a restore.
+    pub trashed_notes_with_pictures_not_stored: Vec<String>,
 }
 
 /// One live note holding a picture the account refused as too large:

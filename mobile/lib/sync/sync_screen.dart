@@ -121,6 +121,7 @@ class _SyncScreenState extends State<SyncScreen> {
                     sliver: PicturesMissingSection(
                       noteIds: status.notesWithPicturesNotOnDevice,
                       notStored: status.notesWithPicturesNotStored,
+                      trashed: status.trashedNotesWithPicturesNotStored,
                       presence: widget.presence,
                     ),
                   ),

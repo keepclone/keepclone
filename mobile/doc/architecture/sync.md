@@ -677,7 +677,11 @@ section:   "Pictures not on this device yet", after "Pictures waiting
 not_stored: a card whose note is in
            Status.notes_with_pictures_not_stored says instead "Not
            uploaded by the device that added it. If that device is
-           gone, delete the picture in the note." (RFC008)
+           gone, delete the picture in the note." (RFC008); one in
+           Status.trashed_notes_with_pictures_not_stored says "Not
+           uploaded by the device that added it. The note is in the
+           trash: restore it and delete the picture, or delete the
+           note forever."
 retry:     on the picture's own tile in the note (pictures.md), never
            here; Sync now tries every picture
 ```
@@ -705,8 +709,10 @@ off (pictures.md). The words cover both cases, since the same answer
 comes while that device has simply not uploaded it yet. A note with a
 stalled picture keeps "Not downloaded yet.": the core leaves it out of
 the list, as a stall shows the server holds that picture. A trashed
-note's card says the same words; its editor is read-only, and Delete
-forever is the way out there.
+note's editor is read-only, so its picture cannot be deleted there:
+its card names the trash's way out instead, restoring the note and
+deleting the picture, or deleting the note forever. The core says
+which notes are in the trash, since the screen reads no note.
 
 **Notes, not pictures.** The person looks for a note, and the grey box
 in it is where one picture is tried again.

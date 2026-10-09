@@ -1370,7 +1370,8 @@ counts:     queued, held_count, quarantined_count,
             attachments_not_on_device, notes_waiting_for_room,
             notes_with_pictures_too_large, notes_with_pictures_owed,
             notes_with_pictures_not_on_device, stalled_pictures,
-            notes_with_pictures_not_stored
+            notes_with_pictures_not_stored,
+            trashed_notes_with_pictures_not_stored
 facts:      account_state, has_undelivered_work, last_synced_at,
             is_stale, is_stuck, last_attempt_failed, is_offline,
             last_stall_at
@@ -1517,9 +1518,10 @@ note names lives only in its document.
 **A picture not on this device names its note, and moves no axis
 either** ([ADR-0032](../../../doc/adr/0032-what-the-app-says-about-sync.md)'s
 2026-10-06 revision: no surface says "synced" while a picture that can
-still arrive is missing). Four fields answer "does this device have
+still arrive is missing). Five fields answer "does this device have
 everything" beside the count, read off the one answer the count comes
-from (`Account::missing_attachments`, `SyncEngine::blobs_not_on_device`):
+from (`Account::missing_attachments`, `SyncEngine::blobs_not_on_device`),
+and for the last, the index entries of the few notes it names:
 
 ```yaml
 notes_with_pictures_not_on_device:  the notes naming a picture the
@@ -1537,6 +1539,10 @@ notes_with_pictures_not_stored:  the listed notes naming a picture the
     the picture as the way out (RFC008). A note leaves it when the
     picture lands, the account answers it deleted, or the note stops
     naming it
+trashed_notes_with_pictures_not_stored:  those of them in the trash, in
+    note-id order: a trashed note takes no edits, so the screen names
+    restoring it, or deleting it forever, as the way out. It follows a
+    trash and a restore
 ```
 
 - **A picture that can never arrive is in none of them, nor in the
@@ -1557,13 +1563,18 @@ notes_with_pictures_not_stored:  the listed notes naming a picture the
 - **In memory, as the stall's wait is.** A restarted app knows of no
   stall, and of no "not stored", until the account answers again; the
   count and the notes come back from the first status.
-- **The same query, no second read.** The notes come from the rows the
-  count's query already reads (each address with its `record_id`) and
-  from the notes it already reads apart; the stalls and the "not
-  stored" answers from the engine's memory. So the guard below holds a
-  keystroke with pictures missing to zero note rows decoded too.
+- **The same query, and one small read.** The notes come from the rows
+  the count's query already reads (each address with its `record_id`)
+  and from the notes it already reads apart; the stalls and the "not
+  stored" answers from the engine's memory. Which of the not-stored
+  notes are in the trash is the one read of notes the status adds:
+  each by its key from its index entry (`Account::trashed_among`), the
+  open note from its session, and nothing at all while no note is
+  named not stored, which is the ordinary state. So the guard below
+  holds a keystroke with pictures missing, one of them not stored, to
+  zero note rows decoded too.
 - **Off every axis.** Health, severity, loudness, the remedy, `queued`,
-  `has_undelivered_work` and the badge read none of the five; the shell
+  `has_undelivered_work` and the badge read none of the six; the shell
   moves the healthy idle headline and glyph off the check with the
   count alone, after what is owed outward.
 
