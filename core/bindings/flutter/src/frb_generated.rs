@@ -2232,6 +2232,7 @@ impl SseDecode for crate::api::CoreStorageErrorKind {
             0 => crate::api::CoreStorageErrorKind::Database,
             1 => crate::api::CoreStorageErrorKind::SchemaAhead,
             2 => crate::api::CoreStorageErrorKind::Closed,
+            3 => crate::api::CoreStorageErrorKind::JournalModeRefused,
             _ => unreachable!(
                 "Invalid variant for CoreStorageErrorKind: {}",
                 inner
@@ -2277,6 +2278,7 @@ impl SseDecode for crate::api::CoreUnavailableKind {
             0 => crate::api::CoreUnavailableKind::NotStarted,
             1 => crate::api::CoreUnavailableKind::CannotOpen,
             2 => crate::api::CoreUnavailableKind::Stopped,
+            3 => crate::api::CoreUnavailableKind::JournalModeRefused,
             _ => unreachable!(
                 "Invalid variant for CoreUnavailableKind: {}",
                 inner
@@ -5035,6 +5037,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::CoreStorageErrorKind {
             Self::Database => 0.into_dart(),
             Self::SchemaAhead => 1.into_dart(),
             Self::Closed => 2.into_dart(),
+            Self::JournalModeRefused => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -5095,6 +5098,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::CoreUnavailableKind {
             Self::NotStarted => 0.into_dart(),
             Self::CannotOpen => 1.into_dart(),
             Self::Stopped => 2.into_dart(),
+            Self::JournalModeRefused => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -7443,6 +7447,7 @@ impl SseEncode for crate::api::CoreStorageErrorKind {
                 crate::api::CoreStorageErrorKind::Database => 0,
                 crate::api::CoreStorageErrorKind::SchemaAhead => 1,
                 crate::api::CoreStorageErrorKind::Closed => 2,
+                crate::api::CoreStorageErrorKind::JournalModeRefused => 3,
                 _ => {
                     unimplemented!("");
                 }
@@ -7484,6 +7489,7 @@ impl SseEncode for crate::api::CoreUnavailableKind {
                 crate::api::CoreUnavailableKind::NotStarted => 0,
                 crate::api::CoreUnavailableKind::CannotOpen => 1,
                 crate::api::CoreUnavailableKind::Stopped => 2,
+                crate::api::CoreUnavailableKind::JournalModeRefused => 3,
                 _ => {
                     unimplemented!("");
                 }

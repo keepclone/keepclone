@@ -32,6 +32,21 @@ fn reading_before_migrating_is_a_database_error_not_a_panic() {
     ));
 }
 
+/// SQLite's unnamed temporary database stands for storage that cannot
+/// carry the write-ahead log: it answers `delete` (the storage crate's
+/// `a_database_that_will_not_take_the_write_ahead_log_is_refused_by_name`).
+#[test]
+fn a_database_that_will_not_take_the_log_is_refused_by_its_own_name() {
+    let refused = Storage::open("");
+
+    match refused {
+        Err(StorageError::JournalModeRefused { granted }) => {
+            assert_eq!(granted, "delete");
+        }
+        other => panic!("expected the refusal by name, got {:?}", other.err()),
+    }
+}
+
 #[test]
 fn the_facade_names_the_vfs_the_build_opens_on() {
     assert!(!Storage::vfs_name().is_empty());

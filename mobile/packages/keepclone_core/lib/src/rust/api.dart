@@ -10,7 +10,7 @@ import 'third_party/keepclone_core.dart';
 import 'third_party/keepclone_core/application/messages.dart';
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cannot_open`, `closed`, `lock`, `not_started`, `stopped`, `with_open`
+// These functions are ignored because they are not marked as `pub`: `cannot_open`, `closed`, `lock`, `not_started`, `stopped`, `storage_refused`, `with_open`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`
 // These functions are ignored (category: IgnoreBecauseNotAllowedOwner): `push`
 
@@ -285,6 +285,10 @@ enum CoreStorageErrorKind {
 
   /// A call on a handle after its `close`.
   closed,
+
+  /// The storage would not carry the write-ahead log; `message` names
+  /// the journal mode SQLite kept.
+  journalModeRefused,
 }
 
 /// Argon2id refused the cost or the salt.
@@ -337,6 +341,11 @@ enum CoreUnavailableKind {
 
   /// The thread that owned the session is gone.
   stopped,
+
+  /// The storage would not carry the write-ahead log; `message` names
+  /// the journal mode SQLite kept. Clearing the database would not
+  /// help, because the same storage answers the same.
+  journalModeRefused,
 }
 
 /// Why the unlock refused. The `kind` is for the caller's `switch`, the

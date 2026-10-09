@@ -155,6 +155,10 @@ pub enum CoreUnavailableKind {
     CannotOpen,
     /// The thread that owned the session is gone.
     Stopped,
+    /// The storage would not carry the write-ahead log; `message` names
+    /// the journal mode SQLite kept. Clearing the database would not
+    /// help, because the same storage answers the same.
+    JournalModeRefused,
 }
 
 impl CoreUnavailable {
@@ -176,6 +180,20 @@ impl CoreUnavailable {
         Self {
             kind: CoreUnavailableKind::Stopped,
             message: "the core stopped".to_owned(),
+        }
+    }
+
+    /// The database's own refusal to open: `JournalModeRefused` for
+    /// storage without the log, `CannotOpen` for every other cause.
+    pub(crate) fn storage_refused(
+        refusal: keepclone_core::StorageError,
+    ) -> Self {
+        match refusal {
+            keepclone_core::StorageError::JournalModeRefused { .. } => Self {
+                kind: CoreUnavailableKind::JournalModeRefused,
+                message: refusal.to_string(),
+            },
+            other => Self::cannot_open(other),
         }
     }
 }
@@ -481,6 +499,9 @@ pub enum CoreStorageErrorKind {
     SchemaAhead,
     /// A call on a handle after its `close`.
     Closed,
+    /// The storage would not carry the write-ahead log; `message` names
+    /// the journal mode SQLite kept.
+    JournalModeRefused,
 }
 
 impl CoreStorageError {
@@ -497,6 +518,9 @@ impl From<keepclone_core::StorageError> for CoreStorageError {
         use keepclone_core::StorageError as Inner;
         let kind = match error {
             Inner::SchemaAhead { .. } => CoreStorageErrorKind::SchemaAhead,
+            Inner::JournalModeRefused { .. } => {
+                CoreStorageErrorKind::JournalModeRefused
+            }
             Inner::Database(_) | Inner::VfsNotInstalled | Inner::Vfs(_) => {
                 CoreStorageErrorKind::Database
             }

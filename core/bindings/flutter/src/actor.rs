@@ -265,8 +265,8 @@ fn open(
     database_path: &str,
     secrets: ShellSecrets,
 ) -> Result<Session<ShellSecrets>, CoreUnavailable> {
-    let storage =
-        Storage::open(database_path).map_err(CoreUnavailable::cannot_open)?;
+    let storage = Storage::open(database_path)
+        .map_err(CoreUnavailable::storage_refused)?;
     // Inside the runtime, because the HTTP client the session defaults
     // to is built here and drives its connections on tokio's reactor.
     runtime
@@ -493,6 +493,7 @@ fn runtime() -> Result<Runtime, CoreUnavailable> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+    use std::io::{Seek, SeekFrom, Write};
     use std::pin::Pin;
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
     use std::sync::mpsc::Receiver;
@@ -1175,6 +1176,58 @@ mod tests {
         assert_eq!(kind_of(answered), CoreUnavailableKind::NotStarted);
     }
 
+    // ---- a start the database refuses -----------------------------------
+
+    /// SQLite's unnamed temporary database stands for storage that cannot
+    /// carry the write-ahead log: it answers `delete`. The start is
+    /// refused by a kind a shell can branch on, and the slot stays empty,
+    /// as for any refused start.
+    #[test]
+    fn a_start_over_storage_without_the_log_is_refused_by_its_own_kind() {
+        let refusal = refusal_of_start(String::new());
+
+        assert_eq!(refusal.kind, CoreUnavailableKind::JournalModeRefused);
+        assert!(refusal.message.contains("delete"), "{}", refusal.message);
+        let next = awaited(super::dispatch(1, Command::Phase));
+        assert_eq!(kind_of(next), CoreUnavailableKind::NotStarted);
+    }
+
+    #[test]
+    fn a_database_ahead_of_this_build_is_still_cannot_open() {
+        let database = Database::ahead();
+
+        let refusal = refusal_of_start(database.path.clone());
+
+        assert_eq!(refusal.kind, CoreUnavailableKind::CannotOpen);
+        assert!(refusal.message.contains("999"), "{}", refusal.message);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_created_is_still_cannot_open() {
+        let nowhere = std::env::temp_dir().join(format!(
+            "keepclone-actor-no-such-directory-{}/notes.sqlite",
+            std::process::id()
+        ));
+
+        let refusal = refusal_of_start(nowhere.to_string_lossy().into_owned());
+
+        assert_eq!(refusal.kind, CoreUnavailableKind::CannotOpen);
+    }
+
+    /// Through the slot, as a shell's `start` goes. Every caller passes a
+    /// database that is refused, so the slot is never filled here.
+    fn refusal_of_start(database_path: String) -> CoreUnavailable {
+        let started = super::start(
+            database_path,
+            Box::new(Recorder::default()),
+            Box::new(FakeStore::holding_nothing()),
+        );
+        match started {
+            Ok(()) => panic!("expected the start to be refused"),
+            Err(refusal) => refusal,
+        }
+    }
+
     fn spawn(database: &Database, sink: &Recorder, store: FakeStore) -> Actor {
         Actor::spawn(
             database.path.clone(),
@@ -1215,6 +1268,21 @@ mod tests {
                 .unwrap();
             storage.close().unwrap();
             Self { path }
+        }
+
+        /// A database a newer core wrote: `user_version` is the four
+        /// big-endian bytes at offset 60 of the file's header, and the
+        /// facade has no call that sets it. `close` emptied the log into
+        /// the file, so the header on disk is the one SQLite reads.
+        fn ahead() -> Self {
+            let database = Self::bound();
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&database.path)
+                .unwrap();
+            file.seek(SeekFrom::Start(60)).unwrap();
+            file.write_all(&999_u32.to_be_bytes()).unwrap();
+            database
         }
     }
 

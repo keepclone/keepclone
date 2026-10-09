@@ -256,6 +256,19 @@ void main() {
       );
     });
 
+    // SQLite's unnamed temporary database answers `delete` when asked for
+    // a write-ahead log, as storage without shared memory or locking does.
+    test(
+      'storage that cannot keep the log is refused by its own kind',
+      () async {
+        await check(CoreStorage.open(location: '')).throws<CoreStorageError>(
+          (error) => error
+              .has((error) => error.kind, 'kind')
+              .equals(CoreStorageErrorKind.journalModeRefused),
+        );
+      },
+    );
+
     test('the binding names the VFS it opens on', () async {
       check(await CoreStorage.vfsName()).isNotEmpty();
     });

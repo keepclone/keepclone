@@ -170,7 +170,23 @@ database that will not take the log reads as a success unless the answer
 is looked at, and the core would be running on a durability and a speed
 nobody chose. A mode other than `wal` — `memory` aside, which is what a
 database held in memory answers and has nothing to lose — is
-`JournalModeRefused`, naming what it got.
+`JournalModeRefused`, naming what it got. The core does not fall back
+to a rollback journal: it would cost every keystroke about a
+hundredfold, at a durability nobody tested.
+
+The refusal keeps its name up to the shell, because clearing the
+database does not cure it: the same storage answers the same. The
+facade's `StorageError` carries it as `JournalModeRefused { granted }`.
+The Flutter binding turns it into the kind `JournalModeRefused`, on
+`CoreUnavailable` from `start` and on `CoreStorageError` from the
+`CoreStorage` handle, with the kept mode in `message`. Every other
+failure to open keeps the kind it had: `CannotOpen` from `start`
+([`bindings.md`](bindings.md#start-answers-a-future-of-its-stream-and-throws-its-refusal)),
+`Database` or `SchemaAhead` from the handle.
+It happens where the file system offers no shared memory or no
+locking, such as a network share; the unnamed location `""`, SQLite's
+temporary database, is the stand-in the tests use, since it answers
+`delete` too.
 
 **The database is a pair of files, and the second one carries the
 data.** A write-ahead log means a commit goes to `<file>-wal` and

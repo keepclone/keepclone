@@ -702,7 +702,12 @@ Future<Reply>             dispatch({required int commandId, required Command com
 
 The future answers once the Rust `start` has returned, and its `Err` is
 thrown from it as `CoreUnavailable`, generated as a `FrbException` with
-`kind` and `message`, as `dispatch`'s refusal is. The stream exists
+`kind` and `message`, as `dispatch`'s refusal is. Its `kind` is
+`CannotOpen` for any database or runtime that would not open, with one
+exception a shell can branch on: storage that will not carry the
+write-ahead log is `JournalModeRefused`, because clearing the database
+would not cure it ([`storage.md`](storage.md#what-a-keystroke-waits-for)).
+The stream exists
 before the call returns and buffers from then (`RustStreamSink`,
 `listenAndBuffer`), so an event raised between the answer and the first
 listener is not lost. The attribute changes the Dart half only:

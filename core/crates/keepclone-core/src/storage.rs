@@ -91,6 +91,13 @@ pub async fn install_web_storage() -> Result<(), StorageError> {
 pub enum StorageError {
     #[error("the database refused: {0}")]
     Database(String),
+    /// The storage would not carry the write-ahead log, and the database
+    /// answered the journal mode in `granted` instead. The core does not
+    /// run on it: a shell says so, and clearing the file would not help,
+    /// because the same storage would answer the same
+    /// (`core/doc/architecture/storage.md`).
+    #[error("the database would not take journal_mode wal; it is on {granted}")]
+    JournalModeRefused { granted: String },
     /// The file was written by a newer core than this one.
     #[error(
         "the database is at schema version {found}, this build knows {known}"
@@ -109,11 +116,8 @@ impl From<keepclone_storage::StorageError> for StorageError {
         use keepclone_storage::StorageError as Inner;
         match error {
             Inner::Sqlite(inner) => Self::Database(inner.to_string()),
-            // A refused journal mode is a database a shell cannot use,
-            // and it reads as one: the message names the mode that is in
-            // force, and no caller can do anything but say so.
-            refused @ Inner::JournalModeRefused { .. } => {
-                Self::Database(refused.to_string())
+            Inner::JournalModeRefused { granted } => {
+                Self::JournalModeRefused { granted }
             }
             Inner::SchemaAhead { found, known } => {
                 Self::SchemaAhead { found, known }
