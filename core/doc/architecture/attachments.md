@@ -810,12 +810,24 @@ yet, since sending it would be an upload started while away. A kept
 pass's `PassFinished` comes with its answer, not with the lifecycle
 command, so a shell must not wait for one at a departure.
 
-**The app lets the call run; the phone may not.** Android may freeze
-or end a process the person has left. A frozen process sends nothing
-more, and the call's time bound counts the frozen time, so at the thaw
-it may end unreachable at once; an ended process takes the call with
-it. Either way the picture goes whole on a later pass, the pass starts
-with an upload, and each return to the app tries again first.
+**The app lets the call run; the phone may not.** Android may cut a
+left app's network, freeze its process or end it. A frozen process
+sends nothing more, and the call's time bound counts the frozen time,
+so at the thaw it may end unreachable at once; an ended process takes
+the call with it. Either way the picture goes whole on a later pass,
+the pass starts with an upload, and each return to the app tries again
+first.
+
+**On Android 16 the network goes first, about ten seconds after the
+app leaves.** Measured on the emulator image `sdk_gphone16k_x86_64`
+(`BE2A.250530.026.F3`), with the uplink held to 320 kbit/s: a 4.4 MB
+upload went on for 5 to 10 seconds after the app left the front, then
+stopped. The system had blocked the app's network (`dumpsys netpolicy`:
+`blocked=APP_BACKGROUND`) while the process still ran, and froze the
+process about 70 seconds after it left, with the launcher or Settings
+in front alike. At the return the stalled call did not resume, and the
+upload went again whole. On such a phone the kept call gains those few
+seconds and no more.
 
 ### A 507 is not a 5xx
 
