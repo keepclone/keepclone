@@ -1209,6 +1209,35 @@ fn a_database_holding_no_id_refuses_the_row_the_server_flags_current() {
     assert_eq!(listed_devices(&mut shell).len(), 2, "nothing was revoked");
 }
 
+/// A database that holds no id still revokes the other devices: the
+/// move takes its id, not the button on every other row.
+#[test]
+fn a_database_holding_no_id_still_revokes_another_device() {
+    let server = FakeServer::new();
+    let clock = ManualClock::new();
+    let first = Installation::first(&server);
+    let moved = Installation::moved_beside(&first);
+    assert_eq!(moved.own_device_id(), None, "the move left no id");
+    let mut shell = moved.shell(&clock);
+    let theirs = listed_row(&mut shell, &first.own_device_id().unwrap());
+    assert!(!theirs.current, "the server flags the device asking");
+
+    let reply = send(
+        &mut shell,
+        Command::RevokeDevice {
+            device_row_id: theirs.id.clone(),
+        },
+    );
+
+    assert_eq!(reply, Reply::Done);
+    assert!(
+        listed_devices(&mut shell)
+            .iter()
+            .all(|row| row.id != theirs.id),
+        "the other device's row is gone"
+    );
+}
+
 /// The listed row carrying `device_id`.
 fn listed_row(shell: &mut Shell, device_id: &str) -> Device {
     listed_devices(shell)
