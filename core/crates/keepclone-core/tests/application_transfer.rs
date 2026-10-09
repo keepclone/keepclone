@@ -854,6 +854,61 @@ fn a_stopped_upload_goes_again_once_a_refused_delete_brings_its_note_back() {
     assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
 }
 
+/// Attaches `bytes` to the open note `note_id`; answers the new entry's
+/// hash.
+fn attach_to(shell: &mut Shell, note_id: &str, bytes: &[u8]) -> String {
+    let attach_one = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation: Operation::AttachPicture {
+            bytes: bytes.to_vec(),
+            width: 10,
+            height: 10,
+            mime: "image/png".to_owned(),
+        },
+        view: note_of(shell, note_id).view,
+    };
+    let reply = send(shell, attach_one);
+    assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
+    let attachments = note_of(shell, note_id).attachments;
+    attachments.last().unwrap().hash.clone()
+}
+
+/// The same photo removed and attached again, to its note and to
+/// another, while offline and so before the removal's delete is sent:
+/// each attach seals the bytes under a fresh content key, so it names a
+/// new address and owes no delete. Once online both go up, the removed
+/// one is deleted, and another device fetches both.
+#[test]
+fn a_photo_attached_again_before_its_removal_is_sent_reaches_the_account() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let photo = [PNG_HEADER, &[7]].concat();
+    let (note_id, removed) = an_open_note_holding(&mut shell, photo.clone());
+    devices.server.set_unreachable(true);
+    remove_picture(&mut shell, &note_id, &removed);
+    let again = attach_to(&mut shell, &note_id, &photo);
+    let (_, elsewhere) = an_open_note_holding(&mut shell, photo.clone());
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    transfer(&mut shell);
+
+    devices.server.set_unreachable(false);
+    devices.clock.advance(INTERVAL);
+    sync(&mut shell);
+    transfer(&mut shell);
+    let mut there = devices.device();
+    pass(&mut there);
+    let fetched = block_on(there.transfer_pass()).unwrap().downloaded;
+
+    assert_ne!(again, removed);
+    assert_ne!(elsewhere, removed);
+    assert!(only_a_marker_at(&devices, &removed));
+    assert!(devices.server.blob(&again).is_some());
+    assert!(devices.server.blob(&elsewhere).is_some());
+    assert!(fetched.contains(&again) && fetched.contains(&elsewhere));
+    assert!(!status(&mut shell).has_undelivered_work);
+}
+
 // ---- a command that writes a note between two steps ----------------
 
 /// A record pass between two steps runs to its end and answers; the
