@@ -931,7 +931,28 @@ fn cell(samples: &[(Duration, u64)]) -> String {
     )
 }
 
+/// What the app sends first over notes the index holds no entry for, as
+/// after a step that empties it: a `Start`, whose trash sweep walks every
+/// note and so fills the index, and the `OpenView` after it.
+fn cold_start(notes: usize, owed: bool) -> [(Duration, u64); 2] {
+    let database = temporary_database();
+    let (_devices, device, _) = arrange_scale(&database, notes, owed);
+    let mut shell = Shell::new(device);
+    let started = measured(&mut shell, Command::Start);
+    let opened = measured(
+        &mut shell,
+        Command::OpenView {
+            sort: ViewSort::LastEdited {
+                oldest_first: false,
+            },
+            filter: ViewFilter::Notes,
+        },
+    );
+    [started, opened]
+}
+
 fn scale_arm(notes: usize, owed: bool) {
+    let [started, opened] = cold_start(notes, owed);
     let database = temporary_database();
     let (_devices, device, note_id) = arrange_scale(&database, notes, owed);
     let mut shell = Shell::new(device);
@@ -989,6 +1010,8 @@ fn scale_arm(notes: usize, owed: bool) {
         "nothing owed"
     };
     println!("\nN = {notes}, {owing}, two views open (median of {SAMPLES})");
+    println!("  first Start (cold)        {}", cell(&[started]));
+    println!("  OpenView after it         {}", cell(&[opened]));
     println!("  first OpenView (cold)     {}", cell(&[cold]));
     println!("  second OpenView           {}", cell(&[warm]));
     println!("  Status                    {}", cell(&status));
