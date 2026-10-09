@@ -79,7 +79,7 @@ fn a_frozen_row_says_so_and_offers_no_retry() {
     pass(&mut newer);
     sync(&mut shell);
 
-    type_body_through(&mut shell, &note_id);
+    pin_through(&mut shell, &note_id);
     devices.clock.advance(CADENCE);
     sync(&mut shell);
 
@@ -92,7 +92,7 @@ fn a_frozen_row_says_so_and_offers_no_retry() {
 
 /// Sets a register on the note through the API, which is a write the
 /// gate can hold.
-fn type_body_through(shell: &mut two_devices::Shell, note_id: &str) {
+fn pin_through(shell: &mut two_devices::Shell, note_id: &str) {
     let reply = send(
         shell,
         Command::SetPinned {

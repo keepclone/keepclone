@@ -288,6 +288,7 @@ fn the_pinned_notes_lead_every_view_but_the_trash() {
             view_id: trash.clone(),
         },
     );
+    let trashed_cards = cards(&mut shell, &trash);
 
     assert_eq!(ids(&mut shell, &notes), vec![second, first]);
     assert_eq!(
@@ -306,6 +307,11 @@ fn the_pinned_notes_lead_every_view_but_the_trash() {
             archived_count: 0,
         }
     );
+    // The card carries the note's own flag, which a restore brings back;
+    // the trash draws no Pinned section because its count says 0.
+    assert_eq!(trashed_cards.len(), 1);
+    assert_eq!(trashed_cards[0].id, gone);
+    assert!(trashed_cards[0].pinned);
 }
 
 /// Every sort a view can be opened under, each direction.
@@ -707,6 +713,36 @@ fn a_trash_card_is_built_under_the_tighter_bounds() {
         vec!["one", "two", "three"]
     );
     assert!(in_the_trash[0].preview.truncated);
+}
+
+#[test]
+fn a_checklist_past_the_cards_lines_says_so_and_still_counts_the_ticked() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let gone = titled_note(&mut device, "gone");
+    let lines = ["one", "two", "three", "four", "five", "done"];
+    body(&mut device, &gone, &lines);
+    operate(
+        &mut device,
+        &gone,
+        [
+            NoteOperation::ShowCheckboxes,
+            NoteOperation::SetChecked {
+                line: 5,
+                checked: true,
+            },
+        ],
+    );
+    trashed(&mut device, &gone, 1_700_000_000);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let trash = open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+    let drawn = cards(&mut shell, &trash);
+
+    let card = &drawn[0];
+    assert_eq!(drawn_text(&card.preview.lines), vec!["one", "two", "three"]);
+    assert!(card.preview.truncated);
+    assert_eq!(card.preview.ticked_count, 1);
 }
 
 #[test]

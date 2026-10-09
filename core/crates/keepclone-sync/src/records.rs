@@ -4,7 +4,7 @@
 
 use keepclone_document::{
     Devices, DocumentError, ImportOutcome, Labels, LoroDocument, MapRecord,
-    Rebuild, ReplayedEntries, Settings, SyncSurface, Timestamp,
+    Rebuild, ReplayedEntries, Settings, SyncSurface, Timestamp, same_version,
 };
 
 use crate::SyncError;
@@ -116,7 +116,9 @@ impl RecordDocument {
         let Rebuild { record, replayed } = record.rebuild(cut)?;
         let at_cut = SyncSurface::version(&record);
         let record = replay(record_type, record, &replayed, at)?;
-        let wrote = SyncSurface::version(&record) != at_cut;
+        // Compared as versions, not as bytes: equal versions can encode
+        // differently (`same_version` says why).
+        let wrote = !same_version(&SyncSurface::version(&record), &at_cut)?;
         Ok(Rebuilt {
             document: Self::Map(record),
             at_cut,

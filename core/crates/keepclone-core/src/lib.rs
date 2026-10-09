@@ -115,9 +115,7 @@ pub use ports::{
 /// The rules a picture is held to, which stay in Rust wherever the
 /// shell's decoder measured it: the two caps, and what the leading bytes
 /// say a picture is.
-pub use image::{
-    ENVELOPE_OVERHEAD_BYTES, ImageUnreadable, MAX_PIXELS, sniff_media_type,
-};
+pub use image::{ENVELOPE_OVERHEAD_BYTES, MAX_PIXELS, sniff_media_type};
 pub use secret::SecretString;
 
 pub use crypto::{

@@ -1340,8 +1340,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         let now = self.seconds();
         if let Some(session) = self.open_notes.get_mut(note_id) {
             session.stamp_commits_at(now);
-            write.on_session(session)?;
-            return Ok(self.engine.write_note(note_id, session.document())?);
+            if write.on_session(session)?.changed {
+                self.engine.write_note(note_id, session.document())?;
+            }
+            return Ok(());
         }
         let mut note = self.stored_note(note_id)?;
         note.stamp_commits_at(now);

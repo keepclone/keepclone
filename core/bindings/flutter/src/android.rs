@@ -6,13 +6,13 @@
 //! found through a `JNIEnv` and the application `Context` — which only
 //! the JVM side has. So the shell calls in, rather than the core
 //! reaching out: `MainActivity.onCreate` loads the library and then
-//! calls `initRustlsVerifier(this)`, and everything the core does
-//! afterwards trusts what the person's phone trusts.
+//! calls `initRustlsVerifier(applicationContext)`, and everything the
+//! core does afterwards trusts what the person's phone trusts.
 //!
 //! Missing this call is not a build error. It is a handshake failure at
 //! the first request, on a device, with a message about certificates.
 
-use jni::objects::{JClass, JObject};
+use jni::objects::JObject;
 use jni::sys::jint;
 use jni::{EnvUnowned, Outcome};
 
@@ -32,6 +32,10 @@ const JVM_REFUSED: jint = 2;
 /// underscore in it, so none of JNI's `_1` escaping is needed — which is
 /// worth keeping when the package name is ever chosen again.
 ///
+/// Kotlin declares it on `MainActivity` as an instance method, not in a
+/// companion object, so JNI's second argument is the activity it was
+/// called on rather than a class.
+///
 /// # Safety
 ///
 /// Called by the JVM through JNI with the arguments JNI guarantees; it
@@ -42,7 +46,7 @@ pub extern "system" fn Java_dev_keepclone_keepclone_MainActivity_initRustlsVerif
     'caller,
 >(
     mut unowned_env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
+    _activity: JObject<'caller>,
     context: JObject<'caller>,
 ) -> jint {
     let outcome = unowned_env

@@ -681,6 +681,30 @@ fn the_schedule_names_the_next_boundary_the_status_crosses() {
     );
 }
 
+/// A shell's timer fires at the instant the schedule named and reads the
+/// status there, with nothing else happening: that read has to be the
+/// one that moved, or the status stays calm until something else asks.
+#[test]
+fn the_status_has_moved_at_the_instant_the_schedule_named() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    let drained_at = devices.clock.millis();
+
+    let stale_at = schedule(&mut shell).next_status_change_at.unwrap();
+    devices.clock.advance(stale_at - devices.clock.millis());
+    let stale = status(&mut shell);
+    let stuck_at = schedule(&mut shell).next_status_change_at.unwrap();
+    devices.clock.advance(stuck_at - devices.clock.millis());
+    let stuck = status(&mut shell);
+
+    assert_eq!(stale_at, drained_at + DAY);
+    assert!(stale.is_stale);
+    assert!(!stale.is_stuck);
+    assert_eq!(stuck_at, drained_at + 7 * DAY);
+    assert!(stuck.is_stuck);
+}
+
 // ---- a picture's delivery, and its arrival ------------------------------
 
 /// A note with a picture attached through the vocabulary, left open, as

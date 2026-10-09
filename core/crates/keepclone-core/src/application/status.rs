@@ -56,8 +56,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ) -> Result<Status, AccountError> {
         let now = self.account.now_millis();
         let since = reported.last_pull_at.unwrap_or(self.watching_since()?);
-        let is_stale = now - since > STALE_AFTER_MILLIS;
-        let is_stuck = now - since > STUCK_AFTER_MILLIS;
+        let is_stale = now - since >= STALE_AFTER_MILLIS;
+        let is_stuck = now - since >= STUCK_AFTER_MILLIS;
         let last_attempt_failed = self.sync.last_attempt_failed();
         let is_offline = self.sync.is_offline();
         let full = reported.account_state == crate::account::AccountState::Full;

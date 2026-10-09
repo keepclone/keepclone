@@ -21,25 +21,6 @@
 
 use keepclone_crypto::blob_envelope::OVERHEAD_BYTES;
 
-/// The bytes are not a picture this shell can measure.
-///
-/// Carries a message for a log rather than for a screen: a person can act
-/// on "pick something else", and which magic bytes these were belongs in
-/// a bug report.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("the picture could not be measured: {reason}")]
-pub struct ImageUnreadable {
-    pub reason: String,
-}
-
-impl ImageUnreadable {
-    pub fn new(reason: impl Into<String>) -> Self {
-        Self {
-            reason: reason.into(),
-        }
-    }
-}
-
 /// What the blob envelope costs on top of the plaintext: what a picture
 /// is refused against is the server's `max_blob_bytes` less this, since
 /// the server counts the sealed blob (ADR-0014).

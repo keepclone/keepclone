@@ -103,7 +103,7 @@ fn checklist_preview(note: &Note, bounds: &PreviewBounds) -> CardPreview {
         }
         if drawn.len() == bounds.max_lines {
             truncated = true;
-            continue;
+            break;
         }
         drawn.push(PreviewLine {
             runs: runs_of(&line.text, budget),
@@ -166,7 +166,9 @@ fn without_blank_ends(lines: &[Line]) -> &[Line] {
     &lines[first..=last]
 }
 
-fn heading_of(heading: LineHeading) -> Heading {
+/// A stored line's heading as the wire spells it, for a card's preview
+/// and for the editor's lines alike.
+pub(super) fn heading_of(heading: LineHeading) -> Heading {
     match heading {
         LineHeading::None => Heading::None,
         LineHeading::One => Heading::One,

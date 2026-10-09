@@ -35,6 +35,7 @@ use super::messages::{
     ChecklistRow, Command, Failure, Heading, Line, Mark, Note, Operation,
     Reply, Span,
 };
+use super::preview::heading_of;
 use super::view_log::{
     Anchoring, ViewLog, normalised, rebase_operation, written_by,
 };
@@ -819,9 +820,21 @@ fn checklist_or_title(operation: Operation) -> NoteOperation {
         Op::TitleDelete { at, end } => NoteOperation::TitleDelete {
             spans: one_span(at, end),
         },
-        // Every other variant was answered by `editing_of`; the caret
-        // moving is the one that costs nothing to repeat here.
-        _ => NoteOperation::CaretMoved,
+        // `editing_of` answers these itself and never hands them here.
+        // They are named rather than caught, so an operation added later
+        // fails to compile here instead of running as a caret move.
+        Op::InsertText { .. }
+        | Op::DeleteText { .. }
+        | Op::Backspace { .. }
+        | Op::DeleteForward { .. }
+        | Op::SplitLine { .. }
+        | Op::JoinWithPrevious { .. }
+        | Op::CaretMoved
+        | Op::ToggleMark { .. }
+        | Op::ClearMarks { .. }
+        | Op::SetHeading { .. }
+        | Op::AttachPicture { .. }
+        | Op::RemoveAttachment { .. } => NoteOperation::CaretMoved,
     }
 }
 
@@ -920,14 +933,6 @@ fn span_of(span: &StoredSpan) -> Span {
     }
 }
 
-fn heading_of(heading: LineHeading) -> Heading {
-    match heading {
-        LineHeading::None => Heading::None,
-        LineHeading::One => Heading::One,
-        LineHeading::Two => Heading::Two,
-    }
-}
-
 fn stored_heading(heading: Heading) -> LineHeading {
     match heading {
         Heading::None => LineHeading::None,
@@ -984,11 +989,14 @@ fn refused(error: AccountError, note_id: &str) -> Reply {
 
 /// The picture's bytes as [`super::Command::AttachmentBytes`] answers
 /// them: this device's, or those one download brought (ADR-0014 §6).
+///
+/// The read is by content address and names no note, so its refusals
+/// are the picture's and the list's: none of them carries a note id.
 pub(super) fn bytes_reply(answered: Result<Vec<u8>, AccountError>) -> Reply {
     match answered {
         Ok(bytes) => Reply::Bytes { bytes },
         Err(error) => Reply::Refused {
-            failure: editor_failure(error, ""),
+            failure: picture_failure(error),
         },
     }
 }
