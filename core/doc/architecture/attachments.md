@@ -356,7 +356,8 @@ sentence of its own: nothing a person does brings it, and ADR-0032
 (r2026-10-06) leaves a picture that can never arrive to its tile, which
 ADR-0014 does not draw. A picture the account has not answered deleted
 stays counted, one whose download answered "not stored yet" included:
-this device cannot tell that from a picture on its way ([below](#a-picture-never-stored-keeps-synced-off-for-good)).
+this device cannot tell that from a picture on its way
+([below](#a-picture-never-stored-keeps-synced-off-for-good)).
 
 **A picture whose bytes did not hash is left out the same way**, for
 the rest of the process: the engine refuses the address

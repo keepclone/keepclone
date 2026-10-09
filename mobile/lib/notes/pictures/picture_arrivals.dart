@@ -12,9 +12,10 @@ import '../../core/core_client.dart';
 /// of a pass that downloaded something and once per drawing whose
 /// download landed its bytes, naming exactly what landed, and hands each
 /// hash on: a tile that tried its picture again in the editor turns the
-/// card behind it too, whose own load failed. **It never moves a mark**: an upload lands no
-/// bytes here, and what the account holds rides on the card and the
-/// note that come back (`mobile/doc/architecture/pictures.md`).
+/// card behind it too, whose own load failed. **It never moves a
+/// mark**: an upload lands no bytes here, and what the account holds
+/// rides on the card and the note that come back
+/// (`mobile/doc/architecture/pictures.md`).
 final class PictureArrivals {
   PictureArrivals(CoreClient core) {
     _listening = core.events.listen(_raised);

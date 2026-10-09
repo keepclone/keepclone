@@ -1344,9 +1344,6 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 }
 
-/// Brings a record's due date forward to `now`, so the next seal takes
-/// it. A record owing nothing — `due_at` is `NULL` — is left alone, and
-/// one already due keeps the earlier date.
 /// Every note `missing` says names one of `addresses`, once each.
 fn notes_naming(
     missing: &BTreeMap<String, BTreeSet<String>>,
@@ -1360,6 +1357,9 @@ fn notes_naming(
         .collect()
 }
 
+/// Brings a record's due date forward to `now`, so the next seal takes
+/// it. A record owing nothing — `due_at` is `NULL` — is left alone, and
+/// one already due keeps the earlier date.
 fn bring_due_forward(
     db: &Connection,
     record_id: &str,

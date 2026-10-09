@@ -1636,6 +1636,32 @@ fn every_note_naming_a_missing_picture_is_listed_once() {
     assert_eq!(missing.notes.into_iter().collect::<Vec<_>>(), expected);
 }
 
+/// One picture the account never stored, named by two notes that the
+/// index answers (the first walk fills it, the second reads it): both
+/// notes are listed, and both as not stored.
+#[test]
+fn two_indexed_notes_naming_one_picture_not_stored_are_both_listed() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let first = laptop.create_note("a holiday");
+    let second = laptop.create_note("a birthday");
+    let shared = attach(&mut laptop, &first, b"the shared picture");
+    also_name(&mut laptop, &second, &shared);
+    laptop.settle();
+    let mut phone = account.device();
+    phone.pass();
+    transfer(&mut phone);
+    phone.engine.blobs_not_on_device().unwrap();
+
+    let missing = phone.engine.blobs_not_on_device().unwrap();
+
+    let both = BTreeSet::from([first, second]);
+    assert_eq!(missing.addresses, one(&shared));
+    assert_eq!(missing.not_stored, one(&shared));
+    assert_eq!(missing.notes, both);
+    assert_eq!(missing.notes_not_stored, both);
+}
+
 /// What a stall leaves on the answer: the address, and the clock read
 /// once the call gave up, not when it was sent.
 #[test]
