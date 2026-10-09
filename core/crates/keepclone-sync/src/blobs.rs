@@ -665,9 +665,9 @@ pub(crate) fn not_on_device(
     walker: Walker<'_>,
 ) -> Result<usize, SyncError> {
     let (apart, named_apart) = read_apart(db, walker)?;
-    // CROSS JOIN keeps the addresses the outer loop: a plain JOIN planned
-    // `SCAN sync_records` (EXPLAIN QUERY PLAN, sqlite3 3.37.2), and with
-    // it the count took 5.7 ms a keystroke at 10,000 notes.
+    // CROSS JOIN keeps the addresses the outer loop: with a plain JOIN
+    // the bundled SQLite drove this join from sync_records, and a steady
+    // keystroke at 10,000 notes took about 3 ms more (6.3 against 3.3).
     let mut statement = db.prepare(
         "SELECT note_index_addresses.record_id, note_index_addresses.address \
          FROM note_index_addresses CROSS JOIN sync_records \
