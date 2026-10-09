@@ -59,6 +59,9 @@ final class _Account {
   /// A layout will not be stored.
   var refusingLayout = false;
 
+  /// A sort will not be stored.
+  var refusingSort = false;
+
   var viewId = 'view-1';
 
   /// The account's labels, which a rename on the labels screen changes.
@@ -86,6 +89,9 @@ final class _Account {
         failure: Failure.internal(message: 'no layout'),
       ),
       Command_SetNoteLayout(layout: final chosen) => _storeLayout(chosen),
+      Command_SetNoteSort() when refusingSort => const Reply.refused(
+        failure: Failure.internal(message: 'no sort'),
+      ),
       Command_OpenView() => Reply.viewOpened(viewId: viewId),
       Command_ViewCount() => Reply.counted(
         count: cards.length,
@@ -466,6 +472,36 @@ void main() {
 
     check(account.layout).equals(NoteLayout.list);
     check(_cardWidth(tester)).isGreaterThan(_screen.width / 2);
+  });
+
+  testWidgets('a sort the core will not store says so, and leaves the '
+      'sort in force and the view as they were', (tester) async {
+    final account = _Account(cards: [_card('a')])
+      ..sort = const ViewSort.lastEdited(oldestFirst: false)
+      ..refusingSort = true;
+    await _pump(tester, account);
+    final from = account.core.commands.length;
+
+    await tester.tap(find.byTooltip('Sort order'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Title'));
+    await tester.pumpAndSettle();
+
+    final sent = account.core.commands.skip(from);
+    check(
+      sent.whereType<Command_SetNoteSort>().single.sort,
+    ).equals(const ViewSort.title(zToA: false));
+    expect(
+      find.text('The sort could not be changed. Try again.'),
+      findsOneWidget,
+    );
+    check(sent.whereType<Command_CloseView>()).isEmpty();
+    check(sent.whereType<Command_OpenView>()).isEmpty();
+    // The sheet marks the sort in force with the only arrow it draws.
+    await tester.tap(find.byTooltip('Sort order'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Sort oldest first'), findsOneWidget);
+    expect(find.byTooltip('Sort Z to A'), findsNothing);
   });
 
   testWidgets('the layout chosen is the one the list opens in next', (
