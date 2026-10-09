@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/core_account.dart';
 import '../core/core_bindings.dart' hide Card;
 import '../core/core_client.dart';
-import '../core/core_sync.dart';
+import '../core/core_settings.dart';
 import 'recovery_kit_dialog.dart';
 import 'secret_crossing.dart';
 

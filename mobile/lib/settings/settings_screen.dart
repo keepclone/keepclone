@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/core_bindings.dart';
 import '../core/core_client.dart';
-import '../core/core_sync.dart';
+import '../core/core_settings.dart';
 import 'theme_choice.dart';
 import 'widgets/choice_sheet.dart';
 

@@ -50,7 +50,8 @@ lib/core/                      the seam, and the only way to the core
   core_client.dart             the interface: a stream out, a send in
   bridge_core_client.dart      it, over the generated functions
   core_account.dart  core_views.dart  core_notes.dart
-  core_editor.dart   core_sync.dart                the typed extensions
+  core_editor.dart   core_sync.dart   core_settings.dart
+                                                   the typed extensions
   core_secrets.dart            the two named secret crossings
   secure_store_adapter.dart    the keystore behind the core's one port
 

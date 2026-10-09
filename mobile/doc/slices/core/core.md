@@ -12,8 +12,9 @@ lib/core/bridge_core_client.dart  that interface over the real bridge
 lib/core/core_account.dart        the typed surface, by subject:
 lib/core/core_views.dart            the lifecycle, the projections, the
 lib/core/core_notes.dart            list's commands, the editor session,
-lib/core/core_editor.dart           the pass and the status
-lib/core/core_sync.dart
+lib/core/core_editor.dart           the pass and the status, and the
+lib/core/core_sync.dart             account's settings and this
+lib/core/core_settings.dart         device's
 lib/core/status_presence.dart     StatusPresence: the last Status and a
                                   signal that it may have moved, the
                                   port a pushed editor and the pictures

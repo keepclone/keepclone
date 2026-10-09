@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../core/core_bindings.dart';
 import '../core/core_client.dart';
-import '../core/core_sync.dart';
+import '../core/core_settings.dart';
 import 'secret_crossing.dart';
 
 /// Why the kit is being shown, which is all that changes about it.

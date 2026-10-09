@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/core_bindings.dart' as core;
 import '../../core/core_client.dart';
 import '../../core/core_notes.dart';
-import '../../core/core_sync.dart';
+import '../../core/core_settings.dart';
 import '../../sync/sync_presence.dart';
 import '../../sync/sync_running.dart';
 import '../../sync/widgets/run_covered.dart';
