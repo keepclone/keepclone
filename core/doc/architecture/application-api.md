@@ -646,7 +646,8 @@ same instant, or every restatement would raise `StatusChanged`.
 A view holds the cards it last answered, each with the key that
 placed it, and the number of the newest write it includes
 (`changed_records`, [`storage.md`](storage.md#a-derived-table-is-invalidated-by-the-database-never-by-its-writers)).
-`ViewCount` is their length, `ViewWindow` clones a range of them, and
+`ViewCount` is their length, `ViewWindow` clones a range of them —
+both walk every note first when the view's last update failed — and
 one private method brings every open view up to date and says what
 moved:
 
@@ -663,7 +664,13 @@ reproject(origin) -> Vec<CoreEvent>
         each card trashed before the trash's seven days: taken out
     else:
         cards = project(sort, filter)          # a walk of every note
-    if let Some((from, to)) = moved_range(before, the view's cards)
+    if that failed:
+        if the view was current: mark it failed,
+            push ViewChanged { view_id, 0, len(before), origin }
+    else if the view had failed:
+        push ViewChanged { view_id, 0, max(len(before), len(cards)),
+                           origin }
+    else if let Some((from, to)) = moved_range(before, the view's cards)
         push ViewChanged { view_id, from, to, origin }
   let the database forget what every view has read
 ```
@@ -692,15 +699,27 @@ open on one note.
 screen draws is the core's answer, not a copy the shell has to remember
 to refresh.
 
-**A view whose projection will not build keeps the cards it last
-answered and raises nothing.** There is no channel in a reprojection to
-carry a failure, and a list gone blank is worse than one a moment stale;
-the next command that reads the account fails in the caller's hands,
-where it can be answered. **It walks every note at its next
-reprojection**, so it is whole again at the first one that succeeds:
-a view that kept following the numbers past an update it never applied
-would hold the cards that update missed for good, which is the failure
-`T030` says must not grow.
+**A view whose update fails says so through its own pair: one
+`ViewChanged` over every card it held, then a refusal of the reads.**
+The event makes the shell read; `ViewCount` and `ViewWindow` on a
+failed view walk every note first and answer `Refused` while that walk
+fails, so the shell shows its "could not be read" panel instead of
+cards that are behind. A list opened over the same fault meets the same
+refusal from `OpenView`, so one fault gets one answer whether the list
+was open or not. No event or failure of its own carries this: a notice
+names a copy of a note, and the status is sync's, while this is a local
+read fault. A view that fails again raises nothing more; the shell has
+already read.
+
+**Every read of a failed view tries again**, so the shell's Try again
+answers the whole, current view once the fault has cleared, with no
+write in between. **It walks every note at its next reprojection too**,
+and the first one that succeeds raises a `ViewChanged` over the whole
+view, whether or not a card moved: without it the panel would stay over
+a view that is whole again. A view that kept following the numbers past
+an update it never applied would hold the cards that update missed for
+good; the walk is what rules that out. The walk costs a read only of a
+failed view: a current view's reads stay a slice of the cards it holds.
 
 ### A card diff, not an id diff, is what keeps a list fresh
 
@@ -768,9 +787,9 @@ milliseconds a view at 1,000 notes and 45-50 at 10,000. A view walks
 when what it cannot place by note moved — a record that is not a note,
 which may be the labels or the settings naming them, or the pictures'
 standing, which an attach, an upload or a delete moves — and after its
-own update failed. A label's rename and an upload therefore cost a
-walk of each open view; a keystroke, a list command on a note and a
-page a pull applied do not.
+own update failed, at a read as well as at the next update. A label's
+rename and an upload therefore cost a walk of each open view; a
+keystroke, a list command on a note and a page a pull applied do not.
 
 ```yaml
 Notes view, two views open, release, host, ms (decodes; each range

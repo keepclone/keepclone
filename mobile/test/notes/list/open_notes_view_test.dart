@@ -644,6 +644,46 @@ void main() {
     check(view.refusal).isA<Failure_SignedOut>();
   });
 
+  test('a list that could not be brought up to date says so, and comes '
+      'back on the next change or on Try again', () async {
+    final account = _Account(cards: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    const fault = Failure.internal(message: 'a row that does not read');
+    Future<void> changed() async {
+      account.core.raise(
+        CoreEvent.viewChanged(
+          viewId: account.viewId,
+          from: 0,
+          to: 3,
+          origin: const Origin.local(commandId: 1),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    account.refusingCountWith = fault;
+    await changed();
+    check(view.trouble).equals(NotesViewTrouble.refused);
+    check(view.refusal).isA<Failure_Internal>();
+
+    account.refusingCountWith = null;
+    account.holds(cards: 3);
+    await changed();
+    check(view.trouble).isNull();
+    check(view.cards.length).equals(3);
+
+    account.refusingCountWith = fault;
+    await changed();
+    check(view.trouble).equals(NotesViewTrouble.refused);
+    account.refusingCountWith = null;
+    await view.retry();
+    check(view.trouble).isNull();
+    check(view.refusal).isNull();
+    check(view.cards.length).equals(3);
+  });
+
   test('a core that answers nothing is a different state', () async {
     final view = OpenNotesView(core: _Silent());
     addTearDown(view.dispose);

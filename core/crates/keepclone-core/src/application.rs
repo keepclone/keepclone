@@ -342,13 +342,14 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// has nothing to follow from: a failed update, or a database rebuilt
     /// under it.
     ///
-    /// A view whose update fails keeps the cards it last answered and
-    /// raises nothing: there is no channel here to carry the failure, and
-    /// a list that has gone blank is worse than one that is a moment
-    /// stale. It walks every note at the next reprojection, so it is
-    /// whole again at the first one that succeeds. The next command to
-    /// read the account fails in the caller's hands, where it can be
-    /// answered.
+    /// **A view whose update fails says so through its own pair**: one
+    /// `ViewChanged` over every card it held, and a refusal of the reads
+    /// that event prompts ([`Application::readable`]), so a list that
+    /// could not be brought up to date is never shown as one that did
+    /// not change. A view that fails again raises nothing more. It walks
+    /// every note at the next reprojection, and the first one that
+    /// succeeds raises a `ViewChanged` over the whole view, whether or
+    /// not a card moved, so the shell reads it whole again.
     fn reproject(&mut self, origin: Origin) -> Vec<CoreEvent> {
         let reading = self.read_changes();
         let view_ids: Vec<String> = self.views.keys().cloned().collect();
@@ -405,6 +406,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ) -> Option<CoreEvent> {
         let view = self.views.get(&view_id)?;
         let before = view.snapshot();
+        let (was_current, held) = (view.current.is_some(), view.count());
         let follows = match (&view.current, reading) {
             (Some(current), Some(Ok(reading))) => reading.serves(current),
             _ => false,
@@ -418,11 +420,15 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             _ => self.redraw(&view_id, reading).map_err(|_| ()),
         };
         let view = self.views.get_mut(&view_id)?;
-        if followed.is_err() {
-            view.current = None;
-            return None;
-        }
-        let (from, to) = view.moved_since(&before)?;
+        let (from, to) = match (followed, was_current) {
+            (Err(()), true) => {
+                view.current = None;
+                (0, held)
+            }
+            (Err(()), false) => return None,
+            (Ok(()), true) => view.moved_since(&before)?,
+            (Ok(()), false) => (0, held.max(view.count())),
+        };
         Some(CoreEvent::ViewChanged {
             view_id,
             from,
@@ -677,9 +683,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
-    fn view_count(&self, view_id: &str) -> Reply {
-        let Some(view) = self.views.get(view_id) else {
-            return no_such_view(view_id);
+    fn view_count(&mut self, view_id: &str) -> Reply {
+        let view = match self.readable(view_id) {
+            Ok(view) => view,
+            Err(failure) => return Reply::Refused { failure },
         };
         Reply::Counted {
             count: view.count(),
@@ -688,13 +695,34 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
-    fn view_window(&self, view_id: &str, offset: u32, count: u32) -> Reply {
-        let Some(view) = self.views.get(view_id) else {
-            return no_such_view(view_id);
+    fn view_window(&mut self, view_id: &str, offset: u32, count: u32) -> Reply {
+        let view = match self.readable(view_id) {
+            Ok(view) => view,
+            Err(failure) => return Reply::Refused { failure },
         };
         Reply::Window {
             cards: view.window(offset, count),
         }
+    }
+
+    /// The view a read answers from, or the failure it refuses with.
+    ///
+    /// **A view whose last update failed walks every note first**, so a
+    /// read after the fault has cleared answers the whole, current view
+    /// with no write in between: that is what makes the shell's Try
+    /// again work. While the walk still fails, the read refuses rather
+    /// than answer cards that are behind. The walk filled the index, so
+    /// what the database numbered can go now, as at an open.
+    fn readable(&mut self, view_id: &str) -> Result<&View, Failure> {
+        let gone = || Failure::NoSuchView {
+            view_id: view_id.to_owned(),
+        };
+        let view = self.views.get(view_id).ok_or_else(gone)?;
+        if view.current.is_none() {
+            self.redraw(view_id, None).map_err(refusal)?;
+            self.forget_changes();
+        }
+        self.views.get(view_id).ok_or_else(gone)
     }
 
     /// Every card a view over `sort` and `filter` holds, in its order,

@@ -342,10 +342,16 @@ sealed class Command with _$Command {
   /// How many cards the view holds, how many of the leading ones are
   /// pinned — which is where the Pinned section ends — and how many of
   /// the trailing ones stand in a label view's Archive section.
+  ///
+  /// After an update that could not bring the view up to date, a read
+  /// walks every note again first: it answers the whole, current view
+  /// once that succeeds, and refuses while it fails, rather than
+  /// answer cards that are behind. `ViewWindow` does the same.
   const factory Command.viewCount({required String viewId}) = Command_ViewCount;
 
   /// A half-open window of the view's cards. A window reaching past the
-  /// end answers what there is.
+  /// end answers what there is. Refused, as `ViewCount` is, while a
+  /// view whose update failed still cannot be brought up to date.
   const factory Command.viewWindow({
     required String viewId,
     required int offset,
@@ -789,6 +795,11 @@ sealed class CoreEvent with _$CoreEvent {
   /// A half-open range `from..to` of the view's cards is not what the
   /// view last answered. One of these per open view per command or
   /// pass, never one per record.
+  ///
+  /// When an update could not bring the view up to date, the range is
+  /// every card it held, and the reads it prompts refuse until the
+  /// view is whole again. The first update that succeeds after that
+  /// names the whole view, even when no card moved.
   const factory CoreEvent.viewChanged({
     required String viewId,
     required int from,

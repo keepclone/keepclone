@@ -5,21 +5,23 @@
 //! the same order and filter, which walks every note: after each write,
 //! and after each step of a pass, every open view holds the cards the
 //! fresh one draws, and the one `ViewChanged` it raised names the range a
-//! positional scan of its cards before and after names.
+//! positional scan of its cards before and after names. The one
+//! exception is a view whose update failed and the update that brings it
+//! back, at the end of the file: each names the whole view instead.
 #![allow(clippy::unwrap_used)]
 
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
 use keepclone_core::application::{
-    Card, Command, CoreEvent, Operation, Reply, ViewFilter, ViewSort,
+    Card, Command, CoreEvent, Failure, Operation, Reply, ViewFilter, ViewSort,
 };
 use keepclone_core::{Application, MetaKey, MetaValue};
 use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
     CADENCE, DAY, PNG_HEADER, Shell, TemporaryDatabase, TwoDevices,
     a_note_behind_the_horizon, block_on, cards, create_label, ended, open_view,
-    pass, send, send_as, set_meta, sync, titled_note, type_body,
+    pass, send, send_as, set_meta, sync, sync_as, titled_note, type_body,
 };
 
 /// A second, so two notes written one after the other carry two stamps.
@@ -544,49 +546,235 @@ fn store(location: &str, note_id: &str, document: &[u8]) {
         .unwrap();
 }
 
-/// **A view whose update failed keeps its cards and is whole again after
-/// the next reprojection that succeeds**, the write made while it failed
-/// included: a closed note's row that no decode reads fails every view's
-/// update, and once it reads again the next command draws them whole.
-#[test]
-fn a_view_whose_update_failed_is_whole_after_the_next_that_succeeds() {
-    let devices = TwoDevices::new();
-    let database = temporary_database();
-    let location = database.path();
-    let mut shell = Application::new(devices.device_at(location));
-    let (label_id, notes) = an_account(&devices, &mut shell);
-    let mut watched = Watched::open(&mut shell, &label_id);
-    let good = stored(location, &notes[1]);
-    store(location, &notes[1], &[0x00, 0xff]);
-    let kept: Vec<Vec<Card>> = watched
-        .views
+/// The ranges `events` raised for one view.
+fn raised(events: &[CoreEvent], view_id: &str) -> Vec<(u32, u32)> {
+    events
         .iter()
-        .map(|watch| watch.cards.clone())
-        .collect();
+        .filter_map(|event| match event {
+            CoreEvent::ViewChanged {
+                view_id: raised,
+                from,
+                to,
+                ..
+            } if raised == view_id => Some((*from, *to)),
+            _ => None,
+        })
+        .collect()
+}
 
-    let colour = Command::SetColour {
-        note_id: notes[0].clone(),
-        colour: Some("#fff475".to_owned()),
+fn count_of(shell: &mut Shell, view_id: &str) -> Reply {
+    let count = Command::ViewCount {
+        view_id: view_id.to_owned(),
     };
-    let (reply, events) = send_as(&mut shell, 1, colour);
+    send(shell, count)
+}
+
+fn window_of(shell: &mut Shell, view_id: &str) -> Reply {
+    let window = Command::ViewWindow {
+        view_id: view_id.to_owned(),
+        offset: 0,
+        count: u32::MAX,
+    };
+    send(shell, window)
+}
+
+fn refused(reply: &Reply) -> bool {
+    matches!(
+        reply,
+        Reply::Refused {
+            failure: Failure::Internal { .. }
+        }
+    )
+}
+
+fn colour(note_id: &str, colour: &str) -> Command {
+    Command::SetColour {
+        note_id: note_id.to_owned(),
+        colour: Some(colour.to_owned()),
+    }
+}
+
+/// An account in a file with every view open over it, where one closed
+/// note's row can be made one no decode reads: every view's update
+/// fails from then until the row is put back.
+struct Broken {
+    _database: TemporaryDatabase,
+    location: String,
+    shell: Shell,
+    watched: Watched,
+    notes: Vec<String>,
+    good: Vec<u8>,
+}
+
+impl Broken {
+    fn new(devices: &TwoDevices) -> Self {
+        let database = temporary_database();
+        let location = database.path().to_owned();
+        let mut shell = Application::new(devices.device_at(&location));
+        let (label_id, notes) = an_account(devices, &mut shell);
+        let watched = Watched::open(&mut shell, &label_id);
+        let good = stored(&location, &notes[1]);
+        Self {
+            _database: database,
+            location,
+            shell,
+            watched,
+            notes,
+            good,
+        }
+    }
+
+    fn damage(&mut self) {
+        store(&self.location, &self.notes[1], &[0x00, 0xff]);
+    }
+
+    /// A write whose update fails every view.
+    fn fail(&mut self) -> Vec<CoreEvent> {
+        let write = colour(&self.notes[0], "#fff475");
+        let (reply, events) = send_as(&mut self.shell, 1, write);
+        assert_eq!(reply, Reply::Done);
+        events
+    }
+
+    fn repair(&mut self) {
+        store(&self.location, &self.notes[1], &self.good);
+    }
+}
+
+/// **An update that fails a view says so once, and the view's reads
+/// refuse while the fault stays**: one `ViewChanged` over every card the
+/// view held, so the shell reads and meets the refusal instead of
+/// drawing cards that are behind; a second failing update raises
+/// nothing more.
+#[test]
+fn an_update_that_fails_a_view_says_so_once_and_its_reads_refuse() {
+    let devices = TwoDevices::new();
+    let mut broken = Broken::new(&devices);
+    broken.damage();
+
+    let events = broken.fail();
+    let again = colour(&broken.notes[2], "#ccff90");
+    let (reply, events_again) = send_as(&mut broken.shell, 1, again);
 
     assert_eq!(reply, Reply::Done);
-    assert!(
-        events
-            .iter()
-            .all(|event| !matches!(event, CoreEvent::ViewChanged { .. })),
-        "{events:?}"
-    );
-    for (watch, kept) in watched.views.iter().zip(&kept) {
-        assert_eq!(&cards(&mut shell, &watch.view_id), kept);
+    for watch in &broken.watched.views {
+        let which = format!("{:?} {:?}", watch.sort, watch.filter);
+        let held = watch.cards.len() as u32;
+        assert_eq!(raised(&events, &watch.view_id), [(0, held)], "{which}");
+        assert_eq!(raised(&events_again, &watch.view_id), [], "{which}");
+        let count = count_of(&mut broken.shell, &watch.view_id);
+        assert!(refused(&count), "{which}: {count:?}");
+        let window = window_of(&mut broken.shell, &watch.view_id);
+        assert!(refused(&window), "{which}: {window:?}");
     }
-    store(location, &notes[1], &good);
+}
+
+/// **A view with no card that fails still says so**, over the empty
+/// range: the event is what makes the shell read, and the read is what
+/// shows the fault.
+#[test]
+fn an_empty_view_whose_update_fails_still_says_so() {
+    let devices = TwoDevices::new();
+    let mut broken = Broken::new(&devices);
+    let empty = create_label(&mut broken.shell, "empty");
+    let filter = ViewFilter::Label { label_id: empty };
+    let view_id = open_view(&mut broken.shell, ViewSort::Manual, filter);
+    assert_eq!(cards(&mut broken.shell, &view_id), []);
+    broken.damage();
+
+    let events = broken.fail();
+
+    assert_eq!(raised(&events, &view_id), [(0, 0)]);
+    assert!(refused(&count_of(&mut broken.shell, &view_id)));
+}
+
+/// **A read of a failed view after the fault has cleared answers the
+/// whole, current view**, the write made while it failed included, with
+/// no write in between: what makes the shell's Try again work. The view
+/// then follows the next write as one that never failed.
+#[test]
+fn a_read_after_the_repair_answers_the_failed_view_whole() {
+    let devices = TwoDevices::new();
+    let mut broken = Broken::new(&devices);
+    broken.damage();
+    broken.fail();
+
+    broken.repair();
+
+    for watch in &mut broken.watched.views {
+        let which = format!("{:?} {:?}", watch.sort, watch.filter);
+        let read = cards(&mut broken.shell, &watch.view_id);
+        let fresh = fresh_cards(&mut broken.shell, &watch.sort, &watch.filter);
+        assert_eq!(read, fresh, "{which}");
+        watch.cards = read;
+    }
+    let shown = &broken.watched.views[0].cards;
+    let coloured = shown.iter().find(|card| card.id == broken.notes[0]);
+    assert_eq!(coloured.unwrap().colour.as_deref(), Some("#fff475"));
     let pin = Command::SetPinned {
-        note_id: notes[4].clone(),
+        note_id: broken.notes[4].clone(),
         pinned: true,
     };
-    watched.send(&mut shell, pin);
-    let shown = &watched.views[0].cards;
-    let coloured = shown.iter().find(|card| card.id == notes[0]).unwrap();
-    assert_eq!(coloured.colour.as_deref(), Some("#fff475"));
+    broken.watched.send(&mut broken.shell, pin);
+}
+
+/// **The first update that succeeds after a failure names the whole
+/// view**, even in a view where no card moved, so the shell reads it
+/// whole and its notice of the fault goes; the view is what a fresh one
+/// draws, and the update after it raises what it raises for any view.
+#[test]
+fn the_first_update_after_the_repair_names_the_whole_view() {
+    let devices = TwoDevices::new();
+    let mut broken = Broken::new(&devices);
+    broken.damage();
+    broken.fail();
+    broken.repair();
+
+    let pin = Command::SetPinned {
+        note_id: broken.notes[4].clone(),
+        pinned: true,
+    };
+    let (reply, events) = send_as(&mut broken.shell, 1, pin);
+
+    assert_eq!(reply, Reply::Done);
+    a_whole_range_each(&mut broken, &events);
+    let trash = broken.watched.views.last().unwrap();
+    assert_eq!(trash.filter, ViewFilter::Trash);
+    assert_eq!(raised(&events, &trash.view_id), [(0, 1)]);
+    let unpin = Command::SetPinned {
+        note_id: broken.notes[4].clone(),
+        pinned: false,
+    };
+    broken.watched.send(&mut broken.shell, unpin);
+}
+
+/// **A record pass after the repair brings a failed view back the same
+/// way**: its first update that succeeds names the whole view.
+#[test]
+fn a_pass_after_the_repair_names_the_whole_view() {
+    let devices = TwoDevices::new();
+    let mut broken = Broken::new(&devices);
+    devices.clock.advance(CADENCE * 2);
+    broken.damage();
+    broken.fail();
+    broken.repair();
+
+    let (_, events) = sync_as(&mut broken.shell, 7);
+
+    a_whole_range_each(&mut broken, &events);
+}
+
+/// Every view first raised a range over the whole of it in `events`,
+/// and holds what a fresh view draws.
+fn a_whole_range_each(broken: &mut Broken, events: &[CoreEvent]) {
+    for watch in &mut broken.watched.views {
+        let which = format!("{:?} {:?}", watch.sort, watch.filter);
+        let after = cards(&mut broken.shell, &watch.view_id);
+        let fresh = fresh_cards(&mut broken.shell, &watch.sort, &watch.filter);
+        assert_eq!(after, fresh, "{which}");
+        let whole = watch.cards.len().max(after.len()) as u32;
+        let first = raised(events, &watch.view_id).first().copied();
+        assert_eq!(first, Some((0, whole)), "{which}");
+        watch.cards = after;
+    }
 }
