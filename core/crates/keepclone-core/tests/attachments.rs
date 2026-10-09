@@ -523,23 +523,19 @@ fn beside(location: &str, sql: &str) {
 /// each list keeps (B107, F135): every note naming an owed picture,
 /// trashed ones included; every live note naming a refused one, with how
 /// many; and every well-formed address a note names that this device
-/// holds no bytes for, each once.
+/// holds no bytes for and the account has not answered deleted, each
+/// once.
 fn walked_answers(
     account: &mut Account<FakeServer, SystemClock>,
     location: &str,
 ) -> (Vec<String>, Vec<(String, usize)>, usize) {
     let undelivered = account.undelivered_attachments().unwrap();
     let notes = account.notes().unwrap();
-    let held: BTreeSet<String> = {
-        let db = Connection::open(location).unwrap();
-        let mut statement =
-            db.prepare("SELECT address FROM blob_contents").unwrap();
-        statement
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap()
-    };
+    let held = addresses_beside(location, "SELECT address FROM blob_contents");
+    let deleted = addresses_beside(
+        location,
+        "SELECT address FROM blobs WHERE state = 'deleted_on_account'",
+    );
     let hashes = |note: &keepclone_document::Note| -> Vec<String> {
         note.attachments
             .iter()
@@ -571,8 +567,20 @@ fn walked_answers(
         .iter()
         .flat_map(|listing| hashes(&listing.note))
         .filter(|hash| is_address(hash) && !held.contains(hash))
+        .filter(|hash| !deleted.contains(hash))
         .collect();
     (owed, refused, missing.len())
+}
+
+/// The addresses `sql` selects, read beside the account.
+fn addresses_beside(location: &str, sql: &str) -> BTreeSet<String> {
+    let db = Connection::open(location).unwrap();
+    let mut statement = db.prepare(sql).unwrap();
+    statement
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
 }
 
 /// **The owed list, the refused list and the count of pictures not on
@@ -580,8 +588,10 @@ fn walked_answers(
 /// holding each kind of note a query over the index has to get right: one
 /// with an entry, one written since the last read and so without, the
 /// open one, a trashed one, a deleted one, a tombstoned row whose entry
-/// was left behind, two notes naming one address, and an address that is
-/// not well formed. The entry of the note written since is taken away
+/// was left behind, two notes naming one address, an address that is
+/// not well formed, and on each path an address the account answered
+/// deleted that this device holds no bytes for, which no answer counts.
+/// The entry of the note written since is taken away
 /// before each answer, so each one has to read it apart.
 #[test]
 fn the_status_answers_what_a_walk_of_every_note_answers() {
@@ -608,6 +618,19 @@ fn the_status_answers_what_a_walk_of_every_note_answers() {
     );
     let (named_twice, kept_by_a_tombstone, open_only) =
         (an_address('a'), an_address('b'), an_address('c'));
+    // One address the account answered deleted on each path the count
+    // reads: the index, the note it misses, and the open note.
+    let (deleted_indexed, deleted_since, deleted_open) =
+        (an_address('e'), an_address('f'), an_address('9'));
+    beside(
+        location,
+        &format!(
+            "INSERT INTO blobs (address, state, size_bytes, sealed_at) \
+             VALUES ('{deleted_indexed}', 'deleted_on_account', 0, 0), \
+                 ('{deleted_since}', 'deleted_on_account', 0, 0), \
+                 ('{deleted_open}', 'deleted_on_account', 0, 0)"
+        ),
+    );
     let trashed = "a1111111-0000-4000-8000-000000000001";
     let deleted = "a1111111-0000-4000-8000-000000000002";
     let misshapen = "a1111111-0000-4000-8000-000000000003";
@@ -623,7 +646,10 @@ fn the_status_answers_what_a_walk_of_every_note_answers() {
         &a_note_naming(&[&open_only], false),
         false,
     );
-    let named = a_note_naming(&["../not-an-address", &named_twice], false);
+    let named = a_note_naming(
+        &["../not-an-address", &named_twice, &deleted_indexed],
+        false,
+    );
     store_row(location, misshapen, &named, false);
     account.notes().unwrap();
     beside(
@@ -645,13 +671,16 @@ fn the_status_answers_what_a_walk_of_every_note_answers() {
     );
     let unindexed = "a1111111-0000-4000-8000-000000000005";
     let only_since = an_address('d');
-    let since = a_note_naming(&[&owed, &named_twice, &only_since], false);
+    let since = a_note_naming(
+        &[&owed, &named_twice, &only_since, &deleted_since],
+        false,
+    );
     store_row(location, unindexed, &since, false);
     let open = "a1111111-0000-4000-8000-000000000006";
     store_row(
         location,
         open,
-        &a_note_naming(&[&owed, &open_only], false),
+        &a_note_naming(&[&owed, &open_only, &deleted_open], false),
         false,
     );
     account.open_note(open).unwrap();

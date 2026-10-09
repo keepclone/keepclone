@@ -980,11 +980,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         Ok(row.map(|row| row.state))
     }
 
-    /// How many pictures the notes on this device name and it holds no
-    /// bytes for: what a sync screen says. A closed note is read from the
-    /// device's index, and the note a shell holds open from the copy its
-    /// keystrokes keep rather than decoded from its row, whose decode
-    /// grows with every change the note holds.
+    /// How many pictures the notes on this device name that can still
+    /// arrive: no bytes here, and not answered deleted by the account, as
+    /// a card leaves such a picture out. What a sync screen says. A
+    /// closed note is read from the device's index, and the note a shell
+    /// holds open from the copy its keystrokes keep rather than decoded
+    /// from its row, whose decode grows with every change the note holds.
     pub fn attachments_not_on_device(&mut self) -> Result<usize, SyncError> {
         let walker = Walker {
             peer: self.peer,

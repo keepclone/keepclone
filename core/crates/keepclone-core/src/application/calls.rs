@@ -297,7 +297,12 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 
     /// A parked command's answer, its reply kept for
     /// [`Application::take_answers`]; the events it raised, which only a
-    /// picture's download answered deleted raises.
+    /// picture's download raises.
+    ///
+    /// **A drawing's download restates the status**, whatever it answered:
+    /// bytes stored and a deletion learnt each take a picture out of the
+    /// count of those not on this device, and nothing else would say so
+    /// until the next command or pass.
     fn command_arrived(
         &mut self,
         parked: u64,
@@ -330,6 +335,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 if matches!(answered, Err(AccountError::BlobDeleted { .. })) {
                     events = self.deletion_learnt();
                 }
+                events.extend(self.restate());
                 bytes_reply(answered)
             }
         };

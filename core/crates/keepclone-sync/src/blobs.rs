@@ -650,9 +650,15 @@ fn addresses_other_notes_name(
         .collect())
 }
 
-/// How many pictures the notes on this device name and this device holds
-/// no bytes for. A count rather than a size, because an attachment entry
+/// How many pictures the notes on this device name, this device holds no
+/// bytes for, and the account has not answered deleted: the ones that can
+/// still arrive. A count rather than a size, because an attachment entry
 /// carries no byte length.
+///
+/// **A deleted address with no bytes here is left out**, the set
+/// [`deleted_not_held`] answers: no card and no editor draws it (ADR-0014,
+/// "What a device draws"), and no download brings it. It is taken out of
+/// the finished set, so every path below answers the same rule.
 ///
 /// It runs after every writing command, so it is a query over the
 /// index's addresses and not a walk of every note. What the index cannot
@@ -693,7 +699,8 @@ pub(crate) fn not_on_device(
             missing.insert(address);
         }
     }
-    Ok(missing.len())
+    let never_coming = deleted_not_held(db)?;
+    Ok(missing.difference(&never_coming).count())
 }
 
 /// The notes a query over the index cannot answer, by id, and the

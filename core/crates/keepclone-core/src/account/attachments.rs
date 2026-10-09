@@ -493,9 +493,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         self.listed(held)
     }
 
-    /// How many pictures the notes on this device name and it holds no
-    /// bytes for: what a sync screen says. A count, because an entry
-    /// carries no size.
+    /// How many pictures the notes on this device name that can still
+    /// arrive: no bytes here, and not answered deleted by the account, as
+    /// a card leaves such a picture out. What a sync screen says. A
+    /// count, because an entry carries no size.
     pub fn attachments_not_on_device(&mut self) -> Result<usize, AccountError> {
         Ok(self.engine.attachments_not_on_device()?)
     }

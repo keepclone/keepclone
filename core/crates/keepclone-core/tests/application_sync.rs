@@ -1399,6 +1399,146 @@ fn named_on(device: &mut two_devices::Device, note_id: &str) -> Vec<String> {
         .collect()
 }
 
+// ---- the count of pictures not on this device leaves it out too -------
+
+/// The picture that can never arrive leaves the count in the transfer
+/// step that learnt it was deleted, and stays out while the edit that
+/// removed it is still on its way: the count follows the card's rule,
+/// not the note's list.
+#[test]
+fn a_deleted_picture_is_not_counted_before_the_edit_removing_it_arrives() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let (note_id, hashes) =
+        a_note_whose_third_picture_the_account_deleted(&devices, &mut there);
+    let mut shell = devices.shell();
+    sync(&mut shell);
+
+    let counted = counted_per_step(&mut shell);
+
+    assert_eq!(counted, [3, 2, 1, 0]);
+    there.open_note(&note_id).unwrap();
+    there.remove_attachment(&note_id, &hashes[2]).unwrap();
+    there.close_note(&note_id).unwrap();
+    devices.clock.advance(CADENCE * 2);
+    pass(&mut there);
+    sync(&mut shell);
+    assert_eq!(status(&mut shell).attachments_not_on_device, 0);
+}
+
+/// A transfer pass driven step by step, the count read before it and
+/// after every step that moved it: each such step has to say the status
+/// moved in its own events.
+fn counted_per_step(shell: &mut Shell) -> Vec<u32> {
+    let mut counted = vec![status(shell).attachments_not_on_device];
+    let (_, mut events) = send_as(shell, 2, Command::TransferPass);
+    loop {
+        let count = status(shell).attachments_not_on_device;
+        if Some(&count) != counted.last() {
+            assert_eq!(status_events(&events), 1, "{events:?}");
+            counted.push(count);
+        }
+        let Some(call) = shell.take_call() else {
+            return counted;
+        };
+        events = shell.arrived(block_on(call));
+    }
+}
+
+/// A drawing that asks for the bytes and hears they are deleted says the
+/// status moved in its answer, before any transfer runs.
+#[test]
+fn a_drawing_that_learns_a_picture_deleted_restates_the_count() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let (_, hashes) =
+        a_note_whose_third_picture_the_account_deleted(&devices, &mut there);
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    let asked = Command::AttachmentBytes {
+        hash: hashes[2].clone(),
+    };
+
+    let (_, events) = send_as(&mut shell, 2, asked);
+
+    assert_eq!(status_events(&events), 1, "{events:?}");
+    assert_eq!(events.last(), Some(&CoreEvent::StatusChanged), "the order");
+    assert_eq!(status(&mut shell).attachments_not_on_device, 2);
+}
+
+/// The deletion is a persisted row, so a restarted device leaves the
+/// picture out of its first count and asks the account nothing for it.
+#[test]
+fn a_picture_deleted_on_the_account_is_not_counted_after_a_restart() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    a_note_whose_third_picture_the_account_deleted(&devices, &mut there);
+    let database = a_database_file();
+    let mut shell = Application::new(devices.device_at(database.path()));
+    sync(&mut shell);
+    transfer(&mut shell);
+    drop(shell);
+    let asked_before = devices.server.blob_requests().len();
+
+    let mut shell = Application::new(devices.device_at(database.path()));
+
+    assert_eq!(status(&mut shell).attachments_not_on_device, 0);
+    assert_eq!(devices.server.blob_requests().len(), asked_before);
+}
+
+/// A picture the account does not hold yet is still coming: its
+/// download answered "not stored yet", by a pass or by a drawing, leaves
+/// it counted.
+#[test]
+fn a_picture_not_stored_yet_is_still_counted() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let note_id = titled_note(&mut there, "a holiday");
+    let hash = attach(&mut there, &note_id, 10, 10).hash;
+    pass(&mut there);
+    let mut shell = devices.shell();
+    sync(&mut shell);
+
+    transfer(&mut shell);
+    let after_the_pass = status(&mut shell).attachments_not_on_device;
+    let asked = Command::AttachmentBytes { hash };
+    let reply = send(&mut shell, asked);
+
+    assert!(
+        matches!(
+            reply,
+            Reply::Refused {
+                failure: Failure::BlobNotYetStored { .. }
+            }
+        ),
+        "{reply:?}"
+    );
+    assert_eq!(after_the_pass, 1);
+    assert_eq!(status(&mut shell).attachments_not_on_device, 1);
+}
+
+/// A drawing that stores the bytes says the status moved in its answer:
+/// the count is one lower from then, not from the next pass.
+#[test]
+fn a_drawing_that_stores_a_picture_restates_the_count() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let note_id = titled_note(&mut there, "a holiday");
+    let hash = attach(&mut there, &note_id, 10, 10).hash;
+    pass(&mut there);
+    block_on(there.transfer_pass()).unwrap();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    assert_eq!(status(&mut shell).attachments_not_on_device, 1);
+
+    let (reply, events) =
+        send_as(&mut shell, 2, Command::AttachmentBytes { hash });
+
+    assert!(matches!(reply, Reply::Bytes { .. }), "{reply:?}");
+    assert_eq!(status_events(&events), 1, "{events:?}");
+    assert_eq!(status(&mut shell).attachments_not_on_device, 0);
+}
+
 /// The note held open is counted from the copy its keystrokes keep, so
 /// the count has to follow it through everything else that writes its
 /// row: a pull bringing another device's picture into it, a keystroke, a
