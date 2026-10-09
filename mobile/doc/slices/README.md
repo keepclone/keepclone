@@ -16,6 +16,7 @@ is still true.
 | [`labels`](labels/labels.md) | `lib/notes/labels/`, `test/notes/labels/` | the account's labels: made, renamed, trashed, restored and purged through the core |
 | [`list`](list/list.md) | `lib/notes/list/`, `test/notes/list/` | the notes a person opens the app to: windows of a core view, the masonry over them, and the screen that holds both |
 | [`pictures`](pictures/pictures.md) | `lib/notes/pictures/`, `test/notes/pictures/` | a note's pictures: the picker and its measurement, the collage's packing shared by the card and the editor, the tile and its mark, the viewer |
+| [`shared`](shared/shared.md) | `lib/shared/`, `test/shared/` | what every screen asks and says alike: the one yes-or-no question, the panel for a read that failed, and the sentences more than one slice says |
 | [`settings`](settings/settings.md) | `lib/settings/`, `test/settings/` | what the account and this device let a person change: the screen, the theme mode the shell keeps, and the standing nudge to save the recovery kit |
 | [`sync`](sync/sync.md) | `lib/sync/`, `test/sync/` | whether the notes are getting through: the timer over the core's schedule, the lifecycle feed, the indicator and its screen, the banners, and the copy a horizon kept |
 

@@ -45,9 +45,8 @@ lib/notes/list/
   preview/                   the rows a card draws of a note's text,
                              planned once and drawn from that plan
   widgets/                   one card, the drawer, the batch bar, the
-                             sort sheet, the
-                             question before a trash, and a trashed
-                             card's action row and its two questions
+                             sort sheet, a trashed card's action row,
+                             and the question before Empty trash
   theme/                     the card's own text numbers
 ```
 
@@ -98,5 +97,8 @@ routes they push cover the list as its own do; `pictures` through the
 packing, the tile and what a tile reaches;
 `labels` through its screen and the function that opens its
 sheet; and `colour` through the palette a card is filled from and the
-sheet the batch bar opens. Nothing here names `package:keepclone_core`, opens a
+sheet the batch bar opens. The questions before a trash and before a
+delete forever are the editor's, which asks them too. `shared` through
+the one question, the panel for a read that failed and the shared
+sentences. Nothing here names `package:keepclone_core`, opens a
 database or reaches a server.

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/core_bindings.dart';
+import '../../shared/confirm_step.dart';
 import 'blob_image.dart';
 import 'delivery_mark.dart';
 import 'picture_arrivals.dart';
@@ -178,27 +179,12 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
 /// the core frees the picture's bytes with it, so no Undo brings the
 /// picture back (ADR-0014 §5). Dismissing the dialog is Cancel: a delete
 /// is never the outcome a stray tap falls into.
-Future<bool> _confirmDeletion(BuildContext context) async {
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (dialog) => AlertDialog(
-      scrollable: true,
-      title: const Text('Delete this image?'),
-      content: const Text('This cannot be undone.'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialog).pop(false),
-          child: const Text('Cancel'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(dialog).pop(true),
-          child: const Text('Delete'),
-        ),
-      ],
-    ),
-  );
-  return confirmed ?? false;
-}
+Future<bool> _confirmDeletion(BuildContext context) => confirmStep(
+  context,
+  title: 'Delete this image?',
+  message: 'This cannot be undone.',
+  action: 'Delete',
+);
 
 /// One picture, as large as the screen takes it, zoomable, with its
 /// mark in the corner and its caption at the foot.

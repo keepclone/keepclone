@@ -61,4 +61,5 @@ sync screen's list of notes holding a picture too large (`F135`).
 `StatusPresence` by the screen that mounts `PictureSource`, never
 looked up from sync's scope, which a pushed route is not under. So
 nothing here reaches `sync`. `list` and `editor` reach this slice; it
-reaches neither back.
+reaches neither back. `shared`, through the one question the viewer
+asks before a delete.

@@ -20,6 +20,14 @@ may_depend_on:
       sync presence implements, so nothing here reads a status of its
       own or reaches sync.
 
+  - slice: shared
+    via:
+      - mobile/lib/shared/**
+    why: >
+      Deleting a picture from the viewer asks through the one
+      `confirmStep`, so the question looks and answers as every other
+      one does.
+
 approved_exceptions: []
 
 doc:

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart' hide Card;
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/core_sync.dart';
+import 'package:keepclone/shared/shared_words.dart';
 import 'package:keepclone/sync/copy_review_screen.dart';
 import 'package:keepclone/sync/copy_words.dart';
 import 'package:keepclone/sync/sync_presence.dart';

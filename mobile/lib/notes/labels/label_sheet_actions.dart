@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import '../../core/core_bindings.dart';
 import '../../core/core_client.dart';
 import '../../core/core_notes.dart';
+import '../../shared/shared_words.dart';
+import 'label_words.dart';
 
 /// Sends `act` once per note in `noteIds`, every note attempted, and
 /// answers the ones the core refused with the reason it gave. Throws
@@ -86,7 +88,7 @@ final class LabelSheetActions {
     } on CoreRefused catch (refused) {
       return LabelSheetAnswer(sentence: _createRefused(refused.failure, typed));
     } on Object {
-      return const LabelSheetAnswer(sentence: _coreIsGone);
+      return const LabelSheetAnswer(sentence: coreIsGone);
     }
     final answer = await _labelEach(labelId, removing: false, done: 'labelled');
     return LabelSheetAnswer(
@@ -110,7 +112,7 @@ final class LabelSheetActions {
             : _core.addLabel(noteId: noteId, labelId: labelId),
       );
     } on Object {
-      return const LabelSheetAnswer(sentence: _coreIsGone);
+      return const LabelSheetAnswer(sentence: coreIsGone);
     }
     return _reread(refused.isEmpty ? null : _runRefused(refused, done: done));
   }
@@ -134,7 +136,7 @@ final class LabelSheetActions {
   }) {
     final failures = refused.values;
     if (failures.any((failure) => failure is Failure_SignedOut)) {
-      return _signedOut;
+      return signedOut;
     }
     if (failures.any((failure) => failure is Failure_AccountFull)) {
       return _accountFull;
@@ -148,25 +150,21 @@ final class LabelSheetActions {
   /// one is what was typed, never anything the `Failure` carried.
   static String _createRefused(Failure failure, String typed) =>
       switch (failure) {
-        Failure_LabelNameEmpty() => 'A label needs a name.',
-        Failure_LabelNameInUse() => '"$typed" already exists',
-        Failure_SignedOut() => _signedOut,
-        _ => 'Your labels could not be changed. Try again.',
+        Failure_LabelNameEmpty() => labelNeedsName,
+        Failure_LabelNameInUse() => labelNameInUse(typed),
+        Failure_SignedOut() => signedOut,
+        _ => labelsNotChanged,
       };
 
   /// What the sheet says when `LabelsCarried` would not answer.
   static String readRefused(Object error) => switch (error) {
-    CoreRefused(failure: Failure_SignedOut()) => _signedOut,
+    CoreRefused(failure: Failure_SignedOut()) => signedOut,
     CoreRefused() => couldNotRead,
-    _ => _coreIsGone,
+    _ => coreIsGone,
   };
 
   static const couldNotRead = 'The labels could not be read. Try again.';
 }
-
-const _coreIsGone = 'The app could not reach its own core. Try again.';
-
-const _signedOut = 'This device is no longer signed in to the account.';
 
 const _accountFull =
     'This account is full. Empty the trash, or remove some pictures.';

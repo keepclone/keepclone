@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../../core/core_bindings.dart' as core;
 import '../../core/core_client.dart';
 import '../../core/core_notes.dart';
+import '../../shared/shared_words.dart';
 import '../editor/widgets/say_why_disabled.dart'
     show notDeletedOverAnUnreadChange;
 import 'act_on_selection.dart';
@@ -111,11 +112,11 @@ class TrashActions extends ChangeNotifier {
         core.Failure_NoSuchNote() => _noLongerHere,
         core.Failure_NoteNotInTrash() => _restoredElsewhere,
         core.Failure_NoteHasUnreadChange() => notDeletedOverAnUnreadChange,
-        core.Failure_SignedOut() => _signedOut,
+        core.Failure_SignedOut() => signedOut,
         _ => 'That note could not be $done. Try again.',
       });
     } on Object {
-      _tell(_coreIsGone);
+      _tell(coreIsGone);
     }
   }
 
@@ -149,7 +150,7 @@ class TrashActions extends ChangeNotifier {
     try {
       outcome = await actOnEach(noteIds, _core.deleteForever);
     } on Object {
-      _tell(_coreIsGone);
+      _tell(coreIsGone);
       return;
     } finally {
       await _view.resume();
@@ -168,7 +169,7 @@ class TrashActions extends ChangeNotifier {
   static String _sentenceForRefused(Map<String, core.Failure> refused) {
     final failures = refused.values;
     if (failures.any((failure) => failure is core.Failure_SignedOut)) {
-      return _signedOut;
+      return signedOut;
     }
     final count = refused.length;
     final notes = count == 1 ? '1 note' : '$count notes';
@@ -188,7 +189,7 @@ class TrashActions extends ChangeNotifier {
     return '$notes could not be deleted. Try again.';
   }
 
-  /// One sentence per refusal, written here. Nothing the core answered
+  /// One sentence per refusal, chosen here. Nothing the core answered
   /// is rendered, and a trash no longer showing says nothing.
   void _tell(String sentence) {
     if (!_disposed) _say(sentence);
@@ -206,10 +207,6 @@ class TrashActions extends ChangeNotifier {
     super.dispose();
   }
 }
-
-const _coreIsGone = 'The app could not reach its own core. Try again.';
-
-const _signedOut = 'This device is no longer signed in to the account.';
 
 /// What a note that left the view before its command, or that another
 /// device deleted, answers. The next redraw is the core's, and it no

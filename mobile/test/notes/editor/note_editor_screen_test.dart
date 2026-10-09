@@ -649,7 +649,7 @@ void main() {
       await tester.pumpAndSettle();
       note.stops = _everyCommand;
 
-      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.tap(find.widgetWithText(TextButton, 'Delete forever'));
       await tester.pumpAndSettle();
 
       expect(find.byType(NoteEditorScreen), findsNothing);
@@ -1671,6 +1671,29 @@ void main() {
       expect(find.text('Delete note?'), findsNothing);
     });
 
+    testWidgets("Delete forever asks the trash's question, in its words, "
+        'and Cancel deletes nothing', (tester) async {
+      final note = _Note(body: 'milk', trashedAt: 1);
+      await _pumpPushed(tester, note);
+      await _openTheMoreSheet(tester);
+      await tester.tap(find.text('Delete forever'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'This note is deleted from every device, with its history. '
+          'This cannot be undone.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(TextButton, 'Delete forever'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_DeleteForever>()).isEmpty();
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+    });
+
     testWidgets('Delete forever refused over a change this device cannot '
         'read closes the editor, and the screen beneath says why', (
       tester,
@@ -1684,7 +1707,7 @@ void main() {
       await tester.tap(find.text('Delete forever'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.tap(find.widgetWithText(TextButton, 'Delete forever'));
       await tester.pumpAndSettle();
 
       check(
@@ -1836,7 +1859,7 @@ void main() {
       await _openTheMoreSheet(tester);
       await tester.tap(find.text('Delete forever'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.tap(find.widgetWithText(TextButton, 'Delete forever'));
       await tester.pump();
       final before = pops.count;
 

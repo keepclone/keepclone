@@ -32,6 +32,13 @@ may_depend_on:
       reads the presence it is handed as the core's `StatusPresence`
       and reaches nothing of sync.
 
+  - slice: shared
+    via:
+      - mobile/lib/shared/**
+    why: >
+      A core that did not answer, and a device no longer signed in, are
+      said in the shared words, as every other screen says them.
+
 approved_exceptions: []
 
 doc:

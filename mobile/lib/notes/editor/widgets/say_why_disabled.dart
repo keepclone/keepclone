@@ -6,6 +6,8 @@ import 'package:keepclone/core/core_bindings.dart'
     show Failure, Failure_AccountNotOpen, Failure_NoAccount, Failure_SignedOut;
 import 'package:logging/logging.dart';
 
+import '../../../shared/shared_words.dart';
+
 final _logger = Logger('sayTypingCouldNotBePlaced');
 
 /// Answers a tap on a control that is greyed out.
@@ -100,10 +102,8 @@ void sayItWasDeletedForever(
 /// trash, and without this a delete that did nothing would look like
 /// one that worked. Taken as the messenger, as [sayItWasDeletedForever]
 /// is, for the same reason.
-void sayItWasNotDeleted(ScaffoldMessengerState messenger) => _sayOver(
-  messenger,
-  'The app could not reach its own core, so the note was not deleted.',
-);
+void sayItWasNotDeleted(ScaffoldMessengerState messenger) =>
+    _sayOver(messenger, '$coreUnreachable, so the note was not deleted.');
 
 /// What a Delete forever says when the core refused it because this
 /// device holds a change of the note it cannot read yet: that change may
@@ -125,10 +125,8 @@ void sayItWasNotDeletedOverAnUnreadChange(ScaffoldMessengerState messenger) =>
 /// What the screen under a closed editor says when the core did not
 /// answer the more sheet's Restore that closed it: the note is still in
 /// the trash.
-void sayItWasNotRestored(ScaffoldMessengerState messenger) => _sayOver(
-  messenger,
-  'The app could not reach its own core, so the note was not restored.',
-);
+void sayItWasNotRestored(ScaffoldMessengerState messenger) =>
+    _sayOver(messenger, '$coreUnreachable, so the note was not restored.');
 
 /// What Delete says when the core did not answer: over the screen
 /// beneath when the `Trash` got no answer, and over the editor, which
@@ -136,8 +134,7 @@ void sayItWasNotRestored(ScaffoldMessengerState messenger) => _sayOver(
 /// nothing in the app starts a stopped core again.
 void sayItWasNotMovedToTrash(ScaffoldMessengerState messenger) => _sayOver(
   messenger,
-  'The app could not reach its own core, so the note was not moved to '
-  'the trash.',
+  '$coreUnreachable, so the note was not moved to the trash.',
 );
 
 void _sayOver(ScaffoldMessengerState messenger, String sentence) {
@@ -179,9 +176,7 @@ String _cannotBeReadSentence(Failure? refusal, {required bool notSaved}) =>
     switch (refusal) {
       null when notSaved =>
         'This note could not be saved, so it cannot be edited.',
-      null =>
-        'The app could not reach its own core, so this note cannot be '
-            'edited.',
+      null => '$coreUnreachable, so this note cannot be edited.',
       Failure_NoAccount() || Failure_AccountNotOpen() || Failure_SignedOut() =>
         'This device is no longer signed in, so this note cannot be edited.',
       _ => 'This note could not be read, so it cannot be edited.',

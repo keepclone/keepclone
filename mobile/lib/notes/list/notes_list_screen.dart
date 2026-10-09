@@ -6,6 +6,8 @@ import '../../core/core_bindings.dart' as core;
 import '../../core/core_client.dart';
 import '../../core/core_notes.dart';
 import '../../core/core_settings.dart';
+import '../../shared/shared_words.dart';
+import '../../shared/trouble_panel.dart';
 import '../../sync/sync_presence.dart';
 import '../../sync/sync_running.dart';
 import '../../sync/widgets/run_covered.dart';
@@ -13,6 +15,7 @@ import '../../sync/widgets/sync_banners.dart';
 import '../../sync/widgets/sync_status_action.dart';
 import '../colour/note_colour_sheet.dart';
 import '../editor/note_editor_screen.dart';
+import '../editor/widgets/confirm_delete_forever.dart';
 import '../editor/widgets/confirm_trash.dart';
 import '../labels/labels_screen.dart';
 import '../labels/open_label_sheet.dart';
@@ -26,7 +29,7 @@ import 'open_notes_view.dart';
 import 'selection.dart';
 import 'trash_actions.dart';
 import 'trash_view.dart';
-import 'widgets/confirm_delete_forever.dart';
+import 'widgets/confirm_empty_trash.dart';
 import 'widgets/notes_drawer.dart';
 import 'widgets/selection_app_bar.dart';
 import 'widgets/sort_order_sheet.dart';
@@ -189,7 +192,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// it feeds a projection the core owns (`F109`). The layout comes in
   /// the same answer, so no card is drawn in a layout it then leaves.
   ///
-  /// This is also the retry behind [_Trouble], so the flag it sets is
+  /// This is also the retry behind [TroublePanel], so the flag it sets is
   /// cleared by the read that succeeds. A retry that left it standing
   /// would draw the trouble for ever over a view that is open behind it.
   Future<void> _start() async {
@@ -393,7 +396,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
         _sayWhyNot(refused.failure);
         return;
       } on Object {
-        _say(_coreIsGone);
+        _say(coreIsGone);
         return;
       }
       if (labelId != null) await _labelTheNewNote(noteId, labelId);
@@ -420,13 +423,13 @@ class _NotesListScreenState extends State<NotesListScreen> {
     } on CoreRefused catch (refused) {
       _say(_sentenceForRefusedLabel(refused.failure));
     } on Object {
-      _say(_coreIsGone);
+      _say(coreIsGone);
     }
   }
 
   /// The label sheet's sentences for one note it could not label.
   String _sentenceForRefusedLabel(core.Failure failure) => switch (failure) {
-    core.Failure_SignedOut() => _signedOut,
+    core.Failure_SignedOut() => signedOut,
     core.Failure_AccountFull() => _accountFull,
     _ => '1 note could not be labelled. Try again.',
   };
@@ -502,21 +505,21 @@ class _NotesListScreenState extends State<NotesListScreen> {
     } on CoreRefused catch (refused) {
       _say(_sentenceForRefusedMove(refused.failure));
     } on Object {
-      _say(_coreIsGone);
+      _say(coreIsGone);
     }
   }
 
   String _sentenceForRefusedMove(core.Failure failure) => switch (failure) {
-    core.Failure_SignedOut() => _signedOut,
+    core.Failure_SignedOut() => signedOut,
     core.Failure_AccountFull() => _accountFull,
     _ => 'That note could not be moved. Try again.',
   };
 
-  /// One sentence per refusal, written here. Nothing the core answered
+  /// One sentence per refusal, chosen here. Nothing the core answered
   /// is rendered.
   void _sayWhyNot(core.Failure failure) => _say(switch (failure) {
     core.Failure_AccountFull() => _accountFull,
-    core.Failure_SignedOut() => _signedOut,
+    core.Failure_SignedOut() => signedOut,
     _ => 'That note could not be made. Try again.',
   });
 
@@ -559,7 +562,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     try {
       outcome = await actOnEach(noteIds, act);
     } on Object {
-      _say(_coreIsGone);
+      _say(coreIsGone);
       return null;
     } finally {
       await _view.resume();
@@ -580,7 +583,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
   String _sentenceForRefused(BatchOutcome outcome, {required String done}) {
     final failures = outcome.refused.values;
     if (failures.any((failure) => failure is core.Failure_SignedOut)) {
-      return _signedOut;
+      return signedOut;
     }
     if (failures.any((failure) => failure is core.Failure_AccountFull)) {
       return _accountFull;
@@ -954,14 +957,17 @@ class _NotesListScreenState extends State<NotesListScreen> {
 
   Widget _body() {
     if (_couldNotStart) {
-      return _Trouble(
+      return TroublePanel(
         sentence: "This device's settings could not be read.",
-        onRetry: _start,
+        onRetry: () => unawaited(_start()),
       );
     }
     final trouble = _view.trouble;
     if (trouble != null) {
-      return _Trouble(sentence: _sentenceFor(trouble), onRetry: _view.retry);
+      return TroublePanel(
+        sentence: _sentenceFor(trouble),
+        onRetry: () => unawaited(_view.retry()),
+      );
     }
     if (!_view.isOpen) {
       return const Center(child: CircularProgressIndicator());
@@ -993,18 +999,14 @@ class _NotesListScreenState extends State<NotesListScreen> {
   }
 
   String _sentenceFor(NotesViewTrouble trouble) => switch (trouble) {
-    NotesViewTrouble.coreIsGone => _coreIsGone,
+    NotesViewTrouble.coreIsGone => coreIsGone,
     NotesViewTrouble.refused => switch (_view.refusal) {
-      core.Failure_SignedOut() => _signedOut,
+      core.Failure_SignedOut() => signedOut,
       _ when _showing.isTrash => 'The trash could not be read. Try again.',
       _ => 'Your notes could not be read. Try again.',
     },
   };
 }
-
-const _coreIsGone = 'The app could not reach its own core. Try again.';
-
-const _signedOut = 'This device is no longer signed in to the account.';
 
 const _accountFull =
     'This account is full. Empty the trash, or remove some pictures.';
@@ -1082,35 +1084,6 @@ class _ListAppBar extends StatelessWidget implements PreferredSizeWidget {
         ),
         SyncStatusAction(runCovered: runCovered),
       ],
-    );
-  }
-}
-
-/// Says what went wrong, in this screen's own words, and offers the one
-/// thing there is to do about it.
-class _Trouble extends StatelessWidget {
-  const _Trouble({required this.sentence, required this.onRetry});
-
-  final String sentence;
-  final Future<void> Function() onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(sentence, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: () => unawaited(onRetry()),
-              child: const Text('Try again'),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

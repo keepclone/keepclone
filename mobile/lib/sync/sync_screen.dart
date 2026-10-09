@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/core_bindings.dart';
 import '../core/core_client.dart';
 import '../core/core_sync.dart';
+import '../shared/shared_words.dart';
 import 'sync_presence.dart';
 import 'sync_words.dart';
 import 'widgets/copy_notice_banner.dart';

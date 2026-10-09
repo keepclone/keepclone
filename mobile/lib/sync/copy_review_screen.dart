@@ -8,6 +8,7 @@ import '../core/core_bindings.dart' hide Card;
 import '../core/core_client.dart';
 import '../core/core_editor.dart';
 import '../core/core_notes.dart';
+import '../shared/shared_words.dart';
 import 'copy_words.dart';
 import 'sync_presence.dart';
 import 'sync_words.dart';

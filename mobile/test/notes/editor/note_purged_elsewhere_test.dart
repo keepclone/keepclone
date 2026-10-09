@@ -203,7 +203,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete forever'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.tap(find.widgetWithText(TextButton, 'Delete forever'));
       await tester.pump();
       check(world.sent<Command_CloseNote>()).length.equals(1);
 

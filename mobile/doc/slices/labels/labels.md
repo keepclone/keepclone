@@ -46,9 +46,11 @@ is opened over, which are the list's; the chips and the more sheet it
 is opened from over one note, which are the editor's; how a host runs
 the sheet's writes, which the host supplies.
 
-## The one edge it has
+## Its edges
 
-`core`, through `mobile/lib/core/**`. The list reaches this slice
+`core`, through `mobile/lib/core/**`, and `shared`, through the one
+question, the panel for a read that failed and the shared sentences.
+The list reaches this slice
 through two ports, `labels_screen.dart` and `open_label_sheet.dart`,
-and the editor through the second alone; nothing under them is
+and the editor through the second and `label_words.dart`; nothing under them is
 reached, and nothing here reaches the list or the editor back.

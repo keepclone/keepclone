@@ -61,9 +61,10 @@ no reply carries the account's bytes — and any comparison the core
 computes between a copy and its note. The review screen reads the two
 notes itself, because there is no reply that holds both.
 
-## Its two edges, and the slices that reach it
+## Its edges, and the slices that reach it
 
-`core`, through `mobile/lib/core/**`, for every answer it draws; and
+`shared`, through `shared_words.dart`, for the core-gone and signed-out
+sentences every screen says alike. `core`, through `mobile/lib/core/**`, for every answer it draws; and
 `editor`, through `note_editor_screen.dart`, for the one route out of
 the sync screen into a note: a note holding a picture the server
 refused as too large is put right in its editor, so its card's

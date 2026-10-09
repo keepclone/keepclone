@@ -6,11 +6,11 @@ import '../core/core_account.dart';
 import '../core/core_bindings.dart';
 import '../core/core_client.dart';
 import '../core/core_settings.dart';
+import '../shared/confirm_step.dart';
 import 'devices_screen.dart';
 import 'passphrase_screen.dart';
 import 'secret_crossing.dart';
 import 'show_recovery_kit.dart';
-import 'widgets/confirm_step.dart';
 import 'widgets/refusal_text.dart';
 
 /// The account: the devices on it, the passphrase, the recovery kit,

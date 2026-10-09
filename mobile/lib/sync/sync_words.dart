@@ -14,6 +14,7 @@ library;
 
 import '../core/core_bindings.dart';
 import '../notes/editor/relative_time.dart';
+import '../shared/shared_words.dart';
 
 /// The one sentence the whole status has.
 String sentenceFor(Status status, DateTime now) => switch (status.health) {
@@ -313,7 +314,7 @@ String picturesTooLargeFor(int count) => count == 1
 /// What is said when the core refuses something this slice asked for.
 /// Nothing the core answered is rendered.
 String refusalSentenceFor(Failure failure) => switch (failure) {
-  Failure_SignedOut() => 'This device is no longer signed in to the account.',
+  Failure_SignedOut() => signedOut,
   Failure_AccountFull() =>
     'This account is full. Empty the trash, or remove some pictures.',
   Failure_NoHeldRow() => 'There is nothing left to retry on this record.',
@@ -322,9 +323,6 @@ String refusalSentenceFor(Failure failure) => switch (failure) {
   Failure_NoteInTrash() => 'That note is in the trash.',
   _ => 'That could not be done. Try again.',
 };
-
-/// What is said when the core itself could not be reached.
-const String coreIsGone = 'The app could not reach its own core. Try again.';
 
 /// Rows first, then the flag: an edit no pass has sealed yet, and a
 /// picture not uploaded yet, are in no row, and rows alone would call

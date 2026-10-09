@@ -1,0 +1,13 @@
+id: shared
+title: What every screen asks and says alike — the one yes-or-no question, the panel for a read that failed, and the sentences more than one slice says
+
+owns:
+  - mobile/lib/shared/**
+  - mobile/test/shared/**
+
+may_depend_on: []
+
+approved_exceptions: []
+
+doc:
+  - mobile/doc/slices/shared/shared.md

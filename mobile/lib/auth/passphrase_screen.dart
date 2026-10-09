@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../core/core_account.dart';
 import '../core/core_bindings.dart';
 import '../core/core_client.dart';
+import '../shared/confirm_step.dart';
+import '../shared/trouble_panel.dart';
 import 'secret_crossing.dart';
 import 'widgets/busy_button.dart';
 import 'widgets/refusal_text.dart';
@@ -122,28 +124,16 @@ class _PassphraseScreenState extends State<PassphraseScreen> {
   /// state a person can be in perfectly safely — so the confirmation
   /// names what changes rather than warning about loss.
   Future<void> _remove() async {
-    final said = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Remove the passphrase?'),
-        content: const Text(
+    final said = await confirmStep(
+      context,
+      title: 'Remove the passphrase?',
+      message:
           'Your recovery kit becomes the only way to connect a new '
           'device. Nothing on this device changes, and no note is '
           're-encrypted.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
+      action: 'Remove',
     );
-    if (said != true || !mounted) {
+    if (!said || !mounted) {
       return;
     }
     final current = _current.text;
@@ -228,7 +218,7 @@ class _PassphraseScreenState extends State<PassphraseScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Passphrase')),
       body: switch ((_couldNotRead, _hasOne)) {
-        (final String sentence, _) => _CouldNotRead(
+        (final String sentence, _) => TroublePanel(
           sentence: sentence,
           onRetry: _load,
         ),
@@ -365,34 +355,6 @@ class _WhatAPassphraseDoes extends StatelessWidget {
             ),
           ),
       ],
-    );
-  }
-}
-
-/// The account's state could not be read, and the way to ask again.
-class _CouldNotRead extends StatelessWidget {
-  const _CouldNotRead({required this.sentence, required this.onRetry});
-
-  final String sentence;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(sentence, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            FilledButton.tonal(
-              onPressed: onRetry,
-              child: const Text('Try again'),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

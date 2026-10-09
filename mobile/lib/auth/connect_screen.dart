@@ -3,10 +3,10 @@ import 'package:flutter/material.dart';
 import '../core/core_account.dart';
 import '../core/core_bindings.dart';
 import '../core/core_client.dart';
+import '../shared/confirm_step.dart';
 import 'secret_crossing.dart';
 import 'server_address.dart';
 import 'widgets/busy_button.dart';
-import 'widgets/confirm_step.dart';
 import 'widgets/refusal_text.dart';
 import 'widgets/secret_field.dart';
 

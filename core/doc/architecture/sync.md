@@ -863,7 +863,7 @@ to the copy made elsewhere afterwards lands on the copy in the trash
 trap:
   binds:
     - core/crates/keepclone-sync/src/fork.rs
-    - mobile/lib/notes/list/widgets/confirm_delete_forever.dart
+    - mobile/lib/notes/editor/widgets/confirm_delete_forever.dart
 ```
 
 A copy is an independent note. `behind_horizon` builds it with

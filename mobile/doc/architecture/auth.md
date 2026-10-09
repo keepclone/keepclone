@@ -181,8 +181,9 @@ Cancel, the barrier and back answer no, send nothing and keep every
 field. A yes runs the ladder: `CreateAccount`, then `Enrol` with the
 key it minted; the refusal table below has what each refusal shows.
 
-The question is `widgets/confirm_step.dart`, the one yes-or-no dialog
-of this slice, which the account and devices screens ask with too. A
+The question is `confirmStep` in `lib/shared/confirm_step.dart`, the
+one yes-or-no dialog of the app, which the account, devices and
+passphrase screens ask with too. A
 flag set before the dialog is built makes a second tap in the same
 frame ask nothing, for the reason `_leaving` exists below: the barrier
 is a frame late, and two yeses would be two accounts.

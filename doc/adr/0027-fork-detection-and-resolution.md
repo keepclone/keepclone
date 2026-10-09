@@ -66,7 +66,7 @@ binds:
   - core/crates/keepclone-sync/src/fork.rs
   - core/crates/keepclone-core/src/account/copies.rs
   - mobile/lib/sync/copy_review_screen.dart
-  - mobile/lib/notes/list/widgets/confirm_delete_forever.dart
+  - mobile/lib/notes/editor/widgets/confirm_delete_forever.dart
   - doc/architecture/sync-loop.md
 detail:
   - doc/architecture.md

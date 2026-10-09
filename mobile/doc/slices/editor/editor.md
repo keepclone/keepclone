@@ -93,10 +93,15 @@ its "Last synced …" says time through `relative_time.dart`, the words
 the more sheet's "Edited …" and "Deleted …" say it in — so the edge
 runs one way.
 
-`labels`, through `open_label_sheet.dart` and nothing under it: a
-label chip and the more sheet's `Labels` open the batch bar's label
-sheet over the one note. The sheet is `labels`', and it reaches
-nothing of the editor back.
+`labels`, through `open_label_sheet.dart` and `label_words.dart` and
+nothing under them: a label chip and the more sheet's `Labels` open
+the batch bar's label sheet over the one note, and the `#` picker says
+a refused create in the labels' own words. The sheet is `labels`', and
+it reaches nothing of the editor back.
+
+`shared`, through the one question — the trash's and the delete
+forever's, which the list asks too and so lives here — the panel
+before the first draw, and the shared sentences.
 
 `colour`, through the palette and its sheet: the screen is drawn on
 the note's colour as the palette paints it, its controls wear the

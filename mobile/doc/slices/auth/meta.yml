@@ -16,6 +16,17 @@ may_depend_on:
       key, no HTTP call and no rule about the enrolment ladder lives in
       this slice.
 
+  - slice: shared
+    via:
+      - mobile/lib/shared/**
+    why: >
+      Every question before an account step that cannot be taken back
+      — a new account, signing out, a device or a key removed, the
+      passphrase removed — asks through the one `confirmStep`, and the
+      devices and passphrase screens show the one panel when their read
+      failed. The words of each question stay here; `shared` spells no
+      account sentence but the signed-out one.
+
 approved_exceptions: []
 
 doc:

@@ -54,6 +54,7 @@ may_depend_on:
       - mobile/lib/notes/editor/note_editor_screen.dart
       - mobile/lib/notes/editor/widgets/say_why_disabled.dart
       - mobile/lib/notes/editor/widgets/confirm_trash.dart
+      - mobile/lib/notes/editor/widgets/confirm_delete_forever.dart
     why: >
       A card and the plus both push the editor, which is what a route
       is; the port is the screen and nothing under it. The drawer's
@@ -62,7 +63,9 @@ may_depend_on:
       same words written twice. The third is the question asked before
       notes go to the trash, which the batch bar and the editor's more
       sheet ask in the same words; it lives in the editor because this
-      edge already runs that way.
+      edge already runs that way. The fourth is the question asked
+      before one trashed note is deleted forever, which the trash and
+      the editor ask alike, there for the same reason.
 
   - slice: labels
     via:
@@ -89,6 +92,15 @@ may_depend_on:
       with a tile; the screen mounts what those tiles reach. The packing
       lives in `pictures` because the editor and the card share it, and
       `pictures` reaches nothing of the list back.
+
+  - slice: shared
+    via:
+      - mobile/lib/shared/**
+    why: >
+      Emptying the trash asks through the one `confirmStep`, the list
+      shows the one panel when its view or its settings could not be
+      read, and a core that did not answer or a device signed out is
+      said in the shared words.
 
 approved_exceptions: []
 

@@ -87,7 +87,8 @@ alternatives:
 binds:
   - mobile/lib/notes/list/notes_list_screen.dart
   - mobile/lib/notes/list/trash_actions.dart
-  - mobile/lib/notes/list/widgets/confirm_delete_forever.dart
+  - mobile/lib/notes/editor/widgets/confirm_delete_forever.dart
+  - mobile/lib/notes/list/widgets/confirm_empty_trash.dart
   - core/crates/keepclone-core/src/application/**
   - core/crates/keepclone-sync/src/apply.rs
   - core/crates/keepclone-sync/src/fork.rs

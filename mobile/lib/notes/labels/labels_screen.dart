@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import '../../core/core_bindings.dart';
 import '../../core/core_client.dart';
 import '../../core/core_notes.dart';
+import '../../shared/shared_words.dart';
+import '../../shared/trouble_panel.dart';
+import 'label_words.dart';
 import 'widgets/confirm_label_delete.dart';
 import 'widgets/label_rows.dart';
 
@@ -131,7 +134,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
       if (_outdatesTheRow(refused.failure)) await _forget();
       return false;
     } on Object {
-      _say(_coreIsGone);
+      _say(coreIsGone);
       return false;
     }
     await _read();
@@ -197,18 +200,18 @@ class _LabelsScreenState extends State<LabelsScreen> {
     await _write(() => widget.core.purgeLabel(label.id));
   });
 
-  /// One sentence per refusal, written here. Nothing the core answered
+  /// One sentence per refusal, chosen here. Nothing the core answered
   /// — not the name a `LabelNameInUse` carries — is rendered; a name in
   /// use is named by what the person typed, which is their own text, as
   /// the old client named it.
   String _sentenceFor(Failure failure, {String? typed}) => switch (failure) {
-    Failure_LabelNameEmpty() => 'A label needs a name.',
-    Failure_LabelNameInUse() when typed != null => '"$typed" already exists',
+    Failure_LabelNameEmpty() => labelNeedsName,
+    Failure_LabelNameInUse() when typed != null => labelNameInUse(typed),
     Failure_LabelNameInUse() => 'There is already a label with that name.',
-    Failure_NoSuchLabel() => 'That label is no longer there.',
+    Failure_NoSuchLabel() => labelIsGone,
     Failure_LabelNotInTrash() => 'Restored on another device — not deleted.',
-    Failure_SignedOut() => 'This device is no longer signed in to the account.',
-    _ => 'Your labels could not be changed. Try again.',
+    Failure_SignedOut() => signedOut,
+    _ => labelsNotChanged,
   };
 
   void _say(String sentence) {
@@ -228,7 +231,10 @@ class _LabelsScreenState extends State<LabelsScreen> {
 
   Widget _body() {
     if (_unread) {
-      return _Trouble(onRetry: _read);
+      return TroublePanel(
+        sentence: 'Your labels could not be read. Try again.',
+        onRetry: () => unawaited(_read()),
+      );
     }
     final labels = _labels;
     if (labels == null) {
@@ -280,8 +286,6 @@ class _LabelsScreenState extends State<LabelsScreen> {
   );
 }
 
-const _coreIsGone = 'The app could not reach its own core. Try again.';
-
 /// The rows the screen draws, in the order `Labels` answered: the
 /// create row, the labels in use, and under their own heading the ones
 /// in the label trash. Split on the answer's own `trashed` field; the
@@ -329,37 +333,6 @@ class _TrashedHeading extends StatelessWidget {
     return const Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [Divider(), DeletedLabelsHeading()],
-    );
-  }
-}
-
-/// The labels could not be read: said in this screen's words, with the
-/// one thing there is to do about it.
-class _Trouble extends StatelessWidget {
-  const _Trouble({required this.onRetry});
-
-  final Future<void> Function() onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Your labels could not be read. Try again.',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: () => unawaited(onRetry()),
-              child: const Text('Try again'),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

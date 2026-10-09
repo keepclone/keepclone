@@ -22,9 +22,11 @@ lib/auth/
                              account's row and settings' row both
   secret_crossing.dart       the only file here naming either crossing
   server_address.dart        pure: what can be said about typed text
-  widgets/                   the secret field, the refusal sentences,
-                             the button that spins, and the one
-                             yes-or-no question the slice asks with
+  widgets/                   the secret field, the refusal sentences
+                             and the button that spins; the one
+                             yes-or-no question every step asks with,
+                             and the panel for a read that failed, are
+                             `shared`'s
 ```
 
 ## What it owns, and what it deliberately does not
@@ -41,9 +43,11 @@ whether typed text is an address and whether it is plain `http://` to a
 host that is not local. That is a caution about text, not a decision
 about the account — and the core has no verdict for it.
 
-## The one edge it has
+## Its edges
 
-`core`, through `mobile/lib/core/**`. Nothing here names
+`core`, through `mobile/lib/core/**`, and `shared`, through the one
+question every account step asks, the panel for a read that failed
+and the signed-out sentence. Nothing here names
 `package:keepclone_core`, opens a socket, holds a key, or reads the
 keystore: the core's `SecureStore` port does that, filled once in
 `main()`.

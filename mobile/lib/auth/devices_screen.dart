@@ -4,9 +4,10 @@ import '../core/core_account.dart';
 import '../core/core_bindings.dart';
 import '../core/core_client.dart';
 import '../core/core_notes.dart';
+import '../shared/confirm_step.dart';
+import '../shared/trouble_panel.dart';
 import 'recovery_kit_dialog.dart';
 import 'secret_crossing.dart';
-import 'widgets/confirm_step.dart';
 import 'widgets/refusal_text.dart';
 
 /// The devices on this account, and the keys that add more.
@@ -200,7 +201,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Devices')),
       body: switch ((couldNotRead, devices, keys)) {
-        (final String sentence, _, _) => _CouldNotRead(
+        (final String sentence, _, _) => TroublePanel(
           sentence: sentence,
           onRetry: _load,
         ),
@@ -367,34 +368,6 @@ class _SectionHeader extends StatelessWidget {
           const SizedBox(height: 4),
           Text(subtitle, style: theme.textTheme.bodySmall),
         ],
-      ),
-    );
-  }
-}
-
-/// The list could not be read, and the way to ask again.
-class _CouldNotRead extends StatelessWidget {
-  const _CouldNotRead({required this.sentence, required this.onRetry});
-
-  final String sentence;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(sentence, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            FilledButton.tonal(
-              onPressed: onRetry,
-              child: const Text('Try again'),
-            ),
-          ],
-        ),
       ),
     );
   }

@@ -36,13 +36,16 @@ may_depend_on:
   - slice: labels
     via:
       - mobile/lib/notes/labels/open_label_sheet.dart
+      - mobile/lib/notes/labels/label_words.dart
     why: >
       A label chip and the more sheet's `Labels` open the batch bar's
       label sheet over the one note, through the one function that
       reads and then opens it, handing it the screen's own client and a
-      run that sends each write once. The port is that function and
-      nothing under it; `labels` reaches nothing of the editor back, so
-      the edge runs one way.
+      run that sends each write once. The `#` picker creates a label
+      too, and says a refused create in the labels' own words. The
+      ports are that function and those words and nothing under them;
+      `labels` reaches nothing of the editor back, so the edge runs one
+      way.
 
   - slice: pictures
     via:
@@ -62,6 +65,16 @@ may_depend_on:
       that attaches a pick. What it sends is the note's own operations,
       `AttachPicture` and `RemoveAttachment`, through its session;
       `pictures` reaches nothing of the editor back.
+
+  - slice: shared
+    via:
+      - mobile/lib/shared/**
+    why: >
+      Trashing the note and deleting it forever ask through the one
+      `confirmStep`, the panel before the first draw is the one every
+      screen shows when its read failed, and a core that did not answer
+      or a device signed out is said in the shared words — the four
+      "…, so …" sentences built on the shared fragment.
 
 approved_exceptions: []
 

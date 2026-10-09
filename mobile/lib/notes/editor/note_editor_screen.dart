@@ -18,8 +18,11 @@ import 'package:keepclone/core/core_notes.dart';
 import 'package:keepclone/core/status_presence.dart';
 import 'package:logging/logging.dart';
 
+import '../../shared/shared_words.dart';
+import '../../shared/trouble_panel.dart';
 import '../colour/note_colour_sheet.dart';
 import '../colour/note_palette.dart';
+import '../labels/label_words.dart';
 import '../labels/open_label_sheet.dart';
 import '../pictures/picking/device_picture_picker.dart';
 import '../pictures/picking/picture_picker.dart';
@@ -31,6 +34,7 @@ import 'note_pictures.dart';
 import 'note_title_field.dart';
 import 'open_note_editor.dart';
 import 'widgets/checklist_menu.dart';
+import 'widgets/confirm_delete_forever.dart';
 import 'widgets/confirm_trash.dart';
 import 'widgets/delete_checked_items_dialog.dart';
 import 'widgets/editor_bottom_bar.dart';
@@ -320,7 +324,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// The keyboard goes, the strip closes, every sheet, menu and question
   /// open over the editor closes, and the reason is said once, with
   /// nothing over it; back is the way out. Before the first draw
-  /// [_CouldNotOpen] says it instead, with its Try again.
+  /// the [TroublePanel] says it instead, with its Try again.
   void _followTheLock() {
     if (!_editor.isOpen || !mounted) {
       return;
@@ -494,7 +498,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       _say(_pickerRefused(refusal.failure));
       return;
     } on Object {
-      _say(_coreIsGone);
+      _say(coreIsGone);
       return;
     }
     if (sentence == null) {
@@ -533,18 +537,16 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     );
   }
 
-  /// The labels screen's sentences, written here: nothing a `Failure`
-  /// carries is rendered.
+  /// What a refused create says, in the labels screen's own words:
+  /// nothing a `Failure` carries is rendered.
   static String _pickerRefused(Failure failure) => switch (failure) {
-    Failure_LabelNameEmpty() => 'A label needs a name.',
-    Failure_NoSuchLabel() => 'That label is no longer there.',
-    Failure_SignedOut() => 'This device is no longer signed in to the account.',
+    Failure_LabelNameEmpty() => labelNeedsName,
+    Failure_NoSuchLabel() => labelIsGone,
+    Failure_SignedOut() => signedOut,
     Failure_AccountFull() =>
       'This account is full. Empty the trash, or remove some pictures.',
-    _ => 'Your labels could not be changed. Try again.',
+    _ => labelsNotChanged,
   };
-
-  static const _coreIsGone = 'The app could not reach its own core. Try again.';
 
   void _say(String sentence) {
     if (!mounted) return;
@@ -683,7 +685,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         bottom: _editor.bringingPicturesIn ? const _BringingPicturesIn() : null,
       ),
       body: _couldNotOpen
-          ? _CouldNotOpen(onRetry: _open)
+          ? TroublePanel(
+              sentence: 'This note could not be opened.',
+              onRetry: () => unawaited(_open()),
+            )
           : _note(context, fill: fill, control: control),
       bottomNavigationBar: _AboveTheKeyboard(child: _strip(control)),
     );
@@ -915,7 +920,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   /// Whether the drawn note is locked: the core no longer reads it, or
-  /// would not store a write. Before the first draw [_CouldNotOpen]
+  /// would not store a write. Before the first draw the [TroublePanel]
   /// stands in for the lock, and More stays as it is.
   bool get _lockedAfterTheDraw => _editor.isOpen && _editor.unreadable;
 
@@ -1051,12 +1056,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       sentence = switch (refused.failure) {
         Failure_NoAccount() ||
         Failure_AccountNotOpen() ||
-        Failure_SignedOut() =>
-          'This device is no longer signed in to the account.',
+        Failure_SignedOut() => signedOut,
         _ => 'That note could not be restored. It is still in the trash.',
       };
     } on Object {
-      sentence = _coreIsGone;
+      sentence = coreIsGone;
     }
     messenger
       ..removeCurrentSnackBar()
@@ -1076,23 +1080,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     final route = ModalRoute.of(context);
-    final going = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Delete forever?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialog).pop(false),
-            child: const Text('Keep'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialog).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (going ?? false) {
+    if (await confirmDeleteForever(context)) {
       final answer = await _editor.deleteForever();
       if (mounted && !_closingGone) {
         if (route != null && route.isCurrent) navigator.pop();
@@ -1127,37 +1115,6 @@ class _BringingPicturesIn extends StatelessWidget
     minHeight: _height,
     semanticsLabel: 'Adding pictures',
   );
-}
-
-/// A first read that failed, in place of the note, and the one thing to
-/// do about it — the list's own answer to a read that failed.
-class _CouldNotOpen extends StatelessWidget {
-  const _CouldNotOpen({required this.onRetry});
-
-  final Future<void> Function() onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'This note could not be opened.',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: () => unawaited(onRetry()),
-              child: const Text('Try again'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 /// Lifts the strip over the keyboard.

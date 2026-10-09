@@ -1,4 +1,5 @@
 import '../../core/core_bindings.dart';
+import '../../shared/shared_words.dart';
 
 /// What a screen says when the core did not answer at all: the actor is
 /// not there, or it answered something the command cannot have
@@ -30,7 +31,7 @@ String refusalSentence(Failure failure) => switch (failure) {
   Failure_UpgradeRequired() =>
     'This app is too old for this server. Update keepclone to connect '
         'this device.',
-  Failure_SignedOut() => 'This device is no longer signed in to the account.',
+  Failure_SignedOut() => signedOut,
   Failure_AccountFull() =>
     'This account will take no more devices. Remove one from a device '
         'that is still signed in, then try again.',

@@ -18,6 +18,15 @@ may_depend_on:
       The labels are the generated values re-exported from the seam;
       nothing here keeps a second copy of them.
 
+  - slice: shared
+    via:
+      - mobile/lib/shared/**
+    why: >
+      Trashing and purging a label ask through the one `confirmStep`,
+      the labels screen shows the one panel when its read failed, and a
+      core that did not answer or a device signed out is said in the
+      shared words.
+
 approved_exceptions: []
 
 doc:
