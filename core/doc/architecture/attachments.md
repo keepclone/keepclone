@@ -481,13 +481,17 @@ and the picture is then drawn without a second download. Bytes that do
 not hash are kept nowhere and the address is refused for the rest of the
 process. A 404 is "not yet" and starts a wait that doubles from two
 seconds to four minutes; a 410 is remembered as deleted. **A body that
-stalled after its headers** (`Unreachable::AfterHeaders`) ends the pass
-as unreachable and puts that address off for a wait of its own, four
-minutes doubling to an hour, in which neither a pass nor a drawing asks
-for it ([below](#a-stalled-downloads-put-off-has-to-outlast-the-stall)).
-No headers at all is about the route, and puts nothing off. A person's
-*Sync now* ends both waits and keeps their length; a refused address
-is no wait, and stays refused.
+stalled after its headers** (`Unreachable::AfterHeaders`) puts that
+address off for a wait of its own, four minutes doubling to an hour, in
+which neither a pass nor a drawing asks for it
+([below](#a-stalled-downloads-put-off-has-to-outlast-the-stall)). The
+server answered, so the stall is the picture's and not the device's
+(ADR-0032, 2026-10-06): the pass goes on to its next download and ends
+`Completed`, which the status reads as neither offline nor failed. A
+drawing's own download of it is still refused as unreachable. No
+headers at all is about the route: it ends the pass unreachable and
+puts nothing off. A person's *Sync now* ends both waits and keeps their
+length; a refused address is no wait, and stays refused.
 
 **The pass is steps, with the network between them.** Its first step
 is the free and its walk, one transaction, and the first request; each
@@ -619,7 +623,8 @@ trap:
 ```
 
 A download whose body stalls costs the pass the picture's whole bound,
-2 minutes, before it gives up, and the next transfer is due 5 s after
+2 minutes, before it gives up. That spends the pass's budget, so the
+pass ends `Completed` after it, and the next transfer is due 5 s after
 the last one *started*: it is due the moment the stalled pass ends. A
 put-off shorter than the stall is over before the next pass, and the
 picture is asked for again at once, in 2-minute chunks. So a stall has

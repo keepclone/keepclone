@@ -7,11 +7,10 @@ status: accepted
 built: partial
 built_note: >-
   of the 2026-10-06 revision only Sync now's tries are built: the
-  headline still reads only what this device owes the server, a stall
-  still reads as offline (B149), and the sync screen and the note's
-  picture tile do not say what is missing or offer a retry, nor does
-  the Sync now button show busy while the status reports activity
-  (F153)
+  headline still reads only what this device owes the server, and the
+  sync screen and the note's picture tile do not say what is missing or
+  offer a retry, nor does the Sync now button show busy while the
+  status reports activity (F153)
 decided: 2026-08-19
 revised: [2026-09-14, 2026-09-16, 2026-09-24, 2026-09-26, 2026-10-06, 2026-10-07]
 rationale:

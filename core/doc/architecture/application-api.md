@@ -1392,6 +1392,8 @@ transfer ends:                               failed   offline
   Completed, an upload rejected (400, 403)   yes      no
   Completed, a 413 / a 507 / a download
     404, 410 or bad hash                     no       no
+  Completed, a download whose body stalled
+    after its headers                        no       no
   Completed, nothing rejected                no       no
   Completed at its budget, pictures still
     owed                                     no       no
@@ -1415,7 +1417,11 @@ offline on no evidence. The cost is a beat: a transfer that found the server
 unreachable keeps "offline" standing after the record pass reconnects,
 until the next transfer runs. A 413 does not count because it is
 permanent and said on the picture: a status failing over it would offer
-a sync that moves nothing. A full account is its own broken state.
+a sync that moves nothing. A full account is its own broken state. A
+download whose body stalled moves neither axis: the server answered,
+so the trouble is that picture's (ADR-0032, 2026-10-06); it waits out
+its put-off, and the screen's line of pictures not on this device
+counts it.
 
 **A picture refused as too large is named, and moves no axis.** Its note
 synced, so

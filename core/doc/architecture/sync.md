@@ -306,6 +306,10 @@ and the pass goes on (`SyncEngine::storage_answered`). `Unreachable`
 ends the pass as offline: no route, a refused connection, a body cut
 off, or a request bound that expired
 ([below](#every-request-is-bounded-by-phase-or-a-silent-server-holds-its-pass)).
+The one exception is a picture's download whose body stalled after its
+headers: the server answered, so the transfer puts that picture off
+and goes on, and nothing reads offline
+([`attachments.md`](attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)).
 Only 426 and 401 are classified for every caller; the rest belongs to
 the endpoint, because a blob reads four of those statuses differently
 ([`attachments.md`](attachments.md#a-507-is-not-a-5xx)).
@@ -1332,7 +1336,9 @@ picture goes again, and the backend refuses bytes that do not hash to
 their address, so a cut `PUT` stores nothing partial. `Unreachable`
 says which side of the headers it failed on: `AfterHeaders` is a server
 that answered, which is why a download whose body stalled puts its
-address off ([`attachments.md`](attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)).
+address off and ends no transfer as offline, where an upload's or a
+delete's lost body still does
+([`attachments.md`](attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)).
 
 **An upload's bound grows with its bytes.** A fixed 2 minutes is 10 MiB
 at about 85 kB/s: on a slower link such a picture never finishes, and
