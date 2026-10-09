@@ -578,6 +578,168 @@ fn a_line_indexed_operation_against_a_moved_view_is_refused_by_name() {
     );
 }
 
+/// Every operation that names a line or a gap, each on the second row.
+fn every_line_operation() -> [Operation; 7] {
+    [
+        Operation::JoinWithPrevious { line: 1 },
+        Operation::SetHeading {
+            line: 1,
+            heading: Heading::One,
+        },
+        Operation::SetChecked {
+            line: 1,
+            checked: true,
+        },
+        Operation::Indent { line: 1 },
+        Operation::Outdent { line: 1 },
+        Operation::Drag { line: 1, gap: 0 },
+        Operation::DeleteLine { line: 1 },
+    ]
+}
+
+/// Another device renaming the note: a change to the title alone.
+fn renamed() -> NoteOperation {
+    NoteOperation::TitleInsert {
+        at: 0,
+        text: "Groceries".to_owned(),
+    }
+}
+
+/// A title change cannot have moved a body line, so the line a tap
+/// names is still the line the person saw.
+#[test]
+fn a_tick_against_a_view_older_than_a_title_change_lands_on_its_line() {
+    let (mut window, drawn) = checklist();
+    window.lands([renamed()]);
+    assert!(window.view() > drawn, "the rename is unseen");
+
+    let ticked = window.edit(
+        drawn,
+        Operation::SetChecked {
+            line: 1,
+            checked: true,
+        },
+    );
+
+    assert!(matches!(ticked, Reply::Edited { .. }), "{ticked:?}");
+    let note = window.note();
+    let checked: Vec<bool> =
+        note.lines.iter().map(|line| line.checked).collect();
+    assert_eq!(checked, [false, true]);
+}
+
+/// Only a body change the named view has not seen refuses: one the shell
+/// read and drew is part of the lines the tap counts in, even while the
+/// core still keeps it.
+#[test]
+fn a_tick_after_a_redrawn_body_change_and_a_rename_lands_on_its_line() {
+    let (mut window, _) = checklist();
+    window.lands([insert(9, "!")]);
+    let redrawn = window.view();
+    window.lands([renamed()]);
+    assert!(window.view() > redrawn, "the rename is unseen");
+
+    let ticked = window.edit(
+        redrawn,
+        Operation::SetChecked {
+            line: 1,
+            checked: true,
+        },
+    );
+
+    assert!(matches!(ticked, Reply::Edited { .. }), "{ticked:?}");
+    let note = window.note();
+    let checked: Vec<bool> =
+        note.lines.iter().map(|line| line.checked).collect();
+    assert_eq!(checked, [false, true]);
+}
+
+/// The backspace at a checklist row's start is a line command, and it is
+/// typing: refusing it would lose the keystroke.
+#[test]
+fn a_row_start_backspace_against_a_view_older_than_a_title_change_joins() {
+    let (mut current, view) = checklist();
+    current.edit(view, Operation::JoinWithPrevious { line: 1 });
+    let (mut window, drawn) = checklist();
+    window.lands([renamed()]);
+
+    let joined = window.edit(drawn, Operation::JoinWithPrevious { line: 1 });
+
+    assert!(matches!(joined, Reply::Edited { .. }), "{joined:?}");
+    assert_eq!(window.body(), current.body());
+    assert_eq!(window.body(), "MilkNext");
+}
+
+/// Every line operation, not only the two a person meets most.
+#[test]
+fn every_line_operation_passes_a_change_to_the_title_alone() {
+    for operation in every_line_operation() {
+        let (mut window, drawn) = checklist();
+        window.lands([renamed()]);
+
+        let reply = window.edit(drawn, operation.clone());
+
+        assert!(
+            matches!(reply, Reply::Edited { .. }),
+            "{operation:?}: {reply:?}"
+        );
+    }
+}
+
+/// A body change may have moved the named line, and a title change
+/// beside it, before or after, does not make it safe to read.
+#[test]
+fn a_body_change_refuses_every_line_operation_whatever_the_title_did() {
+    let body = || insert(0, "oat ");
+    for landed in [[renamed(), body()], [body(), renamed()]] {
+        let (mut window, drawn) = checklist();
+        for change in landed {
+            window.lands([change]);
+        }
+        let before = window.note();
+
+        for operation in every_line_operation() {
+            let refused = window.edit(drawn, operation.clone());
+
+            assert!(
+                matches!(
+                    refusal(&refused),
+                    Failure::ViewOutOfDate { view, .. } if *view == drawn
+                ),
+                "{operation:?}: {refused:?}"
+            );
+        }
+        assert_eq!(window.note(), before, "nothing was written");
+    }
+}
+
+/// What a line operation let through wrote is unseen, and the title
+/// change it passed is still in the log: a title keystroke named against
+/// the same view lands where it was typed.
+#[test]
+fn a_title_keystroke_after_a_line_operation_let_through_lands_as_typed() {
+    let mut window = Window::of("Milk\nNext", "Shop");
+    window.typed(Operation::ShowCheckboxes);
+    let drawn = window.view();
+    window.lands([NoteOperation::TitleInsert {
+        at: 0,
+        text: "The ".to_owned(),
+    }]);
+
+    window.edit(drawn, Operation::JoinWithPrevious { line: 1 });
+    window.edit(
+        drawn,
+        Operation::TitleInsert {
+            at: 4,
+            text: "!".to_owned(),
+        },
+    );
+
+    let note = window.note();
+    assert_eq!(body_of(&note), "MilkNext");
+    assert_eq!(note.title, "The Shop!");
+}
+
 /// Row 21: an operation that names no position never refuses under a
 /// view the core holds, whatever has landed.
 #[test]

@@ -1110,9 +1110,13 @@ Every `at`, `end` and `caret` indexes the text the shell last drew — plus
 every operation it has sent since — and **not** the document as it
 stands. The core rebases it through what has landed since. `Note` answers
 the view it hands over, an `Edit` and a `HoldCaret` name the view they
-were computed against, and one naming a view the core no longer holds —
-or one indexed by a line, which cannot be rebased — is `ViewOutOfDate`,
-with nothing written. There is no retry: the shell reads the note again.
+were computed against, and one naming a view the core no longer holds is
+`ViewOutOfDate`, with nothing written. So is one indexed by a line or a
+gap when the body changed since its view: a line number cannot be
+rebased. A change to the title alone moves no line and lets it through.
+The backspace at a checklist row's start is such an operation, so a
+keystroke can be refused this way. There is no retry: the shell reads
+the note again.
 
 These rules are a decision on record
 ([ADR-0043](../../../doc/adr/0043-an-edit-is-counted-in-the-note-the-app-showed.md)),

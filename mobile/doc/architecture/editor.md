@@ -277,10 +277,13 @@ in it.
   was typed is not lost with it: where the note did not move under the
   typing, the read's view carries it in again, once ("Typing refused
   for its view is sent again where the note did not move", below). A
-  line- or gap-indexed operation — a tick, a heading, a drag — against a
-  moved view takes the same refusal and only the read: the core holds
-  no copy of the text this shell drew, so a line number computed
-  against it cannot be rebased, and no keystroke is ever line-indexed.
+  line- or gap-indexed operation — a tick, a heading, a drag, the
+  backspace at a checklist row's start — against a view the body moved
+  since takes the same refusal and only the read: the core holds no copy
+  of the text this shell drew, so a line number computed against it
+  cannot be rebased. A change to the title alone moves no line, and the
+  operation goes through. The row-start backspace is not typed text, so
+  it is not sent again and that keystroke is lost.
 
 **What this does not close** is a *content* divergence rather than a
 moved offset. A return on a line holding only a list marker deletes the
@@ -1414,9 +1417,10 @@ read in and the rows are drawn again (a pass runs while the app is open).
 Sent with the view shown at the drop, the core would take the old
 numbers as current and move whatever row now stands there. So the drop,
 and a sideways release, name the view the drag was lifted in
-(`OpenNoteEditor.shownView`, read at the lift): a moved view is then
-`ViewOutOfDate`, the note is read again and the drag is lost (V9), which
-is the honest outcome. A handle's semantic actions name the view their
+(`OpenNoteEditor.shownView`, read at the lift): a body changed since
+then is `ViewOutOfDate`, the note is read again and the drag is lost
+(V9), which is the honest outcome. A change to the title alone moves no
+row, and the drop goes through. A handle's semantic actions name the view their
 row was built from, for the same reason.
 
 **The view does not cover this device's own return.** A return typed

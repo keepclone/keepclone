@@ -203,6 +203,12 @@ impl ViewLog {
         })
     }
 
+    /// Whether the body changed after `view`, which is what may have moved
+    /// a line an operation names by its number.
+    fn body_changed_after(&self, view: u32) -> bool {
+        self.after(view, TextField::Body).next().is_some()
+    }
+
     /// The deltas of `field` an operation computed against `view` has to
     /// pass through, oldest first.
     fn after(
@@ -260,11 +266,13 @@ fn map_offset(delta: &[TextEdit], at: usize, anchoring: Anchoring) -> usize {
 /// because it needs the document ([`Anchoring`]); a return and every
 /// other position keep their own.
 ///
-/// **An operation indexed by a line or a gap is refused** (D1): the core
-/// holds no copy of the text the shell drew, so a line number computed
-/// against it cannot be rebased, and ticking the wrong row silently is
-/// the anomaly this exists to remove. Only buttons are line-indexed, so
-/// no keystroke can meet it.
+/// **An operation indexed by a line or a gap is refused when the body
+/// changed after `view`** (D1): the core holds no copy of the text the
+/// shell drew, so a line number computed against it cannot be rebased,
+/// and ticking the wrong row silently is the anomaly this exists to
+/// remove. A change to the title alone moves no line, so it lets the
+/// operation through untouched. The backspace at a checklist row's start
+/// is one of these, the one keystroke that can meet the refusal.
 pub(super) fn rebase_operation(
     log: &ViewLog,
     view: u32,
@@ -316,8 +324,14 @@ pub(super) fn rebase_operation(
         | Op::Indent { .. }
         | Op::Outdent { .. }
         | Op::Drag { .. }
-        | Op::DeleteLine { .. } => return Err(ViewIsStale),
-        positionless => positionless,
+        | Op::DeleteLine { .. }
+            if log.body_changed_after(view) =>
+        {
+            return Err(ViewIsStale);
+        }
+        // An operation naming no position, and a line operation no body
+        // change stands between.
+        untouched => untouched,
     };
     Ok((rebased, tie))
 }

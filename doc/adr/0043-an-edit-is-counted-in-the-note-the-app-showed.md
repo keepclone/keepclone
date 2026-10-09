@@ -189,9 +189,7 @@ drew. In each case a guess would tick the wrong item or put the
 person's words inside someone else's. A refusal writes nothing, and the
 app reads the note again.
 
-How wide "may have moved" is belongs to the core. Today any unseen
-change refuses a line-numbered edit; a change to the title alone could
-be let through without breaking this rule.
+How wide "may have moved" is belongs to the core.
 
 ## Why a number is never given out twice
 
