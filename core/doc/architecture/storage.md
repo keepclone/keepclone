@@ -287,8 +287,27 @@ OR REPLACE` would fire no delete trigger either.
 the transaction that read them (`note_index.rs`): the row is decoded
 once, counted, and the entry and its addresses written together. An
 entry whose JSON does not parse is a miss. So a write costs one later
-decode, and an empty index — a sign-in, a cleared account, the step
-arriving on an existing file — one walk that decodes every note once.
+decode, and an index empty over notes the device holds one walk that
+decodes every note once. That happens after a step that empties the
+index, which a change to `Note`'s shape requires (below), and on a disk
+too full to write entries, where every walk decodes its misses again.
+A sign-in, an enrolment and a rejoin do not: their notes arrive a page
+at a time, and each step's status fills that page's entries. In the
+app the first walker is `Start`, whose trash sweep reads every note.
+
+**A walk that meets many misses decodes them on worker threads, and
+only the owner touches the file** (`fill_misses`). From 32 misses on, the
+rows are read on the owner's connection 256 at a time, decoded into
+notes and their entries' JSON on one thread per core, and the entries
+written back on the owner, in the walk's transaction, in the order one
+at a time writes them. A worker holds bytes and returns a note; it
+never sees a connection, so ADR-0038's one writer holds. A fill stops
+at the miss one at a time stops at, with its error, so the rules below
+are the same on both paths. The browser build has no threads without
+shared memory, which this project does not build, so it compiles only
+the one-at-a-time fill: a cold `Start` at 10,000 notes costs it what it
+costs a single core. Below 32 misses — a keystroke's walk meets one or
+none — starting threads costs more than it saves.
 
 **A fill the file refuses fails no read.** The decode is the answer
 and the entry only spares the next reader one, so a phone whose disk

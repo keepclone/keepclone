@@ -766,13 +766,18 @@ page a pull applied do not.
 Notes view, two views open, release, host, ms (median of 5; decodes;
 nothing owed / one picture owed):
                       N = 1,000                 N = 10,000
-  first OpenView      145-163 (1000)            1481-1700 (10000)
-  second OpenView     3.9-4.3 (0)               44-52 (0)
-  Status              0.2-0.3 (0)               2.0-2.9 (0)
-  SetPinned, closed   4.3-5.2 (4)               34-43 (4)
-  steady Edit, open   0.7-1.0 (0)               3.1-4.0 (0)
-  SyncPass, open      4.7-6.2 (0)               53-65 (0)
-host load (uptime) 2-4 beside each run; taken by what_a_view_costs_at_scale
+  over an emptied index, on a database of its own:
+  first Start         29-34 (1000)              385-425 (10000)
+  OpenView after it   4.4-5.1 (0)               49-56 (0)
+  then, with no Start before it:
+  first OpenView      28-33 (1000)              351-401 (10000)
+  second OpenView     3.3-4.3 (0)               38-48 (0)
+  Status              0.2-0.3 (0)               2.0-4.3 (0)
+  SetPinned, closed   3.8-4.1 (4)               34-38 (4)
+  steady Edit, open   0.7-0.8 (0)               3.0-3.3 (0)
+  SyncPass, open      4.4-4.9 (0)               52-55 (0)
+host load (uptime) 2-6 beside each run, 12 cores; taken by
+what_a_view_costs_at_scale
 ```
 
 What is left of a steady keystroke at 10,000 is the write (0.4 ms),
@@ -784,9 +789,17 @@ answers (about 2 ms), and the three picture answers, which are queries
 after them by a walk of every note for its trash stamp, 31-37 ms at
 10,000 ("The trash keeps a note seven days").
 
-The first view after an empty index — a new file, a sign-in, cleared
-account data — decodes every note once and writes its entry; every
-later one decodes only what was written since.
+**The first walk over an emptied index decodes every note once** and
+writes its entry; every later one decodes only what was written since.
+The index is empty over held notes after a step that empties it, and
+on a disk too full to write it (`storage.md`, "A derived table is
+invalidated by the database, never by its writers"); a sign-in fills it
+a page at a time. In the app that first walk is `Start`'s trash sweep,
+so the start screen waits for it and the `OpenView` after it reads
+entries. Its misses are decoded on every core: a first `Start` at
+10,000 notes costs about 0.4 s on the host. One core takes about 1.5 s
+for the same walk, and that is what the browser build pays, since it
+decodes one note at a time.
 
 ## A list command on an open note is an undo step
 
