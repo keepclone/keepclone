@@ -129,6 +129,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 .collect(),
             stalled_pictures: missing.stalled.into_iter().collect(),
             last_stall_at: missing.last_stall_at,
+            notes_with_pictures_not_stored: missing
+                .notes_not_stored
+                .into_iter()
+                .collect(),
         })
     }
 

@@ -279,9 +279,11 @@ attachments_not_on_device() -> usize:
   reads the open note from the kept copy")
 missing_attachments() -> AttachmentsNotOnDevice:
   the same pictures by address, the notes naming them, the ones whose
-  last download stalled and when the latest did: the count's one read
-  and the engine's memory, what the status's three fields beside the
-  count are filled from (application-api.md, "The status")
+  last download stalled and when the latest did, and the ones the
+  account answered "not stored" with the notes naming them: the
+  count's one read and the engine's memory, what the status's four
+  fields beside the count are filled from (application-api.md, "The
+  status")
 end_picture_wait(address):
   one picture's waits ended, a 404's and a stall's, keeping their
   length: a person's tap on its tile (TryPictureAgain); every other
@@ -354,7 +356,7 @@ sentence of its own: nothing a person does brings it, and ADR-0032
 (r2026-10-06) leaves a picture that can never arrive to its tile, which
 ADR-0014 does not draw. A picture the account has not answered deleted
 stays counted, one whose download answered "not stored yet" included:
-this device cannot tell that from a picture on its way ([below](#a-picture-that-never-reaches-the-account-keeps-other-devices-off-synced)).
+this device cannot tell that from a picture on its way ([below](#a-picture-never-stored-keeps-synced-off-for-good)).
 
 **A picture whose bytes did not hash is left out the same way**, for
 the rest of the process: the engine refuses the address
@@ -382,7 +384,7 @@ not do this itself: on a phone the full copy downloads every picture,
 so a deletion is learnt by a pass nothing on screen asked, and a tile
 that failed once never asks again.
 
-### A picture that never reaches the account keeps other devices off synced
+### A picture never stored keeps "synced" off for good
 
 ```yaml
 trap:
@@ -390,6 +392,7 @@ trap:
     - core/crates/keepclone-sync/src/blobs.rs
     - core/crates/keepclone-sync/src/engine.rs
     - core/crates/keepclone-sync/src/transfer.rs
+    - core/crates/keepclone-core/src/application/status.rs
 ```
 
 A 404 on a download is "not yet, never gone" (ADR-0014 §6), so a
@@ -397,32 +400,48 @@ device cannot tell a picture still on another device's uplink from one
 that will never come. Both stay counted, their notes listed on the sync
 screen, and the screen's headline stays off "Everything is synced"
 (ADR-0032's 2026-10-06 revision) — for good, for the second kind. Two
-ordinary cases are that kind:
+cases are that kind:
 
 ```yaml
-too_large: phone A attaches a 30 MB photo, and the account refuses it
-           (413). A says "Too large to upload" on its tile. Phone B
-           pulls the note, is answered 404 for the picture for ever,
-           and reads "Your changes are on the server. Some pictures are
-           not on this device yet." with the note listed, never
-           "Everything is synced"; its tile is a plain grey box
-lost:      A is lost or wiped before its picture went up
+lost:      phone A attaches a photo and is lost or wiped before the
+           photo went up. The note reached the account; the photo never
+           will. The ordinary case
+too_large: phone A's photo is refused as too large (413). A says "Too
+           large for this server" on its tile and holds nothing off
+           itself. Rare: A refuses an oversized photo before it is
+           written into the note, so a 413 needs the server's limit
+           lowered below what A last read
+on_B:      phone B pulls the note, is answered 404 for the photo for
+           ever, and reads "Your changes are on the server. Some
+           pictures are not on this device yet." with the note listed,
+           never "Everything is synced"; its tile is a plain grey box
 ```
 
-This is RFC008's option a, built as it stands: true as far as the
-device knows, and no rule added. **Not a defect to fix here by a
-count of waits**: a 404 that has reached its longest wait some number
-of times is still "not yet" to every rule above, and stopping the count
-there would drop a slow uploader behind it from the headline too early.
+This is RFC008's answer: option a, true as far as the device knows,
+and **the person is told it and given the way out**. The engine keeps
+which pictures the account answered "not stored" the last time they
+were asked for — a wait that has grown, which only that answer writes
+(`wait_longer`) — and the status names their notes
+(`notes_with_pictures_not_stored`). The sync screen's card for such a
+note says the device that added the picture has not uploaded it, and
+that if that device is gone, deleting the picture in the note is the
+way out; the note's grey tile opens the viewer, whose Delete does it.
+A lost device has no other answer: the server cannot know which
+pictures a note names, so only a person can say the picture is not
+coming. A note naming a stalled picture is left out of that list, since
+a stall shows the account holds the picture and the stall's line is
+what the screen says. The list is memory, as the waits are: a restarted
+device names no note until the account answers again.
+
+**Not a defect to fix here by a count of waits**: a 404 that has
+reached its longest wait some number of times is still "not yet" to
+every rule above, and stopping the count there would drop a slow
+uploader behind it from the headline too early.
 `application_transfer.rs`'s
 `a_picture_never_stored_stays_counted_after_the_longest_waits` keeps a
 picture answered 404 through ten longest waits counted and its note
-listed, so a change that drops it turns that test red rather than
-landing silently. What would close the gap is the attaching device
-writing "refused as too large" into the note's entry for that picture,
-so every device reads it and leaves the picture out as it leaves out a
-deletion — a note-format change of its own, which covers too-large and
-not a lost device.
+listed as not stored, so a change that drops it turns that test red
+rather than landing silently.
 
 ### The list a card draws is not the note's list
 

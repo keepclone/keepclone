@@ -108,13 +108,14 @@ impl From<Undelivered> for UndeliveredAttachments {
 
 /// The pictures the notes name that can still arrive on this device, and
 /// what a sync screen says of them, read in one go: the count, the notes
-/// to list, the ones whose download stalled and when the latest did.
+/// to list, the ones whose download stalled and when the latest did, and
+/// the ones the account answered "not stored" and their notes.
 ///
 /// A picture that can never arrive is in none of it — the account
 /// answered it deleted and this device holds no bytes, or its bytes did
 /// not hash in this process — and one the account answered "not stored
-/// yet" is in all of it: this device cannot tell that from one on its way
-/// (ADR-0014 §6).
+/// yet" is counted and listed: this device cannot tell that from one on
+/// its way (ADR-0014 §6).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AttachmentsNotOnDevice {
     /// Every such picture, by address.
@@ -125,6 +126,13 @@ pub struct AttachmentsNotOnDevice {
     pub stalled: BTreeSet<String>,
     /// When the latest of [`Self::stalled`] stalled, in Unix millis.
     pub last_stall_at: Option<i64>,
+    /// Those the account answered "not stored" the last time they were
+    /// asked for, none of them stalled: the device that added each has
+    /// not uploaded it, and may never.
+    pub not_stored: BTreeSet<String>,
+    /// Every note naming one of [`Self::not_stored`] and no stalled
+    /// picture, by id.
+    pub notes_not_stored: BTreeSet<String>,
 }
 
 impl From<BlobsNotOnDevice> for AttachmentsNotOnDevice {
@@ -134,6 +142,8 @@ impl From<BlobsNotOnDevice> for AttachmentsNotOnDevice {
             notes: missing.notes,
             stalled: missing.stalled,
             last_stall_at: missing.last_stall_at,
+            not_stored: missing.not_stored,
+            notes_not_stored: missing.notes_not_stored,
         }
     }
 }

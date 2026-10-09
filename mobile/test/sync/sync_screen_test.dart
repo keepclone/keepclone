@@ -10,6 +10,7 @@ import 'package:keepclone/sync/copy_review_screen.dart';
 import 'package:keepclone/sync/copy_words.dart';
 import 'package:keepclone/sync/sync_presence.dart';
 import 'package:keepclone/sync/sync_screen.dart';
+import 'package:keepclone/sync/widgets/row_card.dart';
 import 'package:keepclone/sync/widgets/run_covered.dart';
 
 import '../support/fake_core_client.dart';
@@ -717,6 +718,55 @@ void main() {
       expect(find.text('Not downloaded yet.'), findsNWidgets(2));
     });
 
+    testWidgets('a note whose picture the server does not hold says who '
+        'has not uploaded it and the way out; the others say not '
+        'downloaded yet', (tester) async {
+      final world = _World(
+        status: aStatus(
+          lastSyncedAt: 1,
+          attachmentsNotOnDevice: 2,
+          notesWithPicturesNotOnDevice: const ['1a2b3c4d5e', 'f6e5d4c3b2'],
+          notesWithPicturesNotStored: const ['f6e5d4c3b2'],
+        ),
+      );
+
+      await world.pump(tester);
+
+      final notStored = find.descendant(
+        of: find.ancestor(
+          of: find.text('Note · f6e5d4c3'),
+          matching: find.byType(RowCard),
+        ),
+        matching: find.text(_notStored),
+      );
+      expect(notStored, findsOneWidget);
+      expect(find.text(_notStored), findsOneWidget);
+      expect(find.text('Not downloaded yet.'), findsOneWidget);
+      expect(find.text(_picturesNotHere), findsOneWidget);
+      expect(find.text('Everything is synced'), findsNothing);
+    });
+
+    testWidgets('once the picture lands, its note leaves the section with '
+        'its sentence', (tester) async {
+      final world = _World(
+        status: aStatus(
+          lastSyncedAt: 1,
+          attachmentsNotOnDevice: 1,
+          notesWithPicturesNotOnDevice: const ['f6e5d4c3b2'],
+          notesWithPicturesNotStored: const ['f6e5d4c3b2'],
+        ),
+      );
+      await world.pump(tester);
+      expect(find.text(_notStored), findsOneWidget);
+
+      world.status = aStatus(lastSyncedAt: 1);
+      await world.presence.readStatus();
+      await tester.pump();
+
+      expect(find.text(_notStored), findsNothing);
+      expect(find.text('Everything is synced'), findsOneWidget);
+    });
+
     testWidgets('with none, there is no such section', (tester) async {
       final world = _World(status: missing(notes: const [], count: 0));
 
@@ -903,6 +953,10 @@ const _picturesNotHere =
 const _failedReason =
     'The connection stopped while they were downloading. They will '
     'download when the connection is better.';
+
+const _notStored =
+    'Not uploaded by the device that added it. If that device is gone, '
+    'delete the picture in the note.';
 
 const _changesWaiting = 'Changes made here have not reached the server yet.';
 

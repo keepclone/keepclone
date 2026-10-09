@@ -165,6 +165,24 @@ const String picturesMissingHeading = 'Pictures not on this device yet';
 /// reason: the summary says both once.
 const String pictureMissingSentence = 'Not downloaded yet.';
 
+/// What a note says instead when the server answered that it does not
+/// hold one of its pictures (RFC008): the reason, and the way out for a
+/// picture whose device is gone, since then it never comes. A device
+/// cannot tell that from a device that has not uploaded it yet (ADR-0014
+/// §6), so the words say both. A note with a stalled picture keeps
+/// [pictureMissingSentence]: the core leaves it out of the list this
+/// reads.
+const String pictureNotStoredSentence =
+    'Not uploaded by the device that added it. If that device is gone, '
+    'delete the picture in the note.';
+
+/// What the card of [noteId] says, against the notes the core names as
+/// holding a picture the server does not have.
+String pictureMissingSentenceFor(String noteId, Set<String> notStored) =>
+    notStored.contains(noteId)
+    ? pictureNotStoredSentence
+    : pictureMissingSentence;
+
 /// What a full account costs, and how to free space. Every act it names
 /// frees space the server never refuses to give back (ADR-0035 §4).
 const String accountFullExplanation =

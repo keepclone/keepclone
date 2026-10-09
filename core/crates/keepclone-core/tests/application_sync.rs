@@ -959,6 +959,33 @@ fn a_note_stays_listed_while_one_of_its_two_pictures_is_still_owed() {
     assert!(owed(&mut shell).is_empty());
 }
 
+/// RFC008: on the device that attached it, a picture the account refused
+/// as too large holds nothing the headline reads (ADR-0032 r2026-09-26:
+/// `queued`, the undelivered flag and the pictures not here). Its bytes
+/// are here, it is not owed, and it is no note's "not stored": the
+/// too-large list and the tile say it.
+#[test]
+fn a_picture_refused_as_too_large_holds_no_headline_on_its_own_device() {
+    let devices = TwoDevices::new();
+    devices.server.set_max_blob_bytes(8);
+    let mut shell = devices.shell();
+    let (note_id, _) = an_open_note_with_a_picture(&mut shell);
+    devices.clock.advance(CADENCE);
+    assert_eq!(sync(&mut shell), PassOutcome::Completed);
+
+    transfer(&mut shell);
+
+    let answer = status(&mut shell);
+    assert_eq!(answer.notes_with_pictures_too_large.len(), 1);
+    assert_eq!(answer.notes_with_pictures_too_large[0].note_id, note_id);
+    assert_eq!(answer.queued, 0);
+    assert!(!answer.has_undelivered_work);
+    assert_eq!(answer.attachments_not_on_device, 0);
+    assert!(answer.notes_with_pictures_not_on_device.is_empty());
+    assert!(answer.notes_with_pictures_not_stored.is_empty());
+    assert!(answer.notes_with_pictures_owed.is_empty());
+}
+
 /// A refused picture is not on its way: it is the too-large list's,
 /// and only there.
 #[test]

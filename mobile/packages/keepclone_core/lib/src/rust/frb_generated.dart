@@ -3040,8 +3040,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Status dco_decode_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 23)
-      throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
+    if (arr.length != 24)
+      throw Exception('unexpected arr length: expect 24 but see ${arr.length}');
     return Status(
       activity: dco_decode_activity(arr[0]),
       health: dco_decode_health(arr[1]),
@@ -3068,6 +3068,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       notesWithPicturesNotOnDevice: dco_decode_list_String(arr[20]),
       stalledPictures: dco_decode_list_String(arr[21]),
       lastStallAt: dco_decode_opt_box_autoadd_i_64(arr[22]),
+      notesWithPicturesNotStored: dco_decode_list_String(arr[23]),
     );
   }
 
@@ -5181,6 +5182,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_notesWithPicturesNotOnDevice = sse_decode_list_String(deserializer);
     var var_stalledPictures = sse_decode_list_String(deserializer);
     var var_lastStallAt = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_notesWithPicturesNotStored = sse_decode_list_String(deserializer);
     return Status(
       activity: var_activity,
       health: var_health,
@@ -5205,6 +5207,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       notesWithPicturesNotOnDevice: var_notesWithPicturesNotOnDevice,
       stalledPictures: var_stalledPictures,
       lastStallAt: var_lastStallAt,
+      notesWithPicturesNotStored: var_notesWithPicturesNotStored,
     );
   }
 
@@ -7247,6 +7250,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.notesWithPicturesNotOnDevice, serializer);
     sse_encode_list_String(self.stalledPictures, serializer);
     sse_encode_opt_box_autoadd_i_64(self.lastStallAt, serializer);
+    sse_encode_list_String(self.notesWithPicturesNotStored, serializer);
   }
 
   @protected

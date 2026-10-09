@@ -988,8 +988,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// The pictures the notes on this device name that can still arrive,
-    /// the notes naming them, and which of them stalled and when: what a
-    /// sync screen says. One that can never arrive is left out — answered
+    /// the notes naming them, which of them stalled and when, and which
+    /// the account answered "not stored": what a sync screen says. One
+    /// that can never arrive is left out — answered
     /// deleted by the account with no bytes here, as a card leaves it
     /// out, or refused in this process for bytes that did not hash — so
     /// it names no note either; its tile says it.
@@ -1014,19 +1015,61 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             blobs::not_on_device,
         )?;
         missing.retain(|address, _| !self.refused_blobs.contains(address));
-        let stalls: Vec<(&String, i64)> = missing
+        Ok(self.said_of(missing))
+    }
+
+    /// What a sync screen says of `missing`, each picture with the notes
+    /// naming it: which stalled and when, and which the account answered
+    /// "not stored". From this engine's memory alone; no read.
+    ///
+    /// **A note naming a stalled picture is not one whose picture was
+    /// not stored**, whatever else it names: the stall's line is what the
+    /// screen says of it, and the stall shows the account holds that one.
+    fn said_of(
+        &self,
+        missing: BTreeMap<String, BTreeSet<String>>,
+    ) -> BlobsNotOnDevice {
+        let stalled: BTreeSet<String> = missing
             .keys()
-            .filter_map(|address| {
-                let stall = self.stalled_blobs.get(address)?;
-                Some((address, stall.stalled_at))
-            })
+            .filter(|address| self.stalled_blobs.contains_key(*address))
+            .cloned()
             .collect();
-        Ok(BlobsNotOnDevice {
-            stalled: stalls.iter().map(|(at, _)| (*at).clone()).collect(),
-            last_stall_at: stalls.iter().map(|(_, when)| *when).max(),
+        let last_stall_at = stalled
+            .iter()
+            .filter_map(|address| self.stalled_blobs.get(address))
+            .map(|stall| stall.stalled_at)
+            .max();
+        let not_stored: BTreeSet<String> = missing
+            .keys()
+            .filter(|address| self.answered_not_stored(address))
+            .cloned()
+            .collect();
+        let with_a_stall = notes_naming(&missing, &stalled);
+        let notes_not_stored = notes_naming(&missing, &not_stored)
+            .difference(&with_a_stall)
+            .cloned()
+            .collect();
+        BlobsNotOnDevice {
+            stalled,
+            last_stall_at,
+            not_stored,
+            notes_not_stored,
             notes: missing.values().flatten().cloned().collect(),
             addresses: missing.into_keys().collect(),
-        })
+        }
+    }
+
+    /// Whether the account answered "not stored" the last time `address`
+    /// was asked for: its wait has grown, which only that answer does
+    /// (`wait_longer`: a 404, or a refusal a download reads as one), and
+    /// none of its downloads stalled, which would show the account holds
+    /// it. In memory, as the waits are.
+    fn answered_not_stored(&self, address: &str) -> bool {
+        !self.stalled_blobs.contains_key(address)
+            && self
+                .wanted_blobs
+                .get(address)
+                .is_some_and(|wait| wait.waited_millis > 0)
     }
 
     /// What this device still owes the account, refused pictures
@@ -1304,6 +1347,19 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 /// Brings a record's due date forward to `now`, so the next seal takes
 /// it. A record owing nothing — `due_at` is `NULL` — is left alone, and
 /// one already due keeps the earlier date.
+/// Every note `missing` says names one of `addresses`, once each.
+fn notes_naming(
+    missing: &BTreeMap<String, BTreeSet<String>>,
+    addresses: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    addresses
+        .iter()
+        .filter_map(|address| missing.get(address))
+        .flatten()
+        .cloned()
+        .collect()
+}
+
 fn bring_due_forward(
     db: &Connection,
     record_id: &str,

@@ -361,6 +361,19 @@ void main() {
       check(picturesFailedFor(status, _now)).isEmpty();
     });
 
+    test('a note whose picture the server does not hold says who has not '
+        'uploaded it and the way out; any other says not downloaded', () {
+      const notStored = {'note-2'};
+
+      check(pictureMissingSentenceFor('note-2', notStored)).equals(
+        'Not uploaded by the device that added it. If that device is '
+        'gone, delete the picture in the note.',
+      );
+      check(
+        pictureMissingSentenceFor('note-1', notStored),
+      ).equals('Not downloaded yet.');
+    });
+
     test('something is moving only while healthy and active', () {
       check(isMoving(aStatus(activity: Activity.downloading))).isTrue();
       check(isMoving(aStatus(activity: Activity.uploading))).isTrue();

@@ -941,8 +941,11 @@ fn a_missing_picture_names_its_note_and_its_stall_and_moves_no_axis() {
 
 /// RFC008, option a: a picture the account never stores is "not yet"
 /// for as long as it is asked (ADR-0014 §6), so its note stays listed
-/// and the picture counted however long the waits have grown. A change
-/// that stops counting it after some number of waits turns this red.
+/// and the picture counted however long the waits have grown, and the
+/// note is named as one whose picture was not stored. A change that
+/// stops counting it after some number of waits turns this red. Once
+/// the device that added it uploads it, it lands and every list lets it
+/// go, and no axis moved for it meanwhile.
 #[test]
 fn a_picture_never_stored_stays_counted_after_the_longest_waits() {
     let devices = TwoDevices::new();
@@ -963,11 +966,53 @@ fn a_picture_never_stored_stays_counted_after_the_longest_waits() {
     }
 
     let after = status(&mut shell);
+    block_on(there.transfer_pass()).unwrap();
+    sync_now(&mut shell);
+    transfer(&mut shell);
+    let here = status(&mut shell);
+
     assert_eq!(asked, [true; 10], "asked each time its wait ran out");
     assert_eq!(after.attachments_not_on_device, 1);
-    assert_eq!(after.notes_with_pictures_not_on_device, [theirs]);
+    assert_eq!(
+        after.notes_with_pictures_not_on_device,
+        std::slice::from_ref(&theirs)
+    );
+    assert_eq!(after.notes_with_pictures_not_stored, [theirs]);
     assert!(after.stalled_pictures.is_empty());
     assert_eq!(after.health, Health::Healthy);
+    assert_eq!(here.attachments_not_on_device, 0);
+    assert!(here.notes_with_pictures_not_stored.is_empty());
+    assert_eq!(axes(&after), axes(&here));
+}
+
+/// RFC008: a stalled picture's note is the stall's to say, so it is not
+/// among the notes whose picture the account has not stored, though the
+/// account said so of it before the stall.
+#[test]
+fn a_note_whose_picture_stalls_is_not_listed_as_not_stored() {
+    let devices = TwoDevices::new();
+    let mut there = devices.device();
+    let theirs = titled_note(&mut there, "a holiday");
+    let address = attach(&mut there, &theirs, 10, 10).hash;
+    pass(&mut there);
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    sync(&mut shell);
+    transfer(&mut shell);
+    let told = status(&mut shell);
+    block_on(there.transfer_pass()).unwrap();
+    devices.server.stall_body_of(&address);
+
+    sync_now(&mut shell);
+    transfer(&mut shell);
+
+    let stalled = status(&mut shell);
+    assert_eq!(
+        told.notes_with_pictures_not_stored,
+        std::slice::from_ref(&theirs)
+    );
+    assert_eq!(stalled.stalled_pictures, [address]);
+    assert_eq!(stalled.notes_with_pictures_not_on_device, [theirs]);
+    assert!(stalled.notes_with_pictures_not_stored.is_empty());
 }
 
 /// Two notes whose pictures both stall, the newer note's first. Answers

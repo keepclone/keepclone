@@ -34,6 +34,7 @@ Status aStatus({
   List<String> notesWithPicturesNotOnDevice = const [],
   List<String> stalledPictures = const [],
   int? lastStallAt,
+  List<String> notesWithPicturesNotStored = const [],
 }) => Status(
   activity: activity,
   health: health,
@@ -59,6 +60,7 @@ Status aStatus({
   notesWithPicturesNotOnDevice: notesWithPicturesNotOnDevice,
   stalledPictures: stalledPictures,
   lastStallAt: lastStallAt,
+  notesWithPicturesNotStored: notesWithPicturesNotStored,
 );
 
 /// A held row, with the reason and the retry a test is about.

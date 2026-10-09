@@ -2233,7 +2233,7 @@ class Status {
   /// not counted: one the account answered deleted with no bytes
   /// here, and one whose bytes did not hash in this process. One the
   /// account answered "not stored yet" is: this device cannot tell it
-  /// from one on its way (ADR-0014 §6). Off every axis, as the three
+  /// from one on its way (ADR-0014 §6). Off every axis, as the four
   /// fields below are: health, severity, loudness, the remedy, `queued`
   /// and `has_undelivered_work` do not move for a missing picture
   /// (ADR-0032's 2026-10-06 revision).
@@ -2260,6 +2260,18 @@ class Status {
   /// *Sync now* or on a tile leaves it until that try fails or lands.
   final PlatformInt64? lastStallAt;
 
+  /// The notes among [`Status::notes_with_pictures_not_on_device`]
+  /// naming a picture the account answered "not stored" the last time
+  /// it was asked for, in note-id order: the device that added it has
+  /// not uploaded it, and if that device is gone it never will, so the
+  /// screen says deleting the picture is the way out (RFC008). A note
+  /// naming a stalled picture is left out, the stall being what the
+  /// screen says of it. A note leaves when its picture lands, the
+  /// account answers it deleted, or the note stops naming it. Kept in
+  /// memory as the waits are, so a process that starts knows of none
+  /// until the account answers again.
+  final List<String> notesWithPicturesNotStored;
+
   const Status({
     required this.activity,
     required this.health,
@@ -2284,6 +2296,7 @@ class Status {
     required this.notesWithPicturesNotOnDevice,
     required this.stalledPictures,
     this.lastStallAt,
+    required this.notesWithPicturesNotStored,
   });
 
   @override
@@ -2310,7 +2323,8 @@ class Status {
       attachmentsNotOnDevice.hashCode ^
       notesWithPicturesNotOnDevice.hashCode ^
       stalledPictures.hashCode ^
-      lastStallAt.hashCode;
+      lastStallAt.hashCode ^
+      notesWithPicturesNotStored.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2339,7 +2353,8 @@ class Status {
           attachmentsNotOnDevice == other.attachmentsNotOnDevice &&
           notesWithPicturesNotOnDevice == other.notesWithPicturesNotOnDevice &&
           stalledPictures == other.stalledPictures &&
-          lastStallAt == other.lastStallAt;
+          lastStallAt == other.lastStallAt &&
+          notesWithPicturesNotStored == other.notesWithPicturesNotStored;
 }
 
 /// What one transfer pass moved (ADR-0014 §7).

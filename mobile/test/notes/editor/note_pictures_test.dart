@@ -77,6 +77,7 @@ final class _Note {
     List<CardAttachment> pictures = const [],
     this.trashedAt,
     this.accountState = AccountState.ok,
+    this.notStored = false,
   }) : pictures = [...pictures] {
     client = _InOrder(FakeCoreClient(answering: _answer));
   }
@@ -86,6 +87,10 @@ final class _Note {
   List<CardAttachment> pictures;
   int? trashedAt;
   AccountState accountState;
+
+  /// Whether the status names this note as one whose pictures the
+  /// server said it does not hold (RFC008).
+  final bool notStored;
 
   /// What the next `AttachPicture` is refused with, once.
   Failure? refusesAttach;
@@ -154,11 +159,19 @@ final class _Note {
     Command_AttachmentBytes(:final hash) => Reply.refused(
       failure: Failure.blobNotYetStored(hash: hash),
     ),
-    Command_Status() => Reply.status(
-      status: aStatus(accountState: accountState),
-    ),
+    Command_Status() => Reply.status(status: _status()),
     _ => const Reply.done(),
   };
+
+  Status _status() {
+    final missing = notStored ? const [_noteId] : const <String>[];
+    return aStatus(
+      accountState: accountState,
+      attachmentsNotOnDevice: notStored ? pictures.length : 0,
+      notesWithPicturesNotOnDevice: missing,
+      notesWithPicturesNotStored: missing,
+    );
+  }
 
   Reply _holding(bool held) {
     _held = held;
@@ -634,6 +647,32 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.byType(AttachmentTile), findsOneWidget);
+    });
+
+    testWidgets('a picture the server does not hold is a grey box that opens '
+        'the viewer, whose Delete takes it off the note', (tester) async {
+      final note = _Note(pictures: [pictureOf('p1')], notStored: true);
+      final presence = SyncPresence(core: note.client, syncNow: () async {});
+      await presence.readStatus();
+      await _pump(tester, note, presence: presence);
+      expect(find.byType(RawImage), findsNothing);
+      expect(find.bySemanticsLabel(AttachmentTile.retryLabel), findsNothing);
+
+      await tester.tap(find.byType(AttachmentTile));
+      await tester.pumpAndSettle();
+      expect(find.byType(AttachmentViewer), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Delete this image'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      check(
+        note.operations.whereType<Operation_RemoveAttachment>().map(
+          (operation) => operation.hash,
+        ),
+      ).deepEquals(['p1']);
+      expect(find.byType(AttachmentViewer), findsNothing);
+      expect(find.byType(AttachmentTile), findsNothing);
     });
 
     testWidgets('a trashed note opens a picture to look at, and offers no '

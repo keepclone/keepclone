@@ -15,6 +15,11 @@ import 'row_card.dart';
 /// again. A picture that can never arrive names no note: the core leaves
 /// it out, and its tile says it.
 ///
+/// **A note whose picture the server does not hold says so** (RFC008),
+/// with the way out: the device that added it may be gone, and then
+/// deleting the picture in the note is the only one. The note stays
+/// listed, since the same answer comes for a picture still on its way.
+///
 /// **The notes come from the status on every build**, as the owed
 /// section's do: a picture that lands takes its note off the next status
 /// once it was the note's last missing one.
@@ -22,13 +27,18 @@ import 'row_card.dart';
 /// A trashed note is listed too, since its picture still comes down; its
 /// editor opens read-only, as the trash does.
 class PicturesMissingSection extends StatelessWidget {
-  const PicturesMissingSection({
+  PicturesMissingSection({
     required this.noteIds,
+    required List<String> notStored,
     required this.presence,
     super.key,
-  });
+  }) : notStored = notStored.toSet();
 
   final List<String> noteIds;
+
+  /// Those of [noteIds] naming a picture the server answered it does not
+  /// hold, from `Status.notesWithPicturesNotStored`.
+  final Set<String> notStored;
 
   /// Handed on to the editor "Open note" pushes.
   final SyncPresence presence;
@@ -38,7 +48,7 @@ class PicturesMissingSection extends StatelessWidget {
     itemCount: noteIds.length,
     itemBuilder: (context, index) => RowCard(
       title: recordTitleFor(RecordKind.note, noteIds[index]),
-      sentence: pictureMissingSentence,
+      sentence: pictureMissingSentenceFor(noteIds[index], notStored),
       action: OpenNoteButton(noteId: noteIds[index], presence: presence),
     ),
   );

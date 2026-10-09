@@ -674,6 +674,10 @@ section:   "Pictures not on this device yet", after "Pictures waiting
            to go out" and before "What is set aside": one card per
            note in Status.notes_with_pictures_not_on_device, "Not
            downloaded yet.", "Open note"
+not_stored: a card whose note is in
+           Status.notes_with_pictures_not_stored says instead "Not
+           uploaded by the device that added it. If that device is
+           gone, delete the picture in the note." (RFC008)
 retry:     on the picture's own tile in the note (pictures.md), never
            here; Sync now tries every picture
 ```
@@ -688,8 +692,21 @@ not hash, are left out by the core: counted nowhere, named on no card,
 holding no headline. Their tiles say it, as a picture too large is
 said on its own. A picture the account answers "not stored yet" stays
 in all of it, because a device cannot tell that from one on its way
-(`core/doc/architecture/attachments.md`, "A picture that never reaches
-the account keeps other devices off synced").
+(`core/doc/architecture/attachments.md`, "A picture never stored keeps
+"synced" off for good").
+
+**A picture the server does not hold says who has it, and the way
+out.** If the device that added it is lost, nothing brings it, and the
+server cannot know which pictures a note names; only the person can
+say it is not coming. So its note's card says the device that added it
+has not uploaded it, and that deleting the picture in the note is the
+way out: the note's grey tile opens the viewer, whose Delete takes it
+off (pictures.md). The words cover both cases, since the same answer
+comes while that device has simply not uploaded it yet. A note with a
+stalled picture keeps "Not downloaded yet.": the core leaves it out of
+the list, as a stall shows the server holds that picture. A trashed
+note's card says the same words; its editor is read-only, and Delete
+forever is the way out there.
 
 **Notes, not pictures.** The person looks for a note, and the grey box
 in it is where one picture is tried again.
@@ -697,7 +714,8 @@ in it is where one picture is tried again.
 **A restart forgets the failure.** The stall and its time are kept in
 the core's memory with the wait they set, so a restarted app shows the
 count and the section and no failure lines until a download fails
-again.
+again. The "not stored" answer is memory too: a restarted app says
+"Not downloaded yet." on every card until the server answers again.
 
 ## Android may never deliver `detached`
 

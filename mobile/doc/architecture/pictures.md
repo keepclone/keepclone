@@ -159,6 +159,15 @@ drawn as the broken one is, `onSurface` on a coloured note and
 `onSurfaceVariant` on Default. An upload has no such glyph: "Not
 uploaded yet" stays, and *Sync now* is its retry.
 
+**A picture the server does not hold is a plain box that opens the
+viewer** (RFC008). The server answering "not stored" is no stall, so
+the tile wears no glyph, and a tap opens the viewer as on any picture;
+the viewer draws its dark page and offers Delete, which takes the
+picture off the note. That is the way out the sync screen's card names
+for a picture whose device is gone (sync.md, "A picture not on this
+device yet says why, and where it is"). The tile says nothing itself:
+the same answer comes for a picture still on its way.
+
 **A tile that is not a picture yet wears the note's rung.** On a
 coloured note the box is `NotePalette.controlSurfaceOf(fill)`, the one
 step ADR-0033 leaves over a coloured note, and the broken glyph is

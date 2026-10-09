@@ -120,6 +120,7 @@ class _SyncScreenState extends State<SyncScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     sliver: PicturesMissingSection(
                       noteIds: status.notesWithPicturesNotOnDevice,
+                      notStored: status.notesWithPicturesNotStored,
                       presence: widget.presence,
                     ),
                   ),

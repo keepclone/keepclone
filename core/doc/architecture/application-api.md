@@ -1369,7 +1369,8 @@ remedy:     None | SyncNow | UpdateTheApp | FreeSpace | Report
 counts:     queued, held_count, quarantined_count,
             attachments_not_on_device, notes_waiting_for_room,
             notes_with_pictures_too_large, notes_with_pictures_owed,
-            notes_with_pictures_not_on_device, stalled_pictures
+            notes_with_pictures_not_on_device, stalled_pictures,
+            notes_with_pictures_not_stored
 facts:      account_state, has_undelivered_work, last_synced_at,
             is_stale, is_stuck, last_attempt_failed, is_offline,
             last_stall_at
@@ -1516,7 +1517,7 @@ note names lives only in its document.
 **A picture not on this device names its note, and moves no axis
 either** ([ADR-0032](../../../doc/adr/0032-what-the-app-says-about-sync.md)'s
 2026-10-06 revision: no surface says "synced" while a picture that can
-still arrive is missing). Three fields answer "does this device have
+still arrive is missing). Four fields answer "does this device have
 everything" beside the count, read off the one answer the count comes
 from (`Account::missing_attachments`, `SyncEngine::blobs_not_on_device`):
 
@@ -1529,16 +1530,24 @@ stalled_pictures:  those pictures whose last download stalled after
     on. A picture leaves it when its bytes land or no note names it
 last_stall_at:  when the latest of them stalled, in Unix millis; None
     while the list is empty
+notes_with_pictures_not_stored:  the listed notes naming a picture the
+    account answered "not stored" the last time it was asked for, none
+    of their pictures stalled, in note-id order: what the sync screen
+    tells "the device that added it has not uploaded it", with deleting
+    the picture as the way out (RFC008). A note leaves it when the
+    picture lands, the account answers it deleted, or the note stops
+    naming it
 ```
 
 - **A picture that can never arrive is in none of them, nor in the
   count**: one the account answered deleted that this device holds no
   bytes for (`attachments.md`, "A picture the account deleted is drawn
   nowhere"), and one whose bytes did not hash, refused for the rest of
-  the process. A picture the account answered "not stored yet" is in
-  all of them: a device cannot tell it from one on its way
-  (`attachments.md`, "A picture that never reaches the account keeps
-  other devices off synced").
+  the process. A picture the account answered "not stored yet" is
+  counted and its note listed, twice: a device cannot tell it from one
+  on its way, so it stays in the count, and its note is named as not
+  stored, so the person learns why and the way out (`attachments.md`,
+  "A picture never stored keeps "synced" off for good").
 - **An instant, never an age.** `last_stall_at` moves when a download
   stalls and goes when the last stalled picture lands; the screen
   works out "tried 5 minutes ago" on its own clock (ADR-0032 §7). A
@@ -1546,15 +1555,15 @@ last_stall_at:  when the latest of them stalled, in Unix millis; None
   instant, so the instant stays the last failed try's until the next
   one fails or lands.
 - **In memory, as the stall's wait is.** A restarted app knows of no
-  stall until a download stalls again; the count and the notes come
-  back from the first status.
+  stall, and of no "not stored", until the account answers again; the
+  count and the notes come back from the first status.
 - **The same query, no second read.** The notes come from the rows the
   count's query already reads (each address with its `record_id`) and
-  from the notes it already reads apart; the stalls from the engine's
-  memory. So the guard below holds a keystroke with pictures missing to
-  zero note rows decoded too.
+  from the notes it already reads apart; the stalls and the "not
+  stored" answers from the engine's memory. So the guard below holds a
+  keystroke with pictures missing to zero note rows decoded too.
 - **Off every axis.** Health, severity, loudness, the remedy, `queued`,
-  `has_undelivered_work` and the badge read none of the four; the shell
+  `has_undelivered_work` and the badge read none of the five; the shell
   moves the healthy idle headline and glyph off the check with the
   count alone, after what is owed outward.
 

@@ -1390,7 +1390,7 @@ pub struct Status {
     /// not counted: one the account answered deleted with no bytes
     /// here, and one whose bytes did not hash in this process. One the
     /// account answered "not stored yet" is: this device cannot tell it
-    /// from one on its way (ADR-0014 §6). Off every axis, as the three
+    /// from one on its way (ADR-0014 §6). Off every axis, as the four
     /// fields below are: health, severity, loudness, the remedy, `queued`
     /// and `has_undelivered_work` do not move for a missing picture
     /// (ADR-0032's 2026-10-06 revision).
@@ -1413,6 +1413,17 @@ pub struct Status {
     /// the status does not move with the clock (ADR-0032 §7). A tap on
     /// *Sync now* or on a tile leaves it until that try fails or lands.
     pub last_stall_at: Option<i64>,
+    /// The notes among [`Status::notes_with_pictures_not_on_device`]
+    /// naming a picture the account answered "not stored" the last time
+    /// it was asked for, in note-id order: the device that added it has
+    /// not uploaded it, and if that device is gone it never will, so the
+    /// screen says deleting the picture is the way out (RFC008). A note
+    /// naming a stalled picture is left out, the stall being what the
+    /// screen says of it. A note leaves when its picture lands, the
+    /// account answers it deleted, or the note stops naming it. Kept in
+    /// memory as the waits are, so a process that starts knows of none
+    /// until the account answers again.
+    pub notes_with_pictures_not_stored: Vec<String>,
 }
 
 /// One live note holding a picture the account refused as too large:

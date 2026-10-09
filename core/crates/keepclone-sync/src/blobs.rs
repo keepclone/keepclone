@@ -274,9 +274,9 @@ pub struct Undelivered {
 }
 
 /// The pictures the notes name that can still arrive on this device, the
-/// notes naming them, and which of them stalled the last time they were
-/// asked for. What a sync screen says of "does this device have
-/// everything".
+/// notes naming them, which of them stalled the last time they were asked
+/// for, and which the account said it does not hold. What a sync screen
+/// says of "does this device have everything".
 ///
 /// Addresses, ids and one instant, and no figure that moves with the
 /// clock: it rides on a status compared by value (ADR-0032 §7).
@@ -295,6 +295,16 @@ pub struct BlobsNotOnDevice {
     /// When the latest of [`Self::stalled`] stalled; `None` while none
     /// did.
     pub last_stall_at: Option<i64>,
+    /// Those of [`Self::addresses`] the account answered "not stored" the
+    /// last time they were asked for, none of them stalled. Still counted:
+    /// a picture whose device has not uploaded it yet and one whose device
+    /// never will answer alike (ADR-0014 §6). Each leaves when its bytes
+    /// land, the account answers it deleted, or no note names it.
+    pub not_stored: BTreeSet<String>,
+    /// Every note naming one of [`Self::not_stored`] and none of
+    /// [`Self::stalled`], once each: a note with a stalled picture is
+    /// the stall's to say.
+    pub notes_not_stored: BTreeSet<String>,
 }
 
 /// Every pending row, refused ones included, in one read: what a note's

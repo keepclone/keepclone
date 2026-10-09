@@ -1218,6 +1218,7 @@ let _: String = mime;
         let _: Vec<String> = Status.notes_with_pictures_not_on_device;
         let _: Vec<String> = Status.stalled_pictures;
         let _: Option<i64> = Status.last_stall_at;
+        let _: Vec<String> = Status.notes_with_pictures_not_stored;
     }
     {
         let Transfer =
@@ -3972,6 +3973,8 @@ impl SseDecode for keepclone_core::application::messages::Status {
             <Vec<String>>::sse_decode(deserializer);
         let mut var_stalledPictures = <Vec<String>>::sse_decode(deserializer);
         let mut var_lastStallAt = <Option<i64>>::sse_decode(deserializer);
+        let mut var_notesWithPicturesNotStored =
+            <Vec<String>>::sse_decode(deserializer);
         return keepclone_core::application::messages::Status {
             activity: var_activity,
             health: var_health,
@@ -3996,6 +3999,7 @@ impl SseDecode for keepclone_core::application::messages::Status {
             notes_with_pictures_not_on_device: var_notesWithPicturesNotOnDevice,
             stalled_pictures: var_stalledPictures,
             last_stall_at: var_lastStallAt,
+            notes_with_pictures_not_stored: var_notesWithPicturesNotStored,
         };
     }
 }
@@ -6519,6 +6523,10 @@ impl flutter_rust_bridge::IntoDart
                 .into_dart(),
             self.0.stalled_pictures.into_into_dart().into_dart(),
             self.0.last_stall_at.into_into_dart().into_dart(),
+            self.0
+                .notes_with_pictures_not_stored
+                .into_into_dart()
+                .into_dart(),
         ]
         .into_dart()
     }
@@ -8798,6 +8806,10 @@ impl SseEncode for keepclone_core::application::messages::Status {
         );
         <Vec<String>>::sse_encode(self.stalled_pictures, serializer);
         <Option<i64>>::sse_encode(self.last_stall_at, serializer);
+        <Vec<String>>::sse_encode(
+            self.notes_with_pictures_not_stored,
+            serializer,
+        );
     }
 }
 

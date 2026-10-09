@@ -5,6 +5,8 @@
 
 mod support;
 
+use std::collections::BTreeSet;
+
 use keepclone_crypto::blob_envelope::{OVERHEAD_BYTES, open_blob, seal_blob};
 use keepclone_crypto::keyring::Keyring;
 use keepclone_document::{
@@ -1488,6 +1490,127 @@ fn a_picture_told_not_yet_is_counted_and_its_note_listed() {
     assert_eq!(missing.addresses.into_iter().collect::<Vec<_>>(), [address]);
     assert_eq!(missing.notes.into_iter().collect::<Vec<_>>(), [note_id]);
     assert!(missing.stalled.is_empty());
+}
+
+/// A laptop's picture the account was never sent, on a note the phone
+/// has pulled. Answers the laptop, the phone, the note and the address.
+fn a_phone_owing_a_picture_never_sent(
+    account: &Account,
+) -> (Device, Device, String, String) {
+    let mut laptop = account.device();
+    let note_id = laptop.create_note("a holiday");
+    let address = attach(&mut laptop, &note_id, b"the picture");
+    laptop.settle();
+    let mut phone = account.device();
+    phone.pass();
+    (laptop, phone, note_id, address)
+}
+
+fn one(item: &str) -> BTreeSet<String> {
+    BTreeSet::from([item.to_owned()])
+}
+
+/// RFC008: the account's "not stored" is named, picture and note, so a
+/// sync screen can say the device that added it has not uploaded it. A
+/// picture not asked for yet is not named so; Sync now ending the waits
+/// leaves the answer it had standing.
+#[test]
+fn a_picture_told_not_stored_is_named_with_its_note() {
+    let account = Account::new();
+    let (_, mut phone, note_id, address) =
+        a_phone_owing_a_picture_never_sent(&account);
+    let before = phone.engine.blobs_not_on_device().unwrap();
+
+    transfer(&mut phone);
+    let told = phone.engine.blobs_not_on_device().unwrap();
+    phone.engine.end_picture_waits();
+    let after_the_tap = phone.engine.blobs_not_on_device().unwrap();
+
+    assert_eq!(before.addresses, one(&address));
+    assert!(before.not_stored.is_empty());
+    assert!(before.notes_not_stored.is_empty());
+    assert_eq!(told.not_stored, one(&address));
+    assert_eq!(told.notes_not_stored, one(&note_id));
+    assert_eq!(after_the_tap, told);
+}
+
+/// A drawing whose call found no route heard nothing from the account,
+/// so the picture is missing and not named "not stored".
+#[test]
+fn a_download_that_found_no_route_names_nothing_not_stored() {
+    let account = Account::new();
+    let (_, mut phone, _, address) =
+        a_phone_owing_a_picture_never_sent(&account);
+    account.server.set_unreachable(true);
+
+    let drawn = download(&mut phone, &address);
+
+    let missing = phone.engine.blobs_not_on_device().unwrap();
+    assert!(matches!(drawn, Downloaded::Ended(PassOutcome::Unreachable)));
+    assert_eq!(missing.addresses, one(&address));
+    assert!(missing.not_stored.is_empty());
+    assert!(missing.notes_not_stored.is_empty());
+}
+
+/// The device that added it uploads it after all: the next ask lands the
+/// bytes, and the picture and its note leave every list.
+#[test]
+fn a_picture_not_stored_leaves_the_list_once_its_bytes_land() {
+    let account = Account::new();
+    let (mut laptop, mut phone, _, address) =
+        a_phone_owing_a_picture_never_sent(&account);
+    transfer(&mut phone);
+
+    transfer(&mut laptop);
+    phone.engine.end_picture_waits();
+    transfer(&mut phone);
+
+    let missing = phone.engine.blobs_not_on_device().unwrap();
+    assert!(holds(&mut phone, &address));
+    assert_eq!(missing, keepclone_sync::BlobsNotOnDevice::default());
+}
+
+/// A device deleted it: the account answers so, and it can never arrive.
+#[test]
+fn a_picture_not_stored_leaves_the_list_once_the_account_answers_deleted() {
+    let account = Account::new();
+    let (_, mut phone, _, address) =
+        a_phone_owing_a_picture_never_sent(&account);
+    transfer(&mut phone);
+
+    account.server.delete_blob(&address);
+    phone.engine.end_picture_waits();
+    transfer(&mut phone);
+
+    let missing = phone.engine.blobs_not_on_device().unwrap();
+    assert_eq!(missing, keepclone_sync::BlobsNotOnDevice::default());
+}
+
+/// A stall shows the account holds the picture, so one told "not stored"
+/// before is not named so once it stalls; and a note naming a stalled
+/// picture is the stall's to say, whatever else it names. A note naming
+/// only a picture never sent is listed.
+#[test]
+fn a_stall_outranks_not_stored_for_its_picture_and_its_note() {
+    let account = Account::new();
+    let (mut laptop, mut phone, both, stalls) =
+        a_phone_owing_a_picture_never_sent(&account);
+    transfer(&mut phone);
+    transfer(&mut laptop);
+    let never = attach(&mut laptop, &both, b"the second picture");
+    let only = laptop.create_note("a birthday");
+    let alone = attach(&mut laptop, &only, b"the third picture");
+    laptop.settle();
+    phone.pass();
+    account.server.stall_body_of(&stalls);
+
+    phone.engine.end_picture_waits();
+    transfer(&mut phone);
+
+    let missing = phone.engine.blobs_not_on_device().unwrap();
+    assert_eq!(missing.stalled, one(&stalls));
+    assert_eq!(missing.not_stored, BTreeSet::from([never, alone]));
+    assert_eq!(missing.notes_not_stored, one(&only));
 }
 
 /// Two notes naming one missing picture are both listed, and a note
