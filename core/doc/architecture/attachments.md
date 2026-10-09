@@ -723,6 +723,15 @@ step that would send it (`next_upload`). The next transfer is due at
 once when the cancelled one started 5 s or more before, and its free
 lets the removed row go once the record pass has sent its delete.
 
+**The cancel frees the app, not the link.** Dropping the call closes
+its connection, and whatever of the body the phone has already copied
+into that connection's send buffer a closed connection still sends: on
+an emulator shaped to 16 kbit/s the rest of a 150 KB picture's body
+went out after the delete (B179's device check; one run, one size, so
+how much a buffer holds is not known). The status, the schedule and
+the next transfer no longer wait on it; the data and the link time
+are still spent.
+
 ```text
 SC  the transfer's upload out, against a removal
 
