@@ -1,17 +1,20 @@
 # app — the composition root, and what it routes on
 
 ```text
-lib/main.dart          opens the core's packed library, reads the theme
-                       mode, starts the core over the keystore and a
-                       database path, and routes on the phase; it owns
-                       the starts, and the ones sent again on their own
+lib/main.dart          builds the log on the phone, opens the core's
+                       packed library, reads the theme mode and the
+                       log's level, starts the core over the keystore
+                       and a database path, forwards the core's log
+                       lines, and routes on the phase; it owns the
+                       starts, and the ones sent again on their own
 lib/start_screen.dart  what the route draws before there is a phase:
                        the start running, and a stopped start's sentence
 lib/app_theme.dart     the app's light and dark, decided in one place
 lib/app_logging.dart   the root logger's level and the one listener
-                       every Logger writes through
-test/                  the routing, the theme mode and the log line, over
-                       the shared fake and a fake keystore
+                       every Logger writes through, to logcat and to
+                       the log on the phone
+test/                  the routing, the theme mode and the log's two
+                       places, over the shared fake and a fake keystore
 ```
 
 ## What it owns and why the boundary is where it is
@@ -54,10 +57,12 @@ simply gone. What reaches `logcat` is the engine's print, under the tag
 `flutter`, in debug and release alike; `debugPrint` goes through it. So
 the root listener `setUpAppLogging` puts on `Logger.root` writes with
 `debugPrint`, and every `Logger` in the tree writes through that
-listener. `main()` calls `bootstrapLogging` before anything else, which
-sets that listener up and logs one `INFO` line from `Logger('main')`
-with the app's version, where a run starts when reading
-`adb logcat -s flutter`.
+listener. `main()` calls `bootstrapLogging` first after the binding,
+which sets that listener up and logs one `INFO` line from
+`Logger('main')` with the app's version, where a run starts when
+reading `adb logcat -s flutter`. The same listener hands each record to
+the log on the phone, at the level the person chose
+([`architecture/log.md`](../../architecture/log.md)).
 
 ## Routing is on the phase, and on nothing else
 
@@ -192,3 +197,10 @@ not a reordering, is the fix: with the core first, the theme read would
 queue behind two core reads and paint system on every slow start, to
 win the core back at most the second the theme held. A second start
 lands on a worker that has drained.
+
+The log's level is read beside the theme, with the same one-second
+timeout, and queues behind it on the same worker. Once the theme read
+has loaded the cipher it is a plain read, so on a slow keystore it adds
+little to what the core's first read waits behind; when it is the one
+that times out, the log keeps information until the next launch reads
+it.

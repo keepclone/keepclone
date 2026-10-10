@@ -33,7 +33,8 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
 
     expect(find.text('Opening your account…'), findsOneWidget);
@@ -53,7 +54,8 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
 
     expect(find.text('Server address'), findsOneWidget);
@@ -73,7 +75,8 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
 
     expect(find.text(_signedOutSentence), findsOneWidget);
@@ -95,7 +98,8 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
 
     expect(find.text(_signedOutSentence), findsNothing);
@@ -108,7 +112,8 @@ void main() {
     final harness = CoreHarness(core: _openAccount());
     await harness.pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
     expect(find.text('No notes yet'), findsOneWidget);
 
@@ -215,7 +220,9 @@ void main() {
         withholds: (command) => command is Command_Settings,
       );
       final choice = _systemTheme();
-      await tester.pumpWidget(KeepcloneApp(core: held, themeChoice: choice));
+      await tester.pumpWidget(
+        KeepcloneApp(core: held, themeChoice: choice, onAppLog: _noLog),
+      );
       await _frames(tester);
 
       await choice.choose(ThemeMode.dark);
@@ -289,7 +296,11 @@ void main() {
       );
       await tester.pumpWidget(
         MaterialApp(
-          home: PhaseRoute(core: held, themeChoice: _systemTheme()),
+          home: PhaseRoute(
+            core: held,
+            themeChoice: _systemTheme(),
+            onAppLog: _noLog,
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -313,7 +324,7 @@ void main() {
         withholds: (command) => command is Command_Settings,
       );
       await tester.pumpWidget(
-        KeepcloneApp(core: held, themeChoice: _systemTheme()),
+        KeepcloneApp(core: held, themeChoice: _systemTheme(), onAppLog: _noLog),
       );
       await _frames(tester);
       held.withholds = WithholdingCore.nothing;
@@ -360,7 +371,11 @@ void main() {
       );
       await harness.pump(
         tester,
-        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+        (core) => PhaseRoute(
+          core: core,
+          themeChoice: _systemTheme(),
+          onAppLog: _noLog,
+        ),
       );
       expect(find.text(_signedOutSentence), findsOneWidget);
 
@@ -388,7 +403,8 @@ void main() {
     );
     await harness.pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
 
     harness.core.raise(const CoreEvent.phaseChanged(phase: Phase.open()));
@@ -428,7 +444,8 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
 
     expect(find.text('No notes yet'), findsOneWidget);
@@ -478,7 +495,8 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
 
     check(
@@ -526,7 +544,8 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
 
     expect(find.text('Save your recovery kit?'), findsOneWidget);
@@ -561,7 +580,8 @@ void main() {
     );
     await harness.pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
 
     await tester.tap(find.byTooltip('Open navigation menu'));
@@ -589,7 +609,11 @@ void main() {
 
         await harness.pump(
           tester,
-          (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+          (core) => PhaseRoute(
+            core: core,
+            themeChoice: _systemTheme(),
+            onAppLog: _noLog,
+          ),
         );
 
         expect(find.text(_keystoreSilent), findsOneWidget);
@@ -605,7 +629,11 @@ void main() {
 
       await harness.pump(
         tester,
-        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+        (core) => PhaseRoute(
+          core: core,
+          themeChoice: _systemTheme(),
+          onAppLog: _noLog,
+        ),
       );
 
       expect(find.text('Server address'), findsOneWidget);
@@ -617,7 +645,11 @@ void main() {
       final harness = CoreHarness(core: _startingAfter(refusals: 3));
       await harness.pump(
         tester,
-        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+        (core) => PhaseRoute(
+          core: core,
+          themeChoice: _systemTheme(),
+          onAppLog: _noLog,
+        ),
       );
       expect(find.text(_keystoreSilent), findsOneWidget);
 
@@ -637,7 +669,11 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          home: PhaseRoute(core: core, themeChoice: _systemTheme()),
+          home: PhaseRoute(
+            core: core,
+            themeChoice: _systemTheme(),
+            onAppLog: _noLog,
+          ),
         ),
       );
       await tester.pump();
@@ -660,7 +696,11 @@ void main() {
 
       await harness.pump(
         tester,
-        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+        (core) => PhaseRoute(
+          core: core,
+          themeChoice: _systemTheme(),
+          onAppLog: _noLog,
+        ),
       );
       await tester.pump(const Duration(seconds: 5));
 
@@ -683,7 +723,11 @@ void main() {
 
       await harness.pump(
         tester,
-        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+        (core) => PhaseRoute(
+          core: core,
+          themeChoice: _systemTheme(),
+          onAppLog: _noLog,
+        ),
       );
       await tester.pump(const Duration(seconds: 5));
 
@@ -701,7 +745,11 @@ void main() {
 
       await harness.pump(
         tester,
-        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+        (core) => PhaseRoute(
+          core: core,
+          themeChoice: _systemTheme(),
+          onAppLog: _noLog,
+        ),
       );
 
       expect(find.text('keepclone did not start. Try again.'), findsOneWidget);
@@ -722,7 +770,11 @@ void main() {
       ]) {
         await CoreHarness(core: core).pump(
           tester,
-          (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+          (core) => PhaseRoute(
+            core: core,
+            themeChoice: _systemTheme(),
+            onAppLog: _noLog,
+          ),
         );
 
         expect(find.textContaining('the platform said this'), findsNothing);
@@ -744,7 +796,11 @@ void main() {
 
       await harness.pump(
         tester,
-        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+        (core) => PhaseRoute(
+          core: core,
+          themeChoice: _systemTheme(),
+          onAppLog: _noLog,
+        ),
       );
 
       check(
@@ -759,7 +815,11 @@ void main() {
       addTearDown(core.close);
       await tester.pumpWidget(
         MaterialApp(
-          home: PhaseRoute(core: core, themeChoice: _systemTheme()),
+          home: PhaseRoute(
+            core: core,
+            themeChoice: _systemTheme(),
+            onAppLog: _noLog,
+          ),
         ),
       );
       await tester.pump();
@@ -778,7 +838,11 @@ void main() {
       final harness = CoreHarness(core: _startingAfter(refusals: 4));
       await harness.pump(
         tester,
-        (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+        (core) => PhaseRoute(
+          core: core,
+          themeChoice: _systemTheme(),
+          onAppLog: _noLog,
+        ),
       );
 
       await tester.tap(find.text('Try again'));
@@ -803,7 +867,11 @@ void main() {
       addTearDown(core.close);
       await tester.pumpWidget(
         MaterialApp(
-          home: PhaseRoute(core: core, themeChoice: _systemTheme()),
+          home: PhaseRoute(
+            core: core,
+            themeChoice: _systemTheme(),
+            onAppLog: _noLog,
+          ),
         ),
       );
       await tester.pumpWidget(const SizedBox());
@@ -978,7 +1046,8 @@ const _notesBody = 'what the note says';
 Future<void> _pumpRoute(WidgetTester tester, CoreHarness harness) =>
     harness.pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
 
 /// The sync screen, from the indicator in the list's bar. A few frames
@@ -1064,7 +1133,9 @@ Future<void> _pumpApp(
   ThemeChoice choice,
 ) async {
   addTearDown(core.close);
-  await tester.pumpWidget(KeepcloneApp(core: core, themeChoice: choice));
+  await tester.pumpWidget(
+    KeepcloneApp(core: core, themeChoice: choice, onAppLog: _noLog),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -1089,6 +1160,9 @@ Future<void> _openAgain(WidgetTester tester, FakeCoreClient core) async {
 /// what the route is handed where the theme is not what is tested.
 ThemeChoice _systemTheme() =>
     ThemeChoice(ThemeMode.system, const ThemeModeStore(_NoKeystore()));
+
+/// The log's screen, where the log is not what is tested.
+Future<void> _noLog(BuildContext context) async {}
 
 final class _NoKeystore implements ShellSecureStore {
   const _NoKeystore();

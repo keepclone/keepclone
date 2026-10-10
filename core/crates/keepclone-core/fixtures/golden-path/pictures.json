@@ -36,6 +36,11 @@
           "origin": { "type": "remote" }
         },
         { "type": "statusChanged" },
+        {
+          "type": "logged",
+          "level": { "type": "info" },
+          "line": "Notes sync: completed"
+        },
         { "type": "statusChanged" },
         {
           "type": "passFinished",
@@ -88,6 +93,11 @@
       "reply": { "type": "accepted" },
       "events": [{ "type": "statusChanged" }],
       "eventsAfterReply": [
+        {
+          "type": "logged",
+          "level": { "type": "info" },
+          "line": "Pictures sync: completed"
+        },
         { "type": "attachmentsArrived", "hashes": ["$picture"] },
         { "type": "statusChanged" },
         {

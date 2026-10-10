@@ -1,0 +1,30 @@
+id: log
+title: The log on this phone — the file every record is kept in, the level the person chose, the screen that reads and clears it, and the share sheet it leaves through
+
+owns:
+  - mobile/lib/log/**
+  - mobile/test/log/**
+
+may_depend_on:
+  - slice: core
+    via:
+      - mobile/lib/core/**
+    why: >
+      The level the person chose is kept through the same keystore port
+      the core's entries go through, under a name the core never names,
+      as the theme mode is. Nothing here sends a command: the core's own
+      lines reach the log as records of `Logger('core')`, which
+      `lib/core/` writes.
+
+  - slice: shared
+    via:
+      - mobile/lib/shared/**
+    why: >
+      Clearing the log asks first, through the one `confirmStep`: a
+      person about to share the log could lose it by a slip.
+
+approved_exceptions: []
+
+doc:
+  - mobile/doc/slices/log/log.md
+  - mobile/doc/architecture/log.md

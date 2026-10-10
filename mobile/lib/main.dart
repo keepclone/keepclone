@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:logging/logging.dart';
@@ -15,7 +16,12 @@ import 'core/bridge_core_client.dart';
 import 'core/core_account.dart';
 import 'core/core_bindings.dart' hide Card;
 import 'core/core_client.dart';
+import 'core/core_log_lines.dart';
 import 'core/secure_store_adapter.dart';
+import 'log/app_log.dart';
+import 'log/log_file.dart';
+import 'log/log_level_choice.dart';
+import 'log/log_share.dart';
 import 'notes/list/notes_list_screen.dart';
 import 'settings/settings_screen.dart';
 import 'settings/theme_choice.dart';
@@ -38,27 +44,54 @@ const _databaseFile = 'keepclone.sqlite';
 /// The version this shell tells the core it is, on `Command.open`.
 const _appVersion = '0.1.0';
 
-/// Logging is set up first, so every line from here on reaches
-/// `logcat`, and the startup line is where a run begins when reading it.
+/// The log on this phone, beside the app's own files.
+const _logFile = 'app_log.jsonl';
+
+/// Logging is set up first after the binding, which the log file's
+/// directory needs, so every line from here on reaches `logcat` and the
+/// log on the phone, and the startup line is where a run begins in
+/// either. The file opens behind it: records written before it has are
+/// queued, not lost.
 ///
-/// The theme mode is read before `runApp` so the first frame, whichever
-/// phase it draws, is already in the chosen mode; the read answers
-/// system within a second whatever the keystore does.
+/// The theme mode and the log's level are read before `runApp`, so the
+/// first frame is already in the chosen mode; each read answers its
+/// default within a second whatever the keystore does. A record written
+/// before the level has been read — the startup line first — waits for
+/// it and is kept only if that level keeps it.
+///
+/// The core's lines are forwarded to the log before the first
+/// `Command.start`, which `PhaseRoute` sends: the core raises nothing
+/// unasked before it.
 Future<void> main() async {
-  bootstrapLogging(appVersion: _appVersion);
   WidgetsFlutterBinding.ensureInitialized();
-  await loadCoreLibrary(_packedLibrary);
   const store = SecureStoreAdapter();
-  final (directory, themeChoice) = await (
-    getApplicationSupportDirectory(),
+  const bindings = GeneratedCoreBindings();
+  final supportDirectory = getApplicationSupportDirectory();
+  final appLog = AppLog(
+    file: LogFile(supportDirectory.then((it) => File('${it.path}/$_logFile'))),
+    choice: LogLevelChoice(const LogLevelStore(store)),
+    share: ChannelLogShare(
+      appVersion: _appVersion,
+      coreVersion: bindings.version,
+      directory: getTemporaryDirectory,
+    ),
+  );
+  bootstrapLogging(appVersion: _appVersion, kept: appLog.kept);
+  await loadCoreLibrary(_packedLibrary);
+  final (directory, themeChoice, _) = await (
+    supportDirectory,
     ThemeChoice.read(const ThemeModeStore(store)),
+    appLog.choice.load(),
   ).wait;
   final core = BridgeCoreClient.starting(
-    bindings: const GeneratedCoreBindings(),
+    bindings: bindings,
     databasePath: '${directory.path}/$_databaseFile',
     store: store,
   );
-  runApp(KeepcloneApp(core: core, themeChoice: themeChoice));
+  forwardCoreLines(core.events);
+  runApp(
+    KeepcloneApp(core: core, themeChoice: themeChoice, onAppLog: appLog.show),
+  );
 }
 
 /// The whole shell: it routes on the phase, in the mode chosen.
@@ -70,11 +103,15 @@ class KeepcloneApp extends StatelessWidget {
   const KeepcloneApp({
     required this.core,
     required this.themeChoice,
+    required this.onAppLog,
     super.key,
   });
 
   final CoreClient core;
   final ThemeChoice themeChoice;
+
+  /// Opens the log on this phone; [PhaseRoute]'s.
+  final Future<void> Function(BuildContext context) onAppLog;
 
   @override
   Widget build(BuildContext context) {
@@ -85,7 +122,11 @@ class KeepcloneApp extends StatelessWidget {
         theme: AppTheme.light,
         darkTheme: AppTheme.dark,
         themeMode: mode,
-        home: PhaseRoute(core: core, themeChoice: themeChoice),
+        home: PhaseRoute(
+          core: core,
+          themeChoice: themeChoice,
+          onAppLog: onAppLog,
+        ),
       ),
     );
   }
@@ -101,12 +142,21 @@ class KeepcloneApp extends StatelessWidget {
 /// A start refused because the keystore did not answer is sent again on
 /// its own, twice, then offered as Try again (`doc/slices/app/app.md`).
 class PhaseRoute extends StatefulWidget {
-  const PhaseRoute({required this.core, required this.themeChoice, super.key});
+  const PhaseRoute({
+    required this.core,
+    required this.themeChoice,
+    required this.onAppLog,
+    super.key,
+  });
 
   final CoreClient core;
 
   /// What the settings screen writes; the root above repaints from it.
   final ThemeChoice themeChoice;
+
+  /// Opens the log on this phone, from settings' row: `log`'s screen,
+  /// handed to settings so that slice reaches nothing but the core.
+  final Future<void> Function(BuildContext context) onAppLog;
 
   @override
   State<PhaseRoute> createState() => _PhaseRouteState();
@@ -263,6 +313,7 @@ class _PhaseRouteState extends State<PhaseRoute> {
         core: widget.core,
         themeChoice: widget.themeChoice,
         onRecoveryKit: _showTheKit,
+        onAppLog: widget.onAppLog,
       ),
     ),
   );

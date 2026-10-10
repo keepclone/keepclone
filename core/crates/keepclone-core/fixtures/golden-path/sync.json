@@ -41,6 +41,11 @@
           "origin": { "type": "remote" }
         },
         { "type": "statusChanged" },
+        {
+          "type": "logged",
+          "level": { "type": "info" },
+          "line": "Notes sync: completed"
+        },
         { "type": "statusChanged" },
         {
           "type": "passFinished",

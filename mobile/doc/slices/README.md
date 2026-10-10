@@ -15,6 +15,7 @@ is still true.
 | [`editor`](editor/editor.md) | `lib/notes/editor/`, `test/notes/editor/` | writing one note: a text field over the core's session, and the mapping under it |
 | [`labels`](labels/labels.md) | `lib/notes/labels/`, `test/notes/labels/` | the account's labels: made, renamed, trashed, restored and purged through the core |
 | [`list`](list/list.md) | `lib/notes/list/`, `test/notes/list/` | the notes a person opens the app to: windows of a core view, the masonry over them, and the screen that holds both |
+| [`log`](log/log.md) | `lib/log/`, `test/log/` | the log on this phone: the file every record is kept in, the level the person chose, the screen that reads and clears it, and the share sheet it leaves through |
 | [`pictures`](pictures/pictures.md) | `lib/notes/pictures/`, `test/notes/pictures/` | a note's pictures: the picker and its measurement, the collage's packing shared by the card and the editor, the tile and its mark, the viewer |
 | [`shared`](shared/shared.md) | `lib/shared/`, `test/shared/` | what every screen asks and says alike: the one yes-or-no question, the panel for a read that failed, and the sentences more than one slice says |
 | [`settings`](settings/settings.md) | `lib/settings/`, `test/settings/` | what the account and this device let a person change: the screen, the theme mode the shell keeps, and the standing nudge to save the recovery kit |

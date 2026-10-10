@@ -35,6 +35,19 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- The log a person shares from Settings leaves as a content://
+             link to the one folder log_share_paths.xml names in the
+             app's cache, readable by the app they pick and no other
+             (LogShare.kt). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="dev.keepclone.keepclone.logshare"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/log_share_paths" />
+        </provider>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

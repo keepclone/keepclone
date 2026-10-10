@@ -42,6 +42,10 @@ abstract interface class CoreBindings {
     required int commandId,
     required generated.Command command,
   });
+
+  /// The core's own version, for the header of a shared log. It needs
+  /// the library loaded and no started core.
+  Future<String> version();
 }
 
 /// The real bindings, over the library the process loaded.
@@ -67,6 +71,9 @@ final class GeneratedCoreBindings implements CoreBindings {
     required int commandId,
     required generated.Command command,
   }) => generated.dispatch(commandId: commandId, command: command);
+
+  @override
+  Future<String> version() => generated.version();
 }
 
 /// Opens the core's library for this process. The generated loader's

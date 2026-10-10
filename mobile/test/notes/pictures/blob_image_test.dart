@@ -25,9 +25,7 @@ void main() {
     final record = records.single;
     check(record.loggerName).equals('BlobImage');
     check(record.level).equals(Level.SEVERE);
-    check(record.message).equals(
-      'CoreRefused(Failure.blobAddressMismatch(expected: p1, actual: p2))',
-    );
+    check(record.message).equals('the bytes asked for at p1 hash to p2');
   });
 
   test('a picture deleted on the account logs nothing', () {

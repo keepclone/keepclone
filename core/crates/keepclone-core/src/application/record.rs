@@ -36,7 +36,6 @@ use keepclone_sync::{Answer, Clock, Http, RecordPass, Request};
 use super::calls::{Call, next_ticket};
 use super::messages::{CoreEvent, PassEnded, Reply};
 use super::status::activity_of;
-use super::sync::Ending;
 use super::{Application, Origin, outcome_of, refusal};
 use crate::account::{
     AccountError, PassMoved, PassOutcome, RecordNext, RecordStepped,
@@ -156,7 +155,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ///
     /// A step that applied another device's delete of a note whose
     /// picture is going up cancels the transfer: that pass's end comes
-    /// after the step's other events and before this pass's own.
+    /// after the step's other events and before this pass's own. The
+    /// log's line for the pass's ending, when it is worth one, comes
+    /// first.
     fn after_record_step(
         &mut self,
         command_id: u32,
@@ -177,7 +178,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Err(error) => Some(self.record_refused(error)),
         };
         let stopped = self.stop_upload_of_removed_picture();
-        let mut events = self.record_events(stepped.applied || ended.is_some());
+        let mut events = self.sync.take_lines();
+        events.extend(self.record_events(stepped.applied || ended.is_some()));
         events.extend(stopped);
         if let Some(ended) = ended {
             events.push(CoreEvent::PassFinished { command_id, ended });
@@ -224,7 +226,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             return self.record_refused(error);
         }
         let outcome = outcome_of(outcome);
-        self.sync.last_ending = Some(Ending::Finished(outcome));
+        self.sync.record_finished(outcome);
         self.record_pulled();
         self.stamp_a_successful_sync();
         PassEnded::Record { outcome }

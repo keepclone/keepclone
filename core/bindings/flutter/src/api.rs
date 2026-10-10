@@ -29,13 +29,17 @@ pub fn version() -> String {
 }
 
 /// Subscribes the shell's event stream, installs its secret store and
-/// opens the database, starting the core if this is the first call.
+/// opens the database, starting the core if this is the first call, or
+/// if the core's thread has died.
 ///
-/// A second call re-subscribes rather than refusing, because a Dart-only
-/// hot restart makes one every time: the isolate that held the previous
-/// sink and the previous three closures is gone, and the session, its
-/// thread and the database are not. `database_path` is read by the first
-/// call only — one process holds one session.
+/// A second call over a live thread re-subscribes rather than refusing,
+/// because a Dart-only hot restart makes one every time: the isolate
+/// that held the previous sink and the previous three closures is gone,
+/// and the session, its thread and the database are not. Such a call
+/// does not read `database_path` — one process holds one session. A
+/// call over a thread that died starts a fresh one over this call's
+/// path, sink and store, as the first call does
+/// (`core/doc/architecture/bindings.md`).
 ///
 /// **It returns once the new sink is installed, or once the slot holds
 /// the actor**, and `stream_dart_await` makes the Dart side a

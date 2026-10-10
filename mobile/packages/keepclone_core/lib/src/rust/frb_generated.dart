@@ -2025,6 +2025,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         );
       case 8:
         return CoreEvent_LabelsChanged();
+      case 9:
+        return CoreEvent_Logged(
+          level: dco_decode_log_level(raw[1]),
+          line: dco_decode_String(raw[2]),
+        );
       default:
         throw Exception("unreachable");
     }
@@ -2495,6 +2500,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<Span> dco_decode_list_span(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_span).toList();
+  }
+
+  @protected
+  LogLevel dco_decode_log_level(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return LogLevel.values[raw as int];
   }
 
   @protected
@@ -3994,6 +4005,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         );
       case 8:
         return CoreEvent_LabelsChanged();
+      case 9:
+        var var_level = sse_decode_log_level(deserializer);
+        var var_line = sse_decode_String(deserializer);
+        return CoreEvent_Logged(level: var_level, line: var_line);
       default:
         throw UnimplementedError('');
     }
@@ -4602,6 +4617,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ans_.add(sse_decode_span(deserializer));
     }
     return ans_;
+  }
+
+  @protected
+  LogLevel sse_decode_log_level(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return LogLevel.values[inner];
   }
 
   @protected
@@ -6327,6 +6349,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_box_autoadd_pass_ended(ended, serializer);
       case CoreEvent_LabelsChanged():
         sse_encode_i_32(8, serializer);
+      case CoreEvent_Logged(level: final level, line: final line):
+        sse_encode_i_32(9, serializer);
+        sse_encode_log_level(level, serializer);
+        sse_encode_String(line, serializer);
     }
   }
 
@@ -6875,6 +6901,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     for (final item in self) {
       sse_encode_span(item, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_log_level(LogLevel self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected

@@ -24,13 +24,15 @@ class MainActivity : FlutterActivity() {
         Log.i(TAG, "rustls verifier init=$verifier")
     }
 
-    /** The app's own channels: the clipboard copy that marks a secret. */
+    /**
+     * The app's own channels: the clipboard copy that marks a secret, and
+     * the share sheet the log leaves the phone through.
+     */
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        SensitiveClipboard.register(
-            flutterEngine.dartExecutor.binaryMessenger,
-            applicationContext,
-        )
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        SensitiveClipboard.register(messenger, applicationContext)
+        LogShare.register(messenger, this)
     }
 
     private companion object {

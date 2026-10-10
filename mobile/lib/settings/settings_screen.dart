@@ -21,11 +21,15 @@ import 'widgets/choice_sheet.dart';
 /// The theme is this device's and goes to [themeChoice], which the app
 /// root repaints from; the cadence is the account's and goes to the
 /// core, which is read again after every write.
+///
+/// Help comes last, with the log on this phone, which a person opens
+/// to send whoever runs their server what went wrong.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     required this.core,
     required this.themeChoice,
     required this.onRecoveryKit,
+    required this.onAppLog,
     super.key,
   });
 
@@ -36,6 +40,10 @@ class SettingsScreen extends StatefulWidget {
   /// when its dialog is closed. `auth`'s path, handed in by the
   /// composition root so this slice reaches nothing but the core.
   final Future<void> Function(BuildContext context) onRecoveryKit;
+
+  /// Opens the log on this phone over [BuildContext]. `log`'s screen,
+  /// handed in by the composition root for the same reason.
+  final Future<void> Function(BuildContext context) onAppLog;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -163,6 +171,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       'of quiet',
             enabled: enabled,
             onTap: _chooseSnapshotCadence,
+          ),
+          const _SectionHeader('Help'),
+          ListTile(
+            leading: const Icon(Icons.receipt_long_outlined),
+            title: const Text('App log'),
+            subtitle: const Text(
+              'What the app recorded, to share when you report a problem',
+            ),
+            onTap: () => widget.onAppLog(context),
           ),
         ],
       ),

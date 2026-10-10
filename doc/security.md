@@ -406,6 +406,23 @@ attacker doing forensics never runs our code. That is also why a device signed
 out remotely keeps its local data — deleting it would destroy unsynced work in
 the legitimate case while achieving nothing in the hostile one.
 
+**The log a person shares carries no content.** The phone keeps a log
+the person reads and shares from Settings → App log, to report a
+problem to whoever runs their server — the maintainer, an operator,
+anyone. It leaves the phone only when they share it, as a text file
+through Android's share sheet, and it is written on the assumption that
+it reaches a stranger. A line carries times, levels, status codes,
+error kinds, the core's error messages, counts, record ids and blob
+hashes — which the server stores anyway. It never carries note text, a
+title, a checklist item, a label or device name, the server's address,
+the account id, key material, the passphrase, the recovery phrase or
+the device token. The core's lines are held to that by a test over an
+account holding marked content; the shell's by the rule in
+`mobile/CLAUDE.md` ("Logging"). An error's message can quote SQLite or
+the document library, which is the residual: none of the faults the
+test drives quotes content
+(`mobile/doc/architecture/log.md`, "What a line may carry").
+
 ## Still to build
 
 - **The confirmation for plain `http://`**, per "Over plain http://"

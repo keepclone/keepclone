@@ -44,6 +44,7 @@ void main() {
       KeepcloneApp(
         core: _core(phase: Phase.noAccount()),
         themeChoice: choice!,
+        onAppLog: _noLog,
       ),
     );
 
@@ -97,9 +98,14 @@ Future<void> _pumpApp(
   ThemeChoice choice,
 ) async {
   addTearDown(core.close);
-  await tester.pumpWidget(KeepcloneApp(core: core, themeChoice: choice));
+  await tester.pumpWidget(
+    KeepcloneApp(core: core, themeChoice: choice, onAppLog: _noLog),
+  );
   await tester.pumpAndSettle();
 }
+
+/// The log's screen, where the log is not what is tested.
+Future<void> _noLog(BuildContext context) async {}
 
 Future<void> _openSettings(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Open navigation menu'));

@@ -30,6 +30,9 @@ pub enum Failure {}
 pub enum CoreEvent {}
 
 #[frb(non_opaque)]
+pub enum LogLevel {}
+
+#[frb(non_opaque)]
 pub enum Origin {}
 
 #[frb(non_opaque)]

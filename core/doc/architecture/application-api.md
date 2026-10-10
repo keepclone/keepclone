@@ -2624,11 +2624,20 @@ LabelsChanged:
 StatusChanged:
   at most one, and only where the status or the schedule a shell would
   read back has actually moved
+Logged { level, line }:
+  at most one per pass's end, and only where the ending differs from
+  the last one said for that pass since the account opened; the first
+  event of
+  the step or flush that ended the pass. Never for a cancel, nor for a
+  flush that asked the server nothing ("The log's lines", below)
 ```
 
 **The order is fixed**: the views, then the open note, then the
 labels, then the notices and the deleted notes back, or the arrivals,
-then the status. The status is the summary of where the account stands
+then the status. The log's line for a pass's ending, when it has one,
+comes before all of them in the step or flush that ended the pass, so
+the status is still that step's summary and `PassFinished` its last
+event. The status is the summary of where the account stands
 once everything else has moved, so it is stated after what moved and
 never before it. A record pass raises notices and deleted notes back
 and no arrivals; a transfer pass raises arrivals and neither of the
@@ -2802,6 +2811,73 @@ windowing a view still costs no status transaction. That is a ledger
 read per writing command, which is accepted: the badge is wrong without
 it.
 
+## The log's lines
+
+The core logs through no crate and holds no logger. It decides which
+of its pass endings a person's log should say, in which words, and
+hands each to the shell as `CoreEvent::Logged { level, line }`; the
+shell writes it into the one log it keeps beside its own records
+(`mobile/doc/architecture/log.md`). The rule is the core's because it
+is the same on every platform (P001), and an event rather than a
+logging facade because a global logger is one no parallel test can
+capture a test at a time.
+
+**A line reads the endings the status reads, and nothing else.** Every
+place a pass's ending is recorded — a record pass, an exit flush that
+reached the server, a transfer, each ending in an outcome or in an
+error — goes through `SyncState`, which hands the ending to the
+pass's run in `application/pass_log.rs` as it records it. So a new site
+that records an ending cannot skip the log, and the log says nothing
+the status does not count: a cancel, and a flush that asked the server
+nothing, are neither.
+
+**A run of equal endings is two lines.** Each pass keeps its run — the
+record pass and the flush share one, the transfer has its own, as their
+slots in the status are kept apart — as the ending last said and how
+many passes have ended that way since. An ending equal to it is
+counted and says nothing; one that differs says itself and the run it
+ends:
+
+```text
+Notes sync: completed
+Notes sync: the server is not answering right now (HTTP 503) (after 12 passes that ended: completed)
+Notes sync: completed (after 4320 passes that ended: the server is not answering right now (HTTP 503))
+```
+
+The first ending since the account was opened is always said, so each
+run of the app starts its log with how sync went. Two statuses are two
+endings: a 503 then a 429 is two lines.
+
+```yaml
+level:
+  info:    completed, and an unreachable server, which is a state here
+           and not a fault
+  warning: what the server answered — unavailable (429, 5xx), a newer
+           app needed, signed out, the account full, an answer this
+           build does not read, a picture upload refused
+  error:   a fault on this device — its storage (a full device named
+           apart), a record that will not open, the keyring
+words:
+  outcome: a fixed sentence per case, the status code in it
+  error:   "failed (<kind>): <the error's Display>", the Display read
+           before refusal() consumes the error
+  transfer that completed with uploads refused:
+           "completed, but the server refused <n> picture upload(s)"
+```
+
+**What a line may carry.** A person may send the log to anyone, so a
+line carries status codes, error kinds, the core's error messages and
+counts, and never note content, a label's or a device's name, the
+server's address or the account's id (ADR-0001). The endings carry
+none of those, and the words are built from the endings alone.
+`tests/application_log.rs` drives a 503, a 429, a 418, a 500, an
+unreachable server, a storage fault and a refused picture over an
+account holding a marked title, body, checklist item and label, and
+checks that no line carries a marker, the server's address or the
+device's token. An error's Display can quote a SQLite or Loro message;
+none of the faults the test drives quotes content, and a variant that
+ever did would log its kind alone.
+
 ## What this module does not own
 
 The thread, the mailbox, the reply channel, the `StreamSink` and the
@@ -2888,6 +2964,10 @@ tests/application_transfer.rs the transfer parked at the network: a
                               is out, one pass in flight, the cancel on
                               the way out, and a note written between
                               two steps
+tests/application_log.rs      the log's lines: which endings are said,
+                              at which level, a run as two lines, and
+                              that no line carries what the account
+                              holds
 tests/application_checked.rs  a command's check read in the transaction
                               that writes it, with a page landing
                               between two commands

@@ -253,7 +253,19 @@ CoreEvent _event(Map<String, Object?> it) => switch (_tag(it)) {
     ended: _passEnded(it['ended']! as Map<String, Object?>),
   ),
   'labelsChanged' => const CoreEvent.labelsChanged(),
+  'logged' => CoreEvent.logged(
+    level: _logLevel(it['level']! as Map<String, Object?>),
+    line: it['line']! as String,
+  ),
   final tag => _unknown('CoreEvent', tag),
+};
+
+LogLevel _logLevel(Map<String, Object?> it) => switch (_tag(it)) {
+  'debug' => LogLevel.debug,
+  'info' => LogLevel.info,
+  'warning' => LogLevel.warning,
+  'error' => LogLevel.error,
+  final tag => _unknown('LogLevel', tag),
 };
 
 PassEnded _passEnded(Map<String, Object?> it) => switch (_tag(it)) {

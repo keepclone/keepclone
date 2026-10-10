@@ -4660,7 +4660,7 @@ extension CoreEventPatterns on CoreEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_ViewChanged value)?  viewChanged,TResult Function( CoreEvent_NoteChanged value)?  noteChanged,TResult Function( CoreEvent_StatusChanged value)?  statusChanged,TResult Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult Function( CoreEvent_DeletedNotesReturned value)?  deletedNotesReturned,TResult Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,TResult Function( CoreEvent_PassFinished value)?  passFinished,TResult Function( CoreEvent_LabelsChanged value)?  labelsChanged,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_ViewChanged value)?  viewChanged,TResult Function( CoreEvent_NoteChanged value)?  noteChanged,TResult Function( CoreEvent_StatusChanged value)?  statusChanged,TResult Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult Function( CoreEvent_DeletedNotesReturned value)?  deletedNotesReturned,TResult Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,TResult Function( CoreEvent_PassFinished value)?  passFinished,TResult Function( CoreEvent_LabelsChanged value)?  labelsChanged,TResult Function( CoreEvent_Logged value)?  logged,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
@@ -4672,7 +4672,8 @@ return noticeRaised(_that);case CoreEvent_DeletedNotesReturned() when deletedNot
 return deletedNotesReturned(_that);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
 return attachmentsArrived(_that);case CoreEvent_PassFinished() when passFinished != null:
 return passFinished(_that);case CoreEvent_LabelsChanged() when labelsChanged != null:
-return labelsChanged(_that);case _:
+return labelsChanged(_that);case CoreEvent_Logged() when logged != null:
+return logged(_that);case _:
   return orElse();
 
 }
@@ -4690,7 +4691,7 @@ return labelsChanged(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_ViewChanged value)  viewChanged,required TResult Function( CoreEvent_NoteChanged value)  noteChanged,required TResult Function( CoreEvent_StatusChanged value)  statusChanged,required TResult Function( CoreEvent_PhaseChanged value)  phaseChanged,required TResult Function( CoreEvent_NoticeRaised value)  noticeRaised,required TResult Function( CoreEvent_DeletedNotesReturned value)  deletedNotesReturned,required TResult Function( CoreEvent_AttachmentsArrived value)  attachmentsArrived,required TResult Function( CoreEvent_PassFinished value)  passFinished,required TResult Function( CoreEvent_LabelsChanged value)  labelsChanged,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_ViewChanged value)  viewChanged,required TResult Function( CoreEvent_NoteChanged value)  noteChanged,required TResult Function( CoreEvent_StatusChanged value)  statusChanged,required TResult Function( CoreEvent_PhaseChanged value)  phaseChanged,required TResult Function( CoreEvent_NoticeRaised value)  noticeRaised,required TResult Function( CoreEvent_DeletedNotesReturned value)  deletedNotesReturned,required TResult Function( CoreEvent_AttachmentsArrived value)  attachmentsArrived,required TResult Function( CoreEvent_PassFinished value)  passFinished,required TResult Function( CoreEvent_LabelsChanged value)  labelsChanged,required TResult Function( CoreEvent_Logged value)  logged,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged():
@@ -4702,7 +4703,8 @@ return noticeRaised(_that);case CoreEvent_DeletedNotesReturned():
 return deletedNotesReturned(_that);case CoreEvent_AttachmentsArrived():
 return attachmentsArrived(_that);case CoreEvent_PassFinished():
 return passFinished(_that);case CoreEvent_LabelsChanged():
-return labelsChanged(_that);}
+return labelsChanged(_that);case CoreEvent_Logged():
+return logged(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -4716,7 +4718,7 @@ return labelsChanged(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_ViewChanged value)?  viewChanged,TResult? Function( CoreEvent_NoteChanged value)?  noteChanged,TResult? Function( CoreEvent_StatusChanged value)?  statusChanged,TResult? Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult? Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult? Function( CoreEvent_DeletedNotesReturned value)?  deletedNotesReturned,TResult? Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,TResult? Function( CoreEvent_PassFinished value)?  passFinished,TResult? Function( CoreEvent_LabelsChanged value)?  labelsChanged,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_ViewChanged value)?  viewChanged,TResult? Function( CoreEvent_NoteChanged value)?  noteChanged,TResult? Function( CoreEvent_StatusChanged value)?  statusChanged,TResult? Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult? Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult? Function( CoreEvent_DeletedNotesReturned value)?  deletedNotesReturned,TResult? Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,TResult? Function( CoreEvent_PassFinished value)?  passFinished,TResult? Function( CoreEvent_LabelsChanged value)?  labelsChanged,TResult? Function( CoreEvent_Logged value)?  logged,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
@@ -4728,7 +4730,8 @@ return noticeRaised(_that);case CoreEvent_DeletedNotesReturned() when deletedNot
 return deletedNotesReturned(_that);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
 return attachmentsArrived(_that);case CoreEvent_PassFinished() when passFinished != null:
 return passFinished(_that);case CoreEvent_LabelsChanged() when labelsChanged != null:
-return labelsChanged(_that);case _:
+return labelsChanged(_that);case CoreEvent_Logged() when logged != null:
+return logged(_that);case _:
   return null;
 
 }
@@ -4745,7 +4748,7 @@ return labelsChanged(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult Function( String noteId,  Origin origin)?  noteChanged,TResult Function()?  statusChanged,TResult Function( Phase phase)?  phaseChanged,TResult Function( Notice notice)?  noticeRaised,TResult Function( List<String> noteIds)?  deletedNotesReturned,TResult Function( List<String> hashes)?  attachmentsArrived,TResult Function( int commandId,  PassEnded ended)?  passFinished,TResult Function()?  labelsChanged,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult Function( String noteId,  Origin origin)?  noteChanged,TResult Function()?  statusChanged,TResult Function( Phase phase)?  phaseChanged,TResult Function( Notice notice)?  noticeRaised,TResult Function( List<String> noteIds)?  deletedNotesReturned,TResult Function( List<String> hashes)?  attachmentsArrived,TResult Function( int commandId,  PassEnded ended)?  passFinished,TResult Function()?  labelsChanged,TResult Function( LogLevel level,  String line)?  logged,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
 return viewChanged(_that.viewId,_that.from,_that.to,_that.origin);case CoreEvent_NoteChanged() when noteChanged != null:
@@ -4756,7 +4759,8 @@ return noticeRaised(_that.notice);case CoreEvent_DeletedNotesReturned() when del
 return deletedNotesReturned(_that.noteIds);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
 return attachmentsArrived(_that.hashes);case CoreEvent_PassFinished() when passFinished != null:
 return passFinished(_that.commandId,_that.ended);case CoreEvent_LabelsChanged() when labelsChanged != null:
-return labelsChanged();case _:
+return labelsChanged();case CoreEvent_Logged() when logged != null:
+return logged(_that.level,_that.line);case _:
   return orElse();
 
 }
@@ -4774,7 +4778,7 @@ return labelsChanged();case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String viewId,  int from,  int to,  Origin origin)  viewChanged,required TResult Function( String noteId,  Origin origin)  noteChanged,required TResult Function()  statusChanged,required TResult Function( Phase phase)  phaseChanged,required TResult Function( Notice notice)  noticeRaised,required TResult Function( List<String> noteIds)  deletedNotesReturned,required TResult Function( List<String> hashes)  attachmentsArrived,required TResult Function( int commandId,  PassEnded ended)  passFinished,required TResult Function()  labelsChanged,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String viewId,  int from,  int to,  Origin origin)  viewChanged,required TResult Function( String noteId,  Origin origin)  noteChanged,required TResult Function()  statusChanged,required TResult Function( Phase phase)  phaseChanged,required TResult Function( Notice notice)  noticeRaised,required TResult Function( List<String> noteIds)  deletedNotesReturned,required TResult Function( List<String> hashes)  attachmentsArrived,required TResult Function( int commandId,  PassEnded ended)  passFinished,required TResult Function()  labelsChanged,required TResult Function( LogLevel level,  String line)  logged,}) {final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged():
 return viewChanged(_that.viewId,_that.from,_that.to,_that.origin);case CoreEvent_NoteChanged():
@@ -4785,7 +4789,8 @@ return noticeRaised(_that.notice);case CoreEvent_DeletedNotesReturned():
 return deletedNotesReturned(_that.noteIds);case CoreEvent_AttachmentsArrived():
 return attachmentsArrived(_that.hashes);case CoreEvent_PassFinished():
 return passFinished(_that.commandId,_that.ended);case CoreEvent_LabelsChanged():
-return labelsChanged();}
+return labelsChanged();case CoreEvent_Logged():
+return logged(_that.level,_that.line);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -4799,7 +4804,7 @@ return labelsChanged();}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult? Function( String noteId,  Origin origin)?  noteChanged,TResult? Function()?  statusChanged,TResult? Function( Phase phase)?  phaseChanged,TResult? Function( Notice notice)?  noticeRaised,TResult? Function( List<String> noteIds)?  deletedNotesReturned,TResult? Function( List<String> hashes)?  attachmentsArrived,TResult? Function( int commandId,  PassEnded ended)?  passFinished,TResult? Function()?  labelsChanged,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult? Function( String noteId,  Origin origin)?  noteChanged,TResult? Function()?  statusChanged,TResult? Function( Phase phase)?  phaseChanged,TResult? Function( Notice notice)?  noticeRaised,TResult? Function( List<String> noteIds)?  deletedNotesReturned,TResult? Function( List<String> hashes)?  attachmentsArrived,TResult? Function( int commandId,  PassEnded ended)?  passFinished,TResult? Function()?  labelsChanged,TResult? Function( LogLevel level,  String line)?  logged,}) {final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
 return viewChanged(_that.viewId,_that.from,_that.to,_that.origin);case CoreEvent_NoteChanged() when noteChanged != null:
@@ -4810,7 +4815,8 @@ return noticeRaised(_that.notice);case CoreEvent_DeletedNotesReturned() when del
 return deletedNotesReturned(_that.noteIds);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
 return attachmentsArrived(_that.hashes);case CoreEvent_PassFinished() when passFinished != null:
 return passFinished(_that.commandId,_that.ended);case CoreEvent_LabelsChanged() when labelsChanged != null:
-return labelsChanged();case _:
+return labelsChanged();case CoreEvent_Logged() when logged != null:
+return logged(_that.level,_that.line);case _:
   return null;
 
 }
@@ -5401,6 +5407,74 @@ String toString() {
 
 
 
+
+/// @nodoc
+
+
+class CoreEvent_Logged extends CoreEvent {
+  const CoreEvent_Logged({required this.level, required this.line}): super._();
+  
+
+ final  LogLevel level;
+ final  String line;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_LoggedCopyWith<CoreEvent_Logged> get copyWith => _$CoreEvent_LoggedCopyWithImpl<CoreEvent_Logged>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Logged&&(identical(other.level, level) || other.level == level)&&(identical(other.line, line) || other.line == line));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,level,line);
+
+@override
+String toString() {
+  return 'CoreEvent.logged(level: $level, line: $line)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_LoggedCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_LoggedCopyWith(CoreEvent_Logged value, $Res Function(CoreEvent_Logged) _then) = _$CoreEvent_LoggedCopyWithImpl;
+@useResult
+$Res call({
+ LogLevel level, String line
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_LoggedCopyWithImpl<$Res>
+    implements $CoreEvent_LoggedCopyWith<$Res> {
+  _$CoreEvent_LoggedCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Logged _self;
+  final $Res Function(CoreEvent_Logged) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? level = null,Object? line = null,}) {
+  return _then(CoreEvent_Logged(
+level: null == level ? _self.level : level // ignore: cast_nullable_to_non_nullable
+as LogLevel,line: null == line ? _self.line : line // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
 
 /// @nodoc
 mixin _$Failure {

@@ -147,7 +147,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 
     /// What a step leaves behind: the activity it earned, the pass
     /// parked on its next call or ended, and its events in the fixed
-    /// order, the pass's end last.
+    /// order, the log's line for the pass's ending first when it is
+    /// worth one, the pass's end last.
     ///
     /// The activity is the step's own: a picture that landed is
     /// `Downloading`, one the account stored is `Uploading`, each held
@@ -176,7 +177,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 Some(PassEnded::Refused { failure })
             }
         };
-        let mut events = self.transferred(moved.downloaded, pictures_moved);
+        let mut events = self.sync.take_lines();
+        events.extend(self.transferred(moved.downloaded, pictures_moved));
         if let Some(ended) = ended {
             events.push(CoreEvent::PassFinished { command_id, ended });
         }
@@ -204,7 +206,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             outcome: outcome_of(outcome.ended),
         };
         self.sync
-            .record_transfer(transfer.outcome, !outcome.rejected.is_empty());
+            .record_transfer(transfer.outcome, outcome.rejected.len());
         PassEnded::Transfer { transfer }
     }
 

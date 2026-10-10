@@ -68,6 +68,9 @@ src/application/record.rs    the record pass parked at the network: its
                  events, one pass in flight, and the cancel
 src/application/transfer.rs  the transfer pass parked at the network:
                  its steps, one pass in flight, and the cancel
+src/application/pass_log.rs  which pass endings are worth a line in the
+                 person's log, and their words: a run of equal
+                 endings is two lines, not one per pass
 src/application/status.rs    ADR-0032's two axes, the severity, the
                  loudness ladder and the two remedies, the activity
                  latch and its floor, stale and stuck

@@ -763,7 +763,9 @@ let _: keepclone_core::application::messages::Origin = origin;
  },keepclone_core::application::messages::CoreEvent::AttachmentsArrived { hashes } => { let _: Vec<String> = hashes;
  },keepclone_core::application::messages::CoreEvent::PassFinished { command_id,ended } => { let _: u32 = command_id;
 let _: keepclone_core::application::messages::PassEnded = ended;
- },keepclone_core::application::messages::CoreEvent::LabelsChanged => {} }
+ },keepclone_core::application::messages::CoreEvent::LabelsChanged => {},keepclone_core::application::messages::CoreEvent::Logged { level,line } => { let _: keepclone_core::application::messages::LogLevel = level;
+let _: String = line;
+ } }
     {
         let Device =
             None::<keepclone_core::application::messages::Device>.unwrap();
@@ -2192,6 +2194,11 @@ impl SseDecode for keepclone_core::application::messages::CoreEvent {
             8 => {
                 return keepclone_core::application::messages::CoreEvent::LabelsChanged;
             }
+            9 => {
+                let mut var_level = <keepclone_core::application::messages::LogLevel>::sse_decode(deserializer);
+                let mut var_line = <String>::sse_decode(deserializer);
+                return keepclone_core::application::messages::CoreEvent::Logged{level: var_level, line: var_line};
+            }
             _ => {
                 unimplemented!("");
             }
@@ -3049,6 +3056,22 @@ impl SseDecode for Vec<keepclone_core::application::messages::Span> {
             );
         }
         return ans_;
+    }
+}
+
+impl SseDecode for keepclone_core::application::messages::LogLevel {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => keepclone_core::application::messages::LogLevel::Debug,
+            1 => keepclone_core::application::messages::LogLevel::Info,
+            2 => keepclone_core::application::messages::LogLevel::Warning,
+            3 => keepclone_core::application::messages::LogLevel::Error,
+            _ => unreachable!("Invalid variant for LogLevel: {}", inner),
+        };
     }
 }
 
@@ -5034,6 +5057,9 @@ keepclone_core::application::messages::CoreEvent::PassFinished{command_id,ended}
 command_id.into_into_dart().into_dart(),
 ended.into_into_dart().into_dart()].into_dart() }
 keepclone_core::application::messages::CoreEvent::LabelsChanged => { [8.into_dart()].into_dart() }
+keepclone_core::application::messages::CoreEvent::Logged{level,line} => { [9.into_dart(),
+level.into_into_dart().into_dart(),
+line.into_into_dart().into_dart()].into_dart() }
  _ => { unimplemented!(""); }}
     }
 }
@@ -5694,6 +5720,43 @@ impl
     fn into_into_dart(
         self,
     ) -> FrbWrapper<keepclone_core::application::messages::Line> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::LogLevel>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self.0 {
+            keepclone_core::application::messages::LogLevel::Debug => {
+                0.into_dart()
+            }
+            keepclone_core::application::messages::LogLevel::Info => {
+                1.into_dart()
+            }
+            keepclone_core::application::messages::LogLevel::Warning => {
+                2.into_dart()
+            }
+            keepclone_core::application::messages::LogLevel::Error => {
+                3.into_dart()
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::LogLevel>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::LogLevel>,
+    > for keepclone_core::application::messages::LogLevel
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::LogLevel> {
         self.into()
     }
 }
@@ -7499,6 +7562,9 @@ keepclone_core::application::messages::CoreEvent::PassFinished{command_id,ended}
 <keepclone_core::application::messages::PassEnded>::sse_encode(ended, serializer);
  }
 keepclone_core::application::messages::CoreEvent::LabelsChanged => { <i32>::sse_encode(8, serializer);  }
+keepclone_core::application::messages::CoreEvent::Logged{level,line} => { <i32>::sse_encode(9, serializer); <keepclone_core::application::messages::LogLevel>::sse_encode(level, serializer);
+<String>::sse_encode(line, serializer);
+ }
  _ => { unimplemented!(""); }}
     }
 }
@@ -8207,6 +8273,27 @@ impl SseEncode for Vec<keepclone_core::application::messages::Span> {
                 item, serializer,
             );
         }
+    }
+}
+
+impl SseEncode for keepclone_core::application::messages::LogLevel {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <i32>::sse_encode(
+            match self {
+                keepclone_core::application::messages::LogLevel::Debug => 0,
+                keepclone_core::application::messages::LogLevel::Info => 1,
+                keepclone_core::application::messages::LogLevel::Warning => 2,
+                keepclone_core::application::messages::LogLevel::Error => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

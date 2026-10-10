@@ -64,6 +64,8 @@ mod name_order;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod notes;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod pass_log;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod preview;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod record;
@@ -93,7 +95,7 @@ pub use messages::{
     CardAttachment, CardCopyNotice, CardPreview, CarriedLabel, ChecklistRow,
     Command, CopyNotice, CoreEvent, Delivery, Device, DeviceSettings, Failure,
     Heading, Health, HeldRow, HoldReason, Label, LabelCoverage, LifecycleEvent,
-    Line, Loudness, Mark, NoAccountCause, Note, NoteLayout,
+    Line, LogLevel, Loudness, Mark, NoAccountCause, Note, NoteLayout,
     NoteWithPicturesTooLarge, Notice, NoticeCause, Operation, Origin,
     PassEnded, PassOutcome, Phase, PreviewLine, PreviewRun, QuarantinedRow,
     RecordKind, Remedy, Reply, RowKind, Schedule, ServerDescription, Settings,

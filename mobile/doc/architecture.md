@@ -14,6 +14,7 @@ An index. Each page below is the whole of its scope.
 | [`architecture/auth.md`](architecture/auth.md) | getting onto an account and staying on it: the phases and their screens, where a typed secret becomes a handle, and why every property of a secret field is pinned by hand |
 | [`architecture/editor.md`](architecture/editor.md) | writing one note: why no keystroke waits for the core, what a write does to the keyboard's open composition, the view an offset is counted in, and checklist mode: a field per row, the rows the core answers, the drag |
 | [`architecture/labels.md`](architecture/labels.md) | the labels screen: what it may decide and what only the core may, why every write re-reads `Labels`, and the sentence for each refusal |
+| [`architecture/log.md`](architecture/log.md) | the log on this phone: the two places a record goes, the core's lines as an event, what a line may carry, the file and its caps, the level a person picks, and the share sheet the log leaves through |
 | [`architecture/notes-list.md`](architecture/notes-list.md) | the notes list: how a view is opened, counted, windowed and closed, how a card's height is known before it exists, the two traps under the packing, selecting notes and what a batch of them is, the drawer's destinations, and the trash as the same view under another filter |
 | [`architecture/pictures.md`](architecture/pictures.md) | a note's pictures: the picker and why a photo's shape is the decoder's answer, the collage the card and the editor share, a tile's states and its mark, why a failed load is evicted before it loads again, the presence handed across every push, and the viewer |
 | [`architecture/settings.md`](architecture/settings.md) | the settings screen: the menus the shell offers and the bounds the core keeps, why the trash's seven days are no row, the theme mode the shell keeps and why it survives a sign-out, the dark theme, and the standing kit row |
@@ -37,10 +38,15 @@ the Dart client of the same product:
 
 ```text
 lib/main.dart                  the composition root
+  ├─ bootstrapLogging(…)        logcat and the log on the phone
   ├─ loadCoreLibrary('libkeepclone_flutter.so')
-  ├─ ThemeChoice.read(…)        the theme mode, before the first frame
+  ├─ ThemeChoice.read(…)        the theme mode, before the first frame,
+  │  and the log's level beside it
   ├─ BridgeCoreClient.starting(bindings:, databasePath:, store:)
+  ├─ forwardCoreLines(…)        the core's lines into the log
   └─ KeepcloneApp → PhaseRoute → a screen per phase
+lib/app_logging.dart           the one root listener: logcat and the
+                               log on the phone, each at its level
 lib/start_screen.dart          before there is a phase: the start
                                running, or why it stopped
 lib/app_theme.dart             the app's light and dark, in one place
@@ -54,6 +60,8 @@ lib/core/                      the seam, and the only way to the core
                                                    the typed extensions
   core_secrets.dart            the two named secret crossings
   secure_store_adapter.dart    the keystore behind the core's one port
+  core_log_lines.dart          the core's log lines, written through
+                               Logger('core')
 
 lib/auth/                      enrolment, opening, and the account's own
                                screens; the one place a secret crosses
@@ -76,6 +84,10 @@ lib/notes/labels/              the labels screen: the account's labels,
 lib/settings/                  the settings screen, the theme mode the
                                shell keeps, and the standing kit row
 
+lib/log/                       the log on this phone: the file, the
+                               level a person picks, the screen, and
+                               the share sheet
+
 lib/sync/                      sync while the account is open: the timer
                                over the core's schedule, the lifecycle
                                feed, the indicator and its screen, the
@@ -93,8 +105,9 @@ packages/keepclone_core/       the generated Dart half of the binding
 android/app/src/main/jniLibs/  what `cargo ndk` writes; build output
 android/…/MainActivity.kt      loads the library, then hands the TLS
                                verifier a JNI context; registers the
-                               app's one channel, the sensitive copy
-                               (SensitiveClipboard.kt)
+                               app's two channels, the sensitive copy
+                               (SensitiveClipboard.kt) and the log's
+                               share sheet (LogShare.kt)
 ```
 
 ## How the shell reaches the core

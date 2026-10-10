@@ -90,7 +90,14 @@ bool drawsBroken(Object error) => switch (error) {
 /// Says loudly what [drawsBroken] draws: a picture that will never be
 /// shown here. Called where it is drawn, so once per picture on screen
 /// rather than once per load nobody watches.
+///
+/// The two addresses are spelled here because a refusal's own text
+/// names its case alone; an address is a hash of ciphertext, which a
+/// shared log may carry.
 void reportBroken(Object error) {
-  if (!drawsBroken(error)) return;
-  _logger.severe('$error');
+  if (error case CoreRefused(
+    failure: Failure_BlobAddressMismatch(:final expected, :final actual),
+  )) {
+    _logger.severe('the bytes asked for at $expected hash to $actual');
+  }
 }

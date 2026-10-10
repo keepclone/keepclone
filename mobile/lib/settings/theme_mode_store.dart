@@ -11,9 +11,10 @@ import '../core/secure_store_adapter.dart';
 /// **The name is one the core never names**, and that is what keeps
 /// the mode across a sign-out: the core removes `keyring` and
 /// `device_token` and nothing else, so an entry under any other name
-/// is bound to the device rather than to the account. It is the one
-/// preference the shell keeps: bound to no account, and saying nothing
-/// about anybody's notes (`mobile/doc/architecture/settings.md`).
+/// is bound to the device rather than to the account. It is one of the
+/// two preferences the shell keeps, with the log's level: bound to no
+/// account, and saying nothing about anybody's notes
+/// (`mobile/doc/architecture/settings.md`).
 ///
 /// **A read never fails and never waits long.** It runs before
 /// `runApp`, so a keystore that does not answer within [timeout] — or

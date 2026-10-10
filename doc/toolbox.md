@@ -1104,7 +1104,9 @@ which is the only form of the question worth asking; reading
 The two `logcat` tags are the two halves of the app: `keepclone` is
 `MainActivity.kt`'s, and `flutter` carries every line the shell's
 loggers write (`mobile/doc/slices/app/app.md`). The core writes to
-neither.
+neither itself: its lines arrive as events and the shell writes them
+under the logger `core`, so they are in `flutter` too, and in the log
+a person shares from Settings → App log (`mobile/doc/architecture/log.md`).
 
 ```sh
 cd mobile && fvm flutter build apk --release \

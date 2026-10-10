@@ -53,8 +53,12 @@ final class CoreRefused implements Exception {
 
   final Failure failure;
 
+  /// The failure's case by name and nothing of what it carries: this
+  /// reaches `logcat` and the log a person shares, and a failure can
+  /// carry a label's name (`labelNameInUse`). A caller that needs a
+  /// field reads [failure].
   @override
-  String toString() => 'CoreRefused($failure)';
+  String toString() => 'CoreRefused(${failure.runtimeType})';
 }
 
 /// The reply a command of this shape should have answered did not

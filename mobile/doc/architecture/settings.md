@@ -2,7 +2,8 @@
 
 The settings screen draws what the account and this device let a person
 change. One of its values is the account's and lives in the core; one is
-this device's and is the only state the shell keeps. The slice page is
+this device's and, with the log's level ([`log.md`](log.md)), is the
+only state the shell keeps. The slice page is
 [`slices/settings/settings.md`](../slices/settings/settings.md).
 
 ```yaml
@@ -16,12 +17,18 @@ the screen, top to bottom:
     Version snapshots:     2, 5, 10 or 30 seconds — Settings.account
                            .snapshotCadenceSeconds,
                            SetSnapshotCadenceSeconds
+  Help:
+    App log:               opens the log on this phone (log.md), through
+                           the onAppLog callback the composition root
+                           hands in
 ```
 
 Keep heads its own settings the same way — a section per subject, the
 theme under Display options. The drawer's Settings tile pushes the
 screen from the composition root through the list's `onSettings`,
-under the same pause as the account.
+under the same pause as the account. Help is last and holds the log,
+which a person opens to report a problem; Keep's own help is a drawer
+entry, "Help & feedback", but this app has no help pages to put there.
 
 **How long the trash keeps a note is no row.** It is Keep's seven days,
 the same on every device, and Keep offers no such setting either

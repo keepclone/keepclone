@@ -16,6 +16,14 @@ import '../notes/editor/note_fixture.dart';
 import '../support/fake_core_client.dart';
 
 void main() {
+  test('a refusal names its case and none of what it carries', () {
+    const refused = CoreRefused(
+      Failure.labelNameInUse(name: 'Tax 2026 receipts', labelId: 'label-7'),
+    );
+
+    check(refused.toString()).equals('CoreRefused(Failure_LabelNameInUse)');
+  });
+
   test('a command is given an id before its reply lands', () async {
     final bindings = _RecordingBindings(answering: (_) => Completer<Reply>());
     final client = BridgeCoreClient(bindings, _startedQuietly());
@@ -463,6 +471,9 @@ final class _RecordingBindings implements CoreBindings {
     commandIds.add(commandId);
     return answering(command).future;
   }
+
+  @override
+  Future<String> version() => Future.value('0.0.0-test');
 }
 
 const _refusal = Reply.refused(failure: Failure.noSuchView(viewId: 'v1'));
@@ -539,6 +550,9 @@ final class _HeldBindings implements CoreBindings {
     }
     return (_held[commandId] = Completer<Reply>()).future;
   }
+
+  @override
+  Future<String> version() => Future.value('0.0.0-test');
 }
 
 /// A store nothing reaches: `start()` here never gets as far as asking.

@@ -41,6 +41,21 @@ may_depend_on:
       it, and followed at once when the screen writes it. The ports
       are the screen, the choice and its store, and nothing under
       them.
+  - slice: log
+    via:
+      - mobile/lib/log/app_log.dart
+      - mobile/lib/log/kept_log.dart
+      - mobile/lib/log/log_file.dart
+      - mobile/lib/log/log_level_choice.dart
+      - mobile/lib/log/log_share.dart
+    why: >
+      The root logger's listener is set up here, first, and hands every
+      record to the log on the phone as well as to `logcat`; the root
+      builds the file, the level and the share sheet over the keystore,
+      the support directory and the cache, and hands the screen to
+      settings' row as a callback, as it does the kit. The ports are
+      the wiring, the destination the listener writes to, and the three
+      pieces it is built from, and nothing under them.
   - slice: sync
     via:
       - mobile/lib/sync/sync_running.dart

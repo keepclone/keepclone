@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one folder FileProvider may hand out: where
+     lib/log/log_share.dart writes the shared log, under the app's
+     cache. Nothing else in the app's files can be linked to. -->
+<paths>
+    <cache-path name="shared_log" path="shared_log/" />
+</paths>

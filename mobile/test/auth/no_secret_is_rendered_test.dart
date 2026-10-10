@@ -152,7 +152,8 @@ void main() {
   ) async {
     await CoreHarness(core: _core(open: true, kitSaved: true)).pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
     _nothingShows(tester);
 
@@ -170,7 +171,8 @@ void main() {
       core: _core(open: true, kitSaved: true, refusingWrites: true),
     ).pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
 
     await _walkTheBatchBar(tester);
@@ -212,7 +214,8 @@ void main() {
       core: _core(open: true, kitSaved: true, refusingViews: true),
     ).pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
 
     _nothingShows(tester);
@@ -229,7 +232,8 @@ void main() {
   testWidgets('and a refused list renders nothing either', (tester) async {
     await CoreHarness(core: _core(refusing: true, open: true)).pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
     _nothingShows(tester);
 
@@ -252,7 +256,8 @@ void main() {
     // that says the kit could not be made.
     await CoreHarness(core: _core(open: true, refusingTheKit: true)).pump(
       tester,
-      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+      (core) =>
+          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
     );
     expect(find.text('Save your recovery kit?'), findsOneWidget);
     _nothingShows(tester);
@@ -707,6 +712,9 @@ const _labels = [
 /// what the route is handed where the theme is not what is tested.
 ThemeChoice _systemTheme() =>
     ThemeChoice(ThemeMode.system, const ThemeModeStore(_NoKeystore()));
+
+/// The log's screen, where the log is not what is tested.
+Future<void> _noLog(BuildContext context) async {}
 
 final class _NoKeystore implements ShellSecureStore {
   const _NoKeystore();

@@ -15,8 +15,8 @@ may_depend_on:
       never re-decided. The theme mode is
       kept through the same keystore port the core's entries go
       through, under a name the core never names. The kit row reaches
-      `auth` through a callback the composition root hands in, so this
-      slice depends on nothing else.
+      `auth`, and the App log row `log`, through callbacks the
+      composition root hands in, so this slice depends on nothing else.
 
 approved_exceptions: []
 

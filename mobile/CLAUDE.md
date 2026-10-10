@@ -131,18 +131,26 @@ there is no class.
 
 `lib/app_logging.dart` holds the one `Logger.root.onRecord` listener,
 set up first in `main()` by `bootstrapLogging`. It writes each record
-with `debugPrint`, which on Android lands in `logcat` under the tag
-`flutter`, in debug and release alike: every level in debug, `INFO`
-and above in release.
+to two places. One is `debugPrint`, which on Android lands in `logcat`
+under the tag `flutter`, in debug and release alike: every level in
+debug, `INFO` and above in release. The other is the log on the phone,
+a file the person reads and shares from Settings → App log, at the
+level they chose (`doc/architecture/log.md`).
 `dart:developer`'s `log` never reaches `logcat` — it is DevTools only —
-so it is not a way to log here. The core writes nothing to `logcat`;
+so it is not a way to log here. The core logs through no crate: it
+raises its lines as `CoreEvent.logged`, which `lib/core/` writes
+through `Logger('core')`, so they reach both places.
 `MainActivity.kt` logs under the tag `keepclone`.
 
-No log line carries note text, a title, a label name, key material, a
-recovery phrase or a device token: plaintext does not leave the device
-through a log either. A logged error is written through its
-`toString`, so an exception that holds a command or a reply names
-their cases and none of their payload (`CoreAnsweredOtherwise`).
+**A person may send the log to anyone**, so no log line carries note
+text, a title, a checklist item, a label or device name, the server's
+address, key material, a recovery phrase or a device token: plaintext
+does not leave the device through a log either. Log a case, a count or
+a status code. A logged error is written through its `toString`, so an
+exception that holds a command, a reply or a failure names their cases
+and none of their payload (`CoreAnsweredOtherwise`, `CoreRefused`);
+never log a `Reply`, a `Failure` or a `Note` whole, whose generated
+`toString` prints every field.
 
 ## Testing
 

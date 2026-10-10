@@ -25,6 +25,8 @@ lib/core/status_presence.dart     StatusPresence: the last Status and a
 lib/core/core_secrets.dart        the only file that crosses a secret
 lib/core/secure_store_adapter.dart  the keystore behind the core's one
                                   port; never throws, always times out
+lib/core/core_log_lines.dart      the core's log lines, written through
+                                  Logger('core') at the level it gave
 test/support/                     the shared fake, the harness, the
                                   fake that holds its answers, and the
                                   golden path's walks read from the

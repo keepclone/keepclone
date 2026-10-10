@@ -1766,7 +1766,7 @@ fn a_flush_announces_the_open_note_it_moved(event: LifecycleEvent) {
 
 /// `note_id` is announced once, from elsewhere, after the last view and
 /// before the status of the step that pulled it, and nothing but moves
-/// rides along with it — and a pass's end.
+/// rides along with it — and a pass's end, and the log's line for it.
 fn assert_the_pull_is_announced(events: &[CoreEvent], note_id: String) {
     let moved = CoreEvent::NoteChanged {
         note_id,
@@ -1790,6 +1790,7 @@ fn assert_the_pull_is_announced(events: &[CoreEvent], note_id: String) {
                 | CoreEvent::NoteChanged { .. }
                 | CoreEvent::StatusChanged
                 | CoreEvent::PassFinished { .. }
+                | CoreEvent::Logged { .. }
         )
     });
     assert!(only_moves, "{events:?}");

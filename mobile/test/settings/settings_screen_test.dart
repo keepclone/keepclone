@@ -127,6 +127,22 @@ void main() {
     );
   });
 
+  testWidgets('Help is the last section, and its App log row opens the log', (
+    tester,
+  ) async {
+    final account = _Account();
+    await account.pump(tester);
+    await tester.scrollUntilVisible(find.text('App log'), 100);
+
+    await tester.tap(find.text('App log'));
+    await tester.pumpAndSettle();
+
+    check(account.logShown).equals(1);
+    check(
+      tester.getTopLeft(find.text('Help')).dy,
+    ).isGreaterThan(tester.getTopLeft(find.text('Notes')).dy);
+  });
+
   testWidgets('settings that could not be read are said, and asked again', (
     tester,
   ) async {
@@ -169,6 +185,7 @@ final class _Account {
   final int leastCadence;
 
   var kitShown = 0;
+  var logShown = 0;
 
   late final core = FakeCoreClient(answering: _answer);
 
@@ -257,6 +274,7 @@ final class _Account {
           kitShown++;
           onRecoveryKit?.call();
         },
+        onAppLog: (_) async => logShown++,
       );
 }
 

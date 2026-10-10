@@ -15,6 +15,7 @@ use keepclone_sync::{Clock, Http};
 use super::messages::{
     Activity, CoreEvent, LifecycleEvent, PassOutcome, Reply, Schedule, Status,
 };
+use super::pass_log::{Pass, Run, Said};
 use super::record::RecordInFlight;
 use super::status::{
     LAST_SUCCESSFUL_SYNC_KEY, activity_of, attempt_failed, went_offline,
@@ -71,6 +72,14 @@ pub(super) struct SyncState {
     pub(super) transfer: Option<InFlight>,
     /// The record pass waiting at the network, if one is.
     pub(super) record: Option<RecordInFlight>,
+    /// The record pass's and the flush's run of equal endings, as the
+    /// log last said it.
+    notes_run: Run,
+    /// The transfer's run, kept apart as its ending is.
+    pictures_run: Run,
+    /// The lines the endings recorded since the last step or flush
+    /// raised its events ([`SyncState::take_lines`]).
+    lines: Vec<CoreEvent>,
 }
 
 impl SyncState {
@@ -88,7 +97,33 @@ impl SyncState {
             told_of: BTreeSet::new(),
             transfer: None,
             record: None,
+            notes_run: Run::default(),
+            pictures_run: Run::default(),
+            lines: Vec::new(),
         }
+    }
+
+    /// The log's lines the endings recorded since the last call, oldest
+    /// first: the first events of the step or flush that ended a pass.
+    pub(super) fn take_lines(&mut self) -> Vec<CoreEvent> {
+        std::mem::take(&mut self.lines)
+    }
+
+    /// Records how a record pass or a flush that answered ended.
+    pub(super) fn record_finished(&mut self, outcome: PassOutcome) {
+        self.last_ending = Some(Ending::Finished(outcome));
+        self.log(Pass::Notes, Said::finished(outcome));
+    }
+
+    /// Hands an ending to its pass's run, which says whether it is worth
+    /// a line. Every ending recorded here goes through it, so the log
+    /// reads exactly the endings the status reads.
+    fn log(&mut self, pass: Pass, said: Said) {
+        let run = match pass {
+            Pass::Notes => &mut self.notes_run,
+            Pass::Pictures => &mut self.pictures_run,
+        };
+        self.lines.extend(run.ended(pass, said));
     }
 
     /// The shell in front of the core is not the one that was told, so
@@ -150,6 +185,7 @@ impl SyncState {
     /// into the reply.
     pub(super) fn record_refusal(&mut self, error: &AccountError) {
         self.last_ending = Some(refused(error, self.last_ending));
+        self.log(Pass::Notes, Said::refused(error));
     }
 
     /// Records a transfer that ended in an error as a failed attempt, in
@@ -157,6 +193,7 @@ impl SyncState {
     pub(super) fn record_transfer_refusal(&mut self, error: &AccountError) {
         self.last_transfer_ending =
             Some(refused(error, self.last_transfer_ending));
+        self.log(Pass::Pictures, Said::refused(error));
     }
 
     /// Records how a transfer that answered ended.
@@ -169,15 +206,16 @@ impl SyncState {
     pub(super) fn record_transfer(
         &mut self,
         ended: PassOutcome,
-        any_rejected: bool,
+        rejected: usize,
     ) {
         self.last_transfer_ending = Some(match ended {
-            PassOutcome::Completed if any_rejected => Ending::Refused {
+            PassOutcome::Completed if rejected > 0 => Ending::Refused {
                 is_offline: false,
                 cause: Cause::Server,
             },
             _ => Ending::Finished(ended),
         });
+        self.log(Pass::Pictures, Said::transferred(ended, rejected));
     }
 
     /// What is showing now. Health is never latched — only this is — so
@@ -413,7 +451,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let mut cancelled = self.cancel_transfer();
         cancelled.extend(self.cancel_record());
         let reply = self.flush().await;
-        let mut events = self.pulled();
+        let mut events = self.sync.take_lines();
+        events.extend(self.pulled());
         events.extend(cancelled);
         (reply, events)
     }
@@ -493,7 +532,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         if outcome == PassOutcome::Completed && !reached {
             return;
         }
-        self.sync.last_ending = Some(Ending::Finished(outcome));
+        self.sync.record_finished(outcome);
         self.stamp_a_successful_sync();
     }
 
@@ -666,7 +705,7 @@ mod tests {
         let mut rejected = SyncState::new();
 
         refused.record_refusal(&AccountError::Server("418".to_owned()));
-        rejected.record_transfer(PassOutcome::Completed, true);
+        rejected.record_transfer(PassOutcome::Completed, 1);
 
         for state in [refused, rejected] {
             assert!(!state.failed_on_this_device());
@@ -684,11 +723,11 @@ mod tests {
         record_only.last_ending = completed();
         let mut picture_refused = SyncState::new();
         picture_refused.last_ending = completed();
-        picture_refused.record_transfer(PassOutcome::Completed, true);
+        picture_refused.record_transfer(PassOutcome::Completed, 1);
         let mut both = SyncState::new();
         both.last_ending = completed();
 
-        both.record_transfer(PassOutcome::Completed, false);
+        both.record_transfer(PassOutcome::Completed, 0);
 
         assert!(!started.synced());
         assert!(!record_only.synced());
