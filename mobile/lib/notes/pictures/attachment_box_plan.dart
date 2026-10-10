@@ -43,8 +43,8 @@ class AttachmentBoxRow {
   final double height;
 }
 
-/// How a note's pictures pack into rows, which rows are drawn, and how
-/// tall the whole of it comes to.
+/// Which of a note's pictures are drawn, how they pack into rows, and
+/// how tall the whole of it comes to.
 ///
 /// **The one description of the collage**, exactly as `CardPreviewPlan`
 /// is the one description of the preview: `NoteCardMetrics` adds
@@ -77,8 +77,19 @@ class AttachmentBoxPlan {
     holdsSomethingToPlay: false,
   );
 
-  /// What [attachments] reserve inside [width], taking at most [maxRows]
-  /// of the packed rows.
+  /// What [attachments] reserve inside [width], packing at most the
+  /// newest `maxRows × maxPerRow` of the pictures it can draw.
+  ///
+  /// **The bound keeps pictures, not rows.** The newest pictures are
+  /// chosen first and only then packed, so every row below the top one is
+  /// full, and the top one is short only when fewer pictures than the
+  /// bound can be drawn. A card bounded at two rows draws six of seven
+  /// pictures as `[[7, 6, 5], [4, 3, 2]]`, where keeping the first two
+  /// packed rows would draw `[[7], [6, 5, 4]]`: four pictures, on a card
+  /// taller than one of six. The bound is taken after the undrawable
+  /// entries are dropped, so a picture with no usable shape costs no
+  /// box. A caller passing a [maxRows] that cannot bind, as the editor
+  /// does, gets every row.
   ///
   /// **Nothing is clamped and nothing is cropped.** A row is exactly
   /// what its aspects make it: one tall screenshot spans the width at
@@ -103,9 +114,10 @@ class AttachmentBoxPlan {
         holdsSomethingToPlay: plays,
       );
     }
-    final packed = _newestFirst(drawable);
+    final room = maxRows * AttachmentBoxGeometry.maxPerRow;
+    final newest = drawable.sublist(math.max(0, drawable.length - room));
     final rows = [
-      for (final row in packed.take(maxRows)) _rowOf(row, width: width),
+      for (final row in _newestFirst(newest)) _rowOf(row, width: width),
     ];
     return AttachmentBoxPlan._(
       rows: List.unmodifiable(rows),

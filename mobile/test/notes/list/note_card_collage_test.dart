@@ -76,6 +76,36 @@ void main() {
     check(_paragraphOf(tester).constraints.maxWidth).equals(surface.width - 24);
   });
 
+  testWidgets('a card of four, five, six, seven and sixty pictures draws '
+      'four, five, six, six and six', (tester) async {
+    final drawn = <int>[];
+    for (final count in [4, 5, 6, 7, 60]) {
+      await _pump(tester, _card(pictures: count));
+      drawn.add(find.byType(AttachmentTile).evaluate().length);
+    }
+
+    check(drawn).deepEquals([4, 5, 6, 6, 6]);
+  });
+
+  testWidgets('a card of seven draws the newest six, newest first, in two '
+      'full rows', (tester) async {
+    await _pump(tester, _card(pictures: 7));
+
+    check(_drawnRows(tester)).deepEquals([
+      [_hashOf(7), _hashOf(6), _hashOf(5)],
+      [_hashOf(4), _hashOf(3), _hashOf(2)],
+    ]);
+  });
+
+  testWidgets('a card of five keeps its short row at the top', (tester) async {
+    await _pump(tester, _card(pictures: 5));
+
+    check(_drawnRows(tester)).deepEquals([
+      [_hashOf(5), _hashOf(4)],
+      [_hashOf(3), _hashOf(2), _hashOf(1)],
+    ]);
+  });
+
   group('a picture not drawn yet stands on the card', () {
     for (final brightness in Brightness.values) {
       testWidgets('on a coloured card in ${brightness.name}, a waiting and '
@@ -123,6 +153,32 @@ PictureCore _secondBroken() {
       expected: hash,
       actual: 'other',
     );
+}
+
+/// The pictures the card draws, as rows read off the screen: the tiles
+/// grouped by where their tops are, top row first, left to right.
+List<List<String>> _drawnRows(WidgetTester tester) {
+  final tiles = [
+    for (final element in find.byType(AttachmentTile).evaluate())
+      (
+        rect: tester.getRect(find.byWidget(element.widget)),
+        hash: (element.widget as AttachmentTile).attachment.hash,
+      ),
+  ];
+  final tops = {for (final tile in tiles) tile.rect.top}.toList()..sort();
+  return [
+    for (final top in tops)
+      _leftToRight([
+        for (final tile in tiles)
+          if (tile.rect.top == top) tile,
+      ]),
+  ];
+}
+
+List<String> _leftToRight(List<({Rect rect, String hash})> row) {
+  final ordered = [...row]
+    ..sort((one, other) => one.rect.left.compareTo(other.rect.left));
+  return [for (final tile in ordered) tile.hash];
 }
 
 ColorScheme _scheme(WidgetTester tester) =>

@@ -117,13 +117,18 @@ picker cannot produce them.
 record, never from a byte**: `CardAttachment.width`/`height` are the
 only inputs, so a box is exactly the picture it will hold before the
 bytes are here (ADR-0034). Keep's rule: at most three to a row, newest
-first, nothing cropped. The card takes two rows
-(`NoteCardGeometry.attachmentGridRows`) and says nothing about the
-rest; the editor draws every row. Both draw the collage edge to edge
+first, nothing cropped. The card has room for two rows
+(`NoteCardGeometry.attachmentGridRows`): it packs the newest six
+pictures it can draw by the same rule, so only its top row can be
+short, and only under six pictures; past six both rows are full, the
+oldest pictures are left out and nothing says so. The editor draws
+every row, so past six its top differs from the card's: seven draw
+`[[7], [6, 5, 4], [3, 2, 1]]` in the editor and `[[7, 6, 5],
+[4, 3, 2]]` on the card. Both draw the collage edge to edge
 above the title — the card flush with its top and sides, clipped by
 its rounded corners — and the text keeps its margin below: 16 dp in
 the editor, the card's 12 dp padding on a card. The viewer swipes in
-the same order (`picturesInCollageOrder`), read back from the plan
+the editor's order (`picturesInCollageOrder`), read back from the plan
 rather than packed a second way.
 
 ## A tile, and what it shows

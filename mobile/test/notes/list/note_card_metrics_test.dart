@@ -265,7 +265,7 @@ final _cases = <_CardCase>[
     attachments: _pictures(6),
   ),
   _CardCase(
-    'a seventh, drawn nowhere and said nothing about',
+    'seven pictures, the oldest drawn nowhere and said nothing about',
     preview: _milk,
     attachments: _pictures(7),
   ),

@@ -246,8 +246,11 @@ class NoteCardMetrics {
   ///
   /// Packed at [cardWidth], because the collage is drawn flush with the
   /// card's top and sides and only the text below it keeps the padding.
-  /// Bounded at [NoteCardGeometry.attachmentGridRows], which is what
-  /// makes a card of six pictures and a card of sixty the same height.
+  /// Bounded at [NoteCardGeometry.attachmentGridRows]: the newest six
+  /// pictures, packed by the editor's own rule, so only the top row can
+  /// be short and only under six pictures. That is what makes a card of
+  /// six pictures, one of seven and one of sixty the same height when
+  /// the pictures share a shape.
   AttachmentBoxPlan attachmentsFor(core.Card card) {
     final remembered = _collages[card];
     if (remembered != null) return remembered;
