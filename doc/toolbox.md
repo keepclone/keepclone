@@ -908,7 +908,7 @@ the row above loads, at `core/target/release/libkeepclone_flutter.so`.
 `start()` holds one session per process, so the Dart side of the
 bridge cannot be two devices; this is the other one, over the same
 `Session` and the same command vocabulary. It enrols on the account it
-is given, opens a note by id, types and pushes.
+is given, opens a note by its id or its title, types and pushes.
 
 **`--lib` is what writes the library.** With `--examples` alone, cargo
 compiles the library under `target/release/deps/` for the example to
@@ -918,16 +918,64 @@ bridge on the old core, and an older library can stop frb's decoder
 with a panic.
 
 Everything it needs comes from the environment rather than from
-arguments, because all of it but the note id is a secret and an argument
-list is readable from every process on the machine.
+arguments, because all of it but the note is a secret and an argument
+list is readable from every process on the machine. The note is named
+by exactly one of two variables: `KEEPCLONE_NOTE_ID`, which the
+measurement passes, or `KEEPCLONE_NOTE_TITLE`, which a person passes,
+since the app shows no note id.
 
 ```sh
 cd core && cargo build --release -p keepclone-flutter --lib --examples
-KEEPCLONE_SERVER_URL=http://localhost:8080 KEEPCLONE_API_KEY=… \
-KEEPCLONE_SECRET=… KEEPCLONE_NOTE_ID=… KEEPCLONE_TEXT=hello \
-KEEPCLONE_DATABASE=$(mktemp -u) \
-  core/target/release/examples/second_device
 ```
+
+**By hand: another device's edit landing in the app on the emulator.**
+For a device check that needs a change made on another device when no
+second phone is free. Each value comes from a screen of the app.
+
+1. Bring up [a stack of your own](#web_portport-backend_portport-docker-compose--p-project-up---build--d)
+   on, say, `BACKEND_PORT=8091`, and put the app on the emulator
+   against it as
+   [the emulator row](#the-shell-on-the-emulator-against-the-packed-release-library)
+   does, with `http://10.0.2.2:8091` as the server address.
+2. Add a note whose title no other note in the Notes list has, and go
+   back to the list.
+3. Tap the Sync status icon in the list's top bar. Wait until the Sync
+   screen reads "Everything is synced". The program is a new device:
+   it holds only what its first pull brings from the server, so a note
+   still on the phone alone is not there to find, and the run stops
+   with `no note in the Notes list is titled …`.
+4. Open the drawer, then Account > Devices and keys > "Create a key for
+   a new device". The dialog "Key for your new device" shows three
+   lines. `API key:` is `KEEPCLONE_API_KEY` and `Recovery code:` is
+   `KEEPCLONE_SECRET`. `Server:` is the address as the emulator spells
+   it; the program runs on the host, so `KEEPCLONE_SERVER_URL` is
+   `http://localhost:8091`. In the dialog's font `0` and `O`, `l` and
+   `1` look alike; on the emulator,
+   `adb -s <serial> exec-out uiautomator dump /dev/tty` prints the
+   screen as XML, the three lines among it as text. The key is not
+   shown again; "I have saved this" closes the dialog.
+5. Open the note, and leave it open.
+6. Run the program on the host, from the repository root:
+
+   ```sh
+   KEEPCLONE_SERVER_URL=http://localhost:8091 KEEPCLONE_API_KEY=… \
+   KEEPCLONE_SECRET=… KEEPCLONE_NOTE_TITLE='<the title>' \
+   KEEPCLONE_TEXT='hello ' KEEPCLONE_DATABASE=$(mktemp -u) \
+     core/target/release/examples/second_device
+   ```
+
+   It prints
+   `device B typed and pushed: Record { outcome: Completed }`.
+7. Within a few seconds the open editor shows `hello ` at the start of
+   the note's body: a body `milk` reads `hello milk`. The text goes in
+   as given, so without the quoted space it reads `hellomilk`.
+
+A title that no note of the Notes list carries, or that several carry,
+stops the run with a sentence saying which. A run that set both
+`KEEPCLONE_NOTE_ID` and `KEEPCLONE_NOTE_TITLE`, or neither, stops
+before it reaches the server. Every other run joins one more device to
+the account, one that stopped at the title too: Account > Devices and
+keys lists each as "Unnamed device", and Remove takes it off.
 
 ### `grep -rn "^import 'package:keepclone_core" mobile/lib | wc -l`
 

@@ -1,20 +1,29 @@
-//! Device B, for the measurement `mobile/tool/measure/` drives.
+//! Device B: another device's edit, for the measurement
+//! `mobile/tool/measure/` drives and for a device check run by hand.
 //!
 //! `start()` holds one session per process, so the Dart side of the
 //! bridge cannot be two devices. This is the other one: it enrols on the
-//! account it is given, opens a note by id, types into it and sends a
+//! account it is given, opens one note, types into it and sends a
 //! pass — over the same [`Session`] and the same command vocabulary the
 //! shell speaks, so what device A then receives is a real landing and
 //! not a fixture.
 //!
 //! It is driven by the environment rather than by arguments, because
-//! everything it needs but the note id is a secret and an argument list
-//! is readable from every process on the machine.
+//! everything it needs but the note is a secret and an argument list is
+//! readable from every process on the machine.
+//!
+//! The note is named by exactly one of two variables.
+//! `KEEPCLONE_NOTE_ID` is what the measurement passes: it holds the id.
+//! `KEEPCLONE_NOTE_TITLE` is for a person, because the app shows no note
+//! id: the title has to match exactly one note of the Notes list (not
+//! archived, not trashed), and none or several stops the run. Either way
+//! the note has to be on the server already, since this device holds
+//! only what its first pull brought.
 //!
 //! ```sh
 //! KEEPCLONE_SERVER_URL=http://localhost:8080 \
 //! KEEPCLONE_API_KEY=… KEEPCLONE_SECRET=… \
-//! KEEPCLONE_NOTE_ID=… KEEPCLONE_TEXT=hello \
+//! KEEPCLONE_NOTE_TITLE=Groceries KEEPCLONE_TEXT=hello \
 //! KEEPCLONE_DATABASE=/tmp/device-b.sqlite \
 //!   cargo run --release -p keepclone-flutter --example second_device
 //! ```
@@ -24,7 +33,8 @@ use std::error::Error;
 use std::sync::{Arc, Mutex};
 
 use keepclone_core::application::{
-    Command, CoreEvent, Operation, PassEnded, PassOutcome, Reply,
+    Card, Command, CoreEvent, Operation, PassEnded, PassOutcome, Reply,
+    ViewFilter, ViewSort,
 };
 use keepclone_core::{
     SecretString, SecureStore, SecureStoreError, Session, Storage,
@@ -44,17 +54,8 @@ async fn enrol_and_type() -> Result<(), Box<dyn Error>> {
         api_key: SecretString::from(named("KEEPCLONE_API_KEY")?),
         secret: secret.map(SecretString::from),
     };
-    let note_id = named("KEEPCLONE_NOTE_ID")?;
-    let edit = Command::Edit {
-        note_id: note_id.clone(),
-        operation: Operation::InsertText {
-            at: 0,
-            text: named("KEEPCLONE_TEXT")?,
-        },
-        // The note is opened in the step before this one, so nothing has
-        // landed in it that this device has not drawn.
-        view: 0,
-    };
+    let note = which_note()?;
+    let text = named("KEEPCLONE_TEXT")?;
     let open = Command::Open {
         app_version: "f110-measure".to_owned(),
     };
@@ -63,14 +64,143 @@ async fn enrol_and_type() -> Result<(), Box<dyn Error>> {
     let mut session = Session::new(storage, Keychain::default())?;
 
     expect("Enrolled", &send(&mut session, 1, enrol).await)?;
-    expect("Opened", &send(&mut session, 2, open).await)?;
-    let opening = Command::OpenNote { note_id };
-    expect("Done", &send(&mut session, 3, opening).await)?;
-    expect("Edited", &send(&mut session, 4, edit).await)?;
-    let pass = synced(&mut session, 5).await?;
+    let opened = send(&mut session, 2, open).await;
+    expect("Opened", &opened)?;
+    let note_id = match note {
+        Note::Id(id) => id,
+        Note::Title(title) => titled(&mut session, &opened, &title).await?,
+    };
+    type_into(&mut session, note_id, text).await
+}
+
+/// Opens the note, types `text` at its start and sends a pass.
+async fn type_into(
+    session: &mut Session<Keychain>,
+    note_id: String,
+    text: String,
+) -> Result<(), Box<dyn Error>> {
+    let opening = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    expect("Done", &send(session, 7, opening).await)?;
+    let edit = Command::Edit {
+        note_id,
+        operation: Operation::InsertText { at: 0, text },
+        // The note is opened in the step before this one, so nothing has
+        // landed in it that this device has not drawn.
+        view: 0,
+    };
+    expect("Edited", &send(session, 8, edit).await)?;
+    let pass = synced(session, 9).await?;
 
     println!("device B typed and pushed: {pass:?}");
     Ok(())
+}
+
+/// Which note to type into, as the environment names it.
+enum Note {
+    Id(String),
+    Title(String),
+}
+
+fn which_note() -> Result<Note, Box<dyn Error>> {
+    let id = std::env::var("KEEPCLONE_NOTE_ID").ok();
+    let title = std::env::var("KEEPCLONE_NOTE_TITLE").ok();
+    match (id, title) {
+        (Some(id), None) => Ok(Note::Id(id)),
+        (None, Some(title)) => Ok(Note::Title(title)),
+        (Some(_), Some(_)) => Err(BOTH_NAMED.into()),
+        (None, None) => Err(NONE_NAMED.into()),
+    }
+}
+
+const BOTH_NAMED: &str = "KEEPCLONE_NOTE_ID and KEEPCLONE_NOTE_TITLE are \
+                          both set; set one of them";
+const NONE_NAMED: &str = "KEEPCLONE_NOTE_ID or KEEPCLONE_NOTE_TITLE names \
+                          the note to type into";
+
+/// The id of the one live note titled `title`, read from the Notes list
+/// this device's first pull filled.
+///
+/// A pull that did not complete is a stop of its own: the list would be
+/// empty, and "no note titled" would then blame the title.
+async fn titled(
+    session: &mut Session<Keychain>,
+    opened: &Reply,
+    title: &str,
+) -> Result<String, Box<dyn Error>> {
+    if let Reply::Opened { bootstrap } = opened
+        && *bootstrap != PassOutcome::Completed
+    {
+        return Err(format!(
+            "the first pull ended {bootstrap:?}, so this device holds no \
+             note to find '{title}' among"
+        )
+        .into());
+    }
+    let cards = live_notes(session).await?;
+    let matching: Vec<&Card> =
+        cards.iter().filter(|card| card.title == title).collect();
+    match matching.as_slice() {
+        [only] => Ok(only.id.clone()),
+        [] => Err(no_note_titled(title, cards.len())),
+        several => Err(format!(
+            "{} notes in the Notes list are titled '{title}'; give the \
+             one to type into a title no other note has",
+            several.len()
+        )
+        .into()),
+    }
+}
+
+fn no_note_titled(title: &str, live: usize) -> Box<dyn Error> {
+    format!(
+        "no note in the Notes list is titled '{title}' (the list holds \
+         {live}); an archived or trashed note is not looked at, and a note \
+         the app has not synced yet is not on the server"
+    )
+    .into()
+}
+
+/// Every card of the Notes list. The view is closed again whatever the
+/// read answered.
+async fn live_notes(
+    session: &mut Session<Keychain>,
+) -> Result<Vec<Card>, Box<dyn Error>> {
+    let opening = Command::OpenView {
+        sort: ViewSort::Manual,
+        filter: ViewFilter::Notes,
+    };
+    let view_id = match send(session, 3, opening).await {
+        Reply::ViewOpened { view_id } => view_id,
+        other => return Err(unexpected("ViewOpened", &other)),
+    };
+    let cards = every_card(session, &view_id).await;
+    let closing = Command::CloseView { view_id };
+    expect("ViewClosed", &send(session, 6, closing).await)?;
+    cards
+}
+
+async fn every_card(
+    session: &mut Session<Keychain>,
+    view_id: &str,
+) -> Result<Vec<Card>, Box<dyn Error>> {
+    let counting = Command::ViewCount {
+        view_id: view_id.to_owned(),
+    };
+    let count = match send(session, 4, counting).await {
+        Reply::Counted { count, .. } => count,
+        other => return Err(unexpected("Counted", &other)),
+    };
+    let window = Command::ViewWindow {
+        view_id: view_id.to_owned(),
+        offset: 0,
+        count,
+    };
+    match send(session, 5, window).await {
+        Reply::Window { cards } => Ok(cards),
+        other => Err(unexpected("Window", &other)),
+    }
 }
 
 /// A record pass driven to its end the way the actor drives one: the
@@ -127,6 +257,7 @@ fn expect(wanted: &str, reply: &Reply) -> Result<(), Box<dyn Error>> {
     let answered = match reply {
         Reply::Enrolled { .. } => "Enrolled",
         Reply::Opened { .. } => "Opened",
+        Reply::ViewClosed => "ViewClosed",
         Reply::Done => "Done",
         Reply::Edited { .. } => "Edited",
         Reply::Accepted => "Accepted",
@@ -135,8 +266,12 @@ fn expect(wanted: &str, reply: &Reply) -> Result<(), Box<dyn Error>> {
     if answered == wanted {
         Ok(())
     } else {
-        Err(format!("wanted {wanted}, and the core answered {reply:?}").into())
+        Err(unexpected(wanted, reply))
     }
+}
+
+fn unexpected(wanted: &str, reply: &Reply) -> Box<dyn Error> {
+    format!("wanted {wanted}, and the core answered {reply:?}").into()
 }
 
 /// The two entries in memory: this device lives for one run and keeps

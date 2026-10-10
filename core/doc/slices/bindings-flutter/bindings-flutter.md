@@ -18,9 +18,10 @@ core/bindings/flutter/
                            enum with data crosses as a sum type
   src/frb_generated.rs     generated, committed
   src/lib.rs               the modules; the one `allow` on the generated one
-  examples/second_device.rs  device B for mobile/tool/measure: one process
-                           holds one session, so the other device is a
-                           process of its own
+  examples/second_device.rs  device B for mobile/tool/measure and for the
+                           toolbox's by-hand check: one process holds one
+                           session, so the other device is a process of
+                           its own
   tests/vocabulary_stubs.rs  the two directions of the stub guard
 mobile/packages/keepclone_core/
   lib/src/rust/*.dart      generated, committed
