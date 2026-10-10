@@ -1381,6 +1381,25 @@ void main() {
       check(_top(tester, 'Archive')).isLessThan(_top(tester, 'z'));
     });
 
+    testWidgets('with every note pinned draws only Pinned, though notes '
+        'outside the label are not', (tester) async {
+      final keep = _Keep([
+        _Note('p', pinned: true, labelId: 'l-work'),
+        _Note('q', pinned: true, labelId: 'l-work'),
+        _Note('elsewhere'),
+      ]);
+      await _pump(tester, keep);
+      expect(find.text('Others'), findsOneWidget);
+
+      await _openTheDrawerAndTap(tester, 'Work');
+
+      expect(find.text('elsewhere'), findsNothing);
+      expect(find.text('Others'), findsNothing);
+      expect(find.text('Archive'), findsNothing);
+      check(_top(tester, 'Pinned')).isLessThan(_top(tester, 'p'));
+      check(_top(tester, 'Pinned')).isLessThan(_top(tester, 'q'));
+    });
+
     testWidgets('with every note archived draws only Archive, not the empty '
         'sentence', (tester) async {
       final keep = _Keep([

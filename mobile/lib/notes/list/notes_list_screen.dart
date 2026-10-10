@@ -1126,11 +1126,10 @@ class _NotesScrollView extends StatelessWidget {
     final pinned = cards.take(view.pinnedCount).toList(growable: false);
     final others = cards.sublist(view.pinnedCount, othersEnd);
     final archived = cards.sublist(othersEnd);
-    // Headed over the live unpinned notes when another section is drawn.
-    // An empty Others is still headed under Pinned alone, as in Notes.
-    final headsOthers = others.isNotEmpty
-        ? pinned.isNotEmpty || archived.isNotEmpty
-        : pinned.isNotEmpty && archived.isEmpty;
+    // Headed when it holds a card and another section is drawn: a header
+    // over nothing claims notes that are not there.
+    final headsOthers =
+        others.isNotEmpty && (pinned.isNotEmpty || archived.isNotEmpty);
     return CustomScrollView(
       controller: controller,
       slivers: [
@@ -1175,9 +1174,10 @@ class _NotesScrollView extends StatelessWidget {
   }
 }
 
-/// `Pinned`, `Others` or `Archive`. There is no `Others` header when it
-/// is the only section drawn: a header over the only section claims
-/// there is another.
+/// `Pinned`, `Others` or `Archive`, each drawn only over a card. There
+/// is no `Others` header when it is the only section drawn, nor when it
+/// is empty: a header over the only section claims there is another,
+/// and a header over an empty one claims notes that are not there.
 class _SectionHeader extends StatelessWidget {
   const _SectionHeader(this.title);
 

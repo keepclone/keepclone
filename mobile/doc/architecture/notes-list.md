@@ -388,11 +388,11 @@ pinned section's end and the held list's, a short list draws no Archive
 until the range already on its way redraws it.
 
 `Pinned` is headed when it holds a card, `Archive` likewise. `Others`
-is headed over live unpinned cards when either of the other two is
-drawn, and — as in Notes — under a `Pinned` with nothing else, where it
-is empty; a label view holding pinned and archived notes and no others
-draws no `Others` at all. A view with only live unpinned notes draws no
-heading: a header over the only section claims there is more below it.
+is headed when it holds a card and either of the other two is drawn, so
+a view whose notes are all pinned, or all pinned or archived, draws no
+`Others`. A view with only live unpinned notes draws no heading. A
+header over the only section claims there is more below it, and a
+header over an empty section claims notes that are not there.
 
 ## A card's own `pinned` never sections the list
 

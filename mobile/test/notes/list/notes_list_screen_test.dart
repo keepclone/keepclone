@@ -350,6 +350,18 @@ void main() {
     expect(find.text('Others'), findsNothing);
   });
 
+  testWidgets('and only Pinned when every note is pinned', (tester) async {
+    final account = _Account(cards: [_card('a'), _card('b')], pinned: 2);
+
+    await _pump(tester, account);
+
+    expect(find.text('Pinned'), findsOneWidget);
+    expect(find.text('Others'), findsNothing);
+    expect(find.byType(NoteCard), findsNWidgets(2));
+    expect(find.text('a'), findsOneWidget);
+    expect(find.text('b'), findsOneWidget);
+  });
+
   group('a read of the list that is refused', () {
     const fault = Failure.internal(message: 'a row that does not read');
     const sentence = 'Your notes could not be read. Try again.';
