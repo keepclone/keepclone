@@ -5,7 +5,8 @@
 //!
 //! The measurements — the keystroke, the account's edit alone, the
 //! store's merge on Loro, a reopened session on Loro, the sync tick
-//! while typing, the keystroke and the tick as closed notes grow, a view
+//! while typing, the keystroke and the tick as closed notes grow, what the
+//! end of a pass adds to the keystroke behind it, a view
 //! over 1,000 and 10,000 notes, a note merged from many pulled rows, and
 //! the memory 10,000 held carets keep — print rather than assert, so
 //! they are ignored;
@@ -718,11 +719,17 @@ fn what_held_carets_keep_while_a_note_stays_open() {
 const STROKES_PER_TICK: usize = 33;
 const TICKS: usize = STROKES / STROKES_PER_TICK - 2;
 
-/// Per tick: the two passes, the first keystroke after them and the
-/// note rows the three decoded; and every other keystroke.
+/// Per tick: the two passes, the record pass's steps, the first
+/// keystroke after them and the note rows the three decoded; and every
+/// other keystroke.
 #[derive(Default)]
 struct Ticks {
     pass: Vec<Duration>,
+    /// The record pass's last step, which empties the log at its end.
+    ending_step: Vec<Duration>,
+    longest_step: Vec<Duration>,
+    /// How many steps the record pass took.
+    steps: Vec<usize>,
     transfer: Vec<Duration>,
     first_edit: Vec<Duration>,
     decoded: Vec<u64>,
@@ -778,7 +785,7 @@ fn timed(shell: &mut Shell, command: Command) -> Duration {
 ///
 /// On a file, as the phone has it; in memory there is no WAL, so the
 /// pass's checkpoint and the log restart the first write after it pays
-/// cost nothing, and the difference between the two arms is that term.
+/// cost nothing. `apart_arm` measures those two on their own.
 fn tick_arm(others: usize, database: Option<TemporaryDatabase>) -> Ticks {
     let (phone, device) = arrange_at(Start::Fresh, others, database);
     let clock = phone.devices.clock.clone();
@@ -801,7 +808,13 @@ fn tick_arm(others: usize, database: Option<TemporaryDatabase>) -> Ticks {
         let ticking = index > 0 && index % STROKES_PER_TICK == 0;
         let decoded_before = shell.note_rows_decoded();
         if ticking {
-            ticks.pass.push(timed(&mut shell, Command::SyncPass));
+            let (steps, whole) = timed_record_steps(&mut shell);
+            ticks.pass.push(whole);
+            ticks.ending_step.push(*steps.last().unwrap());
+            ticks
+                .longest_step
+                .push(steps.iter().copied().max().unwrap());
+            ticks.steps.push(steps.len());
             ticks
                 .transfer
                 .push(timed(&mut shell, Command::TransferPass));
@@ -867,7 +880,11 @@ fn tick_report(name: &str, ticks: &Ticks) {
         steady_median(&ticks.steady_edit, true),
         steady_median(&ticks.steady_edit, false),
     );
+    let (ending, longest) =
+        (cell(&ticks.ending_step), cell(&ticks.longest_step));
     tick_row("SyncPass", pass.0, pass.1);
+    tick_row("  its ending step (empties the log)", ending.0, ending.1);
+    tick_row("  its longest step", longest.0, longest.1);
     tick_row("TransferPass", transfer.0, transfer.1);
     tick_row("first Edit after the tick", first.0, first.1);
     tick_row("steady Edit", steady.0, steady.1);
@@ -885,6 +902,11 @@ fn tick_report(name: &str, ticks: &Ticks) {
         "first Edit / steady Edit",
         first.0 / steady.0,
         first.1 / steady.1,
+    );
+    println!(
+        "  SyncPass steps: {:?} .. {:?}",
+        &ticks.steps[..5],
+        &ticks.steps[TICKS - 5..TICKS]
     );
     println!(
         "  note rows decoded, passes + first Edit: {:?} .. {:?}",
@@ -922,6 +944,196 @@ fn what_a_keystroke_and_a_tick_cost_as_notes_grow() {
         let ticks = tick_arm(others, Some(temporary_database()));
         tick_report(&format!("N = {others}, on a file"), &ticks);
     }
+}
+
+// ---- the pass's end taken apart: the log's emptying and its restart -------
+
+/// A second connection on the device's file, which takes the end of a
+/// record pass apart: it empties the log just before the step that would,
+/// and it makes one small write right after a pass and one between two
+/// ticks, the first of which pays the log's restart. The write is a row
+/// of `meta` under a key no code reads. `synchronous = NORMAL`, as the
+/// core opens its own connection, so the write costs what a keystroke's
+/// commit does apart from its own work.
+///
+/// Whatever this connection changes, the core's connection reads its
+/// pages again on its next transaction, so the steps and keystrokes after
+/// it are not the ones `tick_arm` times; only this connection's own
+/// figures, and the ending step's, are read from this arm.
+struct Beside(Connection);
+
+impl Beside {
+    fn open(location: &str) -> Self {
+        let connection = Connection::open(location).unwrap();
+        connection
+            .pragma_update(None, "synchronous", "NORMAL")
+            .unwrap();
+        Self(connection)
+    }
+
+    /// The log emptied as the pass's end empties it, timed; a log a
+    /// reader held would leave the figure meaning nothing.
+    fn checkpoint(&self) -> Duration {
+        let ask = "PRAGMA wal_checkpoint(TRUNCATE)";
+        let started = Instant::now();
+        let busy: i64 = self.0.query_row(ask, [], |row| row.get(0)).unwrap();
+        let took = started.elapsed();
+        assert_eq!(busy, 0, "the log could not be emptied");
+        took
+    }
+
+    fn write(&self, index: usize) -> Duration {
+        let started = Instant::now();
+        self.0
+            .execute(
+                "INSERT INTO meta (key, value) \
+                 VALUES ('keystroke-over-a-session', ?1) \
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                params![index.to_string()],
+            )
+            .unwrap();
+        started.elapsed()
+    }
+}
+
+/// Per tick: the log emptied apart; the ending step after it, which
+/// restarts the log with its own writes and empties only those; a write
+/// right after the pass; and the same write between ticks.
+#[derive(Default)]
+struct Apart {
+    checkpoint: Vec<Duration>,
+    ending_step: Vec<Duration>,
+    write_after: Vec<Duration>,
+    write_between: Vec<Duration>,
+}
+
+/// A record pass whose log is emptied by `beside` just before its last
+/// step, the one that would empty it: that emptying's time, and the
+/// last step's. `steps` is how many steps the same tick took in
+/// `tick_arm`, which is how the last one is known before it runs.
+fn pass_emptied_before_its_end(
+    shell: &mut Shell,
+    beside: &Beside,
+    steps: usize,
+) -> (Duration, Duration) {
+    let mut checkpoint = Duration::ZERO;
+    if steps == 1 {
+        checkpoint = beside.checkpoint();
+    }
+    let started = Instant::now();
+    let (reply, mut events) = send_as(shell, 2, Command::SyncPass);
+    let mut ending = started.elapsed();
+    assert_eq!(reply, Reply::Accepted);
+    let mut step = 1;
+    while !two_devices::ended(&events, 2) {
+        let arrival = block_on(shell.take_call().unwrap());
+        step += 1;
+        if step == steps {
+            checkpoint = beside.checkpoint();
+        }
+        let started = Instant::now();
+        events.extend(shell.arrived(arrival));
+        ending = started.elapsed();
+    }
+    assert_eq!(step, steps, "the pass took as many steps as in tick_arm");
+    assert!(matches!(pass_ended(&events), PassEnded::Record { .. }));
+    (checkpoint, ending)
+}
+
+/// `tick_arm`'s session on a file, with the pass's end taken apart by a
+/// second connection (`Beside`). `steps` is `tick_arm`'s count per tick.
+fn apart_arm(others: usize, steps: &[usize]) -> Apart {
+    let database = Some(temporary_database());
+    let (phone, device) = arrange_at(Start::Fresh, others, database);
+    let beside = Beside::open(phone.location());
+    let clock = phone.devices.clock.clone();
+    let note_id = phone.note_id.clone();
+    let mut shell = Shell::new(device);
+    open_view(
+        &mut shell,
+        ViewSort::LastEdited {
+            oldest_first: false,
+        },
+        ViewFilter::Notes,
+    );
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, open), Reply::Done);
+    let (mut view, _) = view_of(&mut shell, &note_id);
+    let mut apart = Apart::default();
+    let mut tick = 0;
+    for (index, caret) in (0..STROKES).zip(phone.caret..) {
+        if index > 0 && index % STROKES_PER_TICK == 0 {
+            let (checkpoint, ending) =
+                pass_emptied_before_its_end(&mut shell, &beside, steps[tick]);
+            apart.checkpoint.push(checkpoint);
+            apart.ending_step.push(ending);
+            apart.write_after.push(beside.write(index));
+            timed(&mut shell, Command::TransferPass);
+            view = view_of(&mut shell, &note_id).0;
+            tick += 1;
+        } else if index % STROKES_PER_TICK == STROKES_PER_TICK / 2 {
+            apart.write_between.push(beside.write(index));
+        }
+        clock.advance(STROKE_MILLIS);
+        edit_once(&mut shell, &note_id, caret, view, index);
+        view = view_of(&mut shell, &note_id).0;
+    }
+    apart
+}
+
+fn ms(samples: &[Duration], at: f64) -> f64 {
+    quantile(samples, at) / 1000.0
+}
+
+fn apart_row(label: &str, samples: &[Duration]) {
+    println!(
+        "  {label:<44} {:>7.2} {:>7.2}",
+        ms(samples, 0.5),
+        ms(samples, 0.9)
+    );
+}
+
+fn apart_report(name: &str, ticks: &Ticks, apart: &Apart) {
+    println!("\nthe pass's end taken apart, {name} (ms over {TICKS} ticks)");
+    println!("  {:<44} {:>7} {:>7}", "", "median", "p90");
+    apart_row("the ending step, as it runs", &ticks.ending_step);
+    apart_row("the log emptied apart, just before it", &apart.checkpoint);
+    apart_row(
+        "the ending step after it, its own log only",
+        &apart.ending_step,
+    );
+    apart_row("a write right after the pass", &apart.write_after);
+    apart_row("the same write between ticks", &apart.write_between);
+    let restart = ms(&apart.write_after, 0.5) - ms(&apart.write_between, 0.5);
+    println!(
+        "  {:<44} {restart:>7.2}",
+        "the log's restart: their difference"
+    );
+    apart_row("first Edit after the tick", &ticks.first_edit);
+    apart_row("steady Edit", &ticks.steady_edit);
+    let excess = ms(&ticks.first_edit, 0.5) - ms(&ticks.steady_edit, 0.5);
+    println!("  {:<44} {excess:>7.2}", "the first Edit's excess");
+}
+
+/// What the end of a sync pass adds to the keystroke behind it (T055):
+/// the step that ends a record pass, with the log's emptying in it, and
+/// the log's restart, which the first write after that step pays. On a
+/// file at 1, 20 and 100 closed notes, each taken apart by `apart_arm`;
+/// in memory, where neither exists, for the step's other work.
+#[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
+fn what_the_end_of_a_pass_adds_to_a_keystroke() {
+    for others in [1, OTHER_NOTES, 100] {
+        let ticks = tick_arm(others, Some(temporary_database()));
+        let name = format!("N = {others}, on a file");
+        tick_report(&name, &ticks);
+        let apart = apart_arm(others, &ticks.steps);
+        apart_report(&name, &ticks, &apart);
+    }
+    let ticks = tick_arm(OTHER_NOTES, None);
+    tick_report("N = 20, in memory: no WAL", &ticks);
 }
 
 // ---- at scale: a thousand notes and ten thousand -------------------------

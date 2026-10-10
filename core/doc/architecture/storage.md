@@ -82,6 +82,7 @@ trap:
   binds:
     - core/crates/keepclone-storage/src/lib.rs
     - core/crates/keepclone-sync/src/engine.rs
+    - core/crates/keepclone-sync/src/pass.rs
 ```
 
 `Storage::open` puts the connection on a write-ahead log at the normal
@@ -147,22 +148,83 @@ the pass reached the server — the window is the device's own.
 
 That checkpoint is `TRUNCATE`, not the `PASSIVE` one SQLite runs on its
 own: passive rewinds the log and leaves the bytes in the file, and
-emptying the file is what the heading below needs. It costs 7–22 ms on
+emptying the file is what the heading above needs. It costs 7–22 ms on
 this host's file system and 6.5–32 ms on OPFS (Chromium and Firefox
 after a hundred commits, the high end on the first checkpoint of a cold
-file) — **once a pass, never on a keystroke**, and it does not grow with
-the log: the cost is the fsync rather than the copying, and a 4 MB log
-emptied faster than a 200 KB one.
+file) — **once a pass, never on a keystroke**. While the log holds
+rewrites of the same few pages, the cost is the fsync rather than the
+copying: a 4 MB log of them emptied faster than a 200 KB one. A
+picture's bytes are pages of their own, and copying those is not free
+(below).
 
-**It is not free, and it is on the same thread as the editor.** A
-keystroke that arrives while a pass is checkpointing waits for it, so
-the tail of a keystroke is a frame or two once every five seconds rather
-than the 14 ms SQLite's defaults charge every keystroke (the table
-above). Two hundred keystrokes over
-the bridge measured a median of 982 µs and a slowest of 1 426 µs, so
-nothing of that size showed there; a second connection for reads
-([`attachments.md`](attachments.md#the-re-seal-holds-the-pull-pages-transaction))
-is what would take it off the editor's path entirely.
+**A keystroke waits for the step running on the core's thread, and the
+end of a pass costs it about 10 ms.** The
+phone's core is one thread with one inbox
+(`bindings/flutter/src/actor.rs`), and it serves one command or one
+step of a pass at a time (ADR-0038, "One writer, and what it
+serialises"). A keystroke that arrives while a step runs waits for that
+step to return: not for a lock, and not for the rest of the pass. The
+step that ends a record pass empties the log at its end
+(`pass.rs`, `empty_the_log`), and the first write after it starts the
+log again, which SQLite does by writing and syncing the log's header.
+
+Measured by `what_the_end_of_a_pass_adds_to_a_keystroke` in
+`keepclone-core/tests/keystroke_over_a_session.rs`: the tick while
+typing, each record step timed, and a second connection on the file
+that empties the log just before the ending step and times one small
+write right after the pass and one between ticks. Release, median of 48
+ticks, this host at a load of 3 to 4 on 12 cores:
+
+```yaml
+closed notes:                               1        20       100
+the step that ends the pass (on a file):  9.4 ms    9.2 ms   9.6 ms
+  the log emptied apart, just before it:  8.0 ms    8.1 ms   8.0 ms
+  the same step in memory, no log:                  1.0 ms
+the log's restart (write after - between): 3.4 ms   3.4 ms   3.4 ms
+the first Edit after the tick:            4.6 ms    4.6 ms   4.6 ms
+a steady Edit:                            1.1 ms    1.1 ms   1.1 ms
+```
+
+The pass has three steps, and the ending one is its longest. Emptying
+the log is nearly all of it, and the restart is nearly all of the first
+keystroke's excess. Neither grows with the closed notes.
+
+**Both stay as they are.** A keystroke's answer comes at most about 10
+ms late when it meets the end of a pass, and the next one 3.4 ms late:
+far under 50 ms, half the 100 ms at which an answer stops reading as
+immediate, with room for a phone slower than this host. The editor
+draws the character without waiting for the core
+([`editor.md`](../../../mobile/doc/architecture/editor.md#no-keystroke-waits-for-the-core)),
+so what comes late is the save and an automatic change such as "* "
+turning into "• ", never a frame. Two hundred keystrokes over the
+bridge measured a median of 982 µs and a slowest of 1 426 µs, so
+nothing of that size showed there either. The restart stays with the
+next write: a write inside the pass right after the checkpoint would
+move it into the step, where a keystroke arriving then waits for it
+anyway. The emptying stays at the end of the pass and stays `TRUNCATE`:
+`PASSIVE` leaves the freed page images in the file (the heading above),
+a step of its own only reorders the inbox, and emptying less often
+widens what a power cut may take (ADR-0016).
+
+**Pictures make the emptying grow, up to SQLite's own threshold.**
+Copying a picture's pages costs about 8 ms per MiB here, so a pass that
+ends after a 3 MiB picture was written takes about 30 ms more. A log
+past a thousand pages (4 MiB at the default page size) is emptied by
+SQLite itself, `PASSIVE`, inside the commit that took it past: whichever
+step or keystroke that is pays for copying the whole log. So the end of
+a pass copies at most about 4 MiB, some 40 ms here by that rate; a step
+that writes a picture at the 10 MiB cap pays SQLite's checkpoint inside
+it, about 90 ms on top of the write, which is about half of what a
+horizon copy's re-seal costs on a file
+([`attachments.md`](attachments.md#the-re-seal-holds-the-pull-pages-transaction)).
+
+**A second connection would not take any of it off a keystroke's
+path.** An `Edit` is a write, and a connection for reads frees no
+write. A second connection on the core's thread still waits for the
+step; a thread with a connection of its own is what ADR-0038 rejects
+("A sync thread with its own connection, on the phone"); and in the
+browser the file is held through one exclusive handle, which refuses a
+second connection.
 
 **The answer is read back, and a refusal is an error.** `PRAGMA
 journal_mode` returns the mode in force rather than failing, so a

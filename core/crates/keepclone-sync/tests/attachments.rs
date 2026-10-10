@@ -8,6 +8,7 @@ mod support;
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use keepclone_crypto::blob_envelope::{OVERHEAD_BYTES, open_blob, seal_blob};
 use keepclone_crypto::keyring::Keyring;
@@ -18,8 +19,8 @@ use keepclone_sync::wire::DEFAULT_MAX_BLOB_BYTES;
 use keepclone_sync::{
     AccountState, BlobState, Carries, CheckpointPolicy, Clock, Downloaded,
     Drawings, FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS, Http,
-    LONGEST_STALL_WAIT_MILLIS, Method, PassOutcome, SyncError,
-    TRANSFER_BUDGET_MILLIS, TransferOutcome, TransferStep,
+    LONGEST_STALL_WAIT_MILLIS, Method, PassOutcome, RecordPass, RecordStep,
+    SyncError, TRANSFER_BUDGET_MILLIS, TransferOutcome, TransferStep,
 };
 use support::storage_fault::{REFUSAL, RowWrite, refuse_writes};
 use support::*;
@@ -2012,10 +2013,28 @@ struct Stale {
 
 fn a_laptop_behind_the_horizon(picture_bytes: usize) -> Stale {
     let account = Account::new();
-    let mut laptop = account.device();
+    let laptop = account.device();
+    behind_the_horizon(account, laptop, 1, picture_bytes)
+}
+
+/// As [`a_laptop_behind_the_horizon`], for `laptop`, with `pictures`
+/// pictures of `picture_bytes` each on both notes; `shared` is the
+/// first.
+fn behind_the_horizon(
+    account: Account,
+    mut laptop: Device,
+    pictures: usize,
+    picture_bytes: usize,
+) -> Stale {
     let mut phone = account.device().with_policy(AlwaysCheckpoint);
     let note_id = laptop.create_note("a holiday");
-    let shared = attach(&mut laptop, &note_id, &vec![7u8; picture_bytes]);
+    let shared: Vec<String> = (0..pictures)
+        .map(|index| {
+            let bytes = vec![7u8 + index as u8; picture_bytes];
+            attach(&mut laptop, &note_id, &bytes)
+        })
+        .collect();
+    let shared = shared[0].clone();
     laptop.settle();
     transfer(&mut laptop);
     phone.pass();
@@ -2340,45 +2359,124 @@ fn a_copy_of_a_note_purged_elsewhere_keeps_every_picture_it_can_open() {
     assert_eq!(open_blob(&account.keyring, &sealed).unwrap(), picture);
 }
 
-/// **The measurement, printed rather than asserted.** A forked copy
-/// re-seals inside the pull page's transaction, and the core's storage
-/// is one synchronous connection: whatever this costs is what a
-/// keystroke queued behind it waits.
-///
-/// Two pictures at the byte cap are sealed three times between them, so
-/// it is `#[ignore]`d and run by the row `doc/toolbox.md` carries for it
-/// rather than by every `cargo test`.
-#[test]
-#[ignore = "the measurement: doc/toolbox.md says how to run it"]
-fn a_forked_copy_reseals_a_capped_picture_inside_the_pulls_transaction() {
+/// A phone camera's picture as the core keeps it: the original JPEG,
+/// about 3 MiB (`keepclone-core/src/image.rs` keeps originals).
+const PHOTO_BYTES: usize = 3 * 1024 * 1024;
+/// Runs per cell of the measurement below.
+const FORK_RUNS: usize = 3;
+
+/// A record pass stepped by hand, as the core's thread runs it: each
+/// step's time, the calls between them left out.
+fn timed_pass_steps(device: &mut Device) -> Vec<Duration> {
+    let started = Instant::now();
+    let mut step = device.engine.record_start(RecordPass::Sync).unwrap();
+    let mut steps = vec![started.elapsed()];
+    while let RecordStep::Call(request) = step {
+        let answer = block_on(device.server.send(request));
+        let started = Instant::now();
+        step = device.engine.record_answer(answer).unwrap();
+        steps.push(started.elapsed());
+    }
+    steps
+}
+
+/// The laptop's forking pass, on a file or in memory, with `pictures`
+/// shared pictures of `picture_bytes` each: each step's time.
+fn forking_steps(
+    on_file: bool,
+    pictures: usize,
+    picture_bytes: usize,
+) -> Vec<Duration> {
+    let database = temporary_database();
+    let account = Account::new();
+    let location = if on_file { database.path() } else { ":memory:" };
+    let laptop = account.device_at(location);
     let Stale {
         mut laptop,
         only_local,
         ..
-    } = a_laptop_behind_the_horizon(CAP_BYTES);
-
-    let started = std::time::Instant::now();
-    laptop.pass();
-    let capped = started.elapsed();
-    laptop.pass();
-
-    // The same fork with a picture too small to measure, so the
-    // difference is what the re-seal itself costs.
-    let Stale {
-        laptop: mut tiny, ..
-    } = a_laptop_behind_the_horizon(64);
-    let started = std::time::Instant::now();
-    tiny.pass();
-    let baseline = started.elapsed();
-
-    println!(
-        "a forking pull holding the pull's transaction:\n  \
-         one {CAP_BYTES}-byte picture: {capped:?}\n  \
-         one 64-byte picture:      {baseline:?}"
-    );
+    } = behind_the_horizon(account, laptop, pictures, picture_bytes);
+    let steps = timed_pass_steps(&mut laptop);
     let copy_id = laptop.engine.fork_notices().unwrap()[0].copy_id.clone();
-    let copied = addresses(&mut laptop, &copy_id);
-    assert!(copied.iter().any(|address| *address != only_local));
+    let resealed = addresses(&mut laptop, &copy_id)
+        .into_iter()
+        .filter(|address| *address != only_local)
+        .count();
+    assert_eq!(resealed, pictures, "every shared picture is sealed again");
+    steps
+}
+
+/// The median of `FORK_RUNS` runs of the forking pass, step by step.
+fn forking_medians(
+    on_file: bool,
+    pictures: usize,
+    picture_bytes: usize,
+) -> Vec<f64> {
+    let runs: Vec<Vec<Duration>> = (0..FORK_RUNS)
+        .map(|_| forking_steps(on_file, pictures, picture_bytes))
+        .collect();
+    (0..runs[0].len())
+        .map(|index| {
+            let mut times: Vec<f64> = runs
+                .iter()
+                .map(|steps| steps[index].as_secs_f64() * 1e3)
+                .collect();
+            times.sort_by(f64::total_cmp);
+            times[times.len() / 2]
+        })
+        .collect()
+}
+
+fn steps_row(label: &str, steps: &[f64]) {
+    let cells: Vec<String> =
+        steps.iter().map(|step| format!("{step:>8.2}")).collect();
+    println!("  {label:<22} {}", cells.join(" "));
+}
+
+/// **The measurement, printed rather than asserted.** A forked copy
+/// re-seals its shared pictures inside the transaction of the step that
+/// applies the pulled page, and the core serves one step at a time on
+/// one thread: what that step costs is what a keystroke arriving during
+/// it waits (`core/doc/architecture/attachments.md`).
+///
+/// One and four pictures, at a phone photo's size and at the byte cap,
+/// each beside the same fork with pictures too small to measure; the
+/// difference at the step that applies the page is the re-seal's own
+/// share, and the difference at the last step is what the log's emptying
+/// pays for the bytes the re-seal wrote. On a file, as a phone has it,
+/// and in memory, where there is no log, which leaves the sealing and
+/// the writes without the log's copying. Tens of megabytes are sealed
+/// per run, so it is `#[ignore]`d and run by the row `doc/toolbox.md`
+/// carries for it.
+#[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
+fn a_forked_copys_reseal_holds_the_step_that_applies_its_page() {
+    for (on_file, name) in [(true, "on a file"), (false, "in memory")] {
+        println!(
+            "\na forking pass {name}, step by step \
+             (ms, median of {FORK_RUNS})"
+        );
+        for pictures in [1, 4] {
+            forking_rows(on_file, pictures);
+        }
+    }
+}
+
+fn forking_rows(on_file: bool, pictures: usize) {
+    let sizes = [(PHOTO_BYTES, "3 MiB"), (CAP_BYTES, "the cap")];
+    let baseline = forking_medians(on_file, pictures, 64);
+    steps_row(&format!("{pictures} x 64 B"), &baseline);
+    for (bytes, name) in sizes {
+        let steps = forking_medians(on_file, pictures, bytes);
+        assert_eq!(steps.len(), baseline.len(), "the same steps");
+        steps_row(&format!("{pictures} x {name}"), &steps);
+        let grown: Vec<f64> = steps
+            .iter()
+            .zip(&baseline)
+            .map(|(step, small)| step - small)
+            .collect();
+        steps_row("  grown by", &grown);
+    }
 }
 
 // ---- keeping the copy's content -------------------------------------------

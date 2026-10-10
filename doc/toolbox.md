@@ -307,14 +307,18 @@ cd core && cargo test --release -p keepclone-document \
 **Who** both · **Reference**
 [`core/doc/architecture/attachments.md`](../core/doc/architecture/attachments.md#the-re-seal-holds-the-pull-pages-transaction)
 
-What a horizon copy's re-seal costs the pull page's transaction, which
-is what everything queued behind that one connection waits — a
-keystroke's write included. The test seals two pictures at the 10 MiB
-cap and prints both timings rather than asserting a bound, so it is
-`#[ignore]`d and `--nocapture` is what makes the numbers visible. Run it
-in release when the fork's re-seal, the blob envelope or the storage
-layer changes, and write the new numbers onto the page above; a number
-that has grown is a cost to weigh, not a figure to update quietly.
+What a horizon copy's re-seal adds to the step that applies the forking
+page, which is what a keystroke arriving during that step waits. The
+test steps the forking pass by hand and prints each step's time, median
+of three, for one and four pictures at 3 MiB and at the 10 MiB cap,
+each beside the same fork with 64-byte pictures, on a file and in
+memory. About fifteen seconds in release. It prints rather than asserts
+a bound, so it is `#[ignore]`d and `--nocapture` is what makes the
+numbers visible; the host is shared, so note the load beside a figure
+and read a file cell with a ±30% band. Run it in release when the
+fork's re-seal, the blob envelope or the storage layer changes, and
+write the new numbers onto the page above; a number that has grown is a
+cost to weigh, not a figure to update quietly.
 
 ```sh
 cd core && cargo test --release -p keepclone-sync --test attachments \
@@ -371,7 +375,7 @@ cd core && cargo test --release -p keepclone-sync \
 What one keystroke costs as its note stays open, driven the way the
 phone drives the core: a notes list open, the note open, and per
 keystroke an `Edit`, a `Note` read and a `HoldCaret`, 1,650 of them,
-each figure the median of 50 keystrokes. Eleven measurements: nine arms
+each figure the median of 50 keystrokes. Twelve measurements: nine arms
 through the application (twenty other notes or none, a pass or a
 reopen every 400 keystrokes, a shallow start with and without the
 reopen, insert and delete pairs, no caret hold, no list open); the same
@@ -383,10 +387,16 @@ the row is decoded or opened for editing
 and the sync tick while typing — a `SyncPass` and a `TransferPass`
 every 33 keystrokes, with one other note or twenty, on a file and in
 memory, the difference between those two being the WAL checkpoint —
-which prints the passes, the first keystroke after them and the note
-rows they decode, ticks 1-5 against 44-48; the same tick and a steady
-keystroke with 1, 20 and 100 closed notes, with the note rows each
-decodes; a view at 1,000 and 10,000 notes, with and without a picture
+which prints the passes, the record pass's ending and longest step, the
+first keystroke after them and the note rows they decode, ticks 1-5
+against 44-48; the same tick and a steady keystroke with 1, 20 and 100
+closed notes, with the note rows each decodes; what the end of a pass
+adds to the keystroke behind it, at 1, 20 and 100 closed notes on a
+file — the ending step, the log emptied apart by a second connection
+just before it, and the log's restart as one small write right after
+the pass against the same write between ticks — and in memory
+([`storage.md`](../core/doc/architecture/storage.md#what-a-keystroke-waits-for));
+a view at 1,000 and 10,000 notes, with and without a picture
 owed — the first `Start` over an emptied note index and the `OpenView`
 after it, as the app sends them, on a database of their own; then the
 first `OpenView` with no `Start` before it (which fills the index), the

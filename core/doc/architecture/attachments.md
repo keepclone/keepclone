@@ -1074,48 +1074,69 @@ from that client should know it is deliberate: the
 core's storage is one synchronous connection, there is no second writer
 to starve, and splitting it would need a two-phase dance for no gain.
 
-It is not free, and the cost is the whole of what that one connection
-implies. Measured by
-`a_forked_copy_reseals_a_capped_picture_inside_the_pulls_transaction`
-in `core/crates/keepclone-sync/tests/attachments.rs`, printed rather
-than asserted against a wall clock. It seals two pictures at the byte
-cap, which is seconds in a debug build for a number no assertion reads,
-so it is `#[ignore]`d. It is reproduced by the row
-[`doc/toolbox.md`](../../doc/toolbox.md) carries for it —
-`cargo test --release -p keepclone-sync --test attachments -- --ignored
---nocapture` — which is where the release numbers below come from:
+It is not free. The core serves one step of a pass at a time on one
+thread, so a keystroke that arrives while the step applying the forking
+page runs waits for the whole of it
+([`storage.md`](storage.md#what-a-keystroke-waits-for)). Measured by
+`a_forked_copys_reseal_holds_the_step_that_applies_its_page` in
+`core/crates/keepclone-sync/tests/attachments.rs`: the forking pass
+stepped by hand and each step timed, beside the same fork with 64-byte
+pictures, on a file as a phone has it and in memory, where there is no
+log. It seals tens of megabytes for numbers no assertion reads, so it
+is `#[ignore]`d and run by the row
+[`doc/toolbox.md`](../../../doc/toolbox.md) carries for it. Release,
+median of three, this host at a load of 3 to 5, two runs:
 
 ```yaml
-release build, one picture at the 10 MiB cap:  ~91 ms
-the same fork with a 64-byte picture:          ~3.7 ms
-so the re-seal itself:                         ~87 ms per picture
-debug build, the same two:                     ~6.2 s and ~24 ms
+what the step applying the page grows by:
+                          on a file       in memory
+one 3 MiB photo           29-36 ms        19 ms
+four 3 MiB photos         243-264 ms      78-81 ms
+one picture at the cap    182-229 ms      65-73 ms
+four pictures at the cap  766-849 ms      285 ms
 ```
 
-**That is a known cost, not a rounding error.** Eighty-seven milliseconds
-is five or six frames, and it is per picture: a forked note carrying four
-of them holds the pull page's transaction for about a third of a second.
-The core has one synchronous connection, so everything queued behind that
-transaction waits — a keystroke's write included. It happens only on a
-fork, which is a device returning after more than the horizon, so it is
-rare; it is visible when it happens.
+In memory is the sealing and the writes alone, about 7 ms per MiB and
+linear in bytes. On a file the step also pays SQLite's own checkpoint:
+a log past a thousand pages (4 MiB) is emptied inside the commit that
+took it past, so a step writing more than that pays for copying it,
+about 8 ms per MiB here. With that checkpoint switched off by hand
+(`wal_autocheckpoint = 0`, never committed) one picture at the cap cost
+the step 90 ms and the pass's end 87 ms more; four cost it 469 ms and
+the end 296 ms. One 3 MiB photo stays under the threshold, so its copy
+is paid at the pass's end instead, about 30 ms.
 
-What would lift it is a **second connection for reads**, inside
-`keepclone-storage`. The write-ahead log the core opens on
-([`storage.md`](storage.md#what-a-keystroke-waits-for)) is what makes
-that possible — a reader under WAL does not wait on a writer — so what
-is missing is the second connection and nothing else. That is a
-storage-crate change no shell sees and no other crate's code changes
-for, and it would let a read proceed while the fork's transaction is
-open; it would not shorten the write itself. The Dart side's prepare-then-write split is the other
-way out, and it is a change to `fork.rs` alone.
+**So one photo is under 50 ms and anything larger is far over it.**
+That bar is half the 100 ms at which an answer stops reading as
+immediate. The editor draws a character without waiting for the core,
+so what comes late is its save and any automatic change, not the
+character. It happens only on a fork: a device back after the horizon,
+or a note deleted for good elsewhere while this device still owed it an
+edit. That is rare, and the cost is recorded rather than lifted here.
+
+**What would lift it is splitting the re-seal across steps**: each
+picture opened and sealed again in a step of its own before the page
+applies. That changes the pass's steps and gives up the fork's single
+transaction (ADR-0014 §4; ADR-0038, "Every guarantee stands on one
+transaction"), so it is a design of its own. A step per picture is not
+enough on its own either: one picture at the cap is 65 ms of sealing
+alone, and on a file its write crosses SQLite's threshold.
+
+**Neither a second connection nor a prepare-then-write inside one step
+lifts it.** A keystroke is a write, and it waits for the step on the
+core's one thread, not for a lock: a connection for reads frees no
+write, a thread with a connection of its own is what ADR-0038 rejects,
+and the browser refuses a second connection
+([`storage.md`](storage.md#what-a-keystroke-waits-for)). Sealing before
+the transaction opens, inside the same step, moves the work and not the
+wait: the keystroke still waits for the step to return.
 
 ## The live tests
 
 `core/crates/keepclone-core/tests/live_attachments.rs`, `#[ignore]`d and
 run against a backend of your own — never the machine-wide stack. It
 fails rather than passing vacuously when `KEEPCLONE_SERVER_URL` is
-unset, the row in [`doc/toolbox.md`](../../doc/toolbox.md) says how to
+unset, the row in [`doc/toolbox.md`](../../../doc/toolbox.md) says how to
 bring one up, and [`sync.md`](sync.md#the-live-tests) says why the live
 tests exist at all.
 
