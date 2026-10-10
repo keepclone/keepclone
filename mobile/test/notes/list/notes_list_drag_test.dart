@@ -45,7 +45,9 @@ final class _Note {
 ///
 /// Which notes a filter admits and the pinned-first order are this
 /// fake's, standing in for the core's; the screen under test decides
-/// neither.
+/// neither. A label's view holds its archived notes last, pinned or not,
+/// and counts them, and the trash holds the trashed notes with no Pinned
+/// section, as the core does.
 final class _Keep {
   _Keep(this.notes, {this.sort = const ViewSort.manual()});
 
@@ -71,21 +73,32 @@ final class _Keep {
 
   List<_Note> _in(ViewFilter filter) {
     final held = notes.where(
-      (note) =>
-          !note.trashed &&
-          switch (filter) {
-            ViewFilter_Notes() => !note.archived,
-            ViewFilter_Archive() => note.archived,
-            ViewFilter_Label(:final labelId) =>
-              !note.archived && note.labelId == labelId,
-            ViewFilter_Trash() => false,
-          },
+      (note) => switch (filter) {
+        ViewFilter_Notes() => !note.trashed && !note.archived,
+        ViewFilter_Archive() => !note.trashed && note.archived,
+        ViewFilter_Label(:final labelId) =>
+          !note.trashed && note.labelId == labelId,
+        ViewFilter_Trash() => note.trashed,
+      },
     );
+    bool leads(_Note note) => _leads(note, filter);
+    bool last(_Note note) => _last(note, filter);
     return [
-      ...held.where((note) => note.pinned),
-      ...held.where((note) => !note.pinned),
+      ...held.where(leads),
+      ...held.where((note) => !leads(note) && !last(note)),
+      ...held.where(last),
     ];
   }
+
+  /// Whether [note] stands in a label view's Archive section, after
+  /// every live note.
+  static bool _last(_Note note, ViewFilter filter) =>
+      note.archived && filter is ViewFilter_Label;
+
+  /// Whether [note] is drawn in the Pinned section: never in the trash,
+  /// and never from a label view's Archive section.
+  static bool _leads(_Note note, ViewFilter filter) =>
+      note.pinned && filter is! ViewFilter_Trash && !_last(note, filter);
 
   Reply _answer(Command command) => switch (command) {
     Command_Settings() => Reply.settings(
@@ -119,11 +132,12 @@ final class _Keep {
   }
 
   Reply _count(String viewId) {
-    final held = _in(_filters[viewId]!);
+    final filter = _filters[viewId]!;
+    final held = _in(filter);
     return Reply.counted(
       count: held.length,
-      pinnedCount: held.where((note) => note.pinned).length,
-      archivedCount: 0,
+      pinnedCount: held.takeWhile((note) => _leads(note, filter)).length,
+      archivedCount: held.where((note) => _last(note, filter)).length,
     );
   }
 

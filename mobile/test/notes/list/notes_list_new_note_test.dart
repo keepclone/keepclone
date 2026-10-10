@@ -20,7 +20,8 @@ const _work = 'l-work';
 /// A core with one label, Work, and no notes until the list's `+`
 /// makes one. Which notes a filter admits is this fake's, standing in
 /// for the core's: the new note is in Notes, and in Work's view once
-/// `AddLabel` put it there, and in neither once trashed.
+/// `AddLabel` put it there, and only in Trash once trashed. It is never
+/// archived, so Archive holds nothing.
 final class _Keep {
   _Keep({
     this.labelRefusal,
@@ -67,11 +68,12 @@ final class _Keep {
 
   List<Card> _in(ViewFilter filter) => [
     if (_created &&
-        !_trashed &&
         switch (filter) {
-          ViewFilter_Notes() => true,
-          ViewFilter_Label(:final labelId) => _labelled && labelId == _work,
-          ViewFilter_Archive() || ViewFilter_Trash() => false,
+          ViewFilter_Notes() => !_trashed,
+          ViewFilter_Label(:final labelId) =>
+            !_trashed && _labelled && labelId == _work,
+          ViewFilter_Archive() => false,
+          ViewFilter_Trash() => _trashed,
         })
       Card(
         id: _made,

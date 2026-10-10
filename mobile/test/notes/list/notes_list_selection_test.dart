@@ -46,7 +46,8 @@ final class _Note {
 /// Which notes a filter admits and the pinned-first order are this
 /// fake's, standing in for the core's; the screen under test decides
 /// neither. A label's view holds its archived notes last, pinned or not,
-/// and counts them, as the core does.
+/// and counts them, and the trash holds the trashed notes with no Pinned
+/// section, as the core does.
 final class _Keep {
   _Keep(this.notes);
 
@@ -77,23 +78,32 @@ final class _Keep {
 
   List<_Note> _in(ViewFilter filter) {
     final held = notes.where(
-      (note) =>
-          !note.trashed &&
-          switch (filter) {
-            ViewFilter_Notes() => !note.archived,
-            ViewFilter_Archive() => note.archived,
-            ViewFilter_Label(:final labelId) => note.labelId == labelId,
-            ViewFilter_Trash() => false,
-          },
+      (note) => switch (filter) {
+        ViewFilter_Notes() => !note.trashed && !note.archived,
+        ViewFilter_Archive() => !note.trashed && note.archived,
+        ViewFilter_Label(:final labelId) =>
+          !note.trashed && note.labelId == labelId,
+        ViewFilter_Trash() => note.trashed,
+      },
     );
-    final sectioned = filter is ViewFilter_Label;
-    bool last(_Note note) => sectioned && note.archived;
+    bool leads(_Note note) => _leads(note, filter);
+    bool last(_Note note) => _last(note, filter);
     return [
-      ...held.where((note) => !last(note) && note.pinned),
-      ...held.where((note) => !last(note) && !note.pinned),
+      ...held.where(leads),
+      ...held.where((note) => !leads(note) && !last(note)),
       ...held.where(last),
     ];
   }
+
+  /// Whether [note] stands in a label view's Archive section, after
+  /// every live note.
+  static bool _last(_Note note, ViewFilter filter) =>
+      note.archived && filter is ViewFilter_Label;
+
+  /// Whether [note] is drawn in the Pinned section: never in the trash,
+  /// and never from a label view's Archive section.
+  static bool _leads(_Note note, ViewFilter filter) =>
+      note.pinned && filter is! ViewFilter_Trash && !_last(note, filter);
 
   Reply _answer(Command command) {
     if (gone && _isWrite(command)) throw StateError('the core is gone');
@@ -160,13 +170,10 @@ final class _Keep {
   Reply _count(String viewId) {
     final filter = _filters[viewId]!;
     final held = _in(filter);
-    final sectioned = filter is ViewFilter_Label;
     return Reply.counted(
       count: held.length,
-      pinnedCount: held
-          .takeWhile((note) => note.pinned && !(sectioned && note.archived))
-          .length,
-      archivedCount: sectioned ? held.where((note) => note.archived).length : 0,
+      pinnedCount: held.takeWhile((note) => _leads(note, filter)).length,
+      archivedCount: held.where((note) => _last(note, filter)).length,
     );
   }
 

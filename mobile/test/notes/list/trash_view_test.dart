@@ -62,8 +62,12 @@ final class _Note {
 /// delete forever changes, and one `ViewChanged` raised per write before
 /// its reply — which is how the real core reprojects an open view.
 ///
-/// Which notes the Trash filter admits is this fake's, standing in for
-/// the core's; the screen under test decides nothing about it.
+/// Which notes a filter admits is this fake's, standing in for the
+/// core's; the screen under test decides nothing about it. Trash holds
+/// the trashed notes and Notes the others. No note here is archived or
+/// carries a label id, as `Labels` answers none, so Archive and a
+/// label's view hold nothing; the label names on a card only draw its
+/// chips.
 final class _Trash {
   _Trash(this.notes);
 
@@ -75,8 +79,9 @@ final class _Trash {
   /// The editor is answered a checklist rather than a line of text.
   var noteIsAChecklist = false;
 
-  /// What `ViewCount` says the pinned section is. The core answers 0
-  /// for the trash; a test sets it to show the screen does not read it.
+  /// What `ViewCount` of a trash view says the pinned section is. The
+  /// core answers 0 for the trash; a test sets it to show the screen
+  /// does not read it. Every other view answers 0, as no note is pinned.
   var pinnedCount = 0;
 
   /// Notes whose every write is refused, and what with.
@@ -100,7 +105,12 @@ final class _Trash {
 
   List<_Note> _in(ViewFilter filter) => [
     for (final note in notes)
-      if (filter is ViewFilter_Trash ? note.trashed : !note.trashed) note,
+      if (switch (filter) {
+        ViewFilter_Notes() => !note.trashed,
+        ViewFilter_Archive() || ViewFilter_Label() => false,
+        ViewFilter_Trash() => note.trashed,
+      })
+        note,
   ];
 
   Reply _answer(Command command) => switch (command) {
@@ -128,7 +138,7 @@ final class _Trash {
       Reply.refused(failure: refusingTrashCount!),
     Command_ViewCount(:final viewId) => Reply.counted(
       count: _in(filters[viewId]!).length,
-      pinnedCount: pinnedCount,
+      pinnedCount: filters[viewId] is ViewFilter_Trash ? pinnedCount : 0,
       archivedCount: 0,
     ),
     Command_ViewWindow(:final viewId, :final offset, :final count) =>

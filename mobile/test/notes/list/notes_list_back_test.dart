@@ -34,10 +34,11 @@ final class _Note {
   );
 }
 
-/// A core with a note in Notes, one in Archive and one under the label
-/// Work, and an empty trash. Which notes a filter admits is this
-/// fake's, standing in for the core's; the screen decides nothing
-/// about it.
+/// A core with an unlabelled note and one under the label Work, both in
+/// Notes, and the Work one in Work's view as well; one note in Archive;
+/// and an empty trash. Which notes a filter admits is this fake's,
+/// standing in for the core's: Notes holds every unarchived note,
+/// labelled or not. The screen decides nothing about it.
 final class _Keep {
   static const _notes = [
     _Note('in notes'),
@@ -57,7 +58,7 @@ final class _Keep {
   List<_Note> _in(ViewFilter filter) => [
     for (final note in _notes)
       if (switch (filter) {
-        ViewFilter_Notes() => !note.archived && note.labelId == null,
+        ViewFilter_Notes() => !note.archived,
         ViewFilter_Archive() => note.archived,
         ViewFilter_Label(:final labelId) => note.labelId == labelId,
         ViewFilter_Trash() => false,
@@ -235,12 +236,13 @@ void _checkNothingSelected(WidgetTester tester, String id) {
   expect(find.byTooltip('Cancel selection'), findsNothing);
 }
 
-/// Notes, as a person sees it: the title, the plus, its note, the view
-/// under the notes filter, and the drawer's mark on it.
+/// Notes, as a person sees it: the title, the plus, its notes labelled
+/// or not, the view under the notes filter, and the drawer's mark on it.
 Future<void> _checkShowsNotes(WidgetTester tester, _Keep keep) async {
   expect(_barTitled('Notes'), findsOneWidget);
   expect(find.byTooltip('New note'), findsOneWidget);
   expect(find.text('in notes'), findsOneWidget);
+  expect(find.text('at work'), findsOneWidget);
   check(keep.lastFilter).equals(const ViewFilter.notes());
   await _openTheDrawer(tester);
   check(_markedInTheDrawer(tester, 'Notes')).isTrue();
