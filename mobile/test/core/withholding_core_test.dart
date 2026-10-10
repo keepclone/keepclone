@@ -21,7 +21,28 @@ void main() {
     await check(sent.reply).throws<CoreUnavailable>();
   });
 
-  test('letThrough hands over only the answers it picks', () async {
+  test('a held answer holds every answer sent after it, as over the '
+      'bridge', () async {
+    final core = WithholdingCore(
+      FakeCoreClient(),
+      withholds: (command) => command is Command_Note,
+    );
+    final answered = _Answered()
+      ..watch(core, const Command.note(noteId: 'a'))
+      ..watch(core, const Command.settings());
+
+    await _turns();
+    check(answered.commands).isEmpty();
+    core.release();
+    await _turns();
+
+    check(
+      answered.commands,
+    ).deepEquals([const Command.note(noteId: 'a'), const Command.settings()]);
+  });
+
+  test('letThrough of a later answer hands it over only after the held '
+      'one sent before it', () async {
     final core = WithholdingCore(
       FakeCoreClient(),
       withholds: WithholdingCore.everything,
@@ -33,8 +54,53 @@ void main() {
     core.letThrough((command) => command is Command_Settings);
     await _turns();
 
-    check(answered.commands).deepEquals([const Command.settings()]);
+    check(answered.commands).isEmpty();
     check(core.holding).equals(1);
+    core.releaseOldest();
+    await _turns();
+    check(
+      answered.commands,
+    ).deepEquals([const Command.note(noteId: 'a'), const Command.settings()]);
+  });
+
+  test('an answer beside the order waits for the answers sent before '
+      'it', () async {
+    final core = WithholdingCore(
+      FakeCoreClient(),
+      withholds: (command) => command is Command_Note,
+    );
+    final answered = _Answered()
+      ..watch(core, const Command.note(noteId: 'a'))
+      ..watch(core, const Command.devices());
+
+    await _turns();
+    check(answered.commands).isEmpty();
+    core.release();
+    await _turns();
+
+    check(
+      answered.commands,
+    ).deepEquals([const Command.note(noteId: 'a'), const Command.devices()]);
+  });
+
+  test('nothing waits for an answer beside the order', () async {
+    final core = WithholdingCore(
+      FakeCoreClient(),
+      withholds: (command) =>
+          command is Command_Devices ||
+          command is Command_RevokeDevice ||
+          command is Command_AttachmentBytes,
+    );
+    final answered = _Answered()
+      ..watch(core, const Command.devices())
+      ..watch(core, const Command.revokeDevice(deviceRowId: 'd'))
+      ..watch(core, const Command.attachmentBytes(hash: 'h'))
+      ..watch(core, const Command.settings());
+
+    await _turns();
+
+    check(answered.commands).deepEquals([const Command.settings()]);
+    check(core.holding).equals(3);
   });
 
   test(

@@ -317,7 +317,10 @@ void main() {
     core.release();
     await tester.pumpAndSettle();
 
-    check(account.client.commands.whereType<Command_AddLabel>()).isEmpty();
+    // In send order the create answers before the read the trash asked
+    // for, so the editor may still send its AddLabel; the core refuses
+    // it for the trashed note.
+    check(account.labelsPut).equals(0);
     check(_bodyField(tester).controller!.text).equals('milk #gym');
     check(_bodyField(tester).readOnly).isTrue();
     expect(find.text('This note was moved to Trash.'), findsOneWidget);
@@ -684,11 +687,21 @@ final class _Account {
     return Reply.labels(labels: labels);
   }
 
+  /// How many `AddLabel`s were taken.
+  var labelsPut = 0;
+
+  /// Refused `NoteInTrash` for a note in the trash, as the core refuses
+  /// every write into one (`application.rs` `writes_into_the_note`).
   Reply _added() {
+    if (_trashedAt != null) {
+      return const Reply.refused(failure: Failure.noteInTrash(noteId: _noteId));
+    }
     final refused = addLabelRefused;
-    return refused == null
-        ? const Reply.done()
-        : Reply.refused(failure: refused);
+    if (refused != null) {
+      return Reply.refused(failure: refused);
+    }
+    labelsPut += 1;
+    return const Reply.done();
   }
 }
 

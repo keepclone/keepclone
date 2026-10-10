@@ -171,16 +171,19 @@ void main() {
       expect(find.text(_deleted), findsOneWidget);
     });
 
+    // The question is up before the pass lands: the more sheet reads
+    // the note before it opens, and in send order that read waits
+    // behind the reopen, as over the bridge.
     testWidgets('a trash confirmed while the reopen is out leaves the list '
         'standing', (tester) async {
       final world = _World(body: 'milk');
       await world.openTheNote(tester);
-      await world.passPurgesWhileTheReopenIsHeld(tester);
-
       await tester.tap(find.bySemanticsLabel('More'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ListTile, 'Delete'));
       await tester.pumpAndSettle();
+      await world.passPurgesWhileTheReopenIsHeld(tester);
+
       await tester.tap(find.widgetWithText(TextButton, 'Delete'));
       await tester.pump();
       check(world.sent<Command_CloseNote>()).length.equals(1);
@@ -196,12 +199,12 @@ void main() {
         'the list standing', (tester) async {
       final world = _World(body: 'milk')..trashedAt = 1;
       await world.openTheNote(tester);
-      await world.passPurgesWhileTheReopenIsHeld(tester);
-
       await tester.tap(find.bySemanticsLabel('More'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete forever'));
       await tester.pumpAndSettle();
+      await world.passPurgesWhileTheReopenIsHeld(tester);
+
       await tester.tap(find.widgetWithText(TextButton, 'Delete forever'));
       await tester.pump();
       check(world.sent<Command_CloseNote>()).length.equals(1);

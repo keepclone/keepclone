@@ -599,30 +599,6 @@ void main() {
     await _leave(editor);
   });
 
-  test('a remote edit arriving before the anchor does carries the caret '
-      'through the change', () async {
-    // Every HoldCaret is withheld from the start, so no token has
-    // ever answered and the field has only the offset it is drawing.
-    final core = _Core(body: 'Oat milk')
-      ..withholds((command) => command is Command_HoldCaret);
-    final editor = await _opened(core);
-
-    _types(editor, 'Oat milk', caret: 8);
-    await _settle();
-
-    core.body = 'oat Oat milk';
-    core.resolvesTo = 12;
-    core.raiseRemoteChange();
-    await _settle();
-
-    check(editor.body.text).equals('oat Oat milk');
-    check(editor.body.selection.baseOffset).equals(12);
-    check(core.client.commands.whereType<Command_ResolveCaret>()).isEmpty();
-    core.releaseWhatIsHeld();
-    await _settle();
-    await _leave(editor);
-  });
-
   test('a repeated character is inserted where the caret says', () async {
     final core = _Core(body: 'aaa');
     final editor = await _opened(core);
@@ -1066,18 +1042,18 @@ void main() {
         'the lock, and the field keeps it', () async {
       final core = _Core(body: 'Oat milk')..writes = true;
       final editor = await _opened(core);
+      // The keystroke's own caret hold goes out before the read its
+      // refused edit asks for, and meets a core that has stopped, which
+      // locks the editor while the read is still out.
       core
         ..retiresTheViews()
+        ..stopsAnswering((command) => command is Command_HoldCaret)
         ..withholds((command) => command is Command_Note);
       _types(editor, 'Oat milk!');
       await _settle();
-
-      // A caret move while the read is out: it moves no generation, and
-      // its hold meets a core that has stopped, which locks the editor.
-      core.stopsAnswering((command) => command is Command_HoldCaret);
-      _types(editor, 'Oat milk!', caret: 3);
-      await _settle();
+      check(core.client.holding).equals(1);
       check(editor.unreadable).isTrue();
+
       core.releaseWhatIsHeld();
       await _settle();
 
@@ -1367,11 +1343,13 @@ void main() {
         ..trashedAt = 1;
       core.raiseRemoteChange();
 
-      await editor.setPinned(pinned: true);
+      // The pin answers behind the held keystroke, as over the bridge.
+      final pinned = editor.setPinned(pinned: true);
       await _settle();
       check(editor.acceptsEdits).isTrue();
 
       core.releaseWhatIsHeld();
+      await pinned;
       await _settle();
       check(editor.acceptsEdits).isFalse();
       await _leave(editor);
@@ -2274,25 +2252,6 @@ void main() {
       await _leave(editor);
     });
 
-    test('an edit refused after the lock landed asks no read', () async {
-      final core = _Core(body: 'milk');
-      final editor = await _opened(core);
-      core
-        ..refusesTheNextEdit(_fault)
-        ..withholds((command) => command is Command_Edit);
-      _types(editor, 'milk!', caret: 5);
-      core.refusesEveryRead(_fault);
-      await editor.refresh();
-      final before = core.client.commands.length;
-
-      core.releaseWhatIsHeld();
-      await _settle();
-
-      check(core.readsSince(before)).equals(0);
-      check(editor.unreadable).isTrue();
-      await _leave(editor);
-    });
-
     test('a read that answers after the lock takes it away', () async {
       final core = _Core(body: 'milk')..refusesEveryRead(_fault);
       final editor = OpenNoteEditor(core: core.client, noteId: _noteId);
@@ -2939,15 +2898,19 @@ void main() {
       final core = _Core(body: 'milk');
       final editor = await _opened(core);
       core
-        ..body = 'milk and eggs'
-        ..withholds((command) => command is Command_Note);
+        ..refusesTheNextOf((command) => command is Command_SetPinned, _fault)
+        ..withholds((command) => command is Command_SetPinned);
+      final pinned = editor.setPinned(pinned: true);
+      await _settle();
+      // Another device's edit while the pin is out: its read goes out
+      // behind the pin, so it is in flight when the pin's refusal locks
+      // the editor.
+      core.body = 'milk and eggs';
       core.raiseRemoteChange();
       await _settle();
 
-      core.refusesTheNextOf((command) => command is Command_SetPinned, _fault);
-      await editor.setPinned(pinned: true);
-      check(editor.unreadable).isTrue();
       core.releaseWhatIsHeld();
+      await pinned;
       await _settle();
 
       check(editor.unreadable).isTrue();

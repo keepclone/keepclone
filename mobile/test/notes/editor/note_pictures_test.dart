@@ -277,8 +277,17 @@ final class _InOrder implements CoreClient {
   @override
   Sent send(Command command) {
     final reply = _turn.then((_) => _handOn(command));
-    _turn = reply.then<void>((_) {}, onError: (Object _) {});
-    return Sent(++_sent, reply);
+    // A picture's bytes go beside the order, as `BridgeCoreClient`
+    // sends them: after the commands before them, and nothing waits for
+    // their answer.
+    if (command is Command_AttachmentBytes) {
+      return Sent(++_sent, reply);
+    }
+    // A completer of its own, as in `BridgeCoreClient`: a handler on
+    // `reply` would mark a failed answer handled.
+    final answered = Completer<void>();
+    _turn = answered.future;
+    return Sent(++_sent, reply.whenComplete(answered.complete));
   }
 
   Future<Reply> _handOn(Command command) async {

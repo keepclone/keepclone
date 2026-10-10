@@ -126,11 +126,13 @@ trap:
 
 The core refuses `Command::Note` with `NoteNotOpen` unless a session
 holds the note (`application/editor.rs` `read_note`). So does
-`FakeCoreClient`, before it asks the test's answer: a session is held
-from an `OpenNote` answered `Done` until a `CloseNote` of that note,
-however the close was answered, or any `Start`. A test that sends a
-read with no `OpenNote` before it gets the refusal, whatever its own
-answer says.
+`FakeCoreClient`, before it asks the test's answer. A session is held
+from an `OpenNote` answered `Done`, or from a `CreateNote` answered with
+the new note's id, since the core holds a session over the note it
+makes (`account/notes.rs` `create_note`). It is held until a
+`CloseNote` of that note, however the close was answered, or any
+`Start`. A test that reads a note it neither opened nor made gets the
+refusal, whatever its own answer says.
 
 Why the rule lives in the shared fake and not in each test's answer: a
 fake that answers any read passes an editor that reads after its close.

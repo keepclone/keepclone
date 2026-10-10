@@ -559,11 +559,11 @@ class OpenNoteEditor extends ChangeNotifier {
   /// **Not [attachments]:** a picture is drawn by the refresh after its
   /// attach answers, and that refresh draws nothing once the screen is
   /// leaving — back pressed mid-attach would read a note without it.
-  /// The client would answer a read sent while an attach is out after
-  /// the attach (`CoreClient.send`); the wait keeps the decision on the
-  /// attach's own answer rather than on the transport's order, which a
-  /// fake holding one command back does not keep. An entry counts
-  /// whatever its delivery.
+  /// The client answers a read sent while an attach is out after the
+  /// attach (ADR-0038, `CoreClient.send`), and the decision rests on
+  /// that order; the wait for the attach's own answer is kept as well,
+  /// though no test can show it, since the test fakes keep the order
+  /// too. An entry counts whatever its delivery.
   ///
   /// A read that brings no note keeps it: nothing says it is empty. A
   /// refusal — the note purged elsewhere, or its session dropped by a

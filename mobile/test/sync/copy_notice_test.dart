@@ -16,6 +16,7 @@ import 'package:keepclone/sync/widgets/run_covered.dart';
 import 'package:keepclone/sync/widgets/sync_banners.dart';
 
 import '../support/fake_core_client.dart';
+import '../support/withholding_core.dart';
 import 'covering_run.dart';
 import 'status_fixture.dart';
 
@@ -652,7 +653,7 @@ void main() {
     });
 
     testWidgets('a note trashed and restored elsewhere ends on the restored '
-        'note, whichever read answers last', (tester) async {
+        'note while the first read is still out', (tester) async {
       final world = _World(notes: {'copy-1': aNote(), 'note-1': aNote()});
       await world.pumpReview(tester);
       world.replies.holdNext(const Command.note(noteId: 'note-1'));
@@ -697,7 +698,10 @@ void main() {
       await world.pumpReview(tester);
       world.replies.holdNext(const Command.note(noteId: 'copy-1'));
       await world.changeElsewhere(tester, 'note-1', aNote());
-      await tester.tap(find.text(keepBothLabel));
+      // Back, not Keep both: the review leaves on Keep both only once its
+      // acknowledgement answers, which in send order is after the held
+      // read, so the read would no longer be under way.
+      await tester.pageBack();
       await tester.pumpAndSettle();
       final opensBefore = world.opens;
 
@@ -718,7 +722,8 @@ void main() {
       await world.pumpReview(tester);
       world.replies.holdNext(const Command.openNote(noteId: 'copy-1'));
       await world.changeElsewhere(tester, 'note-1', aNote());
-      await tester.tap(find.text(keepBothLabel));
+      // Back, for the reason the test above gives.
+      await tester.pageBack();
       await tester.pumpAndSettle();
 
       await world.replies.release(tester);
@@ -1761,22 +1766,29 @@ final class _World {
 /// [FakeCoreClient] with one reply held back until [release].
 ///
 /// The fake answers every command at once, so a read of the review never
-/// straddles anything there. Holding one is what lets a later read finish
-/// first, or the screen close mid-read, as either can over the bridge
-/// while the core is busy with a pass.
+/// straddles anything there. Holding one is what lets the screen close,
+/// or another device's change land, while a reply is out, as either can
+/// over the bridge while the core is busy with a pass. The held reply
+/// holds every reply sent after it, as the bridge answers in the order
+/// the commands were sent (`WithholdingCore`).
 final class _HeldReply implements CoreClient {
-  _HeldReply(this._core);
+  _HeldReply(FakeCoreClient core) : _core = WithholdingCore(core);
 
-  final FakeCoreClient _core;
-  Command? _held;
-  final _released = Completer<void>();
+  final WithholdingCore<FakeCoreClient> _core;
 
   /// The next [command] is answered as the core stands now, and the
   /// answer delivered only at [release].
-  void holdNext(Command command) => _held = command;
+  void holdNext(Command command) {
+    var taken = false;
+    _core.withholds = (sent) {
+      if (taken || sent != command) return false;
+      taken = true;
+      return true;
+    };
+  }
 
   Future<void> release(WidgetTester tester) async {
-    _released.complete();
+    _core.release();
     await tester.pumpAndSettle();
   }
 
@@ -1784,10 +1796,5 @@ final class _HeldReply implements CoreClient {
   Stream<CoreEvent> get events => _core.events;
 
   @override
-  Sent send(Command command) {
-    final sent = _core.send(command);
-    if (command != _held) return sent;
-    _held = null;
-    return Sent(sent.commandId, _released.future.then((_) => sent.reply));
-  }
+  Sent send(Command command) => _core.send(command);
 }

@@ -78,6 +78,20 @@ void main() {
     },
   );
 
+  test('a read of a note the core just made is the test\'s answer, as the '
+      'core holds a session over it', () async {
+    final core = FakeCoreClient(
+      answering: (command) => switch (command) {
+        Command_CreateNote() => const Reply.noteCreated(noteId: 'a'),
+        Command_Note() => _milk,
+        _ => FakeCoreClient.plainly(command),
+      },
+    );
+    await core.send(const Command.createNote()).reply;
+
+    check(await _read(core, 'a')).equals(_milk);
+  });
+
   test('a CloseNote of a note no session holds is answered Done, as the '
       'core answers it', () async {
     final core = _answeringEveryRead();

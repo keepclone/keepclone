@@ -287,7 +287,9 @@ void main() {
     testWidgets('a settings read that answers once Settings is open asks '
         'nothing over it', (tester) async {
       // The list reads `Settings` as it is built, before the frame the
-      // offer waits for, so the second read is the offer's own.
+      // offer waits for, so the second read is the offer's own. Held, it
+      // holds every answer sent after it too, as over the bridge, so the
+      // test waits out frames rather than settling until it lets go.
       var reads = 0;
       final harness = CoreHarness(core: _openAccount(kitSaved: false));
       final held = WithholdingCore(
@@ -303,9 +305,9 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await _settleOrWait(tester, false);
       addTearDown(harness.core.close);
-      await _openFromTheDrawer(tester, 'Settings');
+      await _openFromTheDrawer(tester, 'Settings', settle: false);
       check(held.holding).equals(1);
 
       held.letThrough();
@@ -315,8 +317,12 @@ void main() {
       expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
     });
 
-    testWidgets('a reply for an opening that ended shows nothing, even once '
-        'the account has opened again', (tester) async {
+    testWidgets('a reply for an opening that ended, answered while the '
+        'account opens again, asks nothing over the new opening', (
+      tester,
+    ) async {
+      // In send order the ended opening's read answers before anything
+      // the new opening sent, so the one question asked is the new one's.
       final account = _openAccount(kitSaved: false);
       addTearDown(account.close);
       final held = WithholdingCore(
@@ -329,8 +335,11 @@ void main() {
       await _frames(tester);
       held.withholds = WithholdingCore.nothing;
 
-      await _openAgain(tester, account);
-      expect(find.text(_question), findsOneWidget);
+      account.raise(const CoreEvent.phaseChanged(phase: _droppedByTheServer));
+      await _frames(tester);
+      account.raise(const CoreEvent.phaseChanged(phase: Phase.open()));
+      await _frames(tester);
+      expect(find.text(_question), findsNothing);
       held.letThrough();
       await tester.pumpAndSettle();
 
@@ -924,11 +933,13 @@ void main() {
 }
 
 /// A core whose first start is answered only when the test says so, and
-/// every other command at once: a device with no account.
+/// every other command once the ones sent before it have answered, as
+/// over the bridge: a device with no account.
 final class _HeldStart implements CoreClient {
   final started = Completer<Reply>();
   final List<Command> sent = [];
   final _raised = StreamController<CoreEvent>.broadcast();
+  Future<void> _lastAnswered = Future.value();
 
   @override
   Stream<CoreEvent> get events => _raised.stream;
@@ -936,13 +947,20 @@ final class _HeldStart implements CoreClient {
   @override
   Sent send(Command command) {
     sent.add(command);
-    final reply = switch (command) {
+    final answer = switch (command) {
       Command_Start() => started.future,
       Command_Phase() => Future.value(
         const Reply.phase(phase: Phase.noAccount()),
       ),
       _ => Future.value(const Reply.done()),
     };
+    // A completer of its own, as in `BridgeCoreClient`: a handler on
+    // the reply would mark a failed answer handled.
+    final answered = Completer<void>();
+    final reply = _lastAnswered
+        .then((_) => answer)
+        .whenComplete(answered.complete);
+    _lastAnswered = answered.future;
     return Sent(sent.length, reply);
   }
 
@@ -1122,9 +1140,13 @@ Future<void> _openTheAccount(WidgetTester tester) =>
     _openFromTheDrawer(tester, 'Account');
 
 /// The screen the list's drawer names [entry].
-Future<void> _openFromTheDrawer(WidgetTester tester, String entry) async {
+Future<void> _openFromTheDrawer(
+  WidgetTester tester,
+  String entry, {
+  bool settle = true,
+}) async {
   await tester.tap(find.byTooltip('Open navigation menu'));
-  await tester.pumpAndSettle();
+  await _settleOrWait(tester, settle);
   await tester.scrollUntilVisible(
     find.text(entry),
     100,
@@ -1134,7 +1156,20 @@ Future<void> _openFromTheDrawer(WidgetTester tester, String entry) async {
     ),
   );
   await tester.tap(find.text(entry));
-  await tester.pumpAndSettle();
+  await _settleOrWait(tester, settle);
+}
+
+/// Settles, or with [settle] false waits out a route's transition
+/// instead: while a held answer holds every answer sent after it, as
+/// over the bridge, a screen waiting on one draws a spinner that never
+/// settles.
+Future<void> _settleOrWait(WidgetTester tester, bool settle) async {
+  if (settle) {
+    await tester.pumpAndSettle();
+    return;
+  }
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
 }
 
 /// The server's sign-out, as the core announces it, and the frames that

@@ -324,6 +324,7 @@ Future<void> _pump(
   CoreClient core, {
   Size size = _screen,
   int columnCount = 2,
+  bool settle = true,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -335,7 +336,7 @@ Future<void> _pump(
     await tester.tap(find.byTooltip('List view'));
     await tester.pumpAndSettle();
   }
-  await _choose(tester, 'Trash');
+  await _choose(tester, 'Trash', settle: settle);
 }
 
 NotesListScreen _listOver(CoreClient core) => NotesListScreen(
@@ -345,13 +346,22 @@ NotesListScreen _listOver(CoreClient core) => NotesListScreen(
 );
 
 /// Opens the drawer and chooses the destination titled [title].
-Future<void> _choose(WidgetTester tester, String title) async {
+///
+/// [settle] false draws one frame after the choice instead of settling:
+/// while a held answer holds every answer sent after it, as over the
+/// bridge, the destination's reads wait behind it and its spinner never
+/// settles.
+Future<void> _choose(
+  WidgetTester tester,
+  String title, {
+  bool settle = true,
+}) async {
   await tester.tap(find.byTooltip('Open navigation menu'));
   await tester.pumpAndSettle();
   await tester.tap(
     find.descendant(of: find.byType(Drawer), matching: find.text(title)),
   );
-  await tester.pumpAndSettle();
+  await (settle ? tester.pumpAndSettle() : tester.pump());
 }
 
 /// The route the host last pushed the list on, so a test can take the
@@ -477,13 +487,13 @@ void main() {
     });
 
     testWidgets('a window that lands after the screen went touches '
-        'nothing', (tester) async {
+        'nothing, nor do the reads sent after it', (tester) async {
       final trash = _Trash([_Note('a')]);
       final withheld = WithholdingCore(
         trash.core,
         withholds: (command) => command is Command_TrashWindow,
       );
-      await _pump(tester, withheld);
+      await _pump(tester, withheld, settle: false);
 
       await tester.pumpWidget(const SizedBox.shrink());
       withheld.release();
@@ -549,7 +559,7 @@ void main() {
         trash.core,
         withholds: (command) => command is Command_TrashWindow,
       );
-      await _pump(tester, withheld);
+      await _pump(tester, withheld, settle: false);
 
       await tester.pumpWidget(const SizedBox.shrink());
       withheld.release();
@@ -915,7 +925,7 @@ void main() {
 
       await tester.tap(_action('Restore', 'a'));
       await tester.pump();
-      await _choose(tester, 'Notes');
+      await _choose(tester, 'Notes', settle: false);
       withheld.release();
       await tester.pumpAndSettle();
 
@@ -1225,7 +1235,7 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
       await tester.pump();
 
-      await _choose(tester, 'Notes');
+      await _choose(tester, 'Notes', settle: false);
       withheld.release();
       await tester.pumpAndSettle();
       trash.notes.add(_Note('m')..trashed = false);

@@ -585,13 +585,14 @@ the last draw (attachments):
   pressed mid-attach decides from a note without the picture, and the
   picture goes to the trash as "empty".
 a read sent while an attach is out:
+  commands are answered in the order they were sent (ADR-0038), and
   BridgeCoreClient hands the read to the core only once the attach
   has answered (core/doc/architecture/bindings.md, "Two `dispatch`
-  calls are not ordered by frb"), so over the bridge it would see the
-  picture. The wait keeps the decision on the attach's own answer
-  rather than on the transport's order: the editor is written
-  against CoreClient, and its tests hold the attach back while
-  answering the read, which is what shows the wait is there.
+  calls are not ordered by frb"), so the read sees the picture. That
+  order is what the decision rests on. The editor also waits for the
+  attach's own answer before it reads (_readHoldsNothing), and no
+  test shows that wait: the test fakes answer in send order too, so
+  none can answer the read before the attach.
 a read sent after CloseNote:
   the core answers no read of a note no session holds — Command::Note
   is refused NoteNotOpen (editor.rs read_note, through absorb_unseen).

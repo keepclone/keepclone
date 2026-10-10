@@ -19,8 +19,11 @@ import 'golden_path.dart';
 /// **A read of a note no session holds is refused `NoteNotOpen`**,
 /// before the test's answer is asked, as the core refuses it
 /// (`application/editor.rs` `read_note`). A session is held from an
-/// `OpenNote` answered `Done` until a `CloseNote` of that note, however
-/// that close was answered, or any `Start`, which closes every session.
+/// `OpenNote` answered `Done`, or a `CreateNote` answered with the new
+/// note's id (the core holds a session over the note it makes,
+/// `account/notes.rs` `create_note`), until a `CloseNote` of that note,
+/// however that close was answered, or any `Start`, which closes every
+/// session.
 /// A fake that answered any read would pass an editor that reads after
 /// its close, where the device keeps every empty new note and never
 /// says "Empty note discarded". A replayed walk is not checked: its
@@ -116,6 +119,10 @@ final class FakeCoreClient implements CoreClient {
     switch (command) {
       case Command_OpenNote(:final noteId) when answer is Reply_Done:
         _held.add(noteId);
+      case Command_CreateNote():
+        if (answer case Reply_NoteCreated(:final noteId)) {
+          _held.add(noteId);
+        }
       case Command_CloseNote(:final noteId):
         _held.remove(noteId);
       case Command_Start():

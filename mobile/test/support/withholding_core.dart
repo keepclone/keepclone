@@ -10,7 +10,16 @@ import 'package:keepclone/core/core_client.dart';
 /// command reaches [inner] at once and is answered as that core stands
 /// when it was sent, and only the hand-over waits. That is the frame a
 /// test needs to see a screen with a command out — a reply landing after
-/// the screen went, a later read finishing first, a pass still running.
+/// the screen went, a pass still running.
+///
+/// **Answers are handed over in the order the commands were sent**, as
+/// over the bridge (ADR-0038, "Commands are answered in the order they
+/// were sent"): a held answer also holds every answer sent after it,
+/// and letting a later one through hands it over only once every earlier
+/// one has been. The device list, a revocation and a picture's bytes go
+/// beside that order, as `BridgeCoreClient` sends them: each waits for
+/// the answers sent before it, and nothing sent after it waits for its
+/// own.
 ///
 /// A held answer that fails is held like any other: the failure reaches
 /// the caller when the answer is let through, and never the test runner
@@ -32,6 +41,10 @@ final class WithholdingCore<C extends CoreClient> implements CoreClient {
 
   final _held = <({Command command, Completer<void> gate})>[];
 
+  /// Completes once the answer of the last command sent in order has
+  /// been handed over, however it answered.
+  Future<void> _lastHandedOver = Future<void>.value();
+
   /// Holds no command: the default, and what [release] sets.
   static bool nothing(Command command) => false;
 
@@ -41,8 +54,9 @@ final class WithholdingCore<C extends CoreClient> implements CoreClient {
   /// How many answers are held.
   int get holding => _held.length;
 
-  /// Hands over the held answers [which] picks, every one by default, in
-  /// the order they were asked, and keeps holding what [withholds] picks.
+  /// Lets the held answers [which] picks through, every one by default,
+  /// and keeps holding what [withholds] picks. Each is handed over once
+  /// every answer sent before it has been.
   void letThrough([bool Function(Command command) which = everything]) {
     final picked = _held.where((held) => which(held.command)).toList();
     _held.removeWhere((held) => which(held.command));
@@ -51,8 +65,8 @@ final class WithholdingCore<C extends CoreClient> implements CoreClient {
     }
   }
 
-  /// Hands over the oldest held answer, as the core answers in the order
-  /// it was asked. Throws a [RangeError] when nothing is held.
+  /// Lets the oldest held answer through. Throws a [RangeError] when
+  /// nothing is held.
   void releaseOldest() => _held.removeAt(0).gate.complete();
 
   /// Hands over every held answer and holds nothing more.
@@ -67,15 +81,39 @@ final class WithholdingCore<C extends CoreClient> implements CoreClient {
   @override
   Sent send(Command command) {
     final sent = inner.send(command);
-    if (!withholds(command)) {
-      return sent;
-    }
     final reply = sent.reply;
     // Marked handled at once, so a failure is not reported as uncaught
-    // while it is held; the caller still gets it through the gate.
+    // while it waits for its turn; the caller still gets it below.
     reply.ignore();
+    final released = _gateFor(command);
+    final handedOver = _lastHandedOver.then((_) => released).then((_) => reply);
+    if (_besideTheOrder(command)) {
+      return Sent(sent.commandId, handedOver);
+    }
+    // A completer of its own, as in `BridgeCoreClient`: a handler on
+    // `handedOver` would mark a failed answer handled.
+    final done = Completer<void>();
+    _lastHandedOver = done.future;
+    return Sent(sent.commandId, handedOver.whenComplete(done.complete));
+  }
+
+  /// Completes when the test lets [command]'s answer through, or at
+  /// once when [withholds] does not pick it.
+  Future<void> _gateFor(Command command) {
+    if (!withholds(command)) {
+      return Future<void>.value();
+    }
     final gate = Completer<void>();
     _held.add((command: command, gate: gate));
-    return Sent(sent.commandId, gate.future.then((_) => reply));
+    return gate.future;
   }
+
+  /// The commands `BridgeCoreClient` sends outside its order, because
+  /// the core answers each when a call over the network does.
+  static bool _besideTheOrder(Command command) => switch (command) {
+    Command_Devices() ||
+    Command_RevokeDevice() ||
+    Command_AttachmentBytes() => true,
+    _ => false,
+  };
 }
