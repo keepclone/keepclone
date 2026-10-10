@@ -421,10 +421,15 @@ class OpenNotesView extends ChangeNotifier {
   /// Which positions actually have to come over the bridge.
   ///
   /// The range the core named, clamped to the length it just stated, and
-  /// widened to cover every position the held list cannot answer for. A
-  /// view that grew names its new positions, so the widening is a floor
-  /// under the contract rather than a second reading of it — and without
-  /// it a splice would leave a hole nothing would report.
+  /// widened to cover every position the held list cannot answer for.
+  ///
+  /// The widening is what reads a failed view that grew: its update
+  /// failed with one event over the cards it held, and the count after
+  /// it walks every note and raises nothing, so notes added during the
+  /// fault lie past every range the core named. Without it the list
+  /// stays short and nothing would report the hole
+  /// (`notes-list.md`, "A window shorter than its count needs no second
+  /// read").
   ChangedRange _toFetch(ChangedRange range, {required int count}) {
     var from = math.min(range.from, count);
     var to = math.min(range.to, count);
@@ -449,9 +454,14 @@ class OpenNotesView extends ChangeNotifier {
         next.add(_cards[index]);
         continue;
       }
-      // Nothing answers for this position: the view moved between the
-      // count and the window. The range that moved it is already on its
-      // way, and a short list is better than a wrong one.
+      // Nothing answers for this position: the view shrank between the
+      // count and the window. A window stops at the view's new end, so
+      // the list is never shorter than the view the window read. The
+      // move raised a `ViewChanged` over both lengths, and its draw
+      // re-reads the count and reads every position past this one; a
+      // second read here would send what that draw sends
+      // (`notes-list.md`, "A window shorter than its count needs no
+      // second read").
       break;
     }
     return next;

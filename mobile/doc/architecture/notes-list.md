@@ -105,6 +105,71 @@ and clears it in the `finally` with no `await` between the loop's last
 check and the clear. A test covers each shape: a change raised as a
 draw lands, and a resume with nothing to draw.
 
+### A window shorter than its count needs no second read
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/open_notes_view.dart
+```
+
+`ViewCount` and `ViewWindow` are two commands, and the core can move
+the view between them: a sync pass, or a command from another screen.
+A window that asks past the view's new end answers the cards there are
+(`View::window`), and `_spliced` stops at the first position that
+neither the window nor the held list answers. The list is then shorter
+than the count it was drawn under. That is not a hole to fill with a
+second read:
+
+1. **An event is on its way.** Every reprojection that moves a view
+   raises one `ViewChanged` over both lengths
+   (`core/doc/architecture/application-api.md`, "The projection, and
+   how a range is computed"). A view whose update fails raises one over
+   every card it held, and its next read rebuilds it from every note
+   with no event of its own (below). The id check does not drop the
+   event: the count was sent after the view's id was taken, so the
+   event comes after too.
+2. **The list is never shorter than the view the window read.** The
+   window stops at the view's new end, so the break comes at or after
+   it.
+3. **The event's draw ends the list whole.** It goes through the drain
+   like every change. Its range runs over both lengths, so it names
+   every position past the short end that the view now holds; the draw
+   re-reads the count, re-windows that range and rebuilds the list from
+   the count.
+
+A second read on every short window would send a count and a window
+that the event's draw sends anyway: the double read the one drain
+exists to remove. What the person can see in between is one frame: a
+list short of the count, which draws no Archive (below), or, when the
+window covered only part of a held list, cards that have since left.
+After a re-open, the dropped view's cards past the new end are that
+frame too.
+
+**The widening in `_toFetch` reads a failed view that grew.** A failed
+update raises its one event over the cards the view held, the old
+length, and the `ViewCount` that event prompts walks every note and
+raises nothing (`application-api.md`, "Every read of a failed view
+tries again"). Notes added during the fault lie past every range the
+core named, and only the widening, to every position the held list
+lacks, reads them; without it the list stays short with no event on
+its way. It is not what heals the race above, where the event's range
+reaches the tail itself, so the race's tests stay green without it.
+The test "a view whose update failed is read whole, notes added during
+the fault included" is the one that holds it.
+
+**The shell has no guard of its own for a core that shortens a view
+and raises no event.** Such a list stays short until an unrelated
+change, and nothing notices: this path rests on the core's event
+contract.
+
+The race's tests are the group "a list read across a change ends
+whole": notes gone from the end on the first draw, from the middle
+under a held list, and from the end under a re-opened view, each with
+the event landing before the window's answer and after it. Each
+asserts the cards as the core reads them and that nothing is sent
+beyond the event's own draw.
+
 ## A failed read leaves the notes on screen
 
 A read of the view that is refused, or that finds the core gone, sets

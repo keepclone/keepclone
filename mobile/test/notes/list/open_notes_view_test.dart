@@ -15,11 +15,13 @@ import '../../support/withholding_core.dart';
 /// lets a test tell a re-opened view from the one it replaced.
 final class _Account {
   _Account({required int cards, int pinned = 0, int archived = 0})
-    : _cards = cards,
+    : _ids = _numbered(cards),
       _pinned = pinned,
       _archived = archived;
 
-  int _cards;
+  /// The notes the view holds, in its order: `note-0` onwards until a
+  /// test deletes some.
+  List<String> _ids;
   int _pinned;
   final int _archived;
   var _opened = 0;
@@ -48,15 +50,33 @@ final class _Account {
   String get viewId => 'view-$_opened';
 
   void holds({required int cards, int? pinned}) {
-    _cards = cards;
+    _ids = _numbered(cards);
     if (pinned != null) _pinned = pinned;
   }
+
+  /// The notes [gone] leave the view, wherever they stand, and every
+  /// note after them moves up.
+  void deletes(Set<String> gone) =>
+      _ids = [..._ids.where((id) => !gone.contains(id))];
 
   /// Every card now reads differently, so a position that was not
   /// re-windowed still carries what it carried before.
   void rewriteEveryCard() => _version++;
 
+  /// The note [id] alone now reads differently.
+  void edits(String id) => _edits[id] = (_edits[id] ?? 0) + 1;
+
   var _version = 1;
+  final _edits = <String, int>{};
+
+  /// Every card's title as the core reads it now, in the view's order.
+  List<String> get titles => [
+    for (final card in _window(0, _ids.length)) card.title,
+  ];
+
+  static List<String> _numbered(int cards) => [
+    for (var index = 0; index < cards; index++) 'note-$index',
+  ];
 
   Reply _answer(Command command) => switch (command) {
     Command_OpenView() => Reply.viewOpened(viewId: 'view-${++_opened}'),
@@ -65,7 +85,7 @@ final class _Account {
       _refusingCount(viewId) ??
           _gone(viewId) ??
           Reply.counted(
-            count: _cards,
+            count: _ids.length,
             pinnedCount: _pinned,
             archivedCount: _archived,
           ),
@@ -98,11 +118,13 @@ final class _Account {
   List<Card> _window(int offset, int count) => [
     for (
       var index = offset;
-      index < offset + count && index < (windowReachesOnly ?? _cards);
+      index < offset + count && index < (windowReachesOnly ?? _ids.length);
       index++
     )
-      _card('note-$index', 'note-$index v$_version'),
+      _card(_ids[index], _title(_ids[index])),
   ];
+
+  String _title(String id) => '$id v${_version + (_edits[id] ?? 0)}';
 }
 
 Card _card(String id, [String? title]) => Card(
@@ -138,6 +160,53 @@ void _moved(_Account account, int from, int to) => account.core.raise(
 Future<void> _settled() async {
   for (var turn = 0; turn < 8; turn++) {
     await Future<void>.delayed(Duration.zero);
+  }
+}
+
+/// Which lands first in Dart: the event of a change made between a
+/// count and its window, or that window's answer. Over the bridge they
+/// travel on different channels, so either can.
+enum _Landing {
+  eventFirst('before the window answers'),
+  windowFirst('after the window answers');
+
+  const _Landing(this.words);
+
+  final String words;
+}
+
+/// The count held in [holding] goes through, answered as the account
+/// stood when it was sent; the window that follows is sent under the
+/// account as it stands now, and held. Answers how many commands the
+/// core had been sent once that window was.
+Future<int> _countThroughWindowHeld(
+  _Account account,
+  WithholdingCore holding,
+) async {
+  holding.withholds = (command) => command is Command_ViewWindow;
+  holding.letThrough();
+  await _settled();
+  check(holding.holding).equals(1);
+  check(account.core.commands.last).isA<Command_ViewWindow>();
+  return account.core.commands.length;
+}
+
+/// Lets the held window through and raises the change's event, in the
+/// order [landing] says.
+Future<void> _land(
+  _Landing landing,
+  WithholdingCore holding,
+  void Function() raiseTheChange,
+) async {
+  if (landing == _Landing.eventFirst) {
+    raiseTheChange();
+    await _settled();
+  }
+  holding.release();
+  await _settled();
+  if (landing == _Landing.windowFirst) {
+    raiseTheChange();
+    await _settled();
   }
 }
 
@@ -509,6 +578,121 @@ void main() {
 
     check(view.cards.length).equals(7);
     check(view.archivedCount).equals(0);
+  });
+
+  group('a list read across a change ends whole', () {
+    // A count and its window are two commands, and the core can move
+    // the view between them. The window then comes back short, and the
+    // list holds no second read for it: the move's own `ViewChanged`,
+    // over both lengths, is drawn next, and that draw is the whole cost.
+    for (final landing in _Landing.values) {
+      test('when notes at the end go before the first window, the event '
+          'landing ${landing.words}', () async {
+        final account = _Account(cards: 5);
+        final holding = WithholdingCore(
+          account.core,
+          withholds: (command) => command is Command_ViewCount,
+        );
+        final view = OpenNotesView(core: holding);
+        addTearDown(view.dispose);
+        final opening = view.open(
+          const ViewSort.manual(),
+          const ViewFilter.notes(),
+        );
+        await _settled();
+        account.deletes({'note-3', 'note-4'});
+        final sent = await _countThroughWindowHeld(account, holding);
+
+        await _land(landing, holding, () => _moved(account, 3, 5));
+        await opening;
+
+        check(view.cards.map((card) => card.title)).deepEquals(account.titles);
+        check(view.cards.length).equals(3);
+        check(
+          account.core.commands.skip(sent),
+        ).deepEquals([const Command.viewCount(viewId: 'view-1')]);
+      });
+
+      test('when notes in the middle go while a window over a held list '
+          'is out, the event landing ${landing.words}', () async {
+        final account = _Account(cards: 6);
+        final holding = WithholdingCore(account.core);
+        final view = OpenNotesView(core: holding);
+        addTearDown(view.dispose);
+        await view.open(const ViewSort.manual(), const ViewFilter.notes());
+        holding.withholds = (command) => command is Command_ViewCount;
+        account.edits('note-4');
+        _moved(account, 4, 5);
+        await _settled();
+        account.deletes({'note-1', 'note-2'});
+        final sent = await _countThroughWindowHeld(account, holding);
+
+        await _land(landing, holding, () => _moved(account, 1, 6));
+
+        check(
+          view.cards.map((card) => card.title),
+        ).deepEquals(['note-0 v1', 'note-3 v1', 'note-4 v2', 'note-5 v1']);
+        check(view.cards.map((card) => card.title)).deepEquals(account.titles);
+        check(account.core.commands.skip(sent)).deepEquals([
+          const Command.viewCount(viewId: 'view-1'),
+          Command.viewWindow(viewId: 'view-1', offset: 1, count: 3),
+        ]);
+      });
+
+      test('when notes at the end go before a re-opened view\'s window, '
+          'the event landing ${landing.words}', () async {
+        // The dropped view's cards are held through the re-opened view's
+        // draw, so its short window leaves two of them past the new end
+        // until the re-opened view's event is drawn.
+        final account = _Account(cards: 5);
+        final holding = WithholdingCore(account.core);
+        final view = OpenNotesView(core: holding);
+        addTearDown(view.dispose);
+        await view.open(const ViewSort.manual(), const ViewFilter.notes());
+        account
+          ..refusingEverythingBut = 'view-2'
+          ..rewriteEveryCard();
+        holding.withholds = (command) =>
+            command is Command_ViewCount && command.viewId == 'view-2';
+        _moved(account, 0, 5);
+        await _settled();
+        check(account.viewId).equals('view-2');
+        account.deletes({'note-3', 'note-4'});
+        final sent = await _countThroughWindowHeld(account, holding);
+
+        await _land(landing, holding, () => _moved(account, 3, 5));
+
+        check(view.trouble).isNull();
+        check(
+          view.cards.map((card) => card.title),
+        ).deepEquals(['note-0 v2', 'note-1 v2', 'note-2 v2']);
+        check(
+          account.core.commands.skip(sent),
+        ).deepEquals([const Command.viewCount(viewId: 'view-2')]);
+      });
+    }
+  });
+
+  test('a view whose update failed is read whole, notes added during the '
+      'fault included', () async {
+    // A failed update raises one event over the cards the view held,
+    // and the count that follows walks every note and raises nothing:
+    // the two notes added meanwhile lie past the event's range.
+    final account = _Account(cards: 5);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    final sent = account.core.commands.length;
+    account.holds(cards: 7);
+
+    _moved(account, 0, 5);
+    await _settled();
+
+    check(view.cards.map((card) => card.title)).deepEquals(account.titles);
+    check(view.cards.length).equals(7);
+    check(account.core.commands.skip(sent)).deepEquals([
+      const Command.viewCount(viewId: 'view-1'),
+      Command.viewWindow(viewId: 'view-1', offset: 0, count: 7),
+    ]);
   });
 
   test('an empty account sends no window at all', () async {
