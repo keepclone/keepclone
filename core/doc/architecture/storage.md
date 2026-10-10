@@ -192,8 +192,9 @@ keystroke's excess. Neither grows with the closed notes.
 **Both stay as they are.** A keystroke that meets the end of a pass
 waits for the ending step and then, as the first write after it, pays
 the restart too: its answer comes about 13 ms late. One typed after the
-pass has ended pays the restart alone, 3.4 ms. Both are far under 50 ms, half the 100 ms at which an answer stops reading as
-immediate, with room for a phone slower than this host. The editor
+pass has ended pays the restart alone, 3.4 ms. Both are far under 50
+ms, half the 100 ms at which an answer stops reading as immediate, with
+room for a phone slower than this host. The editor
 draws the character without waiting for the core
 ([`editor.md`](../../../mobile/doc/architecture/editor.md#no-keystroke-waits-for-the-core)),
 so what comes late is the save and an automatic change such as "* "
@@ -223,7 +224,8 @@ hand that no toolbox row re-runs — `wal_autocheckpoint = 0` added to
 half: 3 to 9 ms per MiB, and about 50 to 90 ms inside the step that
 writes one picture at the 10 MiB cap, a third to a half of what a
 horizon copy's re-seal costs on a file. By that rate the end of a pass,
-which copies at most about 4 MiB, costs some 20 to 45 ms here.
+which copies at most about 4 MiB, spends 12 to 36 ms copying, on top of
+the 8 ms its emptying costs with nothing to copy.
 
 **A second connection would not take any of it off a keystroke's
 path.** An `Edit` is a write, and a connection for reads frees no

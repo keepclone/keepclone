@@ -1106,8 +1106,8 @@ that no toolbox row re-runs — `wal_autocheckpoint = 0` added to
 `Storage::open`, never committed — and two runs of it disagree by about
 half: 3 to 9 ms per MiB across cells, and for one picture at the cap
 the step grew by 90 or 97 ms with it off, about 50 to 90 ms less than
-with it on. One 3 MiB photo stays under the threshold, so its copy is paid at
-the pass's end instead, 16 to 33 ms across runs of the arm.
+with it on. One 3 MiB photo stays under the threshold, so its copy is
+paid at the pass's end instead, 16 to 33 ms across runs of the arm.
 
 **So one photo is under 50 ms and anything larger is far over it.**
 That bar is half the 100 ms at which an answer stops reading as
