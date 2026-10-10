@@ -164,11 +164,9 @@ SD  a tap on a dashed row, over three notes
                ── LabelsCarried(ids) ───────────▶
                ◀─ [{id, name, coverage}] ────────   drawn as answered
                   tap "Home" (Some): rows off
-               ── (list pauses its view)
-               ── AddLabel(a, home) ────────────▶  one per id the
-               ── AddLabel(b, home) ────────────▶  sheet opened over,
-               ── AddLabel(c, home) ────────────▶  each answered
-               ── (list resumes: one redraw)
+               ── ActOnNotes(ids, AddLabel home) ▶  every id the sheet
+               ◀─ ActedOnNotes{applied, refused}    opened over; one
+                                                    redraw per open view
                ── LabelsCarried(ids) ───────────▶
                ◀─ [..., Home: All, ...] ─────────   marks := the answer;
                                                     rows on
@@ -187,12 +185,13 @@ the core decides:
   which trashed label a create restores:  CreateLabel
   what a removal takes off:               RemoveLabel, every id
                                           resolving to the label
+  which notes took a tap, which refused:  ActOnNotes, every note
+                                          attempted
 the list supplies:
-  the ids, and a run that pauses its view around the writes
+  the selected ids, and its own client
 the editor supplies:
-  its one note's id, the screen's own client — never the session's,
-  so each write re-reads the note and the chips follow it — and a run
-  that sends each write once, pausing nothing
+  its one note's id, and the screen's own client — never the
+  session's, so each write re-reads the note and the chips follow it
 ```
 
 **The marks are read, never predicted.** `openLabelSheet` reads

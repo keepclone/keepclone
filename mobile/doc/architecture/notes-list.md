@@ -226,10 +226,8 @@ error. The editor above the sync screen needs nothing of its own: the
 sync screen's push answers only when that screen is left, and it cannot
 be left while the editor is on top of it.
 
-**Pauses nest.** A batch pauses too (below), and so does a drag, from
-the lift to the answer; the colour sheet's taps can start a second run
-before the first has finished. The view drains when the last pause is
-lifted, not the first.
+**Pauses nest.** A drag pauses too, from the lift to the answer
+(below). The view drains when the last pause is lifted, not the first.
 
 ## How much of the view is asked for
 
@@ -677,30 +675,33 @@ sent, and the pause is never lifted:
   a pinned card carried far down Others, whose gap stays at the tail of
   Pinned. The slot is kept alive while it is the one dragged.
 
-## A batch is one command per note, drained once
+## A batch is one command, and the core says what each note did
 
 ```yaml
 trap:
   binds:
-    - mobile/lib/notes/list/act_on_selection.dart
+    - mobile/lib/core/core_notes.dart
     - mobile/lib/notes/list/notes_list_screen.dart
 ```
 
-The core has no command over a set of notes and no reply that reports a
-partial outcome: `SetPinned`, `SetArchived`, `SetColour` and `Trash`
-each name one note and answer `Done` or `Refused`. A batch is therefore
-`actOnEach` — one command per selected note, **every note attempted
-whatever the one before it answered**, and a `BatchOutcome` composed
-from the replies: what was applied, and what was refused with the
-reason.
+A batch is `ActOnNotes { note_ids, action }`: the selected ids and one
+`NoteAction` — set pinned, set archived, set colour, add or remove a
+label, trash, restore. The core attempts **every note whatever the one
+before it answered**, each by the rules of its single command, and
+answers `ActedOnNotes { applied, refused }`, naming each note once:
+applied, or refused with the reason
+(`core/doc/architecture/application-api.md`, "A batch is one command
+over a set of notes"). `CoreNotes.actOnNotes` reads that into a
+`BatchOutcome`. A command refused whole — no account open — is every
+note refused with that failure, so a caller reads one shape. No Dart
+code loops over notes sending a command each.
 
-Every write reprojects every open view, so *n* commands raise up to *n*
-`ViewChanged`. The screen pauses the view around the whole run and
-resumes it in a `finally`, which turns them into one `ViewCount` and one
-`ViewWindow` — and a run that throws cannot leave the list paused for
-ever. Both are tests. The account route resumes in a `finally` for the
-same reason: pauses are counted, and one a thrown route left standing
-would keep the list quiet for good.
+The core follows the views once for the whole batch: one `ViewChanged`
+per open view, so the list redraws once and the screen does not pause
+its view around a run. The pause is the drag's and a covering
+route's. The account route resumes in a `finally`: pauses are counted,
+and one a thrown route left standing would keep the list quiet for
+good.
 
 A run, or a sort being stored, can outlive the screen — a sign-out
 mid-batch takes the screen away while replies are still out. What lands
@@ -714,8 +715,8 @@ and `AccountFull` get their own sentence; nothing the core answered is
 rendered.
 
 **A selection the person changed while a run was out is theirs.** A
-run takes a while — one command per note — and the list stays in
-sight under it, so back, the close control, a tap or a long press can
+run is out until the core answers, and the list stays in sight under
+it, so back, the close control, a tap or a long press can
 land before it ends. Any of those is a later choice than the run: the
 run narrows the selection to its refused notes only if the person has
 not changed it since the run began, and says the refusal either way.
@@ -767,8 +768,8 @@ says its own refusals inside itself (below).
 The batch bar's `Label` opens the label sheet over the selected ids.
 The sheet is the `labels` slice's ([`labels.md`](labels.md), "The
 label sheet over a set of notes"); the list reaches it through
-`openLabelSheet`, over its own `widget.core`, and hands it the one
-thing that is the list's: a run.
+`openLabelSheet`, over its own `widget.core`, and the sheet sends each
+tap as one `ActOnNotes` over the ids it was opened with.
 
 To tick, dash or empty a row the sheet has to know which selected
 notes carry each label, **by id**, and a `Card` carries label
@@ -780,11 +781,10 @@ note_ids }` lists every active label with its id, its name and a
 cards' label strip uses (`core/doc/architecture/application-api.md`).
 The drawer's copy of `Labels` is not read for it.
 
-The run is `_run` without its two list-shaped habits. It pauses the
-view and drains it once, as every batch does, but it neither narrows
-the selection to the refused notes nor says anything: the sheet acts
-on the ids it was opened over, tap after tap, and says its own
-refusals inside itself, where a snackbar would be under it. A read
+A tap is not `_run`: it neither narrows the selection to the refused
+notes nor says anything on the list. The sheet acts on the ids it was
+opened over, tap after tap, and says its own refusals inside itself,
+where a snackbar would be under it. A read
 that fails before the sheet opens opens nothing, and that one sentence
 is the list's. A second press on `Label` while the read is out does
 nothing.
@@ -882,8 +882,8 @@ restored on it raises twice, and a read between the two would send its
 view home before the restore brought the label back. Only the labels
 as they stand on return decide, which is why the return from the
 labels screen always reads. The count is not the view's pause: a drag
-and a batch pause the view too, with the list in sight, and an event
-deferred by them would wait for a route that may not come.
+pauses the view too, with the list in sight, and an event deferred by
+it would wait for a route that may not come.
 
 The sort sheet sends `SetNoteSort`, which writes this device's setting
 and re-sorts no open view; the screen then re-opens its view under the
@@ -1034,17 +1034,14 @@ sections:                       one masonry, no Pinned header; the
 a tap:                          the editor, as from the list; it
                                 reads the note's trashedAt and opens
                                 locked
-Empty trash:                    n DeleteForever through actOnEach, over
-                                the ids the view holds once the question
-                                is answered; the view paused for the run
-                                and drained once, in a finally, since a
-                                destination chosen mid-run opens on the
-                                same, still paused view; a note gone elsewhere
-                                is counted as no longer there, a note
-                                the core refuses as restored is passed
-                                over in silence, one refused over a
-                                change this device cannot read is
-                                counted and said, and the rest go
+Empty trash:                    one EmptyTrash once the question is
+                                answered, naming no ids: the core
+                                deletes what stands in the trash then,
+                                in one transaction, and the views follow
+                                once; a note kept over a change this
+                                device cannot read is counted and said,
+                                and an emptying refused whole deleted
+                                nothing and says so
 one tap, one send:              while a restore, a delete or an Empty
                                 trash is out, every card's buttons and
                                 Empty trash are off
@@ -1058,13 +1055,14 @@ takes nothing from its copy*).
 **The core refuses to delete forever a note that is not in the
 trash.** A note restored while the question is up — here, or on a
 device whose restore this one has pulled — answers `NoteNotInTrash`
-and stays. Both questions are still answered against the view as it is
-after the answer: Empty trash reads its ids then, and one card's delete
-sends nothing, and says the note is no longer in the trash, if the view
-no longer holds it. What lands between that read and the command is the
-core's refusal: one card says "Restored on another device — not
-deleted."; Empty trash deletes the rest and says nothing of it, since
-the person asked for the trash to be empty and it is. A restore not yet
+and stays. One card's delete is answered against the view as it is
+after the answer: it sends nothing, and says the note is no longer in
+the trash, if the view no longer holds it. What lands between that read
+and the command is the core's refusal: "Restored on another device —
+not deleted." Empty trash names no note, so it meets no such refusal:
+the core deletes what is in the trash when the command runs, a note
+restored meanwhile stays, one trashed meanwhile goes too, as Keep's
+*Empty Trash* does, and nothing is said of either. A restore not yet
 pulled is the server's: it refuses the delete, and the note comes back
 to this device as the account has it, and the list says so
 (*A deleted note that comes back is said, with a way to open it*,
@@ -1081,11 +1079,12 @@ Delete forever over the screen beneath (`editor.md`), say "Not deleted:
 another device changed this note, and this device cannot read that
 change yet." Empty trash says it too, since the trash the person asked
 to empty is not: "1 note was not deleted: another device changed it,
-and this device cannot read that change yet.", or the plural. Mixed
-with another refusal, the run says what it would say without it: a
-signed-out device is told that, and otherwise every refused note counts
-as "could not be deleted. Try again." No sentence names a remedy; the
-sync screen names the cause of each held change and what clears it.
+and this device cannot read that change yet.", or the plural. An
+emptying the core refused whole — a fault in its one transaction, say
+— deleted nothing: a signed-out device is told that,
+and otherwise every note the question named counts as "could not be
+deleted. Try again." No sentence names a remedy; the sync screen names
+the cause of each held change and what clears it.
 
 ### A deleted note that comes back is said, with a way to open it
 

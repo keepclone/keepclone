@@ -21,7 +21,6 @@ import '../labels/labels_screen.dart';
 import '../labels/open_label_sheet.dart';
 import '../pictures/picture_arrivals.dart';
 import '../pictures/picture_source.dart';
-import 'act_on_selection.dart';
 import 'drag/card_drag.dart';
 import 'masonry_section.dart';
 import 'notes_destination.dart';
@@ -350,9 +349,9 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// and any `LabelsChanged` held back, and reads the labels on leaving
   /// it if one was. Answers whether it ended without throwing.
   ///
-  /// Counted apart from the view's pause, which a drag and a batch take
-  /// too: the list is in sight under those, and a read they deferred
-  /// would wait for a route that may never come.
+  /// Counted apart from the view's pause, which a drag takes too: the
+  /// list is in sight under it, and a read it deferred would wait for a
+  /// route that may never come.
   Future<bool> _covered(Future<void> Function() elsewhere) async {
     _covering++;
     try {
@@ -538,35 +537,31 @@ class _NotesListScreenState extends State<NotesListScreen> {
       );
   }
 
-  /// Sends [act] once per note in [noteIds] with the view paused for the
-  /// run, and answers what the core did — or null when it answered
-  /// nothing at all, which has been said by then.
+  /// Sends [action] over [noteIds] as one command, and answers what the
+  /// core did — or null when it answered nothing at all, which has been
+  /// said by then. The core raises one change per open view for the
+  /// whole batch, so the list redraws once.
   ///
-  /// The pause is what turns one reprojection per note into one redraw,
-  /// and the `finally` is what stops a run that throws from leaving the
-  /// list paused for ever. A run the core half-refused says how many
-  /// could not be [done], and leaves the selection holding exactly the
-  /// refused notes — unless [holdRefused] is false (an undo, whose notes
-  /// are not the ones on screen), or the person changed the selection
-  /// while the run was out. Back, the close control, a tap or a long
-  /// press meanwhile is a later choice than the run, and stands; the
-  /// redraw's own prune is not the person's and does not count.
+  /// A run the core half-refused says how many could not be [done], and
+  /// leaves the selection holding exactly the refused notes — unless
+  /// [holdRefused] is false (an undo, whose notes are not the ones on
+  /// screen), or the person changed the selection while the run was
+  /// out. Back, the close control, a tap or a long press meanwhile is a
+  /// later choice than the run, and stands; the redraw's own prune is
+  /// not the person's and does not count.
   Future<BatchOutcome?> _run(
     List<String> noteIds,
-    Future<void> Function(String noteId) act, {
+    core.NoteAction action, {
     required String done,
     bool holdRefused = true,
   }) async {
     final BatchOutcome outcome;
     final changesBefore = _selection.changesByPerson;
-    _view.pause();
     try {
-      outcome = await actOnEach(noteIds, act);
+      outcome = await widget.core.actOnNotes(noteIds, action);
     } on Object {
       _say(coreIsGone);
       return null;
-    } finally {
-      await _view.resume();
     }
     // The screen can go while the run is out — a sign-out mid-batch —
     // and the selection went with it.
@@ -601,7 +596,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     final pinned = !everySelectedIsPinned(_view.cards, _selection.ids);
     await _run(
       _selection.ids.toList(growable: false),
-      (noteId) => widget.core.setPinned(noteId: noteId, pinned: pinned),
+      core.NoteAction.setPinned(pinned: pinned),
       done: pinned ? 'pinned' : 'unpinned',
     );
   }
@@ -616,7 +611,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     onChosen: (colour) async {
       final outcome = await _run(
         _selection.ids.toList(growable: false),
-        (noteId) => widget.core.setColour(noteId: noteId, colour: colour),
+        core.NoteAction.setColour(colour: colour),
         done: 'coloured',
       );
       return outcome?.isClean ?? false;
@@ -634,26 +629,10 @@ class _NotesListScreenState extends State<NotesListScreen> {
         context,
         core: widget.core,
         noteIds: _selection.ids.toList(growable: false),
-        run: _runForTheSheet,
       );
       if (unread != null) _say(unread);
     } finally {
       _labelling = false;
-    }
-  }
-
-  /// A label sheet's run: paused and drained once as [_run] is, but it
-  /// neither narrows the selection nor says anything. The sheet acts on
-  /// the ids it was opened over, and a snackbar would be under it.
-  Future<Map<String, core.Failure>> _runForTheSheet(
-    List<String> noteIds,
-    Future<void> Function(String noteId) act,
-  ) async {
-    _view.pause();
-    try {
-      return (await actOnEach(noteIds, act)).refused;
-    } finally {
-      await _view.resume();
     }
   }
 
@@ -672,7 +651,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
   }) async {
     final outcome = await _run(
       noteIds,
-      (noteId) => widget.core.setArchived(noteId: noteId, archived: archived),
+      core.NoteAction.setArchived(archived: archived),
       done: archived ? 'archived' : 'unarchived',
     );
     if (outcome == null || !outcome.isClean) return;
@@ -681,8 +660,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
       '${archived ? 'archived' : 'unarchived'}',
       () => _run(
         outcome.applied,
-        (noteId) =>
-            widget.core.setArchived(noteId: noteId, archived: !archived),
+        core.NoteAction.setArchived(archived: !archived),
         done: archived ? 'unarchived' : 'archived',
         holdRefused: false,
       ),
@@ -709,7 +687,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     if (!confirmed) return;
     final outcome = await _run(
       noteIds,
-      widget.core.trash,
+      const core.NoteAction.trash(),
       done: 'moved to the trash',
     );
     if (outcome == null || !outcome.isClean) return;
@@ -717,7 +695,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
       '${_countOf(outcome.applied.length)} moved to trash',
       () => _run(
         outcome.applied,
-        widget.core.restore,
+        const core.NoteAction.restore(),
         done: 'restored',
         holdRefused: false,
       ),

@@ -13,6 +13,10 @@
 //! the read      one walk of the trashed notes, kept in memory and done
 //!               again only where a stamp, an open session or a hold can
 //!               change — never on a keystroke
+//! Empty trash   the person's emptying, EmptyTrash: every note in the
+//!               trash, whatever its days, in one transaction
+//!               (Account::empty_trash); Delete forever's rules, not the
+//!               clock's
 //! ```
 //!
 //! **The read is marked, not run, where the instant may move**, and run
@@ -23,7 +27,7 @@
 
 use keepclone_sync::{Clock, Http};
 
-use super::messages::{Command, Reply};
+use super::messages::{Command, Failure, NoteRefusal, Reply};
 use super::sync::INTERVAL_MILLIS;
 use super::{Application, refusal};
 use crate::account::trash_due_at;
@@ -80,6 +84,26 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
+    /// [`Command::EmptyTrash`]: every note in the trash deleted in one
+    /// transaction (`Account::empty_trash`), and each note it kept named
+    /// [`Failure::NoteHasUnreadChange`], as [`Command::DeleteForever`]
+    /// names one. A fault is the command's refusal, and deleted nothing.
+    ///
+    /// It moves the clock's instant only by the mark every write sets:
+    /// an emptying a person asked for is not one the shell's clock
+    /// fired.
+    pub(super) fn empty_trash(&mut self) -> Reply {
+        match self.account.empty_trash() {
+            Ok(emptied) => Reply::ActedOnNotes {
+                applied: emptied.deleted,
+                refused: emptied.kept.into_iter().map(unread_change).collect(),
+            },
+            Err(error) => Reply::Refused {
+                failure: refusal(error),
+            },
+        }
+    }
+
     /// The instant may have moved: the next schedule reads the trash
     /// again.
     pub(super) fn trash_due_may_move(&mut self) {
@@ -116,6 +140,14 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         self.trash_due.named = name_trash_due(due, now, floors);
         self.trash_due.marked = false;
     }
+}
+
+/// A note an emptying kept, as the refusal Delete forever gives it.
+fn unread_change(note_id: String) -> NoteRefusal {
+    let failure = Failure::NoteHasUnreadChange {
+        note_id: note_id.clone(),
+    };
+    NoteRefusal { note_id, failure }
 }
 
 /// Whether a write moves the trash's instant. A keystroke, its undo and

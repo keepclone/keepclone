@@ -152,6 +152,10 @@ final class _Keep {
         noteId,
         (note) => note.trashed = false,
       ),
+      Command_ActOnNotes(:final noteIds, :final action) => _actOn(
+        noteIds,
+        action,
+      ),
       _ => const Reply.done(),
     };
   }
@@ -160,7 +164,54 @@ final class _Keep {
       command is Command_SetPinned ||
       command is Command_SetArchived ||
       command is Command_SetColour ||
-      command is Command_Trash;
+      command is Command_Trash ||
+      command is Command_ActOnNotes;
+
+  /// The core's batch: every note attempted by its single command's
+  /// rules, and one `ViewChanged` for the lot when any note took it.
+  Reply _actOn(List<String> noteIds, NoteAction action) {
+    final applied = <String>[];
+    final refused = <NoteRefusal>[];
+    for (final noteId in noteIds) {
+      final failure = _apply(noteId, action);
+      if (failure == null) {
+        applied.add(noteId);
+      } else {
+        refused.add(NoteRefusal(noteId: noteId, failure: failure));
+      }
+    }
+    if (applied.isNotEmpty) changed();
+    return Reply.actedOnNotes(applied: applied, refused: refused);
+  }
+
+  /// One note of a batch: the refusal its single command would answer,
+  /// or null once the change is made.
+  Failure? _apply(String noteId, NoteAction action) {
+    final note = notes.firstWhere((note) => note.id == noteId);
+    final intoTheNote =
+        action is! NoteAction_Trash && action is! NoteAction_Restore;
+    if (intoTheNote && note.trashed) {
+      return Failure.noteInTrash(noteId: noteId);
+    }
+    if (refusing.contains(noteId)) {
+      return refusingWith ?? Failure.noSuchNote(noteId: noteId);
+    }
+    switch (action) {
+      case NoteAction_SetPinned(:final pinned):
+        note.pinned = pinned;
+      case NoteAction_SetArchived(:final archived):
+        note.archived = archived;
+      case NoteAction_SetColour(:final colour):
+        note.colour = colour;
+      case NoteAction_Trash():
+        note.trashed = true;
+      case NoteAction_Restore():
+        note.trashed = false;
+      case NoteAction_AddLabel() || NoteAction_RemoveLabel():
+        break;
+    }
+    return null;
+  }
 
   Reply _open(ViewFilter filter) {
     _filters['view-${++_opened}'] = filter;
@@ -222,7 +273,14 @@ final class _Keep {
   /// Commands sent since [from], by type.
   List<T> sentSince<T extends Command>(int from) =>
       core.commands.skip(from).whereType<T>().toList();
+
+  /// The batches sent since [from], as sent.
+  List<Command> batchesSince(int from) => sentSince<Command_ActOnNotes>(from);
 }
+
+/// The batch the list sends for [action] over [noteIds].
+Command _batch(List<String> noteIds, NoteAction action) =>
+    Command.actOnNotes(noteIds: noteIds, action: action);
 
 Future<void> _pump(WidgetTester tester, _Keep keep) async {
   tester.view.physicalSize = _screen;
@@ -474,9 +532,8 @@ void main() {
   });
 
   group('a batch', () {
-    testWidgets('sends one command per note and redraws the view once', (
-      tester,
-    ) async {
+    testWidgets('sends one batch over the selection, no command per note, '
+        'and redraws the view once', (tester) async {
       final keep = _Keep([_Note('a'), _Note('b'), _Note('c')]);
       await _pump(tester, keep);
       await _select(tester, ['a', 'b', 'c']);
@@ -485,21 +542,12 @@ void main() {
       await tester.tap(find.byTooltip('Pin'));
       await tester.pumpAndSettle();
 
-      check(
-        keep.sentSince<Command_SetPinned>(from).map((c) => c.noteId),
-      ).unorderedEquals(['a', 'b', 'c']);
-      check(
-        keep.sentSince<Command_SetPinned>(from).every((c) => c.pinned),
-      ).isTrue();
+      check(keep.batchesSince(from)).deepEquals([
+        _batch(['a', 'b', 'c'], const NoteAction.setPinned(pinned: true)),
+      ]);
+      check(keep.sentSince<Command_SetPinned>(from)).isEmpty();
       check(keep.sentSince<Command_ViewCount>(from)).length.equals(1);
       check(keep.sentSince<Command_ViewWindow>(from)).length.equals(1);
-      // And after the last of them: drained once the run ended, not
-      // somewhere inside it.
-      check(
-        keep.core.commands.lastIndexWhere((c) => c is Command_SetPinned),
-      ).isLessThan(
-        keep.core.commands.lastIndexWhere((c) => c is Command_ViewCount),
-      );
       expect(find.text('Pinned'), findsOneWidget);
     });
 
@@ -512,9 +560,9 @@ void main() {
       await tester.tap(find.byTooltip('Pin'));
       await tester.pumpAndSettle();
 
-      check(
-        keep.sentSince<Command_SetPinned>(from).map((c) => c.pinned),
-      ).deepEquals([true, true]);
+      check(keep.batchesSince(from)).deepEquals([
+        _batch(['a', 'b'], const NoteAction.setPinned(pinned: true)),
+      ]);
     });
 
     testWidgets('an all-pinned selection offers and performs unpin', (
@@ -528,9 +576,9 @@ void main() {
       await tester.tap(find.byTooltip('Unpin'));
       await tester.pumpAndSettle();
 
-      check(
-        keep.sentSince<Command_SetPinned>(from).map((c) => c.pinned),
-      ).deepEquals([false, false]);
+      check(keep.batchesSince(from)).deepEquals([
+        _batch(['a', 'b'], const NoteAction.setPinned(pinned: false)),
+      ]);
       expect(find.text('Pinned'), findsNothing);
     });
 
@@ -545,7 +593,9 @@ void main() {
       await tester.tap(find.byTooltip('Pin'));
       await tester.pumpAndSettle();
 
-      check(keep.sentSince<Command_SetPinned>(from)).length.equals(3);
+      check(keep.batchesSince(from)).deepEquals([
+        _batch(['a', 'b', 'c'], const NoteAction.setPinned(pinned: true)),
+      ]);
       check(
         keep.notes.where((note) => note.pinned).map((note) => note.id),
       ).unorderedEquals(['a', 'c']);
@@ -619,7 +669,7 @@ void main() {
       final keep = _Keep([_Note('a'), _Note('b')])..refusing.add('b');
       final withheld = WithholdingCore(
         keep.core,
-        withholds: (command) => command is Command_SetPinned,
+        withholds: (command) => command is Command_ActOnNotes,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b']);
@@ -639,7 +689,7 @@ void main() {
         ..refusing.add('b');
       final withheld = WithholdingCore(
         keep.core,
-        withholds: (command) => command is Command_SetArchived,
+        withholds: (command) => command is Command_ActOnNotes,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b']);
@@ -663,7 +713,7 @@ void main() {
       final keep = _Keep([_Note('a'), _Note('b')])..refusing.add('b');
       final withheld = WithholdingCore(
         keep.core,
-        withholds: (command) => command is Command_SetPinned,
+        withholds: (command) => command is Command_ActOnNotes,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b']);
@@ -688,7 +738,7 @@ void main() {
         ..refusing.add('b');
       final withheld = WithholdingCore(
         keep.core,
-        withholds: (command) => command is Command_SetPinned,
+        withholds: (command) => command is Command_ActOnNotes,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b']);
@@ -712,14 +762,14 @@ void main() {
 
     testWidgets('a run nobody touched leaves the refused notes in view '
         'selected, though a note left the view meanwhile', (tester) async {
-      // `c` trashed on another device while the run is out: the core
+      // `c` trashed on another device as the run goes out: the core
       // refuses its pin, and the redraw prunes it from the selection,
       // which is the list's doing and not the person's.
       final keep = _Keep([_Note('a'), _Note('b'), _Note('c')])
-        ..refusing.add('b');
+        ..refusing.addAll(['b', 'c']);
       final withheld = WithholdingCore(
         keep.core,
-        withholds: (command) => command is Command_SetPinned,
+        withholds: (command) => command is Command_ActOnNotes,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b', 'c']);
@@ -795,9 +845,9 @@ void main() {
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
 
-      final undone = keep.sentSince<Command_SetArchived>(from);
-      check(undone.map((c) => c.noteId)).unorderedEquals(['a', 'b']);
-      check(undone.every((c) => !c.archived)).isTrue();
+      check(keep.batchesSince(from)).deepEquals([
+        _batch(['a', 'b'], const NoteAction.setArchived(archived: false)),
+      ]);
       expect(find.byType(NoteCard), findsNWidgets(3));
     });
 
@@ -848,17 +898,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('2 notes moved to trash'), findsOneWidget);
-      check(
-        keep.core.commands.whereType<Command_Trash>().map((c) => c.noteId),
-      ).unorderedEquals(['a', 'c']);
+      check(keep.batchesSince(0)).deepEquals([
+        _batch(['a', 'c'], const NoteAction.trash()),
+      ]);
       final from = keep.core.commands.length;
 
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
 
-      check(
-        keep.sentSince<Command_Restore>(from).map((c) => c.noteId),
-      ).unorderedEquals(['a', 'c']);
+      check(keep.batchesSince(from)).deepEquals([
+        _batch(['a', 'c'], const NoteAction.restore()),
+      ]);
       expect(find.byType(NoteCard), findsNWidgets(3));
     });
   });
@@ -879,12 +929,10 @@ void main() {
       await tester.tap(find.byTooltip('Sage'));
       await tester.pumpAndSettle();
 
-      final written = keep.sentSince<Command_SetColour>(from);
-      check(written).length.equals(4);
-      check(written.take(2).map((c) => c.noteId)).unorderedEquals(['a', 'b']);
-      check(
-        written.map((c) => c.colour).toSet(),
-      ).deepEquals({'#E2F6D3', '#B4DDD3'});
+      check(keep.batchesSince(from)).deepEquals([
+        _batch(['a', 'b'], const NoteAction.setColour(colour: '#E2F6D3')),
+        _batch(['a', 'b'], const NoteAction.setColour(colour: '#B4DDD3')),
+      ]);
       expect(find.text('Colour'), findsOneWidget);
     });
 
@@ -936,7 +984,7 @@ void main() {
       final keep = _Keep([_Note('a'), _Note('b')])..refusing.add('b');
       final withheld = WithholdingCore(
         keep.core,
-        withholds: (command) => command is Command_SetColour,
+        withholds: (command) => command is Command_ActOnNotes,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b']);
@@ -959,7 +1007,7 @@ void main() {
       final keep = _Keep([_Note('a'), _Note('b')])..refusing.add('b');
       final withheld = WithholdingCore(
         keep.core,
-        withholds: (command) => command is Command_SetColour,
+        withholds: (command) => command is Command_ActOnNotes,
       );
       await _pumpOver(tester, withheld);
       await _select(tester, ['a', 'b']);
@@ -1268,9 +1316,9 @@ void main() {
       await _overflow(tester, 'Unarchive');
 
       expect(find.text('2 notes unarchived'), findsOneWidget);
-      check(
-        keep.sentSince<Command_SetArchived>(from).every((c) => !c.archived),
-      ).isTrue();
+      check(keep.batchesSince(from)).deepEquals([
+        _batch(['y', 'z'], const NoteAction.setArchived(archived: false)),
+      ]);
       expect(find.text('Nothing in Archive'), findsOneWidget);
     });
   });
@@ -1400,9 +1448,9 @@ void main() {
 
       await _overflow(tester, 'Unarchive');
 
-      check(
-        keep.sentSince<Command_SetArchived>(from).map((c) => c.archived),
-      ).deepEquals([false]);
+      check(keep.batchesSince(from)).deepEquals([
+        _batch(['z'], const NoteAction.setArchived(archived: false)),
+      ]);
       expect(find.text('1 note unarchived'), findsOneWidget);
       expect(find.text('z'), findsOneWidget);
       expect(find.text('Archive'), findsNothing);
@@ -1411,10 +1459,9 @@ void main() {
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
 
-      final undone = keep.sentSince<Command_SetArchived>(undoFrom);
-      check(
-        undone.map((c) => (c.noteId, c.archived)),
-      ).deepEquals([('z', true)]);
+      check(keep.batchesSince(undoFrom)).deepEquals([
+        _batch(['z'], const NoteAction.setArchived(archived: true)),
+      ]);
       check(_top(tester, 'Archive')).isLessThan(_top(tester, 'z'));
     });
 
@@ -1431,22 +1478,18 @@ void main() {
 
       await _overflow(tester, 'Archive');
 
-      check(
-        keep
-            .sentSince<Command_SetArchived>(from)
-            .map((c) => (c.noteId, c.archived)),
-      ).deepEquals([('o', true)]);
+      check(keep.batchesSince(from)).deepEquals([
+        _batch(['o'], const NoteAction.setArchived(archived: true)),
+      ]);
       expect(find.text('1 note archived'), findsOneWidget);
       final undoFrom = keep.core.commands.length;
 
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
 
-      check(
-        keep
-            .sentSince<Command_SetArchived>(undoFrom)
-            .map((c) => (c.noteId, c.archived)),
-      ).deepEquals([('o', false)]);
+      check(keep.batchesSince(undoFrom)).deepEquals([
+        _batch(['o'], const NoteAction.setArchived(archived: false)),
+      ]);
       check(keep.notes.map((note) => note.archived)).deepEquals([false, true]);
     });
 
@@ -1463,21 +1506,17 @@ void main() {
 
       await _overflow(tester, 'Unarchive');
 
-      check(
-        keep
-            .sentSince<Command_SetArchived>(from)
-            .map((c) => (c.noteId, c.archived)),
-      ).deepEquals([('z', false)]);
+      check(keep.batchesSince(from)).deepEquals([
+        _batch(['z'], const NoteAction.setArchived(archived: false)),
+      ]);
       final undoFrom = keep.core.commands.length;
 
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
 
-      check(
-        keep
-            .sentSince<Command_SetArchived>(undoFrom)
-            .map((c) => (c.noteId, c.archived)),
-      ).deepEquals([('z', true)]);
+      check(keep.batchesSince(undoFrom)).deepEquals([
+        _batch(['z'], const NoteAction.setArchived(archived: true)),
+      ]);
       check(keep.notes.map((note) => note.archived)).deepEquals([false, true]);
     });
 

@@ -95,6 +95,10 @@ final class _Trash {
   /// it. Every other view is counted, so the list opens before.
   Failure? refusingTrashCount;
 
+  /// What a whole `EmptyTrash` is refused with, deleting nothing, or
+  /// null to empty the trash.
+  Failure? refusingEmptying;
+
   var _opened = 0;
   final filters = <String, ViewFilter>{};
   final closed = <String>[];
@@ -153,6 +157,7 @@ final class _Trash {
       (note) => note.trashed = false,
     ),
     Command_DeleteForever(:final noteId) => _deleteForever(noteId),
+    Command_EmptyTrash() => _emptyTrash(),
     Command_Note(:final noteId) => Reply.noteRead(
       note: noteIsAChecklist ? _checklist : _noteOf(noteId),
     ),
@@ -185,6 +190,47 @@ final class _Trash {
     }
     return _write(noteId, notes.remove);
   }
+
+  /// The core's emptying: every trashed note in one write, those held
+  /// unread kept and named, and one `ViewChanged` for the lot.
+  Reply _emptyTrash() {
+    if (refusingEmptying case final failure?) {
+      return Reply.refused(failure: failure);
+    }
+    final trashed = [
+      for (final note in notes)
+        if (note.trashed) note,
+    ];
+    final kept = [
+      for (final note in trashed)
+        if (heldUnread.contains(note.id)) note,
+    ];
+    final deleted = [
+      for (final note in trashed)
+        if (!kept.contains(note)) note,
+    ];
+    if (deleted.isNotEmpty) _raiseChange();
+    notes.removeWhere(deleted.contains);
+    return Reply.actedOnNotes(
+      applied: [for (final note in deleted) note.id],
+      refused: [
+        for (final note in kept)
+          NoteRefusal(
+            noteId: note.id,
+            failure: Failure.noteHasUnreadChange(noteId: note.id),
+          ),
+      ],
+    );
+  }
+
+  void _raiseChange() => core.raisesNext.add(
+    CoreEvent.viewChanged(
+      viewId: viewId,
+      from: 0,
+      to: notes.length + 1,
+      origin: const Origin.local(commandId: 1),
+    ),
+  );
 
   Reply _write(String noteId, void Function(_Note note) change) {
     if (refusing.contains(noteId)) {
@@ -345,6 +391,12 @@ Finder _action(String tooltip, String noteId) => find.descendant(
   of: find.byKey(ValueKey('trash-cell-$noteId')),
   matching: find.byTooltip(tooltip),
 );
+
+/// Whether [command] is one of the writes the trash can send.
+bool _writes(Command command) =>
+    command is Command_EmptyTrash ||
+    command is Command_DeleteForever ||
+    command is Command_Restore;
 
 Future<void> _emptyTheTrash(WidgetTester tester) async {
   await tester.tap(find.byTooltip('More options'));
@@ -992,8 +1044,8 @@ void main() {
   });
 
   group('Empty trash', () {
-    testWidgets('deletes what the trash holds once the question is '
-        'answered, not what it held when asked', (tester) async {
+    testWidgets('a note restored while the question was up stays, the rest '
+        'go, and nothing is said', (tester) async {
       final trash = _Trash([_Note('a'), _Note('b'), _Note('c')]);
       await _pump(tester, trash.core);
       final from = trash.core.commands.length;
@@ -1012,9 +1064,9 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
       await tester.pumpAndSettle();
 
-      check(
-        trash.sentSince<Command_DeleteForever>(from).map((c) => c.noteId),
-      ).deepEquals(['a', 'c']);
+      check(trash.sentSince<Command_EmptyTrash>(from)).length.equals(1);
+      check(trash.notes.map((note) => note.id)).deepEquals(['b']);
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     testWidgets('an empty confirmed after the screen went sends nothing', (
@@ -1029,7 +1081,7 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
       await tester.pumpAndSettle();
 
-      check(trash.sentSince<Command_DeleteForever>(from)).isEmpty();
+      check(trash.sentSince<Command_EmptyTrash>(from)).isEmpty();
       check(tester.takeException()).isNull();
     });
 
@@ -1060,39 +1112,8 @@ void main() {
       expect(find.byType(NoteCard), findsNWidgets(2));
     });
 
-    testWidgets('a note opened while the run is out keeps the list quiet '
-        'until the run ends, then redraws once', (tester) async {
-      // The card's tap is not behind the run's busy guard, so the
-      // editor's pause nests inside the run's.
-      final trash = _Trash([_Note('a'), _Note('b')]);
-      final withheld = WithholdingCore(
-        trash.core,
-        withholds: (command) => command is Command_DeleteForever,
-      );
-      await _pump(tester, withheld);
-      final from = trash.core.commands.length;
-      await _emptyTheTrash(tester);
-      await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
-      await tester.pump();
-
-      await tester.tap(find.text('b'));
-      await tester.pumpAndSettle();
-      expect(find.byType(NoteEditorScreen), findsOneWidget);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-
-      check(trash.sentSince<Command_ViewCount>(from)).isEmpty();
-
-      withheld.release();
-      await tester.pumpAndSettle();
-
-      check(trash.sentSince<Command_ViewCount>(from)).length.equals(1);
-      expect(find.text('Nothing in Trash'), findsOneWidget);
-    });
-
-    testWidgets('sends one DeleteForever per note and redraws once', (
-      tester,
-    ) async {
+    testWidgets('a yes sends one EmptyTrash, naming no note, and redraws '
+        'once', (tester) async {
       final trash = _Trash([_Note('a'), _Note('b'), _Note('c')]);
       await _pump(tester, trash.core);
       final from = trash.core.commands.length;
@@ -1102,11 +1123,11 @@ void main() {
       await tester.pumpAndSettle();
 
       check(
-        trash.sentSince<Command_DeleteForever>(from).map((c) => c.noteId),
-      ).deepEquals(['a', 'b', 'c']);
+        trash.core.commands.skip(from).where(_writes),
+      ).deepEquals([const Command.emptyTrash()]);
       check(trash.sentSince<Command_ViewCount>(from)).length.equals(1);
       check(
-        trash.core.commands.lastIndexWhere((c) => c is Command_DeleteForever),
+        trash.core.commands.lastIndexWhere((c) => c is Command_EmptyTrash),
       ).isLessThan(
         trash.core.commands.lastIndexWhere((c) => c is Command_ViewCount),
       );
@@ -1114,61 +1135,10 @@ void main() {
       expect(find.byTooltip('More options'), findsNothing);
     });
 
-    testWidgets('a note gone meanwhile is said once and the rest still go', (
-      tester,
-    ) async {
+    testWidgets('an emptying refused whole deleted nothing, and counts every '
+        'note the question named', (tester) async {
       final trash = _Trash([_Note('a'), _Note('b'), _Note('c')])
-        ..refusing.add('b');
-      await _pump(tester, trash.core);
-      final from = trash.core.commands.length;
-
-      await _emptyTheTrash(tester);
-      await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
-      await tester.pumpAndSettle();
-
-      check(
-        trash.sentSince<Command_DeleteForever>(from).map((c) => c.noteId),
-      ).deepEquals(['a', 'b', 'c']);
-      expect(find.text('1 note was no longer in the trash.'), findsOneWidget);
-    });
-
-    testWidgets('a note restored after the ids were read stays, the rest '
-        'go, and nothing is said', (tester) async {
-      final trash = _Trash([_Note('a'), _Note('b'), _Note('c')]);
-      await _pump(tester, trash.core);
-      final from = trash.core.commands.length;
-      await _emptyTheTrash(tester);
-
-      trash.notes[1].trashed = false;
-      await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
-      await tester.pumpAndSettle();
-
-      check(
-        trash.sentSince<Command_DeleteForever>(from).map((c) => c.noteId),
-      ).deepEquals(['a', 'b', 'c']);
-      check(trash.notes.map((note) => note.id)).deepEquals(['b']);
-      expect(find.byType(SnackBar), findsNothing);
-    });
-
-    testWidgets('a note restored meanwhile is not counted beside one gone '
-        'elsewhere', (tester) async {
-      final trash = _Trash([_Note('a'), _Note('b'), _Note('c')])
-        ..refusing.add('a');
-      await _pump(tester, trash.core);
-      await _emptyTheTrash(tester);
-
-      trash.notes[1].trashed = false;
-      await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('1 note was no longer in the trash.'), findsOneWidget);
-      check(trash.notes.map((note) => note.id)).deepEquals(['a', 'b']);
-    });
-
-    testWidgets('a run refused otherwise counts what stayed', (tester) async {
-      final trash = _Trash([_Note('a'), _Note('b'), _Note('c')])
-        ..refusing.addAll(['a', 'c'])
-        ..refusingWith = const Failure.internal(message: 'core-words');
+        ..refusingEmptying = const Failure.internal(message: 'core-words');
       await _pump(tester, trash.core);
 
       await _emptyTheTrash(tester);
@@ -1176,11 +1146,26 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('2 notes could not be deleted. Try again.'),
+        find.text('3 notes could not be deleted. Try again.'),
         findsOneWidget,
       );
       expect(find.textContaining('core-words'), findsNothing);
-      expect(find.byType(NoteCard), findsNWidgets(2));
+      expect(find.byType(NoteCard), findsNWidgets(3));
+    });
+
+    testWidgets('an emptying refused as signed out says so', (tester) async {
+      final trash = _Trash([_Note('a'), _Note('b')])
+        ..refusingEmptying = const Failure.signedOut();
+      await _pump(tester, trash.core);
+
+      await _emptyTheTrash(tester);
+      await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('This device is no longer signed in to the account.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a note changed elsewhere unread stays, the rest go, and '
@@ -1194,9 +1179,7 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
       await tester.pumpAndSettle();
 
-      check(
-        trash.sentSince<Command_DeleteForever>(from).map((c) => c.noteId),
-      ).deepEquals(['a', 'b', 'c']);
+      check(trash.sentSince<Command_EmptyTrash>(from)).length.equals(1);
       check(trash.notes.map((note) => note.id)).deepEquals(['b']);
       expect(
         find.text(
@@ -1228,51 +1211,14 @@ void main() {
       expect(find.byType(NoteCard), findsNWidgets(2));
     });
 
-    testWidgets('a note changed elsewhere unread beside a signed-out '
-        'refusal says the device is signed out', (tester) async {
-      final trash = _Trash([_Note('a'), _Note('b'), _Note('c')])
-        ..heldUnread.add('a')
-        ..refusing.add('c')
-        ..refusingWith = const Failure.signedOut();
-      await _pump(tester, trash.core);
-
-      await _emptyTheTrash(tester);
-      await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
-      await tester.pumpAndSettle();
-
-      expect(
-        find.text('This device is no longer signed in to the account.'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('cannot read'), findsNothing);
-    });
-
-    testWidgets('a note changed elsewhere unread beside one refused '
-        'otherwise counts both as not deleted', (tester) async {
-      final trash = _Trash([_Note('a'), _Note('b'), _Note('c')])
-        ..heldUnread.add('a')
-        ..refusing.add('c')
-        ..refusingWith = const Failure.internal(message: 'core-words');
-      await _pump(tester, trash.core);
-
-      await _emptyTheTrash(tester);
-      await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
-      await tester.pumpAndSettle();
-
-      expect(
-        find.text('2 notes could not be deleted. Try again.'),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('a destination chosen during the run is left open and '
-        'unpaused, even when part of the run was refused', (tester) async {
+    testWidgets('a destination chosen during the run is left open, and '
+        'nothing is said there, even when a note was kept', (tester) async {
       final trash = _Trash([_Note('a'), _Note('b'), _Note('n')])
-        ..refusing.add('b');
+        ..heldUnread.add('b');
       trash.notes.last.trashed = false;
       final withheld = WithholdingCore(
         trash.core,
-        withholds: (command) => command is Command_DeleteForever,
+        withholds: (command) => command is Command_EmptyTrash,
       );
       await _pump(tester, withheld);
       await _emptyTheTrash(tester);
@@ -1304,10 +1250,10 @@ void main() {
     testWidgets('a run whose screen went meanwhile touches nothing', (
       tester,
     ) async {
-      final trash = _Trash([_Note('a'), _Note('b')])..refusing.add('b');
+      final trash = _Trash([_Note('a'), _Note('b')])..heldUnread.add('b');
       final withheld = WithholdingCore(
         trash.core,
-        withholds: (command) => command is Command_DeleteForever,
+        withholds: (command) => command is Command_EmptyTrash,
       );
       await _pump(tester, withheld);
 

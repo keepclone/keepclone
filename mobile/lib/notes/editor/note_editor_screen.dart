@@ -604,7 +604,6 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         context,
         core: widget.core,
         noteIds: [widget.noteId],
-        run: _sendEach,
       );
       if (!mounted) return;
       if (unread == null) {
@@ -1277,21 +1276,4 @@ class _Pill extends StatelessWidget {
       ),
     );
   }
-}
-
-/// The label sheet's run over one note: each write sent once, in turn,
-/// with nothing to pause — the editor redraws from what each raises.
-Future<Map<String, Failure>> _sendEach(
-  List<String> noteIds,
-  Future<void> Function(String noteId) act,
-) async {
-  final refused = <String, Failure>{};
-  for (final noteId in noteIds) {
-    try {
-      await act(noteId);
-    } on CoreRefused catch (refusal) {
-      refused[noteId] = refusal.failure;
-    }
-  }
-  return refused;
 }

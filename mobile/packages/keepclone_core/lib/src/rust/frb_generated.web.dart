@@ -145,6 +145,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Note dco_decode_box_autoadd_note(dynamic raw);
 
   @protected
+  NoteAction dco_decode_box_autoadd_note_action(dynamic raw);
+
+  @protected
   Notice dco_decode_box_autoadd_notice(dynamic raw);
 
   @protected
@@ -331,6 +334,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Line> dco_decode_list_line(dynamic raw);
 
   @protected
+  List<NoteRefusal> dco_decode_list_note_refusal(dynamic raw);
+
+  @protected
   List<NoteWithPicturesTooLarge> dco_decode_list_note_with_pictures_too_large(
     dynamic raw,
   );
@@ -372,7 +378,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Note dco_decode_note(dynamic raw);
 
   @protected
+  NoteAction dco_decode_note_action(dynamic raw);
+
+  @protected
   NoteLayout dco_decode_note_layout(dynamic raw);
+
+  @protected
+  NoteRefusal dco_decode_note_refusal(dynamic raw);
 
   @protected
   NoteWithPicturesTooLarge dco_decode_note_with_pictures_too_large(dynamic raw);
@@ -609,6 +621,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Note sse_decode_box_autoadd_note(SseDeserializer deserializer);
 
   @protected
+  NoteAction sse_decode_box_autoadd_note_action(SseDeserializer deserializer);
+
+  @protected
   Notice sse_decode_box_autoadd_notice(SseDeserializer deserializer);
 
   @protected
@@ -815,6 +830,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Line> sse_decode_list_line(SseDeserializer deserializer);
 
   @protected
+  List<NoteRefusal> sse_decode_list_note_refusal(SseDeserializer deserializer);
+
+  @protected
   List<NoteWithPicturesTooLarge> sse_decode_list_note_with_pictures_too_large(
     SseDeserializer deserializer,
   );
@@ -858,7 +876,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Note sse_decode_note(SseDeserializer deserializer);
 
   @protected
+  NoteAction sse_decode_note_action(SseDeserializer deserializer);
+
+  @protected
   NoteLayout sse_decode_note_layout(SseDeserializer deserializer);
+
+  @protected
+  NoteRefusal sse_decode_note_refusal(SseDeserializer deserializer);
 
   @protected
   NoteWithPicturesTooLarge sse_decode_note_with_pictures_too_large(
@@ -1146,6 +1170,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_note(Note self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_note_action(
+    NoteAction self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_notice(Notice self, SseSerializer serializer);
 
   @protected
@@ -1407,6 +1437,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_line(List<Line> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_note_refusal(
+    List<NoteRefusal> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_note_with_pictures_too_large(
     List<NoteWithPicturesTooLarge> self,
     SseSerializer serializer,
@@ -1464,7 +1500,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_note(Note self, SseSerializer serializer);
 
   @protected
+  void sse_encode_note_action(NoteAction self, SseSerializer serializer);
+
+  @protected
   void sse_encode_note_layout(NoteLayout self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_note_refusal(NoteRefusal self, SseSerializer serializer);
 
   @protected
   void sse_encode_note_with_pictures_too_large(

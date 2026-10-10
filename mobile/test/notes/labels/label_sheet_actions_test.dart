@@ -22,28 +22,10 @@ const _ideas = CarriedLabel(
   coverage: LabelCoverage.none,
 );
 
-/// A run as a host makes one: every note attempted, the refusals
-/// answered by note id.
-Future<Map<String, Failure>> _eachNote(
-  List<String> noteIds,
-  Future<void> Function(String noteId) act,
-) async {
-  final refused = <String, Failure>{};
-  for (final noteId in noteIds) {
-    try {
-      await act(noteId);
-    } on CoreRefused catch (refusal) {
-      refused[noteId] = refusal.failure;
-    }
-  }
-  return refused;
-}
-
 /// Actions over notes a, b and c, on a core that answers [answer] and
-/// otherwise the three labels, and `Done` to every write.
+/// otherwise the three labels, and every write applied.
 ({FakeCoreClient core, LabelSheetActions actions}) _over({
   Reply? Function(Command command)? answer,
-  RunOverNotes run = _eachNote,
 }) {
   final core = FakeCoreClient(
     answering: (command) =>
@@ -53,18 +35,27 @@ Future<Map<String, Failure>> _eachNote(
             labels: [_work, _home, _ideas],
           ),
           Command_CreateLabel() => const Reply.labelCreated(labelId: 'l-new'),
-          _ => const Reply.done(),
+          _ => FakeCoreClient.plainly(command),
         },
   );
-  final actions = LabelSheetActions(
-    core: core,
-    noteIds: const ['a', 'b', 'c'],
-    run: run,
-  );
+  final actions = LabelSheetActions(core: core, noteIds: const ['a', 'b', 'c']);
   return (core: core, actions: actions);
 }
 
 const _refused = Reply.refused(failure: Failure.noSuchNote(noteId: 'x'));
+
+/// A batch every note of which the core refused with [failure].
+Reply _everyNoteRefused(Failure failure) => Reply.actedOnNotes(
+  applied: const [],
+  refused: [
+    for (final noteId in ['a', 'b', 'c'])
+      NoteRefusal(noteId: noteId, failure: failure),
+  ],
+);
+
+/// The one batch the sheet sent.
+Command _batch(FakeCoreClient core) =>
+    core.commands.whereType<Command_ActOnNotes>().single;
 
 void main() {
   test('the read asks which labels exactly its notes carry', () async {
@@ -113,10 +104,12 @@ void main() {
 
     final answer = await actions.apply(_work);
 
-    check(
-      core.commands.whereType<Command_RemoveLabel>().map((c) => c.noteId),
-    ).deepEquals(['a', 'b', 'c']);
-    check(core.commands.whereType<Command_AddLabel>()).isEmpty();
+    check(_batch(core)).equals(
+      const Command.actOnNotes(
+        noteIds: ['a', 'b', 'c'],
+        action: NoteAction.removeLabel(labelId: 'l-work'),
+      ),
+    );
     check(core.lastCommand).isA<Command_LabelsCarried>();
     check(answer.labels).isNotNull().deepEquals([_work, _home, _ideas]);
     check(answer.sentence).isNull();
@@ -128,16 +121,20 @@ void main() {
 
       await actions.apply(label);
 
-      check(
-        core.commands.whereType<Command_AddLabel>().map((c) => c.noteId),
-      ).deepEquals(['a', 'b', 'c']);
-      check(core.commands.whereType<Command_RemoveLabel>()).isEmpty();
+      check(_batch(core)).equals(
+        Command.actOnNotes(
+          noteIds: const ['a', 'b', 'c'],
+          action: NoteAction.addLabel(labelId: label.id),
+        ),
+      );
     }
   });
 
   test('refusals are counted in one sentence, and the marks still read', () {
     final (:core, :actions) = _over(
-      answer: (command) => command is Command_RemoveLabel ? _refused : null,
+      answer: (command) => command is Command_ActOnNotes
+          ? _everyNoteRefused(const Failure.noSuchNote(noteId: 'x'))
+          : null,
     );
 
     return actions.apply(_work).then((answer) {
@@ -147,6 +144,18 @@ void main() {
       check(answer.labels).isNotNull();
       check(core.lastCommand).isA<Command_LabelsCarried>();
     });
+  });
+
+  test('a batch the core refused whole counts every note it named', () async {
+    final (core: _, :actions) = _over(
+      answer: (command) => command is Command_ActOnNotes
+          ? const Reply.refused(failure: Failure.accountNotOpen())
+          : null,
+    );
+
+    final answer = await actions.apply(_ideas);
+
+    check(answer.sentence).equals('3 notes could not be labelled. Try again.');
   });
 
   test('signed out and a full account get their own sentence', () async {
@@ -161,9 +170,8 @@ void main() {
       ),
     ]) {
       final (core: _, :actions) = _over(
-        answer: (command) => command is Command_AddLabel
-            ? Reply.refused(failure: failure)
-            : null,
+        answer: (command) =>
+            command is Command_ActOnNotes ? _everyNoteRefused(failure) : null,
       );
 
       check((await actions.apply(_ideas)).sentence).equals(sentence);
@@ -183,7 +191,8 @@ void main() {
 
   test('a core that answers nothing is said, and nothing is read', () async {
     final (:core, :actions) = _over(
-      run: (_, _) => Future.error(StateError('gone')),
+      answer: (command) =>
+          command is Command_ActOnNotes ? throw StateError('gone') : null,
     );
 
     final answer = await actions.apply(_ideas);
@@ -203,9 +212,12 @@ void main() {
     check(
       core.commands.whereType<Command_CreateLabel>().single.name,
     ).equals(' Errands ');
-    check(
-      core.commands.whereType<Command_AddLabel>().map((c) => c.labelId),
-    ).deepEquals(['l-new', 'l-new', 'l-new']);
+    check(_batch(core)).equals(
+      const Command.actOnNotes(
+        noteIds: ['a', 'b', 'c'],
+        action: NoteAction.addLabel(labelId: 'l-new'),
+      ),
+    );
     check(core.lastCommand).isA<Command_LabelsCarried>();
     check(answer.created).isTrue();
   });

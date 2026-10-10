@@ -1,5 +1,30 @@
+import 'package:flutter/foundation.dart';
+
 import 'core_bindings.dart';
 import 'core_client.dart';
+
+/// What a command over several notes did: the notes the core applied it
+/// to, and the ones it refused, each with the reason it gave. A note is
+/// in exactly one of the two; nothing in it is guessed here.
+@immutable
+final class BatchOutcome {
+  const BatchOutcome({required this.applied, required this.refused});
+
+  /// The core's answer, as `ActedOnNotes` carries it.
+  BatchOutcome.answered(Reply_ActedOnNotes reply)
+    : applied = List.unmodifiable(reply.applied),
+      refused = Map.unmodifiable({
+        for (final refusal in reply.refused) refusal.noteId: refusal.failure,
+      });
+
+  /// In the order the notes were sent; for an emptied trash, the notes
+  /// deleted.
+  final List<String> applied;
+
+  final Map<String, Failure> refused;
+
+  bool get isClean => refused.isEmpty;
+}
 
 /// What a list offers on a note, and the labels and devices beside it.
 ///
@@ -39,6 +64,42 @@ extension CoreNotes on CoreClient {
 
   Future<void> deleteForever(String noteId) =>
       doing(Command.deleteForever(noteId: noteId));
+
+  /// Applies [action] to every note in [noteIds], in one command, and
+  /// answers which notes took it and which refused, with the reason.
+  /// Every note is attempted whatever the one before it answered: that
+  /// rule is the core's, not this shell's.
+  ///
+  /// A command refused whole — no account open, say — is every note
+  /// refused with that failure, so a caller reads one shape. A core that
+  /// answers nothing at all throws, as every command here does.
+  Future<BatchOutcome> actOnNotes(
+    List<String> noteIds,
+    NoteAction action,
+  ) async {
+    final command = Command.actOnNotes(noteIds: noteIds, action: action);
+    final reply = await send(command).reply;
+    return switch (reply) {
+      Reply_ActedOnNotes() => BatchOutcome.answered(reply),
+      Reply_Refused(:final failure) => BatchOutcome(
+        applied: const [],
+        refused: Map.unmodifiable({for (final id in noteIds) id: failure}),
+      ),
+      _ => throw CoreAnsweredOtherwise(command, reply),
+    };
+  }
+
+  /// Deletes for good every note in the trash when the core runs it,
+  /// in one transaction, and answers the notes deleted and the notes
+  /// kept — each kept one `NoteHasUnreadChange`. Throws [CoreRefused]
+  /// when the emptying failed whole, which deleted nothing.
+  Future<BatchOutcome> emptyTrash() => reading(
+    const Command.emptyTrash(),
+    (reply) => switch (reply) {
+      Reply_ActedOnNotes() => BatchOutcome.answered(reply),
+      _ => null,
+    },
+  );
 
   /// Puts the note between its two neighbours, named by id. The shell
   /// holds no rank; the core reads what those two carry (ADR-0015).

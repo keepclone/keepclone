@@ -24,9 +24,8 @@ Future<String?> openLabelSheet(
   BuildContext context, {
   required CoreClient core,
   required List<String> noteIds,
-  required RunOverNotes run,
 }) async {
-  final actions = LabelSheetActions(core: core, noteIds: noteIds, run: run);
+  final actions = LabelSheetActions(core: core, noteIds: noteIds);
   final route = ModalRoute.of(context);
   final List<CarriedLabel> labels;
   try {

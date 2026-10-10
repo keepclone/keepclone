@@ -1,5 +1,6 @@
 //! The commands a list offers, mapped onto the facade: a register, a
-//! label, a place in the manual order, and the two ways a note leaves.
+//! label, a place in the manual order, the two ways a note leaves, and
+//! one action over a selection of notes.
 //!
 //! None of them needs the note open. What an editor does hold open is
 //! written through its session, which is [`Account::set_note_meta`]'s
@@ -9,7 +10,7 @@ use keepclone_document::{MetaKey, MetaValue};
 use keepclone_sync::{Clock, Http};
 
 use super::editor::note_id_of;
-use super::messages::{Command, Failure, Reply};
+use super::messages::{Command, Failure, NoteAction, NoteRefusal, Reply};
 use super::{Application, refusal};
 use crate::account::{AccountError, DeletedForever, NoteMove};
 
@@ -161,6 +162,69 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Err(error) => return refused(error, &note_id),
         };
         Reply::Refused { failure }
+    }
+
+    /// [`Command::ActOnNotes`]: the action's single command written for
+    /// each note in turn, through [`Application::write`] so its trash
+    /// check and its refusals are that command's, and what each
+    /// answered.
+    ///
+    /// **Every note is attempted**, whatever the one before answered,
+    /// and each is its own write: a refusal undoes nothing applied
+    /// before it.
+    pub(super) fn act_on_notes(
+        &mut self,
+        note_ids: Vec<String>,
+        action: &NoteAction,
+    ) -> Reply {
+        let mut applied = Vec::new();
+        let mut refused = Vec::new();
+        for note_id in note_ids {
+            let failure = match self.write(single_command(action, &note_id)) {
+                Reply::Done => {
+                    applied.push(note_id);
+                    continue;
+                }
+                Reply::Refused { failure } => failure,
+                _ => answered_otherwise(),
+            };
+            refused.push(NoteRefusal { note_id, failure });
+        }
+        Reply::ActedOnNotes { applied, refused }
+    }
+}
+
+/// The single command `action` names for one note.
+fn single_command(action: &NoteAction, note_id: &str) -> Command {
+    let note_id = note_id.to_owned();
+    match action.clone() {
+        NoteAction::SetPinned { pinned } => {
+            Command::SetPinned { note_id, pinned }
+        }
+        NoteAction::SetArchived { archived } => {
+            Command::SetArchived { note_id, archived }
+        }
+        NoteAction::SetColour { colour } => {
+            Command::SetColour { note_id, colour }
+        }
+        NoteAction::AddLabel { label_id } => {
+            Command::AddLabel { note_id, label_id }
+        }
+        NoteAction::RemoveLabel { label_id } => {
+            Command::RemoveLabel { note_id, label_id }
+        }
+        NoteAction::Trash => Command::Trash { note_id },
+        NoteAction::Restore => Command::Restore { note_id },
+    }
+}
+
+/// What a note of a batch is refused with when its single command
+/// answered neither `Done` nor a refusal, which none of them can: a
+/// defect, said rather than counted as applied.
+fn answered_otherwise() -> Failure {
+    Failure::Internal {
+        message: "a note of a batch was answered neither done nor refused"
+            .to_owned(),
     }
 }
 

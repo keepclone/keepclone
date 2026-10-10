@@ -104,9 +104,9 @@ trap:
 A write on a note an editor holds open raises `NoteChanged` for it with
 a `Local` origin carrying the command's id, and the session skips the
 ones whose id its own client sent. The label sheet the chips and the
-more sheet's `Labels` open is handed `widget.core`, so each of its
-`AddLabel` and `RemoveLabel` reads as another surface's write, re-reads
-the note and redraws the chips while the sheet is still open. Handed
+more sheet's `Labels` open is handed `widget.core`, so each tap's
+`ActOnNotes` reads as another surface's write, re-reads the note and
+redraws the chips while the sheet is still open. Handed
 the session's client instead, every one of them would read as the
 editor's own and the chips would stay as they were until the note was
 opened again. The editor's session gains nothing for the sheet; when

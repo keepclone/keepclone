@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'messages.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What every device on the account reads.
 class AccountSettings {
@@ -431,6 +431,40 @@ sealed class Command with _$Command {
   const factory Command.restore({required String noteId}) = Command_Restore;
   const factory Command.deleteForever({required String noteId}) =
       Command_DeleteForever;
+
+  /// One action over every note named: what a selection's bar sends.
+  /// Answered [`Reply::ActedOnNotes`], which names each note as
+  /// applied or refused with the reason.
+  ///
+  /// **Every note is attempted, whatever the one before it
+  /// answered**, each as its own write through the path its single
+  /// command takes, so the trash check and every refusal are that
+  /// command's. A refusal is that note's outcome alone: the notes
+  /// after it still take the action, and nothing applied before it is
+  /// undone. The views follow once, after the last note, so a batch of
+  /// any size raises one change per open view; one that applied
+  /// nothing raises nothing, as a refusal does.
+  const factory Command.actOnNotes({
+    required List<String> noteIds,
+    required NoteAction action,
+  }) = Command_ActOnNotes;
+
+  /// Empties the trash: every note standing in it when the command
+  /// runs is deleted for good — the notes the trash view shows, and
+  /// any past its days the clock has not emptied yet. No ids, as
+  /// Keep's *Empty Trash* names none: a note trashed while the
+  /// question was up goes too.
+  ///
+  /// **One transaction**: a fault deletes nothing and is the
+  /// command's refusal. Otherwise answered [`Reply::ActedOnNotes`]:
+  /// `applied` the notes deleted, in id order, and `refused` the notes
+  /// kept, each [`Failure::NoteHasUnreadChange`] by
+  /// [`Command::DeleteForever`]'s rule (ADR-0024). A note an editor
+  /// holds open is deleted, as `DeleteForever` deletes it. Each delete
+  /// goes with the next pass that reaches the server, and a restore
+  /// made elsewhere meanwhile has it refused and the note fetched
+  /// back. The views follow once.
+  const factory Command.emptyTrash() = Command_EmptyTrash;
 
   /// Moves the note between the two neighbours named, in the manual
   /// order. The neighbours are named by id and never by a rank: the
@@ -1141,9 +1175,9 @@ sealed class Failure with _$Failure {
   /// A [`Command::DeleteForever`] named a note that is not in the
   /// trash — never trashed, or restored since the shell asked, on this
   /// device or on another whose restore has been pulled. Nothing was
-  /// written and the note stands as it was. The shell tells the
-  /// person when they asked for that one note, and passes over it in
-  /// silence when it was one of a whole trash being emptied.
+  /// written and the note stands as it was. [`Command::EmptyTrash`]
+  /// never answers it: it deletes what stands in the trash when it
+  /// runs.
   const factory Failure.noteNotInTrash({required String noteId}) =
       Failure_NoteNotInTrash;
 
@@ -1152,8 +1186,9 @@ sealed class Failure with _$Failure {
   /// key it has not fetched, or by a newer build (ADR-0024). That row
   /// may be a restore, so the note is not deleted. Nothing was written,
   /// and the note stays in the trash as this device last read it until
-  /// the row applies. The shell tells the person, for one note and for
-  /// an emptied trash alike: the trash they asked to empty is not.
+  /// the row applies. [`Command::EmptyTrash`] names each note it kept
+  /// for this. The shell tells the person, for one note and for an
+  /// emptied trash alike: the trash they asked to empty is not.
   const factory Failure.noteHasUnreadChange({required String noteId}) =
       Failure_NoteHasUnreadChange;
 
@@ -1161,8 +1196,9 @@ sealed class Failure with _$Failure {
   /// an [`Command::Edit`] of any [`Operation`], [`Command::Undo`],
   /// [`Command::Redo`], [`Command::SetPinned`],
   /// [`Command::SetArchived`], [`Command::SetColour`],
-  /// [`Command::AddLabel`] or [`Command::RemoveLabel`]. Nothing was
-  /// written. Keep edits nothing in the trash; a note leaves it by
+  /// [`Command::AddLabel`] or [`Command::RemoveLabel`], alone or as the
+  /// [`NoteAction`] of a [`Command::ActOnNotes`]. Nothing was written.
+  /// Keep edits nothing in the trash; a note leaves it by
   /// [`Command::Restore`] or [`Command::DeleteForever`].
   ///
   /// A shell that locks a trashed note still meets this: a pass pulls
@@ -1705,6 +1741,25 @@ class Note {
           copyNotice == other.copyNotice;
 }
 
+@freezed
+sealed class NoteAction with _$NoteAction {
+  const NoteAction._();
+
+  const factory NoteAction.setPinned({required bool pinned}) =
+      NoteAction_SetPinned;
+  const factory NoteAction.setArchived({required bool archived}) =
+      NoteAction_SetArchived;
+
+  /// `None` clears the register, as [`Command::SetColour`]'s does.
+  const factory NoteAction.setColour({String? colour}) = NoteAction_SetColour;
+  const factory NoteAction.addLabel({required String labelId}) =
+      NoteAction_AddLabel;
+  const factory NoteAction.removeLabel({required String labelId}) =
+      NoteAction_RemoveLabel;
+  const factory NoteAction.trash() = NoteAction_Trash;
+  const factory NoteAction.restore() = NoteAction_Restore;
+}
+
 /// How the list lays its cards out: side by side, or one under another.
 ///
 /// **A choice between two, not a column count.** How many columns a grid
@@ -1712,6 +1767,26 @@ class Note {
 /// chooses is only whether the list is a grid at all — Keep's own
 /// toggle.
 enum NoteLayout { grid, list }
+
+/// One note a command over several refused, and why: the refusal its
+/// single command would have answered.
+class NoteRefusal {
+  final String noteId;
+  final Failure failure;
+
+  const NoteRefusal({required this.noteId, required this.failure});
+
+  @override
+  int get hashCode => noteId.hashCode ^ failure.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NoteRefusal &&
+          runtimeType == other.runtimeType &&
+          noteId == other.noteId &&
+          failure == other.failure;
+}
 
 /// One live note holding a picture the account refused as too large:
 /// what the sync screen names, and the number it says.
@@ -2055,6 +2130,15 @@ sealed class Reply with _$Reply {
   }) = Reply_Counted;
   const factory Reply.window({required List<Card> cards}) = Reply_Window;
   const factory Reply.noteCreated({required String noteId}) = Reply_NoteCreated;
+
+  /// What [`Command::ActOnNotes`] or [`Command::EmptyTrash`] did, note
+  /// by note. Every note sent is in exactly one of the two lists.
+  const factory Reply.actedOnNotes({
+    /// In the order sent; for an emptying, the notes deleted, in id
+    /// order.
+    required List<String> applied,
+    required List<NoteRefusal> refused,
+  }) = Reply_ActedOnNotes;
   const factory Reply.done() = Reply_Done;
 
   /// The command was taken, and its work goes on without holding the

@@ -40,8 +40,8 @@ may_depend_on:
     why: >
       A label chip and the more sheet's `Labels` open the batch bar's
       label sheet over the one note, through the one function that
-      reads and then opens it, handing it the screen's own client and a
-      run that sends each write once. The `#` picker creates a label
+      reads and then opens it, handing it the note's id and the
+      screen's own client. The `#` picker creates a label
       too, and says a refused create in the labels' own words. The
       ports are that function and those words and nothing under them;
       `labels` reaches nothing of the editor back, so the edge runs one

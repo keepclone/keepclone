@@ -23,9 +23,9 @@ lib/notes/labels/
                                 it is opened, from a selection or a
                                 note
   label_sheet_actions.dart      what the sheet sends over its ids —
-                                the read, a tap, a create — and the
-                                sentence for each refusal; the run
-                                type a host supplies
+                                the read, a tap as one ActOnNotes, a
+                                create — and the sentence for each
+                                refusal
   widgets/label_sheet.dart      the sheet: the title, the filter field,
                                 the create row, the rows as the last
                                 read answered them, the notice line

@@ -18,6 +18,9 @@ pub enum Command {}
 pub enum Operation {}
 
 #[frb(non_opaque)]
+pub enum NoteAction {}
+
+#[frb(non_opaque)]
 pub enum Mark {}
 
 #[frb(non_opaque)]

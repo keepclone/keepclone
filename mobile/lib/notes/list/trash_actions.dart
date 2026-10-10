@@ -4,7 +4,6 @@ import '../../core/core_bindings.dart' as core;
 import '../../core/core_client.dart';
 import '../../core/core_notes.dart';
 import '../../shared/shared_words.dart';
-import 'act_on_selection.dart';
 import 'open_notes_view.dart';
 
 /// What the trash sends, and the guard around it: the trash's days as
@@ -118,63 +117,45 @@ class TrashActions extends ChangeNotifier {
     }
   }
 
-  /// Asks [confirm], naming how many notes go, then sends one
-  /// `DeleteForever` per note the view holds once the question is
-  /// answered, with the view paused for the run.
+  /// Asks [confirm], naming how many notes the trash shows, then sends
+  /// one `EmptyTrash`.
   ///
-  /// The core has no command over the whole trash, so emptying it is
-  /// one command per note, composed exactly as the list's batches are
-  /// (`act_on_selection.dart`).
-  ///
-  /// **The ids are read after the answer, not before the question.** The
-  /// view is live while the question is up, so the ids are the trash the
-  /// person confirmed. A note restored after that read is the core's to
-  /// refuse, with `NoteNotInTrash`: it stays, the rest go, and nothing is
-  /// said about it — the person asked to empty the trash, and the trash
-  /// is empty. A note refused with `NoteHasUnreadChange` stays too, and
-  /// is said: it is still in the trash the person asked to empty.
-  ///
-  /// The resume is in a `finally` and runs whatever happened meanwhile:
-  /// a destination chosen during the run is opened on this same view,
-  /// and a pause left standing would keep it quiet for good.
+  /// **The core empties what stands in the trash when it runs**, and no
+  /// ids are read here: a note restored while the question was up stays
+  /// and is not mentioned, and one trashed meanwhile goes too, as Keep's
+  /// *Empty Trash* does. A note the core kept over a change this device
+  /// cannot read yet (`NoteHasUnreadChange`) is said: it is still in the
+  /// trash the person asked to empty. An emptying refused whole deleted
+  /// nothing, and says so for every note the question named.
   Future<void> emptyTrash({
     required Future<bool> Function(int count) confirm,
   }) => _once(() async {
-    final confirmed = await confirm(_view.cards.length);
+    final asked = _view.cards.length;
+    final confirmed = await confirm(asked);
     if (!confirmed || _disposed) return;
-    final noteIds = [for (final card in _view.cards) card.id];
     final BatchOutcome outcome;
-    _view.pause();
     try {
-      outcome = await actOnEach(noteIds, _core.deleteForever);
+      outcome = await _core.emptyTrash();
+    } on CoreRefused catch (refused) {
+      _tell(_sentenceForRefused([refused.failure], count: asked));
+      return;
     } on Object {
       _tell(coreIsGone);
       return;
-    } finally {
-      await _view.resume();
     }
-    final refused = _worthSaying(outcome);
-    if (refused.isNotEmpty) _tell(_sentenceForRefused(refused));
+    if (outcome.isClean) return;
+    final kept = outcome.refused.values;
+    _tell(_sentenceForRefused(kept, count: kept.length));
   });
 
-  /// The refusals a sentence is owed: every one but a note restored
-  /// since the ids were read, which stayed as the person last left it.
-  static Map<String, core.Failure> _worthSaying(BatchOutcome outcome) => {
-    for (final MapEntry(:key, :value) in outcome.refused.entries)
-      if (value is! core.Failure_NoteNotInTrash) key: value,
-  };
-
-  static String _sentenceForRefused(Map<String, core.Failure> refused) {
-    final failures = refused.values;
+  static String _sentenceForRefused(
+    Iterable<core.Failure> failures, {
+    required int count,
+  }) {
     if (failures.any((failure) => failure is core.Failure_SignedOut)) {
       return signedOut;
     }
-    final count = refused.length;
     final notes = count == 1 ? '1 note' : '$count notes';
-    final were = count == 1 ? 'was' : 'were';
-    if (failures.every((failure) => failure is core.Failure_NoSuchNote)) {
-      return '$notes $were no longer in the trash.';
-    }
     if (failures.every(
       (failure) => failure is core.Failure_NoteHasUnreadChange,
     )) {

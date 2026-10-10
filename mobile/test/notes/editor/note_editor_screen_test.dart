@@ -1194,10 +1194,13 @@ void main() {
       await tester.tap(find.widgetWithText(CheckboxListTile, 'Home'));
       await tester.pumpAndSettle();
 
-      final sent = note.client.commands.whereType<Command_AddLabel>();
-      check(sent.single.noteId).equals(_noteId);
-      check(sent.single.labelId).equals('l-home');
-      check(note.client.commands.whereType<Command_RemoveLabel>()).isEmpty();
+      check(note.client.commands.whereType<Command_ActOnNotes>()).deepEquals([
+        const Command.actOnNotes(
+          noteIds: [_noteId],
+          action: NoteAction.addLabel(labelId: 'l-home'),
+        ),
+      ]);
+      check(note.client.commands.whereType<Command_AddLabel>()).isEmpty();
     });
 
     testWidgets('the chips follow a tap while the sheet is still open', (
@@ -2043,7 +2046,10 @@ Future<void> _tapIfStillUp(WidgetTester tester, Finder control) async {
 /// Every label put on or taken off the note, whatever the answer.
 List<Command> _labelWrites(_Note note) => [
   for (final command in note.client.commands)
-    if (command is Command_AddLabel || command is Command_RemoveLabel) command,
+    if (command is Command_AddLabel ||
+        command is Command_RemoveLabel ||
+        command is Command_ActOnNotes)
+      command,
 ];
 
 /// A refusal no read cures: a record that would not read.
@@ -2552,8 +2558,36 @@ final class _Note {
           ? const Reply.refused(failure: Failure.noSuchNote(noteId: _noteId))
           : _label(labelId, on: true),
     Command_RemoveLabel(:final labelId) => _label(labelId, on: false),
+    Command_ActOnNotes(:final noteIds, :final action) => _labelBatch(
+      noteIds,
+      action,
+    ),
     _ => const Reply.done(),
   };
+
+  /// The label sheet's batch over this one note, answered as the core
+  /// answers it: applied, or refused with what a single `AddLabel` gets.
+  Reply _labelBatch(List<String> noteIds, NoteAction action) {
+    final (labelId, on) = switch (action) {
+      NoteAction_AddLabel(:final labelId) => (labelId, true),
+      NoteAction_RemoveLabel(:final labelId) => (labelId, false),
+      _ => throw StateError('the sheet sends label actions only'),
+    };
+    if (on && refusesAddLabel) {
+      return Reply.actedOnNotes(
+        applied: const [],
+        refused: [
+          for (final noteId in noteIds)
+            NoteRefusal(
+              noteId: noteId,
+              failure: Failure.noSuchNote(noteId: noteId),
+            ),
+        ],
+      );
+    }
+    _label(labelId, on: on);
+    return Reply.actedOnNotes(applied: noteIds, refused: const []);
+  }
 
   Reply _edited() {
     if (refusesTheNextEdit case final refusal?) {

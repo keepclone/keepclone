@@ -25,8 +25,6 @@ lib/notes/list/
                              range, how many pauses are standing
   selection.dart             the selected ids, and the one read of a
                              card's own pin
-  act_on_selection.dart      a batch: one command per note, and what
-                             each answered
   notes_destination.dart     a view the drawer shows: a filter and the
                              title beside it
   trash_view.dart            the trash as a destination draws it: its
@@ -76,9 +74,10 @@ What follows from that is easy to get wrong, and each is checked:
   neighbour from across the pinned boundary would land the card where
   nobody dropped it; a drag never pins or unpins either.
 
-- **A batch is one command per note.** The core has no command over a
-  set of notes, so what a batch did is composed from one reply each,
-  with the view paused for the run and drained once.
+- **A batch is one command.** `ActOnNotes` over the selected ids and
+  `EmptyTrash` over the whole trash; the core says which notes took it
+  and which refused, and raises one change per open view, so no Dart
+  code loops over notes and no batch pauses the view.
 
 What is not here: the labels screen and the label sheet (their own
 slice, `labels`), the palette and the colour sheet (`colour`), the

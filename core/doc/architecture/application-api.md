@@ -77,6 +77,13 @@ notes:
                         -> Done, or NoteInTrash
   Trash, Restore, MoveNote                    -> Done
   DeleteForever         -> Done, or NoteNotInTrash / NoteHasUnreadChange
+  ActOnNotes(note_ids, action)
+                        -> ActedOnNotes { applied, refused }: the
+                           action's single command for each note, each
+                           refusal that command's
+  EmptyTrash            -> ActedOnNotes { applied, refused }: every
+                           note in the trash, one transaction; a kept
+                           note NoteHasUnreadChange
 the editor:
   OpenNote(note_id)     -> Done
   CloseNote(note_id)    -> Done
@@ -351,7 +358,8 @@ arrives or an update. The person would see the note vanish for a
 delete the account never took. Refusing keeps it in the trash, as this
 device last read it, and the shell says why. The trash's emptying leaves
 such a note alone for the same reason ("The trash keeps a note seven
-days", below).
+days", below), and a person's `EmptyTrash` keeps it and names it with
+the same refusal.
 
 Only the quarantine counts, not a row waiting on history: that history
 is fetchable, so the server's refusal and the fetch after it bring the
@@ -635,6 +643,48 @@ when it reads  one walk of the trashed notes, kept in memory and done
 No card carries a countdown. Keep states the seven days once, in a
 banner, and puts no per-note deadline on any card.
 
+### A person's Empty trash keeps Delete forever's rules, not the clock's
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/account/notes.rs
+    - core/crates/keepclone-core/src/application/trash.rs
+```
+
+`EmptyTrash` is the trash menu's *Empty trash*: it names no ids and
+deletes every note standing in the trash when it runs — the ones the
+trash view shows, and any past their days the clock has not emptied
+yet — as Keep's *Empty Trash* does after its one question. A note
+trashed while the question was up goes too; one restored meanwhile is
+not in the trash and stays, with nothing to refuse. It shares the
+clock's walk (`Account::empty_trash` beside `sweep_trash`, one
+`checked_write`), so a fault deletes nothing and is the command's
+refusal, and each note's `DELETE` is owed to the next pass as Delete
+forever's is.
+
+The two emptyings differ on purpose, and merging them breaks one:
+
+```yaml
+                     the clock's (EmptyDueTrash)   the person's (EmptyTrash)
+which notes:         stamped before the seven      every trashed note
+                     days' start
+a note held open:    waits until it is closed      deleted, as DeleteForever
+                                                   deletes it
+a quarantined note:  waits, unnamed                kept, and named
+                                                   NoteHasUnreadChange
+answer:              Done                          ActedOnNotes { applied,
+                                                   refused }
+the trash instant:   floored after it              only marked, as any write
+                                                   marks it
+```
+
+A note held open is deleted because no phone screen can tap *Empty
+trash* while an editor is open, and leaving it would need a reason the
+shell does not have a sentence for. A quarantined note is named because
+the person asked for this emptying and is owed why the trash is not
+empty; the clock asked nobody.
+
 ### The trash's instant is named after the last emptying
 
 ```yaml
@@ -880,6 +930,42 @@ of its own (`Session::write_content`) rather than through
 `NoteWrite`: the copy review, not the note's editor, made it, and the
 pictures it moves cannot come back with an undo. Every list command
 keeps its undo behaviour.
+
+## A batch is one command over a set of notes
+
+`ActOnNotes { note_ids, action }` is what a selection's bar sends:
+the ids and one `NoteAction` — set pinned, set archived, set colour,
+add or remove a label, trash, restore — each carrying the value its
+single command carries, never a toggle. Delete forever is not one:
+nothing selects in the trash, and emptying it is `EmptyTrash`. The
+single-note commands stay, for the editor and a card's own buttons.
+
+```yaml
+every note attempted:   whatever the one before it answered. A
+                        refusal is that note's outcome; the notes after
+                        it still take the action
+each its own write:     the action's single command, sent through
+                        write(), so the trash check (NoteInTrash) and
+                        every refusal are that command's, and a note an
+                        editor holds open is written through its session
+                        as above. Nothing applied is undone by a later
+                        refusal
+one answer:             ActedOnNotes { applied, refused }: applied in
+                        the order sent, refused as NoteRefusal
+                        { note_id, failure }. Every id sent is in
+                        exactly one of the two
+the views follow once:  after the last note, one ViewChanged per open
+                        view whatever the batch's size; a NoteChanged
+                        for each applied note an editor holds open
+nothing applied:        no event, as a refusal raises none
+```
+
+What a mixed selection pins (pin unless every note is pinned), the
+question before a trash, the undo and which notes the selection holds
+afterwards stay the shell's: they are the screen's, and read off cards
+it already holds. One transaction for the whole batch was not taken:
+the per-note write path goes through an open session where there is
+one, so a batch is a set of independent writes.
 
 ## Why `CreateNote` leaves the note closed
 

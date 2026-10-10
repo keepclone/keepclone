@@ -31,7 +31,8 @@
 //!            kept
 //! settings   the account's settings and this device's, typed
 //! trash      the trash emptied on the core's clock: the instant on the
-//!            schedule, and the emptying at it and at a start
+//!            schedule, and the emptying at it and at a start; and the
+//!            Empty trash a person asks for
 //! labels     the label commands
 //! devices    the devices on the account, their names and a revocation
 //! lifecycle  the lifecycle commands an open account answers: the
@@ -95,11 +96,12 @@ pub use messages::{
     CardAttachment, CardCopyNotice, CardPreview, CarriedLabel, ChecklistRow,
     Command, CopyNotice, CoreEvent, Delivery, Device, DeviceSettings, Failure,
     Heading, Health, HeldRow, HoldReason, Label, LabelCoverage, LifecycleEvent,
-    Line, LogLevel, Loudness, Mark, NoAccountCause, Note, NoteLayout,
-    NoteWithPicturesTooLarge, Notice, NoticeCause, Operation, Origin,
-    PassEnded, PassOutcome, Phase, PreviewLine, PreviewRun, QuarantinedRow,
-    RecordKind, Remedy, Reply, RowKind, Schedule, ServerDescription, Settings,
-    Severity, Span, Status, Transfer, ViewFilter, ViewSort,
+    Line, LogLevel, Loudness, Mark, NoAccountCause, Note, NoteAction,
+    NoteLayout, NoteRefusal, NoteWithPicturesTooLarge, Notice, NoticeCause,
+    Operation, Origin, PassEnded, PassOutcome, Phase, PreviewLine, PreviewRun,
+    QuarantinedRow, RecordKind, Remedy, Reply, RowKind, Schedule,
+    ServerDescription, Settings, Severity, Span, Status, Transfer, ViewFilter,
+    ViewSort,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use session::Session;
@@ -258,7 +260,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// **A view follows a local command without being reopened**, which
     /// is what makes the shell's list the core's answer rather than a
     /// copy it has to remember to refresh. A refusal moved nothing, so
-    /// nothing is reprojected and no event is raised.
+    /// nothing is reprojected and no event is raised; nor for a command
+    /// over several notes that applied to none.
     ///
     /// A write that let go of the picture the transfer is uploading
     /// cancels that pass, and its end is the last event
@@ -268,13 +271,18 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         command_id: u32,
         command: Command,
     ) -> (Reply, Vec<CoreEvent>) {
-        let written = self.notes_written(&command);
+        let named = self.notes_written(&command);
         let labelling = labels::moves_the_labels(&command);
         let moves_the_trash = trash::may_move_the_trash(&command);
         let reply = self.write(command);
-        if matches!(reply, Reply::Refused { .. }) {
-            return (reply, Vec::new());
-        }
+        let written = match &reply {
+            Reply::Refused { .. } => return (reply, Vec::new()),
+            Reply::ActedOnNotes { applied, .. } if applied.is_empty() => {
+                return (reply, Vec::new());
+            }
+            Reply::ActedOnNotes { applied, .. } => applied.clone(),
+            _ => named,
+        };
         if moves_the_trash {
             self.trash_due_may_move();
         }
@@ -306,7 +314,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// names and then the copy. The notice is read before the write,
     /// which ends it. A kept note writes the copy alone. An
     /// acknowledgement writes no note, but the copy's read loses its
-    /// [`Note::copy_notice`], so an editor open on it hears so.
+    /// [`Note::copy_notice`], so an editor open on it hears so. A
+    /// command over several notes names none here: the notes it applied
+    /// to are read from its answer.
     fn notes_written(&mut self, command: &Command) -> Vec<String> {
         match command {
             Command::KeepCopyContent { copy_id } => {
@@ -569,6 +579,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 self.write_meta(&note_id, MetaKey::TrashedAt, None)
             }
             Command::DeleteForever { note_id } => self.delete_forever(&note_id),
+            Command::ActOnNotes { note_ids, action } => {
+                self.act_on_notes(note_ids, &action)
+            }
+            Command::EmptyTrash => self.empty_trash(),
             Command::MoveNote {
                 note_id,
                 previous_note_id,
@@ -1017,6 +1031,8 @@ fn moves_the_account(command: &Command) -> bool {
             | Command::Trash { .. }
             | Command::Restore { .. }
             | Command::DeleteForever { .. }
+            | Command::ActOnNotes { .. }
+            | Command::EmptyTrash
             | Command::MoveNote { .. }
             | Command::Edit { .. }
             | Command::Undo { .. }

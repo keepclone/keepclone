@@ -2,25 +2,30 @@
   "about": [
     "The trash walk: a note made and titled, trashed from the list, seen",
     "in the trash view and opened there, then restored to the notes.",
+    "Then a second note, both trashed from a selection in one command,",
+    "the first restored from its card, and the trash emptied in one",
+    "command, which deletes the second. The views are in the manual",
+    "order because every step runs in one second: by last edit, two",
+    "notes tie and stand in the order of their random ids.",
     "Holes, command ids and step names are as typing.json says."
   ],
-  "holes": ["view", "trash", "note"],
+  "holes": ["view", "trash", "note", "second"],
   "steps": [
     {
-      "what": "the list opens a view over the live notes, newest first",
+      "what": "the list opens a view over the live notes, in the manual order",
       "command": {
         "type": "openView",
-        "sort": { "type": "lastEdited", "oldestFirst": false },
+        "sort": { "type": "manual" },
         "filter": { "type": "notes" }
       },
       "reply": { "type": "viewOpened", "viewId": "$view" },
       "events": []
     },
     {
-      "what": "the trash screen opens a view over the trash",
+      "what": "the trash screen opens a view over the trash, in the same order",
       "command": {
         "type": "openView",
-        "sort": { "type": "lastEdited", "oldestFirst": false },
+        "sort": { "type": "manual" },
         "filter": { "type": "trash" }
       },
       "reply": { "type": "viewOpened", "viewId": "$trash" },
@@ -248,6 +253,113 @@
       "reply": {
         "type": "counted",
         "count": 0,
+        "pinnedCount": 0,
+        "archivedCount": 0
+      },
+      "events": []
+    },
+    {
+      "what": "a second note, and the notes view hears about it",
+      "command": { "type": "createNote" },
+      "reply": { "type": "noteCreated", "noteId": "$second" },
+      "events": [
+        {
+          "type": "viewChanged",
+          "viewId": "$view",
+          "from": 0,
+          "to": 2,
+          "origin": { "type": "local", "commandId": 16 }
+        }
+      ]
+    },
+    {
+      "what": "the list trashes both from a selection, in one command, and each view hears of it once",
+      "command": {
+        "type": "actOnNotes",
+        "noteIds": ["$note", "$second"],
+        "action": { "type": "trash" }
+      },
+      "reply": {
+        "type": "actedOnNotes",
+        "applied": ["$note", "$second"],
+        "refused": []
+      },
+      "events": [
+        {
+          "type": "viewChanged",
+          "viewId": "$view",
+          "from": 0,
+          "to": 2,
+          "origin": { "type": "local", "commandId": 17 }
+        },
+        {
+          "type": "viewChanged",
+          "viewId": "$trash",
+          "from": 0,
+          "to": 2,
+          "origin": { "type": "local", "commandId": 17 }
+        },
+        { "type": "statusChanged" }
+      ]
+    },
+    {
+      "what": "the trash screen restores the first from its card",
+      "command": { "type": "restore", "noteId": "$note" },
+      "reply": { "type": "done" },
+      "events": [
+        {
+          "type": "viewChanged",
+          "viewId": "$view",
+          "from": 0,
+          "to": 1,
+          "origin": { "type": "local", "commandId": 18 }
+        },
+        {
+          "type": "viewChanged",
+          "viewId": "$trash",
+          "from": 1,
+          "to": 2,
+          "origin": { "type": "local", "commandId": 18 }
+        }
+      ]
+    },
+    {
+      "what": "the trash screen empties the trash, in one command",
+      "name": "emptiedTrash",
+      "command": { "type": "emptyTrash" },
+      "reply": {
+        "type": "actedOnNotes",
+        "applied": ["$second"],
+        "refused": []
+      },
+      "events": [
+        {
+          "type": "viewChanged",
+          "viewId": "$trash",
+          "from": 0,
+          "to": 1,
+          "origin": { "type": "local", "commandId": 19 }
+        },
+        { "type": "statusChanged" }
+      ]
+    },
+    {
+      "what": "the trash view is empty again",
+      "command": { "type": "viewCount", "viewId": "$trash" },
+      "reply": {
+        "type": "counted",
+        "count": 0,
+        "pinnedCount": 0,
+        "archivedCount": 0
+      },
+      "events": []
+    },
+    {
+      "what": "the notes view holds the first note alone",
+      "command": { "type": "viewCount", "viewId": "$view" },
+      "reply": {
+        "type": "counted",
+        "count": 1,
         "pinnedCount": 0,
         "archivedCount": 0
       },

@@ -48,18 +48,12 @@ Future<FakeCoreClient> _open(
         matching[query] ?? const [],
         labels,
       ),
-      _ => const Reply.done(),
+      _ => FakeCoreClient.plainly(command),
     },
   );
   final actions = LabelSheetActions(
     core: over?.call(core) ?? core,
     noteIds: noteIds,
-    run: (noteIds, act) async {
-      for (final noteId in noteIds) {
-        await act(noteId);
-      }
-      return const {};
-    },
   );
   await tester.pumpWidget(
     MaterialApp(
@@ -282,7 +276,9 @@ void main() {
     await tester.tap(find.text('Ideas'));
     await tester.pumpAndSettle();
 
-    check(core.commands.whereType<Command_AddLabel>()).length.equals(2);
+    check(
+      core.commands.whereType<Command_ActOnNotes>().single.noteIds,
+    ).deepEquals(['a', 'b']);
     check(_valueOf(tester, 'Ideas')).equals(false);
   });
 }

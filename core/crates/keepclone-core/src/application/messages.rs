@@ -90,6 +90,38 @@ pub enum Command {
     DeleteForever {
         note_id: String,
     },
+    /// One action over every note named: what a selection's bar sends.
+    /// Answered [`Reply::ActedOnNotes`], which names each note as
+    /// applied or refused with the reason.
+    ///
+    /// **Every note is attempted, whatever the one before it
+    /// answered**, each as its own write through the path its single
+    /// command takes, so the trash check and every refusal are that
+    /// command's. A refusal is that note's outcome alone: the notes
+    /// after it still take the action, and nothing applied before it is
+    /// undone. The views follow once, after the last note, so a batch of
+    /// any size raises one change per open view; one that applied
+    /// nothing raises nothing, as a refusal does.
+    ActOnNotes {
+        note_ids: Vec<String>,
+        action: NoteAction,
+    },
+    /// Empties the trash: every note standing in it when the command
+    /// runs is deleted for good — the notes the trash view shows, and
+    /// any past its days the clock has not emptied yet. No ids, as
+    /// Keep's *Empty Trash* names none: a note trashed while the
+    /// question was up goes too.
+    ///
+    /// **One transaction**: a fault deletes nothing and is the
+    /// command's refusal. Otherwise answered [`Reply::ActedOnNotes`]:
+    /// `applied` the notes deleted, in id order, and `refused` the notes
+    /// kept, each [`Failure::NoteHasUnreadChange`] by
+    /// [`Command::DeleteForever`]'s rule (ADR-0024). A note an editor
+    /// holds open is deleted, as `DeleteForever` deletes it. Each delete
+    /// goes with the next pass that reaches the server, and a restore
+    /// made elsewhere meanwhile has it refused and the note fetched
+    /// back. The views follow once.
+    EmptyTrash,
     /// Moves the note between the two neighbours named, in the manual
     /// order. The neighbours are named by id and never by a rank: the
     /// shell holds no rank, and the core computes one between what those
@@ -616,6 +648,45 @@ pub enum Operation {
     },
 }
 
+/// What [`Command::ActOnNotes`] does to each note it names: the actions
+/// a selection's bar offers, each carrying the value its single command
+/// carries and never a toggle.
+///
+/// Delete forever is not one: nothing selects in the trash, and
+/// emptying it is [`Command::EmptyTrash`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(rename_all_fields = "camelCase")]
+pub enum NoteAction {
+    SetPinned {
+        pinned: bool,
+    },
+    SetArchived {
+        archived: bool,
+    },
+    /// `None` clears the register, as [`Command::SetColour`]'s does.
+    SetColour {
+        colour: Option<String>,
+    },
+    AddLabel {
+        label_id: String,
+    },
+    RemoveLabel {
+        label_id: String,
+    },
+    Trash,
+    Restore,
+}
+
+/// One note a command over several refused, and why: the refusal its
+/// single command would have answered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteRefusal {
+    pub note_id: String,
+    pub failure: Failure,
+}
+
 /// The three marks the toolbar makes. The document's own enum is not
 /// importable here, for the reason this module's header gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -650,6 +721,14 @@ pub enum Reply {
     },
     NoteCreated {
         note_id: String,
+    },
+    /// What [`Command::ActOnNotes`] or [`Command::EmptyTrash`] did, note
+    /// by note. Every note sent is in exactly one of the two lists.
+    ActedOnNotes {
+        /// In the order sent; for an emptying, the notes deleted, in id
+        /// order.
+        applied: Vec<String>,
+        refused: Vec<NoteRefusal>,
     },
     Done,
     /// The command was taken, and its work goes on without holding the
@@ -843,9 +922,9 @@ pub enum Failure {
     /// A [`Command::DeleteForever`] named a note that is not in the
     /// trash — never trashed, or restored since the shell asked, on this
     /// device or on another whose restore has been pulled. Nothing was
-    /// written and the note stands as it was. The shell tells the
-    /// person when they asked for that one note, and passes over it in
-    /// silence when it was one of a whole trash being emptied.
+    /// written and the note stands as it was. [`Command::EmptyTrash`]
+    /// never answers it: it deletes what stands in the trash when it
+    /// runs.
     NoteNotInTrash {
         note_id: String,
     },
@@ -854,8 +933,9 @@ pub enum Failure {
     /// key it has not fetched, or by a newer build (ADR-0024). That row
     /// may be a restore, so the note is not deleted. Nothing was written,
     /// and the note stays in the trash as this device last read it until
-    /// the row applies. The shell tells the person, for one note and for
-    /// an emptied trash alike: the trash they asked to empty is not.
+    /// the row applies. [`Command::EmptyTrash`] names each note it kept
+    /// for this. The shell tells the person, for one note and for an
+    /// emptied trash alike: the trash they asked to empty is not.
     NoteHasUnreadChange {
         note_id: String,
     },
@@ -863,8 +943,9 @@ pub enum Failure {
     /// an [`Command::Edit`] of any [`Operation`], [`Command::Undo`],
     /// [`Command::Redo`], [`Command::SetPinned`],
     /// [`Command::SetArchived`], [`Command::SetColour`],
-    /// [`Command::AddLabel`] or [`Command::RemoveLabel`]. Nothing was
-    /// written. Keep edits nothing in the trash; a note leaves it by
+    /// [`Command::AddLabel`] or [`Command::RemoveLabel`], alone or as the
+    /// [`NoteAction`] of a [`Command::ActOnNotes`]. Nothing was written.
+    /// Keep edits nothing in the trash; a note leaves it by
     /// [`Command::Restore`] or [`Command::DeleteForever`].
     ///
     /// A shell that locks a trashed note still meets this: a pass pulls

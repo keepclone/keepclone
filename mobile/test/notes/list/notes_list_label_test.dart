@@ -73,17 +73,49 @@ final class _Keep {
     ),
     Command_LabelsCarried(:final noteIds) => _carried(noteIds),
     Command_LabelsMatching(:final query) => _matching(query),
-    Command_AddLabel(:final noteId, :final labelId) => _write(
-      noteId,
-      (held) => held.add(labelId),
-    ),
-    Command_RemoveLabel(:final noteId, :final labelId) => _write(
-      noteId,
-      (held) => held.remove(labelId),
+    Command_ActOnNotes(:final noteIds, :final action) => _actOn(
+      noteIds,
+      action,
     ),
     Command_CreateLabel(:final name) => _create(name),
     _ => const Reply.done(),
   };
+
+  /// The core's batch over the label actions: every note attempted, and
+  /// one `ViewChanged` for the lot when any note took it.
+  Reply _actOn(List<String> noteIds, NoteAction action) {
+    if (gone) throw StateError('the core is gone');
+    final applied = <String>[];
+    final refused = <NoteRefusal>[];
+    for (final noteId in noteIds) {
+      if (refusing.contains(noteId)) {
+        final failure = Failure.noSuchNote(noteId: noteId);
+        refused.add(NoteRefusal(noteId: noteId, failure: failure));
+        continue;
+      }
+      final held = carrying[noteId]!;
+      switch (action) {
+        case NoteAction_AddLabel(:final labelId):
+          held.add(labelId);
+        case NoteAction_RemoveLabel(:final labelId):
+          held.remove(labelId);
+        default:
+          throw StateError('the sheet sends label actions only');
+      }
+      applied.add(noteId);
+    }
+    if (applied.isNotEmpty) {
+      core.raisesNext.add(
+        CoreEvent.viewChanged(
+          viewId: 'view-1',
+          from: 0,
+          to: carrying.length,
+          origin: const Origin.local(commandId: 1),
+        ),
+      );
+    }
+    return Reply.actedOnNotes(applied: applied, refused: refused);
+  }
 
   Reply _carried(List<String> noteIds) {
     if (refusingTheRead) {
@@ -118,23 +150,6 @@ final class _Keep {
         : LabelCoverage.some;
   }
 
-  Reply _write(String noteId, void Function(Set<String> held) change) {
-    if (gone) throw StateError('the core is gone');
-    if (refusing.contains(noteId)) {
-      return Reply.refused(failure: Failure.noSuchNote(noteId: noteId));
-    }
-    change(carrying[noteId]!);
-    core.raisesNext.add(
-      CoreEvent.viewChanged(
-        viewId: 'view-1',
-        from: 0,
-        to: carrying.length,
-        origin: const Origin.local(commandId: 1),
-      ),
-    );
-    return const Reply.done();
-  }
-
   Reply _create(String name) {
     if (inUse.contains(name)) {
       return Reply.refused(
@@ -161,6 +176,10 @@ final class _Keep {
 
   List<T> sentSince<T extends Command>(int from) =>
       core.commands.skip(from).whereType<T>().toList();
+
+  /// The one batch sent since [from].
+  Command_ActOnNotes batchSince(int from) =>
+      sentSince<Command_ActOnNotes>(from).single;
 
   /// Another device's write: raised now, with no command under it.
   void changedElsewhere() => core.raise(
@@ -276,17 +295,18 @@ void main() {
 
     var from = keep.core.commands.length;
     await _tapRow(tester, 'Work');
-    final removed = keep.sentSince<Command_RemoveLabel>(from);
-    check(removed.map((c) => c.noteId)).unorderedEquals(['a', 'b', 'c']);
-    check(removed.every((c) => c.labelId == 'l-work')).isTrue();
+    final removed = keep.batchSince(from);
+    check(removed.noteIds).unorderedEquals(['a', 'b', 'c']);
+    check(
+      removed.action,
+    ).equals(const NoteAction.removeLabel(labelId: 'l-work'));
 
     for (final (name, labelId) in [('Home', 'l-home'), ('Ideas', 'l-ideas')]) {
       from = keep.core.commands.length;
       await _tapRow(tester, name);
-      final added = keep.sentSince<Command_AddLabel>(from);
-      check(added.map((c) => c.noteId)).unorderedEquals(['a', 'b', 'c']);
-      check(added.every((c) => c.labelId == labelId)).isTrue();
-      check(keep.sentSince<Command_RemoveLabel>(from)).isEmpty();
+      final added = keep.batchSince(from);
+      check(added.noteIds).unorderedEquals(['a', 'b', 'c']);
+      check(added.action).equals(NoteAction.addLabel(labelId: labelId));
     }
     check(_markOf(tester, 'Home')).equals(true);
     check(_markOf(tester, 'Work')).equals(false);
@@ -326,16 +346,13 @@ void main() {
     final from = keep.core.commands.length;
     await _tapRow(tester, 'Ideas');
 
-    check(
-      keep.sentSince<Command_AddLabel>(from).map((c) => c.noteId),
-    ).unorderedEquals(['a', 'b', 'c']);
+    check(keep.batchSince(from).noteIds).unorderedEquals(['a', 'b', 'c']);
     check(_markOf(tester, 'Ideas')).equals(true);
     expect(find.text('1 note could not be labelled. Try again.'), findsNothing);
   });
 
-  testWidgets('a tap is one run with the view paused, drained once', (
-    tester,
-  ) async {
+  testWidgets('a tap is one batch, no command per note, and the list '
+      'redraws once', (tester) async {
     final keep = _threeNotes();
     await _pump(tester, keep.core);
     await _openOver(tester, ['a', 'b', 'c']);
@@ -343,7 +360,8 @@ void main() {
 
     await _tapRow(tester, 'Ideas');
 
-    check(keep.sentSince<Command_AddLabel>(from)).length.equals(3);
+    check(keep.sentSince<Command_ActOnNotes>(from)).length.equals(1);
+    check(keep.sentSince<Command_AddLabel>(from)).isEmpty();
     check(keep.sentSince<Command_ViewCount>(from)).length.equals(1);
     check(keep.sentSince<Command_ViewWindow>(from)).length.equals(1);
   });
@@ -352,7 +370,7 @@ void main() {
     final keep = _threeNotes();
     final core = WithholdingCore(
       keep.core,
-      withholds: (command) => command is Command_AddLabel,
+      withholds: (command) => command is Command_ActOnNotes,
     );
     await _pump(tester, core);
     await _openOver(tester, ['a', 'b', 'c']);
@@ -369,8 +387,8 @@ void main() {
 
     final sent = keep.core.commands.skip(from).toList();
     check(
-      sent.whereType<Command_AddLabel>().map((c) => c.labelId),
-    ).deepEquals(['l-ideas']);
+      sent.whereType<Command_ActOnNotes>().map((c) => c.action),
+    ).deepEquals([const NoteAction.addLabel(labelId: 'l-ideas')]);
     check(sent.whereType<Command_CreateLabel>()).isEmpty();
     core.release();
     await tester.enterText(_field, '');
@@ -417,10 +435,12 @@ void main() {
 
     final sent = keep.core.commands.skip(from).toList();
     check(sent.whereType<Command_CreateLabel>().single.name).equals(' Errands');
+    final batch = sent.whereType<Command_ActOnNotes>().single;
+    check(batch.noteIds).unorderedEquals(['a', 'b']);
+    check(batch.action).equals(const NoteAction.addLabel(labelId: 'l-new'));
     check(
-      sent.whereType<Command_AddLabel>().map((c) => (c.noteId, c.labelId)),
-    ).unorderedEquals([('a', 'l-new'), ('b', 'l-new')]);
-    check(sent.last).isA<Command_LabelsCarried>();
+      sent.lastIndexWhere((command) => command is Command_LabelsCarried),
+    ).isGreaterThan(sent.indexOf(batch));
     check(_fieldText(tester)).equals('');
     check(_markOf(tester, ' Errands')).equals(true);
   });
@@ -441,7 +461,7 @@ void main() {
 
       final sent = keep.core.commands.skip(from).toList();
       check(sent.whereType<Command_CreateLabel>().single.name).equals(typed);
-      check(sent.whereType<Command_AddLabel>()).isEmpty();
+      check(sent.whereType<Command_ActOnNotes>()).isEmpty();
       expect(_inSheet(find.text('"$typed" already exists')), findsOneWidget);
       check(_fieldText(tester)).equals(typed);
     }
@@ -490,8 +510,8 @@ void main() {
     await _tapRow(tester, 'Ideas');
 
     check(
-      keep.sentSince<Command_AddLabel>(from).map((c) => c.labelId).toSet(),
-    ).deepEquals({'l-ideas'});
+      keep.batchSince(from).action,
+    ).equals(const NoteAction.addLabel(labelId: 'l-ideas'));
   });
 
   testWidgets('after a refused tap the list is drawn again when the view '
@@ -532,7 +552,7 @@ void main() {
     final keep = _threeNotes();
     final core = WithholdingCore(
       keep.core,
-      withholds: (command) => command is Command_AddLabel,
+      withholds: (command) => command is Command_ActOnNotes,
     );
     await _pump(tester, core);
     await _openOver(tester, ['a', 'b', 'c']);

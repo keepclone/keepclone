@@ -6,18 +6,6 @@ import '../../core/core_notes.dart';
 import '../../shared/shared_words.dart';
 import 'label_words.dart';
 
-/// Sends `act` once per note in `noteIds`, every note attempted, and
-/// answers the ones the core refused with the reason it gave. Throws
-/// when the core answered nothing at all.
-///
-/// The host supplies it, because a run is the host's to shape: the
-/// notes list pauses its view around it, so the writes redraw once.
-typedef RunOverNotes =
-    Future<Map<String, Failure>> Function(
-      List<String> noteIds,
-      Future<void> Function(String noteId) act,
-    );
-
 /// What a tap or a create left: the marks to draw, the sentence to say,
 /// and whether what was typed is spent.
 @immutable
@@ -43,17 +31,13 @@ final class LabelSheetAnswer {
 /// answered before: a note that refused one tap is asked again on the
 /// next. Nothing here counts a mark, compares a name or keeps a label
 /// set: every mark is `LabelsCarried`'s, read again after each write.
+/// A tap is one `ActOnNotes` over every id, whoever opened the sheet.
 final class LabelSheetActions {
-  LabelSheetActions({
-    required CoreClient core,
-    required List<String> noteIds,
-    required RunOverNotes run,
-  }) : _core = core,
-       noteIds = List.unmodifiable(noteIds),
-       _run = run;
+  LabelSheetActions({required CoreClient core, required List<String> noteIds})
+    : _core = core,
+      noteIds = List.unmodifiable(noteIds);
 
   final CoreClient _core;
-  final RunOverNotes _run;
 
   final List<String> noteIds;
 
@@ -104,13 +88,11 @@ final class LabelSheetActions {
     required String done,
   }) async {
     final Map<String, Failure> refused;
+    final action = removing
+        ? NoteAction.removeLabel(labelId: labelId)
+        : NoteAction.addLabel(labelId: labelId);
     try {
-      refused = await _run(
-        noteIds,
-        (noteId) => removing
-            ? _core.removeLabel(noteId: noteId, labelId: labelId)
-            : _core.addLabel(noteId: noteId, labelId: labelId),
-      );
+      refused = (await _core.actOnNotes(noteIds, action)).refused;
     } on Object {
       return const LabelSheetAnswer(sentence: coreIsGone);
     }

@@ -955,18 +955,33 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         let cutoff = trash_window_start(self.seconds());
         let open_notes = &self.open_notes;
         self.engine.checked_write(|checked| {
-            let mut swept = Vec::new();
-            for (note_id, note) in checked.notes()? {
-                if open_notes.contains_key(&note_id)
-                    || !trashed_before(&note, cutoff)
-                    || checked.is_quarantined(&note_id)?
-                {
-                    continue;
-                }
-                checked.delete_record(&note_id)?;
-                swept.push(note_id);
-            }
-            Ok(swept)
+            let takes = |note_id: &str, note: &Note| {
+                !open_notes.contains_key(note_id)
+                    && trashed_before(note, cutoff)
+            };
+            Ok(delete_trashed(checked, takes)?.deleted)
+        })
+    }
+
+    /// Deletes for good every note standing in the trash, whatever its
+    /// days, as [`Self::delete_forever`] deletes one: what a person's
+    /// *Empty trash* asks for. Answers the notes deleted and the notes
+    /// kept, each in id order.
+    ///
+    /// **One transaction** ([`SyncEngine::checked_write`]): a fault
+    /// deletes nothing, and a restore a pass lands is read here or lands
+    /// after, never between a stamp's read and its delete.
+    ///
+    /// **Delete forever's rules, not the sweep's.** A note the
+    /// quarantine holds a row of is kept (ADR-0024), because that row
+    /// may be a restore; a note a session holds open is deleted, as one
+    /// Delete forever deletes it.
+    ///
+    /// [`SyncEngine::checked_write`]: keepclone_sync::SyncEngine::checked_write
+    pub(crate) fn empty_trash(&mut self) -> Result<EmptiedTrash, AccountError> {
+        self.engine.checked_write(|checked| {
+            let takes = |_: &str, note: &Note| trash_stamp(note).is_some();
+            Ok(delete_trashed(checked, takes)?)
         })
     }
 
@@ -1037,6 +1052,37 @@ fn trash_stamp(note: &Note) -> Option<Timestamp> {
 /// Whether the note stands in the trash with a stamp older than `cutoff`.
 fn trashed_before(note: &Note, cutoff: Timestamp) -> bool {
     trash_stamp(note).is_some_and(|at| at < cutoff)
+}
+
+/// What an emptying of the trash did, each list in id order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EmptiedTrash {
+    pub deleted: Vec<String>,
+    /// Taken by the emptying and kept: the quarantine holds a row of
+    /// each, which may be a restore (ADR-0024).
+    pub kept: Vec<String>,
+}
+
+/// The walk the sweep and an emptying share, inside their transaction:
+/// every note `takes` picks is deleted, unless the quarantine holds a
+/// row of it, and is then kept.
+fn delete_trashed(
+    checked: &mut CheckedWrite<'_>,
+    takes: impl Fn(&str, &Note) -> bool,
+) -> Result<EmptiedTrash, keepclone_sync::SyncError> {
+    let mut emptied = EmptiedTrash::default();
+    for (note_id, note) in checked.notes()? {
+        if !takes(&note_id, &note) {
+            continue;
+        }
+        if checked.is_quarantined(&note_id)? {
+            emptied.kept.push(note_id);
+            continue;
+        }
+        checked.delete_record(&note_id)?;
+        emptied.deleted.push(note_id);
+    }
+    Ok(emptied)
 }
 
 /// Where a move landed.

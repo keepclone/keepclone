@@ -75,9 +75,9 @@ may_depend_on:
       label` push the labels screen, which is what a route is; the
       port is the screen and nothing under it. The batch bar's `Label`
       opens the label sheet over the selection through the one
-      function that reads and then opens it, handing it a run that
-      pauses the view. Neither reaches anything of the list's back, so
-      the edge runs one way.
+      function that reads and then opens it, handing it the selected
+      ids and the list's own client. Neither reaches anything of the
+      list's back, so the edge runs one way.
 
   - slice: pictures
     via:

@@ -181,6 +181,11 @@ Command _command(Map<String, Object?> it) => switch (_tag(it)) {
   ),
   'trash' => Command.trash(noteId: _string(it, 'noteId')),
   'restore' => Command.restore(noteId: _string(it, 'noteId')),
+  'actOnNotes' => Command.actOnNotes(
+    noteIds: _strings(it, 'noteIds').map(_hole).toList(growable: false),
+    action: _noteAction(it['action']! as Map<String, Object?>),
+  ),
+  'emptyTrash' => const Command.emptyTrash(),
   'addLabel' => Command.addLabel(
     noteId: _string(it, 'noteId'),
     labelId: _string(it, 'labelId'),
@@ -209,6 +214,10 @@ Reply _reply(Map<String, Object?> it) => switch (_tag(it)) {
     cards: _objects(it, 'cards').map(_card).toList(growable: false),
   ),
   'noteCreated' => Reply.noteCreated(noteId: _string(it, 'noteId')),
+  'actedOnNotes' => Reply.actedOnNotes(
+    applied: _strings(it, 'applied').map(_hole).toList(growable: false),
+    refused: _objects(it, 'refused').map(_noteRefusal).toList(growable: false),
+  ),
   'noteRead' => Reply.noteRead(
     note: _note(it['note']! as Map<String, Object?>),
   ),
@@ -333,6 +342,15 @@ Operation _operation(Map<String, Object?> it) => switch (_tag(it)) {
   'indent' => Operation.indent(line: _int(it, 'line')),
   final tag => _unknown('Operation', tag),
 };
+
+NoteAction _noteAction(Map<String, Object?> it) => switch (_tag(it)) {
+  'trash' => const NoteAction.trash(),
+  final tag => _unknown('NoteAction', tag),
+};
+
+/// No walk refuses a note of a batch yet, so no `Failure` is read here.
+NoteRefusal _noteRefusal(Map<String, Object?> it) =>
+    throw UnimplementedError('a NoteRefusal is in a walk and not here');
 
 Mark _mark(Map<String, Object?> it) => switch (_tag(it)) {
   'bold' => Mark.bold,

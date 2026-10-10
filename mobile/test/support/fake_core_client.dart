@@ -17,7 +17,7 @@ import 'golden_path.dart';
 /// is the same code here as over the bridge.
 final class FakeCoreClient implements CoreClient {
   FakeCoreClient({Reply Function(Command command)? answering})
-    : _answer = answering ?? _alwaysDone,
+    : _answer = answering ?? plainly,
       _script = null;
 
   /// The core as one walk under
@@ -31,9 +31,7 @@ final class FakeCoreClient implements CoreClient {
   /// a screen that drives the walk differently is not driving the walk
   /// the core's own test proved. A screen that sends in an order of its
   /// own answers with [GoldenPath.reply] instead.
-  FakeCoreClient.replaying(GoldenPath walk)
-    : _answer = _alwaysDone,
-      _script = walk;
+  FakeCoreClient.replaying(GoldenPath walk) : _answer = plainly, _script = walk;
 
   final Reply Function(Command command) _answer;
   final GoldenPath? _script;
@@ -120,5 +118,16 @@ final class FakeCoreClient implements CoreClient {
 
   Future<void> close() => _raised.close();
 
-  static Reply _alwaysDone(Command command) => const Reply.done();
+  /// What the core answers a command that goes through: a batch applied
+  /// to every note it named, an emptying that found the trash empty,
+  /// and `done` for everything else. A test answering a few commands of
+  /// its own falls back on this for the rest.
+  static Reply plainly(Command command) => switch (command) {
+    Command_ActOnNotes(:final noteIds) => Reply.actedOnNotes(
+      applied: noteIds,
+      refused: const [],
+    ),
+    Command_EmptyTrash() => const Reply.actedOnNotes(applied: [], refused: []),
+    _ => const Reply.done(),
+  };
 }

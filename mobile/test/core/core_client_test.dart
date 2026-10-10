@@ -440,6 +440,75 @@ void main() {
 
     await check(core.labelsMatching('zur')).throws<CoreAnsweredOtherwise>();
   });
+
+  test('a batch is one command, and its answer names each note applied or '
+      'refused', () async {
+    const gone = Failure.noSuchNote(noteId: 'note-2');
+    final core = FakeCoreClient(
+      answering: (_) => const Reply.actedOnNotes(
+        applied: ['note-1', 'note-3'],
+        refused: [NoteRefusal(noteId: 'note-2', failure: gone)],
+      ),
+    );
+
+    final outcome = await core.actOnNotes([
+      'note-1',
+      'note-2',
+      'note-3',
+    ], const NoteAction.trash());
+
+    check(core.commands).deepEquals([
+      const Command.actOnNotes(
+        noteIds: ['note-1', 'note-2', 'note-3'],
+        action: NoteAction.trash(),
+      ),
+    ]);
+    check(outcome.applied).deepEquals(['note-1', 'note-3']);
+    check(outcome.refused).deepEquals({'note-2': gone});
+  });
+
+  test('a batch refused whole is every note it named refused with that '
+      'failure', () async {
+    final core = FakeCoreClient(
+      answering: (_) => const Reply.refused(failure: Failure.accountNotOpen()),
+    );
+
+    final outcome = await core.actOnNotes([
+      'note-1',
+      'note-2',
+    ], const NoteAction.setPinned(pinned: true));
+
+    check(outcome.applied).isEmpty();
+    check(outcome.refused).deepEquals({
+      'note-1': const Failure.accountNotOpen(),
+      'note-2': const Failure.accountNotOpen(),
+    });
+  });
+
+  test('an emptying answers the notes deleted and the notes kept', () async {
+    const unread = Failure.noteHasUnreadChange(noteId: 'note-2');
+    final core = FakeCoreClient(
+      answering: (_) => const Reply.actedOnNotes(
+        applied: ['note-1'],
+        refused: [NoteRefusal(noteId: 'note-2', failure: unread)],
+      ),
+    );
+
+    final outcome = await core.emptyTrash();
+
+    check(core.commands).deepEquals([const Command.emptyTrash()]);
+    check(outcome.applied).deepEquals(['note-1']);
+    check(outcome.refused).deepEquals({'note-2': unread});
+  });
+
+  test('an emptying refused whole throws, since it deleted nothing', () async {
+    final core = FakeCoreClient(
+      answering: (_) =>
+          const Reply.refused(failure: Failure.internal(message: 'a fault')),
+    );
+
+    await check(core.emptyTrash()).throws<CoreRefused>();
+  });
 }
 
 /// The generated free functions, as a test drives them: no core library

@@ -266,10 +266,9 @@ class OpenNotesView extends ChangeNotifier {
   /// list is fresh the instant it is visible and asks nothing while it
   /// is not.
   ///
-  /// Pauses nest: a batch run while a colour sheet's earlier run is
-  /// still going is two pauses, and the list stays quiet until both have
-  /// resumed. A flag would let the first run to finish drain in the
-  /// middle of the second.
+  /// Pauses nest: a pause taken while another stands keeps the list
+  /// quiet until both have resumed. A flag would let the first to resume
+  /// drain in the middle of the second.
   void pause() => _pauses++;
 
   /// Draws whatever arrived while paused, once the last pause is lifted.
