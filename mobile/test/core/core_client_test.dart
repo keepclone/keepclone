@@ -459,6 +459,29 @@ void main() {
     }
   });
 
+  group('the verdict on a typed address is the core\'s, as it answered', () {
+    for (final verdict in AddressVerdict.values) {
+      test('${verdict.name} comes back as itself', () async {
+        final core = FakeCoreClient(
+          answering: (_) => Reply.addressVerdict(verdict: verdict),
+        );
+
+        check(await core.addressVerdict(' http://nas.lan ')).equals(verdict);
+        check(
+          core.lastCommand,
+        ).equals(const Command.addressVerdict(typed: ' http://nas.lan '));
+      });
+    }
+
+    test('any other reply is a defect', () async {
+      final core = FakeCoreClient(answering: (_) => const Reply.done());
+
+      await check(
+        core.addressVerdict('https://notes.test'),
+      ).throws<CoreAnsweredOtherwise>();
+    });
+  });
+
   test('which labels a set of notes carries is asked by their ids', () async {
     const carried = [
       CarriedLabel(id: 'l-work', name: 'Work', coverage: LabelCoverage.some),

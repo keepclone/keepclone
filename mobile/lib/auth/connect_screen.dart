@@ -1,14 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../core/core_account.dart';
-// The core's verdict on a typed address shares its name with the one in
-// server_address.dart, which this screen still reads; B227 moves the
-// screen to the core's and deletes the Dart one.
-import '../core/core_bindings.dart' hide AddressVerdict;
+import '../core/core_bindings.dart';
 import '../core/core_client.dart';
 import '../shared/confirm_step.dart';
 import 'secret_crossing.dart';
-import 'server_address.dart';
 import 'widgets/busy_button.dart';
 import 'widgets/refusal_text.dart';
 import 'widgets/secret_field.dart';
@@ -22,6 +18,11 @@ import 'widgets/secret_field.dart';
 /// Which secret opens the keyring, what a rejoin does to the database
 /// and whether this build can speak to that server are the core's; this
 /// screen sends a command and draws the answer.
+///
+/// An address the core reads as `http://` gets a warning and a box to
+/// tick (ADR-0044). Every control that sends a credential waits for the
+/// tick, and the tick crosses with the command, which the core refuses
+/// without it. The tick lives in this screen's state and nowhere else.
 ///
 /// The column hangs from the top of the screen and never re-centres: a
 /// centred one moves every control when the keyboard opens or the join
@@ -58,6 +59,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   /// What the server said about itself, once it has answered.
   ServerDescription? _server;
+
+  /// How the core read the address Test connection sent; kept with
+  /// [_server] and cleared with it.
+  AddressVerdict? _verdict;
+
+  /// The person ticked the box beside the warning, for the address on
+  /// screen. An edit of the address unticks it.
+  var _plainHttpConfirmed = false;
+
   String? _said;
   var _busy = false;
 
@@ -92,37 +102,67 @@ class _ConnectScreenState extends State<ConnectScreen> {
   void _addressChanged(String _) {
     setState(() {
       _server = null;
+      _verdict = null;
+      _plainHttpConfirmed = false;
       _keysAreMissing = false;
       _said = null;
     });
   }
 
+  /// Asks the core how it reads the address, then the server what it
+  /// is. The field is disabled from the first question on, so both
+  /// answers are about the text it still holds.
   Future<void> _testConnection() async {
     final address = _address.text.trim();
-    if (verdictOn(address)
-        case AddressVerdict.empty || AddressVerdict.unusable) {
-      setState(() => _said = _typeAnAddress);
-      return;
-    }
     setState(() {
       _busy = true;
       _said = null;
       _server = null;
+      _verdict = null;
+      _plainHttpConfirmed = false;
     });
     try {
-      final server = await widget.core.serverInfo(address);
-      if (!mounted) {
+      final verdict = await widget.core.addressVerdict(address);
+      if (verdict case AddressVerdict.empty || AddressVerdict.unusable) {
+        _stopWith(_typeAnAddress);
         return;
       }
-      setState(() {
-        _busy = false;
-        _server = server;
-      });
+      final server = await widget.core.serverInfo(address);
+      _described(server, verdict);
     } on CoreRefused catch (refused) {
       _stopWith(refusalSentence(refused.failure));
     } on Object {
       _stopWith(_wentWrong);
     }
+  }
+
+  void _described(ServerDescription server, AddressVerdict verdict) {
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _server = server;
+      _verdict = verdict;
+    });
+  }
+
+  /// Whether a command carrying a credential may be sent: not while the
+  /// core reads the address as `http://` and the box is unticked. The
+  /// core refuses such a command anyway; this draws the controls that
+  /// send one disabled.
+  bool get _mayCarryACredential =>
+      _verdict != AddressVerdict.http || _plainHttpConfirmed;
+
+  /// What the (i) beside the warning opens. The field being typed in
+  /// lets go first, or the dialog's route gives the focus back on Close
+  /// and the keyboard rises over the form.
+  Future<void> _explainPlainHttp() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await showDialog<void>(
+      context: context,
+      builder: (_) => const _PlainHttpExplanation(),
+    );
   }
 
   Future<void> _connect() async {
@@ -135,17 +175,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
     final address = _address.text.trim();
     final key = _apiKey.text.trim();
     final typed = _secret.text;
+    final confirmed = _plainHttpConfirmed;
     await _joining(() async {
       final apiKey = await widget.crossing.of(key);
       final secret = typed.isEmpty ? null : await widget.crossing.of(typed);
-      // The screen does not ask yet whether a key may go to an http://
-      // address; every join and create here says yes. B227 puts the
-      // question on the screen and its answer in these arguments.
       await widget.core.enrol(
         baseUrl: address,
         apiKey: apiKey,
         secret: secret,
-        plainHttpConfirmed: true,
+        plainHttpConfirmed: confirmed,
       );
     });
   }
@@ -155,12 +193,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
   Future<void> _restoreKeysAndJoin() async {
     final address = _address.text.trim();
     final key = _apiKey.text.trim();
+    final confirmed = _plainHttpConfirmed;
     await _joining(() async {
       final apiKey = await widget.crossing.of(key);
       await widget.core.restoreKeysAndEnrol(
         baseUrl: address,
         apiKey: apiKey,
-        plainHttpConfirmed: true,
+        plainHttpConfirmed: confirmed,
       );
     });
   }
@@ -176,16 +215,17 @@ class _ConnectScreenState extends State<ConnectScreen> {
       return;
     }
     final address = _address.text.trim();
+    final confirmed = _plainHttpConfirmed;
     await _joining(() async {
       final created = await widget.core.createAccount(
         address,
-        plainHttpConfirmed: true,
+        plainHttpConfirmed: confirmed,
       );
       _keyOfTheNewAccount = created.apiKey;
       await widget.core.enrol(
         baseUrl: address,
         apiKey: created.apiKey,
-        plainHttpConfirmed: true,
+        plainHttpConfirmed: confirmed,
       );
       _keyOfTheNewAccount = null;
     });
@@ -217,6 +257,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   Future<void> _joinTheNewAccount() async {
     final key = _keyOfTheNewAccount;
     final address = _address.text.trim();
+    final confirmed = _plainHttpConfirmed;
     if (key == null) {
       return;
     }
@@ -224,7 +265,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       await widget.core.enrol(
         baseUrl: address,
         apiKey: key,
-        plainHttpConfirmed: true,
+        plainHttpConfirmed: confirmed,
       );
       _keyOfTheNewAccount = null;
     });
@@ -326,16 +367,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     autocorrect: false,
                     decoration: const InputDecoration(
                       labelText: 'Server address',
-                      hintText: 'http://192.168.1.10:8080',
+                      hintText: 'https://notes.example.com',
                     ),
                     onChanged: _addressChanged,
                     onSubmitted: (_) => _testConnection(),
                   ),
-                  if (verdictOn(_address.text) ==
-                      AddressVerdict.cleartextElsewhere) ...[
-                    const SizedBox(height: 12),
-                    const _CleartextCaution(),
-                  ],
                   const SizedBox(height: 16),
                   if (server == null)
                     BusyButton(
@@ -369,6 +405,16 @@ class _ConnectScreenState extends State<ConnectScreen> {
   /// and that this build can speak to.
   List<Widget> _joinForm(ServerDescription server) => [
     _ConnectedBanner(server: server),
+    if (_verdict == AddressVerdict.http) ...[
+      const SizedBox(height: 16),
+      _PlainHttpWarning(
+        confirmed: _plainHttpConfirmed,
+        onConfirmed: _busy
+            ? null
+            : (ticked) => setState(() => _plainHttpConfirmed = ticked),
+        onExplain: _explainPlainHttp,
+      ),
+    ],
     const SizedBox(height: 16),
     SecretField(
       controller: _apiKey,
@@ -390,18 +436,22 @@ class _ConnectScreenState extends State<ConnectScreen> {
       onSubmitted: _connect,
     ),
     const SizedBox(height: 16),
-    BusyButton(label: 'Connect this device', busy: _busy, onPressed: _connect),
+    BusyButton(
+      label: 'Connect this device',
+      busy: _busy,
+      onPressed: _mayCarryACredential ? _connect : null,
+    ),
     if (_keyOfTheNewAccount != null) ...[
       const SizedBox(height: 8),
       FilledButton.tonal(
-        onPressed: _busy ? null : _joinTheNewAccount,
+        onPressed: _whenACredentialMayGo(_joinTheNewAccount),
         child: const Text('Join the account just created'),
       ),
     ],
     if (_keysAreMissing) ...[
       const SizedBox(height: 8),
       FilledButton.tonal(
-        onPressed: _busy ? null : _restoreKeysAndJoin,
+        onPressed: _whenACredentialMayGo(_restoreKeysAndJoin),
         child: const Text(
           "This device still has this account's keys — put them back "
           'and join',
@@ -413,11 +463,16 @@ class _ConnectScreenState extends State<ConnectScreen> {
     if (server.registrationOpen && _keyOfTheNewAccount == null) ...[
       const SizedBox(height: 8),
       TextButton(
-        onPressed: _busy ? null : _createAccount,
+        onPressed: _whenACredentialMayGo(_createAccount),
         child: const Text('Create a new account instead'),
       ),
     ],
   ];
+
+  /// [send] while nothing is in flight and a credential may go, and
+  /// `null`, which draws the control disabled, otherwise.
+  VoidCallback? _whenACredentialMayGo(VoidCallback send) =>
+      _busy || !_mayCarryACredential ? null : send;
 }
 
 const _typeAnAddress = 'Enter a full address, including http:// or https://.';
@@ -462,14 +517,61 @@ class _SignedOutNotice extends StatelessWidget {
   }
 }
 
-/// What a plain `http://` address to somewhere that is not local costs,
-/// and what it does not cost.
+/// What an `http://` address costs, always in view, and the box that
+/// says the person read it (ADR-0044).
 ///
-/// It explains and does not block: ADR-0042 forbids an in-app waiver
-/// for a certificate the core does not trust, and says nothing against
-/// cleartext on a network the person owns.
-class _CleartextCaution extends StatelessWidget {
-  const _CleartextCaution();
+/// Both halves are in the words that are always shown, never only
+/// behind the (i): the link is not encrypted, and the loss is of every
+/// note, for good. The box names that loss; "I accept the risk" would
+/// let it be ticked without reading.
+class _PlainHttpWarning extends StatelessWidget {
+  const _PlainHttpWarning({
+    required this.confirmed,
+    required this.onConfirmed,
+    required this.onExplain,
+  });
+
+  final bool confirmed;
+
+  /// `null` while a command is in flight, which draws the box disabled.
+  final ValueChanged<bool>? onConfirmed;
+
+  final VoidCallback onExplain;
+
+  @override
+  Widget build(BuildContext context) {
+    final onConfirmed = this.onConfirmed;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _PlainHttpWords(onExplain: onExplain),
+        CheckboxListTile(
+          value: confirmed,
+          onChanged: onConfirmed == null
+              ? null
+              : (ticked) => onConfirmed(ticked ?? false),
+          controlAffinity: ListTileControlAffinity.leading,
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'I understand someone on the network could delete all my '
+            'notes, for good.',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The warning's words, with the struck padlock before them and the
+/// (i) after.
+///
+/// The padlock is in the scheme's `error` colour: the scheme has no
+/// warning role, and its `tertiary`, seeded from amber, is a green that
+/// reads as safe.
+class _PlainHttpWords extends StatelessWidget {
+  const _PlainHttpWords({required this.onExplain});
+
+  final VoidCallback onExplain;
 
   @override
   Widget build(BuildContext context) {
@@ -481,13 +583,77 @@ class _CleartextCaution extends StatelessWidget {
         const SizedBox(width: 8),
         Expanded(
           child: Text(
-            'This address is not encrypted. Someone on the same network '
-            'can see that this device is syncing, and could use what they '
-            'capture to act as it. They cannot read your notes — those are '
-            'encrypted before they leave. For a server of your own, '
-            'https:// with your own certificate authority is the fix.',
-            style: theme.textTheme.bodySmall,
+            'This address is not encrypted. Someone on the network could '
+            'use what this device sends to delete every note on every '
+            'device, for good.',
+            style: theme.textTheme.bodyLarge,
           ),
+        ),
+        IconButton(
+          tooltip: _aboutUnencrypted,
+          onPressed: onExplain,
+          icon: const Icon(
+            Icons.info_outline,
+            semanticLabel: _aboutUnencrypted,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+const _aboutUnencrypted = 'About unencrypted addresses';
+
+/// What the (i) opens: what a listener reads, what they can and cannot
+/// do with it, when `http://` is still reasonable, and how to get
+/// `https://` at home. One paragraph per point, in ADR-0044's order,
+/// each claim no more than `doc/security.md`'s table.
+///
+/// Scrollable, so at a large font the words scroll and Close stays.
+class _PlainHttpExplanation extends StatelessWidget {
+  const _PlainHttpExplanation();
+
+  static const _paragraphs = [
+    'Over http://, your notes stay sealed: they are encrypted on this '
+        'phone before they leave. What is not sealed is how this device '
+        'proves it belongs to your account. Anyone on the network can read '
+        "the API key when a device joins, and this device's sign-in token "
+        'every time it syncs.',
+    'With either one, they can delete every note on every device, for '
+        'good, sign every device out, and stop your recovery code from '
+        'joining a new device.',
+    'They cannot read your notes, unless they guess your passphrase. A '
+        'long passphrase keeps them out, and so does having none: your '
+        'recovery code cannot be guessed.',
+    'http:// is reasonable when the network itself is private: inside '
+        'WireGuard or Tailscale, or on a home network only you control. It '
+        'is not safe over the internet, or on café, office or hotel Wi-Fi.',
+    'To use https:// at home, make your own certificate and install its '
+        "certificate authority on this phone once. Or get a free Let's "
+        'Encrypt certificate with a DNS challenge, for a name under a '
+        'domain you own. The server itself does not need to be reachable '
+        'from the internet.',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      scrollable: true,
+      title: const Text(_aboutUnencrypted),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (index, paragraph) in _paragraphs.indexed) ...[
+            if (index > 0) const SizedBox(height: 12),
+            Text(paragraph),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
         ),
       ],
     );

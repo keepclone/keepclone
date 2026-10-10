@@ -12,7 +12,10 @@ class BusyButton extends StatelessWidget {
 
   final String label;
   final bool busy;
-  final VoidCallback onPressed;
+
+  /// What a tap sends; `null` draws the button disabled while idle, for
+  /// a command that may not be sent yet.
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {

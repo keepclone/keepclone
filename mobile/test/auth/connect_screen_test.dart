@@ -7,11 +7,24 @@ import 'package:keepclone/auth/connect_screen.dart';
 import 'package:keepclone/auth/secret_crossing.dart';
 import 'package:keepclone/auth/widgets/busy_button.dart';
 import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/core/core_client.dart';
 
 import '../support/core_harness.dart';
 import '../support/fake_core_client.dart';
+import '../support/withholding_core.dart';
 
 const _address = 'https://notes.example.com';
+const _plainHttp = 'http://notes.example.com';
+
+const _warning =
+    'This address is not encrypted. Someone on the network could use what '
+    'this device sends to delete every note on every device, for good.';
+const _theBox =
+    'I understand someone on the network could delete all my notes, for '
+    'good.';
+const _about = 'About unencrypted addresses';
+
+final _dialog = find.byType(AlertDialog);
 
 void main() {
   group('the server is asked what it is before a secret is typed', () {
@@ -26,9 +39,10 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Connect this device'), findsOneWidget);
-      check(
-        screen.core.commands.single,
-      ).equals(const Command.serverInfo(baseUrl: _address));
+      check(screen.core.commands).deepEquals([
+        const Command.addressVerdict(typed: _address),
+        const Command.serverInfo(baseUrl: _address),
+      ]);
     });
 
     testWidgets('a server that creates no accounts offers no way to', (
@@ -56,7 +70,49 @@ void main() {
         find.text('Enter a full address, including http:// or https://.'),
         findsOneWidget,
       );
-      check(screen.core.commands).isEmpty();
+      check(
+        screen.core.commands,
+      ).deepEquals([const Command.addressVerdict(typed: 'notes.example.com')]);
+    });
+
+    testWidgets('nothing typed is refused before it is sent', (tester) async {
+      final screen = await _pump(tester);
+      await tester.tap(find.text('Test connection'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Enter a full address, including http:// or https://.'),
+        findsOneWidget,
+      );
+      check(
+        screen.core.commands,
+      ).deepEquals([const Command.addressVerdict(typed: '')]);
+    });
+
+    testWidgets('the address cannot be edited while the core is asked', (
+      tester,
+    ) async {
+      late WithholdingCore<CoreClient> core;
+      await CoreHarness().pump(tester, (inner) {
+        core = WithholdingCore(
+          inner,
+          withholds: (command) => command is Command_AddressVerdict,
+        );
+        return ConnectScreen(core: core, crossing: _Crossing());
+      });
+      await tester.enterText(_field('Server address'), _address);
+      await tester.tap(find.text('Test connection'));
+      await tester.pump();
+
+      check(core.holding).equals(1);
+      check(
+        tester.widget<TextField>(_field('Server address')).enabled,
+      ).equals(false);
+      core.release();
+      await tester.pumpAndSettle();
+      check(
+        tester.widget<TextField>(_field('Server address')).enabled,
+      ).equals(true);
     });
 
     testWidgets('a server that cannot be reached says so and keeps the form', (
@@ -102,27 +158,164 @@ void main() {
     });
   });
 
-  group('the cleartext caution is about the address and nothing else', () {
-    testWidgets('a non-local http address raises it', (tester) async {
-      await _pump(tester);
-      await tester.enterText(
-        _field('Server address'),
-        'http://notes.example.com',
-      );
-      await tester.pumpAndSettle();
+  group('an http:// address joins only once the box is ticked', () {
+    for (final address in [_plainHttp, 'http://192.168.1.10:8080']) {
+      testWidgets('$address warns, and Connect and Create wait for the box', (
+        tester,
+      ) async {
+        await _pump(tester);
+        await tester.enterText(_field('Server address'), address);
+        await tester.pumpAndSettle();
+        expect(find.text(_warning), findsNothing);
 
-      expect(find.textContaining('This address is not encrypted'), findsOne);
+        await _testConnection(tester, address: address);
+
+        expect(find.text(_warning), findsOneWidget);
+        check(_ticked(tester)).isFalse();
+        check(_enabled(tester, _connect)).isFalse();
+        check(_enabled(tester, _create)).isFalse();
+
+        await _tickTheBox(tester);
+
+        check(_ticked(tester)).isTrue();
+        check(_enabled(tester, _connect)).isTrue();
+        check(_enabled(tester, _create)).isTrue();
+      });
+    }
+
+    testWidgets('ticked, Connect sends the confirmation with the key', (
+      tester,
+    ) async {
+      final screen = await _pump(tester);
+      await _testConnection(tester, address: _plainHttp);
+      await _tickTheBox(tester);
+      await tester.enterText(_field('API key'), 'kc_1');
+      await _press(tester, _connect);
+
+      final enrol = screen.core.commands.whereType<Command_Enrol>().single;
+      check(enrol.plainHttpConfirmed).isTrue();
     });
 
-    testWidgets('it wears a struck padlock in the error colour', (
+    testWidgets('ticked, a new account is made and joined with it', (
+      tester,
+    ) async {
+      final screen = await _pump(tester, enrol: const Failure.offline());
+      await _testConnection(tester, address: _plainHttp);
+      await _tickTheBox(tester);
+
+      await _createANewAccount(tester);
+
+      final create = screen.core.commands.whereType<Command_CreateAccount>();
+      check(create.single.plainHttpConfirmed).isTrue();
+      final enrol = screen.core.commands.whereType<Command_Enrol>();
+      check(enrol.single.plainHttpConfirmed).isTrue();
+    });
+
+    testWidgets('joining the account just created waits for the box', (
+      tester,
+    ) async {
+      final screen = await _pump(tester, enrol: const Failure.offline());
+      await _testConnection(tester, address: _plainHttp);
+      await _tickTheBox(tester);
+      await _createANewAccount(tester);
+
+      await _tickTheBox(tester);
+      check(_enabled(tester, _joinTheNew)).isFalse();
+      check(_enabled(tester, _connect)).isFalse();
+      await _tickTheBox(tester);
+      check(_enabled(tester, _joinTheNew)).isTrue();
+      await _press(tester, _joinTheNew);
+
+      final joins = screen.core.commands.whereType<Command_Enrol>();
+      check(joins.length).equals(2);
+      check(joins.last.plainHttpConfirmed).isTrue();
+    });
+
+    testWidgets('the keys-back repair waits for the box', (tester) async {
+      final screen = await _pump(
+        tester,
+        enrol: const Failure.accountHasRecords(),
+      );
+      await _testConnection(tester, address: _plainHttp);
+      await _tickTheBox(tester);
+      await tester.enterText(_field('API key'), 'kc_1');
+      await _press(tester, _connect);
+
+      await _tickTheBox(tester);
+      check(_enabled(tester, _putTheKeysBack)).isFalse();
+      await _tickTheBox(tester);
+      check(_enabled(tester, _putTheKeysBack)).isTrue();
+      await _press(tester, _putTheKeysBack);
+
+      final restore = screen.core.commands
+          .whereType<Command_RestoreKeysAndEnrol>()
+          .single;
+      check(restore.plainHttpConfirmed).isTrue();
+    });
+
+    testWidgets('an edit of the address unticks the box', (tester) async {
+      final screen = await _pump(tester);
+      await _testConnection(tester, address: _plainHttp);
+      await _tickTheBox(tester);
+
+      await _testConnection(tester, address: '$_plainHttp/');
+
+      check(_ticked(tester)).isFalse();
+      check(_enabled(tester, _connect)).isFalse();
+      await tester.enterText(_field('API key'), 'kc_1');
+      await tester.showKeyboard(_field('Recovery code'));
+      await _pressEnter(tester, 'Recovery code');
+      final enrol = screen.core.commands.whereType<Command_Enrol>().single;
+      check(enrol.baseUrl).equals('$_plainHttp/');
+      check(enrol.plainHttpConfirmed).isFalse();
+    });
+
+    testWidgets('Enter in the recovery code, unticked, says to tick it', (
+      tester,
+    ) async {
+      final screen = await _pump(
+        tester,
+        enrol: const Failure.plainHttpNotConfirmed(),
+      );
+      await _testConnection(tester, address: _plainHttp);
+      await tester.enterText(_field('API key'), 'kc_1');
+      await tester.showKeyboard(_field('Recovery code'));
+
+      await _pressEnter(tester, 'Recovery code');
+
+      expect(
+        find.text('To connect over http://, tick the box above first.'),
+        findsOneWidget,
+      );
+      final enrol = screen.core.commands.whereType<Command_Enrol>().single;
+      check(enrol.plainHttpConfirmed).isFalse();
+    });
+
+    testWidgets('the warning follows the core, not the text: http', (
+      tester,
+    ) async {
+      await _pump(tester, verdict: AddressVerdict.http);
+      await _testConnection(tester);
+
+      expect(find.text(_warning), findsOneWidget);
+      check(_enabled(tester, _connect)).isFalse();
+    });
+
+    testWidgets('the warning follows the core, not the text: https', (
+      tester,
+    ) async {
+      await _pump(tester, verdict: AddressVerdict.https);
+      await _testConnection(tester, address: _plainHttp);
+
+      expect(find.text(_warning), findsNothing);
+      check(_enabled(tester, _connect)).isTrue();
+    });
+
+    testWidgets('the warning wears a struck padlock in the error colour', (
       tester,
     ) async {
       await _pump(tester);
-      await tester.enterText(
-        _field('Server address'),
-        'http://notes.example.com',
-      );
-      await tester.pumpAndSettle();
+      await _testConnection(tester, address: _plainHttp);
 
       final icon = tester.widget<Icon>(
         find.byIcon(Icons.no_encryption_outlined),
@@ -131,15 +324,101 @@ void main() {
       check(icon.color).equals(scheme.error);
     });
 
-    testWidgets('an address on this network does not', (tester) async {
+    testWidgets('ticking the box moves no control', (tester) async {
+      _aPhone(tester);
       await _pump(tester);
-      await tester.enterText(_field('Server address'), 'http://10.0.2.2:8080');
+      await _testConnection(tester, address: _plainHttp);
+      final drawn = _positions(tester);
+
+      await _tickTheBox(tester);
+
+      check(_positions(tester)).deepEquals(drawn);
+    });
+  });
+
+  group('the (i) beside the warning', () {
+    testWidgets('explains, and closes with the keyboard shut', (tester) async {
+      await _pump(tester);
+      await _testConnection(tester, address: _plainHttp);
+      await tester.showKeyboard(_field('API key'));
+
+      await tester.tap(find.byTooltip(_about));
       await tester.pumpAndSettle();
 
       expect(
-        find.textContaining('This address is not encrypted'),
-        findsNothing,
+        find.descendant(of: _dialog, matching: find.text(_about)),
+        findsOne,
       );
+      for (final words in [
+        'your notes stay sealed',
+        'sign every device out',
+        'unless they guess your passphrase',
+        'WireGuard or Tailscale',
+        'with a DNS challenge',
+      ]) {
+        expect(find.textContaining(words), findsOneWidget, reason: words);
+      }
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      expect(_dialog, findsNothing);
+      check(_hasFocus(tester, 'API key')).isFalse();
+      check(tester.testTextInput.isVisible).isFalse();
+    });
+
+    testWidgets('has a name a screen reader reads', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _pump(tester);
+      await _testConnection(tester, address: _plainHttp);
+
+      expect(find.bySemanticsLabel(_about), findsOneWidget);
+      semantics.dispose();
+    });
+  });
+
+  group('an https:// address joins with nothing in the way', () {
+    testWidgets('no warning, no box, and Connect and the repair carry no', (
+      tester,
+    ) async {
+      final screen = await _pump(
+        tester,
+        enrol: const Failure.accountHasRecords(),
+      );
+      await _testConnection(tester);
+
+      expect(find.text(_warning), findsNothing);
+      expect(find.byType(CheckboxListTile), findsNothing);
+      expect(find.byTooltip(_about), findsNothing);
+      check(_enabled(tester, _connect)).isTrue();
+      check(_enabled(tester, _create)).isTrue();
+      await tester.enterText(_field('API key'), 'kc_1');
+      await _press(tester, _connect);
+      check(_enabled(tester, _putTheKeysBack)).isTrue();
+      await _press(tester, _putTheKeysBack);
+
+      final enrol = screen.core.commands.whereType<Command_Enrol>().single;
+      check(enrol.plainHttpConfirmed).isFalse();
+      final restore = screen.core.commands
+          .whereType<Command_RestoreKeysAndEnrol>()
+          .single;
+      check(restore.plainHttpConfirmed).isFalse();
+    });
+
+    testWidgets('a new account and both its joins carry no confirmation', (
+      tester,
+    ) async {
+      final screen = await _pump(tester, enrol: const Failure.offline());
+      await _testConnection(tester);
+      await _createANewAccount(tester);
+      check(_enabled(tester, _joinTheNew)).isTrue();
+      await _press(tester, _joinTheNew);
+
+      final create = screen.core.commands.whereType<Command_CreateAccount>();
+      check(create.single.plainHttpConfirmed).isFalse();
+      final joins = screen.core.commands.whereType<Command_Enrol>();
+      check(
+        joins.map((join) => join.plainHttpConfirmed),
+      ).deepEquals([false, false]);
     });
   });
 
@@ -224,7 +503,12 @@ void main() {
 
       check(
         screen.core.commands.map((command) => command.runtimeType),
-      ).deepEquals([Command_ServerInfo, Command_CreateAccount, Command_Enrol]);
+      ).deepEquals([
+        Command_AddressVerdict,
+        Command_ServerInfo,
+        Command_CreateAccount,
+        Command_Enrol,
+      ]);
       check(
         screen.core.commands.whereType<Command_Enrol>().single.apiKey,
       ).isA<_Handle>();
@@ -278,7 +562,7 @@ void main() {
 
       check(
         screen.core.commands.map((command) => command.runtimeType),
-      ).deepEquals([Command_ServerInfo]);
+      ).deepEquals([Command_AddressVerdict, Command_ServerInfo]);
       check(screen.crossing.crossed).isEmpty();
       check(_controller(tester, 'Server address').text).equals(_address);
       check(_controller(tester, 'API key').text).equals('kc_1');
@@ -451,7 +735,7 @@ void main() {
       expect(find.text('Create a new account?'), findsNothing);
       check(
         screen.core.commands.map((command) => command.runtimeType),
-      ).deepEquals([Command_ServerInfo]);
+      ).deepEquals([Command_AddressVerdict, Command_ServerInfo]);
     });
   });
 
@@ -739,10 +1023,14 @@ Future<_Screen> _pump(
   Failure? enrol,
   Failure? restoreKeysAndEnrol,
   Failure? createAccount,
+  AddressVerdict? verdict,
 }) async {
   final crossing = _Crossing();
   final core = FakeCoreClient(
     answering: (command) => switch (command) {
+      Command_AddressVerdict() when verdict != null => Reply.addressVerdict(
+        verdict: verdict,
+      ),
       Command_ServerInfo() when serverInfo != null => Reply.refused(
         failure: serverInfo,
       ),
@@ -773,7 +1061,7 @@ Future<_Screen> _pump(
         accountId: 'account-1',
         apiKey: _Handle('kc_minted'),
       ),
-      _ => const Reply.done(),
+      _ => FakeCoreClient.plainly(command),
     },
   );
   await CoreHarness(
@@ -782,11 +1070,57 @@ Future<_Screen> _pump(
   return _Screen(core, crossing);
 }
 
-Future<void> _testConnection(WidgetTester tester) async {
-  await tester.enterText(_field('Server address'), _address);
+Future<void> _testConnection(
+  WidgetTester tester, {
+  String address = _address,
+}) async {
+  await tester.enterText(_field('Server address'), address);
+  // An edit takes the join form away and brings Test connection back,
+  // a frame later.
+  await tester.pump();
   await tester.tap(find.text('Test connection'));
   await tester.pumpAndSettle();
 }
+
+/// Ticks or unticks the box beside the http:// warning.
+Future<void> _tickTheBox(WidgetTester tester) => _press(tester, _theBox);
+
+/// Taps what holds [words], scrolled into view first when it is not:
+/// the warning and its box push the lower controls below the test's
+/// screen.
+Future<void> _press(WidgetTester tester, String words) async {
+  final exactly = find.text(words);
+  final finder = exactly.evaluate().isEmpty
+      ? find.textContaining(words)
+      : exactly;
+  final view = Offset.zero & tester.view.physicalSize;
+  final centre = tester.getCenter(finder) * tester.view.devicePixelRatio;
+  if (!view.contains(centre)) {
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+bool _ticked(WidgetTester tester) =>
+    tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value!;
+
+/// Whether the control whose words contain [words] can be pressed.
+bool _enabled(WidgetTester tester, String words) => tester
+    .widget<ButtonStyleButton>(
+      find.ancestor(
+        of: find.textContaining(words),
+        matching: find.bySubtype<ButtonStyleButton>(),
+      ),
+    )
+    .enabled;
+
+/// Each control that sends a credential, by words its label holds.
+const _connect = 'Connect this device';
+const _create = 'Create a new account instead';
+const _joinTheNew = 'Join the account just created';
+const _putTheKeysBack = 'put them back and join';
 
 Future<void> _enrol(WidgetTester tester, {required String secret}) async {
   await _testConnection(tester);
@@ -800,8 +1134,7 @@ Future<void> _enrol(WidgetTester tester, {required String secret}) async {
 
 /// Taps the create control and answers its question yes.
 Future<void> _createANewAccount(WidgetTester tester) async {
-  await tester.tap(find.text('Create a new account instead'));
-  await tester.pumpAndSettle();
+  await _press(tester, _create);
   await tester.tap(find.text('Create account'));
   await tester.pumpAndSettle();
 }

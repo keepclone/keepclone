@@ -8,8 +8,10 @@ refusal shows.
 
 ```text
 lib/auth/
-  connect_screen.dart        Phase.noAccount: the address, the caution,
-                             the key and the secret, and the two ways on
+  connect_screen.dart        Phase.noAccount: the address, the key and
+                             the secret, and the two ways on; for an
+                             http:// address the warning, its (i) and
+                             the box every credential waits for
   opening_screen.dart        Phase.enrolled: opens by itself, again
                              after a silent keystore, and the two ways
                              out of a failure
@@ -26,7 +28,6 @@ lib/auth/
   secret_crossing.dart       the only file here naming either crossing
   sensitive_clipboard.dart   the copy Android marks sensitive, over the
                              app's own channel to MainActivity
-  server_address.dart        pure: what can be said about typed text
   widgets/                   the secret field, the refusal sentences,
                              the button that spins, and the sign-out
                              question both ways out ask; the one
@@ -42,12 +43,9 @@ no rule: which phase follows which, what the enrolment ladder does in
 what order, what a rejoin does to the database, whether a build is too
 old for a server, and whether a secret opens the keyring are all the
 core's (`core/doc/architecture/account.md`). A screen sends a command
-and draws the answer.
-
-The one exception is named and small: `server_address.dart` decides
-whether typed text is an address and whether it is plain `http://` to a
-host that is not local. That is a caution about text, not a decision
-about the account — and the core has no verdict for it.
+and draws the answer. How the core reads a typed address, and so
+whether the connect screen shows its `http://` warning, is the core's
+too (`Command.addressVerdict`, ADR-0044).
 
 ## Its edges
 

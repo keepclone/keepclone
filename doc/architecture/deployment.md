@@ -27,6 +27,48 @@ settled). The trust boundary does not move: the operator who holds the
 ciphertext is the operator who ships the code, whether that is one image
 or two ([`doc/security.md`](../security.md)).
 
+## What the app accepts, and the way to https:// at home
+
+```yaml
+https:// address:  joins with nothing asked
+http:// address:   joins only once the person ticks a box beside a
+                   warning that someone on the network could delete
+                   every note on every device, for good (ADR-0044).
+                   Any host, a LAN address included
+a redirect:        followed by no request, so a proxy that sends
+                   http:// on to https:// answers the connection test
+                   as no keepclone server; give the phone the https://
+                   address itself
+```
+
+The stack as it comes is plain `http://` on `:8080`. Over `http://`
+anyone on the network can read the API key when a device joins and a
+device's token every time it syncs, and with either delete every note,
+sign every device out and stop the recovery code from joining a new
+device. They cannot read a note unless they guess a weak passphrase
+(`doc/security.md`, "Over plain http://, the network is an
+adversary"). So `http://` is for a network that is itself private:
+WireGuard or Tailscale, or a home network only you control. Not the
+internet, and not café, office or hotel Wi-Fi.
+
+Two ways to `https://` at home, each behind a reverse proxy that
+terminates TLS in front of the backend's port:
+
+- **A certificate authority of your own.** Make a CA, sign the
+  server's certificate with it for the name or address the phone uses,
+  and install the CA on the phone once, in Android's user trust store
+  (on stock Android: Settings, Security, Encryption and credentials,
+  Install a certificate, CA certificate; the path differs by maker).
+  The core trusts that store
+  ([ADR-0042](../adr/0042-the-phones-tls-is-rustls-on-ring.md),
+  "What a person can connect to"). A self-signed server certificate
+  with no CA, or one the phone has not been told about, fails the
+  handshake, and the app has no "trust it anyway".
+- **Let's Encrypt with a DNS challenge**, for a name under a domain you
+  own. The challenge is a TXT record at your DNS provider, so the
+  server never has to be reachable from the internet, and the name may
+  resolve to a private address, or only on your own DNS.
+
 ## The variable, and what it names
 
 | Variable | Read by | What it is |

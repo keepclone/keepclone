@@ -75,5 +75,7 @@ String refusalSentence(Failure failure) => switch (failure) {
   Failure_SecureStoreRefused(:final message) =>
     "This device's keystore would not keep the account's keys, so "
         'nothing was written. $message',
+  Failure_PlainHttpNotConfirmed() =>
+    'To connect over http://, tick the box above first.',
   _ => 'That did not work, and nothing was changed.',
 };

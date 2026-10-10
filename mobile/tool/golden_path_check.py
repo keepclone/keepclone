@@ -107,6 +107,9 @@ LABEL_TEXT = "gplabel"
 # repair.
 TEST_CONNECTION = "Test connection"
 CREATE_ACCOUNT = "Create a new account instead"
+# The box beside the http:// warning, matched by its start: Flutter may
+# publish the tile's words as one description with the checkbox's state.
+PLAIN_HTTP_BOX = "I understand someone on the network could delete"
 # The question the create control asks, and its yes. The yes is matched
 # whole, so the control that asked is never taken for it.
 CREATE_QUESTION = "Create a new account?"
@@ -864,6 +867,9 @@ def step_enrol(device: Device, server_url: str) -> None:
         )
     ok("server answered and offers to create an account")
 
+    step("Reading the http:// warning against the address's scheme")
+    _confirm_plain_http(device, tree, server_url)
+
     step("Creating an account")
     # The connect screen does not move for the keyboard, so a docked one
     # can cover the create control.
@@ -877,6 +883,46 @@ def step_enrol(device: Device, server_url: str) -> None:
     tap_labelled(device, CONFIRM_CREATE)
     _save_the_kit(device)
     ok("account created, this device enrolled, the kit marked saved")
+
+
+def _confirm_plain_http(
+    device: Device, tree: ET.ElementTree, server_url: str
+) -> None:
+    """Ticks the box an http:// address shows, and fails when the box is
+    there for an https:// address or missing for an http:// one.
+
+    This walk is the one place the real core's verdict meets the real
+    screen; the widget tests read the scheme through a fake.
+    """
+    box = find_containing(tree, PLAIN_HTTP_BOX)
+    if not server_url.strip().lower().startswith("http://"):
+        require(
+            box is None,
+            f"an https:// address shows the box {PLAIN_HTTP_BOX!r}",
+            device,
+            "box_over_https",
+        )
+        ok("no warning and no box over https://")
+        return
+    require(
+        box is not None,
+        f"an http:// address shows no box {PLAIN_HTTP_BOX!r}",
+        device,
+        "no_box_over_http",
+    )
+    device.hide_keyboard()
+    tap_control_until(
+        device,
+        locate=lambda t: find_containing(t, PLAIN_HTTP_BOX),
+        predicate=lambda t: _box_is_ticked(t),
+        what="box beside the http:// warning",
+    )
+    ok("the http:// warning is up and its box is ticked")
+
+
+def _box_is_ticked(tree: ET.ElementTree) -> bool:
+    box = find_containing(tree, PLAIN_HTTP_BOX)
+    return box is not None and box.get("checked") == "true"
 
 
 def _set_server_url(device: Device, url: str) -> None:

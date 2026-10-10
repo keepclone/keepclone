@@ -181,14 +181,38 @@ final class FakeCoreClient implements CoreClient {
 
   /// What the core answers a command that goes through: a batch applied
   /// to every note it named, an emptying that found the trash empty,
-  /// and `done` for everything else. A test answering a few commands of
-  /// its own falls back on this for the rest.
+  /// a verdict on a typed address, and `done` for everything else. A
+  /// test answering a few commands of its own falls back on this for
+  /// the rest.
   static Reply plainly(Command command) => switch (command) {
     Command_ActOnNotes(:final noteIds) => Reply.actedOnNotes(
       applied: noteIds,
       refused: const [],
     ),
     Command_EmptyTrash() => const Reply.actedOnNotes(applied: [], refused: []),
+    Command_AddressVerdict(:final typed) => Reply.addressVerdict(
+      verdict: _verdictOn(typed),
+    ),
     _ => const Reply.done(),
   };
+
+  /// This fake's reading of a typed address: the scheme and whether
+  /// anything follows it, and nothing more. The rule is the core's, and
+  /// its table test (`core/crates/keepclone-core/tests/plain_http.rs`)
+  /// is what owns it; a screen test needs only the four answers.
+  static AddressVerdict _verdictOn(String typed) {
+    final text = typed.trim().toLowerCase();
+    if (text.isEmpty) {
+      return AddressVerdict.empty;
+    }
+    for (final (scheme, verdict) in [
+      ('https://', AddressVerdict.https),
+      ('http://', AddressVerdict.http),
+    ]) {
+      if (text.startsWith(scheme) && text.length > scheme.length) {
+        return verdict;
+      }
+    }
+    return AddressVerdict.unusable;
+  }
 }

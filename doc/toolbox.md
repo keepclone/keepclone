@@ -1489,7 +1489,10 @@ and empty afterwards, and has to join that account again.
 
 `--server-url` is the address as the *device* spells it: `10.0.2.2` is
 the emulator's route to the host, and a phone on the LAN needs the
-host's LAN address.
+host's LAN address. Over `http://` the walk ticks the box beside the
+connect screen's warning, and it fails when the box is missing for an
+`http://` address or shown for an `https://` one: it is where the real
+core's verdict meets the real screen.
 
 **A loaded host fails an emulator run before its own steps.** The
 emulator loses taps, doubles or drops keys and raises ANR dialogs, and

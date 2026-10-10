@@ -32,7 +32,12 @@ repository root, beside the compose file, and Postgres only reads the
 password while it initialises its volume), set `KEEPCLONE_WEB_URL` to the
 origin a browser will actually use, put TLS in front of it, and consider
 disabling open registration — the defaults assume a private LAN or
-WireGuard subnet.
+WireGuard subnet. The app joins an `https://` address with nothing
+asked and an `http://` one only once the person ticks a box beside a
+warning;
+[`doc/architecture/deployment.md`](../doc/architecture/deployment.md),
+"What the app accepts, and the way to https:// at home", has why and
+the two ways to a certificate the phone trusts.
 
 **The proxy that terminates TLS is also where the request rate is bounded.**
 The application has no rate limiter of its own, deliberately

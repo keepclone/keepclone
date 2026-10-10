@@ -9,6 +9,10 @@
 # for. Change POSTGRES_PASSWORD before running it anywhere else, and do not
 # publish either port to the internet without a TLS-terminating reverse
 # proxy in front.
+#
+# The API here is plain http://, which the app joins only after the person
+# ticks a box beside a warning; https:// joins with nothing asked.
+# deployment.md, "What the app accepts", has the two ways to https:// at home.
 
 name: keepclone
 

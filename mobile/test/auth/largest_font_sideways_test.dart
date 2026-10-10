@@ -163,15 +163,21 @@ void main() {
   });
 
   group('the join form, sideways at the largest font', () {
-    for (final field in ['API key', 'Recovery code']) {
+    for (final (field, address) in [
+      ('API key', _address),
+      ('Recovery code', _address),
+      ('API key', _plainHttp),
+      ('Recovery code', _plainHttp),
+    ]) {
       for (final fromTheEnd in [false, true]) {
         for (final keyboardFirst in [true, false]) {
           final where = fromTheEnd ? 'its end' : 'the top';
           final keyboard = keyboardFirst ? 'already up' : 'opening';
           testWidgets('focusing $field from $where, keyboard $keyboard, '
-              'brings no control that acts onto a field', (tester) async {
+              'brings no control that acts onto a field, '
+              'at $address', (tester) async {
             _atTheLargestFont(tester);
-            await _joinForm(tester);
+            await _joinForm(tester, address: address);
             if (keyboardFirst) {
               _openTheKeyboard(tester);
               await tester.pumpAndSettle();
@@ -203,6 +209,38 @@ void main() {
       _checkLabelsWhole(tester, count: 3);
     });
 
+    testWidgets('the http:// warning, its box and the fields are whole, '
+        '$held', (tester) async {
+      _atTheLargestFont(tester, sideways: sideways);
+      await _joinForm(tester, address: _plainHttp);
+
+      for (final words in [
+        'This address is not encrypted.',
+        'I understand someone on the network',
+      ]) {
+        final finder = find.textContaining(words);
+        check(_isWhole(tester, finder), because: '"$words" is cut').isTrue();
+      }
+      _checkLabelsWhole(tester, count: 3);
+    });
+
+    testWidgets('the http:// explanation is read to its last word, $held', (
+      tester,
+    ) async {
+      _atTheLargestFont(tester, sideways: sideways);
+      await _joinForm(tester, address: _plainHttp);
+      final about = find.byTooltip('About unencrypted addresses');
+      await tester.ensureVisible(about);
+      await tester.pumpAndSettle();
+      await tester.tap(about);
+      await tester.pumpAndSettle();
+
+      await _scrollToTheEnd(tester);
+
+      _checkInView(tester, find.textContaining('reachable from the internet'));
+      _checkOnScreen(tester, find.text('Close'));
+    });
+
     testWidgets(
       'every label and helper of the passphrase screen is whole, $held',
       (tester) async {
@@ -216,6 +254,10 @@ void main() {
 }
 
 const _address = 'https://notes.example.com';
+
+/// An address the fake core reads as `http://`, so the join form starts
+/// with the warning, its (i) and its box.
+const _plainHttp = 'http://notes.example.com';
 
 /// The test phone of the connect screen's position tests, 1080 by 2400
 /// pixels at 2.625, held [sideways] or upright, at the largest font.
@@ -413,9 +455,9 @@ void _checkNoActingControlOnAField(
 
 /// The connect screen with a server that answered, so the join form is
 /// on screen.
-Future<void> _joinForm(WidgetTester tester) async {
+Future<void> _joinForm(WidgetTester tester, {String address = _address}) async {
   await _pumpConnect(tester);
-  await tester.enterText(_fieldLabelled('Server address'), _address);
+  await tester.enterText(_fieldLabelled('Server address'), address);
   await tester.tap(find.text('Test connection'));
   await tester.pumpAndSettle();
 }
@@ -631,7 +673,7 @@ Future<void> _pumpConnect(WidgetTester tester) async {
           tooOld: false,
         ),
       ),
-      _ => const Reply.done(),
+      _ => FakeCoreClient.plainly(command),
     },
   );
   await CoreHarness(

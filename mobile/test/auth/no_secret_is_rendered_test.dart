@@ -696,7 +696,7 @@ FakeCoreClient _core({
           ),
         ],
       ),
-      _ => const Reply.done(),
+      _ => FakeCoreClient.plainly(command),
     };
   },
 );

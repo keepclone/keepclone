@@ -25,6 +25,18 @@ extension CoreAccount on CoreClient {
     },
   );
 
+  /// How the core reads an address the person typed, asked of the text
+  /// before anything is sent to it. The verdict is the core's: the
+  /// screen draws it and judges nothing itself (ADR-0044). It answers in
+  /// every phase and sends no request.
+  Future<AddressVerdict> addressVerdict(String typed) => reading(
+    Command.addressVerdict(typed: typed),
+    (reply) => switch (reply) {
+      Reply_AddressVerdict(:final verdict) => verdict,
+      _ => null,
+    },
+  );
+
   Future<ServerDescription> serverInfo(String baseUrl) => reading(
     Command.serverInfo(baseUrl: baseUrl),
     (reply) => switch (reply) {

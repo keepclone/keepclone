@@ -4,13 +4,7 @@ kind: decision
 title: A credential goes to a plain http:// server only once the person has confirmed the risk
 area: auth
 status: accepted
-built: partial
-built_note: >-
-  The core's half is built: the three commands that carry a credential
-  take the confirmation and refuse an address that is not https://
-  without it, and the client follows no redirect. The connect screen
-  does not ask yet and passes the confirmation on every join; its
-  warning, checkbox and explanation are B227.
+built: full
 decided: 2026-10-10
 rationale:
   - id: r1

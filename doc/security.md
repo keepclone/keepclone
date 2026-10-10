@@ -341,8 +341,9 @@ only once the person has ticked a box beside a warning that says
 someone on the network could delete every note on every device. The
 core refuses to send a credential to an `http://` address without that
 confirmation, and follows no redirect at all, so none from `https://`
-to `http://`. The core's half is built; the screen does not ask yet
-(below).
+to `http://`. The connect screen asks: every control that sends a
+credential waits for the box, and the tick crosses with the command
+(`mobile/doc/architecture/auth.md`).
 
 Two costs are accepted with it:
 
@@ -426,13 +427,6 @@ test drives quotes content
 
 ## Still to build
 
-- **The question for plain `http://`**, per "Over plain http://"
-  above. The core refuses a credential to an address that is not
-  `https://` unless the command carries the person's confirmation, and
-  follows no redirect. The connect screen does not ask yet: it passes
-  the confirmation on every join and shows only a caution under the
-  field, for a host it does not judge local. The warning and the box
-  are `B227`.
 - **Encryption at rest on the device**, per the section above.
 - **Integrity.** Nothing currently detects a host that withholds or rolls
   back records. Signing the sequence, or a hash chain over it, is the known

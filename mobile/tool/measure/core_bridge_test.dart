@@ -63,7 +63,12 @@ void main() {
       final described = await core.serverInfo(server);
       check(described.apiVersion).isGreaterThan(0);
 
-      // The stack this runs against is plain http://.
+      // The stack this runs against is plain http://, and the core's
+      // verdict, which the connect screen draws its warning from, says so.
+      check(await core.addressVerdict(server)).equals(AddressVerdict.http);
+      check(
+        await core.addressVerdict('https://notes.example.com'),
+      ).equals(AddressVerdict.https);
       final account = await core.createAccount(
         server,
         plainHttpConfirmed: true,

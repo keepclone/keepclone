@@ -22,10 +22,12 @@ SC  what routes on what
  ConnectScreen                 OpeningScreen                 NotesListScreen
   cause signedOut -> the        Command.open on arrival       under SyncRunning
    sentence, above the rest
-  the address + the caution
-  Test connection (ServerInfo)  offline still opens           │
-  too old -> a dead end         keystore silent -> sent       └─ "account"
-  API key + secret                again, twice                   │
+  the address                   offline still opens           │
+  Test connection (AddressVerdict,                            └─ "account"
+   then ServerInfo)             keystore silent -> sent          │
+  too old -> a dead end           again, twice                   │
+  http -> the warning + the box                                  │
+  API key + secret                                               │
                                 refused -> the reason,           │
                                   Try again, Sign out            │
   Connect this device (Enrol)                                    ▼
@@ -185,46 +187,75 @@ one without asks for "done", closes the keyboard and submits. Taking
 the eye out of traversal would also work, and would leave a hardware
 keyboard's Tab no way to reach it.
 
-## The cleartext caution, and where its verdict is decided
+## An http:// address joins only once the person ticks the box
 
-A person typing `http://notes.example.com` is told, under the field and
-without being stopped:
+An `https://` address joins with nothing in the way. An address the
+core reads as `http://`, whatever its host, puts three things at the
+top of the join form, under "Connected …" and above the API key
+(ADR-0044):
 
-> This address is not encrypted. Someone on the same network can see
-> that this device is syncing, and could use what they capture to act as
-> it. They cannot read your notes — those are encrypted before they
-> leave. For a server of your own, https:// with your own certificate
-> authority is the fix.
+```yaml
+the warning, always shown: >-
+  This address is not encrypted. Someone on the network could use what
+  this device sends to delete every note on every device, for good.
+the (i) after it:  "About unencrypted addresses", its tooltip and the
+                   name a screen reader reads
+the box:           I understand someone on the network could delete all
+                   my notes, for good.
+```
 
-ADR-0042 settles that the core keeps its own TLS and that there is no
-in-app waiver for a certificate it does not trust; it says nothing that
-forbids plain HTTP, and `F106` measures the cleartext question on its
-own. A warning that explains and does not block is the smallest thing
-that is true here.
+Both halves ADR-0044 asks for are in the words that are always shown:
+the link is not encrypted, and the loss is of every note, for good.
+The box names that loss; "I accept the risk" could be ticked without
+reading. The (i) opens a scrollable dialog, one paragraph per point in
+ADR-0044's order: what a listener reads (the API key at a join, the
+sign-in token at every sync), what they can do with it, that they
+cannot read a note unless they guess a weak passphrase, when `http://`
+is still reasonable, and how to get `https://` at home. It drops the
+focus before it opens, for the reason in "A dialog gives the focus back
+to the field that had it" below.
 
-It wears a struck padlock (`Icons.no_encryption_outlined`) in the
-scheme's `error` colour. The scheme has no warning role, and its
-`tertiary`, seeded from amber, is a green that reads as safe.
+**Every control that sends a credential waits for the box**: Connect
+this device, Create a new account instead, Join the account just
+created, and the keys-back repair. Each passes the box's state to the
+core as `plainHttpConfirmed`, read before its first await, and `false`
+whenever no box is shown. The core refuses a credential to an address
+that is not `https://` without it (`Failure.plainHttpNotConfirmed`), so
+the disabled controls are what the person sees and the core's refusal
+is what holds. Enter in the recovery field still sends: with the
+keyboard up the box can be out of sight, and the refusal's sentence
+says what to do ("To connect over http://, tick the box above first.").
 
-**The verdict is `lib/auth/server_address.dart`**, a pure function with
-a table test, and it is a deliberate exception to "no rule in Dart".
-The core's `Command::AddressVerdict` answers the reading ADR-0044's
-rule needs; `B227` moves the screen to it and deletes the Dart file,
-whose `AddressVerdict` shares that name, so `connect_screen.dart`
-imports the bindings without the core's. Local means loopback, RFC1918, link-local, IPv6 unique local
-addresses (`fc00::/7`), an mDNS `.local` name (RFC 6762) and
-`localhost` with or without a trailing dot — loopback alone would warn
-on every homelab address, which teaches people to scroll past the
-caution. If it ever needs to grow a case —
-a per-server policy, a remembered choice — it goes to the core rather
-than growing here.
+**The tick lives in the screen's `State` and nowhere else.** An edit of
+the address unticks it, so a yes given for one address never carries
+over to another; nothing is written to the keystore or to settings.
 
-**Every join and create passes `plainHttpConfirmed: true`, because the
-screen does not ask yet.** The core refuses a credential to an address
-that is not `https://` without the person's confirmation (ADR-0044);
-until `B227` puts the warning and the box on this screen, the screen
-says yes for the person, and a join to an `http://` address goes
-through as one to `https://` does.
+The struck padlock (`Icons.no_encryption_outlined`) is in the scheme's
+`error` colour. The scheme has no warning role, and its `tertiary`,
+seeded from amber, is a green that reads as safe.
+
+The field's hint is `https://notes.example.com`: an `http://` example
+would be the one address that always asks.
+
+### Where the verdict comes from, and when it is asked
+
+**The verdict is the core's `Command.addressVerdict`**
+(`core_account.dart`'s `addressVerdict`), and nothing in Dart reads a
+scheme or a host. The rule that a credential needs a confirmation over
+`http://` is the same on every platform, so it is the core's (P001,
+ADR-0044 r3); a second reading in Dart could disagree with the one that
+refuses. The widget tests' `FakeCoreClient` answers it by the scheme
+alone; the core's table test owns the rule.
+
+**It is asked once, by Test connection, before `ServerInfo`.** Empty or
+unusable text gets "Enter a full address, including http:// or
+https://." and no `ServerInfo`. The address field is disabled from the
+first question on, and an edit takes the join form away, the box with
+it, so no answer can arrive for text the field no longer holds. Asking
+on every keystroke would be one command per key, an answer that can be
+stale, and the Test connection button moving down while a finger is on
+its way to it. The cost is that the warning shows only once the server
+has answered; with no answer, nothing can be joined anyway.
 
 ## A centred column moves every control when the keyboard opens
 
@@ -368,7 +399,8 @@ was just tapped. Android's own dialogs leave the keyboard as it was.
 
 So the screen drops the focus before it asks:
 `FocusManager.instance.primaryFocus?.unfocus()` before "Create a new
-account?" and before "Remove the passphrase?". Unfocusing the field
+account?", before the `http://` warning's explanation and before
+"Remove the passphrase?". Unfocusing the field
 itself clears the memory of its enclosing scope, the route's
 (`widgets/focus_manager.dart:927-940`, `unfocus` with the default
 `UnfocusDisposition.scope`), so the pop has nothing to give back.
