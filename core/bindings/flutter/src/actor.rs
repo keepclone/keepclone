@@ -41,7 +41,7 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 
 use keepclone_core::application::messages::{Command, CoreEvent, Reply};
@@ -162,6 +162,12 @@ impl<A> Actor<A> {
         done.recv().map_err(|_| CoreUnavailable::stopped())
     }
 
+    /// False once the thread has dropped its inbox, which a panic on it
+    /// does: nothing posted to it will be served again.
+    fn is_alive(&self) -> bool {
+        !self.commands.is_closed()
+    }
+
     /// A thread that panicked has dropped the inbox and every answer
     /// channel with it, so both halves of a call answer at once rather
     /// than waiting on something that will never come.
@@ -175,52 +181,83 @@ impl<A> Actor<A> {
 /// The one session this process holds. `start` is what fills it, and a
 /// `start` that could not open the database leaves it empty, so the next
 /// one tries again rather than answering for a thread that never ran.
-static ACTOR: OnceLock<Mutex<Option<Actor>>> = OnceLock::new();
+/// A thread that died stays here, answering `Stopped`, until the next
+/// `start` replaces it.
+///
+/// `start` and `dispatch` are this slot's instance of `start_in` and
+/// `dispatch_in`, which tests run over a slot of their own.
+static ACTOR: Mutex<Option<Actor>> = Mutex::new(None);
 
 /// Subscribes the shell's sink and installs its store, starting the
-/// thread if this is the first call.
+/// thread if there is none or the one there has died.
 ///
-/// A second call re-subscribes rather than refusing: a Dart-only hot
-/// restart re-runs `main` in a process whose Rust side is still running,
-/// and a refusal would end every such iteration in an exception. The
-/// database path is the one the first call gave — one process, one
-/// session — and the previous sink is dropped, which is how a stream is
-/// closed in `flutter_rust_bridge` 2.13.
+/// A call over a live thread re-subscribes rather than refusing: a
+/// Dart-only hot restart re-runs `main` in a process whose Rust side is
+/// still running, and a refusal would end every such iteration in an
+/// exception. The database path is then the one the call that started
+/// the thread gave — one process, one session — and the previous sink is
+/// dropped, which is how a stream is closed in `flutter_rust_bridge`
+/// 2.13.
+///
+/// A call over a thread that died starts a fresh one over this call's
+/// path, sink and store, as a first call does. The new session is not
+/// a silent one: the shell asked for it, and every command it sent
+/// since the death answered `Stopped`. If the thread dies after this
+/// call has posted the re-subscribe, the call answers `Stopped` and
+/// leaves the slot empty, and the next one starts a fresh thread.
 pub(crate) fn start(
     database_path: String,
     sink: Box<dyn EventSink>,
     store: Box<dyn ShellStore>,
 ) -> Result<(), CoreUnavailable> {
-    let mut held = actor_slot();
-    if let Some(actor) = held.take() {
-        actor.resubscribe(sink, store)?;
-        *held = Some(actor);
-        return Ok(());
-    }
-    *held = Some(Actor::spawn(database_path, sink, store)?);
-    Ok(())
+    start_in(&ACTOR, database_path, sink, store)
 }
 
 /// One command, its answer, and its events already on the sink.
-///
-/// The slot's guard is a temporary of the first statement, so it is
-/// dropped before the await: the future has to be `Send` for frb's
-/// runtime, and a `std` guard held across the wait would not be.
 pub(crate) async fn dispatch(
     command_id: u32,
     command: Command,
 ) -> Result<Reply, CoreUnavailable> {
-    let actor = actor_slot()
+    dispatch_in(&ACTOR, command_id, command).await
+}
+
+/// [`start`] over `slot`. The guard is held for the whole call, a fresh
+/// thread's opening included, so the slot cannot change under it.
+fn start_in(
+    slot: &Mutex<Option<Actor>>,
+    database_path: String,
+    sink: Box<dyn EventSink>,
+    store: Box<dyn ShellStore>,
+) -> Result<(), CoreUnavailable> {
+    let mut held = locked(slot);
+    match held.take() {
+        Some(actor) if actor.is_alive() => {
+            actor.resubscribe(sink, store)?;
+            *held = Some(actor);
+        }
+        _ => *held = Some(Actor::spawn(database_path, sink, store)?),
+    }
+    Ok(())
+}
+
+/// [`dispatch`] over `slot`.
+///
+/// The slot's guard is a temporary of the first statement, so it is
+/// dropped before the await: the future has to be `Send` for frb's
+/// runtime, and a `std` guard held across the wait would not be.
+async fn dispatch_in(
+    slot: &Mutex<Option<Actor>>,
+    command_id: u32,
+    command: Command,
+) -> Result<Reply, CoreUnavailable> {
+    let actor = locked(slot)
         .clone()
         .ok_or_else(CoreUnavailable::not_started)?;
     actor.dispatch(command_id, command).await
 }
 
-fn actor_slot() -> MutexGuard<'static, Option<Actor>> {
-    ACTOR
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn locked(slot: &Mutex<Option<Actor>>) -> MutexGuard<'_, Option<Actor>> {
+    slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Everything below this line runs on the actor thread.
@@ -1176,6 +1213,126 @@ mod tests {
         assert_eq!(kind_of(answered), CoreUnavailableKind::NotStarted);
     }
 
+    // ---- start and dispatch over a slot the test owns -------------------
+
+    #[test]
+    fn one_start_over_a_dead_actor_starts_a_core_that_serves_its_sink() {
+        let database = Database::bound();
+        let slot = a_slot_holding_a_dead_actor(&database);
+        let sink = Recorder::default();
+
+        let started = start_in(
+            &slot,
+            database.path.clone(),
+            Box::new(sink.clone()),
+            Box::new(FakeStore::holding_both()),
+        );
+        let reply = dispatched_through(&slot, 2, Command::Start);
+
+        started.unwrap();
+        assert_eq!(reply.unwrap(), Reply::Started);
+        assert_eq!(
+            sink.events(),
+            vec![CoreEvent::PhaseChanged {
+                phase: Phase::Enrolled
+            }]
+        );
+    }
+
+    /// A start that always spawned would open the database at the path
+    /// it is given, and create the file there.
+    #[test]
+    fn a_start_over_a_live_actor_keeps_its_session_and_opens_nothing() {
+        let database = Database::bound();
+        let first = Recorder::default();
+        let slot = Mutex::new(Some(spawn(
+            &database,
+            &first,
+            FakeStore::holding_both(),
+        )));
+        dispatched_through(&slot, 1, Command::Start).unwrap();
+        let elsewhere = Database::unopened();
+        let second = Recorder::default();
+
+        let started = start_in(
+            &slot,
+            elsewhere.path.clone(),
+            Box::new(second.clone()),
+            Box::new(FakeStore::holding_nothing()),
+        );
+        let reply = dispatched_through(&slot, 2, Command::Start);
+
+        started.unwrap();
+        assert_eq!(reply.unwrap(), Reply::Started);
+        assert!(
+            !std::path::Path::new(&elsewhere.path).exists(),
+            "a re-subscribe opened a database at {}",
+            elsewhere.path
+        );
+        assert_eq!(first.events().len(), 1);
+        assert_eq!(
+            second.events(),
+            vec![CoreEvent::PhaseChanged {
+                phase: Phase::NoAccount { cause: None }
+            }]
+        );
+    }
+
+    /// Putting the dead actor back would make the next command answer
+    /// `Stopped` rather than `NotStarted`.
+    #[test]
+    fn a_fresh_start_the_database_refuses_answers_that_and_leaves_no_actor() {
+        let database = Database::bound();
+        let slot = a_slot_holding_a_dead_actor(&database);
+
+        let started = start_in(
+            &slot,
+            String::new(),
+            Box::new(Recorder::default()),
+            Box::new(FakeStore::holding_nothing()),
+        );
+        let next = dispatched_through(&slot, 2, Command::Phase);
+
+        let Err(refusal) = started else {
+            panic!("expected the start to be refused");
+        };
+        assert_eq!(refusal.kind, CoreUnavailableKind::JournalModeRefused);
+        assert_eq!(kind_of(next), CoreUnavailableKind::NotStarted);
+    }
+
+    /// A slot whose actor panicked on its first command and has since
+    /// dropped its inbox, as a thread that died leaves the process's.
+    fn a_slot_holding_a_dead_actor(
+        database: &Database,
+    ) -> Mutex<Option<Actor>> {
+        let actor =
+            spawn(database, &Recorder::default(), FakeStore::falling_over());
+        let slot = Mutex::new(Some(actor.clone()));
+        let refused = dispatched_through(&slot, 1, Command::Start);
+        assert_eq!(kind_of(refused), CoreUnavailableKind::Stopped);
+        let started = Instant::now();
+        while actor.is_alive() {
+            assert!(started.elapsed() < A_WHILE, "the inbox stayed open");
+            thread::sleep(Duration::from_millis(5));
+        }
+        slot
+    }
+
+    /// A dispatch through `slot`, answered within [`A_WHILE`].
+    fn dispatched_through(
+        slot: &Mutex<Option<Actor>>,
+        command_id: u32,
+        command: Command,
+    ) -> Result<Reply, CoreUnavailable> {
+        let dispatching = dispatch_in(slot, command_id, command);
+        runtime()
+            .unwrap()
+            .block_on(async {
+                tokio::time::timeout(A_WHILE, dispatching).await
+            })
+            .expect("the slot's actor answered within the bound")
+    }
+
     // ---- a start the database refuses -----------------------------------
 
     /// SQLite's unnamed temporary database stands for storage that cannot
@@ -1254,20 +1411,27 @@ mod tests {
 
     impl Database {
         fn bound() -> Self {
+            let database = Self::unopened();
+            let mut storage = Storage::open(&database.path).unwrap();
+            storage.migrate().unwrap();
+            storage
+                .meta_set(ACCOUNT_SETTINGS_ID_KEY, "a-settings-record")
+                .unwrap();
+            storage.close().unwrap();
+            database
+        }
+
+        /// A path of this test's with no file at it yet.
+        fn unopened() -> Self {
             static NEXT: AtomicU32 = AtomicU32::new(0);
             let path = std::env::temp_dir().join(format!(
                 "keepclone-actor-{}-{}.sqlite",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            let path = path.to_string_lossy().into_owned();
-            let mut storage = Storage::open(&path).unwrap();
-            storage.migrate().unwrap();
-            storage
-                .meta_set(ACCOUNT_SETTINGS_ID_KEY, "a-settings-record")
-                .unwrap();
-            storage.close().unwrap();
-            Self { path }
+            Self {
+                path: path.to_string_lossy().into_owned(),
+            }
         }
 
         /// A database a newer core wrote: `user_version` is the four

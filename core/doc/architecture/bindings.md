@@ -654,8 +654,8 @@ the runtime and the open database. So `start()` called a second time
 **drops the previous one** — which is how a stream is closed in 2.13,
 there being no `close()` — and swaps the closures inside the
 `Arc<Mutex<..>>` the `SecureStore` impl holds, so the store type does
-not change under the session. `database_path` is read by the first call
-alone: one process holds one session.
+not change under the session. `database_path` is read only by a call
+that starts the thread: one process holds one session.
 
 A shell that did not do this would leak a sink per restart and raise an
 unhandled exception on the first event after one. What it costs is that
@@ -725,12 +725,29 @@ hold. So `start()` keeps the guard: freeing it would add a window in
 which the slot can change under a waiting `start()`, for no answer
 that arrives earlier.
 
-One edge of that slot is true today and untested by design, because it
-is not reachable without a thread that has died. **Recovering from a
-dead actor takes two `start()` calls**: the first meets a thread that
-will not answer, returns `Stopped` and empties the slot, and only the
-second spawns a fresh one — respawning inside the failing call would
-hide a defect behind a silently new session.
+**One `start()` over a thread that died starts a fresh one.** A panic
+on the core thread drops its inbox, and every command from then on
+answers `Stopped`. `start()` sees the closed inbox before it posts the
+re-subscribe, and spawns a fresh thread over the path, sink and store
+of this call, as a first call does. If the database refuses that
+start, the call answers the refusal and leaves the slot empty, so the
+next command answers `NotStarted`. The fresh session is not a silent
+one: the shell asked for a start, and every command it sent since the
+death answered `Stopped`.
+
+One window is left. If the thread dies after the re-subscribe was
+posted and before it was served, the sink and store went down with the
+inbox, and there is nothing to hand a fresh thread. `start()` then
+answers `Stopped` and leaves the slot empty, and the next `start()`
+spawns.
+
+`actor.rs`'s tests drive `start_in` and `dispatch_in`, the code
+`start()` and `dispatch()` run over the process's slot, over a slot the
+test owns, so none of them leaves the process's slot filled.
+`one_start_over_a_dead_actor_starts_a_core_that_serves_its_sink`,
+`a_start_over_a_live_actor_keeps_its_session_and_opens_nothing` and
+`a_fresh_start_the_database_refuses_answers_that_and_leaves_no_actor`
+are the checks. The window above is not tested.
 
 **A `dispatch` made before the first `start()` has returned answers
 `CoreUnavailable { NotStarted }`** rather than waiting for it, because
