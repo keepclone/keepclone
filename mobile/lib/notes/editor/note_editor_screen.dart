@@ -253,7 +253,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   bool get _caretInBody => _bodyFocus.hasFocus || _rowsFocus.hasFocus;
 
   /// Leaves once [OpenNoteEditor.leave] has answered, saying so when the
-  /// note was discarded.
+  /// note was discarded. The discard replaces whatever sentence is on
+  /// screen, as every other sentence here does: the messenger is the
+  /// app's, so one the list said can still be up.
   ///
   /// A second back while this waits pops at once — `leave` answers it
   /// false — so the messenger and the route are taken first: the
@@ -274,9 +276,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       return;
     }
     if (discarded) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Empty note discarded')),
-      );
+      messenger
+        ..removeCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('Empty note discarded')));
     }
     // The route stays mounted through its exit animation, so one popped
     // while this awaited — by a second back, or a gone close — would
@@ -608,9 +610,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       if (unread == null) {
         await _reaskForTheToken();
       } else {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(unread)));
+        _say(unread);
       }
     } finally {
       _labelling = false;

@@ -417,6 +417,27 @@ void main() {
         expect(find.text(sentence), findsOneWidget);
       });
     }
+
+    testWidgets('refused, then back with nothing written: the discard '
+        'replaces the refusal at once', (tester) async {
+      final keep = _Keep(labelRefusal: const Failure.noSuchNote(noteId: _made));
+      await _pump(tester, keep);
+      await _choose(tester, 'Work');
+      await _plus(tester);
+      expect(
+        find.text('1 note could not be labelled. Try again.'),
+        findsOneWidget,
+      );
+
+      await _back(tester);
+
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text('Empty note discarded'), findsOneWidget);
+      expect(
+        find.text('1 note could not be labelled. Try again.'),
+        findsNothing,
+      );
+    });
   });
 
   group('+ tapped twice in quick succession', () {

@@ -625,7 +625,12 @@ still said.** `leave()` answers a second call false at once, so that
 back pops; the first call goes on behind the pop and trashes the note
 if it is empty. The screen takes its messenger and its route before it
 waits, so "Empty note discarded" lands over whatever is underneath;
-Keep, as reported, says it however fast back is pressed. The first
+Keep, as reported, says it however fast back is pressed. It replaces
+the sentence on screen, as Keep's snackbars do, rather than queueing
+behind it: the messenger is the app's, so a sentence the list said
+before the editor opened — a label it could not put on a note made in
+a label's view — can still be up, and queued, the discard would show
+up to four seconds after the person is back on the list. The first
 call's own pop is skipped once its route is no longer current: the
 route stays mounted through its exit animation, so `mounted` alone
 would let that pop take the list with it ("A note gone from the account
@@ -697,9 +702,11 @@ What follows from it:
 - **The sentence goes through the messenger taken before the pick**, so
   it lands on whatever screen is up when the pick answers. A second back
   pops at once (`leave()` answers a second call false); the pick then
-  finishes behind the pop and its sentence is said over the list,
-  followed by "Empty note discarded" when the pick left a new note
-  empty (the section above).
+  finishes behind the pop and its sentence is said over the list. When
+  the pick left a new note empty, "Empty note discarded" replaces the
+  pick's sentence at once (the section above), after one back or two,
+  as the trash notice does for Delete below; the pick's sentence is
+  replaced in the frame it was said, so it is not seen.
 - **A picture the note stopped taking is not a fault.** The note was
   trashed, found gone or its session closed while the pick was out:
   `attachPicture` throws `NoteTakesNoPictures` without sending, and

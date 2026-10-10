@@ -1135,7 +1135,7 @@ void main() {
     });
 
     testWidgets('a new note with no words whose three pictures were all '
-        'refused is discarded, and says so', (tester) async {
+        'refused is discarded, and says so at once', (tester) async {
       final note = _Note(body: '')..refusesEveryAttach = _tooLarge;
       await _pumpMade(tester, note, picker: _Picker(gallery: _three));
       final held = note.holdsTheNextAttach();
@@ -1144,18 +1144,14 @@ void main() {
       await _pressBack(tester);
       held.complete();
       await tester.pumpAndSettle();
-      expect(find.text('3 pictures are too large to attach.'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
 
       check(_trashes(note)).equals(1);
       expect(find.text('Empty note discarded'), findsOneWidget);
+      expect(find.text('3 pictures are too large to attach.'), findsNothing);
     });
 
     testWidgets('a new note with no words, back pressed twice mid-pick and '
-        'every picture refused: the pick and the discard are both said', (
-      tester,
-    ) async {
+        'every picture refused: the discard is said at once', (tester) async {
       final note = _Note(body: '')..refusesEveryAttach = _tooLarge;
       final picker = _Picker(gallery: _three, holdsItsAnswer: true);
       await _pumpMade(tester, note, picker: picker);
@@ -1167,9 +1163,6 @@ void main() {
       check(_trashes(note)).equals(0);
       picker.answer();
       await tester.pumpAndSettle();
-      expect(find.text('3 pictures are too large to attach.'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
 
       expect(find.text('make a note'), findsOneWidget);
       check(_trashes(note)).equals(1);
@@ -1177,6 +1170,7 @@ void main() {
         note.client.commands.whereType<Command_CloseNote>(),
       ).length.equals(1);
       expect(find.text('Empty note discarded'), findsOneWidget);
+      expect(find.text('3 pictures are too large to attach.'), findsNothing);
     });
 
     testWidgets('the bar shows while a pick is out, and is gone once it has '

@@ -1306,6 +1306,28 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets('a read that fails replaces the sentence on screen at '
+        'once', (tester) async {
+      final note = _Note(body: 'milk', labels: ['Work'])
+        ..refusesLabelsCarried = true;
+      await _pump(tester, note);
+      // The app's messenger is shared with the list, whose sentence can
+      // still be up while the editor is open.
+      ScaffoldMessenger.of(
+        tester.element(find.byType(NoteEditorScreen)),
+      ).showSnackBar(const SnackBar(content: Text('said before')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ActionChip, 'Work'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('said before'), findsNothing);
+      expect(
+        find.text('The labels could not be read. Try again.'),
+        findsOneWidget,
+      );
+    });
   });
 
   group('another device\'s edit is drawn while the keyboard composes', () {
