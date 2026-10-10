@@ -704,9 +704,10 @@ What follows from it:
   pops at once (`leave()` answers a second call false); the pick then
   finishes behind the pop and its sentence is said over the list. When
   the pick left a new note empty, "Empty note discarded" replaces the
-  pick's sentence at once (the section above), after one back or two,
-  as the trash notice does for Delete below; the pick's sentence is
-  replaced in the frame it was said, so it is not seen.
+  pick's sentence (the section above), after one back or two, as the
+  trash notice does for Delete below. It does so as soon as the core
+  has answered the read, `CloseNote` and the trash that follow the
+  pick, so the pick's sentence shows only for as long as those take.
 - **A picture the note stopped taking is not a fault.** The note was
   trashed, found gone or its session closed while the pick was out:
   `attachPicture` throws `NoteTakesNoPictures` without sending, and
