@@ -715,12 +715,16 @@ let _: u32 = view;
  },keepclone_core::application::messages::Command::AttachmentBytes { hash } => { let _: String = hash;
  },keepclone_core::application::messages::Command::TryPictureAgain { hash } => { let _: String = hash;
  },keepclone_core::application::messages::Command::Phase => {},keepclone_core::application::messages::Command::ServerInfo { base_url } => { let _: String = base_url;
- },keepclone_core::application::messages::Command::CreateAccount { base_url } => { let _: String = base_url;
- },keepclone_core::application::messages::Command::Enrol { base_url,api_key,secret } => { let _: String = base_url;
+ },keepclone_core::application::messages::Command::AddressVerdict { typed } => { let _: String = typed;
+ },keepclone_core::application::messages::Command::CreateAccount { base_url,plain_http_confirmed } => { let _: String = base_url;
+let _: bool = plain_http_confirmed;
+ },keepclone_core::application::messages::Command::Enrol { base_url,api_key,secret,plain_http_confirmed } => { let _: String = base_url;
 let _: SecretString = api_key;
 let _: Option<SecretString> = secret;
- },keepclone_core::application::messages::Command::RestoreKeysAndEnrol { base_url,api_key } => { let _: String = base_url;
+let _: bool = plain_http_confirmed;
+ },keepclone_core::application::messages::Command::RestoreKeysAndEnrol { base_url,api_key,plain_http_confirmed } => { let _: String = base_url;
 let _: SecretString = api_key;
+let _: bool = plain_http_confirmed;
  },keepclone_core::application::messages::Command::Open { app_version } => { let _: String = app_version;
  },keepclone_core::application::messages::Command::SignOut => {},keepclone_core::application::messages::Command::Passphrase => {},keepclone_core::application::messages::Command::SetPassphrase { current,passphrase } => { let _: Option<SecretString> = current;
 let _: SecretString = passphrase;
@@ -818,7 +822,7 @@ let _: u32 = limit_pixels;
  },keepclone_core::application::messages::Failure::BlobDeleted { hash } => { let _: String = hash;
  },keepclone_core::application::messages::Failure::BlobAddressMismatch { expected,actual } => { let _: String = expected;
 let _: String = actual;
- },keepclone_core::application::messages::Failure::NoAccount => {},keepclone_core::application::messages::Failure::AccountNotOpen => {},keepclone_core::application::messages::Failure::AccountAlreadyOpen => {},keepclone_core::application::messages::Failure::NotAKeepcloneServer => {},keepclone_core::application::messages::Failure::RegistrationClosed => {},keepclone_core::application::messages::Failure::InvalidApiKey => {},keepclone_core::application::messages::Failure::SecretRequired => {},keepclone_core::application::messages::Failure::WrongSecret => {},keepclone_core::application::messages::Failure::KeysSetByAnotherDevice => {},keepclone_core::application::messages::Failure::AccountHasRecords => {},keepclone_core::application::messages::Failure::KeyringNotHeld => {},keepclone_core::application::messages::Failure::NoKeyMaterial => {},keepclone_core::application::messages::Failure::KeysUnusable => {},keepclone_core::application::messages::Failure::NoSuchApiKey { key_id } => { let _: String = key_id;
+ },keepclone_core::application::messages::Failure::NoAccount => {},keepclone_core::application::messages::Failure::AccountNotOpen => {},keepclone_core::application::messages::Failure::AccountAlreadyOpen => {},keepclone_core::application::messages::Failure::PlainHttpNotConfirmed => {},keepclone_core::application::messages::Failure::NotAKeepcloneServer => {},keepclone_core::application::messages::Failure::RegistrationClosed => {},keepclone_core::application::messages::Failure::InvalidApiKey => {},keepclone_core::application::messages::Failure::SecretRequired => {},keepclone_core::application::messages::Failure::WrongSecret => {},keepclone_core::application::messages::Failure::KeysSetByAnotherDevice => {},keepclone_core::application::messages::Failure::AccountHasRecords => {},keepclone_core::application::messages::Failure::KeyringNotHeld => {},keepclone_core::application::messages::Failure::NoKeyMaterial => {},keepclone_core::application::messages::Failure::KeysUnusable => {},keepclone_core::application::messages::Failure::NoSuchApiKey { key_id } => { let _: String = key_id;
  },keepclone_core::application::messages::Failure::ServerRefused { status,error } => { let _: u16 = status;
 let _: String = error;
  },keepclone_core::application::messages::Failure::SecureStoreUnavailable { message } => { let _: String = message;
@@ -1125,6 +1129,12 @@ let _: String = mime;
         } => {
             let _: keepclone_core::application::messages::ServerDescription =
                 server;
+        }
+        keepclone_core::application::messages::Reply::AddressVerdict {
+            verdict,
+        } => {
+            let _: keepclone_core::application::messages::AddressVerdict =
+                verdict;
         }
         keepclone_core::application::messages::Reply::AccountCreated {
             account_id,
@@ -1635,6 +1645,24 @@ impl SseDecode for keepclone_core::application::messages::Activity {
     }
 }
 
+impl SseDecode for keepclone_core::application::messages::AddressVerdict {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => keepclone_core::application::messages::AddressVerdict::Empty,
+            1 => {
+                keepclone_core::application::messages::AddressVerdict::Unusable
+            }
+            2 => keepclone_core::application::messages::AddressVerdict::Https,
+            3 => keepclone_core::application::messages::AddressVerdict::Http,
+            _ => unreachable!("Invalid variant for AddressVerdict: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for keepclone_core::application::messages::ApiKey {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -1975,159 +2003,170 @@ impl SseDecode for keepclone_core::application::messages::Command {
                 return keepclone_core::application::messages::Command::ServerInfo{base_url: var_baseUrl};
             }
             34 => {
-                let mut var_baseUrl = <String>::sse_decode(deserializer);
-                return keepclone_core::application::messages::Command::CreateAccount{base_url: var_baseUrl};
+                let mut var_typed = <String>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Command::AddressVerdict{typed: var_typed};
             }
             35 => {
                 let mut var_baseUrl = <String>::sse_decode(deserializer);
-                let mut var_apiKey = <SecretString>::sse_decode(deserializer);
-                let mut var_secret =
-                    <Option<SecretString>>::sse_decode(deserializer);
-                return keepclone_core::application::messages::Command::Enrol {
-                    base_url: var_baseUrl,
-                    api_key: var_apiKey,
-                    secret: var_secret,
-                };
+                let mut var_plainHttpConfirmed =
+                    <bool>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Command::CreateAccount{base_url: var_baseUrl, plain_http_confirmed: var_plainHttpConfirmed};
             }
             36 => {
                 let mut var_baseUrl = <String>::sse_decode(deserializer);
                 let mut var_apiKey = <SecretString>::sse_decode(deserializer);
-                return keepclone_core::application::messages::Command::RestoreKeysAndEnrol{base_url: var_baseUrl, api_key: var_apiKey};
+                let mut var_secret =
+                    <Option<SecretString>>::sse_decode(deserializer);
+                let mut var_plainHttpConfirmed =
+                    <bool>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Command::Enrol {
+                    base_url: var_baseUrl,
+                    api_key: var_apiKey,
+                    secret: var_secret,
+                    plain_http_confirmed: var_plainHttpConfirmed,
+                };
             }
             37 => {
+                let mut var_baseUrl = <String>::sse_decode(deserializer);
+                let mut var_apiKey = <SecretString>::sse_decode(deserializer);
+                let mut var_plainHttpConfirmed =
+                    <bool>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Command::RestoreKeysAndEnrol{base_url: var_baseUrl, api_key: var_apiKey, plain_http_confirmed: var_plainHttpConfirmed};
+            }
+            38 => {
                 let mut var_appVersion = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::Open {
                     app_version: var_appVersion,
                 };
             }
-            38 => {
+            39 => {
                 return keepclone_core::application::messages::Command::SignOut;
             }
-            39 => {
+            40 => {
                 return keepclone_core::application::messages::Command::Passphrase;
             }
-            40 => {
+            41 => {
                 let mut var_current =
                     <Option<SecretString>>::sse_decode(deserializer);
                 let mut var_passphrase =
                     <SecretString>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::SetPassphrase{current: var_current, passphrase: var_passphrase};
             }
-            41 => {
+            42 => {
                 let mut var_current =
                     <Option<SecretString>>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RemovePassphrase{current: var_current};
             }
-            42 => {
+            43 => {
                 return keepclone_core::application::messages::Command::RestoreKeys;
             }
-            43 => {
+            44 => {
                 return keepclone_core::application::messages::Command::RecoveryKit;
             }
-            44 => {
+            45 => {
                 return keepclone_core::application::messages::Command::ApiKeys;
             }
-            45 => {
+            46 => {
                 return keepclone_core::application::messages::Command::MintApiKey;
             }
-            46 => {
+            47 => {
                 let mut var_keyId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RevokeApiKey{key_id: var_keyId};
             }
-            47 => {
+            48 => {
                 return keepclone_core::application::messages::Command::Status;
             }
-            48 => {
+            49 => {
                 return keepclone_core::application::messages::Command::Schedule;
             }
-            49 => {
+            50 => {
                 let mut var_event = <keepclone_core::application::messages::LifecycleEvent>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::Lifecycle{event: var_event};
             }
-            50 => {
+            51 => {
                 return keepclone_core::application::messages::Command::TransferPass;
             }
-            51 => {
+            52 => {
                 return keepclone_core::application::messages::Command::HeldRows;
             }
-            52 => {
+            53 => {
                 let mut var_recordId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RetryHeld{record_id: var_recordId};
             }
-            53 => {
-                return keepclone_core::application::messages::Command::Notices;
-            }
             54 => {
-                let mut var_copyId = <String>::sse_decode(deserializer);
-                return keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id: var_copyId};
+                return keepclone_core::application::messages::Command::Notices;
             }
             55 => {
                 let mut var_copyId = <String>::sse_decode(deserializer);
-                return keepclone_core::application::messages::Command::KeepCopyContent{copy_id: var_copyId};
+                return keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id: var_copyId};
             }
             56 => {
                 let mut var_copyId = <String>::sse_decode(deserializer);
-                return keepclone_core::application::messages::Command::KeepNote{copy_id: var_copyId};
+                return keepclone_core::application::messages::Command::KeepCopyContent{copy_id: var_copyId};
             }
             57 => {
-                return keepclone_core::application::messages::Command::Settings;
+                let mut var_copyId = <String>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Command::KeepNote{copy_id: var_copyId};
             }
             58 => {
+                return keepclone_core::application::messages::Command::Settings;
+            }
+            59 => {
                 let mut var_seconds = <u32>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds: var_seconds};
             }
-            59 => {
+            60 => {
                 return keepclone_core::application::messages::Command::MarkRecoveryKitSaved;
             }
-            60 => {
+            61 => {
                 let mut var_sort = <keepclone_core::application::messages::ViewSort>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::SetNoteSort{sort: var_sort};
             }
-            61 => {
+            62 => {
                 let mut var_layout = <keepclone_core::application::messages::NoteLayout>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::SetNoteLayout{layout: var_layout};
             }
-            62 => {
+            63 => {
                 return keepclone_core::application::messages::Command::Labels;
             }
-            63 => {
+            64 => {
                 let mut var_noteIds = <Vec<String>>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::LabelsCarried{note_ids: var_noteIds};
             }
-            64 => {
+            65 => {
                 let mut var_query = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::LabelsMatching{query: var_query};
             }
-            65 => {
+            66 => {
                 let mut var_name = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::CreateLabel{name: var_name};
             }
-            66 => {
+            67 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 let mut var_name = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RenameLabel{label_id: var_labelId, name: var_name};
             }
-            67 => {
+            68 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::TrashLabel{label_id: var_labelId};
             }
-            68 => {
+            69 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RestoreLabel{label_id: var_labelId};
             }
-            69 => {
+            70 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::PurgeLabel{label_id: var_labelId};
             }
-            70 => {
+            71 => {
                 return keepclone_core::application::messages::Command::Devices;
             }
-            71 => {
+            72 => {
                 let mut var_deviceId = <String>::sse_decode(deserializer);
                 let mut var_name = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RenameDevice{device_id: var_deviceId, name: var_name};
             }
-            72 => {
+            73 => {
                 let mut var_deviceRowId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RevokeDevice{device_row_id: var_deviceRowId};
             }
@@ -2581,76 +2620,79 @@ impl SseDecode for keepclone_core::application::messages::Failure {
                 return keepclone_core::application::messages::Failure::AccountAlreadyOpen;
             }
             28 => {
-                return keepclone_core::application::messages::Failure::NotAKeepcloneServer;
+                return keepclone_core::application::messages::Failure::PlainHttpNotConfirmed;
             }
             29 => {
-                return keepclone_core::application::messages::Failure::RegistrationClosed;
+                return keepclone_core::application::messages::Failure::NotAKeepcloneServer;
             }
             30 => {
-                return keepclone_core::application::messages::Failure::InvalidApiKey;
+                return keepclone_core::application::messages::Failure::RegistrationClosed;
             }
             31 => {
-                return keepclone_core::application::messages::Failure::SecretRequired;
+                return keepclone_core::application::messages::Failure::InvalidApiKey;
             }
             32 => {
-                return keepclone_core::application::messages::Failure::WrongSecret;
+                return keepclone_core::application::messages::Failure::SecretRequired;
             }
             33 => {
-                return keepclone_core::application::messages::Failure::KeysSetByAnotherDevice;
+                return keepclone_core::application::messages::Failure::WrongSecret;
             }
             34 => {
-                return keepclone_core::application::messages::Failure::AccountHasRecords;
+                return keepclone_core::application::messages::Failure::KeysSetByAnotherDevice;
             }
             35 => {
-                return keepclone_core::application::messages::Failure::KeyringNotHeld;
+                return keepclone_core::application::messages::Failure::AccountHasRecords;
             }
             36 => {
-                return keepclone_core::application::messages::Failure::NoKeyMaterial;
+                return keepclone_core::application::messages::Failure::KeyringNotHeld;
             }
             37 => {
-                return keepclone_core::application::messages::Failure::KeysUnusable;
+                return keepclone_core::application::messages::Failure::NoKeyMaterial;
             }
             38 => {
+                return keepclone_core::application::messages::Failure::KeysUnusable;
+            }
+            39 => {
                 let mut var_keyId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Failure::NoSuchApiKey{key_id: var_keyId};
             }
-            39 => {
+            40 => {
                 let mut var_status = <u16>::sse_decode(deserializer);
                 let mut var_error = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Failure::ServerRefused{status: var_status, error: var_error};
             }
-            40 => {
+            41 => {
                 let mut var_message = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Failure::SecureStoreUnavailable{message: var_message};
             }
-            41 => {
+            42 => {
                 let mut var_message = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Failure::SecureStoreRefused{message: var_message};
             }
-            42 => {
+            43 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Failure::NoSuchLabel{label_id: var_labelId};
             }
-            43 => {
+            44 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Failure::LabelNotInTrash{label_id: var_labelId};
             }
-            44 => {
+            45 => {
                 return keepclone_core::application::messages::Failure::LabelNameEmpty;
             }
-            45 => {
+            46 => {
                 let mut var_name = <String>::sse_decode(deserializer);
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Failure::LabelNameInUse{name: var_name, label_id: var_labelId};
             }
-            46 => {
+            47 => {
                 let mut var_deviceRowId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Failure::NoSuchDevice{device_row_id: var_deviceRowId};
             }
-            47 => {
+            48 => {
                 return keepclone_core::application::messages::Failure::ThisDeviceCannotBeRevoked;
             }
-            48 => {
+            49 => {
                 let mut var_value = <i64>::sse_decode(deserializer);
                 let mut var_least = <i64>::sse_decode(deserializer);
                 let mut var_most = <i64>::sse_decode(deserializer);
@@ -3982,37 +4024,41 @@ impl SseDecode for keepclone_core::application::messages::Reply {
                 return keepclone_core::application::messages::Reply::ServerDescribed{server: var_server};
             }
             20 => {
+                let mut var_verdict = <keepclone_core::application::messages::AddressVerdict>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Reply::AddressVerdict{verdict: var_verdict};
+            }
+            21 => {
                 let mut var_accountId = <String>::sse_decode(deserializer);
                 let mut var_apiKey = <SecretString>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Reply::AccountCreated{account_id: var_accountId, api_key: var_apiKey};
             }
-            21 => {
+            22 => {
                 let mut var_accountId = <String>::sse_decode(deserializer);
                 let mut var_deviceId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Reply::Enrolled{account_id: var_accountId, device_id: var_deviceId};
             }
-            22 => {
+            23 => {
                 let mut var_bootstrap = <keepclone_core::application::messages::PassOutcome>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Reply::Opened {
                     bootstrap: var_bootstrap,
                 };
             }
-            23 => {
+            24 => {
                 let mut var_set_ = <bool>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Reply::Passphrase{set: var_set_};
             }
-            24 => {
+            25 => {
                 let mut var_alreadyRestored = <bool>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Reply::KeysRestored{already_restored: var_alreadyRestored};
             }
-            25 => {
+            26 => {
                 let mut var_serverUrl = <String>::sse_decode(deserializer);
                 let mut var_apiKey = <SecretString>::sse_decode(deserializer);
                 let mut var_recoveryCode =
                     <SecretString>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Reply::RecoveryKit{server_url: var_serverUrl, api_key: var_apiKey, recovery_code: var_recoveryCode};
             }
-            26 => {
+            27 => {
                 let mut var_keys = <Vec<
                     keepclone_core::application::messages::ApiKey,
                 >>::sse_decode(deserializer);
@@ -4020,12 +4066,12 @@ impl SseDecode for keepclone_core::application::messages::Reply {
                     keys: var_keys,
                 };
             }
-            27 => {
+            28 => {
                 let mut var_keyId = <String>::sse_decode(deserializer);
                 let mut var_apiKey = <SecretString>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Reply::ApiKeyMinted{key_id: var_keyId, api_key: var_apiKey};
             }
-            28 => {
+            29 => {
                 let mut var_status =
                     <keepclone_core::application::messages::Status>::sse_decode(
                         deserializer,
@@ -4034,11 +4080,11 @@ impl SseDecode for keepclone_core::application::messages::Reply {
                     status: var_status,
                 };
             }
-            29 => {
+            30 => {
                 let mut var_schedule = <keepclone_core::application::messages::Schedule>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Reply::Schedule{schedule: var_schedule};
             }
-            30 => {
+            31 => {
                 let mut var_held = <Vec<
                     keepclone_core::application::messages::HeldRow,
                 >>::sse_decode(deserializer);
@@ -4049,7 +4095,7 @@ impl SseDecode for keepclone_core::application::messages::Reply {
                 );
                 return keepclone_core::application::messages::Reply::HeldRows{held: var_held, quarantined: var_quarantined};
             }
-            31 => {
+            32 => {
                 let mut var_notices = <Vec<
                     keepclone_core::application::messages::Notice,
                 >>::sse_decode(
@@ -4059,11 +4105,11 @@ impl SseDecode for keepclone_core::application::messages::Reply {
                     notices: var_notices,
                 };
             }
-            32 => {
+            33 => {
                 let mut var_settings = <keepclone_core::application::messages::Settings>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Reply::Settings{settings: var_settings};
             }
-            33 => {
+            34 => {
                 let mut var_labels = <Vec<
                     keepclone_core::application::messages::Label,
                 >>::sse_decode(
@@ -4073,7 +4119,7 @@ impl SseDecode for keepclone_core::application::messages::Reply {
                     labels: var_labels,
                 };
             }
-            34 => {
+            35 => {
                 let mut var_labels = <Vec<
                     keepclone_core::application::messages::CarriedLabel,
                 >>::sse_decode(
@@ -4081,11 +4127,11 @@ impl SseDecode for keepclone_core::application::messages::Reply {
                 );
                 return keepclone_core::application::messages::Reply::LabelsCarried{labels: var_labels};
             }
-            35 => {
+            36 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Reply::LabelCreated{label_id: var_labelId};
             }
-            36 => {
+            37 => {
                 let mut var_devices = <Vec<
                     keepclone_core::application::messages::Device,
                 >>::sse_decode(
@@ -4688,6 +4734,43 @@ impl
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::AddressVerdict>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self.0 {
+            keepclone_core::application::messages::AddressVerdict::Empty => {
+                0.into_dart()
+            }
+            keepclone_core::application::messages::AddressVerdict::Unusable => {
+                1.into_dart()
+            }
+            keepclone_core::application::messages::AddressVerdict::Https => {
+                2.into_dart()
+            }
+            keepclone_core::application::messages::AddressVerdict::Http => {
+                3.into_dart()
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::AddressVerdict>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::AddressVerdict>,
+    > for keepclone_core::application::messages::AddressVerdict
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::AddressVerdict> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
     for FrbWrapper<keepclone_core::application::messages::ApiKey>
 {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
@@ -5010,74 +5093,79 @@ hash.into_into_dart().into_dart()].into_dart() }
 keepclone_core::application::messages::Command::Phase => { [32.into_dart()].into_dart() }
 keepclone_core::application::messages::Command::ServerInfo{base_url} => { [33.into_dart(),
 base_url.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::CreateAccount{base_url} => { [34.into_dart(),
-base_url.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Enrol{base_url,api_key,secret} => { [35.into_dart(),
+keepclone_core::application::messages::Command::AddressVerdict{typed} => { [34.into_dart(),
+typed.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::Command::CreateAccount{base_url,plain_http_confirmed} => { [35.into_dart(),
+base_url.into_into_dart().into_dart(),
+plain_http_confirmed.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::Command::Enrol{base_url,api_key,secret,plain_http_confirmed} => { [36.into_dart(),
 base_url.into_into_dart().into_dart(),
 api_key.into_into_dart().into_dart(),
-secret.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RestoreKeysAndEnrol{base_url,api_key} => { [36.into_dart(),
+secret.into_into_dart().into_dart(),
+plain_http_confirmed.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::Command::RestoreKeysAndEnrol{base_url,api_key,plain_http_confirmed} => { [37.into_dart(),
 base_url.into_into_dart().into_dart(),
-api_key.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Open{app_version} => { [37.into_dart(),
+api_key.into_into_dart().into_dart(),
+plain_http_confirmed.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::Command::Open{app_version} => { [38.into_dart(),
 app_version.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::SignOut => { [38.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Passphrase => { [39.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::SetPassphrase{current,passphrase} => { [40.into_dart(),
+keepclone_core::application::messages::Command::SignOut => { [39.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::Passphrase => { [40.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::SetPassphrase{current,passphrase} => { [41.into_dart(),
 current.into_into_dart().into_dart(),
 passphrase.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RemovePassphrase{current} => { [41.into_dart(),
+keepclone_core::application::messages::Command::RemovePassphrase{current} => { [42.into_dart(),
 current.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RestoreKeys => { [42.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RecoveryKit => { [43.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::ApiKeys => { [44.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::MintApiKey => { [45.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RevokeApiKey{key_id} => { [46.into_dart(),
+keepclone_core::application::messages::Command::RestoreKeys => { [43.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::RecoveryKit => { [44.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::ApiKeys => { [45.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::MintApiKey => { [46.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::RevokeApiKey{key_id} => { [47.into_dart(),
 key_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Status => { [47.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Schedule => { [48.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Lifecycle{event} => { [49.into_dart(),
+keepclone_core::application::messages::Command::Status => { [48.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::Schedule => { [49.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::Lifecycle{event} => { [50.into_dart(),
 event.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::TransferPass => { [50.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::HeldRows => { [51.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RetryHeld{record_id} => { [52.into_dart(),
+keepclone_core::application::messages::Command::TransferPass => { [51.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::HeldRows => { [52.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::RetryHeld{record_id} => { [53.into_dart(),
 record_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Notices => { [53.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id} => { [54.into_dart(),
+keepclone_core::application::messages::Command::Notices => { [54.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id} => { [55.into_dart(),
 copy_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::KeepCopyContent{copy_id} => { [55.into_dart(),
+keepclone_core::application::messages::Command::KeepCopyContent{copy_id} => { [56.into_dart(),
 copy_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::KeepNote{copy_id} => { [56.into_dart(),
+keepclone_core::application::messages::Command::KeepNote{copy_id} => { [57.into_dart(),
 copy_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Settings => { [57.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds} => { [58.into_dart(),
+keepclone_core::application::messages::Command::Settings => { [58.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds} => { [59.into_dart(),
 seconds.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::MarkRecoveryKitSaved => { [59.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::SetNoteSort{sort} => { [60.into_dart(),
+keepclone_core::application::messages::Command::MarkRecoveryKitSaved => { [60.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::SetNoteSort{sort} => { [61.into_dart(),
 sort.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::SetNoteLayout{layout} => { [61.into_dart(),
+keepclone_core::application::messages::Command::SetNoteLayout{layout} => { [62.into_dart(),
 layout.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Labels => { [62.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::LabelsCarried{note_ids} => { [63.into_dart(),
+keepclone_core::application::messages::Command::Labels => { [63.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::LabelsCarried{note_ids} => { [64.into_dart(),
 note_ids.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::LabelsMatching{query} => { [64.into_dart(),
+keepclone_core::application::messages::Command::LabelsMatching{query} => { [65.into_dart(),
 query.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::CreateLabel{name} => { [65.into_dart(),
+keepclone_core::application::messages::Command::CreateLabel{name} => { [66.into_dart(),
 name.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RenameLabel{label_id,name} => { [66.into_dart(),
+keepclone_core::application::messages::Command::RenameLabel{label_id,name} => { [67.into_dart(),
 label_id.into_into_dart().into_dart(),
 name.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::TrashLabel{label_id} => { [67.into_dart(),
+keepclone_core::application::messages::Command::TrashLabel{label_id} => { [68.into_dart(),
 label_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RestoreLabel{label_id} => { [68.into_dart(),
+keepclone_core::application::messages::Command::RestoreLabel{label_id} => { [69.into_dart(),
 label_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::PurgeLabel{label_id} => { [69.into_dart(),
+keepclone_core::application::messages::Command::PurgeLabel{label_id} => { [70.into_dart(),
 label_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Devices => { [70.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RenameDevice{device_id,name} => { [71.into_dart(),
+keepclone_core::application::messages::Command::Devices => { [71.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::RenameDevice{device_id,name} => { [72.into_dart(),
 device_id.into_into_dart().into_dart(),
 name.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RevokeDevice{device_row_id} => { [72.into_dart(),
+keepclone_core::application::messages::Command::RevokeDevice{device_row_id} => { [73.into_dart(),
 device_row_id.into_into_dart().into_dart()].into_dart() }
  _ => { unimplemented!(""); }}
     }
@@ -5562,37 +5650,38 @@ actual.into_into_dart().into_dart()].into_dart() }
 keepclone_core::application::messages::Failure::NoAccount => { [25.into_dart()].into_dart() }
 keepclone_core::application::messages::Failure::AccountNotOpen => { [26.into_dart()].into_dart() }
 keepclone_core::application::messages::Failure::AccountAlreadyOpen => { [27.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::NotAKeepcloneServer => { [28.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::RegistrationClosed => { [29.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::InvalidApiKey => { [30.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::SecretRequired => { [31.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::WrongSecret => { [32.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::KeysSetByAnotherDevice => { [33.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::AccountHasRecords => { [34.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::KeyringNotHeld => { [35.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::NoKeyMaterial => { [36.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::KeysUnusable => { [37.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::NoSuchApiKey{key_id} => { [38.into_dart(),
+keepclone_core::application::messages::Failure::PlainHttpNotConfirmed => { [28.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::NotAKeepcloneServer => { [29.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::RegistrationClosed => { [30.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::InvalidApiKey => { [31.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::SecretRequired => { [32.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::WrongSecret => { [33.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::KeysSetByAnotherDevice => { [34.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::AccountHasRecords => { [35.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::KeyringNotHeld => { [36.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::NoKeyMaterial => { [37.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::KeysUnusable => { [38.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::NoSuchApiKey{key_id} => { [39.into_dart(),
 key_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::ServerRefused{status,error} => { [39.into_dart(),
+keepclone_core::application::messages::Failure::ServerRefused{status,error} => { [40.into_dart(),
 status.into_into_dart().into_dart(),
 error.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::SecureStoreUnavailable{message} => { [40.into_dart(),
+keepclone_core::application::messages::Failure::SecureStoreUnavailable{message} => { [41.into_dart(),
 message.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::SecureStoreRefused{message} => { [41.into_dart(),
+keepclone_core::application::messages::Failure::SecureStoreRefused{message} => { [42.into_dart(),
 message.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::NoSuchLabel{label_id} => { [42.into_dart(),
+keepclone_core::application::messages::Failure::NoSuchLabel{label_id} => { [43.into_dart(),
 label_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::LabelNotInTrash{label_id} => { [43.into_dart(),
+keepclone_core::application::messages::Failure::LabelNotInTrash{label_id} => { [44.into_dart(),
 label_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::LabelNameEmpty => { [44.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::LabelNameInUse{name,label_id} => { [45.into_dart(),
+keepclone_core::application::messages::Failure::LabelNameEmpty => { [45.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::LabelNameInUse{name,label_id} => { [46.into_dart(),
 name.into_into_dart().into_dart(),
 label_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::NoSuchDevice{device_row_id} => { [46.into_dart(),
+keepclone_core::application::messages::Failure::NoSuchDevice{device_row_id} => { [47.into_dart(),
 device_row_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::ThisDeviceCannotBeRevoked => { [47.into_dart()].into_dart() }
-keepclone_core::application::messages::Failure::OutOfRange{value,least,most} => { [48.into_dart(),
+keepclone_core::application::messages::Failure::ThisDeviceCannotBeRevoked => { [48.into_dart()].into_dart() }
+keepclone_core::application::messages::Failure::OutOfRange{value,least,most} => { [49.into_dart(),
 value.into_into_dart().into_dart(),
 least.into_into_dart().into_dart(),
 most.into_into_dart().into_dart()].into_dart() }
@@ -6702,11 +6791,15 @@ impl flutter_rust_bridge::IntoDart
                 server,
             } => [19.into_dart(), server.into_into_dart().into_dart()]
                 .into_dart(),
+            keepclone_core::application::messages::Reply::AddressVerdict {
+                verdict,
+            } => [20.into_dart(), verdict.into_into_dart().into_dart()]
+                .into_dart(),
             keepclone_core::application::messages::Reply::AccountCreated {
                 account_id,
                 api_key,
             } => [
-                20.into_dart(),
+                21.into_dart(),
                 account_id.into_into_dart().into_dart(),
                 api_key.into_into_dart().into_dart(),
             ]
@@ -6715,22 +6808,22 @@ impl flutter_rust_bridge::IntoDart
                 account_id,
                 device_id,
             } => [
-                21.into_dart(),
+                22.into_dart(),
                 account_id.into_into_dart().into_dart(),
                 device_id.into_into_dart().into_dart(),
             ]
             .into_dart(),
             keepclone_core::application::messages::Reply::Opened {
                 bootstrap,
-            } => [22.into_dart(), bootstrap.into_into_dart().into_dart()]
+            } => [23.into_dart(), bootstrap.into_into_dart().into_dart()]
                 .into_dart(),
             keepclone_core::application::messages::Reply::Passphrase {
                 set,
-            } => [23.into_dart(), set.into_into_dart().into_dart()].into_dart(),
+            } => [24.into_dart(), set.into_into_dart().into_dart()].into_dart(),
             keepclone_core::application::messages::Reply::KeysRestored {
                 already_restored,
             } => [
-                24.into_dart(),
+                25.into_dart(),
                 already_restored.into_into_dart().into_dart(),
             ]
             .into_dart(),
@@ -6739,64 +6832,64 @@ impl flutter_rust_bridge::IntoDart
                 api_key,
                 recovery_code,
             } => [
-                25.into_dart(),
+                26.into_dart(),
                 server_url.into_into_dart().into_dart(),
                 api_key.into_into_dart().into_dart(),
                 recovery_code.into_into_dart().into_dart(),
             ]
             .into_dart(),
             keepclone_core::application::messages::Reply::ApiKeys { keys } => {
-                [26.into_dart(), keys.into_into_dart().into_dart()].into_dart()
+                [27.into_dart(), keys.into_into_dart().into_dart()].into_dart()
             }
             keepclone_core::application::messages::Reply::ApiKeyMinted {
                 key_id,
                 api_key,
             } => [
-                27.into_dart(),
+                28.into_dart(),
                 key_id.into_into_dart().into_dart(),
                 api_key.into_into_dart().into_dart(),
             ]
             .into_dart(),
             keepclone_core::application::messages::Reply::Status { status } => {
-                [28.into_dart(), status.into_into_dart().into_dart()]
+                [29.into_dart(), status.into_into_dart().into_dart()]
                     .into_dart()
             }
             keepclone_core::application::messages::Reply::Schedule {
                 schedule,
-            } => [29.into_dart(), schedule.into_into_dart().into_dart()]
+            } => [30.into_dart(), schedule.into_into_dart().into_dart()]
                 .into_dart(),
             keepclone_core::application::messages::Reply::HeldRows {
                 held,
                 quarantined,
             } => [
-                30.into_dart(),
+                31.into_dart(),
                 held.into_into_dart().into_dart(),
                 quarantined.into_into_dart().into_dart(),
             ]
             .into_dart(),
             keepclone_core::application::messages::Reply::Notices {
                 notices,
-            } => [31.into_dart(), notices.into_into_dart().into_dart()]
+            } => [32.into_dart(), notices.into_into_dart().into_dart()]
                 .into_dart(),
             keepclone_core::application::messages::Reply::Settings {
                 settings,
-            } => [32.into_dart(), settings.into_into_dart().into_dart()]
+            } => [33.into_dart(), settings.into_into_dart().into_dart()]
                 .into_dart(),
             keepclone_core::application::messages::Reply::Labels { labels } => {
-                [33.into_dart(), labels.into_into_dart().into_dart()]
+                [34.into_dart(), labels.into_into_dart().into_dart()]
                     .into_dart()
             }
             keepclone_core::application::messages::Reply::LabelsCarried {
                 labels,
-            } => [34.into_dart(), labels.into_into_dart().into_dart()]
+            } => [35.into_dart(), labels.into_into_dart().into_dart()]
                 .into_dart(),
             keepclone_core::application::messages::Reply::LabelCreated {
                 label_id,
-            } => [35.into_dart(), label_id.into_into_dart().into_dart()]
+            } => [36.into_dart(), label_id.into_into_dart().into_dart()]
                 .into_dart(),
             keepclone_core::application::messages::Reply::Devices {
                 devices,
-            } => [36.into_dart(), devices.into_into_dart().into_dart()]
+            } => [37.into_dart(), devices.into_into_dart().into_dart()]
                 .into_dart(),
             _ => {
                 unimplemented!("");
@@ -7410,6 +7503,20 @@ keepclone_core::application::messages::Activity::Uploading => { 2 }
     }
 }
 
+impl SseEncode for keepclone_core::application::messages::AddressVerdict {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <i32>::sse_encode(match self {keepclone_core::application::messages::AddressVerdict::Empty => { 0 }
+keepclone_core::application::messages::AddressVerdict::Unusable => { 1 }
+keepclone_core::application::messages::AddressVerdict::Https => { 2 }
+keepclone_core::application::messages::AddressVerdict::Http => { 3 }
+ _ => { unimplemented!(""); }}, serializer);
+    }
+}
+
 impl SseEncode for keepclone_core::application::messages::ApiKey {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -7631,74 +7738,79 @@ keepclone_core::application::messages::Command::TryPictureAgain{hash} => { <i32>
 keepclone_core::application::messages::Command::Phase => { <i32>::sse_encode(32, serializer);  }
 keepclone_core::application::messages::Command::ServerInfo{base_url} => { <i32>::sse_encode(33, serializer); <String>::sse_encode(base_url, serializer);
  }
-keepclone_core::application::messages::Command::CreateAccount{base_url} => { <i32>::sse_encode(34, serializer); <String>::sse_encode(base_url, serializer);
+keepclone_core::application::messages::Command::AddressVerdict{typed} => { <i32>::sse_encode(34, serializer); <String>::sse_encode(typed, serializer);
  }
-keepclone_core::application::messages::Command::Enrol{base_url,api_key,secret} => { <i32>::sse_encode(35, serializer); <String>::sse_encode(base_url, serializer);
+keepclone_core::application::messages::Command::CreateAccount{base_url,plain_http_confirmed} => { <i32>::sse_encode(35, serializer); <String>::sse_encode(base_url, serializer);
+<bool>::sse_encode(plain_http_confirmed, serializer);
+ }
+keepclone_core::application::messages::Command::Enrol{base_url,api_key,secret,plain_http_confirmed} => { <i32>::sse_encode(36, serializer); <String>::sse_encode(base_url, serializer);
 <SecretString>::sse_encode(api_key, serializer);
 <Option<SecretString>>::sse_encode(secret, serializer);
+<bool>::sse_encode(plain_http_confirmed, serializer);
  }
-keepclone_core::application::messages::Command::RestoreKeysAndEnrol{base_url,api_key} => { <i32>::sse_encode(36, serializer); <String>::sse_encode(base_url, serializer);
+keepclone_core::application::messages::Command::RestoreKeysAndEnrol{base_url,api_key,plain_http_confirmed} => { <i32>::sse_encode(37, serializer); <String>::sse_encode(base_url, serializer);
 <SecretString>::sse_encode(api_key, serializer);
+<bool>::sse_encode(plain_http_confirmed, serializer);
  }
-keepclone_core::application::messages::Command::Open{app_version} => { <i32>::sse_encode(37, serializer); <String>::sse_encode(app_version, serializer);
+keepclone_core::application::messages::Command::Open{app_version} => { <i32>::sse_encode(38, serializer); <String>::sse_encode(app_version, serializer);
  }
-keepclone_core::application::messages::Command::SignOut => { <i32>::sse_encode(38, serializer);  }
-keepclone_core::application::messages::Command::Passphrase => { <i32>::sse_encode(39, serializer);  }
-keepclone_core::application::messages::Command::SetPassphrase{current,passphrase} => { <i32>::sse_encode(40, serializer); <Option<SecretString>>::sse_encode(current, serializer);
+keepclone_core::application::messages::Command::SignOut => { <i32>::sse_encode(39, serializer);  }
+keepclone_core::application::messages::Command::Passphrase => { <i32>::sse_encode(40, serializer);  }
+keepclone_core::application::messages::Command::SetPassphrase{current,passphrase} => { <i32>::sse_encode(41, serializer); <Option<SecretString>>::sse_encode(current, serializer);
 <SecretString>::sse_encode(passphrase, serializer);
  }
-keepclone_core::application::messages::Command::RemovePassphrase{current} => { <i32>::sse_encode(41, serializer); <Option<SecretString>>::sse_encode(current, serializer);
+keepclone_core::application::messages::Command::RemovePassphrase{current} => { <i32>::sse_encode(42, serializer); <Option<SecretString>>::sse_encode(current, serializer);
  }
-keepclone_core::application::messages::Command::RestoreKeys => { <i32>::sse_encode(42, serializer);  }
-keepclone_core::application::messages::Command::RecoveryKit => { <i32>::sse_encode(43, serializer);  }
-keepclone_core::application::messages::Command::ApiKeys => { <i32>::sse_encode(44, serializer);  }
-keepclone_core::application::messages::Command::MintApiKey => { <i32>::sse_encode(45, serializer);  }
-keepclone_core::application::messages::Command::RevokeApiKey{key_id} => { <i32>::sse_encode(46, serializer); <String>::sse_encode(key_id, serializer);
+keepclone_core::application::messages::Command::RestoreKeys => { <i32>::sse_encode(43, serializer);  }
+keepclone_core::application::messages::Command::RecoveryKit => { <i32>::sse_encode(44, serializer);  }
+keepclone_core::application::messages::Command::ApiKeys => { <i32>::sse_encode(45, serializer);  }
+keepclone_core::application::messages::Command::MintApiKey => { <i32>::sse_encode(46, serializer);  }
+keepclone_core::application::messages::Command::RevokeApiKey{key_id} => { <i32>::sse_encode(47, serializer); <String>::sse_encode(key_id, serializer);
  }
-keepclone_core::application::messages::Command::Status => { <i32>::sse_encode(47, serializer);  }
-keepclone_core::application::messages::Command::Schedule => { <i32>::sse_encode(48, serializer);  }
-keepclone_core::application::messages::Command::Lifecycle{event} => { <i32>::sse_encode(49, serializer); <keepclone_core::application::messages::LifecycleEvent>::sse_encode(event, serializer);
+keepclone_core::application::messages::Command::Status => { <i32>::sse_encode(48, serializer);  }
+keepclone_core::application::messages::Command::Schedule => { <i32>::sse_encode(49, serializer);  }
+keepclone_core::application::messages::Command::Lifecycle{event} => { <i32>::sse_encode(50, serializer); <keepclone_core::application::messages::LifecycleEvent>::sse_encode(event, serializer);
  }
-keepclone_core::application::messages::Command::TransferPass => { <i32>::sse_encode(50, serializer);  }
-keepclone_core::application::messages::Command::HeldRows => { <i32>::sse_encode(51, serializer);  }
-keepclone_core::application::messages::Command::RetryHeld{record_id} => { <i32>::sse_encode(52, serializer); <String>::sse_encode(record_id, serializer);
+keepclone_core::application::messages::Command::TransferPass => { <i32>::sse_encode(51, serializer);  }
+keepclone_core::application::messages::Command::HeldRows => { <i32>::sse_encode(52, serializer);  }
+keepclone_core::application::messages::Command::RetryHeld{record_id} => { <i32>::sse_encode(53, serializer); <String>::sse_encode(record_id, serializer);
  }
-keepclone_core::application::messages::Command::Notices => { <i32>::sse_encode(53, serializer);  }
-keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id} => { <i32>::sse_encode(54, serializer); <String>::sse_encode(copy_id, serializer);
+keepclone_core::application::messages::Command::Notices => { <i32>::sse_encode(54, serializer);  }
+keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id} => { <i32>::sse_encode(55, serializer); <String>::sse_encode(copy_id, serializer);
  }
-keepclone_core::application::messages::Command::KeepCopyContent{copy_id} => { <i32>::sse_encode(55, serializer); <String>::sse_encode(copy_id, serializer);
+keepclone_core::application::messages::Command::KeepCopyContent{copy_id} => { <i32>::sse_encode(56, serializer); <String>::sse_encode(copy_id, serializer);
  }
-keepclone_core::application::messages::Command::KeepNote{copy_id} => { <i32>::sse_encode(56, serializer); <String>::sse_encode(copy_id, serializer);
+keepclone_core::application::messages::Command::KeepNote{copy_id} => { <i32>::sse_encode(57, serializer); <String>::sse_encode(copy_id, serializer);
  }
-keepclone_core::application::messages::Command::Settings => { <i32>::sse_encode(57, serializer);  }
-keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds} => { <i32>::sse_encode(58, serializer); <u32>::sse_encode(seconds, serializer);
+keepclone_core::application::messages::Command::Settings => { <i32>::sse_encode(58, serializer);  }
+keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds} => { <i32>::sse_encode(59, serializer); <u32>::sse_encode(seconds, serializer);
  }
-keepclone_core::application::messages::Command::MarkRecoveryKitSaved => { <i32>::sse_encode(59, serializer);  }
-keepclone_core::application::messages::Command::SetNoteSort{sort} => { <i32>::sse_encode(60, serializer); <keepclone_core::application::messages::ViewSort>::sse_encode(sort, serializer);
+keepclone_core::application::messages::Command::MarkRecoveryKitSaved => { <i32>::sse_encode(60, serializer);  }
+keepclone_core::application::messages::Command::SetNoteSort{sort} => { <i32>::sse_encode(61, serializer); <keepclone_core::application::messages::ViewSort>::sse_encode(sort, serializer);
  }
-keepclone_core::application::messages::Command::SetNoteLayout{layout} => { <i32>::sse_encode(61, serializer); <keepclone_core::application::messages::NoteLayout>::sse_encode(layout, serializer);
+keepclone_core::application::messages::Command::SetNoteLayout{layout} => { <i32>::sse_encode(62, serializer); <keepclone_core::application::messages::NoteLayout>::sse_encode(layout, serializer);
  }
-keepclone_core::application::messages::Command::Labels => { <i32>::sse_encode(62, serializer);  }
-keepclone_core::application::messages::Command::LabelsCarried{note_ids} => { <i32>::sse_encode(63, serializer); <Vec<String>>::sse_encode(note_ids, serializer);
+keepclone_core::application::messages::Command::Labels => { <i32>::sse_encode(63, serializer);  }
+keepclone_core::application::messages::Command::LabelsCarried{note_ids} => { <i32>::sse_encode(64, serializer); <Vec<String>>::sse_encode(note_ids, serializer);
  }
-keepclone_core::application::messages::Command::LabelsMatching{query} => { <i32>::sse_encode(64, serializer); <String>::sse_encode(query, serializer);
+keepclone_core::application::messages::Command::LabelsMatching{query} => { <i32>::sse_encode(65, serializer); <String>::sse_encode(query, serializer);
  }
-keepclone_core::application::messages::Command::CreateLabel{name} => { <i32>::sse_encode(65, serializer); <String>::sse_encode(name, serializer);
+keepclone_core::application::messages::Command::CreateLabel{name} => { <i32>::sse_encode(66, serializer); <String>::sse_encode(name, serializer);
  }
-keepclone_core::application::messages::Command::RenameLabel{label_id,name} => { <i32>::sse_encode(66, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Command::RenameLabel{label_id,name} => { <i32>::sse_encode(67, serializer); <String>::sse_encode(label_id, serializer);
 <String>::sse_encode(name, serializer);
  }
-keepclone_core::application::messages::Command::TrashLabel{label_id} => { <i32>::sse_encode(67, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Command::TrashLabel{label_id} => { <i32>::sse_encode(68, serializer); <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Command::RestoreLabel{label_id} => { <i32>::sse_encode(68, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Command::RestoreLabel{label_id} => { <i32>::sse_encode(69, serializer); <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Command::PurgeLabel{label_id} => { <i32>::sse_encode(69, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Command::PurgeLabel{label_id} => { <i32>::sse_encode(70, serializer); <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Command::Devices => { <i32>::sse_encode(70, serializer);  }
-keepclone_core::application::messages::Command::RenameDevice{device_id,name} => { <i32>::sse_encode(71, serializer); <String>::sse_encode(device_id, serializer);
+keepclone_core::application::messages::Command::Devices => { <i32>::sse_encode(71, serializer);  }
+keepclone_core::application::messages::Command::RenameDevice{device_id,name} => { <i32>::sse_encode(72, serializer); <String>::sse_encode(device_id, serializer);
 <String>::sse_encode(name, serializer);
  }
-keepclone_core::application::messages::Command::RevokeDevice{device_row_id} => { <i32>::sse_encode(72, serializer); <String>::sse_encode(device_row_id, serializer);
+keepclone_core::application::messages::Command::RevokeDevice{device_row_id} => { <i32>::sse_encode(73, serializer); <String>::sse_encode(device_row_id, serializer);
  }
  _ => { unimplemented!(""); }}
     }
@@ -8028,37 +8140,38 @@ keepclone_core::application::messages::Failure::BlobAddressMismatch{expected,act
 keepclone_core::application::messages::Failure::NoAccount => { <i32>::sse_encode(25, serializer);  }
 keepclone_core::application::messages::Failure::AccountNotOpen => { <i32>::sse_encode(26, serializer);  }
 keepclone_core::application::messages::Failure::AccountAlreadyOpen => { <i32>::sse_encode(27, serializer);  }
-keepclone_core::application::messages::Failure::NotAKeepcloneServer => { <i32>::sse_encode(28, serializer);  }
-keepclone_core::application::messages::Failure::RegistrationClosed => { <i32>::sse_encode(29, serializer);  }
-keepclone_core::application::messages::Failure::InvalidApiKey => { <i32>::sse_encode(30, serializer);  }
-keepclone_core::application::messages::Failure::SecretRequired => { <i32>::sse_encode(31, serializer);  }
-keepclone_core::application::messages::Failure::WrongSecret => { <i32>::sse_encode(32, serializer);  }
-keepclone_core::application::messages::Failure::KeysSetByAnotherDevice => { <i32>::sse_encode(33, serializer);  }
-keepclone_core::application::messages::Failure::AccountHasRecords => { <i32>::sse_encode(34, serializer);  }
-keepclone_core::application::messages::Failure::KeyringNotHeld => { <i32>::sse_encode(35, serializer);  }
-keepclone_core::application::messages::Failure::NoKeyMaterial => { <i32>::sse_encode(36, serializer);  }
-keepclone_core::application::messages::Failure::KeysUnusable => { <i32>::sse_encode(37, serializer);  }
-keepclone_core::application::messages::Failure::NoSuchApiKey{key_id} => { <i32>::sse_encode(38, serializer); <String>::sse_encode(key_id, serializer);
+keepclone_core::application::messages::Failure::PlainHttpNotConfirmed => { <i32>::sse_encode(28, serializer);  }
+keepclone_core::application::messages::Failure::NotAKeepcloneServer => { <i32>::sse_encode(29, serializer);  }
+keepclone_core::application::messages::Failure::RegistrationClosed => { <i32>::sse_encode(30, serializer);  }
+keepclone_core::application::messages::Failure::InvalidApiKey => { <i32>::sse_encode(31, serializer);  }
+keepclone_core::application::messages::Failure::SecretRequired => { <i32>::sse_encode(32, serializer);  }
+keepclone_core::application::messages::Failure::WrongSecret => { <i32>::sse_encode(33, serializer);  }
+keepclone_core::application::messages::Failure::KeysSetByAnotherDevice => { <i32>::sse_encode(34, serializer);  }
+keepclone_core::application::messages::Failure::AccountHasRecords => { <i32>::sse_encode(35, serializer);  }
+keepclone_core::application::messages::Failure::KeyringNotHeld => { <i32>::sse_encode(36, serializer);  }
+keepclone_core::application::messages::Failure::NoKeyMaterial => { <i32>::sse_encode(37, serializer);  }
+keepclone_core::application::messages::Failure::KeysUnusable => { <i32>::sse_encode(38, serializer);  }
+keepclone_core::application::messages::Failure::NoSuchApiKey{key_id} => { <i32>::sse_encode(39, serializer); <String>::sse_encode(key_id, serializer);
  }
-keepclone_core::application::messages::Failure::ServerRefused{status,error} => { <i32>::sse_encode(39, serializer); <u16>::sse_encode(status, serializer);
+keepclone_core::application::messages::Failure::ServerRefused{status,error} => { <i32>::sse_encode(40, serializer); <u16>::sse_encode(status, serializer);
 <String>::sse_encode(error, serializer);
  }
-keepclone_core::application::messages::Failure::SecureStoreUnavailable{message} => { <i32>::sse_encode(40, serializer); <String>::sse_encode(message, serializer);
+keepclone_core::application::messages::Failure::SecureStoreUnavailable{message} => { <i32>::sse_encode(41, serializer); <String>::sse_encode(message, serializer);
  }
-keepclone_core::application::messages::Failure::SecureStoreRefused{message} => { <i32>::sse_encode(41, serializer); <String>::sse_encode(message, serializer);
+keepclone_core::application::messages::Failure::SecureStoreRefused{message} => { <i32>::sse_encode(42, serializer); <String>::sse_encode(message, serializer);
  }
-keepclone_core::application::messages::Failure::NoSuchLabel{label_id} => { <i32>::sse_encode(42, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Failure::NoSuchLabel{label_id} => { <i32>::sse_encode(43, serializer); <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Failure::LabelNotInTrash{label_id} => { <i32>::sse_encode(43, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Failure::LabelNotInTrash{label_id} => { <i32>::sse_encode(44, serializer); <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Failure::LabelNameEmpty => { <i32>::sse_encode(44, serializer);  }
-keepclone_core::application::messages::Failure::LabelNameInUse{name,label_id} => { <i32>::sse_encode(45, serializer); <String>::sse_encode(name, serializer);
+keepclone_core::application::messages::Failure::LabelNameEmpty => { <i32>::sse_encode(45, serializer);  }
+keepclone_core::application::messages::Failure::LabelNameInUse{name,label_id} => { <i32>::sse_encode(46, serializer); <String>::sse_encode(name, serializer);
 <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Failure::NoSuchDevice{device_row_id} => { <i32>::sse_encode(46, serializer); <String>::sse_encode(device_row_id, serializer);
+keepclone_core::application::messages::Failure::NoSuchDevice{device_row_id} => { <i32>::sse_encode(47, serializer); <String>::sse_encode(device_row_id, serializer);
  }
-keepclone_core::application::messages::Failure::ThisDeviceCannotBeRevoked => { <i32>::sse_encode(47, serializer);  }
-keepclone_core::application::messages::Failure::OutOfRange{value,least,most} => { <i32>::sse_encode(48, serializer); <i64>::sse_encode(value, serializer);
+keepclone_core::application::messages::Failure::ThisDeviceCannotBeRevoked => { <i32>::sse_encode(48, serializer);  }
+keepclone_core::application::messages::Failure::OutOfRange{value,least,most} => { <i32>::sse_encode(49, serializer); <i64>::sse_encode(value, serializer);
 <i64>::sse_encode(least, serializer);
 <i64>::sse_encode(most, serializer);
  }
@@ -9260,11 +9373,17 @@ impl SseEncode for keepclone_core::application::messages::Reply {
                 <i32>::sse_encode(19, serializer);
                 <keepclone_core::application::messages::ServerDescription>::sse_encode(server, serializer);
             }
+            keepclone_core::application::messages::Reply::AddressVerdict {
+                verdict,
+            } => {
+                <i32>::sse_encode(20, serializer);
+                <keepclone_core::application::messages::AddressVerdict>::sse_encode(verdict, serializer);
+            }
             keepclone_core::application::messages::Reply::AccountCreated {
                 account_id,
                 api_key,
             } => {
-                <i32>::sse_encode(20, serializer);
+                <i32>::sse_encode(21, serializer);
                 <String>::sse_encode(account_id, serializer);
                 <SecretString>::sse_encode(api_key, serializer);
             }
@@ -9272,26 +9391,26 @@ impl SseEncode for keepclone_core::application::messages::Reply {
                 account_id,
                 device_id,
             } => {
-                <i32>::sse_encode(21, serializer);
+                <i32>::sse_encode(22, serializer);
                 <String>::sse_encode(account_id, serializer);
                 <String>::sse_encode(device_id, serializer);
             }
             keepclone_core::application::messages::Reply::Opened {
                 bootstrap,
             } => {
-                <i32>::sse_encode(22, serializer);
+                <i32>::sse_encode(23, serializer);
                 <keepclone_core::application::messages::PassOutcome>::sse_encode(bootstrap, serializer);
             }
             keepclone_core::application::messages::Reply::Passphrase {
                 set,
             } => {
-                <i32>::sse_encode(23, serializer);
+                <i32>::sse_encode(24, serializer);
                 <bool>::sse_encode(set, serializer);
             }
             keepclone_core::application::messages::Reply::KeysRestored {
                 already_restored,
             } => {
-                <i32>::sse_encode(24, serializer);
+                <i32>::sse_encode(25, serializer);
                 <bool>::sse_encode(already_restored, serializer);
             }
             keepclone_core::application::messages::Reply::RecoveryKit {
@@ -9299,25 +9418,25 @@ impl SseEncode for keepclone_core::application::messages::Reply {
                 api_key,
                 recovery_code,
             } => {
-                <i32>::sse_encode(25, serializer);
+                <i32>::sse_encode(26, serializer);
                 <String>::sse_encode(server_url, serializer);
                 <SecretString>::sse_encode(api_key, serializer);
                 <SecretString>::sse_encode(recovery_code, serializer);
             }
             keepclone_core::application::messages::Reply::ApiKeys { keys } => {
-                <i32>::sse_encode(26, serializer);
+                <i32>::sse_encode(27, serializer);
                 <Vec<keepclone_core::application::messages::ApiKey>>::sse_encode(keys, serializer);
             }
             keepclone_core::application::messages::Reply::ApiKeyMinted {
                 key_id,
                 api_key,
             } => {
-                <i32>::sse_encode(27, serializer);
+                <i32>::sse_encode(28, serializer);
                 <String>::sse_encode(key_id, serializer);
                 <SecretString>::sse_encode(api_key, serializer);
             }
             keepclone_core::application::messages::Reply::Status { status } => {
-                <i32>::sse_encode(28, serializer);
+                <i32>::sse_encode(29, serializer);
                 <keepclone_core::application::messages::Status>::sse_encode(
                     status, serializer,
                 );
@@ -9325,7 +9444,7 @@ impl SseEncode for keepclone_core::application::messages::Reply {
             keepclone_core::application::messages::Reply::Schedule {
                 schedule,
             } => {
-                <i32>::sse_encode(29, serializer);
+                <i32>::sse_encode(30, serializer);
                 <keepclone_core::application::messages::Schedule>::sse_encode(
                     schedule, serializer,
                 );
@@ -9334,26 +9453,26 @@ impl SseEncode for keepclone_core::application::messages::Reply {
                 held,
                 quarantined,
             } => {
-                <i32>::sse_encode(30, serializer);
+                <i32>::sse_encode(31, serializer);
                 <Vec<keepclone_core::application::messages::HeldRow>>::sse_encode(held, serializer);
                 <Vec<keepclone_core::application::messages::QuarantinedRow>>::sse_encode(quarantined, serializer);
             }
             keepclone_core::application::messages::Reply::Notices {
                 notices,
             } => {
-                <i32>::sse_encode(31, serializer);
+                <i32>::sse_encode(32, serializer);
                 <Vec<keepclone_core::application::messages::Notice>>::sse_encode(notices, serializer);
             }
             keepclone_core::application::messages::Reply::Settings {
                 settings,
             } => {
-                <i32>::sse_encode(32, serializer);
+                <i32>::sse_encode(33, serializer);
                 <keepclone_core::application::messages::Settings>::sse_encode(
                     settings, serializer,
                 );
             }
             keepclone_core::application::messages::Reply::Labels { labels } => {
-                <i32>::sse_encode(33, serializer);
+                <i32>::sse_encode(34, serializer);
                 <Vec<keepclone_core::application::messages::Label>>::sse_encode(
                     labels, serializer,
                 );
@@ -9361,19 +9480,19 @@ impl SseEncode for keepclone_core::application::messages::Reply {
             keepclone_core::application::messages::Reply::LabelsCarried {
                 labels,
             } => {
-                <i32>::sse_encode(34, serializer);
+                <i32>::sse_encode(35, serializer);
                 <Vec<keepclone_core::application::messages::CarriedLabel>>::sse_encode(labels, serializer);
             }
             keepclone_core::application::messages::Reply::LabelCreated {
                 label_id,
             } => {
-                <i32>::sse_encode(35, serializer);
+                <i32>::sse_encode(36, serializer);
                 <String>::sse_encode(label_id, serializer);
             }
             keepclone_core::application::messages::Reply::Devices {
                 devices,
             } => {
-                <i32>::sse_encode(36, serializer);
+                <i32>::sse_encode(37, serializer);
                 <Vec<keepclone_core::application::messages::Device>>::sse_encode(devices, serializer);
             }
             _ => {

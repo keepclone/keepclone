@@ -35,8 +35,20 @@ extension CoreAccount on CoreClient {
 
   /// A new account on that server, and the API key that joins a device
   /// to it. The key is a handle; `plaintextOf` is what shows it.
-  Future<Reply_AccountCreated> createAccount(String baseUrl) => reading(
-    Command.createAccount(baseUrl: baseUrl),
+  ///
+  /// `plainHttpConfirmed` is the person's agreement to send a key over a
+  /// link that is not encrypted (ADR-0044). Without it the core refuses
+  /// an address that is not `https://` with
+  /// `Failure.plainHttpNotConfirmed`, and sends nothing. The same holds
+  /// for [enrol] and [restoreKeysAndEnrol].
+  Future<Reply_AccountCreated> createAccount(
+    String baseUrl, {
+    required bool plainHttpConfirmed,
+  }) => reading(
+    Command.createAccount(
+      baseUrl: baseUrl,
+      plainHttpConfirmed: plainHttpConfirmed,
+    ),
     (reply) => switch (reply) {
       Reply_AccountCreated created => created,
       _ => null,
@@ -50,8 +62,14 @@ extension CoreAccount on CoreClient {
     required String baseUrl,
     required SecretString apiKey,
     SecretString? secret,
+    required bool plainHttpConfirmed,
   }) => reading(
-    Command.enrol(baseUrl: baseUrl, apiKey: apiKey, secret: secret),
+    Command.enrol(
+      baseUrl: baseUrl,
+      apiKey: apiKey,
+      secret: secret,
+      plainHttpConfirmed: plainHttpConfirmed,
+    ),
     (reply) => switch (reply) {
       Reply_Enrolled enrolled => enrolled,
       _ => null,
@@ -63,8 +81,13 @@ extension CoreAccount on CoreClient {
   Future<Reply_Enrolled> restoreKeysAndEnrol({
     required String baseUrl,
     required SecretString apiKey,
+    required bool plainHttpConfirmed,
   }) => reading(
-    Command.restoreKeysAndEnrol(baseUrl: baseUrl, apiKey: apiKey),
+    Command.restoreKeysAndEnrol(
+      baseUrl: baseUrl,
+      apiKey: apiKey,
+      plainHttpConfirmed: plainHttpConfirmed,
+    ),
     (reply) => switch (reply) {
       Reply_Enrolled enrolled => enrolled,
       _ => null,

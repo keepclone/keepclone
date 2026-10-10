@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'messages.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What every device on the account reads.
 class AccountSettings {
@@ -52,6 +52,30 @@ enum AccountState {
 
 /// What the last pass moved, held for a moment so it can be seen.
 enum Activity { idle, downloading, uploading }
+
+/// How the core reads a server address the person typed
+/// ([`Command::AddressVerdict`]). It reads the text the way the request
+/// is built from it, with the parser the HTTP client sends with:
+/// surrounding whitespace is ignored, the scheme is read in any case,
+/// and `http:host` is an `http://` address.
+enum AddressVerdict {
+  /// Nothing typed, or only whitespace.
+  empty,
+
+  /// Not an address a request can go to: it does not parse, its
+  /// scheme is neither `http` nor `https`, or it names no host. The
+  /// three commands that carry a credential refuse it without the
+  /// confirmation, as they refuse `http://`.
+  unusable,
+
+  /// An `https://` address: the link is encrypted, and nothing needs
+  /// confirming.
+  https,
+
+  /// An `http://` address: everything sent to it crosses in clear, so
+  /// a credential goes there only with the person's confirmation.
+  http,
+}
 
 /// One API key, described without revealing it: the server keeps a hash
 /// and cannot show a key again.
@@ -129,7 +153,11 @@ class Card {
   /// Picks the checklist plan over the one-row text plan.
   final bool showsCheckboxes;
 
-  /// Empty rather than absent on a note holding no picture.
+  /// The pictures the card draws: empty rather than absent on a note
+  /// drawing none. It leaves out a picture the account deleted that
+  /// this device holds no bytes for, so a note can name a picture and
+  /// draw none (`core/doc/architecture/attachments.md`, "A picture the
+  /// account deleted is drawn nowhere").
   final List<CardAttachment> attachments;
 
   /// What the card says about a copy this device kept, while that
@@ -662,31 +690,66 @@ sealed class Command with _$Command {
   const factory Command.phase() = Command_Phase;
 
   /// What the server at `base_url` says about itself, before any
-  /// secret is typed into it. The one command that needs no account.
+  /// secret is typed into it. It needs no account and sends no
+  /// credential, so it takes no confirmation: an `http://` address
+  /// can be tested before the person has agreed to anything.
   const factory Command.serverInfo({required String baseUrl}) =
       Command_ServerInfo;
+
+  /// How the core reads a server address the person typed: whether it
+  /// is an address at all, and whether the link to it is encrypted.
+  /// Answered by [`Reply::AddressVerdict`] in every phase; it reads
+  /// nothing and sends nothing.
+  ///
+  /// It is the same reading the three commands that carry a
+  /// credential gate on, so a screen that asks for the confirmation
+  /// exactly when this answers anything but
+  /// [`AddressVerdict::Https`] never sees
+  /// [`Failure::PlainHttpNotConfirmed`].
+  const factory Command.addressVerdict({required String typed}) =
+      Command_AddressVerdict;
 
   /// Creates an account and answers the only copy of its first API
   /// key. Nothing is enrolled by it; the [`Command::Enrol`] that
   /// follows is what adopts the account.
-  const factory Command.createAccount({required String baseUrl}) =
-      Command_CreateAccount;
+  ///
+  /// `plain_http_confirmed` is the person's agreement to send the key
+  /// over a link that is not encrypted (ADR-0044). Without it, a
+  /// `base_url` the core does not read as [`AddressVerdict::Https`]
+  /// is refused with [`Failure::PlainHttpNotConfirmed`] before any
+  /// request; an `https://` address needs none. The core does not
+  /// keep it.
+  const factory Command.createAccount({
+    required String baseUrl,
+    required bool plainHttpConfirmed,
+  }) = Command_CreateAccount;
 
   /// Puts this device on the account `api_key` opens. `secret` is the
   /// passphrase or the recovery code the user typed — one field,
   /// because a shell that had to choose would be guessing which the
   /// account has — and `None` where there is nothing to type.
+  ///
+  /// `plain_http_confirmed` gates it as it gates
+  /// [`Command::CreateAccount`]: without it, an address that is not
+  /// `https://` is refused before the device id is minted or anything
+  /// is sent. Once joined, the saved address is used without asking
+  /// again.
   const factory Command.enrol({
     required String baseUrl,
     required SecretString apiKey,
     SecretString? secret,
+    required bool plainHttpConfirmed,
   }) = Command_Enrol;
 
   /// Puts back key material the server lost, from the keyring this
   /// device still holds, and enrols on the repaired account.
+  ///
+  /// `plain_http_confirmed` gates it as it gates
+  /// [`Command::CreateAccount`], before the secret store is read.
   const factory Command.restoreKeysAndEnrol({
     required String baseUrl,
     required SecretString apiKey,
+    required bool plainHttpConfirmed,
   }) = Command_RestoreKeysAndEnrol;
 
   /// Opens the account this device is enrolled on, and bootstraps it.
@@ -1287,6 +1350,14 @@ sealed class Failure with _$Failure {
   /// [`Command::RestoreKeysAndEnrol`] or [`Command::CreateAccount`] on
   /// an account already open.
   const factory Failure.accountAlreadyOpen() = Failure_AccountAlreadyOpen;
+
+  /// [`Command::CreateAccount`], [`Command::Enrol`] or
+  /// [`Command::RestoreKeysAndEnrol`] to an address that is not
+  /// `https://`, without the person's confirmation (ADR-0044).
+  /// Nothing was sent and nothing on the device changed. A screen that
+  /// asks whenever [`Command::AddressVerdict`] answers anything but
+  /// [`AddressVerdict::Https`] never meets it.
+  const factory Failure.plainHttpNotConfirmed() = Failure_PlainHttpNotConfirmed;
   const factory Failure.notAKeepcloneServer() = Failure_NotAKeepcloneServer;
   const factory Failure.registrationClosed() = Failure_RegistrationClosed;
   const factory Failure.invalidApiKey() = Failure_InvalidApiKey;
@@ -1635,7 +1706,11 @@ class Note {
   /// alias chain and in the order the strip draws them.
   final List<String> labels;
 
-  /// Empty rather than absent on a note holding no picture.
+  /// The pictures the editor draws: empty rather than absent on a note
+  /// drawing none. It leaves out a picture the account deleted that
+  /// this device holds no bytes for, so a note can name a picture and
+  /// draw none (`core/doc/architecture/attachments.md`, "A picture the
+  /// account deleted is drawn nowhere").
   final List<CardAttachment> attachments;
 
   /// Draws the checklist, boxes and all, rather than running text.
@@ -2198,6 +2273,10 @@ sealed class Reply with _$Reply {
   const factory Reply.phase({required Phase phase}) = Reply_Phase;
   const factory Reply.serverDescribed({required ServerDescription server}) =
       Reply_ServerDescribed;
+
+  /// [`Command::AddressVerdict`]'s answer.
+  const factory Reply.addressVerdict({required AddressVerdict verdict}) =
+      Reply_AddressVerdict;
   const factory Reply.accountCreated({
     required String accountId,
     required SecretString apiKey,

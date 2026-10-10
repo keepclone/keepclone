@@ -175,6 +175,7 @@ fn create_account(shell: &mut Shell) -> SecretString {
         shell,
         Command::CreateAccount {
             base_url: SERVER.to_owned(),
+            plain_http_confirmed: false,
         },
     );
     match reply {
@@ -194,6 +195,7 @@ fn enrol_with(
             base_url: SERVER.to_owned(),
             api_key: api_key.clone(),
             secret: secret.map(SecretString::from),
+            plain_http_confirmed: false,
         },
     )
 }
@@ -355,6 +357,7 @@ fn an_account_command_on_an_enrolled_device_is_refused_and_moves_nothing() {
     let mut commands = account_commands();
     commands.push(Command::CreateAccount {
         base_url: SERVER.to_owned(),
+        plain_http_confirmed: false,
     });
 
     refused_and_moves_nothing(
@@ -642,13 +645,16 @@ fn joining_or_creating_another_account_while_one_is_open_is_refused_and_moves_no
             base_url: SERVER.to_owned(),
             api_key: SecretString::from(server.mint_api_key()),
             secret: None,
+            plain_http_confirmed: false,
         },
         Command::RestoreKeysAndEnrol {
             base_url: SERVER.to_owned(),
             api_key: SecretString::from(server.mint_api_key()),
+            plain_http_confirmed: false,
         },
         Command::CreateAccount {
             base_url: SERVER.to_owned(),
+            plain_http_confirmed: false,
         },
     ];
 
@@ -673,6 +679,7 @@ fn every_transition_announces_its_phase_once_and_a_still_command_none() {
             base_url: SERVER.to_owned(),
             api_key,
             secret: None,
+            plain_http_confirmed: false,
         },
     );
     let (_, opening) = send_watched(
@@ -910,6 +917,7 @@ fn a_join_that_fails_after_the_drop_keeps_the_cause() {
             base_url: SERVER.to_owned(),
             api_key,
             secret: None,
+            plain_http_confirmed: false,
         },
     ));
 
@@ -1796,6 +1804,7 @@ fn each_way_onto_an_account_can_fail_has_a_refusal_of_its_own() {
         &mut shell,
         Command::CreateAccount {
             base_url: SERVER.to_owned(),
+            plain_http_confirmed: false,
         },
     )));
     server.set_registration_open(true);
@@ -1811,6 +1820,7 @@ fn each_way_onto_an_account_can_fail_has_a_refusal_of_its_own() {
         Command::RestoreKeysAndEnrol {
             base_url: SERVER.to_owned(),
             api_key: SecretString::from(server.mint_api_key()),
+            plain_http_confirmed: false,
         },
     )));
     drop(shell);
@@ -1910,10 +1920,12 @@ fn no_secret_given_or_answered_reaches_any_string_this_api_produces() {
             base_url: SERVER.to_owned(),
             api_key: api_key.clone(),
             secret: Some(SecretString::from(TYPED_SECRET)),
+            plain_http_confirmed: false,
         },
         Command::RestoreKeysAndEnrol {
             base_url: SERVER.to_owned(),
             api_key: api_key.clone(),
+            plain_http_confirmed: false,
         },
         Command::SetPassphrase {
             current: Some(SecretString::from(TYPED_SECRET)),
@@ -1982,6 +1994,7 @@ fn wrong_half_message(device: &Device, api_key: &SecretString) -> String {
             base_url: SERVER.to_owned(),
             api_key: api_key.clone(),
             secret: Some(SecretString::from(TYPED_SECRET)),
+            plain_http_confirmed: false,
         },
     ))
     .0;

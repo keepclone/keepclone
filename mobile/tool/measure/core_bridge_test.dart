@@ -63,10 +63,15 @@ void main() {
       final described = await core.serverInfo(server);
       check(described.apiVersion).isGreaterThan(0);
 
-      final account = await core.createAccount(server);
+      // The stack this runs against is plain http://.
+      final account = await core.createAccount(
+        server,
+        plainHttpConfirmed: true,
+      );
       final enrolled = await core.enrol(
         baseUrl: server,
         apiKey: account.apiKey,
+        plainHttpConfirmed: true,
       );
       check(enrolled.deviceId).isNotEmpty();
       check(await core.phase()).equals(Phase.enrolled());
@@ -164,8 +169,15 @@ void main() {
         await core.signOut();
       }
       final server = serverUrl();
-      final account = await core.createAccount(server);
-      await core.enrol(baseUrl: server, apiKey: account.apiKey);
+      final account = await core.createAccount(
+        server,
+        plainHttpConfirmed: true,
+      );
+      await core.enrol(
+        baseUrl: server,
+        apiKey: account.apiKey,
+        plainHttpConfirmed: true,
+      );
       await core.openAccount('f150-measure');
       final noteId = await core.createNote();
       await core.openNote(noteId);
@@ -245,8 +257,15 @@ void main() {
         await core.signOut();
       }
       final server = serverUrl();
-      final account = await core.createAccount(server);
-      await core.enrol(baseUrl: server, apiKey: account.apiKey);
+      final account = await core.createAccount(
+        server,
+        plainHttpConfirmed: true,
+      );
+      await core.enrol(
+        baseUrl: server,
+        apiKey: account.apiKey,
+        plainHttpConfirmed: true,
+      );
       await core.openAccount('f151-measure');
       for (var index = 0; index < _owedNotes; index++) {
         final owed = await core.createNote();
@@ -350,8 +369,15 @@ void main() {
         await first.signOut();
       }
       final server = serverUrl();
-      final account = await first.createAccount(server);
-      await first.enrol(baseUrl: server, apiKey: account.apiKey);
+      final account = await first.createAccount(
+        server,
+        plainHttpConfirmed: true,
+      );
+      await first.enrol(
+        baseUrl: server,
+        apiKey: account.apiKey,
+        plainHttpConfirmed: true,
+      );
       check(
         because: 'the arrangement is a phase the next start will move',
         await first.phase(),

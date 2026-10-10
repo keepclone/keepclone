@@ -30,6 +30,7 @@ mod enrolment;
 mod image;
 mod ports;
 mod secret;
+mod server_address;
 mod storage;
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -117,6 +118,10 @@ pub use ports::{
 /// say a picture is.
 pub use image::{ENVELOPE_OVERHEAD_BYTES, MAX_PIXELS, sniff_media_type};
 pub use secret::SecretString;
+/// How the core reads a typed server address; the same reading decides
+/// whether a credential may go there without the person's confirmation
+/// (ADR-0044).
+pub use server_address::verdict_on;
 
 pub use crypto::{
     CryptoError, IdentityKeyPair, Sealed, StretchError, UnlockError,

@@ -105,4 +105,7 @@ pub enum Phase {}
 pub enum NoAccountCause {}
 
 #[frb(non_opaque)]
+pub enum AddressVerdict {}
+
+#[frb(non_opaque)]
 pub enum LabelCoverage {}

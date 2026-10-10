@@ -99,16 +99,26 @@ impl NativeHttp {
 /// it on Android, Linux and Fuchsia only; elsewhere the phase bounds
 /// alone hold.
 ///
-/// **The fallback never returns a client without the connect bound.**
-/// The builder fails only where `reqwest::Client::new()` panics — a TLS
-/// backend or a resolver that cannot start — and neither option adds a
-/// way to fail it. So the fallback is that same constructor, and on
-/// that path it panics with reqwest's own message, as building the
-/// client always has; `workspace.lints` denies `expect`, and the core
-/// has no logger to say it more quietly. Were it ever to return, the
-/// phase bounds would still cover the connection.
+/// **It follows no redirect.** reqwest's default follows up to ten, a
+/// move from `https://` to `http://` among them, and replays the body
+/// on a 307 or 308: the API key `POST /auth/enrol` carries would cross
+/// in clear though the person typed `https://` (ADR-0044). The API
+/// never redirects, so a redirect comes back as the answer it is, and a
+/// caller reads it as one it did not expect.
+///
+/// **The fallback never returns a client without these settings.** The
+/// builder fails only where `reqwest::Client::new()` panics — a TLS
+/// backend or a resolver that cannot start — and none of the options
+/// adds a way to fail it: the redirect policy is only stored. So the
+/// fallback is that same constructor, and on that path it panics with
+/// reqwest's own message, as building the client always has;
+/// `workspace.lints` denies `expect`, and the core has no logger to say
+/// it more quietly. It never hands back a client that follows a
+/// redirect.
 fn client_with(bounds: &RequestBounds) -> reqwest::Client {
-    let builder = reqwest::Client::builder().connect_timeout(bounds.connect);
+    let builder = reqwest::Client::builder()
+        .connect_timeout(bounds.connect)
+        .redirect(reqwest::redirect::Policy::none());
     #[cfg(any(
         target_os = "android",
         target_os = "fuchsia",

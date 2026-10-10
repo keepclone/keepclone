@@ -18,6 +18,10 @@ src/api.rs       the account and auth endpoints over the Http port:
                  one request builder, one place a status becomes a kind
 src/enrolment.rs Enrolment<H, S>: server info, create, enrol and its
                  ladder, the repair, sign-out, and open_account
+src/server_address.rs  the verdict on a typed server address, read
+                 with the parser reqwest sends with, and the rule it
+                 decides: a credential goes to an address that is not
+                 https:// only with the person's confirmation
 src/account.rs   Account<H, C> (native only): open over the ports, the
                  settings record, bootstrap, a pass, the exit flush,
                  status; PassOutcome, AccountStatus, AccountError — the

@@ -313,30 +313,64 @@ pub enum Command {
     /// [`Command::Start`].
     Phase,
     /// What the server at `base_url` says about itself, before any
-    /// secret is typed into it. The one command that needs no account.
+    /// secret is typed into it. It needs no account and sends no
+    /// credential, so it takes no confirmation: an `http://` address
+    /// can be tested before the person has agreed to anything.
     ServerInfo {
         base_url: String,
+    },
+    /// How the core reads a server address the person typed: whether it
+    /// is an address at all, and whether the link to it is encrypted.
+    /// Answered by [`Reply::AddressVerdict`] in every phase; it reads
+    /// nothing and sends nothing.
+    ///
+    /// It is the same reading the three commands that carry a
+    /// credential gate on, so a screen that asks for the confirmation
+    /// exactly when this answers anything but
+    /// [`AddressVerdict::Https`] never sees
+    /// [`Failure::PlainHttpNotConfirmed`].
+    AddressVerdict {
+        typed: String,
     },
     /// Creates an account and answers the only copy of its first API
     /// key. Nothing is enrolled by it; the [`Command::Enrol`] that
     /// follows is what adopts the account.
+    ///
+    /// `plain_http_confirmed` is the person's agreement to send the key
+    /// over a link that is not encrypted (ADR-0044). Without it, a
+    /// `base_url` the core does not read as [`AddressVerdict::Https`]
+    /// is refused with [`Failure::PlainHttpNotConfirmed`] before any
+    /// request; an `https://` address needs none. The core does not
+    /// keep it.
     CreateAccount {
         base_url: String,
+        plain_http_confirmed: bool,
     },
     /// Puts this device on the account `api_key` opens. `secret` is the
     /// passphrase or the recovery code the user typed — one field,
     /// because a shell that had to choose would be guessing which the
     /// account has — and `None` where there is nothing to type.
+    ///
+    /// `plain_http_confirmed` gates it as it gates
+    /// [`Command::CreateAccount`]: without it, an address that is not
+    /// `https://` is refused before the device id is minted or anything
+    /// is sent. Once joined, the saved address is used without asking
+    /// again.
     Enrol {
         base_url: String,
         api_key: SecretString,
         secret: Option<SecretString>,
+        plain_http_confirmed: bool,
     },
     /// Puts back key material the server lost, from the keyring this
     /// device still holds, and enrols on the repaired account.
+    ///
+    /// `plain_http_confirmed` gates it as it gates
+    /// [`Command::CreateAccount`], before the secret store is read.
     RestoreKeysAndEnrol {
         base_url: String,
         api_key: SecretString,
+        plain_http_confirmed: bool,
     },
     /// Opens the account this device is enrolled on, and bootstraps it.
     Open {
@@ -799,6 +833,10 @@ pub enum Reply {
     ServerDescribed {
         server: ServerDescription,
     },
+    /// [`Command::AddressVerdict`]'s answer.
+    AddressVerdict {
+        verdict: AddressVerdict,
+    },
     AccountCreated {
         account_id: String,
         api_key: SecretString,
@@ -1031,6 +1069,13 @@ pub enum Failure {
     /// [`Command::RestoreKeysAndEnrol`] or [`Command::CreateAccount`] on
     /// an account already open.
     AccountAlreadyOpen,
+    /// [`Command::CreateAccount`], [`Command::Enrol`] or
+    /// [`Command::RestoreKeysAndEnrol`] to an address that is not
+    /// `https://`, without the person's confirmation (ADR-0044).
+    /// Nothing was sent and nothing on the device changed. A screen that
+    /// asks whenever [`Command::AddressVerdict`] answers anything but
+    /// [`AddressVerdict::Https`] never meets it.
+    PlainHttpNotConfirmed,
     NotAKeepcloneServer,
     RegistrationClosed,
     InvalidApiKey,
@@ -1360,7 +1405,11 @@ pub struct Card {
     pub labels: Vec<String>,
     /// Picks the checklist plan over the one-row text plan.
     pub shows_checkboxes: bool,
-    /// Empty rather than absent on a note holding no picture.
+    /// The pictures the card draws: empty rather than absent on a note
+    /// drawing none. It leaves out a picture the account deleted that
+    /// this device holds no bytes for, so a note can name a picture and
+    /// draw none (`core/doc/architecture/attachments.md`, "A picture the
+    /// account deleted is drawn nowhere").
     pub attachments: Vec<CardAttachment>,
     /// What the card says about a copy this device kept, while that
     /// copy's notice stands; `None` on every other note, and on every
@@ -1921,7 +1970,11 @@ pub struct Note {
     /// The names of the labels the note carries, resolved through the
     /// alias chain and in the order the strip draws them.
     pub labels: Vec<String>,
-    /// Empty rather than absent on a note holding no picture.
+    /// The pictures the editor draws: empty rather than absent on a note
+    /// drawing none. It leaves out a picture the account deleted that
+    /// this device holds no bytes for, so a note can name a picture and
+    /// draw none (`core/doc/architecture/attachments.md`, "A picture the
+    /// account deleted is drawn nowhere").
     pub attachments: Vec<CardAttachment>,
     /// Draws the checklist, boxes and all, rather than running text.
     pub shows_checkboxes: bool,
@@ -2067,6 +2120,29 @@ pub enum NoAccountCause {
     /// off before it wrote the token, reads the same; joining the
     /// account again is the way back from each.
     SignedOut,
+}
+
+/// How the core reads a server address the person typed
+/// ([`Command::AddressVerdict`]). It reads the text the way the request
+/// is built from it, with the parser the HTTP client sends with:
+/// surrounding whitespace is ignored, the scheme is read in any case,
+/// and `http:host` is an `http://` address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum AddressVerdict {
+    /// Nothing typed, or only whitespace.
+    Empty,
+    /// Not an address a request can go to: it does not parse, its
+    /// scheme is neither `http` nor `https`, or it names no host. The
+    /// three commands that carry a credential refuse it without the
+    /// confirmation, as they refuse `http://`.
+    Unusable,
+    /// An `https://` address: the link is encrypted, and nothing needs
+    /// confirming.
+    Https,
+    /// An `http://` address: everything sent to it crosses in clear, so
+    /// a credential goes there only with the person's confirmation.
+    Http,
 }
 
 /// What a server says about itself, and whether this build can speak to

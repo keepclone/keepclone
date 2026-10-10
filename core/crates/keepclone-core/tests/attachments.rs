@@ -751,7 +751,8 @@ fn a_signed_out_device_holds_no_blob_bytes() {
         .unwrap()
     };
     let key = server.mint_api_key();
-    block_on(enrolment().enrol("https://notes.test", &key, None)).unwrap();
+    block_on(enrolment().enrol("https://notes.test", &key, None, false))
+        .unwrap();
     let keyring_json = secrets.peek(KEYRING_ENTRY).unwrap();
     let mut account = Account::open_with(
         Storage::open(location).unwrap(),

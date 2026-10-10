@@ -53,6 +53,7 @@ async fn enrol_and_type() -> Result<(), Box<dyn Error>> {
         base_url: named("KEEPCLONE_SERVER_URL")?,
         api_key: SecretString::from(named("KEEPCLONE_API_KEY")?),
         secret: secret.map(SecretString::from),
+        plain_http_confirmed: true,
     };
     let note = which_note()?;
     let text = named("KEEPCLONE_TEXT")?;

@@ -340,8 +340,9 @@ handshake, before the token is sent.
 only once the person has ticked a box beside a warning that says
 someone on the network could delete every note on every device. The
 core refuses to send a credential to an `http://` address without that
-confirmation, and never follows a redirect from `https://` to
-`http://`. Neither is built yet (below).
+confirmation, and follows no redirect at all, so none from `https://`
+to `http://`. The core's half is built; the screen does not ask yet
+(below).
 
 Two costs are accepted with it:
 
@@ -425,12 +426,13 @@ test drives quotes content
 
 ## Still to build
 
-- **The confirmation for plain `http://`**, per "Over plain http://"
-  above. Today the core sends a credential to any `http://` address it
-  is given and follows a redirect from `https://` to `http://`, and the
-  connect screen shows only a caution under the field, for a host it
-  does not judge local. The core's half is `B226`, the connect screen's
-  `B227`.
+- **The question for plain `http://`**, per "Over plain http://"
+  above. The core refuses a credential to an address that is not
+  `https://` unless the command carries the person's confirmation, and
+  follows no redirect. The connect screen does not ask yet: it passes
+  the confirmation on every join and shows only a caution under the
+  field, for a host it does not judge local. The warning and the box
+  are `B227`.
 - **Encryption at rest on the device**, per the section above.
 - **Integrity.** Nothing currently detects a host that withholds or rolls
   back records. Signing the sequence, or a hash chain over it, is the known

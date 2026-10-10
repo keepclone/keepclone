@@ -320,6 +320,7 @@ impl OneAccount {
             &mut shell,
             Command::CreateAccount {
                 base_url: SERVER.to_owned(),
+                plain_http_confirmed: false,
             },
         ) {
             Reply::AccountCreated { api_key, .. } => api_key,
@@ -378,6 +379,7 @@ fn enrol_and_open(
             base_url: SERVER.to_owned(),
             api_key,
             secret,
+            plain_http_confirmed: false,
         },
     );
     assert!(matches!(enrolled, Reply::Enrolled { .. }), "{enrolled:?}");

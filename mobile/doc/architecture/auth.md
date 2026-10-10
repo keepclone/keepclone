@@ -207,15 +207,24 @@ scheme's `error` colour. The scheme has no warning role, and its
 `tertiary`, seeded from amber, is a green that reads as safe.
 
 **The verdict is `lib/auth/server_address.dart`**, a pure function with
-a table test, and it is a deliberate exception to "no rule in Dart":
-the core has no command that answers it, and adding one is a change to
-`api.rs`. Local means loopback, RFC1918, link-local, IPv6 unique local
+a table test, and it is a deliberate exception to "no rule in Dart".
+The core's `Command::AddressVerdict` answers the reading ADR-0044's
+rule needs; `B227` moves the screen to it and deletes the Dart file,
+whose `AddressVerdict` shares that name, so `connect_screen.dart`
+imports the bindings without the core's. Local means loopback, RFC1918, link-local, IPv6 unique local
 addresses (`fc00::/7`), an mDNS `.local` name (RFC 6762) and
 `localhost` with or without a trailing dot — loopback alone would warn
 on every homelab address, which teaches people to scroll past the
 caution. If it ever needs to grow a case —
 a per-server policy, a remembered choice — it goes to the core rather
 than growing here.
+
+**Every join and create passes `plainHttpConfirmed: true`, because the
+screen does not ask yet.** The core refuses a credential to an address
+that is not `https://` without the person's confirmation (ADR-0044);
+until `B227` puts the warning and the box on this screen, the screen
+says yes for the person, and a join to an `http://` address goes
+through as one to `https://` does.
 
 ## A centred column moves every control when the keyboard opens
 

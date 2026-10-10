@@ -1634,6 +1634,33 @@ client it is for, and not in each shell's start-up. `new()` is
 twice is not an error — the second call returns `Err` and is discarded —
 and a shell that forgot would find out on a phone, at the first request.
 
+## reqwest follows a redirect from `https://` to `http://` unless told not to
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/http/native.rs
+```
+
+`reqwest`'s default redirect policy follows up to ten redirects, and a
+move from `https://` to `http://` is one of them. On the move it drops
+the `Authorization` header, but on a 307 or 308 it sends the body again,
+and `POST /auth/enrol` carries the API key in its body. So whoever
+answers the first request to an `https://` address could have the key
+sent to them in clear, though the person typed `https://` and confirmed
+nothing (ADR-0044).
+
+`client_with` therefore sets `redirect::Policy::none()`. The API never
+redirects, so a redirect comes back as the answer it is, and the caller
+reads it as one it did not expect: a proxy that moves `http://` to
+`https://` shows at Test connection as "that address did not answer as
+a keepclone server". A rule that followed only safe moves would need a
+TLS server to test; `tests/redirects.rs` shows the whole rule over two
+plain listeners. The fallback, `reqwest::Client::new()`, has the default
+policy, and is safe only because it panics where the builder fails and
+never returns. The browser's `fetch` follows redirects by default; that
+adapter is F099's to settle.
+
 ## `dart:io` does not use the platform's trust store
 
 ```yaml

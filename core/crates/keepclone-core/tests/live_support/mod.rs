@@ -93,11 +93,11 @@ impl LiveAccount {
         let database = temporary_database("first");
         let mut lifecycle = enrolment(database.path(), &secrets);
         let created = lifecycle
-            .create_account(&url)
+            .create_account(&url, true)
             .await
             .expect("the server creates an account");
         lifecycle
-            .enrol(&url, created.api_key.reveal(), None)
+            .enrol(&url, created.api_key.reveal(), None, true)
             .await
             .expect("the first device adopts the account");
         let keyring_json = secrets
@@ -118,7 +118,7 @@ impl LiveAccount {
         let secrets = FakeSecureStore::new();
         let database = Rc::new(temporary_database(name));
         enrolment(database.path(), &secrets)
-            .enrol(&self.url, &self.api_key, Some(&self.recovery_code))
+            .enrol(&self.url, &self.api_key, Some(&self.recovery_code), true)
             .await
             .expect("the server enrols the device");
         let token = secrets
@@ -139,7 +139,7 @@ impl LiveAccount {
     pub async fn enrol_again(&self, device: &LiveDevice) -> LiveDevice {
         device
             .enrolment()
-            .enrol(&self.url, &self.api_key, Some(&self.recovery_code))
+            .enrol(&self.url, &self.api_key, Some(&self.recovery_code), true)
             .await
             .expect("the server enrols the device again");
         let token = device

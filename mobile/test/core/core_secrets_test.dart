@@ -28,10 +28,12 @@ void main() {
         baseUrl: 'https://notes.test',
         apiKey: secret,
         secret: secret,
+        plainHttpConfirmed: false,
       ),
       Command.restoreKeysAndEnrol(
         baseUrl: 'https://notes.test',
         apiKey: secret,
+        plainHttpConfirmed: false,
       ),
       Command.setPassphrase(current: secret, passphrase: secret),
       Command.removePassphrase(current: secret),

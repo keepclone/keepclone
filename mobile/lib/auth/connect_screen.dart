@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../core/core_account.dart';
-import '../core/core_bindings.dart';
+// The core's verdict on a typed address shares its name with the one in
+// server_address.dart, which this screen still reads; B227 moves the
+// screen to the core's and deletes the Dart one.
+import '../core/core_bindings.dart' hide AddressVerdict;
 import '../core/core_client.dart';
 import '../shared/confirm_step.dart';
 import 'secret_crossing.dart';
@@ -135,7 +138,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
     await _joining(() async {
       final apiKey = await widget.crossing.of(key);
       final secret = typed.isEmpty ? null : await widget.crossing.of(typed);
-      await widget.core.enrol(baseUrl: address, apiKey: apiKey, secret: secret);
+      // The screen does not ask yet whether a key may go to an http://
+      // address; every join and create here says yes. B227 puts the
+      // question on the screen and its answer in these arguments.
+      await widget.core.enrol(
+        baseUrl: address,
+        apiKey: apiKey,
+        secret: secret,
+        plainHttpConfirmed: true,
+      );
     });
   }
 
@@ -146,7 +157,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
     final key = _apiKey.text.trim();
     await _joining(() async {
       final apiKey = await widget.crossing.of(key);
-      await widget.core.restoreKeysAndEnrol(baseUrl: address, apiKey: apiKey);
+      await widget.core.restoreKeysAndEnrol(
+        baseUrl: address,
+        apiKey: apiKey,
+        plainHttpConfirmed: true,
+      );
     });
   }
 
@@ -162,9 +177,16 @@ class _ConnectScreenState extends State<ConnectScreen> {
     }
     final address = _address.text.trim();
     await _joining(() async {
-      final created = await widget.core.createAccount(address);
+      final created = await widget.core.createAccount(
+        address,
+        plainHttpConfirmed: true,
+      );
       _keyOfTheNewAccount = created.apiKey;
-      await widget.core.enrol(baseUrl: address, apiKey: created.apiKey);
+      await widget.core.enrol(
+        baseUrl: address,
+        apiKey: created.apiKey,
+        plainHttpConfirmed: true,
+      );
       _keyOfTheNewAccount = null;
     });
   }
@@ -199,7 +221,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
       return;
     }
     await _joining(() async {
-      await widget.core.enrol(baseUrl: address, apiKey: key);
+      await widget.core.enrol(
+        baseUrl: address,
+        apiKey: key,
+        plainHttpConfirmed: true,
+      );
       _keyOfTheNewAccount = null;
     });
   }

@@ -104,6 +104,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Activity dco_decode_activity(dynamic raw);
 
   @protected
+  AddressVerdict dco_decode_address_verdict(dynamic raw);
+
+  @protected
   ApiKey dco_decode_api_key(dynamic raw);
 
   @protected
@@ -574,6 +577,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Activity sse_decode_activity(SseDeserializer deserializer);
+
+  @protected
+  AddressVerdict sse_decode_address_verdict(SseDeserializer deserializer);
 
   @protected
   ApiKey sse_decode_api_key(SseDeserializer deserializer);
@@ -1114,6 +1120,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_activity(Activity self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_address_verdict(
+    AddressVerdict self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_api_key(ApiKey self, SseSerializer serializer);

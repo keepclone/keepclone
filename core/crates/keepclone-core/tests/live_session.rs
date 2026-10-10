@@ -144,6 +144,7 @@ async fn the_facade_alone_gets_a_device_from_an_address_to_an_open_account() {
             4,
             Command::CreateAccount {
                 base_url: url.clone(),
+                plain_http_confirmed: true,
             },
         )
         .await;
@@ -158,6 +159,7 @@ async fn the_facade_alone_gets_a_device_from_an_address_to_an_open_account() {
                 base_url: url.clone(),
                 api_key,
                 secret: None,
+                plain_http_confirmed: true,
             },
         )
         .await;
@@ -222,6 +224,7 @@ async fn the_kit_a_device_shows_is_what_the_next_device_joins_with() {
             1,
             Command::CreateAccount {
                 base_url: url.clone(),
+                plain_http_confirmed: true,
             },
         )
         .await;
@@ -235,6 +238,7 @@ async fn the_kit_a_device_shows_is_what_the_next_device_joins_with() {
                 base_url: url.clone(),
                 api_key,
                 secret: None,
+                plain_http_confirmed: true,
             },
         )
         .await;
@@ -277,6 +281,7 @@ async fn the_kit_a_device_shows_is_what_the_next_device_joins_with() {
                 base_url: url.clone(),
                 api_key: api_key.clone(),
                 secret: Some(SecretString::from(recovery_code.reveal())),
+                plain_http_confirmed: true,
             },
         )
         .await;

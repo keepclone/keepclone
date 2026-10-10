@@ -29,6 +29,7 @@ use crate::enrolment::{
 use crate::ports::{
     DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SecureStore, SecureStoreError,
 };
+use crate::server_address::verdict_on;
 use crate::storage::Storage;
 
 /// A device's whole life on an account, as one dispatch.
@@ -167,19 +168,39 @@ where
             Command::ServerInfo { base_url } => {
                 (self.server_info(&base_url).await, Vec::new())
             }
-            Command::CreateAccount { base_url } => {
-                (self.create_account(&base_url).await, Vec::new())
+            Command::AddressVerdict { typed } => (
+                Reply::AddressVerdict {
+                    verdict: verdict_on(&typed),
+                },
+                Vec::new(),
+            ),
+            Command::CreateAccount {
+                base_url,
+                plain_http_confirmed,
+            } => {
+                let created =
+                    self.create_account(&base_url, plain_http_confirmed);
+                (created.await, Vec::new())
             }
             Command::Enrol {
                 base_url,
                 api_key,
                 secret,
+                plain_http_confirmed,
             } => {
                 let secret = secret.as_ref().map(|secret| secret.reveal());
-                self.join(&base_url, api_key.reveal(), secret).await
+                let api_key = api_key.reveal();
+                self.join(&base_url, api_key, secret, plain_http_confirmed)
+                    .await
             }
-            Command::RestoreKeysAndEnrol { base_url, api_key } => {
-                self.repair_and_join(&base_url, api_key.reveal()).await
+            Command::RestoreKeysAndEnrol {
+                base_url,
+                api_key,
+                plain_http_confirmed,
+            } => {
+                let api_key = api_key.reveal();
+                self.repair_and_join(&base_url, api_key, plain_http_confirmed)
+                    .await
             }
             Command::Open { app_version } => self.open(&app_version).await,
             Command::SignOut => self.sign_out().await,
@@ -203,6 +224,7 @@ where
             Command::Start
                 | Command::Phase
                 | Command::ServerInfo { .. }
+                | Command::AddressVerdict { .. }
                 | Command::SignOut
         ) {
             return None;
@@ -311,8 +333,14 @@ where
         }
     }
 
-    async fn create_account(&self, base_url: &str) -> Reply {
-        match create_account_over(&self.http, base_url).await {
+    async fn create_account(
+        &self,
+        base_url: &str,
+        plain_http_confirmed: bool,
+    ) -> Reply {
+        let creating =
+            create_account_over(&self.http, base_url, plain_http_confirmed);
+        match creating.await {
             Ok(created) => Reply::AccountCreated {
                 account_id: created.account_id,
                 api_key: created.api_key,
@@ -327,12 +355,15 @@ where
         base_url: &str,
         api_key: &str,
         secret: Option<&str>,
+        plain_http_confirmed: bool,
     ) -> (Reply, Vec<CoreEvent>) {
         let mut enrolment = match self.closed() {
             Ok(enrolment) => enrolment,
             Err(failure) => return (refused(failure), Vec::new()),
         };
-        let joined = enrolment.enrol(base_url, api_key, secret).await;
+        let joining =
+            enrolment.enrol(base_url, api_key, secret, plain_http_confirmed);
+        let joined = joining.await;
         self.held = Held::Closed(enrolment);
         self.enrolled(joined)
     }
@@ -343,12 +374,15 @@ where
         &mut self,
         base_url: &str,
         api_key: &str,
+        plain_http_confirmed: bool,
     ) -> (Reply, Vec<CoreEvent>) {
         let mut enrolment = match self.closed() {
             Ok(enrolment) => enrolment,
             Err(failure) => return (refused(failure), Vec::new()),
         };
-        let joined = enrolment.restore_keys(base_url, api_key).await;
+        let repairing =
+            enrolment.restore_keys(base_url, api_key, plain_http_confirmed);
+        let joined = repairing.await;
         self.held = Held::Closed(enrolment);
         self.enrolled(joined)
     }
@@ -835,6 +869,7 @@ fn enrolment_refusal(error: EnrolmentError) -> Failure {
             Failure::UpgradeRequired { min_api_version }
         }
         EnrolmentError::NotAKeepcloneServer => Failure::NotAKeepcloneServer,
+        EnrolmentError::PlainHttpNotConfirmed => Failure::PlainHttpNotConfirmed,
         EnrolmentError::RegistrationClosed => Failure::RegistrationClosed,
         EnrolmentError::InvalidApiKey => Failure::InvalidApiKey,
         EnrolmentError::SignedOut => Failure::SignedOut,

@@ -401,6 +401,56 @@ void main() {
     check(core.lastCommand).equals(const Command.phase());
   });
 
+  group('the three ways onto an account carry the confirmation unchanged', () {
+    for (final confirmed in [true, false]) {
+      test(
+        'plainHttpConfirmed: $confirmed reaches the core as given',
+        () async {
+          const address = 'http://nas.lan:8080';
+          final key = _Handle();
+          final core = FakeCoreClient(
+            answering: (command) => switch (command) {
+              Command_CreateAccount() => Reply.accountCreated(
+                accountId: 'account',
+                apiKey: key,
+              ),
+              _ => const Reply.enrolled(accountId: 'account', deviceId: 'd'),
+            },
+          );
+
+          await core.createAccount(address, plainHttpConfirmed: confirmed);
+          await core.enrol(
+            baseUrl: address,
+            apiKey: key,
+            plainHttpConfirmed: confirmed,
+          );
+          await core.restoreKeysAndEnrol(
+            baseUrl: address,
+            apiKey: key,
+            plainHttpConfirmed: confirmed,
+          );
+
+          check(core.commands).deepEquals([
+            Command.createAccount(
+              baseUrl: address,
+              plainHttpConfirmed: confirmed,
+            ),
+            Command.enrol(
+              baseUrl: address,
+              apiKey: key,
+              plainHttpConfirmed: confirmed,
+            ),
+            Command.restoreKeysAndEnrol(
+              baseUrl: address,
+              apiKey: key,
+              plainHttpConfirmed: confirmed,
+            ),
+          ]);
+        },
+      );
+    }
+  });
+
   test('which labels a set of notes carries is asked by their ids', () async {
     const carried = [
       CarriedLabel(id: 'l-work', name: 'Work', coverage: LabelCoverage.some),
@@ -622,6 +672,15 @@ final class _HeldBindings implements CoreBindings {
 
   @override
   Future<String> version() => Future.value('0.0.0-test');
+}
+
+/// An API key as it crosses: a handle the test compares by identity.
+final class _Handle implements SecretString {
+  @override
+  void dispose() {}
+
+  @override
+  bool get isDisposed => false;
 }
 
 /// A store nothing reaches: `start()` here never gets as far as asking.

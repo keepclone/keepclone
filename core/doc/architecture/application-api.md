@@ -3109,8 +3109,9 @@ SC  the phases, what each takes, and what moves between them
   │   no keyring, or no token, or a database bound to no account     │
   │   cause  SignedOut: bound and the keyring held, no token         │
   │          None:      anything else                                │
-  │   takes  Start · Phase · ServerInfo · CreateAccount · Enrol ·    │
-  │          RestoreKeysAndEnrol · SignOut (a no-op that succeeds)   │
+  │   takes  Start · Phase · ServerInfo · AddressVerdict ·           │
+  │          CreateAccount · Enrol · RestoreKeysAndEnrol ·           │
+  │          SignOut (a no-op that succeeds)                         │
   │   every other command -> Failure::NoAccount                      │
   └───────────────┬──────────────────────────────────▲───────────────┘
                   │ Enrol | RestoreKeysAndEnrol      │ SignOut
@@ -3120,8 +3121,8 @@ SC  the phases, what each takes, and what moves between them
   ┌─────────────────────────────────────────────────────────────────┐ │
   │ Enrolled                                                         │ │
   │   keyring + token held, database bound; the Account is not open  │ │
-  │   takes  Start · Phase · ServerInfo · Open · SignOut · Enrol ·   │ │
-  │          RestoreKeysAndEnrol                                     │ │
+  │   takes  Start · Phase · ServerInfo · AddressVerdict · Open ·    │ │
+  │          SignOut · Enrol · RestoreKeysAndEnrol                   │ │
   │   every other command  -> Failure::AccountNotOpen                │ │
   └───────────────┬──────────────────────────────────────────────────┘ │
                   │ Open { app_version }   (opens AND bootstraps)      │
@@ -3230,11 +3231,11 @@ payload-free event would cost a round trip on every route change.
 ### The routing rule, whole
 
 ```yaml
-NoAccount:  Start, Phase, ServerInfo, CreateAccount, Enrol,
-            RestoreKeysAndEnrol, SignOut        -> run
+NoAccount:  Start, Phase, ServerInfo, AddressVerdict, CreateAccount,
+            Enrol, RestoreKeysAndEnrol, SignOut -> run
             everything else                     -> Failure::NoAccount
-Enrolled:   Start, Phase, ServerInfo, Open, SignOut, Enrol,
-            RestoreKeysAndEnrol                 -> run
+Enrolled:   Start, Phase, ServerInfo, AddressVerdict, Open, SignOut,
+            Enrol, RestoreKeysAndEnrol          -> run
             everything else                     -> Failure::AccountNotOpen
 Open:       everything but Open, Enrol, RestoreKeysAndEnrol and
             CreateAccount                       -> run or delegate

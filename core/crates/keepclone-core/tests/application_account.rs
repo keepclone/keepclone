@@ -1435,7 +1435,8 @@ impl Installation {
             database: temporary_database(),
         };
         let key = server.mint_api_key();
-        block_on(installation.enrolment().enrol(SERVER, &key, None)).unwrap();
+        block_on(installation.enrolment().enrol(SERVER, &key, None, false))
+            .unwrap();
         installation
     }
 
@@ -1474,7 +1475,8 @@ impl Installation {
     /// back under the id the account already knows it by.
     fn enrol(&self, code: &str) {
         let key = self.server.mint_api_key();
-        block_on(self.enrolment().enrol(SERVER, &key, Some(code))).unwrap();
+        block_on(self.enrolment().enrol(SERVER, &key, Some(code), false))
+            .unwrap();
     }
 
     fn enrolment(&self) -> Enrolment<FakeServer, FakeSecureStore> {

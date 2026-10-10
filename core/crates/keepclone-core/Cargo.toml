@@ -21,6 +21,10 @@ keepclone-sync = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+# The parser reqwest builds every request URL with: the verdict on a
+# typed server address reads the scheme through it, so no text is judged
+# https:// here and sent as http:// there (ADR-0044).
+url = { workspace = true }
 zeroize = { workspace = true }
 
 # The account and its records; the browser's side of the account is F099's.

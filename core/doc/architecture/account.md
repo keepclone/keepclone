@@ -103,11 +103,13 @@ it never saw, and what goes in there is on its way to a bug report.
 ## The ladder an enrolment climbs
 
 ```text
-SD  Enrolment::enrol(base_url, api_key, secret)
+SD  Enrolment::enrol(base_url, api_key, secret, plain_http_confirmed)
 
   device            core                         server
-    │ enrol(key, secret)                            │
-    │────────────────>│ POST /auth/enrol            │
+    │ enrol(key, secret, confirmed)                 │
+    │────────────────>│ not https://, unconfirmed:  │
+    │<── refused ─────┤ PlainHttpNotConfirmed       │
+    │                 │ POST /auth/enrol            │
     │                 │────────────────────────────>│  401 → InvalidApiKey
     │                 │<───────────── token         │
     │                 │ GET /account/key-material   │
@@ -132,6 +134,55 @@ SD  Enrolment::enrol(base_url, api_key, secret)
     │<── Enrolled ────┤ bind: the keyring, the      │
     │                 │ database, then the token    │
 ```
+
+## A credential goes to an address that is not `https://` only once confirmed
+
+ADR-0044's rule is the core's, so every shell gets it. The three
+commands that send or receive a credential take the person's
+confirmation, `plain_http_confirmed`:
+
+```yaml
+CreateAccount:        receives the account's first API key
+Enrol:                sends the API key
+RestoreKeysAndEnrol:  sends the API key
+```
+
+Without the confirmation, each of them refuses an address the core does
+not read as `https://` with `Failure::PlainHttpNotConfirmed`
+(`EnrolmentError::PlainHttpNotConfirmed` underneath). The check is the
+first thing `Enrolment::enrol`, `Enrolment::restore_keys` and
+`create_account_over` do: before the device id is minted, before the
+secret store is read, before any request. So a refusal sends nothing and
+changes nothing on the device. An `https://` address needs no
+confirmation. `ServerInfo` sends no credential and takes none, so Test
+connection works on an `http://` address before anything is confirmed.
+
+**It fails closed.** Text that is not a usable address is refused like
+`http://`, because the request URL is the base URL with a path joined
+to it, and `http:` joined to `/auth/enrol` is `http://auth/enrol`.
+
+**`Command::AddressVerdict` says how the core reads typed text**, in
+every phase, and sends nothing. It is `server_address::verdict_on`, the
+same reading the gate makes, so a screen that asks for the confirmation
+whenever the answer is not `Https` never meets the refusal:
+
+```yaml
+Empty:     nothing typed, or only whitespace
+Unusable:  does not parse, a scheme other than http or https, or no host
+Https:     an https:// address; nothing to confirm
+Http:      an http:// address; a credential needs the confirmation
+```
+
+It reads with the `url` crate, the parser reqwest builds every request
+with, so text is judged the way it is sent: whitespace around it is
+ignored, `HTTP://` is `http://`, and `http:host` is `http://host/`.
+
+**Nothing keeps the confirmation.** It covers the join it came with; the
+saved base URL's scheme says afterwards whether the link is encrypted,
+and the account's own requests to the saved address ask nothing. The
+client follows no redirect, so a typed `https://` stays `https://`
+(`sync.md`, "reqwest follows a redirect from `https://` to `http://`
+unless told not to").
 
 ## The keyring is in the keychain before the server hears of it
 
@@ -363,9 +414,10 @@ keychain that lost the keyring looks like and is deliberately treated
 the same.
 
 ```yaml
-NoAccount:   server info, create, enrol, the repair-and-enrol, sign-out
-Enrolled:    server info, open, enrol again, the repair-and-enrol,
+every phase: start, the phase, server info, the address verdict,
              sign-out
+NoAccount:   create, enrol, the repair-and-enrol
+Enrolled:    open, enrol again, the repair-and-enrol
 Open:        every account command, plus the passphrase, the repair, the
              recovery kit and the API keys
 ```

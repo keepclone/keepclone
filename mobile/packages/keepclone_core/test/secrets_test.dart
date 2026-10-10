@@ -35,6 +35,7 @@ void main() {
       baseUrl: 'https://notes.test',
       apiKey: secret,
       secret: secret,
+      plainHttpConfirmed: false,
     );
 
     check(command.toString()).not((it) => it.contains(plaintext));

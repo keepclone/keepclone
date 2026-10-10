@@ -39,8 +39,13 @@ impl Device {
             database: temporary_database(),
             api_key: server.mint_api_key(),
         };
-        block_on(device.enrolment().enrol(SERVER, &device.api_key, None))
-            .unwrap();
+        block_on(device.enrolment().enrol(
+            SERVER,
+            &device.api_key,
+            None,
+            false,
+        ))
+        .unwrap();
         device
     }
 
@@ -97,7 +102,7 @@ fn a_passphrase_set_on_one_device_opens_the_account_on_another() {
         let mut enrolment =
             Enrolment::new(storage, server.clone(), second.clone()).unwrap();
         enrolment
-            .enrol(SERVER, &key, Some("a good enough phrase"))
+            .enrol(SERVER, &key, Some("a good enough phrase"), false)
             .await
             .unwrap()
     });
@@ -256,7 +261,10 @@ fn a_device_is_revoked_by_the_row_id_the_list_carries() {
         let storage = Storage::open(database.path()).unwrap();
         let mut enrolment =
             Enrolment::new(storage, server.clone(), other).unwrap();
-        enrolment.enrol(SERVER, &key, Some(&code)).await.unwrap()
+        enrolment
+            .enrol(SERVER, &key, Some(&code), false)
+            .await
+            .unwrap()
     });
     let mut account = device.account();
 

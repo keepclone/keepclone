@@ -33,6 +33,7 @@ use crate::ports::{
     DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SecureStore, SecureStoreError,
 };
 use crate::secret::SecretString;
+use crate::server_address::may_carry_a_credential;
 use crate::storage::{Storage, StorageError};
 
 /// The device, once it is on an account.
@@ -85,11 +86,18 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
     /// Nothing is prompted for and no key material exists yet: the
     /// enrolment that follows generates the keyring and adopts the
     /// account with it (`doc/encryption.md`).
+    ///
+    /// `plain_http_confirmed` is the person's agreement to receive the
+    /// key over a link that is not encrypted: without it, an address
+    /// that is not `https://` is
+    /// [`EnrolmentError::PlainHttpNotConfirmed`] and nothing is sent
+    /// (ADR-0044).
     pub async fn create_account(
         &self,
         base_url: &str,
+        plain_http_confirmed: bool,
     ) -> Result<CreatedAccount, EnrolmentError> {
-        create_account_over(&self.http, base_url).await
+        create_account_over(&self.http, base_url, plain_http_confirmed).await
     }
 
     /// The database this lifecycle holds, for a caller that has to read
@@ -111,13 +119,19 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
     /// and `None` where there is nothing to type — a new account, or a
     /// device that expects to adopt one. A wrong one is
     /// [`EnrolmentError::WrongSecret`] and says nothing more.
+    ///
+    /// Without `plain_http_confirmed`, an address that is not `https://`
+    /// is [`EnrolmentError::PlainHttpNotConfirmed`] before the device id
+    /// is minted or anything is sent (ADR-0044).
     pub async fn enrol(
         &mut self,
         base_url: &str,
         api_key: &str,
         secret: Option<&str>,
+        plain_http_confirmed: bool,
     ) -> Result<Enrolled, EnrolmentError> {
         let base_url = trimmed(base_url);
+        confirmed_where_needed(&base_url, plain_http_confirmed)?;
         let device = device_id(&mut self.storage)?;
         let session = self.session(&base_url, api_key, &device).await?;
         let keyring = self.keyring_for(&base_url, &session, secret).await?;
@@ -136,12 +150,18 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
     /// recovery wrap alone: a passphrase wrap is sealed under a secret
     /// only the user has and is deliberately not invented
     /// (`doc/recovery.md`).
+    ///
+    /// Without `plain_http_confirmed`, an address that is not `https://`
+    /// is [`EnrolmentError::PlainHttpNotConfirmed`] before the secret
+    /// store is read or anything is sent (ADR-0044).
     pub async fn restore_keys(
         &mut self,
         base_url: &str,
         api_key: &str,
+        plain_http_confirmed: bool,
     ) -> Result<Enrolled, EnrolmentError> {
         let base_url = trimmed(base_url);
+        confirmed_where_needed(&base_url, plain_http_confirmed)?;
         let keyring = self
             .held()
             .await?
@@ -619,11 +639,14 @@ pub(crate) async fn server_info_over<H: Http>(
 
 /// Creates an account and returns the only copy of its first API key,
 /// over the port alone. Nothing is prompted for and no key material
-/// exists yet: the enrolment that follows adopts the account.
+/// exists yet: the enrolment that follows adopts the account. Gated on
+/// `plain_http_confirmed` as [`Enrolment::create_account`] is.
 pub(crate) async fn create_account_over<H: Http>(
     http: &H,
     base_url: &str,
+    plain_http_confirmed: bool,
 ) -> Result<CreatedAccount, EnrolmentError> {
+    confirmed_where_needed(base_url, plain_http_confirmed)?;
     let answer = call(
         http,
         base_url,
@@ -638,6 +661,22 @@ pub(crate) async fn create_account_over<H: Http>(
         _ => EnrolmentError::unexpected(ACCOUNTS_PATH, refusal.status),
     })?;
     read(&answer, ACCOUNTS_PATH)
+}
+
+/// The gate every command that sends or receives a credential passes
+/// first, before it reads or writes anything (ADR-0044): an `https://`
+/// address goes through, and any other only with the person's
+/// confirmation. Nothing keeps the confirmation; the saved address's
+/// scheme already says whether the link is encrypted.
+fn confirmed_where_needed(
+    base_url: &str,
+    plain_http_confirmed: bool,
+) -> Result<(), EnrolmentError> {
+    if may_carry_a_credential(base_url, plain_http_confirmed) {
+        Ok(())
+    } else {
+        Err(EnrolmentError::PlainHttpNotConfirmed)
+    }
 }
 
 /// What the secret store held when an enrolment started writing to it.
@@ -759,6 +798,14 @@ pub enum EnrolmentError {
     UpgradeRequired { min_api_version: u32 },
     #[error("that address did not answer as a keepclone server")]
     NotAKeepcloneServer,
+    /// A credential would have gone to an address that is not
+    /// `https://`, and the person did not confirm it (ADR-0044).
+    /// Nothing was sent.
+    #[error(
+        "that address is not https://, and sending a key to it \
+             was not confirmed"
+    )]
+    PlainHttpNotConfirmed,
     #[error("that server is not creating new accounts")]
     RegistrationClosed,
     #[error("that key is not one this server knows")]

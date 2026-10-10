@@ -92,16 +92,16 @@ mod views;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use calls::{Answering, Arrival, Call};
 pub use messages::{
-    AccountSettings, AccountState, Activity, ApiKey, AtRisk, Card,
-    CardAttachment, CardCopyNotice, CardPreview, CarriedLabel, ChecklistRow,
-    Command, CopyNotice, CoreEvent, Delivery, Device, DeviceSettings, Failure,
-    Heading, Health, HeldRow, HoldReason, Label, LabelCoverage, LifecycleEvent,
-    Line, LogLevel, Loudness, Mark, NoAccountCause, Note, NoteAction,
-    NoteLayout, NoteRefusal, NoteWithPicturesTooLarge, Notice, NoticeCause,
-    Operation, Origin, PassEnded, PassOutcome, Phase, PreviewLine, PreviewRun,
-    QuarantinedRow, RecordKind, Remedy, Reply, RowKind, Schedule,
-    ServerDescription, Settings, Severity, Span, Status, Transfer, ViewFilter,
-    ViewSort,
+    AccountSettings, AccountState, Activity, AddressVerdict, ApiKey, AtRisk,
+    Card, CardAttachment, CardCopyNotice, CardPreview, CarriedLabel,
+    ChecklistRow, Command, CopyNotice, CoreEvent, Delivery, Device,
+    DeviceSettings, Failure, Heading, Health, HeldRow, HoldReason, Label,
+    LabelCoverage, LifecycleEvent, Line, LogLevel, Loudness, Mark,
+    NoAccountCause, Note, NoteAction, NoteLayout, NoteRefusal,
+    NoteWithPicturesTooLarge, Notice, NoticeCause, Operation, Origin,
+    PassEnded, PassOutcome, Phase, PreviewLine, PreviewRun, QuarantinedRow,
+    RecordKind, Remedy, Reply, RowKind, Schedule, ServerDescription, Settings,
+    Severity, Span, Status, Transfer, ViewFilter, ViewSort,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use session::Session;
