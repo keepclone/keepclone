@@ -2404,8 +2404,9 @@ class Status {
   final PlatformInt64? lastSyncedAt;
 
   /// When a sync last ended with nothing left to send, in Unix millis:
-  /// a record pass or exit flush and a transfer pass both last ended
-  /// completed, the transfer with no upload refused. What `is_stale`
+  /// a record pass, or an exit flush that drained its pull or sent rows
+  /// the server took, completed while the last transfer pass had
+  /// completed with no upload refused. What `is_stale`
   /// and `is_stuck` count from (ADR-0032's 2026-10-10 revision), and
   /// the sync screen's "Last successful sync". Kept on disk, so a
   /// restart does not forget it; `None` on a device that has never

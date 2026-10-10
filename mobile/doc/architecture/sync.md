@@ -643,8 +643,8 @@ otherwise:               no line
 ```
 
 **Nothing owed draws no line** (`RFC013`): the headline already says
-whether what was made here is on the server, and "Nothing is waiting to
-go out" under a failing sync read as reassurance it had not earned.
+whether what was made here is on the server, and a line saying nothing
+waits, under a failing sync, reads as a reassurance nothing earned.
 **No number is said for what no row holds**:
 the flag is a bool, the core counts no unsealed edits, and `ADR-0032`'s
 2026-09-16 revision prefers a fact to a count. The flag carries the

@@ -58,7 +58,7 @@ void main() {
 
     test('a stale device says how long since its last successful sync', () {
       // The pull drained a minute ago; the colour counts from the last
-      // successful sync, and so does the date (U015's V3).
+      // successful sync, and so does the date, so the two agree.
       final status = aStatus(
         health: Health.blocked,
         isStale: true,

@@ -558,9 +558,8 @@ running attempt is indistinguishable from a finished one.
   day and red after a week.
 
   So both windows count from one instant, the last successful sync:
-  when a sync last ended with nothing left to send — the record pass
-  and the transfer pass both completed, the transfer with no upload
-  refused. It is kept on disk, so a restart does not reset the ladder.
+  when a sync last ended with nothing left to send. It is kept on
+  disk, so a restart does not reset the ladder.
   The last drained pull keeps its own meaning, §6's inbound question,
   and is the line under a healthy headline.
 
@@ -573,19 +572,17 @@ running attempt is indistinguishable from a finished one.
   the person cannot fix the cause: the server failing, limiting
   requests or answering what this build does not read, and a damaged
   database. Offline and a slow link keep "Not synced since … Check the
-  connection and sync again.", counted from the same instant, and never
-  ask for a report.
+  connection and sync again.", and never ask for a report.
 
   A phone out of storage is named apart from a damaged database, from
   the first pass that meets SQLite's full-disk error: "This phone is
   out of storage. Free some space on it." It is a remedy of its own,
-  ranked after "update the app" and "free space" on the account and
-  before "report", and its colour is the ladder's.
+  and its colour is the ladder's.
 
   Below the headline a healthy phone says "Last synced …" alone, and
   "Nothing is waiting to go out" is no longer said. Any other says
   "Last successful sync …" and "Last tried …", the start of the last
-  pass, carried on the schedule and not the status, for r8's reason.
+  pass, kept in memory.
   The line on what has not come in shows only when the download failed
   and the headline does not already say so.
 

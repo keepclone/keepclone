@@ -1743,24 +1743,37 @@ trashed_notes_with_pictures_not_stored:  those of them in the trash, in
 **"Last synced" is the last pull that drained, not the last whole
 pass.** ADR-0032 §6 asks the inbound question — since when may this
 device not be seeing other devices' changes — and the sync cursor
-already answers it durably, so no column was added for it. It is the
-line under a healthy headline, and nothing else reads it.
+already answers it durably, so no column was added for it. The shell
+reads it for the line under a healthy headline and for the time in its
+line on what has not come in; neither is the ladder's instant.
 
 **The ladder counts from the last successful sync**
 ([ADR-0032](../../../doc/adr/0032-what-the-app-says-about-sync.md)'s
 2026-10-10 revision): `last_successful_sync_at`, when a sync last ended
-with nothing left to send. It is stamped after an ending is recorded,
-when both slots hold an ending and neither failed — the record pass or
-exit flush `Completed`, and the transfer `Completed` with no upload
-rejected. Both, because a record pass that completes says nothing
-about a picture refused on every pass, and right after a start both
-slots are empty, so a record pass alone would move the instant over a
-picture that has not gone up since before the restart. `is_stale`,
-`is_stuck` and `next_status_change_at` count from it, else from
-`watching_since`. It is a device `meta` row
-(`last_successful_sync_at`), so a restart does not reset the ladder:
-a phone restarted every day would otherwise never climb. A write of it
-that fails is not raised; the instant stays where it was, which errs
+with nothing left to send. It moves only on a pass that reached the
+server: it is stamped as a record pass, or an exit flush, ends
+`Completed` while the transfer's last ending is `Completed` with no
+upload rejected. A transfer's end never stamps it, because a transfer
+with nothing to send asks the server nothing; the next record pass
+does. Both slots, because a record pass that completes says nothing
+about a picture refused on every pass, and right after a start the
+transfer's slot is empty, so a record pass alone would move the
+instant over a picture that has not gone up since before the restart.
+
+**A flush that asked the server nothing is no ending.** The exit flush
+skips its pull when one drained recently, and with nothing to send it
+then completes without a request. Recorded as `Completed`, it would
+clear an offline phone's offline and reset the ladder of a phone whose
+download keeps failing at every trip to the background. So a flush
+that completed with its pull skipped and no row the server took
+(`PassMoved`: not `drained`, `sent` 0) leaves the record pass's ending
+as it was, as a cancel does.
+
+`is_stale`, `is_stuck` and `next_status_change_at` count from
+`last_successful_sync_at`, else from `watching_since`. The instant is
+a device `meta` row of the same name, so a restart does not reset the
+ladder: a phone restarted every day would otherwise never climb. A
+write of the row that fails is not raised; the instant stays where it was, which errs
 towards louder, and the next sync that succeeds writes it again.
 
 **`at_risk` is the headline a sync that keeps failing says**, so the
@@ -1799,7 +1812,8 @@ drains its pull and moves `last_pull_at` to now. A loudness ladder
 counted from that instant stays calm for good over edits that never
 leave this device; a fault on this device after the pull does the
 same. The ladder therefore counts from `last_successful_sync_at`,
-which only a pass and a transfer that both completed move.
+which only a record pass or flush that reached the server and
+completed moves, with the transfer's last ending completed too.
 `last_synced_at` keeps meaning the drained pull, which is the right
 answer to the inbound question and the wrong one to "is what I made
 here on the server".

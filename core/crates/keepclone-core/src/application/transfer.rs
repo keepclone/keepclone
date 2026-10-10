@@ -193,8 +193,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     /// A pass that ran to its end, recorded in its own slot as an
-    /// attempt the status reads, and the last successful sync if it was
-    /// one.
+    /// attempt the status reads. It never moves the last successful
+    /// sync: a transfer with nothing to send asks the server nothing,
+    /// and the next record pass, which does ask, stamps it.
     fn ended(&mut self, outcome: &TransferOutcome) -> PassEnded {
         let transfer = Transfer {
             uploaded: count(outcome.uploaded.len()),
@@ -204,7 +205,6 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         };
         self.sync
             .record_transfer(transfer.outcome, !outcome.rejected.is_empty());
-        self.stamp_a_successful_sync();
         PassEnded::Transfer { transfer }
     }
 

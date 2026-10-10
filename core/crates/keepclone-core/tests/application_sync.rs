@@ -2847,11 +2847,12 @@ fn a_transfer_that_moves_no_picture_decodes_no_note_once_indexed() {
 
 // ---- a sync that keeps failing ------------------------------------------
 
-/// One sync as the shell's two loops make it: a record pass and a
-/// transfer pass, each to its end, however each ends.
+/// One sync as the shell's two loops make it: a transfer pass and a
+/// record pass, each to its end, however each ends. The record pass
+/// last, because only its end can move the last successful sync.
 fn sync_both_ways(shell: &mut Shell) {
-    sync_as(shell, 1);
     transfer_as(shell, 2);
+    sync_as(shell, 1);
 }
 
 /// What the ladder reads, in one tuple a failure message can print.
@@ -2861,7 +2862,8 @@ fn ladder(answer: &Status) -> (Health, Loudness, Option<AtRisk>) {
 
 /// **The pull runs before the push**, so a push the server refuses on
 /// every pass leaves every pull drained: counted from the pull, the
-/// ladder stayed calm for good over edits that never left this phone.
+/// ladder would stay calm for good over edits that never leave this
+/// phone.
 /// Counted from the last successful sync, it climbs, and the headline
 /// says the changes made here are what is at risk. 500 and 429 end the
 /// pass as the server's outcome; 418 is a status this build does not
@@ -3040,7 +3042,8 @@ fn the_last_successful_sync_survives_reopening_the_account() {
 
 /// Right after a start both endings are empty, so a record pass alone
 /// is not a successful sync: a picture refused before the restart may
-/// still be refused.
+/// still be refused. Nor is the transfer after it, which may have asked
+/// the server nothing; the record pass after that is.
 #[test]
 fn a_record_pass_alone_after_a_start_is_not_a_successful_sync() {
     let devices = TwoDevices::new();
@@ -3055,9 +3058,88 @@ fn a_record_pass_alone_after_a_start_is_not_a_successful_sync() {
     let after_the_pass = status(&mut reopened).last_successful_sync_at;
     transfer_as(&mut reopened, 2);
     let after_the_transfer = status(&mut reopened).last_successful_sync_at;
+    devices.clock.advance(INTERVAL);
+    assert_eq!(sync(&mut reopened), PassOutcome::Completed);
+    let after_the_next_pass = status(&mut reopened).last_successful_sync_at;
 
     assert_eq!(after_the_pass, Some(succeeded_at));
-    assert_eq!(after_the_transfer, Some(devices.clock.millis()));
+    assert_eq!(after_the_transfer, Some(succeeded_at));
+    assert_eq!(after_the_next_pass, Some(devices.clock.millis()));
+}
+
+/// A transfer with nothing to send asks the server nothing, so however
+/// long after the last successful sync it completes, it moves nothing.
+#[test]
+fn a_transfer_alone_does_not_move_the_last_successful_sync() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync_both_ways(&mut shell);
+    let succeeded_at = devices.clock.millis();
+    devices.clock.advance(DAY);
+
+    transfer_as(&mut shell, 2);
+
+    let answer = status(&mut shell);
+    assert_eq!(answer.last_successful_sync_at, Some(succeeded_at));
+    assert!(answer.is_stale);
+}
+
+/// **A flush that asked the server nothing is no sync.** Offline for
+/// eight days with nothing owed, the flush on going to the background
+/// skips its pull, which drained recently, and has nothing to send: it
+/// ends without a request, and the phone stays red and offline, then
+/// and after the next pass.
+#[test]
+fn an_offline_phone_with_nothing_owed_stays_red_through_a_background() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync_both_ways(&mut shell);
+    devices.server.set_unreachable(true);
+    devices.clock.advance(8 * DAY);
+    assert_eq!(sync(&mut shell), PassOutcome::Unreachable);
+    let before = status(&mut shell);
+
+    lifecycle(&mut shell, LifecycleEvent::Background);
+    let after_the_flush = status(&mut shell);
+    lifecycle(&mut shell, LifecycleEvent::Foreground);
+    devices.clock.advance(INTERVAL);
+    sync_both_ways(&mut shell);
+    let after_the_next_pass = status(&mut shell);
+
+    let red = (Health::Blocked, Loudness::Alarm, None);
+    assert_eq!(ladder(&before), red);
+    assert!(!before.has_undelivered_work);
+    for answer in [after_the_flush, after_the_next_pass] {
+        assert_eq!(ladder(&answer), red);
+        assert!(answer.is_offline);
+        assert!(answer.is_stuck);
+    }
+}
+
+/// The same for a download the server fails for two days with nothing
+/// owed: amber, and the inbound headline, through the background.
+#[test]
+fn a_download_failing_for_two_days_stays_amber_through_a_background() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync_both_ways(&mut shell);
+    devices.server.answer_every_request_with(Some(500));
+    devices.clock.advance(2 * DAY);
+    sync_as(&mut shell, 1);
+    let before = status(&mut shell);
+
+    lifecycle(&mut shell, LifecycleEvent::Background);
+    let after_the_flush = status(&mut shell);
+    lifecycle(&mut shell, LifecycleEvent::Foreground);
+    devices.clock.advance(INTERVAL);
+    sync_as(&mut shell, 1);
+    let after_the_next_pass = status(&mut shell);
+
+    let amber = (Health::Blocked, Loudness::Warn, Some(AtRisk::Inbound));
+    for answer in [before, after_the_flush, after_the_next_pass] {
+        assert_eq!(ladder(&answer), amber);
+        assert!(answer.last_pull_failed);
+    }
 }
 
 /// An exit flush that sends what is owed is a sync that ended with

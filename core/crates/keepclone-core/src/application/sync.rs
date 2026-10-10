@@ -475,19 +475,34 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// What a finished flush leaves behind on the status: how it ended,
     /// the activity it earned, and the last successful sync if it was
     /// one.
+    ///
+    /// **A flush that asked the server nothing leaves the ending as it
+    /// was.** A flush skips its pull when one drained recently, and with
+    /// nothing to send it then completes without a request: that says
+    /// nothing about the server, as a cancel says nothing. Recorded as
+    /// completed, it would clear an offline phone's offline and reset
+    /// the ladder of a phone whose download keeps failing at every trip
+    /// to the background. So only a flush whose pull drained, or that
+    /// sent rows the server took, is an ending.
     fn record_pass(&mut self, outcome: PassOutcome) {
-        self.sync.last_ending = Some(Ending::Finished(outcome));
         let moved = self.account.last_pass_moved();
         let now = self.account.now_millis();
         self.sync
             .report(activity_of(moved.received, moved.sent), now);
+        let reached = moved.drained || moved.sent > 0;
+        if outcome == PassOutcome::Completed && !reached {
+            return;
+        }
+        self.sync.last_ending = Some(Ending::Finished(outcome));
         self.stamp_a_successful_sync();
     }
 
     /// Writes the last successful sync down as now, when both passes'
     /// last endings say a sync ended with nothing left to send
-    /// ([`SyncState::synced`]). Called after every ending that can
-    /// complete; a refusal never can.
+    /// ([`SyncState::synced`]). Called only where a record pass or a
+    /// flush that reached the server has just ended: a transfer that
+    /// completes may have asked the server nothing, so its end never
+    /// stamps, and the next record pass does.
     ///
     /// A write that fails is not raised: the instant stays where it was,
     /// which errs towards a louder status, and the next pass that
