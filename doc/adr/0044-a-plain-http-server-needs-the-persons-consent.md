@@ -25,10 +25,10 @@ rationale:
       A line drawn by the kind of network cannot be predicted by the
       person it applies to: the same http:// address joins on one network
       and is refused on another, for a reason they cannot see, and the
-      line ("private") is hard to draw even for those who build it. It
-      also leaves the roaming and same-LAN cases open, so it refuses
-      without protecting. A line drawn by the scheme is one rule anyone
-      can hold: https:// never asks, http:// always does.
+      line ("private") is hard to draw even for those who build it. The
+      roaming and same-LAN cases stay open under a rule that looks like
+      it protects. A line drawn by the scheme is one rule anyone can
+      hold: https:// never asks, http:// always does.
   - id: r3
     kind: logical
     claim: >-
@@ -74,11 +74,11 @@ alternatives:
       certificate authority were set up; WireGuard and Tailscale users,
       whose link is already encrypted, would have to add TLS anyway; and
       the old client allowed http://, which this would take away.
-  - name: http:// everywhere with a caution under the field, as before
+  - name: http:// everywhere, with a caution under the field that says what is at stake
     rejected_because: >-
       A line under a field is the only thing between the person and a
-      permanent loss, nothing makes them read it, and the core sends a
-      credential to whatever address it is given.
+      permanent loss, and http:// to a server on the internet sends
+      every credential across it in clear every few seconds.
   - name: http:// only to a private address, refused to a public one
     rejected_because: >-
       r2: a person cannot predict when it works, and the roaming and
@@ -242,9 +242,9 @@ P001's test is whether a rule would be the same on every platform. "A
 credential goes to an `http://` address only after the person
 confirmed" is, so it is the core's (r3). Left in the shell, every shell
 would repeat it and the core would send whatever it was given. The
-browser's shell meets it with nothing extra: the rule reads only the
-typed scheme, which every shell has, and a page served over `https://`
-refuses `http://` requests by itself.
+rule reads only the typed scheme, which every shell has, so no shell
+needs the address a name resolves to, which the browser's `fetch`
+never exposes.
 
 The connect screen's own notion of a "private" address goes away: this
 rule has none.
@@ -284,7 +284,8 @@ resolved address.
 ## Relations
 
 Refines [ADR-0042](0042-the-phones-tls-is-rustls-on-ring.md), whose
-"Plain http://" section measured that a release build reaches an
+paragraph on plain `http://`, under "What a person can connect to",
+measured that a release build reaches an
 `http://` server, because Android's cleartext policy does not see the
 core's sockets, and left whether the product offers one to a separate
 decision. This is that decision, and it adds one requirement to the
@@ -305,5 +306,5 @@ The question, its four options, two rounds of user and engineering
 reviews and the maintainer's answer (option d, 2026-10-10) are `RFC014`
 in the roadmap store; `roady rfc path RFC014` locates it. The list of
 what this decision must include is its "What option d must include".
-The release-build measurement behind ADR-0042's "Plain http://" was
-taken in `F106`.
+The release-build measurement behind ADR-0042's paragraph on plain
+`http://` was taken in `F106`.
