@@ -471,10 +471,11 @@ unsaved (`architecture/settings.md`). Both rows take one path,
 show the dialog, and let the caller read `Settings` again once it is
 closed.
 
-The open phase offers the kit once as well, from `offer_recovery_kit.dart`.
-Because the command mints, that offer asks first and sends nothing until
-the person says yes; `mobile/doc/architecture/notes-list.md` carries the
-reasoning, since the open phase is what hosts it.
+The account's opening offers the kit as well, once per opening, from
+`offer_recovery_kit.dart`. Because the command mints, that offer asks
+first and sends nothing until the person says yes;
+`mobile/doc/architecture/notes-list.md` carries the reasoning, since the
+open phase is what hosts it.
 
 `MarkRecoveryKitSaved` is sent for `I have saved this` and for
 `Copy and close`, and for nothing else — dismissing the dialog says

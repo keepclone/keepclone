@@ -7,8 +7,8 @@ import '../core/core_settings.dart';
 import 'recovery_kit_dialog.dart';
 import 'secret_crossing.dart';
 
-/// Offers the recovery kit once, if the account has not recorded it as
-/// saved.
+/// Asks whether to show the recovery kit, if the account has not
+/// recorded it as saved.
 ///
 /// **The kit is the one thing that gets an account back if the phone is
 /// lost, and it cannot be offered at enrolment**: the core raises
@@ -25,71 +25,71 @@ import 'secret_crossing.dart';
 /// key is made for it, so the disclosure is before the mint and not
 /// after.
 ///
-/// **Once per process, while it is unsaved.** Nothing in this tree
-/// remembers anything across a launch, and
-/// `Settings.account.recoveryKitSaved` is the only fact available; for
+/// **Each call asks, while the kit is unsaved; when to call is the
+/// caller's.** Nothing here remembers an answer:
+/// `Settings.account.recoveryKitSaved` is the only fact kept, and for
 /// the one unrecoverable loss in this product, asking again is the right
-/// side to err on. `Not now` is a decision and is remembered for this
-/// process; a question dismissed without one — the barrier, the back
-/// gesture — decided nothing and spends nothing, so the next open phase
-/// asks again. The standing row in settings is `F121`'s, and is a
-/// different affordance.
+/// side to err on. The composition root calls this once per opening of
+/// the account, so `Not now`, a dismissal — the barrier, the back
+/// gesture — and a settings read that did not answer all hold until the
+/// account opens again. The standing row in settings is `F121`'s, and is
+/// the way back to the kit in between.
 ///
-/// **Nothing goes quiet.** A settings read that did not answer spends no
-/// offer, so the next open phase asks again; a kit the core would not
-/// mint is said in this offer's own words, because by then the person
-/// has asked for it and is waiting.
+/// **Nothing goes quiet.** A kit the core would not mint is said in this
+/// offer's own words, because by then the person has asked for it and
+/// is waiting.
 ///
 /// **Nothing is shown once the account has closed.** [context] is the
-/// host's, and outlives the open phase; [stillOpen] answers whether the
-/// phase is still open, and is read before each dialog. A server's
-/// sign-out can be what answers `RecoveryKit`, and the core moves the
-/// phase before that answer lands: a `mounted` check alone would push
-/// "could not be made" over the connect screen.
-Future<void> offerRecoveryKitOnce({
+/// host's, and outlives the opening it asks for; [stillOpen] answers
+/// whether that opening is still the current one, and is read before
+/// each dialog. A server's sign-out can be what answers `RecoveryKit`,
+/// and the core moves the phase before that answer lands: a `mounted`
+/// check alone would push "could not be made" over the connect screen.
+///
+/// **The question is asked over the host's own screen only.** A slow
+/// settings read can answer after the person has opened Settings, the
+/// account or a note; the host's route is then not on top, and the
+/// question waits for the next opening rather than covering it.
+/// Settings shows the kit row first while it is unsaved. The dialogs
+/// after `Show the kit` are not held back this way: a key is minted by
+/// then, and the person asked to see it.
+Future<void> offerRecoveryKit({
   required BuildContext context,
   required CoreClient core,
   required bool Function() stillOpen,
   SecretCrossing crossing = const SecretCrossing(),
 }) async {
-  if (_offeredThisProcess || _offerInFlight) return;
-  _offerInFlight = true;
+  final Settings settings;
   try {
-    await _offer(
-      context: context,
-      core: core,
-      crossing: crossing,
-      stillOpen: stillOpen,
-    );
-  } finally {
-    _offerInFlight = false;
+    settings = await core.settings();
+  } on Object {
+    // Nobody was asked anything: the next opening reads them again.
+    return;
   }
+  if (settings.account.recoveryKitSaved) return;
+  if (!context.mounted || !stillOpen()) return;
+  if (ModalRoute.isCurrentOf(context) == false) return;
+  final showIt = await showDialog<bool>(
+    context: context,
+    builder: (_) => const _AskFirst(),
+  );
+  if (showIt != true || !context.mounted || !stillOpen()) return;
+  await _mintAndShow(
+    context: context,
+    core: core,
+    crossing: crossing,
+    stillOpen: stillOpen,
+  );
 }
 
-Future<void> _offer({
+/// What `Show the kit` does: the mint, then the kit or the sentence
+/// that it could not be made.
+Future<void> _mintAndShow({
   required BuildContext context,
   required CoreClient core,
   required SecretCrossing crossing,
   required bool Function() stillOpen,
 }) async {
-  final Settings settings;
-  try {
-    settings = await core.settings();
-  } on Object {
-    // Nobody was asked anything, so no offer was made: the next open
-    // phase reads the settings again.
-    return;
-  }
-  if (settings.account.recoveryKitSaved) return;
-  if (!context.mounted || !stillOpen()) return;
-  final showIt = await showDialog<bool>(
-    context: context,
-    builder: (_) => const _AskFirst(),
-  );
-  // A dismissed question took no decision, so it spends nothing.
-  if (showIt == null) return;
-  _offeredThisProcess = true;
-  if (!showIt || !context.mounted || !stillOpen()) return;
   final Reply_RecoveryKit kit;
   try {
     kit = await core.recoveryKit();
@@ -163,21 +163,4 @@ class _CouldNotBeMade extends StatelessWidget {
       ],
     );
   }
-}
-
-/// Whether this process has had an answer. It is deliberately not
-/// reset: a second cold start is a second offer and nothing in between
-/// is, which includes a `Not now` — that answer is remembered here and
-/// nowhere else.
-var _offeredThisProcess = false;
-
-/// Whether an offer is on its way to the person right now, so a second
-/// draw of the open phase does not start one behind the first.
-var _offerInFlight = false;
-
-/// Lets a test start from a process that has not offered yet.
-@visibleForTesting
-void resetRecoveryKitOffer() {
-  _offeredThisProcess = false;
-  _offerInFlight = false;
 }

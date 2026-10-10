@@ -107,9 +107,34 @@ A dialog opened after a reply has the same window, from the other
 side. The kit offer runs on this route's own context, which outlives
 the open phase, and its "could not be made" dialog follows a
 `RecoveryKit` that the server's sign-out can be what refuses. So the
-route hands the offer a check of `_phase`, which `_followed` moves
-before the reply lands, and the offer reads it before each dialog:
-`mounted` alone would push that dialog over the connect screen.
+route hands the offer a check that the opening it was asked for is
+still the current one, which `_followed` ends before the reply lands,
+and the offer reads it before each dialog: `mounted` alone would push
+that dialog over the connect screen, and a check of the phase alone
+would let a late reply land in the next opening, beside that opening's
+own question.
+
+### A `MaterialApp` rebuild rebuilds the home route's page
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/main.dart
+```
+
+`KeepcloneApp` rebuilds `MaterialApp` whenever the theme mode changes,
+and `PhaseRoute` is drawn again even though nothing it holds moved:
+`NavigatorState.didUpdateWidget` calls `changedExternalState` on every
+route, and the route's `_forceRebuildPage` drops its cached page
+(pinned Flutter, `widgets/navigator.dart` and `widgets/routes.dart`). So
+`build` runs with the phase unchanged, and while a screen is pushed over
+it — the theme is chosen on Settings.
+
+Anything started from `build` therefore runs again on a redraw nobody
+asked for. The kit question is started where `_phase` moves, in
+`_settle`, and only on a move into open; `build` only draws. A test that
+drives this redraw pumps `KeepcloneApp` and changes its `ThemeChoice`:
+the shared harness pumps `MaterialApp` once and never rebuilds it.
 
 ## A start the keystore did not answer is sent again
 

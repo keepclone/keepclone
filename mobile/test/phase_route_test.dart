@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:keepclone/auth/offer_recovery_kit.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/secure_store_adapter.dart';
@@ -14,11 +13,10 @@ import 'package:logging/logging.dart';
 
 import 'support/core_harness.dart';
 import 'support/fake_core_client.dart';
+import 'support/withholding_core.dart';
 import 'sync/status_fixture.dart';
 
 void main() {
-  setUp(resetRecoveryKitOffer);
-
   testWidgets('the shell routes on the phase the core settled', (tester) async {
     final harness = CoreHarness(
       core: FakeCoreClient(
@@ -202,6 +200,130 @@ void main() {
       check(harness.core.commands).contains(const Command.recoveryKit());
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.text(_signedOutSentence), findsOneWidget);
+    });
+  });
+
+  group('the recovery kit question', () {
+    testWidgets('is asked once while redraws come before the first '
+        'settings read answers', (tester) async {
+      // Two questions would be two answers, and each `Show the kit`
+      // mints a live key on the server.
+      final account = _openAccount(kitSaved: false);
+      addTearDown(account.close);
+      final held = WithholdingCore(
+        account,
+        withholds: (command) => command is Command_Settings,
+      );
+      final choice = _systemTheme();
+      await tester.pumpWidget(KeepcloneApp(core: held, themeChoice: choice));
+      await _frames(tester);
+
+      await choice.choose(ThemeMode.dark);
+      await _frames(tester);
+      await choice.choose(ThemeMode.light);
+      await _frames(tester);
+      held.release();
+      await tester.pumpAndSettle();
+
+      expect(find.text(_question), findsOneWidget);
+    });
+
+    testWidgets('an open phase announced again after the start settled it '
+        'asks nothing more', (tester) async {
+      final harness = CoreHarness(core: _openAccount(kitSaved: false));
+      await _pumpRoute(tester, harness);
+      await _dismiss(tester);
+
+      harness.core.raise(const CoreEvent.phaseChanged(phase: Phase.open()));
+      await tester.pumpAndSettle();
+
+      expect(find.text(_question), findsNothing);
+    });
+
+    for (final way in _waysTheQuestionEnds) {
+      testWidgets('after ${way.how}, a redraw of the open phase asks '
+          'nothing', (tester) async {
+        var refusing = way.readRefused;
+        final account = _openAccount(
+          kitSaved: false,
+          refusingSettings: () => refusing,
+        );
+        final choice = _systemTheme();
+        await _pumpApp(tester, account, choice);
+        await way.end(tester);
+        refusing = false;
+
+        await choice.choose(ThemeMode.dark);
+        await tester.pumpAndSettle();
+
+        expect(find.text(_question), findsNothing);
+      });
+
+      testWidgets('after ${way.how}, the next opening asks again', (
+        tester,
+      ) async {
+        var refusing = way.readRefused;
+        final account = _openAccount(
+          kitSaved: false,
+          refusingSettings: () => refusing,
+        );
+        await _pumpApp(tester, account, _systemTheme());
+        await way.end(tester);
+        refusing = false;
+
+        await _openAgain(tester, account);
+
+        expect(find.text(_question), findsOneWidget);
+      });
+    }
+
+    testWidgets('a settings read that answers once Settings is open asks '
+        'nothing over it', (tester) async {
+      // The list reads `Settings` as it is built, before the frame the
+      // offer waits for, so the second read is the offer's own.
+      var reads = 0;
+      final harness = CoreHarness(core: _openAccount(kitSaved: false));
+      final held = WithholdingCore(
+        harness.core,
+        withholds: (command) => command is Command_Settings && ++reads == 2,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PhaseRoute(core: held, themeChoice: _systemTheme()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      addTearDown(harness.core.close);
+      await _openFromTheDrawer(tester, 'Settings');
+      check(held.holding).equals(1);
+
+      held.letThrough();
+      await tester.pumpAndSettle();
+
+      expect(find.text(_question), findsNothing);
+      expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
+    });
+
+    testWidgets('a reply for an opening that ended shows nothing, even once '
+        'the account has opened again', (tester) async {
+      final account = _openAccount(kitSaved: false);
+      addTearDown(account.close);
+      final held = WithholdingCore(
+        account,
+        withholds: (command) => command is Command_Settings,
+      );
+      await tester.pumpWidget(
+        KeepcloneApp(core: held, themeChoice: _systemTheme()),
+      );
+      await _frames(tester);
+      held.withholds = WithholdingCore.nothing;
+
+      await _openAgain(tester, account);
+      expect(find.text(_question), findsOneWidget);
+      held.letThrough();
+      await tester.pumpAndSettle();
+
+      expect(find.text(_question), findsOneWidget);
     });
   });
 
@@ -408,6 +530,7 @@ void main() {
     );
 
     expect(find.text('Save your recovery kit?'), findsOneWidget);
+    expect(find.text('No notes yet'), findsOneWidget);
     // The question is asked before anything is minted: `RecoveryKit`
     // leaves a live key on the account, and nobody asked for one.
     check(harness.core.commands.whereType<Command_RecoveryKit>()).isEmpty();
@@ -778,11 +901,13 @@ const _signedOutSentence =
 /// asks for the schedule every second. [signingOut] makes `SignOut`
 /// move the phase before it answers, as the core does. [droppedByTheKit]
 /// makes the server's sign-out what answers `RecoveryKit`: the phase
-/// moves first, then the mint is refused.
+/// moves first, then the mint is refused. `Settings` is refused while
+/// [refusingSettings] answers true.
 FakeCoreClient _openAccount({
   bool kitSaved = true,
   bool signingOut = false,
   bool droppedByTheKit = false,
+  bool Function() refusingSettings = _never,
 }) {
   late final FakeCoreClient core;
   Reply signedOut() {
@@ -802,6 +927,9 @@ FakeCoreClient _openAccount({
     answering: (command) => switch (command) {
       Command_Start() => const Reply.started(),
       Command_Phase() => const Reply.phase(phase: Phase.open()),
+      Command_Settings() when refusingSettings() => const Reply.refused(
+        failure: Failure.internal(message: 'no settings'),
+      ),
       Command_Settings() => Reply.settings(
         settings: Settings(
           account: AccountSettings(
@@ -863,18 +991,22 @@ Future<void> _openTheSyncScreen(WidgetTester tester) async {
 }
 
 /// The account screen, from the list's drawer.
-Future<void> _openTheAccount(WidgetTester tester) async {
+Future<void> _openTheAccount(WidgetTester tester) =>
+    _openFromTheDrawer(tester, 'Account');
+
+/// The screen the list's drawer names [entry].
+Future<void> _openFromTheDrawer(WidgetTester tester, String entry) async {
   await tester.tap(find.byTooltip('Open navigation menu'));
   await tester.pumpAndSettle();
   await tester.scrollUntilVisible(
-    find.text('Account'),
+    find.text(entry),
     100,
     scrollable: find.descendant(
       of: find.byType(Drawer),
       matching: find.byType(Scrollable),
     ),
   );
-  await tester.tap(find.text('Account'));
+  await tester.tap(find.text(entry));
   await tester.pumpAndSettle();
 }
 
@@ -889,6 +1021,69 @@ Future<void> _dropTheAccount(WidgetTester tester, CoreHarness harness) async {
 
 int _schedules(FakeCoreClient core) =>
     core.commands.whereType<Command_Schedule>().length;
+
+bool _never() => false;
+
+const _question = 'Save your recovery kit?';
+
+/// The ways a question can end without the kit being saved, and whether
+/// the way is a settings read that did not answer, so nothing was asked.
+final _waysTheQuestionEnds =
+    <
+      ({
+        String how,
+        bool readRefused,
+        Future<void> Function(WidgetTester tester) end,
+      })
+    >[
+      (how: 'Not now', readRefused: false, end: _notNow),
+      (how: 'a dismissal', readRefused: false, end: _dismiss),
+      (
+        how: 'a settings read that did not answer',
+        readRefused: true,
+        end: (_) async {},
+      ),
+    ];
+
+Future<void> _notNow(WidgetTester tester) async {
+  await tester.tap(find.text('Not now'));
+  await tester.pumpAndSettle();
+}
+
+/// A tap outside the question: its barrier closes it with no answer.
+Future<void> _dismiss(WidgetTester tester) async {
+  await tester.tapAt(const Offset(10, 10));
+  await tester.pumpAndSettle();
+}
+
+/// The whole app, so a new theme mode rebuilds `MaterialApp` as it does
+/// on the phone.
+Future<void> _pumpApp(
+  WidgetTester tester,
+  FakeCoreClient core,
+  ThemeChoice choice,
+) async {
+  addTearDown(core.close);
+  await tester.pumpWidget(KeepcloneApp(core: core, themeChoice: choice));
+  await tester.pumpAndSettle();
+}
+
+/// A few frames rather than a settle, for a list whose settings read is
+/// held and which spins until it answers.
+Future<void> _frames(WidgetTester tester) async {
+  for (var frame = 0; frame < 3; frame++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+/// The server's sign-out and a sign-in after it, in the same run: the
+/// account closes and opens again.
+Future<void> _openAgain(WidgetTester tester, FakeCoreClient core) async {
+  core.raise(const CoreEvent.phaseChanged(phase: _droppedByTheServer));
+  await _frames(tester);
+  core.raise(const CoreEvent.phaseChanged(phase: Phase.open()));
+  await tester.pumpAndSettle();
+}
 
 /// A theme choice over a keystore that holds nothing and keeps nothing:
 /// what the route is handed where the theme is not what is tested.

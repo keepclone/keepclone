@@ -28,7 +28,6 @@ const _statusBar = 63.0;
 
 void main() {
   setUpAll(_loadRoboto);
-  setUp(resetRecoveryKitOffer);
 
   group('the recovery kit, sideways at the largest font', () {
     for (final purpose in RecoveryKitPurpose.values) {
@@ -568,7 +567,7 @@ Future<void> _offerTheKit(WidgetTester tester, {required bool minting}) async {
       body: Builder(
         builder: (context) => TextButton(
           onPressed: () => unawaited(
-            offerRecoveryKitOnce(
+            offerRecoveryKit(
               context: context,
               core: core,
               stillOpen: () => true,

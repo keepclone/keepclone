@@ -147,12 +147,13 @@ markup toolbar's group divider, which reads `outlineVariant` too.
 
 ## The kit row stands until the core says saved
 
-The one-shot offer (`offer_recovery_kit.dart`) asks once per process;
-the row is the standing way back to the kit, for a person who dismissed
-the dialog or answered `Not now`. The row is first on the screen while
-`recoveryKitSaved` is false and has **no dismissal of its own**: it
-goes when the core answers saved, which the kit dialog's own save
-records, and the screen reads `Settings` again when the dialog closes.
+The offer (`offer_recovery_kit.dart`) asks once per opening of the
+account; the row is the standing way back to the kit in between, for a
+person who dismissed the question or answered `Not now`. The row is
+first on the screen while `recoveryKitSaved` is false and has **no
+dismissal of its own**: it goes when the core answers saved, which the
+kit dialog's own save records, and the screen reads `Settings` again
+when the dialog closes.
 
 Opening the screen mints nothing: `RecoveryKit` makes a fresh API key on
 the server, so only a tap on the row sends it. The tap runs `auth`'s

@@ -13,8 +13,6 @@ import '../support/fake_core_client.dart';
 import '../support/withholding_core.dart';
 
 void main() {
-  setUp(resetRecoveryKitOffer);
-
   testWidgets('an account that has not saved its kit is asked about it', (
     tester,
   ) async {
@@ -56,64 +54,29 @@ void main() {
     expect(find.text('I have saved this'), findsOneWidget);
   });
 
-  testWidgets('saying not now mints nothing, and is not asked again', (
-    tester,
-  ) async {
+  testWidgets('saying not now mints nothing', (tester) async {
     final account = _Account(kitSaved: false);
     await _pump(tester, account);
     await _makeTheOffer(tester);
 
     await tester.tap(find.text('Not now'));
     await tester.pumpAndSettle();
-    await _makeTheOffer(tester);
 
     check(account.core.commands.whereType<Command_RecoveryKit>()).isEmpty();
     expect(find.text('Save your recovery kit?'), findsNothing);
   });
 
-  testWidgets('two draws while the settings read is in flight ask once', (
+  testWidgets('a question dismissed without an answer mints nothing', (
     tester,
   ) async {
-    // Every draw of the open phase schedules an offer, so a rotation
-    // while the first read is outstanding is the second call. Two asks
-    // would be two minted keys on the account.
-    final account = _Account(kitSaved: false);
-    final held = WithholdingCore(
-      account.core,
-      withholds: (command) => command is Command_Settings,
-    );
-    await _pump(tester, account, through: held);
-
-    await _makeTheOffer(tester);
-    await _makeTheOffer(tester);
-    held.release();
-    await tester.pumpAndSettle();
-
-    expect(find.text('Save your recovery kit?'), findsOneWidget);
-    await tester.tap(find.text('Show the kit'));
-    await tester.pumpAndSettle();
-    check(
-      because: 'each RecoveryKit mints a live key on the server',
-      account.core.commands.whereType<Command_RecoveryKit>().length,
-    ).equals(1);
-  });
-
-  testWidgets('a question dismissed without an answer is asked again', (
-    tester,
-  ) async {
-    // An outside tap or the back gesture takes no decision, and it is
-    // the only offer this launch has.
     final account = _Account(kitSaved: false);
     await _pump(tester, account);
     await _makeTheOffer(tester);
 
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
+
     expect(find.text('Save your recovery kit?'), findsNothing);
-
-    await _makeTheOffer(tester);
-
-    expect(find.text('Save your recovery kit?'), findsOneWidget);
     check(account.core.commands.whereType<Command_RecoveryKit>()).isEmpty();
   });
 
@@ -129,20 +92,15 @@ void main() {
     check(account.core.commands.whereType<Command_RecoveryKit>()).isEmpty();
   });
 
-  testWidgets('a settings read that was refused spends no offer', (
-    tester,
-  ) async {
-    // The offer is the only host there is, so losing it to a read that
-    // did not answer would mean the kit is never mentioned again.
+  testWidgets('a settings read that was refused asks nothing', (tester) async {
     final account = _Account(kitSaved: false, refusingSettings: true);
     await _pump(tester, account);
+
     await _makeTheOffer(tester);
+
     expect(find.text('Save your recovery kit?'), findsNothing);
-
-    account.refusingSettings = false;
-    await _makeTheOffer(tester);
-
-    expect(find.text('Save your recovery kit?'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    check(account.core.commands.whereType<Command_RecoveryKit>()).isEmpty();
   });
 
   testWidgets('a kit the core would not mint says so', (tester) async {
@@ -156,12 +114,46 @@ void main() {
     expect(find.textContaining('could not be made'), findsOneWidget);
     expect(find.text('I have saved this'), findsNothing);
   });
+
+  testWidgets('the kit asked for still shows once a screen is opened over '
+      'the host', (tester) async {
+    // Only the question waits for the host's own screen. By the time the
+    // mint answers, a key exists and the person asked to see it.
+    final account = _Account(kitSaved: false);
+    final held = WithholdingCore(
+      account.core,
+      withholds: (command) => command is Command_RecoveryKit,
+    );
+    await _pump(tester, account, through: held);
+    await _makeTheOffer(tester);
+    await tester.tap(find.text('Show the kit'));
+    await tester.pumpAndSettle();
+    await _openAScreenOverTheHost(tester);
+
+    held.letThrough();
+    await tester.pumpAndSettle();
+
+    expect(find.text('I have saved this'), findsOneWidget);
+  });
 }
 
-/// One draw of the open phase, which is where the composition root makes
-/// the offer.
+/// A page pushed over the host, as Settings or a note is over the list.
+Future<void> _openAScreenOverTheHost(WidgetTester tester) async {
+  final host = tester.element(find.text('the account opens'));
+  unawaited(
+    Navigator.of(host).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('another screen')),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+/// One call of the offer, as the composition root makes it when the
+/// account opens. When it is called is the route's, and tested there.
 Future<void> _makeTheOffer(WidgetTester tester) async {
-  await tester.tap(find.text('the open phase'));
+  await tester.tap(find.text('the account opens'));
   await tester.pumpAndSettle();
 }
 
@@ -185,8 +177,8 @@ final class _Account {
   });
 
   final bool kitSaved;
-  bool refusingSettings;
-  bool refusingKit;
+  final bool refusingSettings;
+  final bool refusingKit;
 
   late final core = FakeCoreClient(
     answering: (command) => switch (command) {
@@ -219,7 +211,7 @@ final class _Account {
 }
 
 /// Stands in for the composition root: a widget with a context, and a
-/// way to draw the open phase again in the same process.
+/// button that makes one call of the offer.
 class _Host extends StatelessWidget {
   const _Host({required this.core, required this.crossing});
 
@@ -232,14 +224,14 @@ class _Host extends StatelessWidget {
       body: Builder(
         builder: (inner) => TextButton(
           onPressed: () => unawaited(
-            offerRecoveryKitOnce(
+            offerRecoveryKit(
               context: inner,
               core: core,
               stillOpen: () => true,
               crossing: crossing,
             ),
           ),
-          child: const Text('the open phase'),
+          child: const Text('the account opens'),
         ),
       ),
     );

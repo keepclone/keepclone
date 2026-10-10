@@ -1048,16 +1048,21 @@ row against the slot across column counts, widths and text scales.
 
 The kit dialog needs a `SecretCrossing`, which is `lib/auth/`'s and is
 deliberately the one file in that slice naming either crossing. The
-one-shot offer therefore belongs to `PhaseRoute` in `main.dart` — the
-`app` slice, which already reaches `auth` — and not to the list, which
-would put a `notes → auth` edge in the registry for one dialog.
+offer therefore belongs to `PhaseRoute` in `main.dart` — the `app`
+slice, which already reaches `auth` — and not to the list, which would
+put a `notes → auth` edge in the registry for one dialog.
 
-It is offered **once per process, while the account has not recorded the
-kit as saved**. The core raises `PhaseChanged` before the `Open` reply
-lands, so enrolment's own screen is already being replaced when it could
-ask; whatever draws the open phase is the only host there is. The
-standing row on the settings screen (`architecture/settings.md`) is a
-different affordance.
+It is asked **once per opening of the account, while the account has
+not recorded the kit as saved**. An opening is a move of the phase into
+`open`: a start that finds the account open, or a sign-in. The core
+raises `PhaseChanged` before the `Open` reply lands, so enrolment's own
+screen is already being replaced when it could ask; the route that
+follows the phase is the only host there is. The question is started by
+that move and never by a draw of the open phase, which a theme change
+repeats with no move at all
+([`doc/slices/app/app.md`](../slices/app/app.md#a-materialapp-rebuild-rebuilds-the-home-routes-page)).
+The standing row on the settings screen (`architecture/settings.md`) is
+the way back to the kit in between.
 
 **The offer asks before it sends `RecoveryKit`.** That command mints a
 fresh API key on the server (`mobile/doc/architecture/auth.md`), and
@@ -1068,19 +1073,26 @@ kit` and `Not now`, and only `Show the kit` mints and opens the kit
 dialog. The affirmative is named for what it does — nothing is written
 by tapping it, the person still copies the kit and confirms in the
 dialog behind it — and the question's own sentence says that a fresh key
-is made, so the disclosure is before the mint and not after. `Not now`
-is remembered for this process and nowhere else: the shell has nothing
-that survives a launch, and for the one unrecoverable loss in this
-product a second cold start asking again is the right side to err on.
+is made, so the disclosure is before the mint and not after. Nothing
+about the question is stored, in the core or the keystore: the core's
+`recoveryKitSaved` is the only fact kept, and for the one unrecoverable
+loss in this product a second opening asking again is the right side to
+err on. A `Not now` kept by the core would silence every later cold
+start; one kept on the device would outlive a sign-out into another
+account.
 
-The one shot is spent by an answer, and by nothing else. A settings read
-that did not answer leaves it unspent and the next draw of the open
-phase asks again — losing it there would mean the kit is never
-mentioned. A question dismissed rather than answered leaves it unspent
-too: the dialog is barrier-dismissible and the back gesture closes it,
-and spending the launch's only offer on a stray tap would be the same
-loss (Keep's own backup prompts come back after a dismissal too). The
-second draw is guarded instead, so two offers cannot run at once while
-the first settings read is in flight — two asks would be two keys. A
-mint the core refuses is said in the offer's own sentence, because by
-then the person asked for the kit and is waiting for it.
+`Not now`, a question dismissed rather than answered — the barrier, the
+back gesture — and a settings read that did not answer all end the
+question for that opening, and the next opening asks again. So does a
+settings read that answers once the person has opened something over
+the list — Settings, the account, a note: the question is asked over
+the list only, never over what they opened. Asking again
+inside the same opening would need a timer or a resume hook, and the
+settings row is already there for the person who changes their mind.
+Because the opening is the once, no flag stops a second question: two
+draws are not two openings, so two offers cannot run at once — two asks
+would be two keys. A reply for an opening that has ended shows nothing,
+even once the account has opened again: the route hands the offer
+whether its own opening is still the current one, not whether some
+opening is. A mint the core refuses is said in the offer's own sentence,
+because by then the person asked for the kit and is waiting for it.

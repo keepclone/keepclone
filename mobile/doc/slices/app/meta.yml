@@ -23,12 +23,12 @@ may_depend_on:
     why: >
       Two phases route straight at a screen and the third reaches the
       account from the list's drawer, which is what a route is. The
-      fourth port is the one-shot kit offer: the dialog needs a secret
-      crossing, and that is `auth`'s, so the offer is made from here
-      rather than giving the notes slice an edge into auth for one
-      dialog. The fifth is the kit asked for from settings' row, handed
-      to that screen as a callback for the same reason. The ports are
-      those five and nothing under them.
+      fourth port is the kit offer made when the account opens: the
+      dialog needs a secret crossing, and that is `auth`'s, so the
+      offer is made from here rather than giving the notes slice an
+      edge into auth for one dialog. The fifth is the kit asked for
+      from settings' row, handed to that screen as a callback for the
+      same reason. The ports are those five and nothing under them.
   - slice: settings
     via:
       - mobile/lib/settings/settings_screen.dart

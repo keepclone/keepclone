@@ -18,6 +18,8 @@ lib/auth/
   devices_screen.dart        the devices on the account and the keys
                              that add more
   recovery_kit_dialog.dart   the one widget that reveals a secret
+  offer_recovery_kit.dart    the question when the account opens: asked
+                             first, minted only on yes
   show_recovery_kit.dart     the kit asked for: minted, then shown; the
                              account's row and settings' row both
   secret_crossing.dart       the only file here naming either crossing

@@ -7,7 +7,6 @@ import 'package:keepclone/auth/devices_screen.dart';
 import 'package:keepclone/auth/opening_screen.dart';
 import 'package:keepclone/auth/passphrase_screen.dart';
 import 'package:keepclone/auth/secret_crossing.dart';
-import 'package:keepclone/auth/offer_recovery_kit.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/secure_store_adapter.dart';
 import 'package:keepclone/main.dart';
@@ -35,8 +34,6 @@ import '../support/fake_core_client.dart';
 const _poison = 'correct-horse-battery-staple';
 
 void main() {
-  setUp(resetRecoveryKitOffer);
-
   testWidgets('the connect screen renders nothing the core handed it', (
     tester,
   ) async {

@@ -119,6 +119,11 @@ class _PhaseRouteState extends State<PhaseRoute> {
   static const _pauses = [Duration(seconds: 1), Duration(seconds: 3)];
 
   Phase? _phase;
+
+  /// The current opening of the account: a new one each time the phase
+  /// moves into open, and none while it is not. The kit question belongs
+  /// to one opening and is shown only while that one is current.
+  Object? _opening;
   StartStop? _stopped;
   var _slow = false;
   Timer? _pause;
@@ -176,7 +181,7 @@ class _PhaseRouteState extends State<PhaseRoute> {
       await widget.core.startSession();
       final phase = await widget.core.phase();
       if (mounted) {
-        setState(() => _phase = phase);
+        _settle(phase);
       }
       return null;
     } on Object catch (refusal) {
@@ -212,7 +217,21 @@ class _PhaseRouteState extends State<PhaseRoute> {
       if (_phase is Phase_Open && phase is! Phase_Open) {
         _closeWhatIsOverTheNotes();
       }
-      setState(() => _phase = phase);
+      _settle(phase);
+    }
+  }
+
+  /// Every move of [_phase] goes through here, whether the start's reply
+  /// or an event told the route, so the one move into open is seen once
+  /// per opening: an open phase announced twice is one opening.
+  void _settle(Phase phase) {
+    final opens = _phase is! Phase_Open && phase is Phase_Open;
+    setState(() => _phase = phase);
+    if (phase is! Phase_Open) {
+      _opening = null;
+    } else if (opens) {
+      final opening = _opening = Object();
+      _offerTheKit(opening);
     }
   }
 
@@ -256,17 +275,22 @@ class _PhaseRouteState extends State<PhaseRoute> {
   /// `SecretCrossing` and that belongs to `lib/auth/`. Putting it on the
   /// list would give the notes slice an edge into auth for one dialog.
   ///
-  /// This route's context outlives the open phase, so the offer is also
-  /// handed [_phase], which [_followed] moves at once: a reply that lands
-  /// after the account closed shows nothing over the next phase.
-  void _offerTheKit() {
+  /// It is started by the move into the open phase, once per [opening],
+  /// and never by a draw: a `MaterialApp` rebuild — a new theme mode —
+  /// draws the open phase again with no phase change
+  /// (`doc/slices/app/app.md`). It waits for the frame, so the question
+  /// sits over the notes list. This route's context outlives the
+  /// opening, so the offer is also handed whether [opening] is still the
+  /// current one: a reply for an opening that ended shows nothing, even
+  /// once the account has opened again.
+  void _offerTheKit(Object opening) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         unawaited(
-          offerRecoveryKitOnce(
+          offerRecoveryKit(
             context: context,
             core: widget.core,
-            stillOpen: () => _phase is Phase_Open,
+            stillOpen: () => identical(_opening, opening),
           ),
         );
       }
@@ -303,7 +327,6 @@ class _PhaseRouteState extends State<PhaseRoute> {
   /// `open`. What is pushed over the list is not under it, and ends with
   /// the phase through [_closeWhatIsOverTheNotes].
   Widget _open() {
-    _offerTheKit();
     return SyncRunning(
       core: widget.core,
       child: NotesListScreen(
