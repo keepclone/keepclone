@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/core_account.dart';
 import '../core/core_client.dart';
+import 'widgets/confirm_sign_out.dart';
 import 'widgets/refusal_text.dart';
 
 /// What an enrolled device is shown while its account opens.
@@ -74,8 +75,33 @@ class _OpeningScreenState extends State<OpeningScreen> {
 
   /// Takes this device off the account, which is the way out of a
   /// failure that will not clear.
+  ///
+  /// It asks first, with the account screen's question: signing out
+  /// empties this device's notes, and an account that would not open
+  /// could not sync, so changes may be waiting. The screen cannot read
+  /// whether any are, because the core answers no read while the
+  /// account is not open, so it always asks.
+  ///
+  /// `_busy` is set before the question is built: the buttons are
+  /// disabled a frame late, and a second press in that frame from
+  /// TalkBack, which the navigator does not stop as it stops a second
+  /// pointer, would stack a second question. A no leaves the reason
+  /// and both buttons as they were;
+  /// `_stopWith(null)` would draw "Opening your account…" with no way
+  /// out.
   Future<void> _signOut() async {
+    if (_busy) {
+      return;
+    }
     setState(() => _busy = true);
+    final confirmed = await confirmSignOut(context);
+    if (!mounted) {
+      return;
+    }
+    if (!confirmed) {
+      setState(() => _busy = false);
+      return;
+    }
     try {
       await widget.core.signOut();
     } on Object {

@@ -11,6 +11,7 @@ import 'devices_screen.dart';
 import 'passphrase_screen.dart';
 import 'secret_crossing.dart';
 import 'show_recovery_kit.dart';
+import 'widgets/confirm_sign_out.dart';
 import 'widgets/refusal_text.dart';
 
 /// The account: the devices on it, the passphrase, the recovery kit,
@@ -175,18 +176,7 @@ class _AccountScreenState extends State<AccountScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     setState(() => _busy = true);
-    final confirmed = await confirmStep(
-      context,
-      title: 'Sign out?',
-      message:
-          'Every note on this device is removed. They stay on the server '
-          'and come back when you sign in again.\n\n'
-          'Changes that have not reached the server yet are lost.\n\n'
-          'This device stops syncing at once. Its row stays on the account '
-          "until a device that is still signed in removes it — the server's "
-          'own copy of the sign-out may not have reached it.',
-      action: 'Sign out and delete',
-    );
+    final confirmed = await confirmSignOut(context);
     if (!confirmed || !mounted) {
       _stopBusy();
       return;

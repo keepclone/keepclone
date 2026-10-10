@@ -26,8 +26,9 @@ lib/auth/
   sensitive_clipboard.dart   the copy Android marks sensitive, over the
                              app's own channel to MainActivity
   server_address.dart        pure: what can be said about typed text
-  widgets/                   the secret field, the refusal sentences
-                             and the button that spins; the one
+  widgets/                   the secret field, the refusal sentences,
+                             the button that spins, and the sign-out
+                             question both ways out ask; the one
                              yes-or-no question every step asks with,
                              and the panel for a read that failed, are
                              `shared`'s

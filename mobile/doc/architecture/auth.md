@@ -334,8 +334,8 @@ field, and the keyboard stays shut. A yes runs the ladder:
 table below has what each refusal shows.
 
 The question is `confirmStep` in `lib/shared/confirm_step.dart`, the
-one yes-or-no dialog of the app, which the account, devices and
-passphrase screens ask with too. A
+one yes-or-no dialog of the app, which the account, opening, devices
+and passphrase screens ask with too. A
 flag set before the dialog is built makes a second tap in the same
 frame ask nothing, for the reason `_leaving` exists below: the barrier
 is a frame late, and two yeses would be two accounts.
@@ -400,7 +400,7 @@ The permanent ones:
 | the build is below the server's floor | `ServerDescription.tooOld` (verdict **and** both numbers), `Failure.upgradeRequired` from a command | the form is replaced by a dead end naming both versions and offering no retry. **No Dart compares the numbers** |
 | `Enrol` refuses after `CreateAccount` succeeded | whatever `Enrol` answers | **not** "nothing was changed": the account is on the server. The screen says so, keeps the key it was handed — a handle, never rendered — and offers `Join the account just created`, which sends `Enrol` alone. `Create a new account instead` goes away until the join lands, so a second tap cannot leave a second empty account |
 | the core is not there at all | nothing: the typed call throws `CoreUnavailable` rather than refusing | one fixed sentence, and the row works again. Every handler catches `Object`, not only `CoreRefused` — a row left busy for ever is the worse failure, and the thrown value is never rendered |
-| `Open` fails part-way | whatever it answers | the reason, `Try again`, `Sign out`. The screen never claims the account is open; the partial-open recovery is `B040` and is not fixed here |
+| `Open` fails part-way | whatever it answers | the reason, `Try again`, `Sign out`, which asks the account screen's question first: every note on this device is removed, and changes not on the server yet are lost. It always asks, since the core answers no read while the account is not open. The screen never claims the account is open; the partial-open recovery is `B040` and is not fixed here |
 | the server signed this device out | `Failure.signedOut`, or a pass ending there; the phase then carries `cause: NoAccountCause.signedOut` | the core moves the phase and announces it, and the route changes by itself to the connect screen. The screen says "This device was signed out. Its notes are still here — join the same account again to sync them." above its standing copy, after a restart too, until the person joins the account again. Keep says only "You've been signed out"; the rest is what the person needs next. Revoked, idle for 90 days and an unknown token are one cause, because the server answers all three with one bodiless 401. A sign-out asked for here, or a device that never joined, carries no cause and is told nothing |
 | revoking a device already gone | `NoSuchDevice` | "That device was already removed." and the list reloads |
 | revoking this device from the list | `ThisDeviceCannotBeRevoked` | never sent: the current device's tile offers `Sign out`, which goes back to the account screen |
@@ -412,6 +412,8 @@ The permanent ones:
 trap:
   binds:
     - mobile/lib/auth/recovery_kit_dialog.dart
+    - mobile/lib/auth/account_screen.dart
+    - mobile/lib/auth/opening_screen.dart
 ```
 
 A dialog that pops from inside an asynchronous handler can pop twice,
@@ -423,9 +425,14 @@ because no frame has been drawn since the first tap.
 
 So the state carries `_leaving`, set before the first `await`, checked
 at the top of the handler, and disabling both actions as it goes. The
-flag is the part that matters: disabling alone is a frame late. The
-same shape guards the sign-out on the account screen, which would
-otherwise stack two confirmations.
+flag is the part that matters: disabling alone is a frame late.
+
+Both sign-outs, the account screen's and the opening screen's, take
+the same shape: a `_busy` flag set before the question is built. The
+navigator
+drops a second pointer in the frame it pushes the question, but a
+second press from TalkBack in that frame gets through and would stack
+a second question.
 
 ## What a screen must re-check after every `await`
 
