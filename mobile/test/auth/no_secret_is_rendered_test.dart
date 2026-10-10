@@ -26,8 +26,10 @@ import '../support/fake_core_client.dart';
 ///
 /// What this file claims is what it walks: each of the five screens,
 /// the notes list, its drawer and its label sheet, the trash and the
-/// labels screen, **both** answered and refused, and the `Text` and
-/// `SelectableText` widgets in the tree at that moment.
+/// labels screen, **both** answered and refused; the recovery kit's
+/// question over the open phase, and its "could not be made" after a
+/// refused mint; and the `Text` and `SelectableText` widgets in the
+/// tree at that moment.
 /// It says nothing about a log line, about a field's own controller
 /// (the platform hands typed text over as a `String`), or about a
 /// surface no test below opens.
@@ -242,6 +244,30 @@ void main() {
     await _walkTheDrawer(tester);
   });
 
+  testWidgets('the kit offer renders nothing, asked and then refused', (
+    tester,
+  ) async {
+    // The settings answer with the kit unsaved, so the open phase asks;
+    // the mint alone is refused, so the refusal reaches the sentence
+    // that says the kit could not be made.
+    await CoreHarness(core: _core(open: true, refusingTheKit: true)).pump(
+      tester,
+      (core) => PhaseRoute(core: core, themeChoice: _systemTheme()),
+    );
+    expect(find.text('Save your recovery kit?'), findsOneWidget);
+    _nothingShows(tester);
+
+    await tester.tap(find.text('Show the kit'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('could not be made'), findsOneWidget);
+    _nothingShows(tester);
+
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Shopping'), findsOneWidget);
+    _nothingShows(tester);
+  });
+
   testWidgets('the kit dialog is the one place a secret is on screen', (
     tester,
   ) async {
@@ -390,6 +416,7 @@ Future<void> _walkTheDrawer(WidgetTester tester, {bool refused = false}) async {
   _nothingShows(tester);
   await tester.tap(find.text('Account'));
   await tester.pumpAndSettle();
+  expect(find.byType(AccountScreen), findsOneWidget);
   _nothingShows(tester);
 }
 
@@ -400,7 +427,7 @@ Future<void> _openTheDrawer(WidgetTester tester) async {
 
 Future<void> _scrollTheDrawerTo(WidgetTester tester, String entry) =>
     tester.scrollUntilVisible(
-      find.text(entry),
+      find.text(entry).hitTestable(),
       100,
       scrollable: find.descendant(
         of: find.byType(Drawer),
@@ -532,6 +559,7 @@ FakeCoreClient _core({
   bool kitSaved = false,
   bool refusingViews = false,
   bool refusingWrites = false,
+  bool refusingTheKit = false,
   bool answeringLabels = false,
 }) => FakeCoreClient(
   answering: (command) {
@@ -564,6 +592,9 @@ FakeCoreClient _core({
     }
     if (refusingViews &&
         (command is Command_ViewCount || command is Command_ViewWindow)) {
+      return const Reply.refused(failure: Failure.internal(message: _poison));
+    }
+    if (refusingTheKit && command is Command_RecoveryKit) {
       return const Reply.refused(failure: Failure.internal(message: _poison));
     }
     if (refusing) {
