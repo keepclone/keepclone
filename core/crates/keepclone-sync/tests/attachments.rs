@@ -1312,10 +1312,9 @@ fn a_failed_upload_stops_the_passs_uploads_and_goes_first_in_the_next() {
     assert_eq!(next.first(), Some(&(Method::Put, ours[0].clone())));
 }
 
-/// RFC010, option a: while both are owed, a pass takes turns. A backlog
-/// of uploads that each spend the budget no longer holds every download
-/// until the last is up: the first pass sends one upload, then the
-/// download.
+/// RFC010, option a: while both are owed, a pass takes turns. Behind a
+/// backlog of uploads that each spend the budget, the first pass sends
+/// one upload, then the download.
 #[test]
 fn a_download_comes_down_in_the_first_pass_behind_a_backlog_of_uploads() {
     let account = Account::new();

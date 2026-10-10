@@ -2071,9 +2071,9 @@ fn a_picture_told_not_stored_then_stored(
     address
 }
 
-/// RFC010, option a: this device's own photos waiting to go up, each
-/// spending the pass's budget, no longer hold back a picture another
-/// device stored. It lands in the first transfer after its wait ends.
+/// RFC010, option a: a picture another device stored lands in the first
+/// transfer after its wait ends, while this device's own photos wait to
+/// go up, each spending the pass's budget.
 #[test]
 fn a_picture_not_stored_lands_once_stored_behind_a_backlog_of_uploads() {
     let devices = TwoDevices::new();

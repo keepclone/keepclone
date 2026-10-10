@@ -64,7 +64,10 @@ pub enum BlobExchange {
     /// A 2xx: the bytes for a download, nothing for an upload or a
     /// delete.
     Answered(Vec<u8>),
-    /// The pass ends here, as for a record.
+    /// No route before the headers, a 5xx or a 429, a 426 or a 401. A
+    /// delete and a download end their pass here, as a record call does.
+    /// An upload ends only its pass's uploads on the first three, and the
+    /// downloads go on; on a 426 or a 401 it ends the pass.
     Ended(PassOutcome),
     /// A 404: the account holds nothing at the address *yet*.
     NotYetStored,

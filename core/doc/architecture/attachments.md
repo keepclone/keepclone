@@ -472,8 +472,9 @@ trap:
 
 `notes_with_pictures_not_stored` names a note from the account's
 answer the last time this device asked for its picture, and nothing
-moves it until the next ask: the 404's wait, up to four minutes; every
-transfer download behind this device's own uploads (ADR-0014 §8); no
+moves it until the next ask: the 404's wait, up to four minutes; a
+transfer pass, whose downloads take turns with this device's own
+uploads, so each pass asks after at most one upload (ADR-0014 §8); no
 pass at all offline or in the background. The other device's upload can
 land a minute after the answer, and the list still names the note.
 
