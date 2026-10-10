@@ -158,7 +158,7 @@ picture's bytes are pages of their own, and copying those is not free
 (below).
 
 **A keystroke waits for the step running on the core's thread, and the
-end of a pass costs it about 10 ms.** The
+end of a pass costs it about 13 ms at most.** The
 phone's core is one thread with one inbox
 (`bindings/flutter/src/actor.rs`), and it serves one command or one
 step of a pass at a time (ADR-0038, "One writer, and what it
@@ -189,9 +189,10 @@ The pass has three steps, and the ending one is its longest. Emptying
 the log is nearly all of it, and the restart is nearly all of the first
 keystroke's excess. Neither grows with the closed notes.
 
-**Both stay as they are.** A keystroke's answer comes at most about 10
-ms late when it meets the end of a pass, and the next one 3.4 ms late:
-far under 50 ms, half the 100 ms at which an answer stops reading as
+**Both stay as they are.** A keystroke that meets the end of a pass
+waits for the ending step and then, as the first write after it, pays
+the restart too: its answer comes about 13 ms late. One typed after the
+pass has ended pays the restart alone, 3.4 ms. Both are far under 50 ms, half the 100 ms at which an answer stops reading as
 immediate, with room for a phone slower than this host. The editor
 draws the character without waiting for the core
 ([`editor.md`](../../../mobile/doc/architecture/editor.md#no-keystroke-waits-for-the-core)),
@@ -206,17 +207,23 @@ anyway. The emptying stays at the end of the pass and stays `TRUNCATE`:
 a step of its own only reorders the inbox, and emptying less often
 widens what a power cut may take (ADR-0016).
 
-**Pictures make the emptying grow, up to SQLite's own threshold.**
-Copying a picture's pages costs about 8 ms per MiB here, so a pass that
-ends after a 3 MiB picture was written takes about 30 ms more. A log
-past a thousand pages (4 MiB at the default page size) is emptied by
-SQLite itself, `PASSIVE`, inside the commit that took it past: whichever
-step or keystroke that is pays for copying the whole log. So the end of
-a pass copies at most about 4 MiB, some 40 ms here by that rate; a step
-that writes a picture at the 10 MiB cap pays SQLite's checkpoint inside
-it, about 90 ms on top of the write, which is about half of what a
-horizon copy's re-seal costs on a file
+**Pictures make the emptying grow, up to SQLite's own threshold.** A
+picture's bytes are pages of their own, and the checkpoint copies each
+one: a pass that ends after a 3 MiB picture was written takes 16 to 33
+ms more across runs of the fork arm
 ([`attachments.md`](attachments.md#the-re-seal-holds-the-pull-pages-transaction)).
+A log past a thousand pages (4 MiB at the default page size) is copied
+into the database by SQLite itself, `PASSIVE`, inside the commit that
+took it past; that rewinds the log and leaves its bytes in the file,
+and whichever step or keystroke made the commit pays for the copy. The
+fork arm shows where it lands: in its cells over 4 MiB the pass's
+ending step stops growing. What it costs comes only from a probe by
+hand that no toolbox row re-runs — `wal_autocheckpoint = 0` added to
+`Storage::open`, never committed — and two runs of it disagree by about
+half: 3 to 9 ms per MiB, and about 50 to 90 ms inside the step that
+writes one picture at the 10 MiB cap, a third to a half of what a
+horizon copy's re-seal costs on a file. By that rate the end of a pass,
+which copies at most about 4 MiB, costs some 20 to 45 ms here.
 
 **A second connection would not take any of it off a keystroke's
 path.** An `Edit` is a write, and a connection for reads frees no

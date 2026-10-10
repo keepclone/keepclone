@@ -1098,13 +1098,16 @@ four pictures at the cap  766-849 ms      285 ms
 
 In memory is the sealing and the writes alone, about 7 ms per MiB and
 linear in bytes. On a file the step also pays SQLite's own checkpoint:
-a log past a thousand pages (4 MiB) is emptied inside the commit that
-took it past, so a step writing more than that pays for copying it,
-about 8 ms per MiB here. With that checkpoint switched off by hand
-(`wal_autocheckpoint = 0`, never committed) one picture at the cap cost
-the step 90 ms and the pass's end 87 ms more; four cost it 469 ms and
-the end 296 ms. One 3 MiB photo stays under the threshold, so its copy
-is paid at the pass's end instead, about 30 ms.
+a log past a thousand pages (4 MiB) is copied into the database inside
+the commit that took it past, so a step writing more than that pays for
+copying it. The arm shows where: in the cells over 4 MiB the pass's
+ending step stops growing. How much comes only from a probe by hand
+that no toolbox row re-runs — `wal_autocheckpoint = 0` added to
+`Storage::open`, never committed — and two runs of it disagree by about
+half: 3 to 9 ms per MiB across cells, and for one picture at the cap
+the step grew by 90 or 97 ms with it off, about 50 to 90 ms less than
+with it on. One 3 MiB photo stays under the threshold, so its copy is paid at
+the pass's end instead, 16 to 33 ms across runs of the arm.
 
 **So one photo is under 50 ms and anything larger is far over it.**
 That bar is half the 100 ms at which an answer stops reading as
