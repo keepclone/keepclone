@@ -69,8 +69,8 @@ pub use change_id::new_random_id;
 pub use changed_records::NoteChanges;
 pub use checked::CheckedWrite;
 pub use engine::{
-    CheckpointPolicy, CheckpointQuestion, Edited, SyncConfig, SyncEngine,
-    TailAsLargeAsCheckpoint,
+    CheckpointPolicy, CheckpointQuestion, Edited, NotBuilt, SyncConfig,
+    SyncEngine, TailAsLargeAsCheckpoint,
 };
 pub use error::SyncError;
 pub use fork::{DELETED_ELSEWHERE_CAUSE, HORIZON_CAUSE};

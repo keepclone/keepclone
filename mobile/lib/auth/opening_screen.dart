@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/core_account.dart';
+import '../core/core_bindings.dart';
 import '../core/core_client.dart';
 import 'widgets/confirm_sign_out.dart';
 import 'widgets/refusal_text.dart';
@@ -14,6 +17,10 @@ import 'widgets/refusal_text.dart';
 /// route moves on the phase the core raised: to the notes, or, when
 /// the first pass found this device signed out, to the sentence that
 /// says so.
+///
+/// An open refused because the keystore did not answer is sent again on
+/// its own, twice, as the start route sends a start again: a phone just
+/// booted answers late, and a refused open leaves the core as it was.
 ///
 /// A failure is where the screen earns its keep: the reason, and the
 /// two things a person can do about it.
@@ -33,34 +40,93 @@ class OpeningScreen extends StatefulWidget {
   State<OpeningScreen> createState() => _OpeningScreenState();
 }
 
+/// Why an open stopped: the sentence the screen says, and whether the
+/// screen sends the open again before saying it.
+typedef _Stop = ({String sentence, bool triesAgainAlone});
+
 class _OpeningScreenState extends State<OpeningScreen> {
+  /// The pauses before the opens this screen sends on its own, after a
+  /// keystore that did not answer. They are the start route's
+  /// (`_PhaseRouteState._pauses` in `main.dart`), for its reason: each
+  /// gives the keystore plugin's one worker time to drain the read Dart
+  /// already gave up on.
+  static const _pauses = [Duration(seconds: 1), Duration(seconds: 3)];
+
   String? _said;
   var _busy = true;
+  var _slow = false;
+  Timer? _pause;
+  Completer<bool>? _pauseEnded;
 
   @override
   void initState() {
     super.initState();
-    _open();
+    _openTryingAgainAlone();
   }
 
-  Future<void> _open() async {
+  @override
+  void dispose() {
+    _pause?.cancel();
+    _endPause(sendsAfter: false);
+    super.dispose();
+  }
+
+  /// The first open, and the ones sent on its own after a keystore that
+  /// did not answer, until one lands or the pauses run out.
+  Future<void> _openTryingAgainAlone() async {
+    for (final pause in [..._pauses, null]) {
+      final stop = await _attempt();
+      if (!mounted) {
+        return;
+      }
+      if (stop == null || pause == null || !stop.triesAgainAlone) {
+        _stopWith(stop?.sentence);
+        return;
+      }
+      setState(() => _slow = true);
+      if (!await _paused(pause)) {
+        return;
+      }
+    }
+  }
+
+  /// Try again: one open, and the sentence again if it is refused.
+  ///
+  /// `_busy` is checked first: a press from TalkBack in the frame the
+  /// sign-out question is pushed gets past the disabled button, and
+  /// would send an open while the question is up.
+  Future<void> _tryAgain() async {
+    if (_busy) {
+      return;
+    }
     setState(() {
       _busy = true;
       _said = null;
     });
+    final stop = await _attempt();
+    _stopWith(stop?.sentence);
+  }
+
+  /// One open; `null` when it landed, and why it stopped otherwise.
+  ///
+  /// Nothing is drawn for success and nothing navigates: the core
+  /// raised `PhaseChanged` on its way to answering, and the route above
+  /// this screen is what follows it.
+  Future<_Stop?> _attempt() async {
     try {
       await widget.core.openAccount(widget.appVersion);
+      return null;
     } on CoreRefused catch (refused) {
-      _stopWith(refusalSentence(refused.failure));
-      return;
+      return (
+        sentence: refusalSentence(refused.failure),
+        triesAgainAlone: refused.failure is Failure_SecureStoreUnavailable,
+      );
     } on Object {
-      _stopWith('The account did not open, and nothing was changed.');
-      return;
+      return (
+        sentence: 'The account did not open, and nothing was changed.',
+        triesAgainAlone: false,
+      );
     }
-    // Nothing is drawn for success and nothing navigates: the core
-    // raised `PhaseChanged` on its way to answering, and the route
-    // above this screen is what follows it.
-    _stopWith(null);
   }
 
   void _stopWith(String? sentence) {
@@ -69,8 +135,26 @@ class _OpeningScreenState extends State<OpeningScreen> {
     }
     setState(() {
       _busy = false;
+      _slow = false;
       _said = sentence;
     });
+  }
+
+  /// Waits [pause]; answers whether the screen is still there to send
+  /// the next open.
+  Future<bool> _paused(Duration pause) {
+    final ended = Completer<bool>();
+    _pauseEnded = ended;
+    _pause = Timer(pause, () => _endPause(sendsAfter: mounted));
+    return ended.future;
+  }
+
+  void _endPause({required bool sendsAfter}) {
+    final ended = _pauseEnded;
+    _pauseEnded = null;
+    if (ended != null && !ended.isCompleted) {
+      ended.complete(sendsAfter);
+    }
   }
 
   /// Takes this device off the account, which is the way out of a
@@ -123,7 +207,7 @@ class _OpeningScreenState extends State<OpeningScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (said == null)
-                const Text('Opening your account…')
+                _Opening(slow: _slow)
               else ...[
                 Text(
                   said,
@@ -134,7 +218,7 @@ class _OpeningScreenState extends State<OpeningScreen> {
                 ),
                 const SizedBox(height: 24),
                 FilledButton(
-                  onPressed: _busy ? null : _open,
+                  onPressed: _busy ? null : _tryAgain,
                   child: const Text('Try again'),
                 ),
                 const SizedBox(height: 8),
@@ -147,6 +231,32 @@ class _OpeningScreenState extends State<OpeningScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The account opening, with a second line once [slow] says an open
+/// has already been refused and another is coming.
+class _Opening extends StatelessWidget {
+  const _Opening({required this.slow});
+
+  final bool slow;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Text('Opening your account…'),
+        if (slow) ...[
+          const SizedBox(height: 8),
+          Text(
+            "The phone's keystore is slow to answer. Still trying…",
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ],
     );
   }
 }

@@ -65,26 +65,13 @@ enum Held<S: SecureStore, H: Http, C: Clock + Clone + 'static> {
     /// lifecycle beside it, and the session holds one of these per
     /// process.
     Open(Box<Application<H, C>>),
-    /// The hole a [`mem::replace`] leaves for the one statement between
-    /// taking one half out and putting the other back. It is also where
-    /// a transition that could not hand the database back ends up, and
-    /// every command then answers [`Failure::Internal`]: the process has
-    /// no database left to answer with, and saying so is the only
-    /// honest reply.
+    /// The hole a [`mem::replace`] leaves between taking one half out and
+    /// putting the other back. Every transition puts something back,
+    /// whether it succeeded or was refused: each step of the way in hands
+    /// the database back with its error, and the way out cannot fail once
+    /// the account is let go of. A command that meets this is a defect,
+    /// answered [`Failure::Internal`].
     Moving,
-}
-
-/// Who closes the open account, which is what decides whether a seal
-/// the store refuses keeps it open.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Leaving {
-    /// The person asked: a refused seal is told to them, and the account
-    /// stays open.
-    Asked,
-    /// The server's drop, asked by no one. A refused seal only leaves
-    /// its edit due on its cadence, in records the drop keeps, and a
-    /// signed-out device sends nothing until it joins again.
-    Dropped,
 }
 
 impl<S: SecureStore + Clone> Session<S> {
@@ -249,9 +236,11 @@ where
     /// The shell is (re)starting: the phase is read off what the device
     /// holds, and an open account drops every view it was holding.
     ///
-    /// This is the one secret-store read per launch, and the only one:
-    /// [`Command::Phase`] answers what this settled, because a store
-    /// that changed underneath the process is a shell that restarted.
+    /// This is the secret-store read per launch; only an `Open` refused
+    /// because the keyring or the token is missing reads again
+    /// (`resettled_after`). [`Command::Phase`] answers what this
+    /// settled, because a store that changed underneath the process is
+    /// a shell that restarted.
     async fn start(&mut self, command_id: u32) -> (Reply, Vec<CoreEvent>) {
         let settled = match self.settle().await {
             Ok(settled) => settled,
@@ -393,16 +382,22 @@ where
     /// an account shown open here would read as synced while no pass
     /// can run. That is also how a launch over the engine's own record
     /// of the refusal ends, which answers without asking the server.
+    ///
+    /// **A refused open leaves the session as it found it**: the database
+    /// comes back with the refusal, so the next command — another `Open`,
+    /// `SignOut`, `Start` — is answered as if this one had not been
+    /// tried ([`Session::resettled_after`] for the phase).
     async fn open(&mut self, app_version: &str) -> (Reply, Vec<CoreEvent>) {
-        let Held::Closed(enrolment) =
-            mem::replace(&mut self.held, Held::Moving)
-        else {
-            return (refused(lost()), Vec::new());
+        let enrolment = match mem::replace(&mut self.held, Held::Moving) {
+            Held::Closed(enrolment) => enrolment,
+            other => {
+                self.held = other;
+                return (refused(lost()), Vec::new());
+            }
         };
-        match enrolment
-            .open_account(app_version, self.clock.clone())
-            .await
-        {
+        let opening =
+            enrolment.open_account_or_back(app_version, self.clock.clone());
+        match opening.await {
             Ok(opened) => {
                 let application = Application::new(opened.account);
                 self.held = Held::Open(Box::new(application));
@@ -415,8 +410,49 @@ where
                 };
                 (Reply::Opened { bootstrap }, events)
             }
-            Err(error) => (refused(enrolment_refusal(error)), Vec::new()),
+            Err(refused_open) => {
+                let (storage, error) = *refused_open;
+                self.held = Held::Closed(self.lifecycle_over(storage));
+                let events = self.resettled_after(&error).await;
+                (refused(enrolment_refusal(error)), events)
+            }
         }
+    }
+
+    /// The phase after a refused open, read again only when the refusal
+    /// says an entry `Enrolled` stands on is missing.
+    ///
+    /// The keyring or the token gone is what [`Session::settle`] reads,
+    /// and the phase moves to where that device stands, announced once.
+    /// Any other refusal leaves `Enrolled` and reads nothing: right after
+    /// a keychain that did not answer, a second read would wait as long
+    /// again. A read that is itself refused leaves the phase too; the
+    /// reply is the open's refusal either way.
+    async fn resettled_after(
+        &mut self,
+        error: &EnrolmentError,
+    ) -> Vec<CoreEvent> {
+        let missing = matches!(
+            error,
+            EnrolmentError::KeyringNotHeld | EnrolmentError::NotEnrolled
+        );
+        if !missing {
+            return Vec::new();
+        }
+        match self.settle().await {
+            Ok(phase) => self.moved_to(phase),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// The lifecycle over a database the session takes back, on the
+    /// session's own ports.
+    fn lifecycle_over(&self, storage: Storage) -> Enrolment<H, S> {
+        Enrolment::over_migrated(
+            storage,
+            self.http.clone(),
+            self.secrets.clone(),
+        )
     }
 
     /// Both secret-store entries gone and every table emptied, from
@@ -426,7 +462,7 @@ where
     /// removing an entry that is not there is not an error, so a
     /// sign-out run twice is a sign-out.
     async fn sign_out(&mut self) -> (Reply, Vec<CoreEvent>) {
-        let (mut enrolment, mut events) = match self.closing(Leaving::Asked) {
+        let (mut enrolment, mut events) = match self.closing() {
             Ok(closed) => closed,
             Err(failure) => return (refused(failure), Vec::new()),
         };
@@ -540,21 +576,37 @@ where
     /// when a pass met the refusal, from the server's 401 when an
     /// account call did — which an `Open` made offline does not reach,
     /// and that one opens the account. A seal the store refuses is gone
-    /// past ([`Leaving::Dropped`]). Only a session left holding nothing
-    /// stays where it is, answering every command `Internal`.
+    /// past ([`Session::dropped`]).
     async fn the_server_signed_this_device_out(&mut self) -> Vec<CoreEvent> {
         // Refused or not, the drop goes on: what stays is a token the
         // server no longer honours, which the next drop removes.
         let _ = self.secrets.remove(DEVICE_TOKEN_ENTRY).await;
-        let mut events = match self.closing(Leaving::Dropped) {
-            Ok((enrolment, cancelled)) => {
-                self.held = Held::Closed(enrolment);
-                cancelled
-            }
-            Err(_) => return Vec::new(),
-        };
+        let mut events = self.dropped();
         events.extend(self.moved_to(left_by_the_servers_drop()));
         events
+    }
+
+    /// The open account let go of for the server's drop, asked by no
+    /// one, and the passes it was holding ended.
+    ///
+    /// **A seal the store refuses does not keep the account open**, as
+    /// it does for a sign-out the person asked for: it only leaves its
+    /// edit due on its cadence, in records the drop keeps, and a
+    /// signed-out device sends nothing until it joins again. Every editor
+    /// is closed even so. A session already holding the lifecycle has
+    /// nothing to let go of.
+    fn dropped(&mut self) -> Vec<CoreEvent> {
+        let (held, cancelled) = match mem::replace(&mut self.held, Held::Moving)
+        {
+            Held::Open(mut application) => {
+                let _ = application.close_every_editor();
+                let (enrolment, cancelled) = self.let_go(*application);
+                (Held::Closed(enrolment), cancelled)
+            }
+            other => (other, Vec::new()),
+        };
+        self.held = held;
+        cancelled
     }
 
     /// The lifecycle, whatever the session was holding: the open account
@@ -571,7 +623,7 @@ where
     /// whose seal failed sending its edit on its cadence, and the next
     /// sign-out goes through.
     fn closed(&mut self) -> Result<Enrolment<H, S>, Failure> {
-        self.closing(Leaving::Asked).map(|(enrolment, _)| enrolment)
+        self.closing().map(|(enrolment, _)| enrolment)
     }
 
     /// [`Session::closed`], and the end of the passes the account was
@@ -580,38 +632,44 @@ where
     ///
     /// **The passes are cancelled only once the editors have closed**, so
     /// a close that fails — and the refused command it answers — leaves
-    /// them in flight and raises nothing; and before the account is let
-    /// go of, so the cancel comes ahead of any clearing (`B033`) and a
-    /// call that outlives the account answers into nothing. The server's
-    /// drop goes on past a refused close ([`Leaving::Dropped`]).
+    /// them in flight and raises nothing. The server's drop goes on past
+    /// a refused close ([`Session::dropped`]).
     fn closing(
         &mut self,
-        leaving: Leaving,
     ) -> Result<(Enrolment<H, S>, Vec<CoreEvent>), Failure> {
         match mem::replace(&mut self.held, Held::Moving) {
             Held::Closed(enrolment) => Ok((enrolment, Vec::new())),
             Held::Open(mut application) => {
-                if let Err(error) = application.close_every_editor()
-                    && leaving == Leaving::Asked
-                {
+                if let Err(error) = application.close_every_editor() {
                     self.held = Held::Open(application);
                     return Err(super::refusal(error));
                 }
-                let mut cancelled = application.cancel_transfer();
-                cancelled.extend(application.cancel_record());
-                application.refuse_parked(&Failure::NoAccount);
-                self.answers.extend(application.take_answers());
-                let storage = application.into_account().close();
-                let enrolment = Enrolment::new(
-                    storage,
-                    self.http.clone(),
-                    self.secrets.clone(),
-                )
-                .map_err(enrolment_refusal)?;
-                Ok((enrolment, cancelled))
+                Ok(self.let_go(*application))
             }
             Held::Moving => Err(lost()),
         }
+    }
+
+    /// The account let go of, its editors already closed: its passes
+    /// cancelled, its parked commands refused, and its database handed
+    /// to a lifecycle over the same ports.
+    ///
+    /// The cancel comes before the account is let go of, so it is ahead
+    /// of any clearing (`B033`) and a call that outlives the account
+    /// answers into nothing. **Nothing here can fail**: the lifecycle is
+    /// built over the database without migrating it, which the engine
+    /// did on the same handle, so the session is never left holding
+    /// nothing.
+    fn let_go(
+        &mut self,
+        mut application: Application<H, C>,
+    ) -> (Enrolment<H, S>, Vec<CoreEvent>) {
+        let mut cancelled = application.cancel_transfer();
+        cancelled.extend(application.cancel_record());
+        application.refuse_parked(&Failure::NoAccount);
+        self.answers.extend(application.take_answers());
+        let storage = application.into_account().close();
+        (self.lifecycle_over(storage), cancelled)
     }
 }
 
@@ -737,9 +795,9 @@ fn refused(failure: Failure) -> Reply {
     Reply::Refused { failure }
 }
 
-/// The session was left holding nothing, which only a transition that
-/// could not hand the database back does. Not a state a shell branches
-/// on — a defect, and the message is what a bug report needs.
+/// The session is not holding what the command needs: a defect, since
+/// every transition puts what it took back, refused or not. Not a state
+/// a shell branches on, and the message is what a bug report needs.
 fn lost() -> Failure {
     Failure::Internal {
         message: "the session is holding no database".to_owned(),

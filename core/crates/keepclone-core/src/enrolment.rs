@@ -504,6 +504,56 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         app_version: &str,
         clock: C,
     ) -> Result<OpenedAccount<H, C>, EnrolmentError> {
+        self.open_account_or_back(app_version, clock)
+            .await
+            .map_err(|refused| refused.1)
+    }
+
+    /// As [`Enrolment::open_account`], handing the database back with
+    /// the error whichever step refused, so the caller still holds it.
+    ///
+    /// Nothing is given up before the reads that need no ownership — both
+    /// secret-store entries and the server's address — have answered. A
+    /// first sync that ends in an error closes the account it opened
+    /// again: `Open` is refused, and the database comes back with the
+    /// refusal.
+    pub(crate) async fn open_account_or_back<
+        C: crate::Clock + Clone + 'static,
+    >(
+        self,
+        app_version: &str,
+        clock: C,
+    ) -> Result<OpenedAccount<H, C>, Box<(Storage, EnrolmentError)>> {
+        let (keyring, server) = match self.opening_reads(app_version).await {
+            Ok(read) => read,
+            Err(error) => return Err(Box::new((self.storage, error))),
+        };
+        let mut account = crate::Account::open_or_back(
+            self.storage,
+            &keyring,
+            server,
+            self.http,
+            clock,
+        )
+        .map_err(|refused| {
+            let (storage, error) = *refused;
+            Box::new((storage, EnrolmentError::Sync(error.to_string())))
+        })?;
+        match account.bootstrap().await {
+            Ok(bootstrap) => Ok(OpenedAccount { account, bootstrap }),
+            Err(error) => Err(Box::new((
+                account.close(),
+                EnrolmentError::Sync(error.to_string()),
+            ))),
+        }
+    }
+
+    /// The keyring and where the account's server is, read without
+    /// giving anything up.
+    async fn opening_reads(
+        &self,
+        app_version: &str,
+    ) -> Result<(Zeroizing<String>, crate::ServerConfig), EnrolmentError> {
         let keyring = self
             .secrets
             .read(KEYRING_ENTRY)
@@ -521,20 +571,20 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
             token: token.into(),
             app_version: app_version.to_owned(),
         };
-        let keyring = Zeroizing::new(keyring);
-        let mut account = crate::Account::open_with(
-            self.storage,
-            &keyring,
-            server,
-            self.http,
-            clock,
-        )
-        .map_err(|error| EnrolmentError::Sync(error.to_string()))?;
-        let bootstrap = account
-            .bootstrap()
-            .await
-            .map_err(|error| EnrolmentError::Sync(error.to_string()))?;
-        Ok(OpenedAccount { account, bootstrap })
+        Ok((Zeroizing::new(keyring), server))
+    }
+
+    /// Over `storage` as it is, without migrating it: for the session
+    /// taking a database back from an account or from a refused open,
+    /// which [`Enrolment::new`] or the engine migrated already. A step
+    /// that could fail there would drop the database and leave the
+    /// session holding nothing.
+    pub(crate) fn over_migrated(storage: Storage, http: H, secrets: S) -> Self {
+        Self {
+            storage,
+            http,
+            secrets,
+        }
     }
 }
 

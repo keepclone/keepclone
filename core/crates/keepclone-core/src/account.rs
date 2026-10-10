@@ -147,8 +147,25 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         http: H,
         clock: C,
     ) -> Result<Self, AccountError> {
-        let keyring = Keyring::decode(keyring_json.as_bytes())
-            .map_err(|_| AccountError::Keyring)?;
+        Self::open_or_back(storage, keyring_json, server, http, clock)
+            .map_err(|refused| refused.1)
+    }
+
+    /// As [`Account::open_with`], handing `storage` back with the error
+    /// when the account could not be opened over it: a keyring that does
+    /// not decode, or an engine the database refused. The session's way
+    /// in owns the database and nothing else, and the next command still
+    /// needs it.
+    pub(crate) fn open_or_back(
+        storage: Storage,
+        keyring_json: &str,
+        server: ServerConfig,
+        http: H,
+        clock: C,
+    ) -> Result<Self, Box<(Storage, AccountError)>> {
+        let Ok(keyring) = Keyring::decode(keyring_json.as_bytes()) else {
+            return Err(Box::new((storage, AccountError::Keyring)));
+        };
         let config = SyncConfig {
             base_url: server.base_url.clone(),
             token: server.token.reveal().to_owned(),
@@ -162,13 +179,18 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
                 target_os = "unknown"
             )),
         };
-        let engine = SyncEngine::new(
+        let engine = SyncEngine::new_or_back(
             storage.into_inner(),
             keyring,
             config,
             http,
             clock.clone(),
-        )?;
+        )
+        .map_err(|refused| {
+            let refused = *refused;
+            let storage = Storage::from_inner(refused.storage);
+            Box::new((storage, AccountError::from(refused.error)))
+        })?;
         Ok(Self {
             engine,
             clock,

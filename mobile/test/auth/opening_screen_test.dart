@@ -59,6 +59,94 @@ void main() {
     check(core.commands.whereType<Command_Open>().length).equals(2);
   });
 
+  testWidgets('any refusal but a silent keystore stops at once', (
+    tester,
+  ) async {
+    final core = await _pump(tester, refusal: const Failure.keysUnusable());
+    await tester.pump(const Duration(seconds: 5));
+
+    check(_opens(core)).equals(1);
+    expect(find.text('Try again'), findsOneWidget);
+    expect(find.text(_stillTrying), findsNothing);
+  });
+
+  group('a keystore that did not answer', () {
+    testWidgets('answering the second open needs no press', (tester) async {
+      final core = await _pumpOver(tester, _openingAfter(refusals: 1));
+      _expectNoWayOut();
+      expect(find.text(_stillTrying), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      _expectNoWayOut();
+      expect(find.text(_stillTrying), findsNothing);
+      check(_opens(core)).equals(2);
+    });
+
+    testWidgets('three times ends on the sentence and both ways out', (
+      tester,
+    ) async {
+      final core = await _pumpOver(tester, _openingAfter(refusals: 99));
+
+      await tester.pump(const Duration(seconds: 1));
+      _expectNoWayOut();
+      check(_opens(core)).equals(2);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+
+      check(_opens(core)).equals(3);
+      expect(find.textContaining(_keystoreSilent), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(find.text('Sign out'), findsOneWidget);
+      expect(find.text(_stillTrying), findsNothing);
+    });
+
+    testWidgets('then Try again sends one open and no pause', (tester) async {
+      final core = await _pumpOver(tester, _openingAfter(refusals: 99));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Try again'));
+      await tester.pump();
+      expect(find.text(_stillTrying), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+
+      check(_opens(core)).equals(4);
+      expect(find.text('Try again'), findsOneWidget);
+    });
+
+    testWidgets('a screen gone during a pause sends nothing more', (
+      tester,
+    ) async {
+      final core = await _pumpOver(tester, _openingAfter(refusals: 99));
+
+      await tester.pumpWidget(const SizedBox());
+
+      // The clock is not advanced past the pause on purpose: a timer the
+      // screen left behind fails the test when it ends, which is the
+      // claim. Advancing would drain it and prove nothing.
+      check(_opens(core)).equals(1);
+    });
+  });
+
+  // The navigator stops a second pointer in the frame of a push, but not
+  // a press from TalkBack; only the screen's own guard stops that one.
+  testWidgets('Try again from TalkBack in the frame of Sign out sends no '
+      'open', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final core = await _pump(tester, refusal: const Failure.offline());
+
+    await tester.tap(find.text('Sign out'));
+    tester.semantics.tap(find.semantics.byLabel('Try again'));
+    await tester.pumpAndSettle();
+
+    check(_opens(core)).equals(1);
+    expect(find.text('Sign out and delete'), findsOneWidget);
+    semantics.dispose();
+  });
+
   group('signing out from a failed open', () {
     testWidgets('names what it costs before it happens', (tester) async {
       final core = await _pump(tester, refusal: const Failure.offline());
@@ -151,6 +239,59 @@ bool _isEnabled(WidgetTester tester, String label) {
     ),
   );
   return button.enabled;
+}
+
+const _stillTrying = "The phone's keystore is slow to answer. Still trying…";
+
+const _keystoreSilent = "This device's keystore did not answer";
+
+int _opens(FakeCoreClient core) =>
+    core.commands.whereType<Command_Open>().length;
+
+/// Neither the sentence nor a button is drawn: the screen is still
+/// opening.
+void _expectNoWayOut() {
+  expect(find.textContaining(_keystoreSilent), findsNothing);
+  expect(find.text('Try again'), findsNothing);
+  expect(find.text('Sign out'), findsNothing);
+  expect(find.text('Opening your account…'), findsOneWidget);
+}
+
+/// A core whose first [refusals] opens are refused as a keystore that
+/// did not answer refuses them, and whose opens after that land.
+FakeCoreClient _openingAfter({required int refusals}) {
+  var refused = 0;
+  Reply opened() {
+    if (refused == refusals) {
+      return const Reply.opened(bootstrap: PassOutcome.completed());
+    }
+    refused++;
+    return const Reply.refused(
+      failure: Failure.secureStoreUnavailable(message: 'not yet'),
+    );
+  }
+
+  return FakeCoreClient(
+    answering: (command) => switch (command) {
+      Command_Open() => opened(),
+      _ => const Reply.done(),
+    },
+  );
+}
+
+/// The screen over [core], one frame after the first open answered.
+Future<FakeCoreClient> _pumpOver(
+  WidgetTester tester,
+  FakeCoreClient core,
+) async {
+  addTearDown(core.close);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: OpeningScreen(core: core, appVersion: '9.9.9'),
+    ),
+  );
+  await tester.pump();
+  return core;
 }
 
 Future<FakeCoreClient> _pump(

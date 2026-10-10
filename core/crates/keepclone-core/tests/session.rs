@@ -1066,6 +1066,259 @@ fn the_servers_drop_lands_although_the_keychain_keeps_the_token() {
     assert_eq!(device.secrets.names(), vec![KEYRING_ENTRY.to_owned()]);
 }
 
+// --------------------------------------------------------- a refused open
+
+/// What puts the cause of a refused open right again.
+type PutRight = Box<dyn FnOnce()>;
+
+/// One way `Open` can be refused on a device holding everything
+/// `Enrolled` stands on, arranged on that device.
+struct OpenRefusal {
+    way: &'static str,
+    arrange: fn(&Device) -> PutRight,
+    answers: fn(&Failure) -> bool,
+}
+
+fn every_way_open_is_refused() -> Vec<OpenRefusal> {
+    vec![
+        OpenRefusal {
+            way: "a keychain that does not answer",
+            arrange: keychain_silent,
+            answers: |failure| {
+                matches!(failure, Failure::SecureStoreUnavailable { .. })
+            },
+        },
+        OpenRefusal {
+            way: "a keychain that refuses",
+            arrange: keychain_refusing,
+            answers: |failure| {
+                matches!(failure, Failure::SecureStoreRefused { .. })
+            },
+        },
+        OpenRefusal {
+            way: "a keyring entry that does not decode",
+            arrange: keyring_not_decoding,
+            answers: |failure| matches!(failure, Failure::Internal { .. }),
+        },
+        OpenRefusal {
+            way: "a database refusing while the account is built",
+            arrange: database_refusing_the_peer_id,
+            answers: |failure| matches!(failure, Failure::Internal { .. }),
+        },
+        OpenRefusal {
+            way: "a first sync that ends in an error",
+            arrange: first_sync_unreadable,
+            answers: |failure| matches!(failure, Failure::Internal { .. }),
+        },
+    ]
+}
+
+fn keychain_silent(device: &Device) -> PutRight {
+    let unavailable = SecureStoreError::Unavailable("locked".to_owned());
+    device.secrets.refuse_with(unavailable);
+    let secrets = device.secrets.clone();
+    Box::new(move || secrets.stop_refusing())
+}
+
+fn keychain_refusing(device: &Device) -> PutRight {
+    let refused = SecureStoreError::Refused("denied".to_owned());
+    device.secrets.refuse_with(refused);
+    let secrets = device.secrets.clone();
+    Box::new(move || secrets.stop_refusing())
+}
+
+fn keyring_not_decoding(device: &Device) -> PutRight {
+    let keyring = device.secrets.peek(KEYRING_ENTRY).unwrap();
+    device.secrets.put(KEYRING_ENTRY, "{}");
+    let secrets = device.secrets.clone();
+    Box::new(move || secrets.put(KEYRING_ENTRY, &keyring))
+}
+
+/// The engine mints this device's peer id on the first open, and that
+/// write is refused: the database refuses after the keyring decoded.
+fn database_refusing_the_peer_id(device: &Device) -> PutRight {
+    let path = device.database.path().to_owned();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuses_the_peer BEFORE INSERT ON meta \
+             WHEN new.key = 'peer_id' \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+        .unwrap();
+    Box::new(move || {
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("DROP TRIGGER IF EXISTS refuses_the_peer")
+            .unwrap();
+    })
+}
+
+/// A status the sync wire does not know is an error of the first sync,
+/// not one of its outcomes.
+fn first_sync_unreadable(device: &Device) -> PutRight {
+    device.server.answer_every_request_with(Some(418));
+    let server = device.server.clone();
+    Box::new(move || server.answer_every_request_with(None))
+}
+
+/// The answer of a session holding no database: a defect, which no
+/// refused open may leave.
+fn holding_nothing(failure: &Failure) -> bool {
+    matches!(
+        failure,
+        Failure::Internal { message } if message.contains("holding no database")
+    )
+}
+
+/// An enrolled device whose open was refused `way`, with what refused
+/// it and what it raised.
+fn refused_open(
+    device: &Device,
+    way: &OpenRefusal,
+) -> (Shell, PutRight, Failure, Vec<CoreEvent>) {
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    let put_right = (way.arrange)(device);
+    let (reply, events) = open_watched(&mut shell);
+    let failure = failure_of(reply);
+    assert!((way.answers)(&failure), "{}: {failure:?}", way.way);
+    assert!(!holding_nothing(&failure), "{}: {failure:?}", way.way);
+    (shell, put_right, failure, events)
+}
+
+#[test]
+fn a_refused_open_leaves_the_device_enrolled_and_the_next_open_opens() {
+    for way in every_way_open_is_refused() {
+        let server = FakeServer::new();
+        let device = Device::new(&server);
+        let (mut shell, put_right, _, events) = refused_open(&device, &way);
+        let phase = phase_of(&mut shell);
+
+        put_right();
+        let (reopened, reopen_events) = open_watched(&mut shell);
+
+        assert_eq!(events, Vec::new(), "{}: nothing moved", way.way);
+        assert_eq!(phase, Phase::Enrolled, "{}", way.way);
+        assert!(
+            matches!(reopened, Reply::Opened { .. }),
+            "{}: {reopened:?}",
+            way.way
+        );
+        assert_eq!(
+            phase_events(&reopen_events),
+            vec![CoreEvent::PhaseChanged { phase: Phase::Open }],
+            "{}",
+            way.way
+        );
+    }
+}
+
+/// The person gives up and signs out. A keychain that refused the open
+/// answers again first, since a sign-out has to reach it too; nothing
+/// else is put right.
+#[test]
+fn a_sign_out_after_a_refused_open_leaves_neither_entry_and_no_records() {
+    for way in every_way_open_is_refused() {
+        let server = FakeServer::new();
+        let device = Device::new(&server);
+        let (mut shell, _, _, _) = refused_open(&device, &way);
+        device.secrets.stop_refusing();
+
+        let (reply, events) = send_watched(&mut shell, Command::SignOut);
+
+        assert_eq!(reply, Reply::Done, "{}", way.way);
+        assert_eq!(
+            events,
+            vec![CoreEvent::PhaseChanged { phase: NO_ACCOUNT }],
+            "{}",
+            way.way
+        );
+        assert_eq!(device.secrets.names(), Vec::<String>::new(), "{}", way.way);
+        drop(shell);
+        assert!(!device.still_bound(), "{}: tables emptied", way.way);
+    }
+}
+
+#[test]
+fn a_start_after_a_refused_open_settles_enrolled_and_the_open_after_it_opens() {
+    for way in every_way_open_is_refused() {
+        let server = FakeServer::new();
+        let device = Device::new(&server);
+        let (mut shell, put_right, _, _) = refused_open(&device, &way);
+        put_right();
+
+        let (started, start_events) = send_watched(&mut shell, Command::Start);
+        let phase = phase_of(&mut shell);
+        let (reopened, _) = open_watched(&mut shell);
+
+        assert_eq!(started, Reply::Started, "{}", way.way);
+        assert_eq!(start_events, Vec::new(), "{}", way.way);
+        assert_eq!(phase, Phase::Enrolled, "{}", way.way);
+        assert!(
+            matches!(reopened, Reply::Opened { .. }),
+            "{}: {reopened:?}",
+            way.way
+        );
+    }
+}
+
+/// The open found the device holding less than `Enrolled` stands on, so
+/// the phase is read again and moves, once, to where it stands.
+#[test]
+fn an_open_refused_for_a_missing_entry_moves_the_phase_once() {
+    let cases = [
+        (KEYRING_ENTRY, Failure::KeyringNotHeld, NO_ACCOUNT),
+        (DEVICE_TOKEN_ENTRY, Failure::NoAccount, SIGNED_OUT),
+    ];
+    for (entry, refusal, settled) in cases {
+        let server = FakeServer::new();
+        let device = Device::new(&server);
+        let mut shell = device.session();
+        enrolled(&mut shell);
+        block_on(device.secrets.remove(entry)).unwrap();
+
+        let (reply, events) = open_watched(&mut shell);
+        let phase = phase_of(&mut shell);
+        let signed_out = send(&mut shell, Command::SignOut);
+
+        assert_eq!(failure_of(reply), refusal, "{entry}");
+        assert_eq!(
+            events,
+            vec![CoreEvent::PhaseChanged { phase: settled }],
+            "{entry}"
+        );
+        assert_eq!(phase, settled, "{entry}");
+        assert_eq!(signed_out, Reply::Done, "{entry}");
+    }
+}
+
+/// The read again after a missing entry meets a keychain that has
+/// stopped answering: the phase stays, and nothing is announced.
+#[test]
+fn a_missing_entry_whose_read_again_is_refused_leaves_the_phase() {
+    // How many reads the open makes before it finds the entry missing.
+    let cases = [
+        (KEYRING_ENTRY, 1, Failure::KeyringNotHeld),
+        (DEVICE_TOKEN_ENTRY, 2, Failure::NoAccount),
+    ];
+    for (entry, reads, refusal) in cases {
+        let server = FakeServer::new();
+        let device = Device::new(&server);
+        let mut shell = device.session();
+        enrolled(&mut shell);
+        block_on(device.secrets.remove(entry)).unwrap();
+        let unavailable = SecureStoreError::Unavailable("locked".to_owned());
+        device.secrets.refuse_after_reads(reads, unavailable);
+
+        let (reply, events) = open_watched(&mut shell);
+
+        assert_eq!(failure_of(reply), refusal, "{entry}");
+        assert_eq!(events, Vec::new(), "{entry}");
+        assert_eq!(phase_of(&mut shell), Phase::Enrolled, "{entry}");
+    }
+}
+
 /// The form a web client reads off the worker's messages.
 #[test]
 fn a_drop_to_no_account_reads_on_the_wire_with_its_cause() {

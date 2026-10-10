@@ -59,6 +59,8 @@ pub fn temporary_database() -> TemporaryDatabase {
 pub struct FakeSecureStore {
     entries: Rc<RefCell<BTreeMap<String, String>>>,
     refusal: Rc<RefCell<Option<(Refuse, SecureStoreError)>>>,
+    /// Reads answered since the refusal was last set.
+    reads: Rc<std::cell::Cell<usize>>,
 }
 
 /// Which calls a refusing store refuses. A removal counts as a read
@@ -69,6 +71,8 @@ pub struct FakeSecureStore {
 enum Refuse {
     Every,
     Write(String),
+    /// Every call once this many reads have been answered.
+    AfterReads(usize),
 }
 
 impl FakeSecureStore {
@@ -88,6 +92,15 @@ impl FakeSecureStore {
     pub fn refuse_writing(&self, name: &str, error: SecureStoreError) {
         *self.refusal.borrow_mut() =
             Some((Refuse::Write(name.to_owned()), error));
+    }
+
+    /// Answers the next `answered` reads, then makes every call answer
+    /// `error`: a keychain that stops answering part-way through a
+    /// sequence of reads.
+    pub fn refuse_after_reads(&self, answered: usize, error: SecureStoreError) {
+        self.reads.set(0);
+        *self.refusal.borrow_mut() =
+            Some((Refuse::AfterReads(answered), error));
     }
 
     /// Answers again, so a test can run the retry after the failure.
@@ -120,6 +133,7 @@ impl FakeSecureStore {
         let refused = match what {
             Refuse::Every => true,
             Refuse::Write(name) => writing == Some(name.as_str()),
+            Refuse::AfterReads(answered) => self.reads.get() >= answered,
         };
         match refused {
             true => Err(error),
@@ -134,6 +148,7 @@ impl SecureStore for FakeSecureStore {
         name: &str,
     ) -> Result<Option<String>, SecureStoreError> {
         self.refusal(None)?;
+        self.reads.set(self.reads.get() + 1);
         Ok(self.peek(name))
     }
 

@@ -10,8 +10,9 @@ refusal shows.
 lib/auth/
   connect_screen.dart        Phase.noAccount: the address, the caution,
                              the key and the secret, and the two ways on
-  opening_screen.dart        Phase.enrolled: opens by itself, and the
-                             two ways out of a failure
+  opening_screen.dart        Phase.enrolled: opens by itself, again
+                             after a silent keystore, and the two ways
+                             out of a failure
   account_screen.dart        the account: devices, passphrase, the kit,
                              the keys-back repair, signing out
   passphrase_screen.dart     set, change and remove

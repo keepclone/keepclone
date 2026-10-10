@@ -327,10 +327,12 @@ the mechanical proof that these calls go through the `Http` port; a
 `NativeHttp` reaching into this module would fail it rather than showing
 up in review.
 
-The one method under the `Account`'s own `cfg` is `open_account`, which
-hands back an `Account` — and the `DeviceRow`, `ApiKeyRow` and
-`MintedKey` shapes in `api.rs` carry it too, since only the account's own
-commands read them.
+The methods under the `Account`'s own `cfg` are `open_account`, which
+hands back an `Account`, and the two only the native session calls: the
+open that hands the database back with its refusal, and the
+constructor that takes a database back without migrating it. The
+`DeviceRow`, `ApiKeyRow` and `MintedKey` shapes in `api.rs` carry the
+`cfg` too, since only the account's own commands read them.
 
 ### `Session`'s default ports are safe only behind the native gate
 
@@ -399,6 +401,23 @@ database and writing the token leaves the same state and reads the
 same. A sign-out removes all three and a fresh install has none, so
 neither carries a cause. Revoked, inactive for 90
 days and an unknown token are one bodiless 401 and one cause.
+
+**A refused open leaves the session as it found it.** Every step of the
+way in — the two secret-store reads, the server's address, the keyring
+decoding, the engine built over the database, the first sync — hands
+the database back with its refusal, and the session puts a lifecycle
+back over it. So the next command is answered as on a session that
+never tried: a keystore that answered late, a database that refused
+once or a first sync that met an answer it could not read is followed
+by an open that opens, and a sign-out goes through. Nothing on disk
+changed. The phase stays `Enrolled`, unless the open was refused
+because the keyring or the token is not there: then the three reads
+run again and the phase moves to where the device stands, announced
+once. A first sync that ends in an error still refuses the open; the
+account it opened is closed again first. Leaving an open account, by
+a sign-out or by the server's drop, cannot fail once the account is
+let go of: the lifecycle takes the engine's database without
+migrating it again.
 
 The whole routing rule, the events and the vocabulary are on
 [`application-api.md`](application-api.md).

@@ -24,8 +24,10 @@ SC  what routes on what
    sentence, above the rest
   the address + the caution
   Test connection (ServerInfo)  offline still opens           │
-  too old -> a dead end         refused -> the reason,        └─ "account"
-  API key + secret                Try again, Sign out            │
+  too old -> a dead end         keystore silent -> sent       └─ "account"
+  API key + secret                again, twice                   │
+                                refused -> the reason,           │
+                                  Try again, Sign out            │
   Connect this device (Enrol)                                    ▼
   AccountHasRecords ->                                    AccountScreen
    RestoreKeysAndEnrol                                      Devices ─▶ DevicesScreen
@@ -400,7 +402,8 @@ The permanent ones:
 | the build is below the server's floor | `ServerDescription.tooOld` (verdict **and** both numbers), `Failure.upgradeRequired` from a command | the form is replaced by a dead end naming both versions and offering no retry. **No Dart compares the numbers** |
 | `Enrol` refuses after `CreateAccount` succeeded | whatever `Enrol` answers | **not** "nothing was changed": the account is on the server. The screen says so, keeps the key it was handed — a handle, never rendered — and offers `Join the account just created`, which sends `Enrol` alone. `Create a new account instead` goes away until the join lands, so a second tap cannot leave a second empty account |
 | the core is not there at all | nothing: the typed call throws `CoreUnavailable` rather than refusing | one fixed sentence, and the row works again. Every handler catches `Object`, not only `CoreRefused` — a row left busy for ever is the worse failure, and the thrown value is never rendered |
-| `Open` fails part-way | whatever it answers | the reason, `Try again`, `Sign out`, which asks the account screen's question first: every note on this device is removed, and changes not on the server yet are lost. It always asks, since the core answers no read while the account is not open. The screen never claims the account is open; the partial-open recovery is `B040` and is not fixed here |
+| the keystore does not answer `Open` | `SecureStoreUnavailable{message}` | "Opening your account…" and the start screen's line, "The phone's keystore is slow to answer. Still trying…", while the screen sends `Open` again on its own, after 1 s and after 3 s, the start route's pauses. Only a third refusal shows the row below. A refused open leaves the core holding the database, so the next open can simply land |
+| `Open` fails part-way | whatever it answers | the reason, `Try again`, `Sign out`, which asks the account screen's question first: every note on this device is removed, and changes not on the server yet are lost. It always asks, since the core answers no read while the account is not open. The screen never claims the account is open. A refused open changed nothing in the core, so `Try again` sends one `Open` and `Sign out` goes through. Where the open found the keyring or the token missing, the core moves the phase and the route leaves this screen by itself |
 | the server signed this device out | `Failure.signedOut`, or a pass ending there; the phase then carries `cause: NoAccountCause.signedOut` | the core moves the phase and announces it, and the route changes by itself to the connect screen. The screen says "This device was signed out. Its notes are still here — join the same account again to sync them." above its standing copy, after a restart too, until the person joins the account again. Keep says only "You've been signed out"; the rest is what the person needs next. Revoked, idle for 90 days and an unknown token are one cause, because the server answers all three with one bodiless 401. A sign-out asked for here, or a device that never joined, carries no cause and is told nothing |
 | revoking a device already gone | `NoSuchDevice` | "That device was already removed." and the list reloads |
 | revoking this device from the list | `ThisDeviceCannotBeRevoked` | never sent: the current device's tile offers `Sign out`, which goes back to the account screen |
@@ -432,7 +435,9 @@ the same shape: a `_busy` flag set before the question is built. The
 navigator
 drops a second pointer in the frame it pushes the question, but a
 second press from TalkBack in that frame gets through and would stack
-a second question.
+a second question. The opening screen's `Try again` checks the same
+flag, so a TalkBack press on it in that frame sends no `Open` while the
+question is up.
 
 ## What a screen must re-check after every `await`
 

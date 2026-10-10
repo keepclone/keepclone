@@ -940,7 +940,7 @@ trap:
 The editor's own read of its note — the first read, the reconcile's
 `OpenNote` and `Note`, a repaint's `Note` — can be refused for reasons
 nothing it does will change: `Internal` from a record that would not
-read or a session holding no database, `NoAccount` once the account
+read, `NoAccount` once the account
 closed under the open note (the person's sign-out, the server's drop:
 the session's phase gate answers it to every command, and never
 `SignedOut`, since the editor's commands touch no server),

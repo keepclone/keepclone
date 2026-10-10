@@ -3042,7 +3042,10 @@ SC  the phases, what each takes, and what moves between them
                   │    -> Reply::Opened { bootstrap }                  │
                   │    a bootstrap that ended SignedOut takes the      │
                   │    drop's edge below from here, in the same        │
-                  ▼    answer; Open is never announced                 │
+                  │    answer; Open is never announced                 │
+                  │    refused -> the database stays held and the      │
+                  │    phase Enrolled; a missing keyring or token is   │
+                  ▼    read again, and NoAccount announced             │
   ┌─────────────────────────────────────────────────────────────────┐ │
   │ Open                                                             │ │
   │   Application<H, C> owns the Account                             │ │
@@ -3192,12 +3195,21 @@ Command::Start:           with no account open, re-reads KEYRING_ENTRY,
                           through behind it
 Enrol / Open / SignOut / the revocation drop:
                           set the phase from what they did
+an Open refused KeyringNotHeld or NoAccount:
+                          the entry Enrolled stands on was not there, so
+                          the three reads run again and the phase moves
+                          where they say, announced once. A read refused
+                          here leaves Enrolled. Any other refusal reads
+                          nothing and leaves Enrolled
 Command::Phase:           a read of the settled value, and no store read
 ```
 
-That is **two secret-store reads per launch and no more**. A phase read
-per command would be two per command, which on a phone is a keychain
-call on every screen transition.
+That is **two secret-store reads per launch and no more**, and two more
+only after an open that found an entry missing. A phase read per
+command would be two per command, which on a phone is a keychain call
+on every screen transition. A refused open reads nothing again because
+the likeliest refusal is a keychain that did not answer, and a second
+read there waits as long again.
 
 ### Why a secret is a type here too
 

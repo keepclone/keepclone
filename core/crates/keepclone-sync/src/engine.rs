@@ -485,16 +485,35 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
     /// A 426 recorded by another app version is forgotten: an upgrade is
     /// what it was waiting for.
     pub fn new(
-        mut storage: Storage,
+        storage: Storage,
         keyring: Keyring,
         config: SyncConfig,
         http: H,
         clock: C,
     ) -> Result<Self, SyncError> {
-        storage.migrate()?;
-        let settings_id =
-            settings_id(&keyring.id_key).map_err(|_| SyncError::Keyring)?;
-        let peer = peer::read_or_mint(&mut storage, &settings_id)?;
+        Self::new_or_back(storage, keyring, config, http, clock)
+            .map_err(|refused| refused.error)
+    }
+
+    /// As [`SyncEngine::new`], handing `storage` back with the error when
+    /// no engine could be built over it.
+    ///
+    /// For a caller that owns the database and nothing else to answer
+    /// with: dropped here, it would be gone until the process restarts,
+    /// although nothing in the file is wrong. A peer id minted before the
+    /// failure is in the file, so the next try reads it rather than
+    /// minting a second.
+    pub fn new_or_back(
+        mut storage: Storage,
+        keyring: Keyring,
+        config: SyncConfig,
+        http: H,
+        clock: C,
+    ) -> Result<Self, Box<NotBuilt>> {
+        let (settings_id, peer) = match identities(&mut storage, &keyring) {
+            Ok(found) => found,
+            Err(error) => return Err(Box::new(NotBuilt { storage, error })),
+        };
         let mut engine = Self {
             storage,
             keyring,
@@ -524,9 +543,35 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             record: None,
             record_applied: false,
         };
-        engine.forget_stale_upgrade()?;
-        Ok(engine)
+        match engine.forget_stale_upgrade() {
+            Ok(()) => Ok(engine),
+            Err(error) => Err(Box::new(NotBuilt {
+                storage: engine.storage,
+                error,
+            })),
+        }
     }
+}
+
+/// An engine [`SyncEngine::new_or_back`] could not build, and the
+/// database it was handed.
+pub struct NotBuilt {
+    pub storage: Storage,
+    pub error: SyncError,
+}
+
+/// The account's settings id and this device's peer id for it, over a
+/// database migrated first: the peer's row cannot be read before the
+/// table exists.
+fn identities(
+    storage: &mut Storage,
+    keyring: &Keyring,
+) -> Result<(String, u64), SyncError> {
+    storage.migrate()?;
+    let settings_id =
+        settings_id(&keyring.id_key).map_err(|_| SyncError::Keyring)?;
+    let peer = peer::read_or_mint(storage, &settings_id)?;
+    Ok((settings_id, peer))
 }
 
 impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
