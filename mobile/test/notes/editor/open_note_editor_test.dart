@@ -454,6 +454,33 @@ void main() {
       check(core.client.commands.whereType<Command_Trash>().length).equals(1);
       editor.dispose();
     });
+
+    // The core keeps no count of sessions: a second CloseNote would close
+    // one another screen has opened on the note since.
+    test('trashing after leaving does not close it again', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+
+      await editor.leave();
+      await editor.trashIt();
+      await _settle();
+
+      check(_closes(core)).equals(1);
+      editor.dispose();
+    });
+
+    test('trashing twice before either answers closes it once', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+
+      final first = editor.trashIt();
+      final second = editor.trashIt();
+      await Future.wait([first, second]);
+      await _settle();
+
+      check(_closes(core)).equals(1);
+      editor.dispose();
+    });
   });
 
   test('a region opening while the note is being read is carried into '
