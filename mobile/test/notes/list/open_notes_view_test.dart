@@ -115,6 +115,24 @@ Future<OpenNotesView> _opened(_Account account) async {
   return view;
 }
 
+/// The core says positions [from] to [to] of the view it last opened
+/// moved.
+void _moved(_Account account, int from, int to) => account.core.raise(
+  CoreEvent.viewChanged(
+    viewId: account.viewId,
+    from: from,
+    to: to,
+    origin: const Origin.remote(),
+  ),
+);
+
+/// Turns of the event loop enough for every answer not held to land.
+Future<void> _settled() async {
+  for (var turn = 0; turn < 8; turn++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
 void main() {
   test('a view is opened under the sort the device settings carry', () async {
     final account = _Account(cards: 2);
@@ -618,18 +636,167 @@ void main() {
       const ViewFilter.notes(),
     );
 
-    await view.showAnother(
+    // Not awaited before the release: it waits for the open in flight,
+    // whose answer is held.
+    final swapping = view.showAnother(
       sort: const ViewSort.manual(),
       filter: const ViewFilter.archive(),
     );
     holding.release();
-    await opening;
+    await Future.wait([opening, swapping]);
 
     check(account.closed).deepEquals(['view-1']);
     check(
       account.core.commands.whereType<Command_OpenView>().last.filter,
     ).equals(const ViewFilter.archive());
     check(view.isOpen).isTrue();
+  });
+
+  test('a change that lands during the first draw waits for it, then '
+      'costs only the range it named', () async {
+    final account = _Account(cards: 3);
+    final holding = WithholdingCore(
+      account.core,
+      withholds: WithholdingCore.everything,
+    );
+    final view = OpenNotesView(core: holding);
+    addTearDown(view.dispose);
+    final opening = view.open(
+      const ViewSort.manual(),
+      const ViewFilter.notes(),
+    );
+    holding.letThrough();
+    await _settled();
+
+    // The first count is in flight, and a fourth note arrives.
+    account.holds(cards: 4);
+    _moved(account, 3, 4);
+    await _settled();
+    check(account.core.commands.length).equals(2);
+
+    holding.release();
+    await opening;
+    await _settled();
+
+    check(account.core.commands.skip(2)).deepEquals([
+      Command.viewWindow(viewId: 'view-1', offset: 0, count: 3),
+      const Command.viewCount(viewId: 'view-1'),
+      Command.viewWindow(viewId: 'view-1', offset: 3, count: 1),
+    ]);
+    check(
+      view.cards.map((card) => card.id),
+    ).deepEquals(['note-0', 'note-1', 'note-2', 'note-3']);
+  });
+
+  test('a second open while one is in flight is answered once the view '
+      'is drawn', () async {
+    final account = _Account(cards: 2);
+    final holding = WithholdingCore(
+      account.core,
+      withholds: WithholdingCore.everything,
+    );
+    final view = OpenNotesView(core: holding);
+    addTearDown(view.dispose);
+    final first = view.open(const ViewSort.manual(), const ViewFilter.notes());
+    int? drawnWhenAnswered;
+    final second = view
+        .open(const ViewSort.manual(), const ViewFilter.notes())
+        .then((_) => drawnWhenAnswered = view.cards.length);
+    await _settled();
+    check(drawnWhenAnswered).isNull();
+
+    holding.release();
+    await Future.wait([first, second]);
+
+    check(drawnWhenAnswered).equals(2);
+  });
+
+  test('showing another view while the old one is drawing is answered '
+      'once the new one is drawn', () async {
+    final account = _Account(cards: 2);
+    final holding = WithholdingCore(account.core);
+    final view = OpenNotesView(core: holding);
+    addTearDown(view.dispose);
+    await view.open(const ViewSort.manual(), const ViewFilter.notes());
+    holding.withholds = (command) => command is Command_ViewCount;
+    _moved(account, 0, 2);
+    await _settled();
+
+    // The old view's count is in flight; the new view's answers are not
+    // held.
+    holding.withholds = WithholdingCore.nothing;
+    account.holds(cards: 1);
+    int? drawnWhenAnswered;
+    final swapping = view
+        .showAnother(
+          sort: const ViewSort.manual(),
+          filter: const ViewFilter.archive(),
+        )
+        .then((_) => drawnWhenAnswered = view.cards.length);
+    await _settled();
+    holding.releaseOldest();
+    await swapping;
+
+    check(drawnWhenAnswered).equals(1);
+    check(account.viewId).equals('view-2');
+  });
+
+  test('a change raised as a draw lands is still drawn', () async {
+    final account = _Account(cards: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    var raised = false;
+    view.addListener(() {
+      if (raised) return;
+      raised = true;
+      account.holds(cards: 3);
+      _moved(account, 2, 3);
+    });
+
+    _moved(account, 0, 1);
+    await _settled();
+
+    check(raised).isTrue();
+    check(view.cards.length).equals(3);
+  });
+
+  test('a resume with nothing to draw leaves later changes drawn', () async {
+    final account = _Account(cards: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    view.pause();
+    await view.resume();
+
+    account.holds(cards: 3);
+    _moved(account, 2, 3);
+    await _settled();
+
+    check(view.cards.length).equals(3);
+  });
+
+  test('a view opened under a pause is drawn once the last pause is '
+      'lifted', () async {
+    final account = _Account(cards: 2);
+    final view = OpenNotesView(core: account.core);
+    addTearDown(view.dispose);
+    view
+      ..pause()
+      ..pause();
+
+    await view.open(const ViewSort.manual(), const ViewFilter.notes());
+    check(account.core.commands.length).equals(1);
+    check(view.isOpen).isTrue();
+    check(view.cards).isEmpty();
+
+    await view.resume();
+    check(account.core.commands.length).equals(1);
+
+    await view.resume();
+    check(account.core.commands.skip(1)).deepEquals([
+      const Command.viewCount(viewId: 'view-1'),
+      Command.viewWindow(viewId: 'view-1', offset: 0, count: 2),
+    ]);
+    check(view.cards.length).equals(2);
   });
 
   test('a refusal that is not a missing view stops and says so', () async {

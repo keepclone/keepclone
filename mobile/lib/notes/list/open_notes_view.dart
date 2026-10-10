@@ -96,11 +96,15 @@ class OpenNotesView extends ChangeNotifier {
   /// there is nothing outstanding.
   ChangedRange? _pending;
 
-  var _draining = false;
+  /// The drain that is running, until its last check has found nothing
+  /// left to draw. Null while no drain runs.
+  Future<void>? _draining;
 
   var _pauses = 0;
 
-  var _opening = false;
+  /// The open in flight, completing once it has drawn. Null once its
+  /// `OpenView` has answered, and while no open is in flight.
+  Future<void>? _opening;
 
   NotesViewTrouble? _trouble;
 
@@ -146,17 +150,42 @@ class OpenNotesView extends ChangeNotifier {
   /// same view and a retry asks for the same one again. Which notes the
   /// filter admits and in what order the sort puts them are the core's.
   ///
+  /// Completes once the first draw has landed, stopped with a [trouble]
+  /// or been held by a pause; a view opened while paused is drawn when
+  /// the last pause is lifted. The first draw goes through the same one
+  /// drain as every later one, so a change that lands while it runs is
+  /// drawn after it, for the range the change named.
+  ///
   /// Called while an open is already in flight, it records the newer
-  /// pair and leaves the send to the open in flight, which checks the
-  /// record when its answer lands and asks again if it moved.
+  /// pair, leaves the send to the open in flight — which checks the
+  /// record when its answer lands and asks again if it moved — and
+  /// completes when that open does. Called on a view already open, it
+  /// does nothing.
   Future<void> open(ViewSort sort, ViewFilter filter) async {
     if (_viewId != null) return;
     _sortOfRecord = sort;
     _filterOfRecord = filter;
-    if (_opening) return;
-    _opening = true;
-    final String? id = await _openAsRecorded();
-    _opening = false;
+    final inFlight = _opening;
+    if (inFlight != null) return inFlight;
+    final drawn = Completer<void>();
+    _opening = drawn.future;
+    try {
+      await _openThenDraw();
+    } finally {
+      drawn.complete();
+    }
+  }
+
+  /// Opens the view as recorded and draws it through [_drain].
+  Future<void> _openThenDraw() async {
+    final String? id;
+    try {
+      id = await _openAsRecorded();
+    } finally {
+      // Cleared once the open has answered, not once it has drawn: a
+      // destination chosen during the first draw opens a view of its own.
+      _opening = null;
+    }
     if (id == null) return;
     if (_disposed) {
       // The screen went while the open was in flight. Nobody else holds
@@ -169,7 +198,8 @@ class OpenNotesView extends ChangeNotifier {
     _following ??= _core.events.listen(_followed);
     _trouble = null;
     _refusal = null;
-    await _redraw(ChangedRange(0, _beyondAnyLength), mayReopen: true);
+    _pending = const ChangedRange(0, _beyondAnyLength);
+    await _drain();
   }
 
   /// Sends `OpenView` for the recorded pair until the answer that lands
@@ -307,12 +337,21 @@ class OpenNotesView extends ChangeNotifier {
 
   /// Draws the pending range, and whatever arrived while it was drawn.
   ///
-  /// One at a time: a second drain over the same range would send the
-  /// same two commands twice and splice the older answer over the
-  /// newer.
+  /// The one gate every draw goes through, the first included. One at a
+  /// time: a second drain over the same range would send the same two
+  /// commands twice. Called while a drain runs, it answers that drain's
+  /// end, which is when the range just put into [_pending] has been
+  /// drawn, stopped with a [trouble] or been held by a pause.
+  ///
+  /// The gate is taken before the loop and freed in the same step as the
+  /// loop's last check, with no `await` between: a range that arrives
+  /// after that check finds the gate free and starts a drain of its own.
+  /// A drain with nothing to draw takes and frees it in one step.
   Future<void> _drain() async {
-    if (_draining) return;
-    _draining = true;
+    final running = _draining;
+    if (running != null) return running;
+    final drained = Completer<void>();
+    _draining = drained.future;
     try {
       while (_pauses == 0 &&
           !_disposed &&
@@ -323,7 +362,8 @@ class OpenNotesView extends ChangeNotifier {
         await _redraw(range, mayReopen: true);
       }
     } finally {
-      _draining = false;
+      _draining = null;
+      drained.complete();
     }
   }
 

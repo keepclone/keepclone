@@ -22,6 +22,7 @@ SD  a view, from a screen opening to the screen going
  ────────────────────────────────────────────────────────────────────
   initState ───────▶ settings() ──────────────────▶ Settings
                      open(sort, filter) ──────────▶ ViewOpened{ id }
+                     pending := whole view, drain
                      ViewCount ───────────────────▶ Counted{ count,
                                                              pinned }
                      ViewWindow(id, 0, count) ────▶ Window{ cards }
@@ -33,8 +34,20 @@ SD  a view, from a screen opening to the screen going
   dispose ─────────▶ id := null, CloseView ───────▶ ViewClosed
 ```
 
-Four claims hold this together, each with a test in
+Five claims hold this together, each with a test in
 `test/notes/list/open_notes_view_test.dart`.
+
+**Every draw goes through one drain, the first included.** The drain
+draws the pending range and loops while more has arrived; a second
+drain would send the same two commands again. A change that lands
+during the first draw is unioned into the pending range and drawn after
+it, for the range the change named, rather than as a second load of the
+whole view beside the first. A pause holds the first draw like any
+other: a view opened while a route covers the list is drawn when the
+last pause is lifted. Whoever asks for a draw while a drain runs —
+`open`, `resume`, `retry` — is answered when that drain ends, which is
+when the range it put in has been drawn, stopped with a trouble or been
+held by a pause.
 
 **The view id is the generation.** Every `await` is followed by a check
 that the id captured before it is still the one the notifier holds. A
@@ -62,6 +75,32 @@ just handed.
 
 Being offline is not an error here: none of the four commands reaches a
 server.
+
+### The drain is freed in the same step as its last check
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/open_notes_view.dart
+```
+
+An awaitable gate has two ways to lose a range. The first shows as a
+list that misses a change until the next one arrives; the second as a
+list that stops updating for good.
+
+- **Freed after the drain's future completes.** A `whenComplete`, or an
+  `await` before the field is cleared, leaves a step between the loop's
+  last look at the pending range and the gate coming free. An event
+  delivered in that step finds the gate busy, and nothing draws it.
+- **Taken with `_draining ??= _drainLoop()`.** An `async` function runs
+  without a pause up to its first `await`. A drain with nothing to draw
+  reaches its `finally` and clears the field before it returns, and the
+  `??=` then stores the finished future: the gate stays busy for good.
+
+So `_drain` sets the field to a `Completer`'s future before the loop,
+and clears it in the `finally` with no `await` between the loop's last
+check and the clear. A test covers each shape: a change raised as a
+draw lands, and a resume with nothing to draw.
 
 ## The list pauses while another route is on top
 
@@ -688,7 +727,10 @@ shut and nothing selected lets the pop through.
 A destination chosen while the first open is still in flight is
 recorded and the open in flight asks again when its answer lands, so
 the view that ends up open is the last one asked for and the one it
-replaced is closed.
+replaced is closed. The second choice is answered when that view has
+been drawn, not when it has been recorded. A destination chosen while
+the old view is still being drawn opens its own view, and is answered
+once the drain running for the old one has drawn the new one too.
 
 **No view is opened before this device's settings are read.** The
 first view's sort is `Settings.device.noteSort`, and a view's sort is
