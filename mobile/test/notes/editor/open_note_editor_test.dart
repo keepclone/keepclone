@@ -3305,9 +3305,11 @@ final class _Core {
     view = floor;
   }
 
-  /// The session closed under the editor, as the copy review's late
-  /// `CloseNote` leaves it: every edit is refused `NoteNotOpen` until the
-  /// note is opened again, which retires every view drawn before.
+  /// The session closed under the editor, as a `CloseNote` from any
+  /// screen leaves it (the copy review closes every note it opened as it
+  /// goes and never sends a close later): every edit is refused
+  /// `NoteNotOpen` until the note is opened again, which retires every
+  /// view drawn before.
   void closesTheSession() {
     _held = false;
     _retiresOnOpen = true;

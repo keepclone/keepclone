@@ -5,6 +5,7 @@ import 'package:flutter/material.dart' hide Card;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart' hide Card;
 import 'package:keepclone/core/core_client.dart';
+import 'package:keepclone/core/core_editor.dart';
 import 'package:keepclone/core/core_sync.dart';
 import 'package:keepclone/shared/shared_words.dart';
 import 'package:keepclone/sync/copy_review_screen.dart';
@@ -714,7 +715,39 @@ void main() {
     });
 
     testWidgets('a note still opening when the review is closed is closed '
-        'once it opens', (tester) async {
+        'as the review goes, and nothing is sent once it opens', (
+      tester,
+    ) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      world.replies.holdNext(const Command.openNote(noteId: 'copy-1'));
+      await world.pumpReviewStillReading(tester);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final commands = world.core.commands;
+      final sentBeforeTheAnswer = commands.length;
+
+      await world.replies.release(tester);
+
+      check(
+        commands.indexOf(const Command.closeNote(noteId: 'copy-1')),
+        because: 'a close sent after its open runs after it',
+      ).isGreaterThan(
+        commands.indexOf(const Command.openNote(noteId: 'copy-1')),
+      );
+      check(
+        commands.length,
+        because: 'a close sent later would end another screen\'s session',
+      ).equals(sentBeforeTheAnswer);
+      check(await world.readsCopy()).equals(
+        const Reply.refused(failure: Failure.noteNotOpen(noteId: 'copy-1')),
+      );
+    });
+
+    testWidgets('a note the review was still opening as it went stays open '
+        'for the screen that opened it next', (tester) async {
       final world = _World(
         notices: const [_notice],
         notes: {'copy-1': aNote(), 'note-1': aNote()},
@@ -722,16 +755,22 @@ void main() {
       await world.pumpReview(tester);
       world.replies.holdNext(const Command.openNote(noteId: 'copy-1'));
       await world.changeElsewhere(tester, 'note-1', aNote());
-      // Back, for the reason the test above gives.
+      // Back, for the reason the test above it gives.
       await tester.pageBack();
       await tester.pumpAndSettle();
 
+      // The editor's open, through the same client, so in send order.
+      unawaited(world.replies.openNote('copy-1'));
+      final editorOpenedAt = world.core.commands.length;
       await world.replies.release(tester);
 
       check(
-        world.core.commands,
-      ).last.equals(const Command.closeNote(noteId: 'copy-1'));
-      check(world.opens, because: 'nothing reads on after it').equals(3);
+        await world.readsCopy(),
+        because: 'the editor\'s session, its undo and carets, is still held',
+      ).isA<Reply_NoteRead>();
+      check(
+        world.core.commands.skip(editorOpenedAt),
+      ).not((it) => it.contains(const Command.closeNote(noteId: 'copy-1')));
     });
 
     testWidgets('a note the core will not answer for is not read as a note '
@@ -1747,6 +1786,19 @@ final class _World {
     WidgetTester tester, {
     Notice notice = _notice,
   }) async {
+    await _pushReview(tester, notice);
+    await tester.pumpAndSettle();
+  }
+
+  /// [pumpReview] with its first read held: the spinner drawn while it
+  /// is out never settles, so the route is pumped in for a set time.
+  Future<void> pumpReviewStillReading(WidgetTester tester) async {
+    await _pushReview(tester, _notice);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  Future<void> _pushReview(WidgetTester tester, Notice notice) async {
     await _start(tester);
     await tester.pumpWidget(const MaterialApp(home: Scaffold()));
     unawaited(
@@ -1759,8 +1811,12 @@ final class _World {
             ),
           ),
     );
-    await tester.pumpAndSettle();
   }
+
+  /// What the core answers a read of the copy now, asked of it directly:
+  /// `NoteNotOpen` where no session holds the copy.
+  Future<Reply> readsCopy() =>
+      core.send(const Command.note(noteId: 'copy-1')).reply;
 }
 
 /// [FakeCoreClient] with one reply held back until [release].

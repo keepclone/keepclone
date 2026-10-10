@@ -324,8 +324,9 @@ Every shell owes this resend, to the same condition
 r6 and r7); this section is how the Flutter shell does it.
 
 A view is **retired** when the core drops the note's log: a close and
-reopen (the copy review's late `CloseNote`), a `Command.start`, a fork
-reset. Every operation sent from the first refused one to the read
+reopen (one `CloseNote` ends the session, whichever screen sent it; the
+copy review closes every note it opened as it goes and never sends a
+close later), a `Command.start`, a fork reset. Every operation sent from the first refused one to the read
 names that same view, so every one is refused too — a burst, with
 `NoteNotOpen` at its front where the session was closed under it. The
 core is right to refuse (no log relates a retired view to the

@@ -84,7 +84,8 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   Note? _copy;
   Note? _account;
 
-  /// The notes this screen opened, so it closes those and no others.
+  /// Every note this screen has sent `OpenNote` for, the answer still
+  /// out included, so [dispose] closes those and no others.
   final _opened = <String>{};
 
   var _reading = true;
@@ -119,6 +120,15 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
     unawaited(_read());
   }
 
+  /// Closes every note this screen sent `OpenNote` for, one whose open
+  /// has not answered yet included; no `CloseNote` is ever sent later.
+  ///
+  /// **Commands run in the order they were sent** (ADR-0038), so a close
+  /// sent here runs after this screen's own open of the note and before
+  /// anything another screen sends once this one has gone. A close sent
+  /// when a late open answered would end the session an editor opened
+  /// on the same note in between: the core counts no holders, and one
+  /// `CloseNote` ends a session, its undo stack and carets with it.
   @override
   void dispose() {
     unawaited(_changes.cancel());
@@ -172,17 +182,16 @@ class _CopyReviewScreenState extends State<CopyReviewScreen> {
   /// acknowledgement that cannot be taken back over a question nobody
   /// answered.
   ///
-  /// **A note opened after the screen went is closed here.** [dispose]
-  /// closes what was open when it ran; a read under way then finishes
-  /// later, and nothing else would close what it opened.
+  /// **The note is one to close from the moment its `OpenNote` is sent**,
+  /// refused or not: [dispose] closes it then, in send order, so an open
+  /// that answers after the screen went only answers null here. Nothing
+  /// is opened once the screen has gone, since nothing would close it.
   Future<Note?> _readNote(String noteId) async {
+    if (!mounted) return null;
     try {
-      await _core.openNote(noteId);
-      if (!mounted) {
-        await _close(noteId);
-        return null;
-      }
       _opened.add(noteId);
+      await _core.openNote(noteId);
+      if (!mounted) return null;
       return await _core.note(noteId);
     } on CoreRefused catch (refused) {
       if (refused.failure is Failure_NoSuchNote) return null;

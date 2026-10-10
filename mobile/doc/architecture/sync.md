@@ -559,14 +559,26 @@ client's did on the same screen.
 The answer does not stay as first drawn. A `NoteChanged` with origin
 `Remote` for either id — another device trashed, restored or edited one
 — reads both again and redraws the choices; a read that finishes after
-a newer one started draws nothing, and one still under way when the
-screen goes closes what it opens rather than leaving a session nothing
-will close. A `Local` change is not listened for: the commands this
-screen sends that change a note are its own — `KeepNote`, which raises
-one for the copy, and `KeepCopyContent`, which raises one for each note
-it holds open — and each leaves the screen. The one that stays,
-`Restore` of the note, reads both again once it is answered, rather
-than waiting to hear itself.
+a newer one started draws nothing. A `Local` change is not listened
+for: the commands this screen sends that change a note are its own —
+`KeepNote`, which raises one for the copy, and `KeepCopyContent`, which
+raises one for each note it holds open — and each leaves the screen.
+The one that stays, `Restore` of the note, reads both again once it is
+answered, rather than waiting to hear itself.
+
+As it goes, the screen closes every note it has sent `OpenNote` for,
+one whose open has not answered yet included, and it never sends a
+`CloseNote` later. Commands are answered in the order they were sent
+(ADR-0038), and `BridgeCoreClient` hands the core one command of its
+lane at a time, so that close runs after the screen's own open and
+before anything another screen sends once it has gone. A close sent
+when a late open answered would instead end a session an editor had
+opened on the same note in between: the core keeps no count of who
+holds a note, and one `CloseNote` ends the session, its undo stack and
+its carets with it. A note whose open was refused is closed too; the
+core answers `Done` to a close of a note no session holds. Nothing is
+opened once the screen has gone, since that open would be one nothing
+closes.
 
 A dead or unreachable core reading as "no longer in your notes" is the
 whole reason the third row is narrowed to `NoSuchNote` by name.

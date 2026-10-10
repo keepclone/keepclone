@@ -106,7 +106,9 @@ impl Window {
     }
 
     /// The note closed and opened again while the shell goes on drawing
-    /// it, as a copy review's late `CloseNote` leaves an editor.
+    /// it, as a `CloseNote` from another screen leaves an editor (the
+    /// copy review closes every note it opened as it goes and never
+    /// sends a close later).
     fn closed(&mut self) {
         let note_id = self.note_id.clone();
         let closed = send(&mut self.shell, Command::CloseNote { note_id });
