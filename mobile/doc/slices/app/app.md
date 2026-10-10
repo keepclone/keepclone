@@ -187,7 +187,10 @@ person cannot map a schema version to an app version.
 Each refused start is logged once at `WARNING` under `PhaseRoute`: a
 `CoreRefused` through its `toString`, a `Failure`'s case and the
 platform's message; a `CoreUnavailable`, which has no `toString` of its
-own, by its kind and message. Never a stored value.
+own, by its kind and message. Never a stored value. A refused start is
+the start or the phase read that follows it, and nothing after: once
+both have answered, an error while the route settles that phase is not
+a refused start, so it is not logged, retried or told as one.
 
 ### The theme read Dart gave up on still holds the keystore
 

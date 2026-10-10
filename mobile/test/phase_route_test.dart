@@ -884,6 +884,42 @@ void main() {
       ).deepEquals([const Command.start(), const Command.phase()]);
       check(records, because: 'a start that landed was not refused').isEmpty();
     });
+
+    testWidgets('a phase read that fails after a landed start is that '
+        "start's refusal", (tester) async {
+      final records = <LogRecord>[];
+      final listening = Logger.root.onRecord
+          .where((record) => record.loggerName == 'PhaseRoute')
+          .listen(records.add);
+      addTearDown(listening.cancel);
+      final harness = CoreHarness(
+        core: FakeCoreClient(
+          answering: (command) => switch (command) {
+            Command_Start() => const Reply.started(),
+            Command_Phase() => throw const CoreUnavailable(
+              kind: CoreUnavailableKind.notStarted,
+              message: 'the platform said this',
+            ),
+            _ => const Reply.done(),
+          },
+        ),
+      );
+
+      await harness.pump(
+        tester,
+        (core) => PhaseRoute(
+          core: core,
+          themeChoice: _systemTheme(),
+          onAppLog: _noLog,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 5));
+
+      expect(find.text(_noCore), findsOneWidget);
+      check(_starts(harness.core)).equals(1);
+      check(records.map((record) => record.level)).deepEquals([Level.WARNING]);
+      check(records.single.message).startsWith('a start was refused');
+    });
   });
 }
 

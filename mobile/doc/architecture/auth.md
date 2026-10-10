@@ -19,8 +19,8 @@ SC  what routes on what
    ┌────┴──────────────────────────────────────────────────────────┐
  Phase_NoAccount(:cause)       Phase_Enrolled()            Phase_Open()
    │                              │                              │
- ConnectScreen                 OpeningScreen                 a probe, until
-  cause signedOut -> the        Command.open on arrival       F112's list
+ ConnectScreen                 OpeningScreen                 NotesListScreen
+  cause signedOut -> the        Command.open on arrival       under SyncRunning
    sentence, above the rest
   the address + the caution
   Test connection (ServerInfo)  offline still opens           │

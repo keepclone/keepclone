@@ -226,18 +226,23 @@ class _PhaseRouteState extends State<PhaseRoute> {
 
   /// One start, then the phase it settled; `null` when it landed, and
   /// why it stopped otherwise.
+  ///
+  /// Only the start and its phase read are caught as a refusal. Settling
+  /// the phase is outside the catch: an error there is not a refused
+  /// start, and must not be logged, retried or told as one.
   Future<StartStop?> _attempt() async {
+    final Phase phase;
     try {
       await widget.core.startSession();
-      final phase = await widget.core.phase();
-      if (mounted) {
-        _settle(phase);
-      }
-      return null;
+      phase = await widget.core.phase();
     } on Object catch (refusal) {
       _logger.warning('a start was refused: ${_described(refusal)}');
       return StartStop.of(refusal);
     }
+    if (mounted) {
+      _settle(phase);
+    }
+    return null;
   }
 
   void _stopWith(StartStop stop) => setState(() {

@@ -78,9 +78,10 @@ class SyncPresence extends ChangeNotifier implements StatusPresence {
   /// give a new one.
   ///
   /// A read that throws is not reported here. Being unable to reach the
-  /// server is what the status itself says, and a core that will not
-  /// answer at all is what the route's own probe says; blanking a report
-  /// because refreshing it failed would claim less than is known.
+  /// server is what the status itself says. A core that will not answer
+  /// at all is said, in `coreIsGone`'s words, by the screen whose own
+  /// read or command meets it. Blanking a report because refreshing it
+  /// failed would claim less than is known.
   Future<void> readStatus() async {
     final Status status;
     try {
