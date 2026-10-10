@@ -687,11 +687,11 @@ section:   "Pictures not on this device yet", after "Pictures waiting
            downloaded yet.", "Open note"
 not_stored: a card whose note is in
            Status.notes_with_pictures_not_stored says instead "Not on
-           the server when this phone last asked. If the device that
+           the server when this device last asked. If the device that
            added it is gone, delete the picture in the note."
            (RFC008); one in
            Status.trashed_notes_with_pictures_not_stored says "Not on
-           the server when this phone last asked. The note is in the
+           the server when this device last asked. The note is in the
            trash: restore it and delete the picture, or delete the
            note forever."
 retry:     on the picture's own tile in the note (pictures.md), never
@@ -711,11 +711,11 @@ in all of it, because a device cannot tell that from one on its way
 (`core/doc/architecture/attachments.md`, "A picture never stored keeps
 "synced" off for good").
 
-**A picture the server did not hold says what this phone was told,
+**A picture the server did not hold says what this device was told,
 and the way out.** If the device that added it is lost, nothing brings
 it, and the server cannot know which pictures a note names; only the
 person can say it is not coming. So its note's card says the picture
-was not on the server when this phone last asked, and that if the
+was not on the server when this device last asked, and that if the
 device that added it is gone, deleting the picture in the note is the
 way out: the note's grey tile opens the viewer, whose Delete takes it
 off (pictures.md). The card claims nothing about the other device: the

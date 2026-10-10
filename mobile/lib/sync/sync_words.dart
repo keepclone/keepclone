@@ -168,7 +168,7 @@ const String picturesMissingHeading = 'Pictures not on this device yet';
 const String pictureMissingSentence = 'Not downloaded yet.';
 
 /// What a note says instead when the server answered, the last time this
-/// phone asked, that it does not hold one of its pictures (RFC008): that
+/// device asked, that it does not hold one of its pictures (RFC008): that
 /// answer, and the way out for a picture whose device is gone, since
 /// then it never comes.
 ///
@@ -176,21 +176,21 @@ const String pictureMissingSentence = 'Not downloaded yet.';
 /// is the last answer, which can be minutes old: the picture may have
 /// reached the server since, and a device cannot tell one never sent
 /// from one still on its way (ADR-0014 §6). So the words claim only what
-/// this phone was told. The way out is safe for the same reason: opening
+/// this device was told. The way out is safe for the same reason: opening
 /// the note draws its tile, and that asks the server again before the
 /// viewer's Delete is offered, so a picture now stored is drawn instead.
 ///
 /// A note with a stalled picture keeps [pictureMissingSentence]: the
 /// core leaves it out of the list this reads.
 const String pictureNotStoredSentence =
-    'Not on the server when this phone last asked. If the device that '
+    'Not on the server when this device last asked. If the device that '
     'added it is gone, delete the picture in the note.';
 
 /// What a note in the trash says instead of [pictureNotStoredSentence]:
 /// a trashed note takes no edits, so its picture cannot be deleted
 /// there, and the way out is the trash's own.
 const String pictureNotStoredInTrashSentence =
-    'Not on the server when this phone last asked. The note is in the '
+    'Not on the server when this device last asked. The note is in the '
     'trash: restore it and delete the picture, or delete the note forever.';
 
 /// What the card of [noteId] says, against the notes the core names as

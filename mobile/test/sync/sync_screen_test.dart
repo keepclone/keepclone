@@ -719,7 +719,7 @@ void main() {
     });
 
     testWidgets('a note whose picture the server did not hold when this '
-        'phone last asked says that and the way out; the others say not '
+        'device last asked says that and the way out; the others say not '
         'downloaded yet', (tester) async {
       final world = _World(
         status: aStatus(
@@ -1069,11 +1069,11 @@ const _failedReason =
     'download when the connection is better.';
 
 const _notStored =
-    'Not on the server when this phone last asked. If the device that '
+    'Not on the server when this device last asked. If the device that '
     'added it is gone, delete the picture in the note.';
 
 const _notStoredTrash =
-    'Not on the server when this phone last asked. The note is in the '
+    'Not on the server when this device last asked. The note is in the '
     'trash: restore it and delete the picture, or delete the note forever.';
 
 const _changesWaiting = 'Changes made here have not reached the server yet.';

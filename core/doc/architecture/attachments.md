@@ -440,7 +440,7 @@ which pictures the account answered "not stored" the last time they
 were asked for — a wait that has grown, which only that answer writes
 (`wait_longer`) — and the status names their notes
 (`notes_with_pictures_not_stored`). The sync screen's card for such a
-note says the picture was not on the server when this phone last
+note says the picture was not on the server when this device last
 asked, and that if the device that added it is gone, deleting the
 picture in the note is the way out; the note's grey tile opens the
 viewer, whose Delete does it ([below](#the-not-stored-list-is-the-last-answer-not-what-the-account-holds-now)).
@@ -478,7 +478,7 @@ pass at all offline or in the background. The other device's upload can
 land a minute after the answer, and the list still names the note.
 
 So **the words say what this device was told, never what the other
-device did**: "Not on the server when this phone last asked." A sentence
+device did**: "Not on the server when this device last asked." A sentence
 stating that the device that added the picture has not uploaded it is
 false for as long as the list lags, and a person who believes it
 deletes a picture that is safe on the server.

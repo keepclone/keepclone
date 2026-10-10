@@ -1662,7 +1662,7 @@ notes_with_pictures_not_stored:  the listed notes naming a picture the
     account answered "not stored" the last time it was asked for, none
     of their pictures stalled, in note-id order. The last answer, not
     the account's present state: the picture may have been stored
-    since. The sync screen tells "not on the server when this phone
+    since. The sync screen tells "not on the server when this device
     last asked", with deleting the picture as the way out (RFC008); the
     tile on that way asks again before the Delete is offered
     (attachments.md, "The not-stored list is the last answer"). A note
