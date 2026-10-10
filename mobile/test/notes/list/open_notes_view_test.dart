@@ -36,6 +36,13 @@ final class _Account {
   /// that are not about a view going away.
   Failure? refusingCountWith;
 
+  /// A refusal `ViewCount` answers for one view id alone: the re-opened
+  /// view's count refused while the dropped one answers `NoSuchView`.
+  final refusingCountOf = <String, Failure>{};
+
+  /// View ids whose `ViewCount` throws, as a core that is gone does.
+  final goneOn = <String>{};
+
   late final core = FakeCoreClient(answering: _answer);
 
   String get viewId => 'view-$_opened';
@@ -55,7 +62,7 @@ final class _Account {
     Command_OpenView() => Reply.viewOpened(viewId: 'view-${++_opened}'),
     Command_CloseView(:final viewId) => _closing(viewId),
     Command_ViewCount(:final viewId) =>
-      _refusingCount() ??
+      _refusingCount(viewId) ??
           _gone(viewId) ??
           Reply.counted(
             count: _cards,
@@ -72,8 +79,9 @@ final class _Account {
     return const Reply.viewClosed();
   }
 
-  Reply? _refusingCount() {
-    final failure = refusingCountWith;
+  Reply? _refusingCount(String viewId) {
+    if (goneOn.contains(viewId)) throw StateError('the core is not there');
+    final failure = refusingCountWith ?? refusingCountOf[viewId];
     return failure == null ? null : Reply.refused(failure: failure);
   }
 
@@ -257,6 +265,131 @@ void main() {
     check(view.trouble).equals(NotesViewTrouble.refused);
     final opens = account.core.commands.whereType<Command_OpenView>();
     check(opens.length).equals(2);
+  });
+
+  group('a view the core dropped', () {
+    const fault = Failure.internal(message: 'a row that does not read');
+
+    test('keeps its cards and both section ends when the re-opened view '
+        'is refused', () async {
+      final account = _Account(cards: 4, pinned: 1, archived: 1);
+      final view = await _opened(account);
+      addTearDown(view.dispose);
+      account
+        ..refusingEverythingBut = 'view-2'
+        ..refusingCountOf['view-2'] = fault;
+
+      _moved(account, 0, 4);
+      await _settled();
+
+      check(view.trouble).equals(NotesViewTrouble.refused);
+      check(view.refusal).isA<Failure_Internal>();
+      check(
+        view.cards.map((card) => card.id),
+      ).deepEquals(['note-0', 'note-1', 'note-2', 'note-3']);
+      check(view.pinnedCount).equals(1);
+      check(view.archivedCount).equals(1);
+    });
+
+    test('keeps its cards when the re-opened view is dropped too', () async {
+      final account = _Account(cards: 2);
+      final view = await _opened(account);
+      addTearDown(view.dispose);
+      account.refusingEverythingBut = 'nothing at all';
+
+      _moved(account, 0, 2);
+      await _settled();
+
+      check(view.refusal).isA<Failure_NoSuchView>();
+      check(view.cards.length).equals(2);
+    });
+
+    test('keeps its cards when the core is gone during the re-draw', () async {
+      final account = _Account(cards: 2);
+      final view = await _opened(account);
+      addTearDown(view.dispose);
+      account
+        ..refusingEverythingBut = 'view-2'
+        ..goneOn.add('view-2');
+
+      _moved(account, 0, 2);
+      await _settled();
+
+      check(view.trouble).equals(NotesViewTrouble.coreIsGone);
+      check(view.cards.length).equals(2);
+    });
+
+    test('holds its cards while the re-opened view is counted', () async {
+      final account = _Account(cards: 2);
+      final holding = WithholdingCore(account.core);
+      final view = OpenNotesView(core: holding);
+      addTearDown(view.dispose);
+      await view.open(const ViewSort.manual(), const ViewFilter.notes());
+      account
+        ..refusingEverythingBut = 'view-2'
+        ..rewriteEveryCard();
+      holding.withholds = (command) =>
+          command is Command_ViewCount && command.viewId == 'view-2';
+
+      _moved(account, 0, 2);
+      await _settled();
+
+      check(holding.holding).equals(1);
+      check(
+        view.cards.map((card) => card.title),
+      ).deepEquals(['note-0 v1', 'note-1 v1']);
+
+      holding.release();
+      await _settled();
+      check(
+        view.cards.map((card) => card.title),
+      ).deepEquals(['note-0 v2', 'note-1 v2']);
+    });
+
+    test('is drawn from what the re-opened view answered alone', () async {
+      // Every card reads differently and two are gone: a position the
+      // re-draw did not answer for would still carry the old card.
+      final account = _Account(cards: 5);
+      final view = await _opened(account);
+      addTearDown(view.dispose);
+      account
+        ..refusingEverythingBut = 'view-2'
+        ..holds(cards: 3)
+        ..rewriteEveryCard();
+
+      _moved(account, 4, 5);
+      await _settled();
+
+      check(view.trouble).isNull();
+      check(
+        view.cards.map((card) => card.title),
+      ).deepEquals(['note-0 v2', 'note-1 v2', 'note-2 v2']);
+    });
+
+    test('is drawn again by Try again after its re-draw was refused', () async {
+      final account = _Account(cards: 2);
+      final view = await _opened(account);
+      addTearDown(view.dispose);
+      account
+        ..refusingEverythingBut = 'view-2'
+        ..refusingCountOf['view-2'] = fault;
+      _moved(account, 0, 2);
+      await _settled();
+      account
+        ..refusingCountOf.clear()
+        ..holds(cards: 3)
+        ..rewriteEveryCard();
+
+      await view.retry();
+
+      check(view.trouble).isNull();
+      check(view.refusal).isNull();
+      check(
+        view.cards.map((card) => card.title),
+      ).deepEquals(['note-0 v2', 'note-1 v2', 'note-2 v2']);
+      final opens = account.core.commands.whereType<Command_OpenView>();
+      check(opens.length).equals(2);
+    });
   });
 
   test('a range naming the whole tail redraws from the core', () async {

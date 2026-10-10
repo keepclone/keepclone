@@ -31,6 +31,7 @@ import 'trash_actions.dart';
 import 'trash_view.dart';
 import 'widgets/confirm_empty_trash.dart';
 import 'widgets/notes_drawer.dart';
+import 'widgets/read_refused_banner.dart';
 import 'widgets/selection_app_bar.dart';
 import 'widgets/sort_order_sheet.dart';
 
@@ -963,7 +964,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
       );
     }
     final trouble = _view.trouble;
-    if (trouble != null) {
+    if (trouble != null && _view.cards.isEmpty) {
       return TroublePanel(
         sentence: _sentenceFor(trouble),
         onRetry: () => unawaited(_view.retry()),
@@ -972,6 +973,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     if (!_view.isOpen) {
       return const Center(child: CircularProgressIndicator());
     }
+    final banner = trouble == null ? null : _bannerFor(trouble);
     final trash = _trash;
     if (trash != null) {
       return TrashView(
@@ -981,6 +983,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
         controller: _scroll,
         onTap: _tapped,
         onDeleteForever: _deleteForever,
+        banner: banner,
       );
     }
     if (_view.cards.isEmpty) {
@@ -995,8 +998,16 @@ class _NotesListScreenState extends State<NotesListScreen> {
       onPress: _pressed,
       drag: _sectionDrag,
       runCovered: _runCovered,
+      banner: banner,
     );
   }
+
+  /// A failed read over notes still held: they stay on screen, and this
+  /// says so above them with the panel's sentence and Try again.
+  Widget _bannerFor(NotesViewTrouble trouble) => ReadRefusedBanner(
+    sentence: _sentenceFor(trouble),
+    onRetry: () => unawaited(_view.retry()),
+  );
 
   String _sentenceFor(NotesViewTrouble trouble) => switch (trouble) {
     NotesViewTrouble.coreIsGone => coreIsGone,
@@ -1108,6 +1119,7 @@ class _NotesScrollView extends StatelessWidget {
     required this.onPress,
     required this.drag,
     required this.runCovered,
+    required this.banner,
   });
 
   final OpenNotesView view;
@@ -1123,9 +1135,15 @@ class _NotesScrollView extends StatelessWidget {
   /// Handed to the sync banners, whose routes cover the list.
   final RunCovered runCovered;
 
+  /// What a failed read says above the notes, first in the scroll view
+  /// and over the sync banners: it is about these notes. Null while the
+  /// last read answered.
+  final Widget? banner;
+
   @override
   Widget build(BuildContext context) {
     final cards = view.cards;
+    final banner = this.banner;
     final othersEnd = cards.length - view.archivedCount;
     final pinned = cards.take(view.pinnedCount).toList(growable: false);
     final others = cards.sublist(view.pinnedCount, othersEnd);
@@ -1138,6 +1156,7 @@ class _NotesScrollView extends StatelessWidget {
     return CustomScrollView(
       controller: controller,
       slivers: [
+        if (banner != null) SliverToBoxAdapter(child: banner),
         SyncBanners(runCovered: runCovered),
         if (pinned.isNotEmpty) ...[
           const _SectionHeader('Pinned'),

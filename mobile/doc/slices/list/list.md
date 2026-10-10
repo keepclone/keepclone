@@ -46,7 +46,8 @@ lib/notes/list/
                              planned once and drawn from that plan
   widgets/                   one card, the drawer, the batch bar, the
                              sort sheet, a trashed card's action row,
-                             and the question before Empty trash
+                             the question before Empty trash, and the
+                             banner over notes a failed read kept
   theme/                     the card's own text numbers
 ```
 
@@ -100,7 +101,7 @@ packing, the tile and what a tile reaches;
 sheet; and `colour` through the palette a card is filled from and the
 sheet the batch bar opens. The questions before a trash and before a
 delete forever are the editor's, which asks them too. `shared` through
-the one question, the panel for a read that failed, the shared
-sentences and the dialog a not-built drawer tile answers with, which
-the editor's not-built controls show too. Nothing here names
+the one question, the panel for a read that failed with no notes held,
+the shared sentences and the dialog a not-built drawer tile answers
+with, which the editor's not-built controls show too. Nothing here names
 `package:keepclone_core`, opens a database or reaches a server.

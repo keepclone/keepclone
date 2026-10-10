@@ -7,7 +7,9 @@ import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/notes/labels/labels_screen.dart';
 import 'package:keepclone/notes/list/notes_list_screen.dart';
 import 'package:keepclone/notes/list/widgets/note_card.dart';
+import 'package:keepclone/notes/list/widgets/read_refused_banner.dart';
 import 'package:keepclone/notes/list/widgets/selection_app_bar.dart';
+import 'package:keepclone/shared/trouble_panel.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
@@ -74,6 +76,9 @@ final class _Account {
   /// that happens before a view is ever asked for.
   var refusingSettings = false;
 
+  /// What `ViewCount` is refused with, or null to answer it.
+  Failure? refusingCount;
+
   late final core = FakeCoreClient(
     answering: (command) => switch (command) {
       Command_Settings() when refusingSettings => const Reply.refused(
@@ -96,6 +101,9 @@ final class _Account {
         failure: Failure.internal(message: 'no sort'),
       ),
       Command_OpenView() => Reply.viewOpened(viewId: viewId),
+      Command_ViewCount() when refusingCount != null => Reply.refused(
+        failure: refusingCount!,
+      ),
       Command_ViewCount() => Reply.counted(
         count: cards.length,
         pinnedCount: pinned,
@@ -340,6 +348,87 @@ void main() {
 
     expect(find.text('Pinned'), findsNothing);
     expect(find.text('Others'), findsNothing);
+  });
+
+  group('a read of the list that is refused', () {
+    const fault = Failure.internal(message: 'a row that does not read');
+    const sentence = 'Your notes could not be read. Try again.';
+
+    /// The core says the view moved, and the read that follows is
+    /// refused: what a refresh of a list already drawn meets.
+    Future<void> refusedOnRefresh(WidgetTester tester, _Account account) async {
+      account.refusingCount = fault;
+      account.core.raise(
+        CoreEvent.viewChanged(
+          viewId: account.viewId,
+          from: 0,
+          to: account.cards.length,
+          origin: const Origin.remote(),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('over notes held shows them, and says so above them', (
+      tester,
+    ) async {
+      final account = _Account(cards: [_card('a'), _card('b')]);
+      await _pump(tester, account);
+
+      await refusedOnRefresh(tester, account);
+
+      expect(find.byType(NoteCard), findsNWidgets(2));
+      expect(find.byType(TroublePanel), findsNothing);
+      expect(find.widgetWithText(ReadRefusedBanner, sentence), findsOneWidget);
+      check(
+        tester.getTopLeft(find.byType(ReadRefusedBanner)).dy,
+      ).isLessThan(tester.getTopLeft(find.text('a')).dy);
+    });
+
+    testWidgets('and its Try again draws the list and takes the banner '
+        'down', (tester) async {
+      final account = _Account(cards: [_card('a'), _card('b')]);
+      await _pump(tester, account);
+      await refusedOnRefresh(tester, account);
+      account
+        ..refusingCount = null
+        ..cards = [_card('a'), _card('b'), _card('c')];
+
+      await tester.tap(find.widgetWithText(TextButton, 'Try again'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ReadRefusedBanner), findsNothing);
+      expect(find.byType(NoteCard), findsNWidgets(3));
+    });
+
+    testWidgets('with nothing held shows the panel, and not the empty '
+        'account', (tester) async {
+      final account = _Account(cards: [_card('a')])..refusingCount = fault;
+
+      await _pump(tester, account);
+
+      expect(find.widgetWithText(TroublePanel, sentence), findsOneWidget);
+      expect(find.byType(ReadRefusedBanner), findsNothing);
+      expect(find.text('No notes yet'), findsNothing);
+    });
+
+    testWidgets('names its Try again for a screen reader, and fits at '
+        'font scale 2', (tester) async {
+      final semantics = tester.ensureSemantics();
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final account = _Account(cards: [_card('a'), _card('b')]);
+      await _pump(tester, account);
+
+      await refusedOnRefresh(tester, account);
+
+      check(tester.takeException()).isNull();
+      expect(
+        tester.getSemantics(find.widgetWithText(TextButton, 'Try again')),
+        isSemantics(label: 'Try again', isButton: true, hasTapAction: true),
+      );
+      semantics.dispose();
+    });
   });
 
   testWidgets('settings that would not answer leave no view asked for', (

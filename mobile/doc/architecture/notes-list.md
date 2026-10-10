@@ -64,9 +64,12 @@ that are not there. The count is the only statement of a view's length.
 **`NoSuchView` is not shown to anybody.** It means the core no longer
 holds this view — a second `Command.start`, or a hot restart against a
 live core — and a dropped view and a hand-closed one answer alike, so
-there is one path: open a view again, redraw from scratch. The pass that
-follows a re-open may not re-open again, which is what stops a core that
-keeps answering `NoSuchView` from being asked forever.
+there is one path: open a view again and redraw the whole of it. The
+cards held are kept until that redraw has answered: it asks for every
+position, so what the re-opened view answers replaces them, and a
+redraw that is refused or finds the core gone leaves them as they were.
+The pass that follows a re-open may not re-open again, which is what
+stops a core that keeps answering `NoSuchView` from being asked forever.
 
 **There is no reaper and no timeout.** A screen that never closes its
 view leaks a projection per navigation, so `dispose` closes it exactly
@@ -101,6 +104,34 @@ So `_drain` sets the field to a `Completer`'s future before the loop,
 and clears it in the `finally` with no `await` between the loop's last
 check and the clear. A test covers each shape: a change raised as a
 draw lands, and a resume with nothing to draw.
+
+## A failed read leaves the notes on screen
+
+A read of the view that is refused, or that finds the core gone, sets
+the view's trouble and takes no card away. What the screen shows
+depends on whether any are held:
+
+| Cards held | The list or the trash shows |
+| --- | --- |
+| some | the cards, with `ReadRefusedBanner` first in the scroll view: the sentence and Try again |
+| none | `TroublePanel` in place of the list: the sentence and Try again |
+
+Keep never takes notes off screen because a refresh failed, and the
+notes already read are still the person's; the banner says the list may
+be out of date. The screen cannot tell a refresh from a recovery after
+`NoSuchView`, so every refused read is answered the same way. The
+sentence is the one the panel says, and Try again is the view's
+`retry` in both.
+
+The banner has the sync banners' place and look — a `MaterialBanner`
+on `errorContainer`, scrolling away with the notes — and stands above
+them, since it is about these notes. It is the list's own widget, not
+one of `SyncBanners`: that sliver is sync's port. In the trash it
+stands above the window line.
+
+While the banner is up, the cards can be selected and acted on as
+usual. Each action is its own command, and a refusal of one says its
+own sentence.
 
 ## The list pauses while another route is on top
 

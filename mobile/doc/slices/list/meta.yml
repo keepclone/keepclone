@@ -97,10 +97,10 @@ may_depend_on:
       - mobile/lib/shared/**
     why: >
       Emptying the trash asks through the one `confirmStep`, the list
-      shows the one panel when its view or its settings could not be
-      read, and a core that did not answer, a device signed out or a
-      delete forever refused over an unread change is said in the
-      shared words. The drawer's not-built tile answers with the dialog
+      shows the one panel when its settings, or its view with no notes
+      held, could not be read, and a core that did not answer, a device
+      signed out or a delete forever refused over an unread change is
+      said in the shared words. The drawer's not-built tile answers with the dialog
       the editor's not-built controls show too.
 
 approved_exceptions: []

@@ -12,10 +12,13 @@ final _logger = Logger('OpenNotesView');
 
 /// Why the list could not be drawn, as far as a screen needs to know.
 ///
-/// Three cases and no fourth, because a screen writes one sentence per
+/// Two cases and no third, because a screen writes one sentence per
 /// case and nothing the core answered is ever rendered. `NoSuchView` is
 /// not among them: the view is re-opened and the person is shown
 /// nothing.
+///
+/// A trouble never takes the cards away: the [OpenNotesView.cards] last
+/// drawn stay held, for a screen to keep showing under its sentence.
 enum NotesViewTrouble {
   /// The core would not open or read the view, and said why. The
   /// [OpenNotesView.refusal] carries the reason for a screen to switch
@@ -460,6 +463,11 @@ class OpenNotesView extends ChangeNotifier {
   /// longer holds this view — a second `Start`, or a hot restart against
   /// a live core — and there is one path for it because a dropped view
   /// and a hand-closed one answer alike.
+  ///
+  /// The cards and both section ends are kept until the re-opened view
+  /// has answered. Its redraw asks for the whole view, so every position
+  /// it answers for replaces what is held; a recovery that is refused,
+  /// or finds the core gone, leaves the person the notes they had.
   Future<void> _recoverFrom(
     Failure failure,
     String id, {
@@ -491,9 +499,6 @@ class OpenNotesView extends ChangeNotifier {
       return;
     }
     _viewId = reopened;
-    _cards = const [];
-    _pinnedCount = 0;
-    _archiveStart = 0;
     await _redraw(const ChangedRange(0, _beyondAnyLength), mayReopen: false);
   }
 

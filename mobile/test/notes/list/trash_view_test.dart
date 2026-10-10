@@ -8,8 +8,10 @@ import 'package:keepclone/notes/editor/note_editor_screen.dart';
 import 'package:keepclone/notes/list/notes_list_screen.dart';
 import 'package:keepclone/notes/list/trash_view.dart';
 import 'package:keepclone/notes/list/widgets/note_card.dart';
+import 'package:keepclone/notes/list/widgets/read_refused_banner.dart';
 import 'package:keepclone/notes/list/widgets/selection_app_bar.dart';
 import 'package:keepclone/notes/list/widgets/trash_card_actions.dart';
+import 'package:keepclone/shared/trouble_panel.dart';
 
 import '../../support/fake_core_client.dart';
 import '../../support/withholding_core.dart';
@@ -84,6 +86,10 @@ final class _Trash {
   /// Notes this device holds a newer row of that it cannot read yet.
   final heldUnread = <String>{};
 
+  /// What `ViewCount` of a trash view is refused with, or null to answer
+  /// it. Every other view is counted, so the list opens before.
+  Failure? refusingTrashCount;
+
   var _opened = 0;
   final filters = <String, ViewFilter>{};
   final closed = <String>[];
@@ -116,6 +122,10 @@ final class _Trash {
     Command_TrashWindow() => Reply.trashWindow(days: windowDays),
     Command_OpenView(:final filter) => _open(filter),
     Command_CloseView(:final viewId) => _close(viewId),
+    Command_ViewCount(:final viewId)
+        when refusingTrashCount != null &&
+            filters[viewId] is ViewFilter_Trash =>
+      Reply.refused(failure: refusingTrashCount!),
     Command_ViewCount(:final viewId) => Reply.counted(
       count: _in(filters[viewId]!).length,
       pinnedCount: pinnedCount,
@@ -418,6 +428,55 @@ void main() {
       await tester.pumpAndSettle();
 
       check(tester.takeException()).isNull();
+    });
+
+    testWidgets('a read refused over cards held shows them, and says so '
+        'above the window line until Try again draws it', (tester) async {
+      const sentence = 'The trash could not be read. Try again.';
+      final trash = _Trash([_Note('a'), _Note('b')]);
+      await _pump(tester, trash.core);
+      trash.refusingTrashCount = const Failure.internal(message: 'core-words');
+
+      trash.core.raise(
+        CoreEvent.viewChanged(
+          viewId: trash.viewId,
+          from: 0,
+          to: 2,
+          origin: const Origin.remote(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteCard), findsNWidgets(2));
+      expect(find.byType(TroublePanel), findsNothing);
+      expect(find.widgetWithText(ReadRefusedBanner, sentence), findsOneWidget);
+      check(
+        tester.getTopLeft(find.byType(ReadRefusedBanner)).dy,
+      ).isLessThan(tester.getTopLeft(find.textContaining('deleted after')).dy);
+
+      trash.refusingTrashCount = null;
+      await tester.tap(find.widgetWithText(TextButton, 'Try again'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReadRefusedBanner), findsNothing);
+      expect(find.byType(NoteCard), findsNWidgets(2));
+    });
+
+    testWidgets('a read refused with nothing held shows the panel, and not '
+        'an empty trash', (tester) async {
+      final trash = _Trash([_Note('a')])
+        ..refusingTrashCount = const Failure.internal(message: 'core-words');
+
+      await _pump(tester, trash.core);
+
+      expect(
+        find.widgetWithText(
+          TroublePanel,
+          'The trash could not be read. Try again.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(ReadRefusedBanner), findsNothing);
+      expect(find.text('Nothing in Trash'), findsNothing);
     });
 
     testWidgets('a window refused after the screen went touches nothing', (
