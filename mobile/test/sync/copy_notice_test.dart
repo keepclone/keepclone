@@ -1361,6 +1361,45 @@ void main() {
       });
     }
   });
+
+  group('the world answers as the core does', () {
+    test('a Trash of a note it does not hold is refused NoSuchNote', () async {
+      final world = _World(notes: {'note-1': aNote()});
+
+      final answer = await world.core
+          .send(const Command.trash(noteId: 'note-2'))
+          .reply;
+
+      check(answer).equals(
+        const Reply.refused(failure: Failure.noSuchNote(noteId: 'note-2')),
+      );
+    });
+
+    test('a CloseNote of any note is Done, open or not, held or not', () async {
+      final world = _World(notes: {'note-1': aNote()});
+
+      final answers = [
+        for (final noteId in const ['note-1', 'note-2'])
+          await world.core.send(Command.closeNote(noteId: noteId)).reply,
+      ];
+
+      check(answers).deepEquals([const Reply.done(), const Reply.done()]);
+    });
+
+    test('a read after its CloseNote is refused NoteNotOpen', () async {
+      final world = _World(notes: {'note-1': aNote()});
+      await world.core.send(const Command.openNote(noteId: 'note-1')).reply;
+      await world.core.send(const Command.closeNote(noteId: 'note-1')).reply;
+
+      final answer = await world.core
+          .send(const Command.note(noteId: 'note-1'))
+          .reply;
+
+      check(answer).equals(
+        const Reply.refused(failure: Failure.noteNotOpen(noteId: 'note-1')),
+      );
+    });
+  });
 }
 
 /// A Galaxy S23 (1080 × 2340 px at 2.625) drawn edge to edge, as
@@ -1513,7 +1552,6 @@ final class _World {
   /// The notes the core will not answer for at all — not "no such
   /// note", which is a different fact and a different screen.
   final Set<String> unreadable;
-  final _open = <String>{};
 
   late final FakeCoreClient core = FakeCoreClient(
     answering: (command) => switch (command) {
@@ -1531,6 +1569,7 @@ final class _World {
       Command_KeepCopyContent(:final copyId) => _keepCopy(copyId),
       Command_KeepNote(:final copyId) => _keepNote(copyId),
       Command_Restore(:final noteId) => _restore(noteId),
+      Command_Trash(:final noteId) => _trash(noteId),
       _ => const Reply.done(),
     },
   );
@@ -1550,13 +1589,14 @@ final class _World {
     if (!notes.containsKey(noteId)) {
       return Reply.refused(failure: Failure.noSuchNote(noteId: noteId));
     }
-    _open.add(noteId);
     return const Reply.done();
   }
 
+  /// The shared fake has already refused a read of a note no session
+  /// holds; this refuses one whose note went since it was opened.
   Reply _read(String noteId) {
     final note = notes[noteId];
-    if (note == null || !_open.contains(noteId)) {
+    if (note == null) {
       return Reply.refused(failure: Failure.noteNotOpen(noteId: noteId));
     }
     return Reply.noteRead(note: note);
@@ -1631,6 +1671,15 @@ final class _World {
       return Reply.refused(failure: Failure.noSuchNote(noteId: noteId));
     }
     notes[noteId] = _outOfTheTrash(note);
+    return const Reply.done();
+  }
+
+  /// Refused for a note the core does not hold, as `notes.rs` `trash`
+  /// refuses it; taken for any other, open or not.
+  Reply _trash(String noteId) {
+    if (!notes.containsKey(noteId)) {
+      return Reply.refused(failure: Failure.noSuchNote(noteId: noteId));
+    }
     return const Reply.done();
   }
 

@@ -116,6 +116,29 @@ every later command, and the fake uses the name itself, since on that
 side nothing but consistency matters. A hole spelled twice is one value:
 a checklist's context row and its line's unchecked row share theirs.
 
+## The shared fake refuses a read of a note no session holds
+
+```yaml
+trap:
+  binds:
+    - mobile/test/support/fake_core_client.dart
+```
+
+The core refuses `Command::Note` with `NoteNotOpen` unless a session
+holds the note (`application/editor.rs` `read_note`). So does
+`FakeCoreClient`, before it asks the test's answer: a session is held
+from an `OpenNote` answered `Done` until a `CloseNote` of that note,
+however the close was answered, or any `Start`. A test that sends a
+read with no `OpenNote` before it gets the refusal, whatever its own
+answer says.
+
+Why the rule lives in the shared fake and not in each test's answer: a
+fake that answers any read passes an editor that reads after its close.
+On the device that editor keeps every empty new note, and "Empty note
+discarded" never shows. A rule each fake opts into is forgotten by the
+next fake. A replayed walk is not checked, since its answers are the
+core's own.
+
 ## The interface has two members, and everything typed is an extension
 
 `CoreClient` is a `Stream<CoreEvent>` and a `Sent send(Command)`. A

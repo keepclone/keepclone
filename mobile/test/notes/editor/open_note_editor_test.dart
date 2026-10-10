@@ -3075,6 +3075,26 @@ void main() {
       await _leave(editor);
     });
   });
+
+  test('the fake refuses a Trash, Restore or DeleteForever naming another '
+      'note, as the core does', () async {
+    final core = _Core()..trashedAt = 1;
+    const other = 'note-2';
+
+    final answers = [
+      for (final command in const [
+        Command.trash(noteId: other),
+        Command.restore(noteId: other),
+        Command.deleteForever(noteId: other),
+      ])
+        await core.client.send(command).reply,
+    ];
+
+    check(answers).deepEquals([
+      for (var i = 0; i < 3; i++)
+        const Reply.refused(failure: Failure.noSuchNote(noteId: other)),
+    ]);
+  });
 }
 
 /// A refusal no read cures: a record that would not read.
@@ -3603,6 +3623,11 @@ final class _Core {
             attachments: attachments,
           ),
         );
+      case Command_Trash(:final noteId) ||
+              Command_Restore(:final noteId) ||
+              Command_DeleteForever(:final noteId)
+          when noteId != _noteId:
+        return Reply.refused(failure: Failure.noSuchNote(noteId: noteId));
       case Command_Restore():
         trashedAt = null;
         return const Reply.done();

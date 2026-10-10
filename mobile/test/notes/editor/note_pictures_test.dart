@@ -159,6 +159,10 @@ final class _Note {
     ),
     Command_Edit(:final operation) => _edit(operation),
     Command_TrashWindow() => const Reply.trashWindow(days: 7),
+    Command_Trash(:final noteId) ||
+    Command_Restore(:final noteId) ||
+    Command_DeleteForever(:final noteId) when noteId != _noteId =>
+      Reply.refused(failure: Failure.noSuchNote(noteId: noteId)),
     Command_Trash() => _trashing(1),
     Command_Restore() => _trashing(null),
     Command_HoldCaret() => const Reply.caretHeld(anchorId: 1),
@@ -1433,5 +1437,25 @@ void main() {
       check(record.error).identicalTo(thrown);
       check(record.stackTrace).isNotNull();
     });
+  });
+
+  test('the fake refuses a Trash, Restore or DeleteForever naming another '
+      'note, as the core does', () async {
+    final note = _Note(trashedAt: 1);
+    const other = 'note-2';
+
+    final answers = [
+      for (final command in const [
+        Command.trash(noteId: other),
+        Command.restore(noteId: other),
+        Command.deleteForever(noteId: other),
+      ])
+        await note.client.send(command).reply,
+    ];
+
+    check(answers).deepEquals([
+      for (var i = 0; i < 3; i++)
+        const Reply.refused(failure: Failure.noSuchNote(noteId: other)),
+    ]);
   });
 }

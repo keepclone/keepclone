@@ -14,6 +14,7 @@ import 'package:keepclone/shared/trouble_panel.dart';
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
 import '../../support/withholding_core.dart';
+import '../editor/note_fixture.dart';
 
 /// A phone-sized window, so two columns are narrow and a handful of
 /// cards runs past the bottom.
@@ -113,6 +114,7 @@ final class _Account {
         cards: cards.skip(offset).take(count).toList(growable: false),
       ),
       Command_CreateNote() => const Reply.noteCreated(noteId: 'made-1'),
+      Command_Note() => Reply.noteRead(note: noteSaying('')),
       Command_Labels() => Reply.labels(labels: labels),
       Command_RenameLabel(:final labelId, :final name) => _rename(
         labelId,
@@ -776,6 +778,7 @@ void main() {
       account.core.commands.whereType<Command_CreateNote>().length,
     ).equals(1);
     expect(find.text('No notes yet'), findsNothing);
+    expect(find.text('Title'), findsOneWidget);
   });
 
   testWidgets('the list asks for nothing while a route is on top of it', (

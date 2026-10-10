@@ -597,7 +597,8 @@ a read sent after CloseNote:
   is refused NoteNotOpen (editor.rs read_note, through absorb_unseen).
   Read then, every empty new note would be kept and "Empty note
   discarded" would never show. A fake that answers any read hides it,
-  so the editor's fakes refuse a read once CloseNote was sent.
+  so the shared FakeCoreClient refuses a read of a note no session
+  holds (doc/slices/core/core.md).
 ```
 
 So `leave()`, for a new note with no words, marks the screen as

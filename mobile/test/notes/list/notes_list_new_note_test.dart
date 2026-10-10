@@ -119,6 +119,11 @@ final class _Keep {
     Command_AddLabel(:final noteId, :final labelId) => _label(noteId, labelId),
     Command_Note() => _read(),
     Command_Edit() => _write(),
+    Command_Trash(:final noteId) ||
+    Command_Restore(:final noteId) ||
+    Command_DeleteForever(:final noteId) when !_holds(noteId) => Reply.refused(
+      failure: Failure.noSuchNote(noteId: noteId),
+    ),
     Command_Trash() => _trash(),
     _ => const Reply.done(),
   };
@@ -172,6 +177,10 @@ final class _Keep {
       canRedo: false,
     );
   }
+
+  /// Whether this core holds [noteId]: only the one note, once made. The
+  /// core refuses a note-naming command for any other `NoSuchNote`.
+  bool _holds(String noteId) => noteId == _made && _created;
 
   Reply _trash() {
     _trashed = true;
@@ -513,5 +522,26 @@ void main() {
       check(keep.commands.whereType<Command_CreateNote>()).length.equals(2);
       expect(_editors, findsOneWidget);
     });
+  });
+
+  test('the fake refuses a Trash, Restore or DeleteForever naming a note '
+      'it does not hold, as the core does', () async {
+    final keep = _Keep();
+    await keep.core.send(const Command.createNote()).reply;
+    const other = 'note-2';
+
+    final answers = [
+      for (final command in const [
+        Command.trash(noteId: other),
+        Command.restore(noteId: other),
+        Command.deleteForever(noteId: other),
+      ])
+        await keep.core.send(command).reply,
+    ];
+
+    check(answers).deepEquals([
+      for (var i = 0; i < 3; i++)
+        const Reply.refused(failure: Failure.noSuchNote(noteId: other)),
+    ]);
   });
 }

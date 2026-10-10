@@ -206,8 +206,12 @@ fn run(shell: &mut Shell, note_id: &str, operation: Operation) -> Reply {
 }
 
 /// The view the core holds, which is the one a shell drawing the note as
-/// it stands computes against. A note no session holds answers 0, so a
-/// test arranging a refusal still gets the refusal it arranged.
+/// it stands computes against. The core refuses the read of a note no
+/// session holds, whether or not the note exists (`NoteNotOpen`); it is
+/// this helper, not the core, that answers 0 for any refusal. That is
+/// what a test arranging a refusal of its operation wants: the
+/// operation goes out with view 0 and meets the refusal the test
+/// arranged, rather than a panic here.
 fn current_view(shell: &mut Shell, note_id: &str) -> u32 {
     let command = Command::Note {
         note_id: note_id.to_owned(),

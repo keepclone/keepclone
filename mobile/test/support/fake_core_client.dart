@@ -15,6 +15,16 @@ import 'golden_path.dart';
 /// It implements the two members [CoreClient] has. Everything typed is
 /// an extension over that interface, so the typed surface a screen calls
 /// is the same code here as over the bridge.
+///
+/// **A read of a note no session holds is refused `NoteNotOpen`**,
+/// before the test's answer is asked, as the core refuses it
+/// (`application/editor.rs` `read_note`). A session is held from an
+/// `OpenNote` answered `Done` until a `CloseNote` of that note, however
+/// that close was answered, or any `Start`, which closes every session.
+/// A fake that answered any read would pass an editor that reads after
+/// its close, where the device keeps every empty new note and never
+/// says "Empty note discarded". A replayed walk is not checked: its
+/// answers are the core's own.
 final class FakeCoreClient implements CoreClient {
   FakeCoreClient({Reply Function(Command command)? answering})
     : _answer = answering ?? plainly,
@@ -38,6 +48,9 @@ final class FakeCoreClient implements CoreClient {
   var _step = 0;
   final _raised = StreamController<CoreEvent>.broadcast();
 
+  /// The notes a session holds open, as the core keeps them.
+  final Set<String> _held = {};
+
   /// Every command this client was sent, in order.
   final List<Command> commands = [];
 
@@ -60,7 +73,7 @@ final class FakeCoreClient implements CoreClient {
     final commandId = commands.length + 1;
     commands.add(command);
     commandIds.add(commandId);
-    final answer = _script == null ? _answer(command) : _replay(command);
+    final answer = _script == null ? _answered(command) : _replay(command);
     for (final event in raisesNext) {
       _raised.add(event);
     }
@@ -68,6 +81,28 @@ final class FakeCoreClient implements CoreClient {
     final reply = Future.value(answer);
     _raiseOnceAnswered(reply);
     return Sent(commandId, reply);
+  }
+
+  /// The test's answer to [command], under the core's session rule.
+  Reply _answered(Command command) {
+    if (command case Command_Note(:final noteId) when !_held.contains(noteId)) {
+      return Reply.refused(failure: Failure.noteNotOpen(noteId: noteId));
+    }
+    final answer = _answer(command);
+    _keepSessions(command, answer);
+    return answer;
+  }
+
+  void _keepSessions(Command command, Reply answer) {
+    switch (command) {
+      case Command_OpenNote(:final noteId) when answer is Reply_Done:
+        _held.add(noteId);
+      case Command_CloseNote(:final noteId):
+        _held.remove(noteId);
+      case Command_Start():
+        _held.clear();
+      default:
+    }
   }
 
   /// Raises what waits for the reply on a turn of the event loop after

@@ -2019,6 +2019,39 @@ void main() {
 
     expect(find.text('This is not built yet.'), findsOneWidget);
   });
+
+  group('the fake refuses as the core does', () {
+    test('a Trash, Restore or DeleteForever naming another note', () async {
+      final note = _Note(body: 'milk', trashedAt: 1);
+      const other = 'note-2';
+
+      final answers = [
+        for (final command in const [
+          Command.trash(noteId: other),
+          Command.restore(noteId: other),
+          Command.deleteForever(noteId: other),
+        ])
+          await note.client.send(command).reply,
+      ];
+
+      check(answers).deepEquals([
+        for (var i = 0; i < 3; i++)
+          const Reply.refused(failure: Failure.noSuchNote(noteId: other)),
+      ]);
+    });
+
+    test('a DeleteForever of its note outside the trash', () async {
+      final note = _Note(body: 'milk');
+
+      final answer = await note.client
+          .send(const Command.deleteForever(noteId: _noteId))
+          .reply;
+
+      check(answer).equals(
+        const Reply.refused(failure: Failure.noteNotInTrash(noteId: _noteId)),
+      );
+    });
+  });
 }
 
 // -------------------------------------------------------------------
@@ -2527,6 +2560,10 @@ final class _Note {
       failure: Failure.noteNotOpen(noteId: _noteId),
     ),
     Command_Note() => _read(),
+    Command_Trash(:final noteId) ||
+    Command_Restore(:final noteId) ||
+    Command_DeleteForever(:final noteId) when noteId != _noteId =>
+      Reply.refused(failure: Failure.noSuchNote(noteId: noteId)),
     Command_Trash() => switch (refusesTrash) {
       final refusal? => Reply.refused(failure: refusal),
       null => const Reply.done(),
@@ -2537,6 +2574,9 @@ final class _Note {
     },
     Command_DeleteForever() => switch (refusesDeleteForever) {
       final refusal? => Reply.refused(failure: refusal),
+      null when trashedAt == null => const Reply.refused(
+        failure: Failure.noteNotInTrash(noteId: _noteId),
+      ),
       null => const Reply.done(),
     },
     Command_Edit() => _edited(),
