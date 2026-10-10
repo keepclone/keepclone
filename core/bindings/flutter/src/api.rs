@@ -485,7 +485,10 @@ impl From<keepclone_core::CryptoError> for CoreCryptoError {
 }
 
 /// Why the database refused. The browser-only variants of the facade's
-/// enum cannot occur on this side of the bridge and fold into `Database`.
+/// enum cannot occur on this side of the bridge and fold into `Database`,
+/// as a full device does: the shell offers nothing different for it on
+/// opening, and the message says it. The sync status is where a full
+/// device is named.
 #[derive(Debug)]
 pub struct CoreStorageError {
     pub kind: CoreStorageErrorKind,
@@ -521,9 +524,10 @@ impl From<keepclone_core::StorageError> for CoreStorageError {
             Inner::JournalModeRefused { .. } => {
                 CoreStorageErrorKind::JournalModeRefused
             }
-            Inner::Database(_) | Inner::VfsNotInstalled | Inner::Vfs(_) => {
-                CoreStorageErrorKind::Database
-            }
+            Inner::Database(_)
+            | Inner::DeviceFull
+            | Inner::VfsNotInstalled
+            | Inner::Vfs(_) => CoreStorageErrorKind::Database,
         };
         Self {
             kind,

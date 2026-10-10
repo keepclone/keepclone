@@ -1467,6 +1467,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AtRisk dco_decode_at_risk(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AtRisk.values[raw as int];
+  }
+
+  @protected
   bool dco_decode_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as bool;
@@ -1481,6 +1487,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
       raw,
     );
+  }
+
+  @protected
+  AtRisk dco_decode_box_autoadd_at_risk(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_at_risk(raw);
   }
 
   @protected
@@ -2678,6 +2690,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AtRisk? dco_decode_opt_box_autoadd_at_risk(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_at_risk(raw);
+  }
+
+  @protected
   CardCopyNotice? dco_decode_opt_box_autoadd_card_copy_notice(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_card_copy_notice(raw);
@@ -2998,14 +3016,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Schedule dco_decode_schedule(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return Schedule(
       nextPassAt: dco_decode_opt_box_autoadd_i_64(arr[0]),
       passInFlight: dco_decode_bool(arr[1]),
       nextTransferAt: dco_decode_opt_box_autoadd_i_64(arr[2]),
       nextStatusChangeAt: dco_decode_opt_box_autoadd_i_64(arr[3]),
       nextTrashDueAt: dco_decode_opt_box_autoadd_i_64(arr[4]),
+      lastTriedAt: dco_decode_opt_box_autoadd_i_64(arr[5]),
     );
   }
 
@@ -3072,8 +3091,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Status dco_decode_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 25)
-      throw Exception('unexpected arr length: expect 25 but see ${arr.length}');
+    if (arr.length != 28)
+      throw Exception('unexpected arr length: expect 28 but see ${arr.length}');
     return Status(
       activity: dco_decode_activity(arr[0]),
       health: dco_decode_health(arr[1]),
@@ -3092,16 +3111,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       notesWithPicturesOwed: dco_decode_list_String(arr[12]),
       hasUndeliveredWork: dco_decode_bool(arr[13]),
       lastSyncedAt: dco_decode_opt_box_autoadd_i_64(arr[14]),
-      isStale: dco_decode_bool(arr[15]),
-      isStuck: dco_decode_bool(arr[16]),
-      lastAttemptFailed: dco_decode_bool(arr[17]),
-      isOffline: dco_decode_bool(arr[18]),
-      attachmentsNotOnDevice: dco_decode_u_32(arr[19]),
-      notesWithPicturesNotOnDevice: dco_decode_list_String(arr[20]),
-      stalledPictures: dco_decode_list_String(arr[21]),
-      lastStallAt: dco_decode_opt_box_autoadd_i_64(arr[22]),
-      notesWithPicturesNotStored: dco_decode_list_String(arr[23]),
-      trashedNotesWithPicturesNotStored: dco_decode_list_String(arr[24]),
+      lastSuccessfulSyncAt: dco_decode_opt_box_autoadd_i_64(arr[15]),
+      isStale: dco_decode_bool(arr[16]),
+      isStuck: dco_decode_bool(arr[17]),
+      lastAttemptFailed: dco_decode_bool(arr[18]),
+      lastPullFailed: dco_decode_bool(arr[19]),
+      atRisk: dco_decode_opt_box_autoadd_at_risk(arr[20]),
+      isOffline: dco_decode_bool(arr[21]),
+      attachmentsNotOnDevice: dco_decode_u_32(arr[22]),
+      notesWithPicturesNotOnDevice: dco_decode_list_String(arr[23]),
+      stalledPictures: dco_decode_list_String(arr[24]),
+      lastStallAt: dco_decode_opt_box_autoadd_i_64(arr[25]),
+      notesWithPicturesNotStored: dco_decode_list_String(arr[26]),
+      trashedNotesWithPicturesNotStored: dco_decode_list_String(arr[27]),
     );
   }
 
@@ -3353,6 +3375,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AtRisk sse_decode_at_risk(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return AtRisk.values[inner];
+  }
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint8() != 0;
@@ -3367,6 +3396,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return (sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
       deserializer,
     ));
+  }
+
+  @protected
+  AtRisk sse_decode_box_autoadd_at_risk(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_at_risk(deserializer));
   }
 
   @protected
@@ -4789,6 +4824,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AtRisk? sse_decode_opt_box_autoadd_at_risk(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_at_risk(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   CardCopyNotice? sse_decode_opt_box_autoadd_card_copy_notice(
     SseDeserializer deserializer,
   ) {
@@ -5206,12 +5252,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_nextTransferAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_nextStatusChangeAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_nextTrashDueAt = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_lastTriedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     return Schedule(
       nextPassAt: var_nextPassAt,
       passInFlight: var_passInFlight,
       nextTransferAt: var_nextTransferAt,
       nextStatusChangeAt: var_nextStatusChangeAt,
       nextTrashDueAt: var_nextTrashDueAt,
+      lastTriedAt: var_lastTriedAt,
     );
   }
 
@@ -5291,9 +5339,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_notesWithPicturesOwed = sse_decode_list_String(deserializer);
     var var_hasUndeliveredWork = sse_decode_bool(deserializer);
     var var_lastSyncedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_lastSuccessfulSyncAt = sse_decode_opt_box_autoadd_i_64(
+      deserializer,
+    );
     var var_isStale = sse_decode_bool(deserializer);
     var var_isStuck = sse_decode_bool(deserializer);
     var var_lastAttemptFailed = sse_decode_bool(deserializer);
+    var var_lastPullFailed = sse_decode_bool(deserializer);
+    var var_atRisk = sse_decode_opt_box_autoadd_at_risk(deserializer);
     var var_isOffline = sse_decode_bool(deserializer);
     var var_attachmentsNotOnDevice = sse_decode_u_32(deserializer);
     var var_notesWithPicturesNotOnDevice = sse_decode_list_String(deserializer);
@@ -5319,9 +5372,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       notesWithPicturesOwed: var_notesWithPicturesOwed,
       hasUndeliveredWork: var_hasUndeliveredWork,
       lastSyncedAt: var_lastSyncedAt,
+      lastSuccessfulSyncAt: var_lastSuccessfulSyncAt,
       isStale: var_isStale,
       isStuck: var_isStuck,
       lastAttemptFailed: var_lastAttemptFailed,
+      lastPullFailed: var_lastPullFailed,
+      atRisk: var_atRisk,
       isOffline: var_isOffline,
       attachmentsNotOnDevice: var_attachmentsNotOnDevice,
       notesWithPicturesNotOnDevice: var_notesWithPicturesNotOnDevice,
@@ -5650,6 +5706,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_at_risk(AtRisk self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint8(self ? 1 : 0);
@@ -5666,6 +5728,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self,
       serializer,
     );
+  }
+
+  @protected
+  void sse_encode_box_autoadd_at_risk(AtRisk self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_at_risk(self, serializer);
   }
 
   @protected
@@ -7001,6 +7069,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_at_risk(
+    AtRisk? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_at_risk(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_card_copy_notice(
     CardCopyNotice? self,
     SseSerializer serializer,
@@ -7380,6 +7461,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_i_64(self.nextTransferAt, serializer);
     sse_encode_opt_box_autoadd_i_64(self.nextStatusChangeAt, serializer);
     sse_encode_opt_box_autoadd_i_64(self.nextTrashDueAt, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.lastTriedAt, serializer);
   }
 
   @protected
@@ -7448,9 +7530,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.notesWithPicturesOwed, serializer);
     sse_encode_bool(self.hasUndeliveredWork, serializer);
     sse_encode_opt_box_autoadd_i_64(self.lastSyncedAt, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.lastSuccessfulSyncAt, serializer);
     sse_encode_bool(self.isStale, serializer);
     sse_encode_bool(self.isStuck, serializer);
     sse_encode_bool(self.lastAttemptFailed, serializer);
+    sse_encode_bool(self.lastPullFailed, serializer);
+    sse_encode_opt_box_autoadd_at_risk(self.atRisk, serializer);
     sse_encode_bool(self.isOffline, serializer);
     sse_encode_u_32(self.attachmentsNotOnDevice, serializer);
     sse_encode_list_String(self.notesWithPicturesNotOnDevice, serializer);

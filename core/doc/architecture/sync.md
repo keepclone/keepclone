@@ -334,11 +334,13 @@ axis or the question "is everything here delivered". So the engine
 observes, without deciding anything:
 
 ```yaml
-last_pass_moved() -> PassMoved { received, sent }:
+last_pass_moved() -> PassMoved { received, sent, drained }:
   cleared at the top of a pass and of the exit flush, so a pass that
   never reached the server answers zero. `received` counts work this
   device did not write — a row carrying one of our own change ids is an
-  echo and is not counted
+  echo and is not counted. `drained` is set where the pull writes
+  `last_pull_at`: false for a pass that ended before its pull read the
+  log to its end, and for an exit flush that skipped its pull
 last_transfer_moved() -> TransferMoved:
   { uploaded, refused, rejected, downloaded } — the transfer pass's
   own, by address: cleared at its top and written as each row commits,

@@ -4,8 +4,9 @@
 /// place that knows which field carries which:
 ///
 /// ```yaml
-/// Unix millis:      Status.lastSyncedAt, Status.lastStallAt, and the
-///                   four instants on Schedule
+/// Unix millis:      Status.lastSyncedAt, Status.lastSuccessfulSyncAt,
+///                   Status.lastStallAt, and the five instants on
+///                   Schedule
 /// Unix seconds:     Note.updatedAt, Note.trashedAt
 /// the server's text: Device.createdAt, Device.lastSeenAt,
 ///                   ApiKey.createdAt, ApiKey.lastUsedAt
@@ -31,6 +32,7 @@ import 'core_bindings.dart';
 /// The status's instants, in Unix millis.
 extension StatusTimes on Status {
   DateTime? get lastSyncedTime => _fromMillis(lastSyncedAt);
+  DateTime? get lastSuccessfulSyncTime => _fromMillis(lastSuccessfulSyncAt);
   DateTime? get lastStallTime => _fromMillis(lastStallAt);
 }
 
@@ -40,6 +42,7 @@ extension ScheduleTimes on Schedule {
   DateTime? get nextTransferTime => _fromMillis(nextTransferAt);
   DateTime? get nextStatusChangeTime => _fromMillis(nextStatusChangeAt);
   DateTime? get nextTrashDueTime => _fromMillis(nextTrashDueAt);
+  DateTime? get lastTriedTime => _fromMillis(lastTriedAt);
 }
 
 /// A note's stamps, in Unix seconds.

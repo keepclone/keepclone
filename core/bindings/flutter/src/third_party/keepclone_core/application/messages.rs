@@ -72,6 +72,9 @@ pub enum Severity {}
 pub enum Remedy {}
 
 #[frb(non_opaque)]
+pub enum AtRisk {}
+
+#[frb(non_opaque)]
 pub enum AccountState {}
 
 #[frb(non_opaque)]

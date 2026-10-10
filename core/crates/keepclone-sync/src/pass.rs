@@ -740,6 +740,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         })?;
         self.own_sequences.retain(|seq| *seq > cursor);
         self.pulled_to_end = true;
+        self.pass_moved.drained = true;
         Ok(())
     }
 }

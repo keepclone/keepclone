@@ -150,6 +150,13 @@ class _SyncScreenState extends State<SyncScreen> {
 
 /// The state, what it costs in both directions, and when the next pass
 /// is — the answer to "why, and what does it mean for me".
+///
+/// **Under the headline, the times that answer it.** A healthy status
+/// says when the last pull drained, and nothing more. Any other says
+/// when a sync last succeeded and when the last pass started: a pull
+/// can drain on every pass while the push after it fails, so "Last
+/// synced just now" would read as fine over a failure a week old, and
+/// "Last tried" tells a sync that keeps failing from one that stopped.
 class _Summary extends StatelessWidget {
   const _Summary({required this.status, required this.presence});
 
@@ -157,13 +164,37 @@ class _Summary extends StatelessWidget {
   final SyncPresence presence;
 
   @override
+  Widget build(BuildContext context) => _ScheduleReader(
+    presence: presence,
+    builder: (context, schedule) =>
+        _SummaryLines(status: status, presence: presence, schedule: schedule),
+  );
+}
+
+class _SummaryLines extends StatelessWidget {
+  const _SummaryLines({
+    required this.status,
+    required this.presence,
+    required this.schedule,
+  });
+
+  final Status status;
+  final SyncPresence presence;
+
+  /// The last schedule read, or null before the first answer.
+  final Schedule? schedule;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final now = DateTime.now();
+    final outbound = outboundImpact(status);
     final inbound = inboundImpact(status, now);
     final waiting = notesWaitingForRoom(status);
     final pictures = picturesNotOnDevice(status.attachmentsNotOnDevice);
     final failed = picturesFailedFor(status, now);
+    final small = theme.textTheme.bodySmall;
+    final tried = lastTriedFor(schedule, now);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -174,16 +205,20 @@ class _Summary extends StatelessWidget {
           if (waiting != null) ...[const SizedBox(height: 4), Text(waiting)],
         ],
         const SizedBox(height: 4),
-        Text(lastSyncedFor(status, now), style: theme.textTheme.bodySmall),
+        if (status.health == Health.healthy)
+          Text(lastSyncedFor(status, now), style: small)
+        else ...[
+          Text(lastSuccessfulSyncFor(status, now), style: small),
+          if (tried != null) Text(tried, style: small),
+        ],
         const SizedBox(height: 16),
-        Text(outboundImpact(status)),
-        const SizedBox(height: 8),
+        if (outbound != null) ...[Text(outbound), const SizedBox(height: 8)],
         if (inbound != null) ...[Text(inbound), const SizedBox(height: 8)],
         if (pictures != null) ...[Text(pictures), const SizedBox(height: 8)],
         for (final line in failed) ...[Text(line), const SizedBox(height: 8)],
         Row(
           children: [
-            Expanded(child: _NextPass(presence: presence)),
+            Expanded(child: _NextPass(at: schedule?.nextPassTime)),
             const SizedBox(width: 8),
             _SyncNowButton(presence: presence, moving: isMoving(status)),
           ],
@@ -215,14 +250,15 @@ class _HeadingSliver extends StatelessWidget {
   );
 }
 
-/// How long until the core wants the next pass, counted down where the
-/// user can see it (ADR-0032 §7).
+/// The schedule, read once a second for the summary: the countdown to
+/// the next pass and "Last tried" (ADR-0032 §7).
 ///
-/// **It ticks here and nowhere else.** The countdown is not a field on
-/// the status and not on the presence: a value moving with the clock
-/// would rebuild the notes grid behind the app bar once a second.
+/// **It ticks here and nowhere else.** Neither is a field on the status
+/// or on the presence: a value moving with the clock would rebuild the
+/// notes grid behind the app bar once a second, and the last try moves
+/// at every pass.
 ///
-/// The instant is read again each second rather than counted down from
+/// The schedule is read again each second rather than counted down from
 /// a remembered one: the core moves it after every pass, and a countdown
 /// that ran past zero and stayed there would be the confident lie this
 /// screen exists to stop.
@@ -231,18 +267,19 @@ class _HeadingSliver extends StatelessWidget {
 /// repeating one. Nothing in this slice repeats on a period of its own,
 /// and a tick that cannot outlive the read it followed is one that
 /// cannot pile up behind a slow answer.
-class _NextPass extends StatefulWidget {
-  const _NextPass({required this.presence});
+class _ScheduleReader extends StatefulWidget {
+  const _ScheduleReader({required this.presence, required this.builder});
 
   final SyncPresence presence;
+  final Widget Function(BuildContext context, Schedule? schedule) builder;
 
   @override
-  State<_NextPass> createState() => _NextPassState();
+  State<_ScheduleReader> createState() => _ScheduleReaderState();
 }
 
-class _NextPassState extends State<_NextPass> {
+class _ScheduleReaderState extends State<_ScheduleReader> {
   Timer? _tick;
-  DateTime? _at;
+  Schedule? _schedule;
 
   @override
   void initState() {
@@ -261,21 +298,32 @@ class _NextPassState extends State<_NextPass> {
     try {
       schedule = await widget.presence.core.schedule();
     } on Object {
-      // A schedule that cannot be read leaves the last instant on
-      // screen, counting on towards zero, and the next second asks
+      // A schedule that cannot be read leaves the last one on screen,
+      // its countdown going on towards zero, and the next second asks
       // again.
       schedule = null;
     }
     if (!mounted) return;
     final read = schedule;
-    if (read != null) setState(() => _at = read.nextPassTime);
+    if (read != null) setState(() => _schedule = read);
     _tick?.cancel();
     _tick = Timer(const Duration(seconds: 1), () => unawaited(_reread()));
   }
 
   @override
+  Widget build(BuildContext context) => widget.builder(context, _schedule);
+}
+
+/// How long until the core wants the next pass, counted down where the
+/// user can see it; nothing while no pass is due.
+class _NextPass extends StatelessWidget {
+  const _NextPass({required this.at});
+
+  final DateTime? at;
+
+  @override
   Widget build(BuildContext context) {
-    final at = _at;
+    final at = this.at;
     if (at == null) return const SizedBox.shrink();
     final seconds = at.difference(DateTime.now()).inSeconds;
     return Text(

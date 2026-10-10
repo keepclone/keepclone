@@ -91,6 +91,12 @@ pub async fn install_web_storage() -> Result<(), StorageError> {
 pub enum StorageError {
     #[error("the database refused: {0}")]
     Database(String),
+    /// SQLite answered that the device has no room for the write
+    /// (`SQLITE_FULL`). Kept apart from [`StorageError::Database`] because
+    /// the person can fix it, by freeing space on the device, and the
+    /// sync status names that fix (ADR-0032's 2026-10-10 revision).
+    #[error("the device has no room left for the database")]
+    DeviceFull,
     /// The storage would not carry the write-ahead log, and the database
     /// answered the journal mode in `granted` instead. The core does not
     /// run on it: a shell says so, and clearing the file would not help,
@@ -115,6 +121,7 @@ impl From<keepclone_storage::StorageError> for StorageError {
     fn from(error: keepclone_storage::StorageError) -> Self {
         use keepclone_storage::StorageError as Inner;
         match error {
+            Inner::Sqlite(inner) if is_full(&inner) => Self::DeviceFull,
             Inner::Sqlite(inner) => Self::Database(inner.to_string()),
             Inner::JournalModeRefused { granted } => {
                 Self::JournalModeRefused { granted }
@@ -125,5 +132,66 @@ impl From<keepclone_storage::StorageError> for StorageError {
             Inner::VfsNotInstalled => Self::VfsNotInstalled,
             Inner::Vfs(message) => Self::Vfs(message),
         }
+    }
+}
+
+/// Whether SQLite refused for want of room. Read here, before the error
+/// becomes text, because the code is gone after that.
+fn is_full(error: &keepclone_storage::rusqlite::Error) -> bool {
+    use keepclone_storage::rusqlite::{Error, ErrorCode};
+    matches!(
+        error,
+        Error::SqliteFailure(failure, _)
+            if failure.code == ErrorCode::DiskFull
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use keepclone_storage::rusqlite::Connection;
+
+    use super::*;
+
+    /// A file that may grow no further, as a device out of room is, and
+    /// one row too many written into it.
+    fn a_write_into_a_full_file() -> keepclone_storage::StorageError {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE filler (bytes BLOB)")
+            .unwrap();
+        let pages: i64 = db
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .unwrap();
+        db.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |_| {
+            Ok(())
+        })
+        .unwrap();
+        let written = db
+            .execute("INSERT INTO filler (bytes) VALUES (zeroblob(65536))", []);
+        keepclone_storage::StorageError::from(written.unwrap_err())
+    }
+
+    #[test]
+    fn sqlites_full_disk_reads_as_the_device_being_full() {
+        let refused = a_write_into_a_full_file();
+
+        assert!(matches!(
+            StorageError::from(refused),
+            StorageError::DeviceFull
+        ));
+    }
+
+    #[test]
+    fn any_other_refusal_of_the_database_stays_a_database_refusal() {
+        let db = Connection::open_in_memory().unwrap();
+        let refused = db.execute("INSERT INTO missing VALUES (1)", []);
+
+        let error = keepclone_storage::StorageError::from(refused.unwrap_err());
+
+        assert!(matches!(
+            StorageError::from(error),
+            StorageError::Database(_)
+        ));
     }
 }

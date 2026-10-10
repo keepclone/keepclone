@@ -107,6 +107,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ApiKey dco_decode_api_key(dynamic raw);
 
   @protected
+  AtRisk dco_decode_at_risk(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
@@ -114,6 +117,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
     dynamic raw,
   );
+
+  @protected
+  AtRisk dco_decode_box_autoadd_at_risk(dynamic raw);
 
   @protected
   CardCopyNotice dco_decode_box_autoadd_card_copy_notice(dynamic raw);
@@ -385,6 +391,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AtRisk? dco_decode_opt_box_autoadd_at_risk(dynamic raw);
+
+  @protected
   CardCopyNotice? dco_decode_opt_box_autoadd_card_copy_notice(dynamic raw);
 
   @protected
@@ -555,6 +564,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ApiKey sse_decode_api_key(SseDeserializer deserializer);
 
   @protected
+  AtRisk sse_decode_at_risk(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
@@ -562,6 +574,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   sse_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
     SseDeserializer deserializer,
   );
+
+  @protected
+  AtRisk sse_decode_box_autoadd_at_risk(SseDeserializer deserializer);
 
   @protected
   CardCopyNotice sse_decode_box_autoadd_card_copy_notice(
@@ -861,6 +876,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AtRisk? sse_decode_opt_box_autoadd_at_risk(SseDeserializer deserializer);
+
+  @protected
   CardCopyNotice? sse_decode_opt_box_autoadd_card_copy_notice(
     SseDeserializer deserializer,
   );
@@ -1071,6 +1089,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_api_key(ApiKey self, SseSerializer serializer);
 
   @protected
+  void sse_encode_at_risk(AtRisk self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
@@ -1079,6 +1100,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SecretString self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_at_risk(AtRisk self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_card_copy_notice(
@@ -1453,6 +1477,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
     SecretString? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_at_risk(
+    AtRisk? self,
     SseSerializer serializer,
   );
 

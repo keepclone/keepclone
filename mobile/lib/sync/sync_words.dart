@@ -49,6 +49,7 @@ bool isMoving(Status status) =>
 String remedySentenceFor(Remedy remedy) => switch (remedy) {
   Remedy.updateTheApp => 'This app is too old to sync some records. Update it.',
   Remedy.freeSpace => 'Your account is out of storage.',
+  Remedy.freeDeviceStorage => deviceFullSentence,
   Remedy.report => 'Some records could not be read or were refused.',
   // `none` is what a healthy status carries and is unreachable from a
   // broken one; it shares this branch because "try again" is the honest
@@ -60,20 +61,66 @@ String remedySentenceFor(Remedy remedy) => switch (remedy) {
 const String _setAsideSentence =
     'Some records are set aside and are not syncing.';
 
-/// When a pull last drained the log, for a surface with room to say it.
+/// The headline while this phone's own storage is full: the core read
+/// SQLite's full-disk error in a sync pass, and the person can fix it.
+/// No "report it", for that reason.
+const String deviceFullSentence =
+    'This phone is out of storage. Free some space on it.';
+
+/// What a report is asked of, in every at-risk headline: only where the
+/// person cannot fix the cause themselves (RFC013).
+const String reportItSentence =
+    'If this goes on, report it to whoever runs your server.';
+
+/// The headline of a sync that keeps failing, past the first window:
+/// what is at risk, since the last successful sync, and the report.
+///
+/// **The core picks the sentence** ([Status.atRisk]); this only words
+/// it. "Yet" where the device has never had a successful sync, as the
+/// stale sentence says "has not synced yet".
+String atRiskSentenceFor(AtRisk atRisk, Status status, DateTime now) {
+  final since = status.lastSuccessfulSyncTime;
+  final when = since == null ? 'yet' : 'since ${relativeTime(since, now)}';
+  final what = switch (atRisk) {
+    AtRisk.outbound => 'Changes made here have not reached the server',
+    AtRisk.inbound => 'Nothing has come in from the server',
+    AtRisk.thisDevice => 'Sync has not finished on this phone',
+  };
+  return '$what $when. $reportItSentence';
+}
+
+/// When a pull last drained the log: the line under a healthy headline.
 String lastSyncedFor(Status status, DateTime now) {
   final last = status.lastSyncedTime;
   if (last == null) return 'Never synced on this device';
   return 'Last synced ${relativeTime(last, now)}';
 }
 
+/// When a sync last ended with nothing left to send: the first line
+/// under a headline that is not healthy, where the last drained pull
+/// would read as fine while the push keeps failing.
+String lastSuccessfulSyncFor(Status status, DateTime now) {
+  final last = status.lastSuccessfulSyncTime;
+  if (last == null) return 'No successful sync on this device yet';
+  return 'Last successful sync ${relativeTime(last, now)}';
+}
+
+/// When the latest pass started, from the schedule, or null before any
+/// has: the second line under a headline that is not healthy. It tells
+/// a sync that keeps failing from one that stopped trying.
+String? lastTriedFor(Schedule? schedule, DateTime now) {
+  final at = schedule?.lastTriedTime;
+  if (at == null) return null;
+  return 'Last tried ${relativeTime(at, now)}';
+}
+
 /// What this device still owes the account: its rows counted, else
-/// whether anything at all is owed.
+/// whether anything at all is owed; null when nothing is.
 ///
-/// Half of the impact, and correct on its own: "nothing is waiting to go
-/// out" beside "this device may not be showing the latest" is a real
-/// pair of sentences, and one number for both directions would hide
-/// which of them is happening.
+/// Half of the impact, said apart from the inbound half because one
+/// number for both directions would hide which is happening. Nothing
+/// owed says nothing: the headline already says whether this device's
+/// changes are on the server (RFC013).
 ///
 /// **Rows are not all that is owed.** An edit becomes a row only when a
 /// pass seals it, and a pass seals after its pull, so one that cannot
@@ -86,10 +133,10 @@ String lastSyncedFor(Status status, DateTime now) {
 /// **A picture owed makes it speak too.** It is a change made here that
 /// has not gone out, and the flag carries it: every note listed under
 /// [picturesWaitingHeading] below is a picture the flag already owes.
-String outboundImpact(Status status) => switch (status.queued) {
+String? outboundImpact(Status status) => switch (status.queued) {
   0 when status.hasUndeliveredWork =>
     'Changes made here have not reached the server yet.',
-  0 => 'Nothing is waiting to go out.',
+  0 => null,
   1 => '1 change made here has not reached the server yet.',
   final count => '$count changes made here have not reached the server yet.',
 };
@@ -108,13 +155,17 @@ String pictureOwedSentenceFor(AccountState state) => switch (state) {
   _ => 'Not uploaded yet.',
 };
 
-/// What this device may not be seeing, or null while it is up to date.
+/// What this device may not be seeing, or null.
 ///
-/// Null too while freeing space is the remedy: a full account still
-/// pulls, so saying nothing has come in would be false.
+/// **Only when the download failed** ([Status.lastPullFailed]): a pass
+/// whose pull drained brought everything in, whatever failed after it,
+/// and a full account still pulls. Null too while the headline is the
+/// inbound at-risk sentence, which already says it, and on a healthy
+/// status: an exit flush that skipped its pull leaves the flag as the
+/// pass before it left it.
 String? inboundImpact(Status status, DateTime now) {
-  if (status.health == Health.healthy) return null;
-  if (status.remedy == Remedy.freeSpace) return null;
+  if (status.health == Health.healthy || !status.lastPullFailed) return null;
+  if (status.atRisk == AtRisk.inbound) return null;
   final last = status.lastSyncedTime;
   if (last == null) {
     return 'Nothing has come in from the server yet, so notes from your '
@@ -368,7 +419,15 @@ const String picturesNotHereSentence =
 /// Sync is not happening and a later attempt may well fix it. Being
 /// offline is named as itself rather than as a failure, because that is
 /// what it is.
+///
+/// A full phone names its own fix from the first pass that meets it.
+/// Past the first window, a sync that keeps failing online says what is
+/// at risk, as the core picked it; offline, or with nothing failing, it
+/// says how long since the last successful sync.
 String _blockedSentence(Status status, DateTime now) {
+  if (status.remedy == Remedy.freeDeviceStorage) return deviceFullSentence;
+  final atRisk = status.atRisk;
+  if (atRisk != null) return atRiskSentenceFor(atRisk, status, now);
   if (status.isStale) return _staleSentence(status, now);
   if (status.isOffline) {
     return 'Offline. Your changes are saved on this device.';
@@ -377,17 +436,23 @@ String _blockedSentence(Status status, DateTime now) {
 }
 
 /// Sync cannot continue on its own. One remedy, worst first — and where
-/// that remedy is only "try again", how long it has been says more than
-/// the remedy does.
+/// that remedy is only "try again", what is at risk, or how long it has
+/// been, says more than the remedy does.
 String _brokenSentence(Status status, DateTime now) {
   final remedy = status.remedy;
   final triesAgain = remedy == Remedy.syncNow || remedy == Remedy.none;
+  final atRisk = status.atRisk;
+  if (triesAgain && atRisk != null) {
+    return atRiskSentenceFor(atRisk, status, now);
+  }
   if (triesAgain && status.isStale) return _staleSentence(status, now);
   return remedySentenceFor(remedy);
 }
 
+/// Counted from the last successful sync, the instant the colour counts
+/// from, so the date and the colour agree.
 String _staleSentence(Status status, DateTime now) {
-  final last = status.lastSyncedTime;
+  final last = status.lastSuccessfulSyncTime;
   if (last == null) {
     return 'This device has not synced yet. Check the connection and sync '
         'again.';

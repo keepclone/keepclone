@@ -258,7 +258,10 @@ class CoreSealed {
 }
 
 /// Why the database refused. The browser-only variants of the facade's
-/// enum cannot occur on this side of the bridge and fold into `Database`.
+/// enum cannot occur on this side of the bridge and fold into `Database`,
+/// as a full device does: the shell offers nothing different for it on
+/// opening, and the message says it. The sync status is where a full
+/// device is named.
 class CoreStorageError implements FrbException {
   final CoreStorageErrorKind kind;
   final String message;

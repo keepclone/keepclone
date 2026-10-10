@@ -11,12 +11,19 @@ final _instant = DateTime.utc(2031, 5, 17, 12);
 void main() {
   group('millis on the status and the schedule', () {
     test('a status stamp of N millis is N millis after the epoch', () {
-      final status = _status(lastSyncedAt: _millis, lastStallAt: _millis + 1);
+      final status = _status(
+        lastSyncedAt: _millis,
+        lastStallAt: _millis + 1,
+        lastSuccessfulSyncAt: _millis + 2,
+      );
 
       check(status.lastSyncedTime).equals(_local(_instant));
       check(
         status.lastStallTime,
       ).equals(_local(_instant.add(const Duration(milliseconds: 1))));
+      check(
+        status.lastSuccessfulSyncTime,
+      ).equals(_local(_instant.add(const Duration(milliseconds: 2))));
     });
 
     test('each schedule instant is read in millis', () {
@@ -26,12 +33,14 @@ void main() {
         nextTransferAt: _millis + 1000,
         nextStatusChangeAt: _millis + 2000,
         nextTrashDueAt: _millis + 3000,
+        lastTriedAt: _millis + 4000,
       );
 
       check(schedule.nextPassTime).equals(_local(_instant));
       check(schedule.nextTransferTime).equals(_local(_after(seconds: 1)));
       check(schedule.nextStatusChangeTime).equals(_local(_after(seconds: 2)));
       check(schedule.nextTrashDueTime).equals(_local(_after(seconds: 3)));
+      check(schedule.lastTriedTime).equals(_local(_after(seconds: 4)));
     });
   });
 
@@ -98,7 +107,11 @@ DateTime _after({required int seconds}) =>
 /// answers, and equal to it only when the zone matches too.
 DateTime _local(DateTime instant) => instant.toLocal();
 
-Status _status({int? lastSyncedAt, int? lastStallAt}) => Status(
+Status _status({
+  int? lastSyncedAt,
+  int? lastStallAt,
+  int? lastSuccessfulSyncAt,
+}) => Status(
   activity: Activity.idle,
   health: Health.healthy,
   loudness: Loudness.calm,
@@ -114,9 +127,11 @@ Status _status({int? lastSyncedAt, int? lastStallAt}) => Status(
   notesWithPicturesOwed: const [],
   hasUndeliveredWork: false,
   lastSyncedAt: lastSyncedAt,
+  lastSuccessfulSyncAt: lastSuccessfulSyncAt,
   isStale: false,
   isStuck: false,
   lastAttemptFailed: false,
+  lastPullFailed: false,
   isOffline: false,
   attachmentsNotOnDevice: 0,
   notesWithPicturesNotOnDevice: const [],

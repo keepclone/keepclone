@@ -28,6 +28,7 @@ void main() {
       status: aStatus(
         health: Health.blocked,
         isOffline: true,
+        lastPullFailed: true,
         queued: 2,
         lastSyncedAt: DateTime.now()
             .subtract(const Duration(hours: 2))
@@ -46,6 +47,102 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('Nothing has come in since'), findsOneWidget);
+  });
+
+  group('the times under the headline (RFC013)', () {
+    int ago(Duration duration) =>
+        DateTime.now().subtract(duration).millisecondsSinceEpoch;
+
+    testWidgets('a healthy phone says when it last synced, and nothing '
+        'about what is not waiting', (tester) async {
+      final world = _World(
+        status: aStatus(
+          lastSyncedAt: ago(const Duration(minutes: 5)),
+          lastSuccessfulSyncAt: ago(const Duration(minutes: 5)),
+        ),
+        lastTriedAt: DateTime.now(),
+      );
+
+      await world.pump(tester);
+
+      expect(find.text('Last synced 5 minutes ago'), findsOneWidget);
+      expect(find.textContaining('Last successful sync'), findsNothing);
+      expect(find.textContaining('Last tried'), findsNothing);
+      expect(find.text('Nothing is waiting to go out.'), findsNothing);
+    });
+
+    testWidgets('a failing phone says its last successful sync and its '
+        'last try, and not the last pull', (tester) async {
+      final world = _World(
+        status: aStatus(
+          health: Health.blocked,
+          loudness: Loudness.warn,
+          remedy: Remedy.syncNow,
+          isStale: true,
+          lastAttemptFailed: true,
+          hasUndeliveredWork: true,
+          atRisk: AtRisk.outbound,
+          lastSyncedAt: ago(const Duration(minutes: 1)),
+          lastSuccessfulSyncAt: ago(const Duration(days: 2)),
+        ),
+        lastTriedAt: DateTime.now().subtract(const Duration(minutes: 3)),
+      );
+
+      await world.pump(tester);
+
+      expect(
+        find.text(
+          'Changes made here have not reached the server since 2 days '
+          'ago. If this goes on, report it to whoever runs your server.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Last successful sync 2 days ago'), findsOneWidget);
+      expect(find.text('Last tried 3 minutes ago'), findsOneWidget);
+      expect(find.textContaining('Last synced'), findsNothing);
+      expect(find.textContaining('Nothing has come in'), findsNothing);
+    });
+
+    testWidgets('a failing phone with no try in this process leaves the '
+        'last try out', (tester) async {
+      final world = _World(
+        status: aStatus(health: Health.blocked, lastAttemptFailed: true),
+      );
+
+      await world.pump(tester);
+
+      expect(
+        find.text('No successful sync on this device yet'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Last tried'), findsNothing);
+    });
+
+    testWidgets('the inbound headline is not said again under it', (
+      tester,
+    ) async {
+      final world = _World(
+        status: aStatus(
+          health: Health.blocked,
+          loudness: Loudness.warn,
+          remedy: Remedy.syncNow,
+          isStale: true,
+          lastAttemptFailed: true,
+          lastPullFailed: true,
+          atRisk: AtRisk.inbound,
+          lastSyncedAt: ago(const Duration(days: 2)),
+          lastSuccessfulSyncAt: ago(const Duration(days: 2)),
+        ),
+      );
+
+      await world.pump(tester);
+
+      expect(
+        find.textContaining('Nothing has come in from the server since'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Nothing has come in since'), findsNothing);
+    });
   });
 
   group('an edit typed offline, which no pass has sealed yet', () {
@@ -533,7 +630,7 @@ void main() {
       await world.pump(tester);
 
       expect(find.text(_picturesWaiting), findsNothing);
-      expect(find.text('Nothing is waiting to go out.'), findsOneWidget);
+      expect(find.text('Nothing is waiting to go out.'), findsNothing);
     });
 
     testWidgets('the section sits between the summary and what is set '
@@ -1089,6 +1186,7 @@ final class _World {
     this.held = const [],
     this.quarantined = const [],
     this.nextPassAt,
+    this.lastTriedAt,
     this.refusal,
     this.refusingHeldRows,
     this.syncNow,
@@ -1107,6 +1205,9 @@ final class _World {
   List<HeldRow> held;
   List<QuarantinedRow> quarantined;
   final DateTime? nextPassAt;
+
+  /// When the schedule says the last pass started.
+  final DateTime? lastTriedAt;
   final Failure? refusal;
   final Failure? refusingHeldRows;
 
@@ -1123,6 +1224,7 @@ final class _World {
         schedule: Schedule(
           nextPassAt: nextPassAt?.millisecondsSinceEpoch,
           passInFlight: passInFlight,
+          lastTriedAt: lastTriedAt?.millisecondsSinceEpoch,
         ),
       ),
       Command_HeldRows() when refusingHeldRows != null => Reply.refused(

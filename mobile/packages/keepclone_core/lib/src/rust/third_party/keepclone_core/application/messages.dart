@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'messages.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What every device on the account reads.
 class AccountSettings {
@@ -78,6 +78,21 @@ class ApiKey {
           id == other.id &&
           createdAt == other.createdAt &&
           lastUsedAt == other.lastUsedAt;
+}
+
+/// What a sync that keeps failing puts at risk, which picks the headline
+/// (ADR-0032's 2026-10-10 revision). Derived in the core, so the shell
+/// shows it and compares no two instants.
+enum AtRisk {
+  /// Something made here has not reached the server: a row, an edit not
+  /// sealed yet, or a picture refused on every pass.
+  outbound,
+
+  /// Nothing is owed, and the server's answers stop anything coming in.
+  inbound,
+
+  /// Nothing is owed, and a fault on this device ends the sync.
+  thisDevice,
 }
 
 /// A note as a list draws it — and as a list *sizes* it, before it is
@@ -1971,7 +1986,20 @@ enum RecordKind { note, labels, settings, devices }
 
 /// What would actually help, derived in the core so two surfaces cannot
 /// disagree about it.
-enum Remedy { none, syncNow, updateTheApp, freeSpace, report }
+enum Remedy {
+  none,
+  syncNow,
+  updateTheApp,
+
+  /// The account is full.
+  freeSpace,
+
+  /// This device's own storage is full: SQLite refused a sync pass's
+  /// write for want of room. Ranked after the two above and before
+  /// `Report`; health stays as it was, so the colour follows the ladder.
+  freeDeviceStorage,
+  report,
+}
 
 @freezed
 sealed class Reply with _$Reply {
@@ -2152,12 +2180,24 @@ class Schedule {
   /// later.
   final PlatformInt64? nextTrashDueAt;
 
+  /// When the latest record pass, exit flush or transfer pass started,
+  /// in Unix millis: the sync screen's "Last tried". `None` before any
+  /// has started in this process; kept in memory, and a return to the
+  /// front does not clear it.
+  ///
+  /// **Here and not on [`Status`]**: it moves at every pass's start, so
+  /// on the status it would republish it every five seconds while sync
+  /// fails (ADR-0032 r8). The sync screen already reads the schedule
+  /// once a second for its countdown.
+  final PlatformInt64? lastTriedAt;
+
   const Schedule({
     this.nextPassAt,
     required this.passInFlight,
     this.nextTransferAt,
     this.nextStatusChangeAt,
     this.nextTrashDueAt,
+    this.lastTriedAt,
   });
 
   static Future<Schedule> default_() =>
@@ -2169,7 +2209,8 @@ class Schedule {
       passInFlight.hashCode ^
       nextTransferAt.hashCode ^
       nextStatusChangeAt.hashCode ^
-      nextTrashDueAt.hashCode;
+      nextTrashDueAt.hashCode ^
+      lastTriedAt.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2180,7 +2221,8 @@ class Schedule {
           passInFlight == other.passInFlight &&
           nextTransferAt == other.nextTransferAt &&
           nextStatusChangeAt == other.nextStatusChangeAt &&
-          nextTrashDueAt == other.nextTrashDueAt;
+          nextTrashDueAt == other.nextTrashDueAt &&
+          lastTriedAt == other.lastTriedAt;
 }
 
 /// What a server says about itself, and whether this build can speak to
@@ -2360,9 +2402,40 @@ class Status {
   /// when may this device not be seeing other devices' changes"
   /// (ADR-0032 §6). Not the last whole pass.
   final PlatformInt64? lastSyncedAt;
+
+  /// When a sync last ended with nothing left to send, in Unix millis:
+  /// a record pass or exit flush and a transfer pass both last ended
+  /// completed, the transfer with no upload refused. What `is_stale`
+  /// and `is_stuck` count from (ADR-0032's 2026-10-10 revision), and
+  /// the sync screen's "Last successful sync". Kept on disk, so a
+  /// restart does not forget it; `None` on a device that has never
+  /// had one.
+  ///
+  /// **Not [`Status::last_synced_at`]**: the pull runs before the push,
+  /// so a pull that drained says nothing about a push the server
+  /// refused after it.
+  final PlatformInt64? lastSuccessfulSyncAt;
+
+  /// A day has passed since the last successful sync, or since this
+  /// device started watching the account where it has had none: the
+  /// first window of ADR-0032 §2.
   final bool isStale;
+
+  /// And a week: the second window.
   final bool isStuck;
   final bool lastAttemptFailed;
+
+  /// The last record pass, or exit flush that pulled, ended before its
+  /// pull read the log to its end: the download failed. A flush that
+  /// skipped its pull, or ended before draining, leaves it as it was.
+  /// In memory; `false` in a process that has not pulled yet.
+  final bool lastPullFailed;
+
+  /// Which headline a sync that keeps failing says, and what is at
+  /// risk: set only past the first window, online, with the last
+  /// attempt failed and [`Remedy::SyncNow`] the remedy. `None` at every
+  /// other moment, offline included, which keeps its own words.
+  final AtRisk? atRisk;
 
   /// Derived from the passes, the record pass's and the transfer
   /// pass's, which are the only source that cannot lie: a device on
@@ -2441,9 +2514,12 @@ class Status {
     required this.notesWithPicturesOwed,
     required this.hasUndeliveredWork,
     this.lastSyncedAt,
+    this.lastSuccessfulSyncAt,
     required this.isStale,
     required this.isStuck,
     required this.lastAttemptFailed,
+    required this.lastPullFailed,
+    this.atRisk,
     required this.isOffline,
     required this.attachmentsNotOnDevice,
     required this.notesWithPicturesNotOnDevice,
@@ -2470,9 +2546,12 @@ class Status {
       notesWithPicturesOwed.hashCode ^
       hasUndeliveredWork.hashCode ^
       lastSyncedAt.hashCode ^
+      lastSuccessfulSyncAt.hashCode ^
       isStale.hashCode ^
       isStuck.hashCode ^
       lastAttemptFailed.hashCode ^
+      lastPullFailed.hashCode ^
+      atRisk.hashCode ^
       isOffline.hashCode ^
       attachmentsNotOnDevice.hashCode ^
       notesWithPicturesNotOnDevice.hashCode ^
@@ -2501,9 +2580,12 @@ class Status {
           notesWithPicturesOwed == other.notesWithPicturesOwed &&
           hasUndeliveredWork == other.hasUndeliveredWork &&
           lastSyncedAt == other.lastSyncedAt &&
+          lastSuccessfulSyncAt == other.lastSuccessfulSyncAt &&
           isStale == other.isStale &&
           isStuck == other.isStuck &&
           lastAttemptFailed == other.lastAttemptFailed &&
+          lastPullFailed == other.lastPullFailed &&
+          atRisk == other.atRisk &&
           isOffline == other.isOffline &&
           attachmentsNotOnDevice == other.attachmentsNotOnDevice &&
           notesWithPicturesNotOnDevice == other.notesWithPicturesNotOnDevice &&

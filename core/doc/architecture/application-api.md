@@ -1410,6 +1410,10 @@ Schedule:
                           are up, for EmptyDueTrash; named in every
                           account state and lifecycle ("The trash keeps
                           a note seven days")
+  last_tried_at:          when the latest record pass, exit flush or
+                          transfer pass started: the sync screen's
+                          "Last tried". In memory; a return to the
+                          front does not clear it
 ```
 
 **The schedule is how a shell learns a pass ended.** Either pass
@@ -1430,9 +1434,13 @@ while the status reports activity (ADR-0032 r2026-10-06). A shell killed mid-pas
 the schedule on start and finds both due: nothing about a pass in
 flight is durable.
 
-**Four absolute timestamps and no duration.** ADR-0032 §7 keeps
+**Five absolute timestamps and no duration.** ADR-0032 §7 keeps
 anything that moves with the clock off the status, so a republish five
 seconds later is a no-op; a timestamp is stable and the shell subtracts.
+`last_tried_at` is here and not on the status for the same reason: it
+moves at every pass's start, so on the status it would republish it
+every five seconds while sync fails, and the sync screen already reads
+the schedule once a second for its countdown.
 `None` for a pass means none is due until something changes: the account
 needs a newer app — which `pass.rs` already refuses — or the shell is in
 the background, which is ADR-0021's rule that the app syncs while it is
@@ -1481,7 +1489,11 @@ activity:   Idle | Downloading | Uploading    what a pass moved
 health:     Healthy | Blocked | Broken        ADR-0032's other axis
 loudness:   Calm | Warn | Alarm               how loudly to say it
 severity:   Local | Systemic                  whose problem it is
-remedy:     None | SyncNow | UpdateTheApp | FreeSpace | Report
+remedy:     None | SyncNow | UpdateTheApp | FreeSpace
+            | FreeDeviceStorage | Report
+at_risk:    Outbound | Inbound | ThisDevice, or none
+                                              which headline a sync that
+                                              keeps failing says
 counts:     queued, held_count, quarantined_count,
             attachments_not_on_device, notes_waiting_for_room,
             notes_with_pictures_too_large, notes_with_pictures_owed,
@@ -1489,7 +1501,8 @@ counts:     queued, held_count, quarantined_count,
             notes_with_pictures_not_stored,
             trashed_notes_with_pictures_not_stored
 facts:      account_state, has_undelivered_work, last_synced_at,
-            is_stale, is_stuck, last_attempt_failed, is_offline,
+            last_successful_sync_at, is_stale, is_stuck,
+            last_attempt_failed, last_pull_failed, is_offline,
             last_stall_at
 ```
 
@@ -1514,6 +1527,26 @@ transfer that failed by one that completes with no upload rejected.
 sets it; a refusal the server answered clears it, since an answer is
 proof of a route; and a fault on this device leaves it as the ending
 before it left it, since it says nothing about the server.
+
+**A refusal keeps where it arose**: the server's answer, a fault on
+this device, or this device's storage full. The last is SQLite's
+`SQLITE_FULL`, read in `StorageError`'s conversion before the error
+becomes text (`StorageError::DeviceFull`), and told apart from a
+damaged database because the person can fix it. While either slot's
+last ending is a full disk the remedy is `FreeDeviceStorage`, ranked
+after `UpdateTheApp` and `FreeSpace` and before `Report`; health stays
+as the ending made it, so the colour follows the ladder. The systemic
+remedy never answers it, nor `FreeSpace`. A command refused by a full
+device keeps its answer, `Failure::Internal`: only the sync status
+names the fix.
+
+**`last_pull_failed`: the download failed.** Set as a record pass
+ends, from whether its pull read the log to its end (the engine's
+`PassMoved::drained`, which the pull sets where it writes
+`last_pull_at`). An exit flush clears it when its pull drains and
+otherwise leaves it: a flush that pulled a moment ago skips its pull,
+and that says nothing about the download. The sync screen reads it for
+its line on what has not come in.
 
 **A transfer that fails is a failed attempt too**
 ([ADR-0032](../../../doc/adr/0032-what-the-app-says-about-sync.md)'s
@@ -1710,7 +1743,34 @@ trashed_notes_with_pictures_not_stored:  those of them in the trash, in
 **"Last synced" is the last pull that drained, not the last whole
 pass.** ADR-0032 §6 asks the inbound question — since when may this
 device not be seeing other devices' changes — and the sync cursor
-already answers it durably, so no column was added for it.
+already answers it durably, so no column was added for it. It is the
+line under a healthy headline, and nothing else reads it.
+
+**The ladder counts from the last successful sync**
+([ADR-0032](../../../doc/adr/0032-what-the-app-says-about-sync.md)'s
+2026-10-10 revision): `last_successful_sync_at`, when a sync last ended
+with nothing left to send. It is stamped after an ending is recorded,
+when both slots hold an ending and neither failed — the record pass or
+exit flush `Completed`, and the transfer `Completed` with no upload
+rejected. Both, because a record pass that completes says nothing
+about a picture refused on every pass, and right after a start both
+slots are empty, so a record pass alone would move the instant over a
+picture that has not gone up since before the restart. `is_stale`,
+`is_stuck` and `next_status_change_at` count from it, else from
+`watching_since`. It is a device `meta` row
+(`last_successful_sync_at`), so a restart does not reset the ladder:
+a phone restarted every day would otherwise never climb. A write of it
+that fails is not raised; the instant stays where it was, which errs
+towards louder, and the next sync that succeeds writes it again.
+
+**`at_risk` is the headline a sync that keeps failing says**, so the
+shell compares no two instants. It is set only past the first window,
+online, with the last attempt failed and `SyncNow` the remedy — any
+other remedy is its own headline — and it is, in order: `Outbound`
+while `has_undelivered_work` (a row, an edit not sealed, or a picture
+owed, a picture refused on every pass included); `ThisDevice` when
+either slot's failure is a fault on this device; `Inbound` otherwise.
+Offline has none: it keeps its own words, and never asks for a report.
 
 **Undelivered work is three questions, not one.** A row in the outbox is
 the obvious one; an edit typed a moment ago is in no row yet, because a
@@ -1722,6 +1782,27 @@ That is also why `SyncEngine::owes_edits()` reads "this record owes an
 edit" and not "it owes one that is due yet": bringing an open record's
 due date forward is what every pass does before it seals, and it must
 not turn a note somebody is writing into a synced one.
+
+### The pull runs before the push, so the pull's time cannot measure an outbound failure
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/status.rs
+    - core/crates/keepclone-sync/src/pass.rs
+```
+
+A record pass pulls to the end of the log first and pushes last
+(`pass.rs`, steps 4 and 10), so a pass whose push the server refuses on
+every try — a 5xx, a 429, a status this build does not read — still
+drains its pull and moves `last_pull_at` to now. A loudness ladder
+counted from that instant stays calm for good over edits that never
+leave this device; a fault on this device after the pull does the
+same. The ladder therefore counts from `last_successful_sync_at`,
+which only a pass and a transfer that both completed move.
+`last_synced_at` keeps meaning the drained pull, which is the right
+answer to the inbound question and the wrong one to "is what I made
+here on the server".
 
 ### The count of pictures not on this device reads the open note from the kept copy
 

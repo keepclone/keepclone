@@ -1411,6 +1411,16 @@ pub struct Schedule {
     /// after an emptying that failed, no earlier than a pass's interval
     /// later.
     pub next_trash_due_at: Option<i64>,
+    /// When the latest record pass, exit flush or transfer pass started,
+    /// in Unix millis: the sync screen's "Last tried". `None` before any
+    /// has started in this process; kept in memory, and a return to the
+    /// front does not clear it.
+    ///
+    /// **Here and not on [`Status`]**: it moves at every pass's start, so
+    /// on the status it would republish it every five seconds while sync
+    /// fails (ADR-0032 r8). The sync screen already reads the schedule
+    /// once a second for its countdown.
+    pub last_tried_at: Option<i64>,
 }
 
 /// What the app says about sync (ADR-0032), on two axes with the
@@ -1473,9 +1483,35 @@ pub struct Status {
     /// when may this device not be seeing other devices' changes"
     /// (ADR-0032 §6). Not the last whole pass.
     pub last_synced_at: Option<i64>,
+    /// When a sync last ended with nothing left to send, in Unix millis:
+    /// a record pass or exit flush and a transfer pass both last ended
+    /// completed, the transfer with no upload refused. What `is_stale`
+    /// and `is_stuck` count from (ADR-0032's 2026-10-10 revision), and
+    /// the sync screen's "Last successful sync". Kept on disk, so a
+    /// restart does not forget it; `None` on a device that has never
+    /// had one.
+    ///
+    /// **Not [`Status::last_synced_at`]**: the pull runs before the push,
+    /// so a pull that drained says nothing about a push the server
+    /// refused after it.
+    pub last_successful_sync_at: Option<i64>,
+    /// A day has passed since the last successful sync, or since this
+    /// device started watching the account where it has had none: the
+    /// first window of ADR-0032 §2.
     pub is_stale: bool,
+    /// And a week: the second window.
     pub is_stuck: bool,
     pub last_attempt_failed: bool,
+    /// The last record pass, or exit flush that pulled, ended before its
+    /// pull read the log to its end: the download failed. A flush that
+    /// skipped its pull, or ended before draining, leaves it as it was.
+    /// In memory; `false` in a process that has not pulled yet.
+    pub last_pull_failed: bool,
+    /// Which headline a sync that keeps failing says, and what is at
+    /// risk: set only past the first window, online, with the last
+    /// attempt failed and [`Remedy::SyncNow`] the remedy. `None` at every
+    /// other moment, offline included, which keeps its own words.
+    pub at_risk: Option<AtRisk>,
     /// Derived from the passes, the record pass's and the transfer
     /// pass's, which are the only source that cannot lie: a device on
     /// wifi with no route to a private server is connected and
@@ -1588,8 +1624,28 @@ pub enum Remedy {
     None,
     SyncNow,
     UpdateTheApp,
+    /// The account is full.
     FreeSpace,
+    /// This device's own storage is full: SQLite refused a sync pass's
+    /// write for want of room. Ranked after the two above and before
+    /// `Report`; health stays as it was, so the colour follows the ladder.
+    FreeDeviceStorage,
     Report,
+}
+
+/// What a sync that keeps failing puts at risk, which picks the headline
+/// (ADR-0032's 2026-10-10 revision). Derived in the core, so the shell
+/// shows it and compares no two instants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum AtRisk {
+    /// Something made here has not reached the server: a row, an edit not
+    /// sealed yet, or a picture refused on every pass.
+    Outbound,
+    /// Nothing is owed, and the server's answers stop anything coming in.
+    Inbound,
+    /// Nothing is owed, and a fault on this device ends the sync.
+    ThisDevice,
 }
 
 /// The account as this device last found it.

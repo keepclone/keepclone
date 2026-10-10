@@ -10,9 +10,9 @@
 mod two_devices;
 
 use keepclone_core::application::{
-    AccountState, Activity, Command, CoreEvent, Delivery, Failure, Health,
-    LifecycleEvent, Loudness, Note, NoteWithPicturesTooLarge, Operation,
-    Origin, PassEnded, PassOutcome, Remedy, Reply, Severity, Status,
+    AccountState, Activity, AtRisk, Command, CoreEvent, Delivery, Failure,
+    Health, LifecycleEvent, Loudness, Note, NoteWithPicturesTooLarge,
+    Operation, Origin, PassEnded, PassOutcome, Remedy, Reply, Severity, Status,
     ViewFilter, ViewSort,
 };
 use keepclone_core::{Application, SettingValue};
@@ -2843,4 +2843,257 @@ fn a_transfer_that_moves_no_picture_decodes_no_note_once_indexed() {
     transfer(&mut shell);
 
     assert_eq!(shell.note_rows_decoded() - before, 0);
+}
+
+// ---- a sync that keeps failing ------------------------------------------
+
+/// One sync as the shell's two loops make it: a record pass and a
+/// transfer pass, each to its end, however each ends.
+fn sync_both_ways(shell: &mut Shell) {
+    sync_as(shell, 1);
+    transfer_as(shell, 2);
+}
+
+/// What the ladder reads, in one tuple a failure message can print.
+fn ladder(answer: &Status) -> (Health, Loudness, Option<AtRisk>) {
+    (answer.health, answer.loudness, answer.at_risk)
+}
+
+/// **The pull runs before the push**, so a push the server refuses on
+/// every pass leaves every pull drained: counted from the pull, the
+/// ladder stayed calm for good over edits that never left this phone.
+/// Counted from the last successful sync, it climbs, and the headline
+/// says the changes made here are what is at risk. 500 and 429 end the
+/// pass as the server's outcome; 418 is a status this build does not
+/// read, and ends it in an error.
+#[test]
+fn a_push_the_server_keeps_refusing_climbs_the_ladder_from_the_last_success() {
+    for refusal in [500, 429, 418] {
+        let devices = TwoDevices::new();
+        let mut shell = devices.shell();
+        sync_both_ways(&mut shell);
+        let succeeded_at = devices.clock.millis();
+        devices.server.answer_pushes_with(Some(refusal));
+        create_note(&mut shell);
+        devices.clock.advance(CADENCE);
+
+        sync_both_ways(&mut shell);
+        let fresh = status(&mut shell);
+        devices.clock.advance(DAY);
+        let a_day_on = devices.clock.millis();
+        sync_both_ways(&mut shell);
+        let a_day = status(&mut shell);
+        devices.clock.advance(6 * DAY);
+        sync_both_ways(&mut shell);
+        let a_week = status(&mut shell);
+
+        let failing = Some(AtRisk::Outbound);
+        assert_eq!(ladder(&fresh), (Health::Blocked, Loudness::Calm, None));
+        assert_eq!(fresh.remedy, Remedy::SyncNow, "{refusal}");
+        assert_eq!(fresh.last_successful_sync_at, Some(succeeded_at));
+        let warns = (Health::Blocked, Loudness::Warn, failing);
+        assert_eq!(ladder(&a_day), warns, "{refusal}");
+        assert_eq!(a_day.last_synced_at, Some(a_day_on), "{refusal}");
+        assert!(!a_day.last_pull_failed, "{refusal}: the pull drained");
+        let alarms = (Health::Blocked, Loudness::Alarm, failing);
+        assert_eq!(ladder(&a_week), alarms, "{refusal}");
+    }
+}
+
+/// And a push that then works brings it back at once: the instant moves
+/// to the sync that ended with nothing left to send.
+#[test]
+fn a_push_that_works_again_brings_the_ladder_back_to_calm() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync_both_ways(&mut shell);
+    devices.server.answer_pushes_with(Some(500));
+    create_note(&mut shell);
+    devices.clock.advance(CADENCE + 7 * DAY);
+    sync_both_ways(&mut shell);
+    assert_eq!(status(&mut shell).loudness, Loudness::Alarm);
+
+    devices.server.answer_pushes_with(None);
+    sync_both_ways(&mut shell);
+
+    let answer = status(&mut shell);
+    assert_eq!(ladder(&answer), (Health::Healthy, Loudness::Calm, None));
+    assert_eq!(answer.last_successful_sync_at, Some(devices.clock.millis()));
+    assert!(!answer.has_undelivered_work);
+}
+
+/// A picture refused on every pass, while every record pass completes,
+/// is a change made here that has not gone out: the same ladder, the
+/// same headline.
+#[test]
+fn a_picture_refused_on_every_pass_climbs_the_same_ladder() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    a_picture_owed_after_a_completed_pass(&devices, &mut shell);
+    let refused_on_every_pass = |devices: &TwoDevices, shell: &mut Shell| {
+        assert_eq!(sync(shell), PassOutcome::Completed);
+        a_transfer_answered(devices, shell, 400);
+        status(shell)
+    };
+
+    let fresh = refused_on_every_pass(&devices, &mut shell);
+    devices.clock.advance(DAY);
+    let a_day = refused_on_every_pass(&devices, &mut shell);
+    devices.clock.advance(6 * DAY);
+    let a_week = refused_on_every_pass(&devices, &mut shell);
+
+    let failing = Some(AtRisk::Outbound);
+    assert_eq!(ladder(&fresh), (Health::Blocked, Loudness::Calm, None));
+    assert_eq!(ladder(&a_day), (Health::Blocked, Loudness::Warn, failing));
+    assert_eq!(ladder(&a_week), (Health::Blocked, Loudness::Alarm, failing));
+    assert!(a_week.has_undelivered_work);
+}
+
+/// Nothing owed, and the server failing every pull: what is at risk is
+/// what comes in, and the download is what failed.
+#[test]
+fn a_pull_that_keeps_failing_with_nothing_owed_says_nothing_comes_in() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync_both_ways(&mut shell);
+    devices.server.answer_every_request_with(Some(500));
+    devices.clock.advance(INTERVAL);
+    sync_as(&mut shell, 1);
+    let fresh = status(&mut shell);
+
+    devices.clock.advance(DAY);
+    sync_as(&mut shell, 1);
+
+    let answer = status(&mut shell);
+    assert_eq!(fresh.at_risk, None);
+    assert!(fresh.last_pull_failed);
+    let warns = (Health::Blocked, Loudness::Warn, Some(AtRisk::Inbound));
+    assert_eq!(ladder(&answer), warns);
+    assert!(answer.last_pull_failed);
+    assert!(!answer.has_undelivered_work);
+}
+
+/// Nothing owed, the last push worked, and this phone's own database
+/// ends every pass: the sentence says it is this phone, and the remedy
+/// is no full device's, so it asks for a report.
+#[test]
+fn a_fault_on_this_phone_with_nothing_owed_says_sync_has_not_finished_here() {
+    let devices = TwoDevices::new();
+    let (mut shell, location) = devices.shell_over_a_file();
+    create_note(&mut shell);
+    devices.clock.advance(CADENCE);
+    sync_both_ways(&mut shell);
+    assert!(!status(&mut shell).has_undelivered_work);
+    refuse_writes(&location, RowWrite::Update, "sync_cursor", None);
+
+    devices.clock.advance(DAY);
+    let (_, events) = sync_as(&mut shell, 1);
+
+    assert!(matches!(pass_ended(&events), PassEnded::Refused { .. }));
+    let answer = status(&mut shell);
+    let warns = (Health::Blocked, Loudness::Warn, Some(AtRisk::ThisDevice));
+    assert_eq!(ladder(&answer), warns);
+    assert_eq!(answer.remedy, Remedy::SyncNow);
+    assert!(!answer.is_offline);
+}
+
+/// Offline keeps its own words: the ladder climbs on time alone, and no
+/// headline at risk is named, so nothing asks for a report.
+#[test]
+fn an_unreachable_server_names_no_headline_at_risk() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync_both_ways(&mut shell);
+    devices.server.set_unreachable(true);
+    create_note(&mut shell);
+    devices.clock.advance(CADENCE + 7 * DAY);
+
+    sync_both_ways(&mut shell);
+
+    let answer = status(&mut shell);
+    assert_eq!(ladder(&answer), (Health::Blocked, Loudness::Alarm, None));
+    assert!(answer.is_offline);
+    assert!(answer.has_undelivered_work);
+}
+
+/// The instant is on disk: a phone restarted a day after its last
+/// successful sync is stale at once, and its schedule names the week.
+#[test]
+fn the_last_successful_sync_survives_reopening_the_account() {
+    let devices = TwoDevices::new();
+    let (mut shell, location) = devices.shell_over_a_file();
+    sync_both_ways(&mut shell);
+    let succeeded_at = devices.clock.millis();
+    drop(shell);
+    devices.clock.advance(DAY);
+
+    let mut reopened = Application::new(devices.device_at(&location));
+
+    let answer = status(&mut reopened);
+    assert_eq!(answer.last_successful_sync_at, Some(succeeded_at));
+    assert!(answer.is_stale);
+    assert_eq!(
+        schedule(&mut reopened).next_status_change_at,
+        Some(succeeded_at + 7 * DAY)
+    );
+}
+
+/// Right after a start both endings are empty, so a record pass alone
+/// is not a successful sync: a picture refused before the restart may
+/// still be refused.
+#[test]
+fn a_record_pass_alone_after_a_start_is_not_a_successful_sync() {
+    let devices = TwoDevices::new();
+    let (mut shell, location) = devices.shell_over_a_file();
+    sync_both_ways(&mut shell);
+    let succeeded_at = devices.clock.millis();
+    drop(shell);
+    devices.clock.advance(INTERVAL);
+    let mut reopened = Application::new(devices.device_at(&location));
+
+    assert_eq!(sync(&mut reopened), PassOutcome::Completed);
+    let after_the_pass = status(&mut reopened).last_successful_sync_at;
+    transfer_as(&mut reopened, 2);
+    let after_the_transfer = status(&mut reopened).last_successful_sync_at;
+
+    assert_eq!(after_the_pass, Some(succeeded_at));
+    assert_eq!(after_the_transfer, Some(devices.clock.millis()));
+}
+
+/// An exit flush that sends what is owed is a sync that ended with
+/// nothing left to send.
+#[test]
+fn an_exit_flush_moves_the_last_successful_sync_as_a_pass_does() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync_both_ways(&mut shell);
+    create_note(&mut shell);
+    devices.clock.advance(CADENCE);
+
+    lifecycle(&mut shell, LifecycleEvent::GoingAway);
+
+    let answer = status(&mut shell);
+    assert_eq!(answer.last_successful_sync_at, Some(devices.clock.millis()));
+    assert!(!answer.has_undelivered_work);
+}
+
+/// "Last tried" is the start of the latest pass of either kind, and a
+/// return to the front, which makes a pass due, does not forget it.
+#[test]
+fn the_last_try_is_the_latest_start_and_survives_a_return_to_the_front() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    assert_eq!(schedule(&mut shell).last_tried_at, None);
+    sync_as(&mut shell, 1);
+    let passed_at = devices.clock.millis();
+    let after_the_pass = schedule(&mut shell).last_tried_at;
+    devices.clock.advance(1_000);
+    transfer_as(&mut shell, 2);
+    let transferred_at = devices.clock.millis();
+
+    devices.clock.advance(1_000);
+    lifecycle(&mut shell, LifecycleEvent::Foreground);
+
+    assert_eq!(after_the_pass, Some(passed_at));
+    assert_eq!(schedule(&mut shell).last_tried_at, Some(transferred_at));
 }

@@ -9,7 +9,7 @@ built_note: >-
   the 2026-09-14 revision's figure of what a full account stores is not
   drawn on the sync screen, since no reply carries it (F123)
 decided: 2026-08-19
-revised: [2026-09-14, 2026-09-16, 2026-09-24, 2026-09-26, 2026-10-06, 2026-10-07]
+revised: [2026-09-14, 2026-09-16, 2026-09-24, 2026-09-26, 2026-10-06, 2026-10-07, 2026-10-10]
 rationale:
   - id: r1
     kind: logical
@@ -220,7 +220,11 @@ the server was not reached, an attempt failed, nothing has synced in a while
 — and `broken` is a record set aside, or a build below the API floor. The
 cut between blocked and broken is the one `SyncRemedy` already drew between
 "try again" and "update the app" or "report", which is why the health axis
-cost almost nothing to add.
+cost almost nothing to add. One remedy belongs to neither side: this
+phone's own storage is full, which the person can free and a retry does
+not clear; it is named from the first pass that meets it, whatever the
+health, and the health and its colour stay as the attempt left them (the
+2026-10-10 revision).
 
 Queued work is not a health question. Three changes waiting on a working
 connection are `healthy`; what says they are waiting is the glyph and the
@@ -245,8 +249,11 @@ answer, so they cannot disagree — which is `F001`'s own defect one layer
 up.
 
 **The two windows are 24 hours and 7 days.** The first reuses the
-staleness window `F001` already argued for: a device that has not pulled
-in a day is showing stale notes. The second is new, and it is what makes a
+staleness window `F001` already argued for, counted from the last
+successful sync — when a sync last ended with nothing left to send — and
+not from the last pull (the 2026-10-10 revision): a device that has not
+completed a sync in a day is showing stale notes, or holding edits the
+server does not have. The second is new, and it is what makes a
 retryable state eventually as loud as an unretryable one — a week
 unreachable is not a connection that comes back on its own.
 
@@ -307,7 +314,7 @@ make every surface rebuild on somebody else's timer.
 | healthy | idle, no row queued, work owed | cloud with an up arrow | Changes waiting to be sent |
 | healthy | downloading | cloud with a down arrow, pulsing | Downloading new data from the server |
 | healthy | uploading | cloud with an up arrow, pulsing | Uploading your changes to the server |
-| blocked | any | crossed-out cloud | Offline …, the last sync failed …, not synced since … |
+| blocked | any | crossed-out cloud | Offline …, the last sync failed …, not synced since …; past a day online, what is at risk and "report it"; this phone out of storage |
 | broken | any | sync-problem | update the app, free space, report it, or try again |
 
 Work owed is `has_undelivered_work`: an edit no pass has sealed yet, or
@@ -534,6 +541,64 @@ running attempt is indistinguishable from a finished one.
   Online the mark stands beside the arrow for up to a cadence after
   typing, saying the same thing twice; one rule for every health is
   the price of the mark saying it where the glyph cannot.
+
+- **2026-10-10** — A sync that keeps failing climbs from the last
+  successful sync, and says what is at risk (`RFC013`, option a; task
+  `U015`).
+
+  The windows in §2 counted from the last pull that drained, and a
+  record pass pulls before it pushes. So a push the server refused on
+  every pass — a 5xx, a 429, a status this build does not read — still
+  drained its pull, and the status stayed grey for good over "The last
+  sync failed. Trying again shortly." beside "Last synced just now". A
+  fault on this phone after its pull did the same, and a picture
+  refused on every pass never counted at all. Edits sat on one phone
+  unnoticed, and losing the phone lost them. The client this one
+  replaces counted from its last completed sync, and went amber after a
+  day and red after a week.
+
+  So both windows count from one instant, the last successful sync:
+  when a sync last ended with nothing left to send — the record pass
+  and the transfer pass both completed, the transfer with no upload
+  refused. It is kept on disk, so a restart does not reset the ladder.
+  The last drained pull keeps its own meaning, §6's inbound question,
+  and is the line under a healthy headline.
+
+  Past the first window, online, the headline says what is at risk,
+  and the core says which, so a shell compares no two instants: changes
+  made here not on the server (a picture refused on every pass is one);
+  with nothing owed, nothing coming in from the server; or, with
+  nothing owed, sync not finishing on this phone. Each ends "If this
+  goes on, report it to whoever runs your server.", said only where
+  the person cannot fix the cause: the server failing, limiting
+  requests or answering what this build does not read, and a damaged
+  database. Offline and a slow link keep "Not synced since … Check the
+  connection and sync again.", counted from the same instant, and never
+  ask for a report.
+
+  A phone out of storage is named apart from a damaged database, from
+  the first pass that meets SQLite's full-disk error: "This phone is
+  out of storage. Free some space on it." It is a remedy of its own,
+  ranked after "update the app" and "free space" on the account and
+  before "report", and its colour is the ladder's.
+
+  Below the headline a healthy phone says "Last synced …" alone, and
+  "Nothing is waiting to go out" is no longer said. Any other says
+  "Last successful sync …" and "Last tried …", the start of the last
+  pass, carried on the schedule and not the status, for r8's reason.
+  The line on what has not come in shows only when the download failed
+  and the headline does not already say so.
+
+  **What it reverses.** §2's windows no longer count from the last
+  pull, so a phone whose pull works and whose push does not now turns
+  amber after a day. §6's outbound line is no longer always drawn.
+
+  **Cost accepted.** "Report it" sends the person to whoever runs the
+  server with no details to give until `F154`'s log on the phone lands;
+  the sentence names no log, so it is true without one. A server that
+  refuses for a day and then accepts turns amber for a moment before
+  the next successful sync brings it back, which is the promise
+  working.
 
 ## Relations
 

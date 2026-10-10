@@ -80,7 +80,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         if self.sync.record.is_some() {
             return (Reply::Accepted, Vec::new());
         }
-        self.sync.last_pass_at = Some(self.account.now_millis());
+        let now = self.account.now_millis();
+        self.sync.last_pass_at = Some(now);
+        self.sync.last_tried_at = Some(now);
         let stepped = self.account.record_start(RecordPass::Sync);
         let before = PassMoved::default();
         let events = self.after_record_step(command_id, before, None, stepped);
@@ -211,7 +213,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     /// A pass that ran to its end, recorded as the attempt the status
-    /// reads — refused, when one of its refreshes failed.
+    /// reads — refused, when one of its refreshes failed — with whether
+    /// its pull drained, and the last successful sync if it was one.
     fn record_ended(
         &mut self,
         outcome: PassOutcome,
@@ -222,13 +225,22 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
         let outcome = outcome_of(outcome);
         self.sync.last_ending = Some(Ending::Finished(outcome));
+        self.record_pulled();
+        self.stamp_a_successful_sync();
         PassEnded::Record { outcome }
     }
 
     fn record_refused(&mut self, error: AccountError) -> PassEnded {
         self.sync.record_refusal(&error);
+        self.record_pulled();
         let failure = refusal(error);
         PassEnded::Refused { failure }
+    }
+
+    /// The download failed when the pass ended before its pull drained,
+    /// whatever ended it.
+    fn record_pulled(&mut self) {
+        self.sync.last_pull_failed = !self.account.last_pass_moved().drained;
     }
 
     /// What a step raises, in the fixed order: the views whose cards

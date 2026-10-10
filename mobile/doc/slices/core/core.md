@@ -170,9 +170,10 @@ trap:
 ```
 
 ```yaml
-Unix millis:       Status.lastSyncedAt, Status.lastStallAt, and
-                   Schedule's nextPassAt, nextTransferAt,
-                   nextStatusChangeAt, nextTrashDueAt
+Unix millis:       Status.lastSyncedAt, Status.lastSuccessfulSyncAt,
+                   Status.lastStallAt, and Schedule's nextPassAt,
+                   nextTransferAt, nextStatusChangeAt, nextTrashDueAt,
+                   lastTriedAt
 Unix seconds:      Note.updatedAt, Note.trashedAt
 the server's text: Device.createdAt, Device.lastSeenAt,
                    ApiKey.createdAt, ApiKey.lastUsedAt — the core

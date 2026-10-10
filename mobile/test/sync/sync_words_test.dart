@@ -56,16 +56,34 @@ void main() {
       ).equals('The last sync failed. Trying again shortly.');
     });
 
-    test('a stale device says how long it has been', () {
+    test('a stale device says how long since its last successful sync', () {
+      // The pull drained a minute ago; the colour counts from the last
+      // successful sync, and so does the date (U015's V3).
       final status = aStatus(
         health: Health.blocked,
         isStale: true,
         isOffline: true,
-        lastSyncedAt: _agoMinutes(60 * 30),
+        lastSyncedAt: _agoMinutes(1),
+        lastSuccessfulSyncAt: _agoMinutes(60 * 30),
       );
 
       check(sentenceFor(status, _now)).equals(
         'Not synced since 1 day ago. Check the connection and sync again.',
+      );
+    });
+
+    test('a stale device with no successful sync says it has not synced '
+        'yet', () {
+      final status = aStatus(
+        health: Health.blocked,
+        isStale: true,
+        isOffline: true,
+        lastSyncedAt: _agoMinutes(1),
+      );
+
+      check(sentenceFor(status, _now)).equals(
+        'This device has not synced yet. Check the connection and sync '
+        'again.',
       );
     });
 
@@ -77,12 +95,153 @@ void main() {
               'Update it.',
         ),
         (Remedy.freeSpace, 'Your account is out of storage.'),
+        (
+          Remedy.freeDeviceStorage,
+          'This phone is out of storage. Free some space on it.',
+        ),
         (Remedy.report, 'Some records could not be read or were refused.'),
         (Remedy.syncNow, 'Some records are set aside and are not syncing.'),
       ]) {
         final status = aStatus(health: Health.broken, remedy: remedy);
         check(sentenceFor(status, _now), because: '$remedy').equals(sentence);
       }
+    });
+  });
+
+  group('a sync that keeps failing (RFC013)', () {
+    /// Past the first window, online, every sync failing since a day
+    /// and a half ago, with the core naming [atRisk].
+    Status failing(AtRisk? atRisk, {int? lastSuccessfulSyncAt}) => aStatus(
+      health: Health.blocked,
+      loudness: Loudness.warn,
+      remedy: Remedy.syncNow,
+      isStale: true,
+      lastAttemptFailed: true,
+      lastSyncedAt: _agoMinutes(1),
+      lastSuccessfulSyncAt: lastSuccessfulSyncAt ?? _agoMinutes(60 * 36),
+      atRisk: atRisk,
+    );
+
+    test('each headline at risk says what, since when, and to report it', () {
+      for (final (atRisk, sentence) in [
+        (
+          AtRisk.outbound,
+          'Changes made here have not reached the server since 1 day ago. '
+              'If this goes on, report it to whoever runs your server.',
+        ),
+        (
+          AtRisk.inbound,
+          'Nothing has come in from the server since 1 day ago. If this '
+              'goes on, report it to whoever runs your server.',
+        ),
+        (
+          AtRisk.thisDevice,
+          'Sync has not finished on this phone since 1 day ago. If this '
+              'goes on, report it to whoever runs your server.',
+        ),
+      ]) {
+        check(
+          sentenceFor(failing(atRisk), _now),
+          because: '$atRisk',
+        ).equals(sentence);
+      }
+    });
+
+    test('a phone that never synced says "yet" in place of since when', () {
+      final status = aStatus(
+        health: Health.blocked,
+        remedy: Remedy.syncNow,
+        isStale: true,
+        lastAttemptFailed: true,
+        atRisk: AtRisk.outbound,
+      );
+
+      check(sentenceFor(status, _now)).equals(
+        'Changes made here have not reached the server yet. If this goes '
+        'on, report it to whoever runs your server.',
+      );
+    });
+
+    test('a broken status that only tries again says the same', () {
+      final status = aStatus(
+        health: Health.broken,
+        remedy: Remedy.syncNow,
+        isStale: true,
+        lastAttemptFailed: true,
+        lastSuccessfulSyncAt: _agoMinutes(60 * 36),
+        atRisk: AtRisk.thisDevice,
+      );
+
+      check(
+        sentenceFor(status, _now),
+      ).startsWith('Sync has not finished on this phone since 1 day ago.');
+    });
+
+    test('with no headline at risk, the first window keeps its sentence', () {
+      final status = aStatus(health: Health.blocked, lastAttemptFailed: true);
+
+      check(
+        sentenceFor(status, _now),
+      ).equals('The last sync failed. Trying again shortly.');
+    });
+
+    test('a full phone names its own fix from the first pass, with no '
+        'report', () {
+      final calm = aStatus(
+        health: Health.blocked,
+        remedy: Remedy.freeDeviceStorage,
+        lastAttemptFailed: true,
+      );
+
+      check(
+        sentenceFor(calm, _now),
+      ).equals('This phone is out of storage. Free some space on it.');
+      check(sentenceFor(calm, _now)).not((it) => it.contains('report'));
+    });
+
+    test('offline never asks for a report, however long it lasts', () {
+      final status = aStatus(
+        health: Health.blocked,
+        loudness: Loudness.alarm,
+        isStale: true,
+        isStuck: true,
+        isOffline: true,
+        lastAttemptFailed: true,
+        lastSuccessfulSyncAt: _agoMinutes(60 * 24 * 8),
+      );
+
+      check(sentenceFor(status, _now)).equals(
+        'Not synced since 8 days ago. Check the connection and sync again.',
+      );
+    });
+  });
+
+  group('the times under the headline', () {
+    test('a healthy phone says when it last synced', () {
+      check(
+        lastSyncedFor(aStatus(lastSyncedAt: _agoMinutes(5)), _now),
+      ).equals('Last synced 5 minutes ago');
+    });
+
+    test('a failing phone says its last successful sync, or that it has '
+        'had none', () {
+      check(
+        lastSuccessfulSyncFor(
+          aStatus(lastSuccessfulSyncAt: _agoMinutes(60 * 24 * 2)),
+          _now,
+        ),
+      ).equals('Last successful sync 2 days ago');
+      check(
+        lastSuccessfulSyncFor(aStatus(lastSyncedAt: _agoMinutes(1)), _now),
+      ).equals('No successful sync on this device yet');
+    });
+
+    test('the last try is read from the schedule, and absent before one', () {
+      final tried = Schedule(passInFlight: false, lastTriedAt: _agoMinutes(3));
+
+      check(lastTriedFor(tried, _now)).equals('Last tried 3 minutes ago');
+      check(lastTriedFor(const Schedule(passInFlight: false), _now)).isNull();
+      check(lastTriedFor(null, _now)).isNull();
     });
   });
 
@@ -159,8 +318,8 @@ void main() {
   });
 
   group('the impact in both directions', () {
-    test('the outbound count is said whether or not there is one', () {
-      check(outboundImpact(aStatus())).equals('Nothing is waiting to go out.');
+    test('the outbound count is said, and nothing while nothing is owed', () {
+      check(outboundImpact(aStatus())).isNull();
       check(
         outboundImpact(aStatus(queued: 1)),
       ).equals('1 change made here has not reached the server yet.');
@@ -193,10 +352,10 @@ void main() {
       ).equals('Changes made here have not reached the server yet.');
     });
 
-    test('nothing is said to be waiting only while nothing is', () {
+    test('"nothing is waiting to go out" is never said, offline included', () {
       final status = aStatus(health: Health.blocked, isOffline: true);
 
-      check(outboundImpact(status)).equals('Nothing is waiting to go out.');
+      check(outboundImpact(status)).isNull();
     });
 
     test('queued rows are counted whether or not work is owed beside '
@@ -243,10 +402,12 @@ void main() {
       check(inboundImpact(status, _now)).isNull();
     });
 
-    test('a blocked device is told since when it may be behind', () {
+    test('a blocked device whose download failed is told since when it '
+        'may be behind', () {
       final status = aStatus(
         health: Health.blocked,
         isOffline: true,
+        lastPullFailed: true,
         lastSyncedAt: _agoMinutes(120),
       );
 
@@ -254,6 +415,44 @@ void main() {
         'Nothing has come in since 2 hours ago, so this device '
         'may not be showing the latest.',
       );
+    });
+
+    test('a failing device whose download worked is told nothing about '
+        'what comes in', () {
+      // The pull drained a minute ago and the push after it failed.
+      final status = aStatus(
+        health: Health.blocked,
+        lastAttemptFailed: true,
+        lastSyncedAt: _agoMinutes(1),
+        hasUndeliveredWork: true,
+      );
+
+      check(inboundImpact(status, _now)).isNull();
+    });
+
+    test('the headline that already says nothing comes in is not said '
+        'twice', () {
+      final status = aStatus(
+        health: Health.blocked,
+        remedy: Remedy.syncNow,
+        isStale: true,
+        lastAttemptFailed: true,
+        lastPullFailed: true,
+        lastSyncedAt: _agoMinutes(60 * 30),
+        atRisk: AtRisk.inbound,
+      );
+      final thisDevice = aStatus(
+        health: Health.blocked,
+        remedy: Remedy.syncNow,
+        isStale: true,
+        lastAttemptFailed: true,
+        lastPullFailed: true,
+        lastSyncedAt: _agoMinutes(60 * 30),
+        atRisk: AtRisk.thisDevice,
+      );
+
+      check(inboundImpact(status, _now)).isNull();
+      check(inboundImpact(thisDevice, _now)).isNotNull();
     });
   });
 

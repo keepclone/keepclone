@@ -449,12 +449,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     }
 
     /// What the pass that ran last moved, which is what ADR-0032 §4's
-    /// rule of work is derived from.
+    /// rule of work is derived from, and whether its pull drained.
     pub fn last_pass_moved(&self) -> PassMoved {
         let moved = self.engine.last_pass_moved();
         PassMoved {
             received: moved.received,
             sent: moved.sent,
+            drained: moved.drained,
         }
     }
 
@@ -599,6 +600,9 @@ pub struct PassMoved {
     pub received: u32,
     /// Rows of this device's the account answered that it stored.
     pub sent: u32,
+    /// The pass read the log to its end. False for a pass that ended
+    /// before, and for an exit flush that skipped its pull.
+    pub drained: bool,
 }
 
 /// What one transfer pass moved, beside the record flush (ADR-0014 §7),

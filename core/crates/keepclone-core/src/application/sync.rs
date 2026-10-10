@@ -16,10 +16,13 @@ use super::messages::{
     Activity, CoreEvent, LifecycleEvent, PassOutcome, Reply, Schedule, Status,
 };
 use super::record::RecordInFlight;
-use super::status::{activity_of, attempt_failed, went_offline};
+use super::status::{
+    LAST_SUCCESSFUL_SYNC_KEY, activity_of, attempt_failed, went_offline,
+};
 use super::transfer::InFlight;
 use super::{Application, outcome_of, refusal};
 use crate::account::{AccountError, AccountState, AccountStatus};
+use crate::storage::StorageError;
 
 /// The loop the schedule runs on: a pass is due this long after the last
 /// one of its kind.
@@ -38,6 +41,14 @@ pub(super) struct SyncState {
     /// than keeping a phase.
     pub(super) last_pass_at: Option<i64>,
     pub(super) last_transfer_at: Option<i64>,
+    /// When the latest record pass, flush or transfer started: the
+    /// schedule's `last_tried_at`. Apart from the two above because a
+    /// return to the front clears those to make a pass due, and the
+    /// last try still happened.
+    pub(super) last_tried_at: Option<i64>,
+    /// The last record pass, or flush that pulled, ended before its pull
+    /// drained. `false` before any has run.
+    pub(super) last_pull_failed: bool,
     /// How the last pass or flush of this process ended; `None` before
     /// any has run. Offline is read off it and the transfer's, because
     /// the passes are the only source that cannot lie about
@@ -68,6 +79,8 @@ impl SyncState {
             lifecycle: LifecycleEvent::Foreground,
             last_pass_at: None,
             last_transfer_at: None,
+            last_tried_at: None,
+            last_pull_failed: false,
             last_ending: None,
             last_transfer_ending: None,
             latched: None,
@@ -106,6 +119,32 @@ impl SyncState {
         offline(self.last_ending) || offline(self.last_transfer_ending)
     }
 
+    /// Both passes last ended completed, the transfer with no upload
+    /// refused: a sync that ended with nothing left to send. **Both, and
+    /// not either**: a record pass that completes says nothing about a
+    /// picture refused on every pass, and right after a start both slots
+    /// are empty, so a first record pass alone would move the instant
+    /// over a picture that has not gone up since before the restart.
+    pub(super) fn synced(&self) -> bool {
+        let completed =
+            |ending: Option<Ending>| ending.is_some() && !failed(ending);
+        completed(self.last_ending) && completed(self.last_transfer_ending)
+    }
+
+    /// Either pass last ended in SQLite's full-disk error.
+    pub(super) fn device_full(&self) -> bool {
+        [self.last_ending, self.last_transfer_ending]
+            .into_iter()
+            .any(|ending| cause(ending) == Some(Cause::DeviceFull))
+    }
+
+    /// Either pass last failed with a fault on this device.
+    pub(super) fn failed_on_this_device(&self) -> bool {
+        [self.last_ending, self.last_transfer_ending]
+            .into_iter()
+            .any(|ending| cause(ending).is_some_and(|it| it != Cause::Server))
+    }
+
     /// Records a pass or flush that ended in an error as a failed
     /// attempt. The error is read here, before `refusal()` consumes it
     /// into the reply.
@@ -133,9 +172,10 @@ impl SyncState {
         any_rejected: bool,
     ) {
         self.last_transfer_ending = Some(match ended {
-            PassOutcome::Completed if any_rejected => {
-                Ending::Refused { is_offline: false }
-            }
+            PassOutcome::Completed if any_rejected => Ending::Refused {
+                is_offline: false,
+                cause: Cause::Server,
+            },
             _ => Ending::Finished(ended),
         });
     }
@@ -196,7 +236,17 @@ fn offline(ending: Option<Ending>) -> bool {
     match ending {
         None => false,
         Some(Ending::Finished(outcome)) => went_offline(outcome),
-        Some(Ending::Refused { is_offline }) => is_offline,
+        Some(Ending::Refused { is_offline, .. }) => is_offline,
+    }
+}
+
+/// Where a failed ending arose; `None` for one that did not fail, and
+/// for a failed outcome, which is always the server's answer or no
+/// answer at all.
+fn cause(ending: Option<Ending>) -> Option<Cause> {
+    match ending {
+        Some(Ending::Refused { cause, .. }) => Some(cause),
+        _ => None,
     }
 }
 
@@ -212,9 +262,17 @@ fn refused(error: &AccountError, previous: Option<Ending>) -> Ending {
         | AccountError::ServerUnavailable { .. }
         | AccountError::UpgradeRequired { .. }
         | AccountError::SignedOut
-        | AccountError::AccountFull => Ending::Refused { is_offline: false },
+        | AccountError::AccountFull => Ending::Refused {
+            is_offline: false,
+            cause: Cause::Server,
+        },
+        AccountError::Storage(StorageError::DeviceFull) => Ending::Refused {
+            is_offline: offline(previous),
+            cause: Cause::DeviceFull,
+        },
         _ => Ending::Refused {
             is_offline: offline(previous),
+            cause: Cause::ThisDevice,
         },
     }
 }
@@ -224,9 +282,23 @@ fn refused(error: &AccountError, previous: Option<Ending>) -> Ending {
 pub(super) enum Ending {
     /// It returned an outcome, which is what a shell was answered.
     Finished(PassOutcome),
-    /// It ended in an error. There is no outcome to say it in, and it
-    /// failed whatever the error was.
-    Refused { is_offline: bool },
+    /// It ended in an error, or in uploads the server refused. There is
+    /// no outcome to say it in, and it failed whatever the error was.
+    Refused { is_offline: bool, cause: Cause },
+}
+
+/// Where a refusal arose, which picks the at-risk headline and the
+/// remedy for a full device.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cause {
+    /// The server answered something this build does not take: a status
+    /// it does not read, or an upload refused.
+    Server,
+    /// This device: its database, or a record here that will not open.
+    ThisDevice,
+    /// This device's storage is full: SQLite's `SQLITE_FULL`, told apart
+    /// from a damaged database because the person can fix it.
+    DeviceFull,
 }
 
 /// An activity, and when it was entered.
@@ -283,10 +355,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             next_pass_at,
             pass_in_flight,
             next_transfer_at,
-            next_status_change_at: self.next_status_change_at(reported)?,
+            next_status_change_at: self.next_status_change_at()?,
             // Not gated by `passes_run`: the trash empties without a pass
             // (`trash.rs`).
             next_trash_due_at: self.next_trash_due_at(),
+            last_tried_at: self.sync.last_tried_at,
         })
     }
 
@@ -372,7 +445,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// notes up to what they stored, because a process on its way out may
     /// never see an event that came after it.
     async fn flush(&mut self) -> Reply {
-        match self.account.flush_on_exit().await {
+        self.sync.last_tried_at = Some(self.account.now_millis());
+        let flushed = self.account.flush_on_exit().await;
+        self.flush_pulled();
+        match flushed {
             Ok(outcome) => {
                 let outcome = outcome_of(outcome);
                 self.record_pass(outcome);
@@ -387,14 +463,44 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
+    /// A flush whose pull drained clears `last_pull_failed`. One that
+    /// ended without draining leaves it: it may have pulled recently and
+    /// skipped its pull, which says nothing about the download.
+    fn flush_pulled(&mut self) {
+        if self.account.last_pass_moved().drained {
+            self.sync.last_pull_failed = false;
+        }
+    }
+
     /// What a finished flush leaves behind on the status: how it ended,
-    /// and the activity it earned.
+    /// the activity it earned, and the last successful sync if it was
+    /// one.
     fn record_pass(&mut self, outcome: PassOutcome) {
         self.sync.last_ending = Some(Ending::Finished(outcome));
         let moved = self.account.last_pass_moved();
         let now = self.account.now_millis();
         self.sync
             .report(activity_of(moved.received, moved.sent), now);
+        self.stamp_a_successful_sync();
+    }
+
+    /// Writes the last successful sync down as now, when both passes'
+    /// last endings say a sync ended with nothing left to send
+    /// ([`SyncState::synced`]). Called after every ending that can
+    /// complete; a refusal never can.
+    ///
+    /// A write that fails is not raised: the instant stays where it was,
+    /// which errs towards a louder status, and the next pass that
+    /// completes writes it again. A device whose storage refuses this
+    /// row refuses its pass's writes too, and the status says that.
+    pub(super) fn stamp_a_successful_sync(&mut self) {
+        if !self.sync.synced() {
+            return;
+        }
+        let now = self.account.now_millis();
+        let _ = self
+            .account
+            .set_device_meta(LAST_SUCCESSFUL_SYNC_KEY, &now.to_string());
     }
 
     /// At most one [`CoreEvent::StatusChanged`], and only where the
@@ -500,5 +606,78 @@ mod tests {
 
         assert!(state.is_offline());
         assert!(state.last_attempt_failed());
+    }
+
+    fn completed() -> Option<Ending> {
+        Some(Ending::Finished(PassOutcome::Completed))
+    }
+
+    /// SQLite's full-disk error is told apart from every other fault on
+    /// this device, and either slot meeting it is enough.
+    #[test]
+    fn a_full_disk_is_its_own_cause_in_either_slot() {
+        let full = AccountError::Storage(StorageError::DeviceFull);
+        let mut in_the_pass = SyncState::new();
+        let mut in_the_transfer = SyncState::new();
+
+        in_the_pass.record_refusal(&full);
+        in_the_transfer.record_transfer_refusal(&full);
+
+        for state in [in_the_pass, in_the_transfer] {
+            assert!(state.device_full());
+            assert!(state.failed_on_this_device());
+            assert!(state.last_attempt_failed());
+        }
+    }
+
+    #[test]
+    fn a_damaged_database_is_a_fault_here_and_not_a_full_disk() {
+        let damaged = AccountError::Storage(StorageError::Database(
+            "database disk image is malformed".to_owned(),
+        ));
+        let mut state = SyncState::new();
+
+        state.record_refusal(&damaged);
+
+        assert!(!state.device_full());
+        assert!(state.failed_on_this_device());
+    }
+
+    /// The server's answers are the server's, whichever slot met them,
+    /// an upload it refused included.
+    #[test]
+    fn what_the_server_answered_is_no_fault_on_this_device() {
+        let mut refused = SyncState::new();
+        let mut rejected = SyncState::new();
+
+        refused.record_refusal(&AccountError::Server("418".to_owned()));
+        rejected.record_transfer(PassOutcome::Completed, true);
+
+        for state in [refused, rejected] {
+            assert!(!state.failed_on_this_device());
+            assert!(!state.device_full());
+            assert!(state.last_attempt_failed());
+        }
+    }
+
+    /// A sync succeeded only when both passes last completed: neither
+    /// alone, and not after a start, when both slots are empty.
+    #[test]
+    fn a_sync_succeeded_only_when_both_passes_last_completed() {
+        let started = SyncState::new();
+        let mut record_only = SyncState::new();
+        record_only.last_ending = completed();
+        let mut picture_refused = SyncState::new();
+        picture_refused.last_ending = completed();
+        picture_refused.record_transfer(PassOutcome::Completed, true);
+        let mut both = SyncState::new();
+        both.last_ending = completed();
+
+        both.record_transfer(PassOutcome::Completed, false);
+
+        assert!(!started.synced());
+        assert!(!record_only.synced());
+        assert!(!picture_refused.synced());
+        assert!(both.synced());
     }
 }

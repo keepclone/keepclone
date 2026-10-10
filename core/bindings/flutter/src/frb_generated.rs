@@ -1169,6 +1169,7 @@ let _: String = mime;
         let _: Option<i64> = Schedule.next_transfer_at;
         let _: Option<i64> = Schedule.next_status_change_at;
         let _: Option<i64> = Schedule.next_trash_due_at;
+        let _: Option<i64> = Schedule.last_tried_at;
     }
     {
         let ServerDescription =
@@ -1220,9 +1221,13 @@ let _: String = mime;
         let _: Vec<String> = Status.notes_with_pictures_owed;
         let _: bool = Status.has_undelivered_work;
         let _: Option<i64> = Status.last_synced_at;
+        let _: Option<i64> = Status.last_successful_sync_at;
         let _: bool = Status.is_stale;
         let _: bool = Status.is_stuck;
         let _: bool = Status.last_attempt_failed;
+        let _: bool = Status.last_pull_failed;
+        let _: Option<keepclone_core::application::messages::AtRisk> =
+            Status.at_risk;
         let _: bool = Status.is_offline;
         let _: u32 = Status.attachments_not_on_device;
         let _: Vec<String> = Status.notes_with_pictures_not_on_device;
@@ -1594,6 +1599,21 @@ impl SseDecode for keepclone_core::application::messages::ApiKey {
             id: var_id,
             created_at: var_createdAt,
             last_used_at: var_lastUsedAt,
+        };
+    }
+}
+
+impl SseDecode for keepclone_core::application::messages::AtRisk {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => keepclone_core::application::messages::AtRisk::Outbound,
+            1 => keepclone_core::application::messages::AtRisk::Inbound,
+            2 => keepclone_core::application::messages::AtRisk::ThisDevice,
+            _ => unreachable!("Invalid variant for AtRisk: {}", inner),
         };
     }
 }
@@ -3337,6 +3357,23 @@ impl SseDecode for Option<SecretString> {
     }
 }
 
+impl SseDecode for Option<keepclone_core::application::messages::AtRisk> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(
+                <keepclone_core::application::messages::AtRisk>::sse_decode(
+                    deserializer,
+                ),
+            );
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode
     for Option<keepclone_core::application::messages::CardCopyNotice>
 {
@@ -3657,7 +3694,10 @@ impl SseDecode for keepclone_core::application::messages::Remedy {
             1 => keepclone_core::application::messages::Remedy::SyncNow,
             2 => keepclone_core::application::messages::Remedy::UpdateTheApp,
             3 => keepclone_core::application::messages::Remedy::FreeSpace,
-            4 => keepclone_core::application::messages::Remedy::Report,
+            4 => {
+                keepclone_core::application::messages::Remedy::FreeDeviceStorage
+            }
+            5 => keepclone_core::application::messages::Remedy::Report,
             _ => unreachable!("Invalid variant for Remedy: {}", inner),
         };
     }
@@ -3930,12 +3970,14 @@ impl SseDecode for keepclone_core::application::messages::Schedule {
         let mut var_nextStatusChangeAt =
             <Option<i64>>::sse_decode(deserializer);
         let mut var_nextTrashDueAt = <Option<i64>>::sse_decode(deserializer);
+        let mut var_lastTriedAt = <Option<i64>>::sse_decode(deserializer);
         return keepclone_core::application::messages::Schedule {
             next_pass_at: var_nextPassAt,
             pass_in_flight: var_passInFlight,
             next_transfer_at: var_nextTransferAt,
             next_status_change_at: var_nextStatusChangeAt,
             next_trash_due_at: var_nextTrashDueAt,
+            last_tried_at: var_lastTriedAt,
         };
     }
 }
@@ -4069,9 +4111,15 @@ impl SseDecode for keepclone_core::application::messages::Status {
             <Vec<String>>::sse_decode(deserializer);
         let mut var_hasUndeliveredWork = <bool>::sse_decode(deserializer);
         let mut var_lastSyncedAt = <Option<i64>>::sse_decode(deserializer);
+        let mut var_lastSuccessfulSyncAt =
+            <Option<i64>>::sse_decode(deserializer);
         let mut var_isStale = <bool>::sse_decode(deserializer);
         let mut var_isStuck = <bool>::sse_decode(deserializer);
         let mut var_lastAttemptFailed = <bool>::sse_decode(deserializer);
+        let mut var_lastPullFailed = <bool>::sse_decode(deserializer);
+        let mut var_atRisk = <Option<
+            keepclone_core::application::messages::AtRisk,
+        >>::sse_decode(deserializer);
         let mut var_isOffline = <bool>::sse_decode(deserializer);
         let mut var_attachmentsNotOnDevice = <u32>::sse_decode(deserializer);
         let mut var_notesWithPicturesNotOnDevice =
@@ -4098,9 +4146,12 @@ impl SseDecode for keepclone_core::application::messages::Status {
             notes_with_pictures_owed: var_notesWithPicturesOwed,
             has_undelivered_work: var_hasUndeliveredWork,
             last_synced_at: var_lastSyncedAt,
+            last_successful_sync_at: var_lastSuccessfulSyncAt,
             is_stale: var_isStale,
             is_stuck: var_isStuck,
             last_attempt_failed: var_lastAttemptFailed,
+            last_pull_failed: var_lastPullFailed,
+            at_risk: var_atRisk,
             is_offline: var_isOffline,
             attachments_not_on_device: var_attachmentsNotOnDevice,
             notes_with_pictures_not_on_device: var_notesWithPicturesNotOnDevice,
@@ -4503,6 +4554,40 @@ impl
     fn into_into_dart(
         self,
     ) -> FrbWrapper<keepclone_core::application::messages::ApiKey> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::AtRisk>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self.0 {
+            keepclone_core::application::messages::AtRisk::Outbound => {
+                0.into_dart()
+            }
+            keepclone_core::application::messages::AtRisk::Inbound => {
+                1.into_dart()
+            }
+            keepclone_core::application::messages::AtRisk::ThisDevice => {
+                2.into_dart()
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::AtRisk>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::AtRisk>,
+    > for keepclone_core::application::messages::AtRisk
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::AtRisk> {
         self.into()
     }
 }
@@ -6219,23 +6304,14 @@ impl flutter_rust_bridge::IntoDart
 {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self.0 {
-            keepclone_core::application::messages::Remedy::None => {
-                0.into_dart()
-            }
-            keepclone_core::application::messages::Remedy::SyncNow => {
-                1.into_dart()
-            }
-            keepclone_core::application::messages::Remedy::UpdateTheApp => {
-                2.into_dart()
-            }
-            keepclone_core::application::messages::Remedy::FreeSpace => {
-                3.into_dart()
-            }
-            keepclone_core::application::messages::Remedy::Report => {
-                4.into_dart()
-            }
-            _ => unreachable!(),
-        }
+                    keepclone_core::application::messages::Remedy::None => 0.into_dart(),
+keepclone_core::application::messages::Remedy::SyncNow => 1.into_dart(),
+keepclone_core::application::messages::Remedy::UpdateTheApp => 2.into_dart(),
+keepclone_core::application::messages::Remedy::FreeSpace => 3.into_dart(),
+keepclone_core::application::messages::Remedy::FreeDeviceStorage => 4.into_dart(),
+keepclone_core::application::messages::Remedy::Report => 5.into_dart(),
+                    _ => unreachable!(),
+                }
     }
 }
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
@@ -6511,6 +6587,7 @@ impl flutter_rust_bridge::IntoDart
             self.0.next_transfer_at.into_into_dart().into_dart(),
             self.0.next_status_change_at.into_into_dart().into_dart(),
             self.0.next_trash_due_at.into_into_dart().into_dart(),
+            self.0.last_tried_at.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6693,9 +6770,12 @@ impl flutter_rust_bridge::IntoDart
             self.0.notes_with_pictures_owed.into_into_dart().into_dart(),
             self.0.has_undelivered_work.into_into_dart().into_dart(),
             self.0.last_synced_at.into_into_dart().into_dart(),
+            self.0.last_successful_sync_at.into_into_dart().into_dart(),
             self.0.is_stale.into_into_dart().into_dart(),
             self.0.is_stuck.into_into_dart().into_dart(),
             self.0.last_attempt_failed.into_into_dart().into_dart(),
+            self.0.last_pull_failed.into_into_dart().into_dart(),
+            self.0.at_risk.into_into_dart().into_dart(),
             self.0.is_offline.into_into_dart().into_dart(),
             self.0
                 .attachments_not_on_device
@@ -7065,6 +7145,26 @@ impl SseEncode for keepclone_core::application::messages::ApiKey {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.created_at, serializer);
         <Option<String>>::sse_encode(self.last_used_at, serializer);
+    }
+}
+
+impl SseEncode for keepclone_core::application::messages::AtRisk {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <i32>::sse_encode(
+            match self {
+                keepclone_core::application::messages::AtRisk::Outbound => 0,
+                keepclone_core::application::messages::AtRisk::Inbound => 1,
+                keepclone_core::application::messages::AtRisk::ThisDevice => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
@@ -8347,6 +8447,21 @@ impl SseEncode for Option<SecretString> {
     }
 }
 
+impl SseEncode for Option<keepclone_core::application::messages::AtRisk> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <keepclone_core::application::messages::AtRisk>::sse_encode(
+                value, serializer,
+            );
+        }
+    }
+}
+
 impl SseEncode
     for Option<keepclone_core::application::messages::CardCopyNotice>
 {
@@ -8649,21 +8764,13 @@ impl SseEncode for keepclone_core::application::messages::Remedy {
         self,
         serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
     ) {
-        <i32>::sse_encode(
-            match self {
-                keepclone_core::application::messages::Remedy::None => 0,
-                keepclone_core::application::messages::Remedy::SyncNow => 1,
-                keepclone_core::application::messages::Remedy::UpdateTheApp => {
-                    2
-                }
-                keepclone_core::application::messages::Remedy::FreeSpace => 3,
-                keepclone_core::application::messages::Remedy::Report => 4,
-                _ => {
-                    unimplemented!("");
-                }
-            },
-            serializer,
-        );
+        <i32>::sse_encode(match self {keepclone_core::application::messages::Remedy::None => { 0 }
+keepclone_core::application::messages::Remedy::SyncNow => { 1 }
+keepclone_core::application::messages::Remedy::UpdateTheApp => { 2 }
+keepclone_core::application::messages::Remedy::FreeSpace => { 3 }
+keepclone_core::application::messages::Remedy::FreeDeviceStorage => { 4 }
+keepclone_core::application::messages::Remedy::Report => { 5 }
+ _ => { unimplemented!(""); }}, serializer);
     }
 }
 
@@ -8945,6 +9052,7 @@ impl SseEncode for keepclone_core::application::messages::Schedule {
         <Option<i64>>::sse_encode(self.next_transfer_at, serializer);
         <Option<i64>>::sse_encode(self.next_status_change_at, serializer);
         <Option<i64>>::sse_encode(self.next_trash_due_at, serializer);
+        <Option<i64>>::sse_encode(self.last_tried_at, serializer);
     }
 }
 
@@ -9064,9 +9172,15 @@ impl SseEncode for keepclone_core::application::messages::Status {
         <Vec<String>>::sse_encode(self.notes_with_pictures_owed, serializer);
         <bool>::sse_encode(self.has_undelivered_work, serializer);
         <Option<i64>>::sse_encode(self.last_synced_at, serializer);
+        <Option<i64>>::sse_encode(self.last_successful_sync_at, serializer);
         <bool>::sse_encode(self.is_stale, serializer);
         <bool>::sse_encode(self.is_stuck, serializer);
         <bool>::sse_encode(self.last_attempt_failed, serializer);
+        <bool>::sse_encode(self.last_pull_failed, serializer);
+        <Option<keepclone_core::application::messages::AtRisk>>::sse_encode(
+            self.at_risk,
+            serializer,
+        );
         <bool>::sse_encode(self.is_offline, serializer);
         <u32>::sse_encode(self.attachments_not_on_device, serializer);
         <Vec<String>>::sse_encode(

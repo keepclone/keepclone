@@ -101,8 +101,8 @@ answers:
              never an age)
   TryPictureAgain: Done; one picture's wait ended, so the tile's next
              AttachmentBytes asks the account at once
-  Schedule:  four absolute instants, and whether a record pass is in
-             flight
+  Schedule:  five absolute instants, the last try among them, and
+             whether a record pass is in flight
   HeldRows:  the rows this device is not sending and the versions it
              could not apply, neither carrying a payload; a held row's
              three reasons, and what is not a hold, are the root's gate
@@ -271,6 +271,70 @@ enforces that.
 The colour is `loudness` and nothing else. Deriving red from `broken`
 would be a second ladder beside the core's, and the two would disagree
 the first time the core's changed.
+
+## A sync that keeps failing says what is at risk
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/sync/sync_words.dart
+    - mobile/lib/sync/sync_screen.dart
+```
+
+`RFC013` and `ADR-0032`'s 2026-10-10 revision. The colour climbs on
+time from the last successful sync — when a sync last ended with
+nothing left to send — and not from the last drained pull, which moves
+on every pass whose push the server then refuses. Past a day, online,
+the headline says what is at risk. **The core picks it**
+(`Status.at_risk`); the shell words it, and compares no two instants.
+
+A blocked status, in this order (a broken one whose remedy only tries
+again reads the same; any other broken remedy is its own sentence):
+
+```yaml
+remedy FreeDeviceStorage:  "This phone is out of storage. Free some
+                           space on it." From the first pass that
+                           meets SQLite's full-disk error; coloured by
+                           the ladder, so calm before a day
+at_risk Outbound:          "Changes made here have not reached the
+                           server since 1 day ago. If this goes on,
+                           report it to whoever runs your server."
+at_risk Inbound:           "Nothing has come in from the server since
+                           1 day ago. If this goes on, report it to
+                           whoever runs your server."
+at_risk ThisDevice:        "Sync has not finished on this phone since
+                           1 day ago. If this goes on, report it to
+                           whoever runs your server."
+stale (offline, or no      "Not synced since 1 day ago. Check the
+  attempt failed):         connection and sync again."
+offline:                   "Offline. Your changes are saved on this
+                           device."
+otherwise:                 "The last sync failed. Trying again
+                           shortly."
+```
+
+"Since" is the last successful sync, in the at-risk sentences and the
+stale one alike, so the date and the colour agree. A phone that has
+never had one says "yet" in its place, as "This device has not synced
+yet" does. **"Report it" is said only where the person cannot fix the
+cause**: the server failing, limiting requests or answering what this
+build does not read, and a fault on this phone that is not a full
+disk. Offline never says it, however long it lasts. Its details are
+the log `F154` adds; until then the sentence names no log.
+
+**Under the headline, the times that answer it.** A healthy phone
+shows "Last synced …", the last drained pull, alone. Any other shows
+"Last successful sync …" (or "No successful sync on this device yet")
+and "Last tried …", the start of the last pass of either kind, which
+tells a sync that keeps failing from one that stopped trying. The last
+try is on the `Schedule`, not the status, because it moves at every
+pass; the screen reads the schedule once a second for its countdown
+anyway, through one reader for both.
+
+**The line on what has not come in** shows only when the download
+failed (`Status.last_pull_failed`) and the headline is not the inbound
+sentence, which already says it. A pass whose pull drained brought
+everything in, whatever failed after it.
 
 ## The systemic banner reads `systemicRemedy` alone
 
@@ -561,8 +625,8 @@ the text typed into a note is in no row, open or closed, and `queued`
 stays 0. Only the flush on leaving the foreground seals as it fails.
 Online the same gap lasts until the next pass: a note typed into and
 closed is in no row for up to the five-second cadence. A picture owed
-is in no row at all. A line that read `queued` alone would say
-"Nothing is waiting to go out." over any of these.
+is in no row at all. A line that read `queued` alone would say nothing
+waits over any of these.
 
 So the sync screen's outbound line reads the rows first and
 `Status.has_undelivered_work` after them — the core's answer to "has
@@ -575,10 +639,13 @@ queued n:                "n change(s) made here have not reached the
                          server yet."
 queued 0, the flag set:  "Changes made here have not reached the
                          server yet."
-otherwise:               "Nothing is waiting to go out."
+otherwise:               no line
 ```
 
-The line is always drawn. **No number is said for what no row holds**:
+**Nothing owed draws no line** (`RFC013`): the headline already says
+whether what was made here is on the server, and "Nothing is waiting to
+go out" under a failing sync read as reassurance it had not earned.
+**No number is said for what no row holds**:
 the flag is a bool, the core counts no unsealed edits, and `ADR-0032`'s
 2026-09-16 revision prefers a fact to a count. The flag carries the
 owed pictures too: every note listed under *Pictures waiting to go out*
@@ -624,8 +691,8 @@ look up, not a call for attention.
 ## A picture not uploaded yet has a section of its own
 
 While a picture made here waits to go up, its tile says "Not uploaded
-yet", and the sync screen has to say so too, or it reads "Nothing is
-waiting to go out" beside a picture that is. The core names the notes
+yet", and the sync screen has to say so too, or it says nothing waits
+beside a picture that does. The core names the notes
 (`Status.notes_with_pictures_owed`, ids alone, trashed notes included)
 and the screen draws them under *Pictures waiting to go out*, between
 the summary and *What is set aside*, only while there is one:
@@ -640,8 +707,8 @@ action:   "Open note", the editor pushed as the too-large card pushes
           it; no retry, since the picture goes up on its own
 summary:  with rows queued, their count; with none and a note listed,
           "Changes made here have not reached the server yet." above
-          the section, as for an edit not sealed yet (above);
-          "Nothing is waiting to go out." only when nothing is owed
+          the section, as for an edit not sealed yet (above); no
+          line when nothing is owed
 ```
 
 **Not in *What is set aside*.** That section is what does not move

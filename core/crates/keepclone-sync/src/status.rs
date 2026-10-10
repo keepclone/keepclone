@@ -143,14 +143,19 @@ pub struct SyncStatus {
 /// answer ADR-0032 §4's rule of work: an attempt that moved nothing says
 /// nothing, so a five-second loop does not strobe an icon.
 ///
-/// **Both counters observe; neither decides.** Nothing about when a row
-/// is sealed, gated, pushed or applied reads them.
+/// **Every field observes; none decides.** Nothing about when a row is
+/// sealed, gated, pushed or applied reads them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PassMoved {
     /// Rows the pull applied that this device did not write.
     pub received: u32,
     /// Rows of this device's the account answered that it stored.
     pub sent: u32,
+    /// The pass read the log to its end: what the status reads to say
+    /// whether a failing pass failed coming in. False for a pass that
+    /// ended before, and for an exit flush that pulled recently and so
+    /// skipped its pull.
+    pub drained: bool,
 }
 
 /// A copy a device behind the horizon made of a note (ADR-0027): the

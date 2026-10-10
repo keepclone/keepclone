@@ -67,7 +67,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         if self.sync.transfer.is_some() {
             return (Reply::Accepted, Vec::new());
         }
-        self.sync.last_transfer_at = Some(self.account.now_millis());
+        let now = self.account.now_millis();
+        self.sync.last_transfer_at = Some(now);
+        self.sync.last_tried_at = Some(now);
         let before = self.account.attachment_standing().ok();
         let drawings = self.drawings();
         let stepped = self.account.transfer_start(drawings);
@@ -191,7 +193,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     /// A pass that ran to its end, recorded in its own slot as an
-    /// attempt the status reads.
+    /// attempt the status reads, and the last successful sync if it was
+    /// one.
     fn ended(&mut self, outcome: &TransferOutcome) -> PassEnded {
         let transfer = Transfer {
             uploaded: count(outcome.uploaded.len()),
@@ -201,6 +204,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         };
         self.sync
             .record_transfer(transfer.outcome, !outcome.rejected.is_empty());
+        self.stamp_a_successful_sync();
         PassEnded::Transfer { transfer }
     }
 
