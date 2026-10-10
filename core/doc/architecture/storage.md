@@ -250,10 +250,12 @@ database does not cure it: the same storage answers the same. The
 facade's `StorageError` carries it as `JournalModeRefused { granted }`.
 The Flutter binding turns it into the kind `JournalModeRefused`, on
 `CoreUnavailable` from `start` and on `CoreStorageError` from the
-`CoreStorage` handle, with the kept mode in `message`. Every other
-failure to open keeps the kind it had: `CannotOpen` from `start`
+`CoreStorage` handle, with the kept mode in `message`. A file a newer
+core wrote and a device with no room have kinds of their own from
+`start` too, `SchemaAhead` and `DeviceFull`; every other failure to
+open is `CannotOpen` from `start`
 ([`bindings.md`](bindings.md#start-answers-a-future-of-its-stream-and-throws-its-refusal)),
-`Database` or `SchemaAhead` from the handle.
+and `Database` or `SchemaAhead` from the handle.
 It happens where the file system offers no shared memory or no
 locking, such as a network share; the unnamed location `""`, SQLite's
 temporary database, is the stand-in the tests use, since it answers

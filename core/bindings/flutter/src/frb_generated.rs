@@ -2399,6 +2399,8 @@ impl SseDecode for crate::api::CoreUnavailableKind {
             1 => crate::api::CoreUnavailableKind::CannotOpen,
             2 => crate::api::CoreUnavailableKind::Stopped,
             3 => crate::api::CoreUnavailableKind::JournalModeRefused,
+            4 => crate::api::CoreUnavailableKind::SchemaAhead,
+            5 => crate::api::CoreUnavailableKind::DeviceFull,
             _ => unreachable!(
                 "Invalid variant for CoreUnavailableKind: {}",
                 inner
@@ -5436,6 +5438,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::CoreUnavailableKind {
             Self::CannotOpen => 1.into_dart(),
             Self::Stopped => 2.into_dart(),
             Self::JournalModeRefused => 3.into_dart(),
+            Self::SchemaAhead => 4.into_dart(),
+            Self::DeviceFull => 5.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -7983,6 +7987,8 @@ impl SseEncode for crate::api::CoreUnavailableKind {
                 crate::api::CoreUnavailableKind::CannotOpen => 1,
                 crate::api::CoreUnavailableKind::Stopped => 2,
                 crate::api::CoreUnavailableKind::JournalModeRefused => 3,
+                crate::api::CoreUnavailableKind::SchemaAhead => 4,
+                crate::api::CoreUnavailableKind::DeviceFull => 5,
                 _ => {
                     unimplemented!("");
                 }

@@ -28,8 +28,9 @@ abstract interface class CoreBindings {
   /// can reach the core first (`core/doc/architecture/bindings.md`).
   ///
   /// **`BridgeCoreClient` is where that throw stops.** It sends no
-  /// command before the future has answered, and what a screen sees is
-  /// `CoreClient.events`, which carries events and never an error.
+  /// command before the future has answered and none after it threw,
+  /// and what a screen sees is `CoreClient.events`, which carries
+  /// events and never an error.
   Future<Stream<generated.CoreEvent>> start({
     required String databasePath,
     required Future<generated.StoreEntry> Function(String name) read,

@@ -1143,9 +1143,11 @@ other and the app keeps its account. **It does not go back:** a core
 opening the database migrates it to its own version, an older core
 refuses a file ahead of it (`StorageError::SchemaAhead`), and an older
 APK installed afterwards stops at launch on
-`a start was refused: CoreUnavailable(notStarted …)` and shows "keepclone
-could not open its notes on this phone." Installing the newer APK again
-brings the account back.
+`a start was refused: CoreUnavailable(schemaAhead: the database is at
+schema version N, this build knows M)` and shows "The notes on this
+phone were saved by a newer version of keepclone. Install that version
+again to open them." Installing the newer APK again brings the account
+back.
 
 **`jniLibs/` belongs to the checkout.** `mobile/.gitignore` ignores it,
 so a new worktree has none, and an older checkout holds whatever its own

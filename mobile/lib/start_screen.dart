@@ -28,6 +28,38 @@ enum StartStop {
     triesAgainAlone: false,
   ),
 
+  /// A newer build of keepclone wrote the notes database, and this
+  /// build will not read it. Installing that build again opens it; the
+  /// schema versions are in the log, since a person cannot map one to
+  /// an app version.
+  schemaAhead(
+    sentence:
+        'The notes on this phone were saved by a newer version of '
+        'keepclone. Install that version again to open them.',
+    offersTryAgain: false,
+    triesAgainAlone: false,
+  ),
+
+  /// The phone has no room for the database. Freeing space cures it,
+  /// but Try again would send `Command.start` to the same client, which
+  /// cannot open a new core: a new process runs the start again.
+  deviceFull(
+    sentence:
+        "This phone has no room left for keepclone's notes. Free some "
+        'space, then close keepclone and open it again.',
+    offersTryAgain: false,
+    triesAgainAlone: false,
+  ),
+
+  /// The phone's storage would not carry the write-ahead log. Clearing
+  /// the notes would not cure it, because the same storage answers the
+  /// same.
+  journalModeRefused(
+    sentence: "This phone's storage cannot keep keepclone's notes safely.",
+    offersTryAgain: false,
+    triesAgainAlone: false,
+  ),
+
   /// There is no core to send a start to: its database or runtime would
   /// not open, or its thread is gone. `Command.start` cannot cure that.
   noCore(
@@ -62,6 +94,10 @@ enum StartStop {
   static StartStop of(Object refusal) => switch (refusal) {
     CoreRefused(failure: Failure_SecureStoreUnavailable()) => keystoreSilent,
     CoreRefused(failure: Failure_SecureStoreRefused()) => keystoreRefused,
+    CoreUnavailable(kind: CoreUnavailableKind.schemaAhead) => schemaAhead,
+    CoreUnavailable(kind: CoreUnavailableKind.deviceFull) => deviceFull,
+    CoreUnavailable(kind: CoreUnavailableKind.journalModeRefused) =>
+      journalModeRefused,
     CoreUnavailable() => noCore,
     _ => other,
   };

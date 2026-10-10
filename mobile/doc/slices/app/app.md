@@ -167,9 +167,22 @@ the thrown value (`lib/start_screen.dart` is the table):
 SecureStoreUnavailable: sent again twice, then Try again
 SecureStoreRefused:     Try again — cheap, and it rarely cures it
 CoreUnavailable:        no button. There is no core to send a start to,
-                        and Command.start cannot bring one back
+                        and Command.start cannot bring one back. The
+                        sentence names the cause where it has a cure
+                        of its own:
+  schemaAhead:          a newer version saved the notes; install it
+                        again
+  deviceFull:           the phone is full; free space, close keepclone
+                        and open it again
+  journalModeRefused:   the storage cannot keep the notes safely
+  any other kind:       keepclone could not open its notes
 anything else:          a defect; Try again
 ```
+
+A `CoreUnavailable` here is the refusal `start()` itself threw:
+`BridgeCoreClient` keeps it and throws it for every command after it.
+The schema versions and the core's message are in the log only; a
+person cannot map a schema version to an app version.
 
 Each refused start is logged once at `WARNING` under `PhaseRoute`: a
 `CoreRefused` through its `toString`, a `Failure`'s case and the

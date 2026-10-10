@@ -785,25 +785,38 @@ Future<Reply>             dispatch({required int commandId, required Command com
 The future answers once the Rust `start` has returned, and its `Err` is
 thrown from it as `CoreUnavailable`, generated as a `FrbException` with
 `kind` and `message`, as `dispatch`'s refusal is. Its `kind` is
-`CannotOpen` for any database or runtime that would not open, with one
-exception a shell can branch on: storage that will not carry the
-write-ahead log is `JournalModeRefused`, because clearing the database
-would not cure it ([`storage.md`](storage.md#what-a-keystroke-waits-for)).
-The stream exists
+`CannotOpen` for any database or runtime that would not open, with
+three exceptions a shell says apart, because each has its own cure:
+
+```yaml
+JournalModeRefused: the storage will not carry the write-ahead log;
+  clearing the database would not cure it
+  (storage.md, "What a keystroke waits for")
+SchemaAhead: a newer core wrote the database; installing that build
+  again opens it
+DeviceFull: the device has no room for the database; freeing space
+  cures it
+```
+
+The open and the session's own start both map the database's refusal
+this way: `SchemaAhead` and `DeviceFull` are met by the migrate inside
+`Session::new`, not by `Storage::open`. `message` keeps the core's
+text whatever the kind, for the log; a shell shows a sentence of its
+own. The stream exists
 before the call returns and buffers from then (`RustStreamSink`,
 `listenAndBuffer`), so an event raised between the answer and the first
 listener is not lost. The attribute changes the Dart half only:
 `frb_generated.rs` is the same with it and without it.
 
 **The shell absorbs that refusal at the seam, and on purpose.**
-`BridgeCoreClient` logs it and starts its lane all the same, so
-`CoreClient.events` carries events and never an error: a start that
-failed closes it. A stream that can carry an error is one every screen
-has to remember an `onError` for, and the one that forgets raises an
-unhandled async error beside the refusal it is already drawing. Each
-command after a failed start throws what `dispatch` answers —
-`NotStarted`, since the slot stayed empty — and not the start's own
-reason, which reaches the log alone.
+`BridgeCoreClient` logs it once and keeps it, so `CoreClient.events`
+carries events and never an error: a start that failed closes it. A
+stream that can carry an error is one every screen has to remember an
+`onError` for, and the one that forgets raises an unhandled async
+error beside the refusal it is already drawing. Each command after a
+failed start throws the start's own refusal and is not handed to
+`dispatch`, which would answer only `NotStarted`, since the slot stayed
+empty.
 
 ## `api.rs` and the two generated halves are a serial merge point
 

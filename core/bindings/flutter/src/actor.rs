@@ -308,7 +308,7 @@ fn open(
     // to is built here and drives its connections on tokio's reactor.
     runtime
         .block_on(async { Session::new(storage, secrets) })
-        .map_err(CoreUnavailable::cannot_open)
+        .map_err(CoreUnavailable::session_refused)
 }
 
 /// The loop, on a `LocalSet` over the thread's runtime: every await it
@@ -542,7 +542,8 @@ mod tests {
         Transfer,
     };
     use keepclone_core::{
-        ACCOUNT_SETTINGS_ID_KEY, DEVICE_TOKEN_ENTRY, KEYRING_ENTRY,
+        ACCOUNT_SETTINGS_ID_KEY, DEVICE_TOKEN_ENTRY, EnrolmentError,
+        KEYRING_ENTRY, StorageError,
     };
 
     use super::*;
@@ -1349,14 +1350,54 @@ mod tests {
         assert_eq!(kind_of(next), CoreUnavailableKind::NotStarted);
     }
 
+    /// The migrate inside `Session::new` is what meets the newer file,
+    /// so this is also the proof that the session's refusals take the
+    /// storage's road.
     #[test]
-    fn a_database_ahead_of_this_build_is_still_cannot_open() {
+    fn a_database_ahead_of_this_build_is_refused_by_its_own_kind() {
         let database = Database::ahead();
 
         let refusal = refusal_of_start(database.path.clone());
 
-        assert_eq!(refusal.kind, CoreUnavailableKind::CannotOpen);
+        assert_eq!(refusal.kind, CoreUnavailableKind::SchemaAhead);
         assert!(refusal.message.contains("999"), "{}", refusal.message);
+        assert!(
+            refusal.message.contains(&this_builds_schema().to_string()),
+            "{}",
+            refusal.message
+        );
+    }
+
+    /// The schema version this build migrates to, read from a fresh
+    /// database: the facade exports no constant for it.
+    fn this_builds_schema() -> u32 {
+        let database = Database::unopened();
+        let mut storage = Storage::open(&database.path).unwrap();
+        let known = storage.migrate().unwrap();
+        storage.close().unwrap();
+        known
+    }
+
+    /// `SQLITE_FULL` cannot be provoked at a real start on the host, so
+    /// the mapping is the proof, on both roads a start takes.
+    #[test]
+    fn a_device_with_no_room_is_refused_by_its_own_kind() {
+        let from_the_open =
+            CoreUnavailable::storage_refused(StorageError::DeviceFull);
+        let from_the_session = CoreUnavailable::session_refused(
+            EnrolmentError::Storage(StorageError::DeviceFull),
+        );
+
+        assert_eq!(from_the_open.kind, CoreUnavailableKind::DeviceFull);
+        assert_eq!(from_the_session.kind, CoreUnavailableKind::DeviceFull);
+    }
+
+    #[test]
+    fn a_session_refusal_that_is_not_the_storage_is_still_cannot_open() {
+        let refusal =
+            CoreUnavailable::session_refused(EnrolmentError::KeysUnusable);
+
+        assert_eq!(refusal.kind, CoreUnavailableKind::CannotOpen);
     }
 
     #[test]

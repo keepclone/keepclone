@@ -709,32 +709,33 @@ void main() {
       check(_starts(harness.core)).equals(1);
     });
 
-    testWidgets('a core that is not there offers nothing to press', (
-      tester,
-    ) async {
-      final harness = CoreHarness(
-        core: FakeCoreClient(
-          answering: (_) => throw const CoreUnavailable(
-            kind: CoreUnavailableKind.cannotOpen,
-            message: 'the database would not open',
+    for (final (kind, sentence) in [
+      (CoreUnavailableKind.schemaAhead, _schemaAhead),
+      (CoreUnavailableKind.deviceFull, _deviceFull),
+      (CoreUnavailableKind.journalModeRefused, _journalModeRefused),
+      (CoreUnavailableKind.cannotOpen, _noCore),
+      (CoreUnavailableKind.stopped, _noCore),
+      (CoreUnavailableKind.notStarted, _noCore),
+    ]) {
+      testWidgets('a core that is not there because of ${kind.name} says '
+          'its own sentence and offers nothing to press', (tester) async {
+        final harness = CoreHarness(core: _refusingTheStart(kind));
+
+        await harness.pump(
+          tester,
+          (core) => PhaseRoute(
+            core: core,
+            themeChoice: _systemTheme(),
+            onAppLog: _noLog,
           ),
-        ),
-      );
+        );
+        await tester.pump(const Duration(seconds: 5));
 
-      await harness.pump(
-        tester,
-        (core) => PhaseRoute(
-          core: core,
-          themeChoice: _systemTheme(),
-          onAppLog: _noLog,
-        ),
-      );
-      await tester.pump(const Duration(seconds: 5));
-
-      expect(find.text(_noCore), findsOneWidget);
-      expect(find.text('Try again'), findsNothing);
-      check(_starts(harness.core)).equals(1);
-    });
+        expect(find.text(sentence), findsOneWidget);
+        expect(find.text('Try again'), findsNothing);
+        check(_starts(harness.core)).equals(1);
+      });
+    }
 
     testWidgets('a start answered otherwise says keepclone did not start', (
       tester,
@@ -761,12 +762,7 @@ void main() {
       for (final core in [
         _startingAfter(refusals: 99),
         _startingAfter(refusals: 99, failure: _keystoreRefusal),
-        FakeCoreClient(
-          answering: (_) => throw const CoreUnavailable(
-            kind: CoreUnavailableKind.notStarted,
-            message: 'the platform said this',
-          ),
-        ),
+        for (final kind in CoreUnavailableKind.values) _refusingTheStart(kind),
       ]) {
         await CoreHarness(core: core).pump(
           tester,
@@ -778,8 +774,12 @@ void main() {
         );
 
         expect(find.textContaining('the platform said this'), findsNothing);
+        expect(find.textContaining('999'), findsNothing);
         expect(find.textContaining('CoreRefused'), findsNothing);
-        expect(find.textContaining('notStarted'), findsNothing);
+        expect(find.textContaining('CoreUnavailable'), findsNothing);
+        for (final kind in CoreUnavailableKind.values) {
+          expect(find.textContaining(kind.name), findsNothing);
+        }
         await tester.pumpWidget(const SizedBox());
       }
     });
@@ -919,6 +919,28 @@ const _keystoreRefused =
     "The phone's keystore would not hand over keepclone's keys. Try again.";
 
 const _noCore = 'keepclone could not open its notes on this phone.';
+
+const _schemaAhead =
+    'The notes on this phone were saved by a newer version of keepclone. '
+    'Install that version again to open them.';
+
+const _deviceFull =
+    "This phone has no room left for keepclone's notes. Free some space, "
+    'then close keepclone and open it again.';
+
+const _journalModeRefused =
+    "This phone's storage cannot keep keepclone's notes safely.";
+
+/// A core whose start is refused [kind], as `BridgeCoreClient` throws
+/// the start's refusal for every command after it. The message carries
+/// a platform's words and a schema version, neither of which a screen
+/// may show.
+FakeCoreClient _refusingTheStart(CoreUnavailableKind kind) => FakeCoreClient(
+  answering: (_) => throw CoreUnavailable(
+    kind: kind,
+    message: 'the platform said this, at schema version 999',
+  ),
+);
 
 const _stillTrying = "The phone's keystore is slow to answer. Still trying…";
 

@@ -32,14 +32,20 @@ final _logger = Logger('BridgeCoreClient');
 /// task on its runtime, so a command handed over earlier could reach the
 /// core first: on a re-subscribe it would raise into the stream being
 /// dropped, and on a cold start it would be refused `NotStarted`.
+///
+/// **A start that was refused is every command's answer.** Each one
+/// sent after it throws what `start()` threw and none reaches the
+/// bindings: there is no core to dispatch to, and the start's refusal
+/// names why, where `dispatch` would answer only `NotStarted`.
 final class BridgeCoreClient implements CoreClient {
   /// [started] is what `start()` answered: the stream the core raises
   /// into, once the core holds it.
   BridgeCoreClient(this._bindings, Future<Stream<CoreEvent>> started)
     : _events = Stream.fromFuture(
         started.catchError(_nothingRaised),
-      ).asyncExpand((raised) => raised).asBroadcastStream(),
-      _lastAnswered = started.then(_handOver, onError: _theRefusalOnStart);
+      ).asyncExpand((raised) => raised).asBroadcastStream() {
+    _lastAnswered = started.then(_handOver, onError: _keepTheRefusal);
+  }
 
   /// Starts the core over `store` and hands back the client on it, at
   /// once: [events] can be listened to and commands sent before the
@@ -73,12 +79,13 @@ final class BridgeCoreClient implements CoreClient {
 
   static void _handOver(Stream<CoreEvent> _) {}
 
-  /// A core that did not start is logged here and nowhere else: each
-  /// command after it is handed over all the same and throws the
-  /// `CoreUnavailable` `dispatch` answers, so a screen meets it where
-  /// it already handles refusals.
-  static void _theRefusalOnStart(Object refusal) =>
-      _logger.warning('the core did not start: ${_described(refusal)}');
+  /// A core that did not start is logged here, once, and kept: each
+  /// command after it throws [refusal], so a screen meets the reason
+  /// where it already handles refusals.
+  void _keepTheRefusal(Object refusal) {
+    _logger.warning('the core did not start: ${_described(refusal)}');
+    _refusedStart = refusal;
+  }
 
   /// `CoreUnavailable` has no `toString` of its own, so its kind and
   /// message are spelled here.
@@ -100,14 +107,19 @@ final class BridgeCoreClient implements CoreClient {
   /// Completes when the last command sent has answered, however it
   /// answered — or, before the first, when `start()` has. The next
   /// command is handed over after it.
-  Future<void> _lastAnswered;
+  late Future<void> _lastAnswered;
+
+  /// What `start()` threw, once it has; `null` while it has not
+  /// answered and after it started a core.
+  Object? _refusedStart;
 
   @override
   Stream<CoreEvent> get events => _events;
 
   /// Mints the id and answers it at once; the command itself reaches
   /// the bindings once `start()` and every command sent before it have
-  /// answered.
+  /// answered. After a refused start it never does, and its reply
+  /// throws that refusal.
   ///
   /// **A command whose work is a call is sent outside the lane**: the
   /// device list, a revocation, a picture's bytes. The core parks each
@@ -122,9 +134,7 @@ final class BridgeCoreClient implements CoreClient {
   Sent send(Command command) {
     final commandId = _lastCommandId = (_lastCommandId + 1) % _idLimit;
     if (_answeredByItsCall(command)) {
-      final reply = _lastAnswered.then(
-        (_) => _bindings.dispatch(commandId: commandId, command: command),
-      );
+      final reply = _lastAnswered.then((_) => _dispatch(commandId, command));
       return Sent(commandId, reply);
     }
     // A completer of its own rather than a handler on `reply`: a
@@ -132,10 +142,20 @@ final class BridgeCoreClient implements CoreClient {
     // awaits would lose its error silently.
     final answered = Completer<void>();
     final reply = _lastAnswered
-        .then((_) => _bindings.dispatch(commandId: commandId, command: command))
+        .then((_) => _dispatch(commandId, command))
         .whenComplete(answered.complete);
     _lastAnswered = answered.future;
     return Sent(commandId, reply);
+  }
+
+  /// Hands [command] to the bindings, or throws the start's refusal
+  /// when there is no core to hand it to.
+  Future<Reply> _dispatch(int commandId, Command command) {
+    final refusal = _refusedStart;
+    if (refusal != null) {
+      return Future.error(refusal);
+    }
+    return _bindings.dispatch(commandId: commandId, command: command);
   }
 
   static bool _answeredByItsCall(Command command) => switch (command) {

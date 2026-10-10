@@ -163,6 +163,13 @@ pub enum CoreUnavailableKind {
     /// the journal mode SQLite kept. Clearing the database would not
     /// help, because the same storage answers the same.
     JournalModeRefused,
+    /// A newer build of the core wrote the database, and this one will
+    /// not read it; `message` names both schema versions. Installing
+    /// that build again opens it.
+    SchemaAhead,
+    /// The device has no room left for the database; `message` is the
+    /// core's. Freeing space on the device is the cure.
+    DeviceFull,
 }
 
 impl CoreUnavailable {
@@ -187,16 +194,38 @@ impl CoreUnavailable {
         }
     }
 
-    /// The database's own refusal to open: `JournalModeRefused` for
-    /// storage without the log, `CannotOpen` for every other cause.
+    /// The database's own refusal to open or to migrate: a kind of its
+    /// own for each cause a shell says apart, `CannotOpen` for the rest.
+    /// `message` keeps the core's text whatever the kind.
     pub(crate) fn storage_refused(
         refusal: keepclone_core::StorageError,
     ) -> Self {
+        use keepclone_core::StorageError as Refusal;
+        let kind = match refusal {
+            Refusal::JournalModeRefused { .. } => {
+                CoreUnavailableKind::JournalModeRefused
+            }
+            Refusal::SchemaAhead { .. } => CoreUnavailableKind::SchemaAhead,
+            Refusal::DeviceFull => CoreUnavailableKind::DeviceFull,
+            _ => return Self::cannot_open(refusal),
+        };
+        Self {
+            kind,
+            message: refusal.to_string(),
+        }
+    }
+
+    /// The session's refusal to open over a database that did: a
+    /// storage error by [`Self::storage_refused`], since the migrate is
+    /// where a newer file or a full device is met, and `CannotOpen` for
+    /// the rest.
+    pub(crate) fn session_refused(
+        refusal: keepclone_core::EnrolmentError,
+    ) -> Self {
         match refusal {
-            keepclone_core::StorageError::JournalModeRefused { .. } => Self {
-                kind: CoreUnavailableKind::JournalModeRefused,
-                message: refusal.to_string(),
-            },
+            keepclone_core::EnrolmentError::Storage(storage) => {
+                Self::storage_refused(storage)
+            }
             other => Self::cannot_open(other),
         }
     }

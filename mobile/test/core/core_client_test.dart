@@ -342,55 +342,63 @@ void main() {
     );
   });
 
-  test(
-    'a core that will not start leaves no error uncaught and none on '
-    'the stream, logs why, and every command throws CoreUnavailable',
-    () async {
-      const refusal = CoreUnavailable(
-        kind: CoreUnavailableKind.cannotOpen,
-        message: 'the database would not open',
-      );
-      const notStarted = CoreUnavailable(
-        kind: CoreUnavailableKind.notStarted,
-        message: 'the core has not been started',
-      );
-      final bindings = _RecordingBindings(
-        answering: (_) => Completer<Reply>()..completeError(notStarted),
-        starting: () => Future.error(refusal),
-      );
-      final unhandled = <Object>[];
-      final seen = <CoreEvent>[];
-      var closed = false;
-      final logged = <String>[];
-      final logging = Logger.root.onRecord.listen(
-        (record) => logged.add(record.message),
-      );
-      Object? thrown;
+  test('a core that will not start leaves no error uncaught and none on '
+      'the stream, logs why once, and every command throws the start\'s '
+      'own refusal without reaching the bindings', () async {
+    const refusal = CoreUnavailable(
+      kind: CoreUnavailableKind.schemaAhead,
+      message: 'the database is at schema version 999, this build knows 7',
+    );
+    const notStarted = CoreUnavailable(
+      kind: CoreUnavailableKind.notStarted,
+      message: 'the core has not been started',
+    );
+    final bindings = _RecordingBindings(
+      answering: (_) => Completer<Reply>()..completeError(notStarted),
+      starting: () => Future.error(refusal),
+    );
+    final unhandled = <Object>[];
+    final seen = <CoreEvent>[];
+    var closed = false;
+    final logged = <String>[];
+    final logging = Logger.root.onRecord.listen(
+      (record) => logged.add(record.message),
+    );
+    final thrown = <Object>[];
 
-      await runZonedGuarded(() async {
-        final client = _starting(bindings);
-        // No `onError`, which is what a screen writes and what this is
-        // about: a stream that could carry the refusal is one every
-        // screen would have to remember an `onError` for.
-        client.events.listen(seen.add, onDone: () => closed = true);
-        await pumpEventQueue();
-        thrown = await _settled(client.send(const Command.phase()).reply);
-      }, (error, _) => unhandled.add(error));
-      await logging.cancel();
+    await runZonedGuarded(() async {
+      final client = _starting(bindings);
+      // No `onError`, which is what a screen writes and what this is
+      // about: a stream that could carry the refusal is one every
+      // screen would have to remember an `onError` for.
+      client.events.listen(seen.add, onDone: () => closed = true);
+      final beforeItAnswered = _settled(
+        client.send(const Command.start()).reply,
+      );
+      await pumpEventQueue();
+      thrown.addAll(
+        await Future.wait([
+          beforeItAnswered,
+          _settled(client.send(const Command.phase()).reply),
+          _settled(client.send(const Command.devices()).reply),
+        ]),
+      );
+    }, (error, _) => unhandled.add(error));
+    await logging.cancel();
 
-      check(unhandled).isEmpty();
-      check(seen).isEmpty();
-      check(
-        because: 'a core that did not start raises nothing',
-        closed,
-      ).isTrue();
-      check(thrown).equals(notStarted);
-      check(bindings.commandIds).deepEquals([1]);
-      check(logged).deepEquals([
-        'the core did not start: cannotOpen: the database would not open',
-      ]);
-    },
-  );
+    check(unhandled).isEmpty();
+    check(seen).isEmpty();
+    check(because: 'a core that did not start raises nothing', closed).isTrue();
+    check(
+      because: 'in the lane, after it, and beside it',
+      thrown,
+    ).deepEquals([refusal, refusal, refusal]);
+    check(bindings.commandIds).isEmpty();
+    check(logged).deepEquals([
+      'the core did not start: schemaAhead: '
+          'the database is at schema version 999, this build knows 7',
+    ]);
+  });
 
   test('the typed surface answers the value a screen wants', () async {
     final core = FakeCoreClient(
