@@ -145,8 +145,11 @@ Both sides now hold the client to that shape — a rejection at
 a rejection on push at the server. Read as a **schema tripwire, not a
 security control**: it is syntactic, so a client set on marking a record can
 push a landmark constant that satisfies it exactly; and the only client able
-to write to an account already holds that account's token, which is an
-adversary this model does not otherwise entertain. Nor can a client verify
+to write to an account already holds that account's token. Over
+`https://` that is one of the account's own devices; over plain `http://`
+it can be anyone on the network, and marking a record is the least of
+what they can do with it ("Over plain http://, the network is an
+adversary", below). Nor can a client verify
 the server ran the check at all. What it buys is that our own future bug
 fails loudly instead of quietly marking a user's account. The property itself
 is established client-side, where ids are generated, and holds there
@@ -293,6 +296,64 @@ read advanced its cursor permanently past it, and such records are now held
 and retried instead
 ([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)).
 
+## Over plain http://, the network is an adversary
+
+The three adversaries above are the server's host. A device that talks
+to its server over plain `http://` adds a fourth: anyone on a network
+between the phone and the server — the same Wi-Fi, the same LAN, any
+hop across the internet. Android's cleartext policy does not stop it,
+because the core opens its own sockets
+([ADR-0042](adr/0042-the-phones-tls-is-rustls-on-ring.md)).
+
+Note content stays sealed on the wire as at rest
+([ADR-0001](adr/0001-server-never-reads-note-content.md)). What crosses
+in the clear is what lets someone act as the account:
+
+| | A listener on an `http://` link |
+|---|---|
+| Reads the device token | **Yes**, on every request, every few seconds |
+| Reads the API key | **Yes**, at every join and in the answer that creates an account |
+| Reads the account id, the wrapped keyring and the request metadata | **Yes** |
+| Deletes every note on every device, for good | **Yes**, with the token or the key: a purge of every record |
+| Signs every device out, revokes keys, mints a key for itself | **Yes** |
+| Stops the recovery code from joining a new device | **Yes**, by replacing the wrapped keyring |
+| Withholds, rolls back or reorders rows | **Yes**, by changing traffic |
+| Reads a note | **No** — unless the passphrase is weak |
+| Changes a record unnoticed | **No**: the record id is bound into the seal |
+| Learns the recovery code or the passphrase from the wire | **No** |
+
+**A weak passphrase can be guessed offline.** A token fetches the
+wrapped keyring, and the passphrase wrap is guessable
+([`encryption.md`](encryption.md)); with the passphrase, every note can
+be read. The recovery-code wrap is full-entropy and cannot be guessed.
+So "cannot read a note" holds for a long passphrase, or for none.
+
+One more is inferred from `enrolment.rs` and not tested: at a join, a
+listener who changes traffic can answer that the account has no keys.
+
+Over `https://` none of this happens: the request stops at the
+handshake, before the token is sent.
+
+**The rule is the person's informed choice**
+([ADR-0044](adr/0044-a-plain-http-server-needs-the-persons-consent.md)).
+`https://` joins with no warning. `http://` joins, for any address,
+only once the person has ticked a box beside a warning that says
+someone on the network could delete every note on every device. The
+core refuses to send a credential to an `http://` address without that
+confirmation, and never follows a redirect from `https://` to
+`http://`. Neither is built yet (below).
+
+Two costs are accepted with it:
+
+- **Roaming.** A phone with `http://192.168.1.10` saved, carried to a
+  café, office or hotel network that uses the same range, sends its
+  token to whatever machine answers at that address there.
+- **The same LAN.** Anyone on the server's own network reads the token
+  and the key, whatever the address looks like.
+
+Past the connect screen nothing reminds the person that the link is
+unencrypted.
+
 ## On the device
 
 The threat model above is about the server. Users reasonably ask a different
@@ -347,6 +408,12 @@ the legitimate case while achieving nothing in the hostile one.
 
 ## Still to build
 
+- **The confirmation for plain `http://`**, per "Over plain http://"
+  above. Today the core sends a credential to any `http://` address it
+  is given and follows a redirect from `https://` to `http://`, and the
+  connect screen shows only a caution under the field, for a host it
+  does not judge local. The core's half is `B226`, the connect screen's
+  `B227`.
 - **Encryption at rest on the device**, per the section above.
 - **Integrity.** Nothing currently detects a host that withholds or rolls
   back records. Signing the sequence, or a hash chain over it, is the known
