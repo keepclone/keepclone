@@ -15,6 +15,12 @@ import '../../support/withholding_core.dart';
 /// A phone-sized window, tall enough that the drawer is drawn whole.
 const _screen = Size(400, 900);
 
+/// What the bridge fails a command with once the core is gone.
+const _stopped = CoreUnavailable(
+  kind: CoreUnavailableKind.stopped,
+  message: 'the core is gone',
+);
+
 /// One note as this test's core keeps it.
 final class _Note {
   _Note(this.id, {this.pinned = false, this.archived = false, this.labelId});
@@ -59,7 +65,8 @@ final class _Keep {
   /// What those refusals say; `NoSuchNote` unless a test says otherwise.
   Failure? refusingWith;
 
-  /// Every command throws, as a core that is gone does.
+  /// Every write fails with `CoreUnavailable(stopped)`, as the bridge
+  /// fails a command once the core is gone.
   var gone = false;
 
   var trashWindowDays = 14;
@@ -106,7 +113,7 @@ final class _Keep {
       note.pinned && filter is! ViewFilter_Trash && !_last(note, filter);
 
   Reply _answer(Command command) {
-    if (gone && _isWrite(command)) throw StateError('the core is gone');
+    if (gone && _isWrite(command)) throw _stopped;
     return switch (command) {
       Command_Settings() => const Reply.settings(
         settings: Settings(
@@ -809,7 +816,9 @@ void main() {
       );
     });
 
-    testWidgets('a run that throws leaves the view live', (tester) async {
+    testWidgets('a run that meets a stopped core leaves the view live', (
+      tester,
+    ) async {
       final keep = _Keep([_Note('a')]);
       await _pump(tester, keep);
       await _select(tester, ['a']);

@@ -22,7 +22,8 @@ final class _Labels {
   /// What the next write is refused with, once.
   Failure? refuseNext;
 
-  /// Every write throws, as a core that is gone does.
+  /// Every write fails with `CoreUnavailable(stopped)`, as the bridge
+  /// fails a command once the core is gone.
   var gone = false;
 
   /// Answers `LabelCreated` and records nothing, so a row that appears
@@ -35,7 +36,7 @@ final class _Labels {
 
   Reply _answer(Command command) {
     if (command is Command_Labels) return Reply.labels(labels: labels);
-    if (gone) throw StateError('the core is gone');
+    if (gone) throw _stopped;
     final refusal = refuseNext;
     if (refusal != null) {
       refuseNext = null;
@@ -126,6 +127,12 @@ final class _Labels {
       .where((command) => command is! Command_Labels)
       .toList();
 }
+
+/// What the bridge fails a command with once the core is gone.
+const _stopped = CoreUnavailable(
+  kind: CoreUnavailableKind.stopped,
+  message: 'the core is gone',
+);
 
 const _work = Label(id: 'l-work', name: 'Work', trashed: false, aliases: []);
 const _home = Label(id: 'l-home', name: 'Home', trashed: false, aliases: []);

@@ -108,8 +108,10 @@ final class _Note {
   /// completed; everything sent after it waits behind it.
   Completer<void> holdsTheNextAttach() => client.holdTheNextAttach();
 
-  /// What a `RemoveAttachment` throws instead of answering.
-  Object? removeThrows;
+  /// What a `RemoveAttachment` fails with instead of answering: the
+  /// `CoreUnavailable` of a core whose actor has stopped, the one way
+  /// the bridge fails a reply.
+  CoreUnavailable? removeThrows;
 
   /// What every read of the note is refused with, from when it is set:
   /// a refusal no read cures, which locks the editor.
@@ -118,7 +120,7 @@ final class _Note {
   /// What every `AttachPicture` throws instead of answering, from when
   /// it is set: `CoreUnavailable` for a core whose actor has stopped,
   /// as the bridge's typed calls meet it.
-  Object? attachThrows;
+  CoreUnavailable? attachThrows;
 
   /// What every load of a picture's bytes is answered with, from when it
   /// is set: the picture has reached the server since the last ask.
@@ -1414,10 +1416,13 @@ void main() {
       check(record.stackTrace).isNotNull();
     });
 
-    testWidgets('a delete that throws is logged as severe, with what it '
-        'threw', (tester) async {
+    testWidgets('a delete that meets a stopped core is logged as severe, '
+        'with what the bridge failed it with', (tester) async {
       final records = recorded();
-      final thrown = StateError('closed');
+      const thrown = CoreUnavailable(
+        kind: CoreUnavailableKind.stopped,
+        message: 'the thread that owned the session is gone',
+      );
       final note = _Note(pictures: [pictureOf('p1')])..removeThrows = thrown;
       await _pump(tester, note);
 

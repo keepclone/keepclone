@@ -22,6 +22,12 @@ import 'status_fixture.dart';
 /// What a refusal carries, so a screen that rendered one would show it.
 const _poison = 'correct-horse-battery-staple';
 
+/// What the bridge fails a command with once the core is gone.
+const _stopped = CoreUnavailable(
+  kind: CoreUnavailableKind.stopped,
+  message: 'the core is gone',
+);
+
 const _notice = Notice(
   noteId: 'note-1',
   copyId: 'copy-1',
@@ -1539,7 +1545,8 @@ final class _World {
   /// [notices] instead, and the presence's re-read sees the same core.
   final Failure? refusingAcknowledge;
 
-  /// `AcknowledgeNotice` gets no answer at all: the core is gone.
+  /// `AcknowledgeNotice` gets no answer at all: the core is gone, and
+  /// the reply fails with `CoreUnavailable(stopped)`, as over the bridge.
   final bool goneOnAcknowledge;
 
   /// What `KeepCopyContent`, `KeepNote` and `Restore` are refused with,
@@ -1562,9 +1569,7 @@ final class _World {
       ),
       Command_OpenNote(:final noteId) => _open_(noteId),
       Command_Note(:final noteId) => _read(noteId),
-      Command_AcknowledgeNotice() when goneOnAcknowledge => throw StateError(
-        'the core is gone',
-      ),
+      Command_AcknowledgeNotice() when goneOnAcknowledge => throw _stopped,
       Command_AcknowledgeNotice(:final copyId) => _acknowledge(copyId),
       Command_KeepCopyContent(:final copyId) => _keepCopy(copyId),
       Command_KeepNote(:final copyId) => _keepNote(copyId),

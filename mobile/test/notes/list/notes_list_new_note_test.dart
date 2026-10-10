@@ -17,6 +17,12 @@ const _screen = Size(400, 900);
 const _made = 'made-1';
 const _work = 'l-work';
 
+/// What the bridge fails a command with once the core is gone.
+const _stopped = CoreUnavailable(
+  kind: CoreUnavailableKind.stopped,
+  message: 'the core is gone',
+);
+
 /// A core with one label, Work, and no notes until the list's `+`
 /// makes one. Which notes a filter admits is this fake's, standing in
 /// for the core's: the new note is in Notes, and in Work's view once
@@ -42,8 +48,8 @@ final class _Keep {
   /// Every later one is taken.
   final Failure? firstCreateRefusal;
 
-  /// Whether the first `CreateNote` finds the core gone, so the send
-  /// throws. Every later one is taken.
+  /// Whether the first `CreateNote` finds the core gone, so its reply
+  /// fails with `CoreUnavailable(stopped)`. Every later one is taken.
   final bool goneAtFirstCreate;
 
   var _creates = 0;
@@ -51,7 +57,8 @@ final class _Keep {
   /// What `AddLabel` is refused with, or null to take it.
   final Failure? labelRefusal;
 
-  /// Whether `AddLabel` finds the core gone, so the send throws.
+  /// Whether `AddLabel` finds the core gone, so its reply fails with
+  /// `CoreUnavailable(stopped)`.
   final bool goneAtLabel;
 
   var _opened = 0;
@@ -136,7 +143,7 @@ final class _Keep {
 
   Reply _create() {
     if (++_creates == 1) {
-      if (goneAtFirstCreate) throw StateError('the core is gone');
+      if (goneAtFirstCreate) throw _stopped;
       final refusal = firstCreateRefusal;
       if (refusal != null) return Reply.refused(failure: refusal);
     }
@@ -159,7 +166,7 @@ final class _Keep {
   }
 
   Reply _label(String noteId, String labelId) {
-    if (goneAtLabel) throw StateError('the core is gone');
+    if (goneAtLabel) throw _stopped;
     final refusal = labelRefusal;
     if (refusal != null) return Reply.refused(failure: refusal);
     if (noteId == _made && labelId == _work) _labelled = true;

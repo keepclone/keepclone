@@ -87,6 +87,20 @@ void main() {
     check(closed).equals(const Reply.done());
   });
 
+  test('an answer that fails reaches the caller as a failed reply, and '
+      'send returns, as over the bridge', () async {
+    const stopped = CoreUnavailable(
+      kind: CoreUnavailableKind.stopped,
+      message: 'the core is gone',
+    );
+    final core = FakeCoreClient(answering: (command) => throw stopped);
+
+    final sent = core.send(const Command.settings());
+
+    check(sent.commandId).equals(1);
+    await check(sent.reply).throws<CoreUnavailable>();
+  });
+
   test('a replayed walk answers a read as recorded, whatever was '
       'opened', () async {
     final walk = GoldenPath([

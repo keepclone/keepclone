@@ -44,6 +44,12 @@ const _ideas = CarriedLabel(
 
 const _refused = Reply.refused(failure: Failure.noSuchNote(noteId: 'x'));
 
+/// What the bridge fails a command with once the core is gone.
+const _stopped = CoreUnavailable(
+  kind: CoreUnavailableKind.stopped,
+  message: 'the core is gone',
+);
+
 /// A batch every note of which the core refused with [failure].
 Reply _everyNoteRefused(Failure failure) => Reply.actedOnNotes(
   applied: const [],
@@ -192,7 +198,7 @@ void main() {
   test('a core that answers nothing is said, and nothing is read', () async {
     final (:core, :actions) = _over(
       answer: (command) =>
-          command is Command_ActOnNotes ? throw StateError('gone') : null,
+          command is Command_ActOnNotes ? throw _stopped : null,
     );
 
     final answer = await actions.apply(_ideas);
@@ -265,7 +271,7 @@ void main() {
       ),
     ).equals('The labels could not be read. Try again.');
     check(
-      LabelSheetActions.readRefused(StateError('gone')),
+      LabelSheetActions.readRefused(_stopped),
     ).equals('The app could not reach its own core. Try again.');
   });
 }

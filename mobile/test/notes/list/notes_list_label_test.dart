@@ -11,6 +11,12 @@ import '../../support/withholding_core.dart';
 /// A phone-sized window: the sheet's field is typed into on it.
 const _screen = Size(400, 900);
 
+/// What the bridge fails a command with once the core is gone.
+const _stopped = CoreUnavailable(
+  kind: CoreUnavailableKind.stopped,
+  message: 'the core is gone',
+);
+
 /// A core whose `LabelsCarried` is counted from which labels each note
 /// holds, and whose label writes change that — the core's answer, as
 /// this test scripts it. The screen under test counts nothing.
@@ -36,7 +42,8 @@ final class _Keep {
 
   var refusingTheRead = false;
 
-  /// Label writes throw, as a core that answers nothing does.
+  /// Label writes fail with `CoreUnavailable(stopped)`, as the bridge
+  /// fails a command once the core is gone.
   var gone = false;
 
   late final core = FakeCoreClient(answering: _answer);
@@ -84,7 +91,7 @@ final class _Keep {
   /// The core's batch over the label actions: every note attempted, and
   /// one `ViewChanged` for the lot when any note took it.
   Reply _actOn(List<String> noteIds, NoteAction action) {
-    if (gone) throw StateError('the core is gone');
+    if (gone) throw _stopped;
     final applied = <String>[];
     final refused = <NoteRefusal>[];
     for (final noteId in noteIds) {

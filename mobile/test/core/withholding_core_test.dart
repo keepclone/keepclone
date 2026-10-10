@@ -18,7 +18,7 @@ void main() {
     await _turns();
     core.release();
 
-    await check(sent.reply).throws<StateError>();
+    await check(sent.reply).throws<CoreUnavailable>();
   });
 
   test('letThrough hands over only the answers it picks', () async {
@@ -93,5 +93,13 @@ final class _Failing implements CoreClient {
   Stream<CoreEvent> get events => const Stream.empty();
 
   @override
-  Sent send(Command command) => Sent(1, Future.error(StateError('gone')));
+  Sent send(Command command) => Sent(
+    1,
+    Future.error(
+      const CoreUnavailable(
+        kind: CoreUnavailableKind.stopped,
+        message: 'the session has gone',
+      ),
+    ),
+  );
 }

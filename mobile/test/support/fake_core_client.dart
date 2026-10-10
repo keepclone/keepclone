@@ -68,12 +68,31 @@ final class FakeCoreClient implements CoreClient {
   @override
   Stream<CoreEvent> get events => _raised.stream;
 
+  /// Records [command] and answers it.
+  ///
+  /// **A test's answer that throws fails the reply; `send` returns**, as
+  /// `BridgeCoreClient.send` does, whose reply fails with
+  /// `CoreUnavailable` and never throws out of the call. So an answer
+  /// that stands for a stopped core throws that `CoreUnavailable`, and
+  /// a screen that sends without awaiting meets it as an unhandled
+  /// failure here as it would on the device. A replayed walk's order
+  /// check is the one throw out of `send`: it is the test failing, not
+  /// the core.
   @override
   Sent send(Command command) {
     final commandId = commands.length + 1;
     commands.add(command);
     commandIds.add(commandId);
-    final answer = _script == null ? _answered(command) : _replay(command);
+    final Reply answer;
+    if (_script != null) {
+      answer = _replay(command);
+    } else {
+      try {
+        answer = _answered(command);
+      } on Object catch (failure, stackTrace) {
+        return Sent(commandId, Future.error(failure, stackTrace));
+      }
+    }
     for (final event in raisesNext) {
       _raised.add(event);
     }

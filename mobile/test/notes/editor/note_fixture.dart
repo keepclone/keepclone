@@ -128,6 +128,8 @@ ChecklistRow rowOf(int line, {String? id, int? parent, bool context = false}) =>
       context: context,
     );
 
+/// A line saying [text] in one span. An empty line has no spans, as the
+/// core answers one (`fixtures/golden-path/trash.json`, `trashedNote`).
 Line lineSaying(
   String text, {
   Heading heading = Heading.none,
@@ -137,7 +139,10 @@ Line lineSaying(
   bool checked = false,
   bool indented = false,
 }) => Line(
-  spans: [spanSaying(text, bold: bold, italic: italic, underline: underline)],
+  spans: [
+    if (text.isNotEmpty)
+      spanSaying(text, bold: bold, italic: italic, underline: underline),
+  ],
   heading: heading,
   checked: checked,
   indented: indented,

@@ -42,7 +42,8 @@ final class _Account {
   /// view's count refused while the dropped one answers `NoSuchView`.
   final refusingCountOf = <String, Failure>{};
 
-  /// View ids whose `ViewCount` throws, as a core that is gone does.
+  /// View ids whose `ViewCount` fails with `CoreUnavailable(stopped)`,
+  /// as the bridge fails a command once the core is gone.
   final goneOn = <String>{};
 
   late final core = FakeCoreClient(answering: _answer);
@@ -100,7 +101,7 @@ final class _Account {
   }
 
   Reply? _refusingCount(String viewId) {
-    if (goneOn.contains(viewId)) throw StateError('the core is not there');
+    if (goneOn.contains(viewId)) throw _stopped;
     final failure = refusingCountWith ?? refusingCountOf[viewId];
     return failure == null ? null : Reply.refused(failure: failure);
   }
@@ -1179,12 +1180,18 @@ void main() {
   });
 }
 
-/// The core as a process that is not there: every command throws.
+/// The core as a process that is not there: every reply fails with
+/// `CoreUnavailable(stopped)`, as the bridge fails it.
 final class _Silent implements CoreClient {
   @override
   Stream<CoreEvent> get events => const Stream.empty();
 
   @override
-  Sent send(Command command) =>
-      Sent(1, Future.error(StateError('the core is not there')));
+  Sent send(Command command) => Sent(1, Future.error(_stopped));
 }
+
+/// What the bridge fails a command with once the core is gone.
+const _stopped = CoreUnavailable(
+  kind: CoreUnavailableKind.stopped,
+  message: 'the core is not there',
+);

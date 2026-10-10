@@ -139,6 +139,18 @@ discarded" never shows. A rule each fake opts into is forgotten by the
 next fake. A replayed walk is not checked, since its answers are the
 core's own.
 
+## The shared fake fails a reply the way the bridge does
+
+`BridgeCoreClient.send` never throws. A core that has stopped fails
+the reply with `CoreUnavailable`, and that is the only failure besides
+the typed extensions' `CoreRefused` and `CoreAnsweredOtherwise`. So a
+test's answer that throws fails the reply and `send` returns, and a
+test that stands for a stopped core throws `CoreUnavailable(stopped)`,
+never a `StateError`. A screen that sends without awaiting then meets
+the failure as unhandled, as it would on the device. The one throw out
+of `FakeCoreClient.send` is a replayed walk's order check, because that
+is the test failing, not the core.
+
 ## The interface has two members, and everything typed is an extension
 
 `CoreClient` is a `Stream<CoreEvent>` and a `Sent send(Command)`. A

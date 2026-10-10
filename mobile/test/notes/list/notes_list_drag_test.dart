@@ -15,6 +15,12 @@ import '../../support/withholding_core.dart';
 /// A phone-sized window.
 const _screen = Size(400, 900);
 
+/// What the bridge fails a command with once the core is gone.
+const _stopped = CoreUnavailable(
+  kind: CoreUnavailableKind.stopped,
+  message: 'the core is gone',
+);
+
 /// One note as this test's core keeps it.
 final class _Note {
   _Note(this.id, {this.pinned = false, this.archived = false, this.labelId});
@@ -57,7 +63,8 @@ final class _Keep {
   /// Notes whose every write is refused.
   final refusing = <String>{};
 
-  /// Notes whose move throws, as a core that is gone does.
+  /// Notes whose move fails with `CoreUnavailable(stopped)`, as the
+  /// bridge fails a command once the core is gone.
   final throwingOn = <String>{};
 
   final labels = const [
@@ -145,7 +152,7 @@ final class _Keep {
     if (refusing.contains(noteId)) {
       return Reply.refused(failure: Failure.noSuchNote(noteId: noteId));
     }
-    if (throwingOn.contains(noteId)) throw StateError('the core is gone');
+    if (throwingOn.contains(noteId)) throw _stopped;
     final note = notes.firstWhere((note) => note.id == noteId);
     notes.remove(note);
     final at = previous != null
@@ -646,7 +653,7 @@ void main() {
       ).deepEquals([_moveOf('f', 'd', 'e'), _moveOf('h', null, 'd')]);
     });
 
-    testWidgets('a move that throws says the core is gone and leaves the '
+    testWidgets('a move that meets a stopped core says so and leaves the '
         'list live', (tester) async {
       final keep = _Keep(_others(['d', 'e', 'f', 'g', 'h']))
         ..throwingOn.add('f');
