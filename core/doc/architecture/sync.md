@@ -319,6 +319,8 @@ and goes on, and the status does not read offline. A drawing's own
 download of that picture is still refused `Offline`, inside the
 put-off too
 ([`attachments.md`](attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)).
+An upload that finds no route ends only the transfer's uploads: its
+downloads go on, and the transfer still ends offline.
 Only 426 and 401 are classified for every caller; the rest belongs to
 the endpoint, because a blob reads four of those statuses differently
 ([`attachments.md`](attachments.md#a-507-is-not-a-5xx)).
@@ -1528,8 +1530,9 @@ their address, so a cut `PUT` stores nothing partial. `Unreachable`
 says which side of the headers it failed on: `AfterHeaders` is a server
 that answered, which is why a download whose body stalled puts its
 address off and ends no transfer as offline. An upload's lost body
-still ends the transfer as unreachable, and a blob delete's ends the
-record pass the same way
+still ends the transfer as unreachable, once its downloads have gone
+([`attachments.md`](attachments.md#a-failed-upload-ends-the-uploads-not-the-pass-and-the-pass-keeps-its-failure)),
+and a blob delete's ends the record pass the same way
 ([`attachments.md`](attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)).
 
 **An upload's bound grows with its bytes.** A fixed 2 minutes is 10 MiB

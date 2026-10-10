@@ -36,7 +36,10 @@
 //! something else, 201 the first time and 200 for a repeat; a `GET` of
 //! those bytes back; and a `DELETE` that answers 204 whatever it finds
 //! and leaves a marker holding no bytes. A deleted address is 410 on
-//! both a download and an upload.
+//! both a download and an upload. Its uploads alone can be made to fail
+//! — a status, no route, or a body lost after the headers — while every
+//! other call is answered: a proxy that fails a large `PUT` and serves a
+//! `GET`.
 //!
 //! It never reads a blob. The only thing it computes over the bytes is
 //! the digest that checks the address they were sent to, exactly as the
@@ -159,6 +162,21 @@ struct State {
     stalled_blobs: BTreeSet<String>,
     /// Run on every stalled download: the time the stall cost.
     on_stall: Option<Box<dyn Fn()>>,
+    /// What every blob upload meets instead of an answer; nothing is
+    /// stored.
+    upload_fault: Option<UploadFault>,
+}
+
+/// How a blob upload fails while [`FakeServer::fail_blob_uploads`] says
+/// so.
+#[derive(Clone, Copy, Debug)]
+pub enum UploadFault {
+    /// Answered with this status: a 5xx, a 429, a 401, a 426.
+    Status(u16),
+    /// No route: unreachable before the headers.
+    Unreachable,
+    /// The status came and the body did not.
+    BodyLost,
 }
 
 /// The account behind the log: who may reach it, and the one key
@@ -392,6 +410,16 @@ impl FakeServer {
         self.0.borrow_mut().stalled_blobs.clear();
     }
 
+    /// Every blob upload from now on fails as `fault` says, until `None`,
+    /// and stores nothing; every other call is answered as before. The
+    /// hook of [`FakeServer::on_each_blob_call`] still runs for it.
+    ///
+    /// Met before [`FakeServer::set_unreachable`], so the two together
+    /// fail an upload with `fault` and every other call with no route.
+    pub fn fail_blob_uploads(&self, fault: Option<UploadFault>) {
+        self.0.borrow_mut().upload_fault = fault;
+    }
+
     pub fn set_page_size(&self, size: usize) {
         self.0.borrow_mut().page_size = size;
     }
@@ -571,6 +599,21 @@ impl Http for FakeServer {
         {
             state.unreachable = left == 0;
             state.pulls_left = left.checked_sub(1);
+        }
+        if request.method == Method::Put
+            && path.starts_with(BLOBS)
+            && let Some(fault) = state.upload_fault
+        {
+            if let Some(hook) = &state.on_blob_call {
+                hook();
+            }
+            return match fault {
+                UploadFault::Status(status) => {
+                    Ok(answer(status, json!({"error": "injected"})))
+                }
+                UploadFault::Unreachable => Err(Unreachable::BeforeHeaders),
+                UploadFault::BodyLost => Err(Unreachable::AfterHeaders),
+            };
         }
         if state.unreachable {
             return Err(Unreachable::BeforeHeaders);

@@ -1,6 +1,6 @@
 //! The transfer of a note's pictures, beside the record flush and never
-//! inside it (ADR-0014 §7): the free, then the uploads, then the
-//! downloads.
+//! inside it (ADR-0014 §7): the free, then the uploads and the downloads,
+//! taking turns while both are owed.
 //!
 //! ```text
 //! limits    the server's limit on one blob, once per open session
@@ -16,6 +16,14 @@
 //!           updated note's next; none while a drawing's own download
 //!           waits its turn or is out (`Drawings`)
 //! ```
+//!
+//! **Uploads and downloads take turns while both are owed**, an upload
+//! first (ADR-0014 §8, 2026-10-10): the only copy of a picture goes
+//! first in every pass, and a backlog of uploads holds a download back by
+//! one upload per pass rather than until the last is up. An upload that
+//! fails for the route or the server ends the pass's uploads and not its
+//! downloads — a `GET` can work where a `PUT` does not — and the pass
+//! ends with that failure unless a later call ends it with its own.
 //!
 //! **The pass is steps, and the network is between them.** A step is a
 //! plain call that runs its transactions and answers the next request or
@@ -88,12 +96,14 @@ pub const LONGEST_STALL_WAIT_MILLIS: i64 = 60 * 60_000;
 /// keeps no command waiting. What it does hold is the one transfer in
 /// flight: a picture attached while a long run of downloads is under
 /// way — a first sync — is the only copy there is, and goes up only in
-/// the next pass, which starts with the uploads. This bounds that wait,
+/// the next pass, which starts with an upload. This bounds that wait,
 /// and how stale the pass's plan grows (the free's walk, the queue's
 /// order); one pass per 30 s is also one walk of every closed note per
 /// 30 s rather than one per picture. Time on the engine's clock from
-/// the pass's start, checked after each call, so every pass makes at
-/// least one whatever it costs. Chosen, not measured.
+/// the pass's start, checked after each download, and after an upload
+/// only when no download is owed: every pass makes at least one call
+/// whatever it costs, and one of each while both are owed. Chosen, not
+/// measured.
 pub const TRANSFER_BUDGET_MILLIS: i64 = 30_000;
 
 /// An address a drawing is waiting on: when to ask again, and the wait
@@ -251,15 +261,33 @@ pub(crate) struct TransferPlan {
     /// yet sent.
     uploads: VecDeque<String>,
     /// Every address the notes named at the free, the most recently
-    /// updated note's first; taken when the downloads start.
+    /// updated note's first; taken when the download queue is built.
     by_recency: Vec<String>,
-    /// The downloads still to ask for, once the uploads are done.
+    /// The downloads still to ask for, built the first time the pass
+    /// asks whether one is owed once the pull has reached the end.
     downloads: Option<VecDeque<String>>,
     /// Whether a drawing waits beside the step running now: set as each
     /// step starts, never read from an earlier one.
     drawings: Drawings,
+    /// Which goes next while both are owed. A pass starts on an upload's
+    /// turn and never carries a turn into the next pass.
+    turn: Turn,
+    /// How an upload that failed for the route or the server ended: the
+    /// pass sends no upload after it, and ends with this unless a later
+    /// call ends it with its own. A transfer's failure is cleared only by
+    /// a transfer that completes (ADR-0032, 2026-09-14), so a picture
+    /// that never goes up never lets the pass read as one that did.
+    upload_failed: Option<PassOutcome>,
     /// The call out.
     out: Option<Out>,
+}
+
+/// Whose turn the pass's next call is while uploads and downloads are
+/// both owed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    Upload,
+    Download,
 }
 
 /// The call a parked transfer pass is waiting on.
@@ -280,6 +308,11 @@ enum AfterUpload {
     Continue,
     /// A 507: the account's storage is read before anything else.
     ReadStorage,
+    /// No route, a 5xx or a 429, or a body lost after the headers: the
+    /// pass's uploads stop and its downloads go on.
+    Failed(PassOutcome),
+    /// A 401 or a 426: the account's state, which every later call meets
+    /// too. The pass ends now.
     Ended(PassOutcome),
 }
 
@@ -355,6 +388,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             by_recency: freed.notes.by_note_recency(),
             downloads: None,
             drawings,
+            turn: Turn::Upload,
+            upload_failed: None,
             out: None,
         };
         if self.owes_limits_read() {
@@ -451,8 +486,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// Whether the pass that started at `started` has spent
-    /// [`TRANSFER_BUDGET_MILLIS`]. A pass ended by it is `Completed`:
-    /// nothing failed, and what is still owed is read from the rows.
+    /// [`TRANSFER_BUDGET_MILLIS`]. A pass ended by it is `Completed`
+    /// unless an upload in it failed: what is still owed is read from
+    /// the rows.
     fn spent_budget(&self, started: i64) -> bool {
         self.clock.now_millis() - started >= TRANSFER_BUDGET_MILLIS
     }
@@ -480,24 +516,42 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// The pass's next call, or its end: the next owed upload whose bytes
-    /// are still held, then the next download owed.
+    /// are still held and the next download owed, taking turns while
+    /// both are owed, an upload's first. Either alone goes on until it
+    /// runs out or the budget ends the pass.
     fn next_call(
         &mut self,
         mut plan: TransferPlan,
     ) -> Result<TransferStep, SyncError> {
+        if plan.turn == Turn::Download
+            && let Some(address) = self.next_download(&mut plan)?
+        {
+            return self.send_download(plan, address);
+        }
         let sent_at = self.clock.now_millis();
         if let Some((address, bytes)) = self.next_upload(&mut plan.uploads)? {
             let request =
                 self.blob_request(Method::Put, &blob_path(&address)?, bytes);
             plan.out = Some(Out::Upload { address, sent_at });
+            plan.turn = Turn::Download;
             return Ok(self.park(plan, request));
         }
-        let Some(address) = self.next_download(&mut plan)? else {
-            return Ok(self.transfer_ended(plan.freed, PassOutcome::Completed));
-        };
+        match self.next_download(&mut plan)? {
+            Some(address) => self.send_download(plan, address),
+            None => Ok(self.transfer_finished(plan)),
+        }
+    }
+
+    fn send_download(
+        &mut self,
+        mut plan: TransferPlan,
+        address: String,
+    ) -> Result<TransferStep, SyncError> {
+        let sent_at = self.clock.now_millis();
         let path = blob_path(&address)?;
         let request = self.blob_request(Method::Get, &path, Vec::new());
         plan.out = Some(Out::Download { address, sent_at });
+        plan.turn = Turn::Upload;
         Ok(self.park(plan, request))
     }
 
@@ -539,31 +593,58 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// downloaded on the way past.
     ///
     /// None while a drawing waits beside the step ([`Drawings`]): the
-    /// pass then ends `Completed`, and the next one fetches what is
-    /// still owed.
+    /// pass then ends once its uploads or its budget do, and the next
+    /// one fetches what is still owed.
     fn next_download(
         &mut self,
         plan: &mut TransferPlan,
     ) -> Result<Option<String>, SyncError> {
-        if plan.drawings == Drawings::Waiting {
+        if !self.owes_a_download(plan)? {
             return Ok(None);
+        }
+        Ok(plan.downloads.as_mut().and_then(VecDeque::pop_front))
+    }
+
+    /// Whether the pass may send a download now: what
+    /// [`SyncEngine::next_download`] asks, leaving the one it would send
+    /// at the head of the queue. What the turns and the budget ask after
+    /// an upload, so a download a waiting drawing holds back is never
+    /// counted as owed.
+    ///
+    /// The addresses ahead of it that are owed nothing go, as the
+    /// download that follows would skip them, so the queue is walked
+    /// once per pass however often this asks.
+    fn owes_a_download(
+        &mut self,
+        plan: &mut TransferPlan,
+    ) -> Result<bool, SyncError> {
+        if plan.drawings == Drawings::Waiting {
+            return Ok(false);
         }
         if plan.downloads.is_none() {
             if !self.pulled_to_end {
-                return Ok(None);
+                return Ok(false);
             }
             let order = mem::take(&mut plan.by_recency);
             plan.downloads = Some(self.download_queue(order).into());
         }
         let Some(downloads) = plan.downloads.as_mut() else {
-            return Ok(None);
+            return Ok(false);
         };
-        while let Some(address) = downloads.pop_front() {
-            if self.owes_download(&address)? {
-                return Ok(Some(address));
+        while let Some(address) = downloads.front() {
+            if self.owes_download(address)? {
+                return Ok(true);
             }
+            downloads.pop_front();
         }
-        Ok(None)
+        Ok(false)
+    }
+
+    /// The pass's end where no call ended it: no call left, or the
+    /// budget spent. `Completed`, unless an upload in it failed.
+    fn transfer_finished(&mut self, plan: TransferPlan) -> TransferStep {
+        let ended = plan.upload_failed.unwrap_or(PassOutcome::Completed);
+        self.transfer_ended(plan.freed, ended)
     }
 
     fn transfer_ended(
@@ -750,6 +831,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             AfterUpload::Ended(ended) => {
                 Ok(self.transfer_ended(plan.freed, ended))
             }
+            AfterUpload::Failed(failed) => {
+                plan.uploads.clear();
+                plan.upload_failed = Some(failed);
+                self.after_upload(plan)
+            }
             AfterUpload::ReadStorage => {
                 let request = self.storage_request();
                 plan.out = Some(Out::StorageRead);
@@ -760,16 +846,18 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// After an upload and the storage read its answer asked for: the
-    /// budget, then whether the account still takes bytes. Ends
-    /// `Completed` once the budget is spent, the rest still pending and
-    /// the downloads left for a later pass.
+    /// budget, then whether the account still takes bytes, then the next
+    /// call. The budget ends the pass here only while no download is
+    /// owed, the rest still pending: an upload's turn is followed by a
+    /// download's, so a pass owing both makes one of each.
     fn after_upload(
         &mut self,
         mut plan: TransferPlan,
     ) -> Result<TransferStep, SyncError> {
-        if self.spent_budget(plan.started) {
-            let freed = plan.freed;
-            return Ok(self.transfer_ended(freed, PassOutcome::Completed));
+        if self.spent_budget(plan.started)
+            && !self.owes_a_download(&mut plan)?
+        {
+            return Ok(self.transfer_finished(plan));
         }
         if self.account_state()? == AccountState::Full {
             plan.uploads.clear();
@@ -791,12 +879,20 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 self.storage.transaction(|db| blobs::confirm(db, address))?;
                 self.transfer_moved.uploaded.push(address.to_owned());
             }
+            // No route, or a server that failed this call: the row stays
+            // pending. A `GET` can work where a `PUT` does not — a link
+            // too slow for the upload's bound, a proxy that fails a
+            // large body — so the pass goes on to its downloads.
+            BlobExchange::Ended(
+                failed @ (PassOutcome::Unreachable
+                | PassOutcome::ServerUnavailable { .. }),
+            ) => return Ok(AfterUpload::Failed(failed)),
             BlobExchange::Ended(ended) => return Ok(AfterUpload::Ended(ended)),
             // The status came and the rest did not: whether the account
             // stored the bytes is unknown, so the row stays pending and
             // the next pass sends them again, answered 200 if it did.
             BlobExchange::BodyLost => {
-                return Ok(AfterUpload::Ended(PassOutcome::Unreachable));
+                return Ok(AfterUpload::Failed(PassOutcome::Unreachable));
             }
             // The row stays pending and the account becomes full: the
             // same bytes are taken the moment there is room.
@@ -835,8 +931,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// A download's answer in a pass, and the pass's next call. Ends
-    /// `Completed` once the budget is spent, the rest left for a later
-    /// pass in the same order.
+    /// once the budget is spent, the rest left for a later pass in the
+    /// same order: `Completed`, unless an upload in it failed. A download
+    /// that ends the pass ends it with its own outcome.
     ///
     /// **A stalled body does not end the pass.** The server answered, so
     /// the failure is that picture's: it is put off and the pass goes on,
@@ -862,8 +959,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             Fetched::Answered(_) | Fetched::Stalled => {}
         }
         if self.spent_budget(plan.started) {
-            let freed = plan.freed;
-            return Ok(self.transfer_ended(freed, PassOutcome::Completed));
+            return Ok(self.transfer_finished(plan));
         }
         self.next_call(plan)
     }

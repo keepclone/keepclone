@@ -22,6 +22,7 @@ use keepclone_sync::{
     LONGEST_STALL_WAIT_MILLIS, Method, PassOutcome, RecordPass, RecordStep,
     SyncError, TRANSFER_BUDGET_MILLIS, TransferOutcome, TransferStep,
 };
+use support::fake_server::UploadFault;
 use support::storage_fault::{REFUSAL, RowWrite, refuse_writes};
 use support::*;
 
@@ -1098,6 +1099,285 @@ fn a_download_backlog_past_the_budget_comes_down_over_several_passes() {
     assert_eq!(still_missing, 1);
     assert_eq!(other.downloaded, [second]);
     assert_eq!(phone.engine.attachments_not_on_device().unwrap(), 0);
+}
+
+// ---- uploads and downloads in one pass ------------------------------
+
+/// A phone owing `uploads` pictures of its own, oldest first, and
+/// `downloads` of a laptop's, each picture on a note of its own. Answers
+/// the phone, its pictures in the order they go up, and the laptop's.
+fn a_phone_owing_both(
+    account: &Account,
+    uploads: usize,
+    downloads: usize,
+) -> (Device, Vec<String>, Vec<String>) {
+    let mut laptop = account.device();
+    let theirs: Vec<String> = (0..downloads)
+        .map(|at| {
+            let note_id = laptop.create_note("a holiday");
+            account.clock.advance(1_000);
+            attach(&mut laptop, &note_id, format!("theirs {at}").as_bytes())
+        })
+        .collect();
+    laptop.settle();
+    transfer(&mut laptop);
+    let mut phone = account.device();
+    // Uploads go oldest first, and a tie in address order.
+    let ours = (0..uploads)
+        .map(|at| {
+            let note_id = phone.create_note("a birthday");
+            account.clock.advance(1_000);
+            attach(&mut phone, &note_id, format!("ours {at}").as_bytes())
+        })
+        .collect();
+    phone.settle();
+    (phone, ours, theirs)
+}
+
+/// Every blob call since the requests were last cleared: its method and
+/// the address it named.
+fn blob_calls(server: &FakeServer) -> Vec<(Method, String)> {
+    server
+        .blob_requests()
+        .into_iter()
+        .map(|(method, path)| {
+            let address = path.rsplit('/').next().unwrap().to_owned();
+            (method, address)
+        })
+        .collect()
+}
+
+fn methods(server: &FakeServer) -> Vec<Method> {
+    blob_calls(server)
+        .into_iter()
+        .map(|(method, _)| method)
+        .collect()
+}
+
+/// Each blob call from now on spends the whole of a pass's budget: a
+/// picture on a slow link.
+fn every_blob_call_spends_the_budget(account: &Account) {
+    let clock = account.clock.clone();
+    account
+        .server
+        .on_each_blob_call(move || clock.advance(TRANSFER_BUDGET_MILLIS));
+}
+
+/// A `GET` can work where a `PUT` does not, so an upload that found no
+/// route ends the pass's uploads and not its downloads. The upload stays
+/// owed, and the pass still says it failed (ADR-0032, 2026-09-14).
+#[test]
+fn an_upload_that_found_no_route_lets_the_pass_make_its_download() {
+    let account = Account::new();
+    let (mut phone, ours, theirs) = a_phone_owing_both(&account, 1, 1);
+    account
+        .server
+        .fail_blob_uploads(Some(UploadFault::Unreachable));
+
+    let outcome = transfer(&mut phone);
+
+    assert_eq!(outcome.downloaded, theirs);
+    assert!(holds(&mut phone, &theirs[0]));
+    assert!(outcome.uploaded.is_empty());
+    assert_eq!(outcome.ended, PassOutcome::Unreachable);
+    assert_eq!(
+        phone.engine.blob_state(&ours[0]).unwrap(),
+        Some(BlobState::Pending),
+    );
+}
+
+/// The same for an upload answered 5xx, answered 429, or whose body was
+/// lost: a proxy that fails a large `PUT` and serves a `GET`.
+#[test]
+fn an_upload_the_server_failed_lets_the_pass_make_its_download() {
+    let cases = [
+        (
+            UploadFault::Status(503),
+            PassOutcome::ServerUnavailable { status: 503 },
+        ),
+        (
+            UploadFault::Status(429),
+            PassOutcome::ServerUnavailable { status: 429 },
+        ),
+        (UploadFault::BodyLost, PassOutcome::Unreachable),
+    ];
+    for (fault, ended) in cases {
+        let account = Account::new();
+        let (mut phone, ours, theirs) = a_phone_owing_both(&account, 1, 1);
+        account.server.fail_blob_uploads(Some(fault));
+
+        let outcome = transfer(&mut phone);
+
+        assert_eq!(outcome.downloaded, theirs, "{fault:?}");
+        assert_eq!(outcome.ended, ended, "{fault:?}");
+        assert_eq!(
+            phone.engine.blob_state(&ours[0]).unwrap(),
+            Some(BlobState::Pending),
+            "{fault:?}",
+        );
+    }
+}
+
+/// The failure is kept to the end however the pass ends: here its
+/// budget, spent by the download after the failed upload.
+#[test]
+fn a_pass_whose_upload_failed_ends_with_that_failure_at_its_budget() {
+    let account = Account::new();
+    let (mut phone, _, _) = a_phone_owing_both(&account, 1, 2);
+    account
+        .server
+        .fail_blob_uploads(Some(UploadFault::Status(503)));
+    every_blob_call_spends_the_budget(&account);
+    account.server.clear_requests();
+
+    let outcome = transfer(&mut phone);
+
+    assert_eq!(methods(&account.server), [Method::Put, Method::Get]);
+    assert_eq!(outcome.downloaded.len(), 1);
+    assert_eq!(
+        outcome.ended,
+        PassOutcome::ServerUnavailable { status: 503 }
+    );
+}
+
+/// A 401 and a 426 are the account's state: every later call would be
+/// refused the same way, so the pass ends at once.
+#[test]
+fn an_upload_refused_for_the_account_ends_the_pass_before_any_download() {
+    let cases = [
+        (401, PassOutcome::SignedOut),
+        (426, PassOutcome::UpgradeRequired),
+    ];
+    for (status, ended) in cases {
+        let account = Account::new();
+        let (mut phone, _, theirs) = a_phone_owing_both(&account, 1, 1);
+        account
+            .server
+            .fail_blob_uploads(Some(UploadFault::Status(status)));
+        account.server.clear_requests();
+
+        let outcome = transfer(&mut phone);
+
+        assert_eq!(outcome.ended, ended, "{status}");
+        assert_eq!(methods(&account.server), [Method::Put], "{status}");
+        assert!(!holds(&mut phone, &theirs[0]), "{status}");
+    }
+}
+
+/// After a failed upload, a download that finds no route ends the pass
+/// with its own outcome, and nothing is asked for after it.
+#[test]
+fn a_download_with_no_route_after_a_failed_upload_ends_the_pass() {
+    let account = Account::new();
+    let (mut phone, _, _) = a_phone_owing_both(&account, 1, 2);
+    account
+        .server
+        .fail_blob_uploads(Some(UploadFault::Status(503)));
+    account.server.set_unreachable(true);
+    account.server.clear_requests();
+
+    let outcome = transfer(&mut phone);
+
+    assert_eq!(outcome.ended, PassOutcome::Unreachable);
+    assert_eq!(methods(&account.server), [Method::Put, Method::Get]);
+    assert!(outcome.downloaded.is_empty());
+}
+
+/// A failed upload ends the pass's uploads, and the next pass starts
+/// with the same one: the oldest owed goes first in every pass, and
+/// none is skipped.
+#[test]
+fn a_failed_upload_stops_the_passs_uploads_and_goes_first_in_the_next() {
+    let account = Account::new();
+    let (mut phone, ours, _) = a_phone_owing_both(&account, 2, 1);
+    account
+        .server
+        .fail_blob_uploads(Some(UploadFault::Unreachable));
+    account.server.clear_requests();
+
+    transfer(&mut phone);
+    let first = blob_calls(&account.server);
+    account.server.clear_requests();
+    transfer(&mut phone);
+    let next = blob_calls(&account.server);
+
+    let puts = |calls: &[(Method, String)]| -> Vec<String> {
+        calls
+            .iter()
+            .filter(|(method, _)| *method == Method::Put)
+            .map(|(_, address)| address.clone())
+            .collect()
+    };
+    assert_eq!(puts(&first), [ours[0].clone()]);
+    assert_eq!(next.first(), Some(&(Method::Put, ours[0].clone())));
+}
+
+/// RFC010, option a: while both are owed, a pass takes turns. A backlog
+/// of uploads that each spend the budget no longer holds every download
+/// until the last is up: the first pass sends one upload, then the
+/// download.
+#[test]
+fn a_download_comes_down_in_the_first_pass_behind_a_backlog_of_uploads() {
+    let account = Account::new();
+    let (mut phone, ours, theirs) = a_phone_owing_both(&account, 3, 1);
+    every_blob_call_spends_the_budget(&account);
+    account.server.clear_requests();
+
+    let outcome = transfer(&mut phone);
+
+    assert_eq!(methods(&account.server), [Method::Put, Method::Get]);
+    assert_eq!(outcome.uploaded, [ours[0].clone()]);
+    assert_eq!(outcome.downloaded, theirs);
+    assert_eq!(outcome.ended, PassOutcome::Completed);
+}
+
+/// Every pass starts with an upload while one is owed, the uploads go
+/// oldest first, and each pass then takes one download: every upload
+/// goes, none waits more than one download per pass.
+#[test]
+fn every_pass_owing_both_starts_with_an_upload_and_takes_turns() {
+    let account = Account::new();
+    let (mut phone, ours, theirs) = a_phone_owing_both(&account, 3, 3);
+    every_blob_call_spends_the_budget(&account);
+
+    let mut passes = Vec::new();
+    for _ in 0..3 {
+        account.server.clear_requests();
+        transfer(&mut phone);
+        passes.push(blob_calls(&account.server));
+    }
+
+    for (pass, calls) in passes.iter().enumerate() {
+        let methods: Vec<Method> = calls.iter().map(|(m, _)| *m).collect();
+        assert_eq!(methods, [Method::Put, Method::Get], "pass {pass}");
+        assert_eq!(calls[0].1, ours[pass], "pass {pass}");
+    }
+    for address in &ours {
+        assert_eq!(
+            phone.engine.blob_state(address).unwrap(),
+            Some(BlobState::Confirmed),
+        );
+    }
+    for address in &theirs {
+        assert!(holds(&mut phone, address));
+    }
+}
+
+/// While a drawing's own download waits, the pass may send no download,
+/// so none is owed for the turns either: a pass owing uploads past its
+/// budget ends at its budget, as when no download is owed at all.
+#[test]
+fn a_pass_beside_a_waiting_drawing_ends_at_its_budget_after_one_upload() {
+    let account = Account::new();
+    let (mut phone, ours, _) = a_phone_owing_both(&account, 2, 1);
+    every_blob_call_spends_the_budget(&account);
+    account.server.clear_requests();
+
+    let outcome = transfer_beside(&account, &mut phone, Drawings::Waiting);
+
+    assert_eq!(methods(&account.server), [Method::Put]);
+    assert_eq!(outcome.uploaded, [ours[0].clone()]);
+    assert_eq!(outcome.ended, PassOutcome::Completed);
 }
 
 /// Two pictures to download: the one asked for first (the newer note's)

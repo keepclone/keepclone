@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-09-13, 2026-09-14, 2026-10-07]
+revised: [2026-09-13, 2026-09-14, 2026-10-07, 2026-10-10]
 rationale:
   - id: r1
     kind: empirical
@@ -355,12 +355,12 @@ carries both.
 is named by a note, trashed notes included, or by a version held for a note
 somebody is typing into. What is named and not held is downloaded once this
 session's pull has reached the end of the account's log, the most recently
-updated note's first, behind anything being uploaded and anything a drawing
-is waiting on. What no note names any more leaves the device, unless it is
-waiting to upload: a free sends nothing, so a wrong one costs a download and
-never a picture. Bytes that hash to their address are kept whether or not a
-key on this device opens them. The web client frees too, and does not widen
-what it downloads.
+updated note's first, taking turns with anything being uploaded, behind
+anything a drawing is waiting on. What no note names any more leaves the
+device, unless it is waiting to upload: a free sends nothing, so a wrong one
+costs a download and never a picture. Bytes that hash to their address are
+kept whether or not a key on this device opens them. The web client frees
+too, and does not widen what it downloads.
 
 ## What a device draws
 
@@ -460,3 +460,11 @@ is [ADR-0001](0001-server-never-reads-note-content.md)'s.
   the address is sent while any such note's own delete is unanswered,
   whichever act owed it, and a note that comes back takes the address's
   delete back.
+- **2026-10-10** — **Uploads and downloads take turns** (`B165`). §8 put
+  every download behind anything being uploaded, so a device with a
+  backlog of its own, or one upload that fails on every pass, brought
+  down no picture another device stored: a grey box in the note, for
+  minutes or for good. A transfer pass now starts with an upload and
+  then alternates while both are owed; an upload that fails for the
+  route or the server ends that pass's uploads and not its downloads.
+  The only copy still goes first in every pass.

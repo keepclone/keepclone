@@ -604,11 +604,16 @@ What each answer to an upload does:
                   status no blob answer reads (a proxy's 403): refused
                   again on every pass, so the transfer is a failed attempt
                   (ADR-0032, 2026-09-24)
-unreachable / 5xx / 429: the row stays pending, the pass ends. A bound
-                  that expired is unreachable, and so is a status whose
-                  body never came: whether the account took the bytes is
-                  unknown, so the whole picture goes again, answered 200
-                  if it had
+unreachable / 5xx / 429: the row stays pending and the pass sends no
+                  other upload; its downloads go on, and it ends with this
+                  failure unless a later call ends it with its own
+                  ([below](#a-failed-upload-ends-the-uploads-not-the-pass-and-the-pass-keeps-its-failure)).
+                  A bound that expired is unreachable, and so is a status
+                  whose body never came: whether the account took the
+                  bytes is unknown, so the whole picture goes again,
+                  answered 200 if it had
+401 / 426:        the account's state, recorded as for any call; the pass
+                  ends at once
 ```
 
 And to a download: bytes that hash are kept, **whether or not a key here
@@ -633,8 +638,8 @@ headers at all is about the route: it ends the pass unreachable and
 puts nothing off. A person's *Sync now* ends both waits and keeps their
 length; a refused address is no wait, and stays refused. **While a
 drawing's own download waits its turn or is out, a pass starts no
-download**: its uploads go on, and it then ends `Completed` with the
-downloads left to a later pass
+download**: its uploads go on, and it then ends as a pass owing no
+download does, with the downloads left to a later pass
 ([below](#a-drawings-downloads-go-two-at-a-time-the-last-asked-first)).
 
 **The pass is steps, with the network between them.** Its first step
@@ -652,12 +657,31 @@ confirm, a 413's mark, a 410, a download's bytes, a 507's cursor and
 the storage read after it — so none stands on a read made before the
 wait.
 
-**A pass ends at its budget.** After each blob call it checks the time
-on the engine's clock since it started, and once
-`TRANSFER_BUDGET_MILLIS` (30 s) is spent it ends `Completed` and leaves
-the rest to the next pass, in the same order: uploads first, since they
-are the only copy. The check comes after the call, so every pass makes
-at least one whatever it costs. A parked pass keeps no command waiting
+**Uploads and downloads take turns while both are owed**, an upload
+first (ADR-0014 §8, 2026-10-10). Every pass starts with the oldest owed
+upload, since it is the only copy, and then alternates: an upload, a
+download, an upload. Either alone runs on until it is done or the
+budget ends the pass. So a backlog of this device's own photos holds a
+picture another device stored back by one upload per pass, not until
+the last photo is up — twenty 1 MiB photos on a 100 kbit/s uplink take
+about 28 minutes to go up (arithmetic, not measured). The cost is on
+the other side: while downloads are owed, each upload waits up to one
+download more, and with a download bounded only by its no-progress
+window that one download can last minutes on a slow downlink. No turn
+carries into the next pass, so each pass, and each return to the app,
+starts with an upload.
+
+**A pass ends at its budget.** It checks the time on the engine's clock
+since it started after each download, and after an upload only when no
+download is owed; once `TRANSFER_BUDGET_MILLIS` (30 s) is spent it ends
+`Completed`, or with its failed upload's outcome, and leaves the rest to
+the next pass, in the same order. The check comes after the call, so
+every pass makes at least one whatever it costs, and one of each while
+both are owed: a pass may run one upload and one download past its
+budget. "A download is owed" there asks what the next download would
+ask, a drawing waiting beside the step included: while one waits, the
+pass may send no download, so the budget ends it after an upload as
+though none were owed. A parked pass keeps no command waiting
 with its length; what it does hold is the one transfer in flight, so a
 picture attached while a long run of downloads is under way — a first
 sync — waits for the next pass to go up. The budget bounds that wait
@@ -666,6 +690,41 @@ closed note to one per 30 s rather than one per picture. Time rather
 than a count, because one picture per pass starves everything behind an
 upload the account refuses on every pass, and rather than bytes, which
 miss the link's speed. The next pass is due 5 s after this one started.
+
+### A failed upload ends the uploads, not the pass, and the pass keeps its failure
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/transfer.rs
+    - core/crates/keepclone-core/src/application/sync.rs
+```
+
+An upload that ends unreachable, in a 5xx or a 429, or with its body
+lost after the headers ends that pass's uploads and not the pass. A
+`GET` can work where a `PUT` does not: an uplink too slow for the
+upload's bound, a proxy or a heap that fails a large body and serves a
+download. Ending the pass there would leave every picture another
+device stored undownloaded for as long as one upload kept failing — for
+good, on such a link. On a route that is really gone the download after
+it fails too, at the cost of one more failed call per pass, and ends
+the pass with its own outcome.
+
+The pass sends no other upload after the failure: on a link or a server
+that fails uploads, each later picture would spend its own bound the
+same way. The row stays pending and is the oldest owed in the next
+pass, which starts with it.
+
+**The pass ends with the upload's failure**, unless a later call ends
+it with its own, though downloads landed in it. Only a transfer that
+completes clears a transfer's failure (ADR-0032, 2026-09-14), and the
+application reads the outcome (`record_transfer` in
+`application/sync.rs`): a pass that ended `Completed` once a download
+landed would read a photo that never goes up as synced. The downloads
+are not lost to it: each step's landed pictures raise
+`AttachmentsArrived` as they land, whatever the end. A 401 or a 426 is
+the account's state, which every later call meets the same way, so it
+still ends the pass at once.
 
 ### One transfer pass is in flight, and a cancelled one's answer is dropped by ticket
 
@@ -701,7 +760,7 @@ an upload cut off that way goes whole on a later pass.
 **A person who leaves the app more often than an upload takes never
 gets it up.** Every departure cancels the upload in flight, and there
 is no background sync (ADR-0021); on a slow link a large picture can be
-started and cut off again and again. The pass starts with the uploads,
+started and cut off again and again. The pass starts with an upload,
 so each return to the app tries again first.
 
 `keeps_every_attachment` is the one switch: true where storage is the
@@ -833,7 +892,7 @@ call to giving up: next to nothing when the server cuts the body off,
 the 30 s window when the body goes silent, and on top of either as
 long as the picture came before — for a large picture on a slow link,
 many minutes. That spends the pass's budget, so the pass
-ends `Completed` after it, and the next transfer is due 5 s after the
+ends after it, and the next transfer is due 5 s after the
 last one *started*: it is due the moment the stalled pass ends. A
 put-off shorter than the stall is over before the next pass, and the
 picture holds the one transfer most of the time. So a stall has its

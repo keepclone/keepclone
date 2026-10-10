@@ -8,7 +8,8 @@
 //! picture not on this device, with one picture tried again from its
 //! tile; and a screen of pictures not on this device: two downloads out
 //! at once, the last asked first, one per picture, and the transfer's
-//! downloads held behind them.
+//! downloads held behind them; and a picture another device stored,
+//! landing while this device's own uploads wait or fail.
 //!
 //! And a removal while a picture goes up: one that stops the upload of
 //! the picture it let go of, and one that leaves the call out alone.
@@ -29,6 +30,7 @@ use keepclone_sync::{
     FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS, LONGEST_WAIT_MILLIS, Method,
     TRANSFER_BUDGET_MILLIS,
 };
+use two_devices::fake_server::UploadFault;
 use two_devices::{
     CADENCE, PNG_HEADER, Shell, TwoDevices, answer_every_call, attach,
     block_on, create_note, ended, lifecycle, pass, pass_ended, schedule, send,
@@ -2001,4 +2003,121 @@ fn a_keystroke_and_the_status_are_answered_while_pictures_wait_their_turn() {
         matches!(now(&status), Some(Reply::Status { .. })),
         "{status:?}"
     );
+}
+
+// ---- a download beside uploads that do not go ----------------------
+
+fn arrived_in(events: &[CoreEvent], address: &str) -> bool {
+    events.iter().any(|event| {
+        matches!(event, CoreEvent::AttachmentsArrived { hashes }
+            if hashes.iter().any(|hash| hash == address))
+    })
+}
+
+/// ADR-0032, 2026-09-14: only a transfer that completes clears a
+/// transfer's failure. A pass whose upload found no route still lands
+/// the picture another device stored and says so as it lands; the pass
+/// reads offline, as an unreachable transfer does, until one completes.
+#[test]
+fn a_picture_lands_beside_an_upload_with_no_route_and_the_pass_reads_offline() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let theirs = pictures_not_on_this_device(&devices, &mut shell, 1).remove(0);
+    let (_, own) = an_open_note_with_a_picture(&mut shell);
+    devices
+        .server
+        .fail_blob_uploads(Some(UploadFault::Unreachable));
+
+    let (_, events) = transfer(&mut shell);
+    let failed = status(&mut shell);
+    devices.server.fail_blob_uploads(None);
+    devices.clock.advance(INTERVAL);
+    let (_, later) = transfer(&mut shell);
+    let after = status(&mut shell);
+
+    assert!(arrived_in(&events, &theirs), "{events:?}");
+    assert_eq!(transferred(&events).downloaded, 1);
+    assert_eq!(transferred(&events).outcome, PassOutcome::Unreachable);
+    assert!(failed.is_offline);
+    assert!(failed.last_attempt_failed);
+    assert_eq!(transferred(&later).outcome, PassOutcome::Completed);
+    assert!(devices.server.blob(&own).is_some());
+    assert!(!after.is_offline);
+    assert!(!after.last_attempt_failed);
+}
+
+/// Another device's picture that a drawing here was told "not stored",
+/// and whose bytes the account then took. Answers its address.
+fn a_picture_told_not_stored_then_stored(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> String {
+    let mut there = devices.device();
+    let theirs = titled_note(&mut there, "a holiday");
+    let address = attach(&mut there, &theirs, 10, 10).hash;
+    pass(&mut there);
+    assert_eq!(sync(shell), PassOutcome::Completed);
+    let told = send(shell, drawing(&address));
+    assert!(
+        matches!(
+            told,
+            Reply::Refused {
+                failure: Failure::BlobNotYetStored { .. }
+            }
+        ),
+        "{told:?}"
+    );
+    block_on(there.transfer_pass()).unwrap();
+    address
+}
+
+/// RFC010, option a: this device's own photos waiting to go up, each
+/// spending the pass's budget, no longer hold back a picture another
+/// device stored. It lands in the first transfer after its wait ends.
+#[test]
+fn a_picture_not_stored_lands_once_stored_behind_a_backlog_of_uploads() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let address = a_picture_told_not_stored_then_stored(&devices, &mut shell);
+    for _ in 0..3 {
+        an_open_note_with_a_picture(&mut shell);
+    }
+    let clock = devices.clock.clone();
+    devices
+        .server
+        .on_each_blob_call(move || clock.advance(TRANSFER_BUDGET_MILLIS));
+    devices.clock.advance(FIRST_WAIT_MILLIS);
+
+    let (_, events) = transfer(&mut shell);
+
+    assert!(arrived_in(&events, &address), "{events:?}");
+    assert_eq!(transferred(&events).uploaded, 1);
+    assert_eq!(transferred(&events).outcome, PassOutcome::Completed);
+}
+
+/// The same while this device's one upload fails on every pass: a proxy
+/// that answers a large `PUT` with a 5xx and serves a `GET`.
+#[test]
+fn a_picture_not_stored_lands_once_stored_while_an_upload_always_fails() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let address = a_picture_told_not_stored_then_stored(&devices, &mut shell);
+    an_open_note_with_a_picture(&mut shell);
+    devices
+        .server
+        .fail_blob_uploads(Some(UploadFault::Status(503)));
+    let (_, inside_the_wait) = transfer(&mut shell);
+    devices.clock.advance(FIRST_WAIT_MILLIS);
+
+    let (_, events) = transfer(&mut shell);
+
+    let failing = PassOutcome::ServerUnavailable { status: 503 };
+    assert!(
+        !arrived_in(&inside_the_wait, &address),
+        "{inside_the_wait:?}"
+    );
+    assert_eq!(transferred(&inside_the_wait).outcome, failing);
+    assert!(arrived_in(&events, &address), "{events:?}");
+    assert_eq!(transferred(&events).uploaded, 0);
+    assert_eq!(transferred(&events).outcome, failing);
 }

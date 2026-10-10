@@ -12,7 +12,7 @@
 #![allow(clippy::unwrap_used)]
 
 #[path = "../../../keepclone-sync/tests/support/fake_server.rs"]
-mod fake_server;
+pub mod fake_server;
 #[path = "../../../keepclone-storage/tests/support/storage_fault.rs"]
 pub mod storage_fault;
 #[path = "../../../keepclone-storage/tests/support/temporary_database.rs"]
