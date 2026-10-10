@@ -284,6 +284,72 @@ first and only there. The core opens exactly one connection per worker
 `Storage::open` on a file held that way fails with `database is locked`
 rather than appearing to work.
 
+## A trimmed note's save grows with the changes it holds, and that is accepted
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/engine.rs
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-core/tests/keystroke_over_a_session.rs
+```
+
+Every keystroke writes the whole note: `merge_edit` stores
+`to_local()` of the kept copy, which is Loro's snapshot export
+(`loro/document.rs`, `export_local`). **For a note whose history has
+been trimmed, that export re-encodes every change held since the trim,
+on every keystroke.** Loro 1.16.0 takes its shallow-snapshot path for
+such a document each time (`fast_snapshot.rs`, "TODO: PERF: this can be
+optimized by reusing the bytes of gc store"). A note that was never
+trimmed does not pay this: its export grows within a session and
+starts the next one low again, whatever the history.
+
+A note is trimmed once it has changes older than the ninety-day
+horizon, on every device: on the device that compacts it, and on a
+device that first receives it, since a checkpoint cut at the horizon
+arrives as a trimmed document. A note younger than the horizon arrives
+whole.
+
+What a change costs depends on how it was typed. Measured by
+`what_the_rows_export_costs_as_the_history_held_grows` in
+`keepclone-core/tests/keystroke_over_a_session.rs`: the same session
+typed over a row holding the history, words typed and deleted again.
+Release, this host, each figure the median of a row's three largest
+50-keystroke windows, median of 20 runs:
+
+```yaml
+changes held:                      20,000
+trimmed, words of 1:               4.5 ms
+trimmed, words of 8:               2.1 ms
+trimmed, words of 40:              1.7 ms
+never trimmed, any of the three:   at most 0.4 ms
+per change held, trimmed:          0.08 to 0.22 us, by word length
+emulator, trimmed, words of 8:     4.7 ms (measures this host's CPU;
+                                   not a phone figure)
+```
+
+**It is accepted, against the bar a keystroke's answer is held to
+here: 50 ms** (the heading above). The editor draws the character
+without waiting for the core
+([`editor.md`](../../../mobile/doc/architecture/editor.md#no-keystroke-waits-for-the-core)),
+so what comes late is the save, never a frame, and 13 ms of it is
+already recorded above as not felt. The worst figure, 4.5 ms, is an
+order of magnitude under the bar.
+
+**The cost stops growing at the trim and does not fall back.** The
+trim cuts at the horizon and no closer (`compact.rs`), so a note held
+for longer keeps the changes of its last ninety days: a note typed into
+steadily stays at its ninety-days figure. 20,000 changes is about 220
+keystrokes a day over those ninety days. The heaviest profile written
+down here, a list gaining about 2,000 characters a day
+([`sync.md`](sync.md#ninety-days-of-typing-keep-a-note-under-the-row-limit-and-a-list-only-just),
+`B224`), holds about 180,000:
+14 to 40 ms on this host by the rate above, not measured, and more on
+a phone. That note is where the bar could be reached, and `U017`, which
+decides whether a note is stored in a second form, judges it with
+phone figures. Writing the row less often is not an answer: ADR-0016
+keeps no edit only in memory.
+
 ## The schema grows through one list
 
 `migrations.rs` is an ordered list of SQL batches; step `n` brings a file

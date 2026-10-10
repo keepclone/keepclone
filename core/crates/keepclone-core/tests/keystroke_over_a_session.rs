@@ -4,7 +4,8 @@
 //! `HoldCaret`.
 //!
 //! The measurements — the keystroke, the account's edit alone, the
-//! store's merge on Loro, a reopened session on Loro, the sync tick
+//! store's merge on Loro, the row's export on Loro as the history the
+//! note holds grows, a reopened session on Loro, the sync tick
 //! while typing, the keystroke and the tick as closed notes grow, what the
 //! end of a pass adds to the keystroke behind it, a view
 //! over 1,000 and 10,000 notes, a note merged from many pulled rows, and
@@ -132,11 +133,17 @@ fn arrange_at(
 /// history refuses a shallow snapshot as behind its cut, and takes a
 /// full one.
 fn stored_is_shallow(phone: &Phone) -> (bool, usize) {
-    let connection = Connection::open(phone.location()).unwrap();
+    row_is_shallow(phone.location(), &phone.note_id)
+}
+
+/// Whether the note's row in the database at `location` is shallow, and
+/// its size.
+fn row_is_shallow(location: &str, note_id: &str) -> (bool, usize) {
+    let connection = Connection::open(location).unwrap();
     let bytes: Vec<u8> = connection
         .query_row(
             "SELECT document FROM sync_records WHERE record_id = ?1",
-            params![phone.note_id],
+            params![note_id],
             |row| row.get(0),
         )
         .unwrap();
@@ -1605,6 +1612,16 @@ const START_SECONDS: i64 = 1_700_000_000;
 /// The 200-line note as a session, and what the store's kept copy
 /// holds of it; a shallow start compacts both past every change.
 fn loro_note(start: Start) -> (Session<LoroDocument>, LoroDocument, usize) {
+    let (stored, caret) = loro_row(start);
+    let reopened = LoroDocument::from_local(11, &stored).unwrap();
+    let session = Session::new(reopened, Box::new(Ticking(Cell::new(0))));
+    let kept = LoroDocument::from_local(11, &stored).unwrap();
+    (session, kept, caret)
+}
+
+/// The 200-line note's stored row, and the caret in the middle of line
+/// 100; a shallow start compacts it past every change.
+fn loro_row(start: Start) -> (Vec<u8>, usize) {
     let document = LoroDocument::new(11, START_SECONDS);
     let mut session = Session::new(document, Box::new(Ticking(Cell::new(0))));
     session.stamp_commits_at(START_SECONDS);
@@ -1625,17 +1642,16 @@ fn loro_note(start: Start) -> (Session<LoroDocument>, LoroDocument, usize) {
         compacted.compact_to(START_SECONDS + 100).unwrap();
         stored = compacted.export_local().unwrap();
     }
-    let reopened = LoroDocument::from_local(11, &stored).unwrap();
-    let session = Session::new(reopened, Box::new(Ticking(Cell::new(0))));
-    let kept = LoroDocument::from_local(11, &stored).unwrap();
-    (session, kept, starts[LINES / 2] + 10)
+    (stored, starts[LINES / 2] + 10)
 }
 
 /// merge_edit's steps timed apart: the session's op, the delta since the
 /// kept copy, its import into the kept copy, the whole-snapshot export,
-/// and the row's read and write in SQLite.
+/// and the row's read and write in SQLite. The kept copy is in the form
+/// merge_edit holds it in, opened for editing (`Kept::held_as`).
 fn loro_arm(start: Start) {
-    let (mut session, mut kept, mut caret) = loro_note(start);
+    let (mut session, kept, mut caret) = loro_note(start);
+    let mut kept = kept.for_editing().unwrap();
     let shallow = is_shallow(&kept.export_local().unwrap());
     let database = temporary_database();
     let connection = Connection::open(database.path()).unwrap();
@@ -1706,6 +1722,242 @@ fn loro_arm(start: Start) {
 fn where_the_store_spends_a_keystroke_over_a_session() {
     loro_arm(Start::Fresh);
     loro_arm(Start::Shallow);
+}
+
+// ---- the row's export as the history held grows, on Loro -----------------
+
+/// The keystrokes of one session while the history is arranged, the
+/// note closed and opened again between two: B109's session.
+const SESSION: usize = 1600;
+
+/// A note typed into about 220 times a day over the ninety days before
+/// compaction trims it (U017's long-lived note).
+const LONGEST: usize = 20_000;
+
+/// The changes held before the timed session: none, one session, and
+/// the longest.
+const HELD: [usize; 3] = [0, 1600, LONGEST];
+
+/// The histories arranged: the keystrokes of a word typed and then
+/// deleted again, and the changes held after which the session is timed.
+/// The text the timed session types into is the same whatever the
+/// history held, so only the history differs.
+///
+/// At one number of changes held, a trimmed row's export costs more the
+/// shorter the words: on the host, at 20,000 held, about 4.7 ms for
+/// words of 1, 2.3 ms for 8 and 1.5 ms for 40. How a person types is not
+/// the app's to choose, so the longest history is arranged three ways,
+/// and what a keystroke's write costs there is the worst of the three.
+const ARRANGED: [(usize, &[usize]); 3] =
+    [(8, &HELD), (1, &[LONGEST]), (40, &[LONGEST])];
+
+/// When keystroke `index` of session `session` commits: a day between
+/// sessions, and seven keystrokes a second within one, as the other arms
+/// stamp typing.
+fn stamp_of(session: usize, index: usize) -> i64 {
+    START_SECONDS + 200 + (session as i64) * (DAY / 1000) + (index as i64) / 7
+}
+
+/// The note's editor session and the store's kept copy, both opened for
+/// editing from the stored row: what a shell opening the note and
+/// merge_edit's first keystroke into it hold.
+fn opened_pair(stored: &[u8]) -> (Session<LoroDocument>, LoroDocument) {
+    let document = opened(stored, true);
+    let session = Session::new(document, Box::new(Ticking(Cell::new(0))));
+    (session, opened(stored, true))
+}
+
+/// One keystroke the way merge_edit takes it: the session's op, its delta
+/// imported into the kept copy, and the row exported from the kept copy.
+/// Answers the row and what its export took.
+fn merged_keystroke(
+    session: &mut Session<LoroDocument>,
+    kept: &mut LoroDocument,
+    caret: usize,
+    deleting: bool,
+    index: usize,
+) -> (Vec<u8>, Duration) {
+    if deleting {
+        session.backspace(caret).unwrap();
+    } else {
+        session.insert_text(caret, &character(index)).unwrap();
+    }
+    let delta = session.document().export_delta(&kept.version()).unwrap();
+    assert!(kept.import(&delta).unwrap().applied);
+    let started = Instant::now();
+    let row = kept.export_local().unwrap();
+    (row, started.elapsed())
+}
+
+/// One arranged session over `stored`: words of `word` keystrokes typed
+/// and deleted again, a keystroke at a time through merge_edit's steps.
+/// Answers the row it leaves.
+fn arranged_session(
+    stored: Vec<u8>,
+    caret: usize,
+    word: usize,
+    session_index: usize,
+    strokes: usize,
+) -> Vec<u8> {
+    let (mut session, mut kept) = opened_pair(&stored);
+    let mut row = stored;
+    let mut at = caret;
+    for index in 0..strokes {
+        session.stamp_commits_at(stamp_of(session_index, index));
+        let deleting = (index / word) % 2 == 1;
+        row = merged_keystroke(&mut session, &mut kept, at, deleting, index).0;
+        at = if deleting { at - 1 } else { at + 1 };
+    }
+    assert_eq!(at, caret, "a session ends on a deleted word");
+    row
+}
+
+/// The row as it stands after each number of changes in `held`, typed in
+/// words of `word` keystrokes, with the sessions that typed it.
+fn rows_holding(
+    start: Start,
+    word: usize,
+    held: &[usize],
+) -> (Vec<(usize, Vec<u8>, usize)>, usize) {
+    let (mut stored, caret) = loro_row(start);
+    let mut rows = Vec::new();
+    let mut typed = 0;
+    let mut sessions = 0;
+    loop {
+        if held.contains(&typed) {
+            rows.push((typed, stored.clone(), sessions));
+        }
+        let last = held[held.len() - 1];
+        if typed == last {
+            break;
+        }
+        let strokes = SESSION.min(last - typed);
+        stored = arranged_session(stored, caret, word, sessions, strokes);
+        typed += strokes;
+        sessions += 1;
+    }
+    (rows, caret)
+}
+
+/// The session timed over a row: STROKES keystrokes typed at the caret,
+/// the kept copy opened for editing. Answers each keystroke's export,
+/// and the row's size at each mark.
+fn timed_session(
+    stored: &[u8],
+    caret: usize,
+    session_index: usize,
+) -> (Vec<Duration>, Vec<usize>, Vec<u8>) {
+    let (mut session, mut kept) = opened_pair(stored);
+    let mut exports = Vec::new();
+    let mut sizes = Vec::new();
+    let mut row = stored.to_vec();
+    for index in 0..STROKES {
+        session.stamp_commits_at(stamp_of(session_index, index));
+        let (written, took) = merged_keystroke(
+            &mut session,
+            &mut kept,
+            caret + index,
+            false,
+            index,
+        );
+        exports.push(took);
+        if MARKS.contains(&index) {
+            sizes.push(written.len());
+        }
+        row = written;
+    }
+    (exports, sizes, row)
+}
+
+/// A row's figure in µs: the median of its three largest window medians,
+/// so that one window a loaded machine slowed does not decide it.
+fn figure_of(samples: &[Duration]) -> f64 {
+    let mut values: Vec<f64> = MARKS
+        .iter()
+        .map(|mark| windowed(samples, *mark, 0.5))
+        .collect();
+    values.sort_by(|a, b| b.total_cmp(a));
+    values[1]
+}
+
+/// The timed session over one arranged row, printed; answers its figure.
+fn timed_row(
+    start: Start,
+    word: usize,
+    arranged: &(usize, Vec<u8>, usize),
+    caret: usize,
+) -> f64 {
+    let (held, stored, sessions) = arranged;
+    let shallow = start == Start::Shallow;
+    assert_eq!(is_shallow(stored), shallow, "the row at {held} held");
+    let (exports, sizes, last) = timed_session(stored, caret, *sessions);
+    assert_eq!(is_shallow(&last), shallow, "the row after {held} held");
+    let label = format!("held {held}, word {word}");
+    row(&label, &exports);
+    row_at(&format!("{label} p10"), &exports, 0.1);
+    let cells: Vec<String> =
+        sizes.iter().map(|size| format!("{size:>9}")).collect();
+    println!("  {:<24} {}", "  row bytes", cells.join(" "));
+    let figure = figure_of(&exports);
+    println!("  {:<24} {figure:>9.1}", "  median of 3 largest");
+    figure
+}
+
+/// The row's export per keystroke, for one start, at each history
+/// arranged: the same timed session over each, so the rows differ by the
+/// history alone (M4). A shallow start's row stays shallow throughout and
+/// a fresh one's never is. Ends with the worst figure at the longest
+/// history.
+fn export_arm(start: Start) {
+    let shallow = start == Start::Shallow;
+    println!("\nThe row's export over a session, shallow={shallow}");
+    header();
+    let mut worst = (0.0, 0);
+    for (word, held) in ARRANGED {
+        let started = Instant::now();
+        let (rows, caret) = rows_holding(start, word, held);
+        println!(
+            "  words of {word}: history arranged in {:.1} s",
+            started.elapsed().as_secs_f64()
+        );
+        for arranged in &rows {
+            let figure = timed_row(start, word, arranged, caret);
+            if arranged.0 == LONGEST && figure > worst.0 {
+                worst = (figure, word);
+            }
+        }
+    }
+    println!(
+        "  worst at {LONGEST} held, shallow={shallow}: {:.1} us, words of {}",
+        worst.0, worst.1
+    );
+}
+
+/// Whether a second device stores a note it first receives shallow. The
+/// note arrives as the account's checkpoint of it, which the device
+/// stores as a blank document made of it; a checkpoint cuts the history
+/// older than the horizon, so it is shallow only when the note had some
+/// (a shallow start lets 91 days go by before the writer's first pass).
+fn received_is_stored_shallow(start: Start) -> bool {
+    let (phone, _writer) = arrange_at(start, 0, None);
+    let database = temporary_database();
+    let mut second = phone.devices.device_at(database.path());
+    pass(&mut second);
+    row_is_shallow(database.path(), &phone.note_id).0
+}
+
+#[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
+fn what_the_rows_export_costs_as_the_history_held_grows() {
+    let young = received_is_stored_shallow(Start::Fresh);
+    let old = received_is_stored_shallow(Start::Shallow);
+    println!(
+        "\nA note a second device first received is stored shallow: \
+         {young} when younger than the horizon, {old} when older"
+    );
+    assert!(!young && old);
+    export_arm(Start::Fresh);
+    export_arm(Start::Shallow);
 }
 
 // ---- a reopened session, step by step, on Loro ----------------------------

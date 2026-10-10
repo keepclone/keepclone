@@ -375,12 +375,22 @@ cd core && cargo test --release -p keepclone-sync \
 What one keystroke costs as its note stays open, driven the way the
 phone drives the core: a notes list open, the note open, and per
 keystroke an `Edit`, a `Note` read and a `HoldCaret`, 1,650 of them,
-each figure the median of 50 keystrokes. Twelve measurements: nine arms
+each figure the median of 50 keystrokes. Thirteen measurements: nine arms
 through the application (twenty other notes or none, a pass or a
 reopen every 400 keystrokes, a shallow start with and without the
 reopen, insert and delete pairs, no caret hold, no list open); the same
 keystrokes on the account alone, with and without a reopen; a note's
-merge split into its steps on Loro; a reopened session split into its
+merge split into its steps on Loro, the kept copy opened for editing as
+the store holds it; the row's export per keystroke on Loro, fresh and
+shallow, over the same session after 0, 1,600 and 20,000 changes held,
+each typed through the store's steps in sessions of 1,600 as words
+typed and deleted again — 8 characters long, and at 20,000 also 1 and
+40, since a shallow row's cost there follows the word's length — with
+each row's median of its three largest windows and the worst of these
+at 20,000, and whether a second device stores a note it first received
+shallow (`what_the_rows_export_costs_as_the_history_held_grows`, about
+3 minutes on the host, run alone on a phone by the row below); a
+reopened session split into its
 steps and reads on Loro, with the pieces the body text is held in, as
 the row is decoded or opened for editing
 ([`document.md`](../core/doc/architecture/document.md#a-note-reopened-for-editing-takes-its-history-in-as-updates));

@@ -1763,7 +1763,10 @@ one 200-line note, release, median Edit around keystroke N:
   decoding the open row:   1.1-1.4 ms at N = 0, 4.1-4.7 ms at N = 1,600
   reading the kept copy:   0.9 ms at N = 0, 1.1 ms at N = 1,600
   what still grows:        the store's whole-snapshot export,
-                           0.11-0.16 us a keystroke
+                           0.11-0.16 us a keystroke; for a trimmed
+                           note also with every change held
+                           (storage.md, "A trimmed note's save grows
+                           with the changes it holds")
 ```
 
 `keystroke_over_a_session.rs` holds the measurement (`doc/toolbox.md`)
