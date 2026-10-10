@@ -1512,14 +1512,17 @@ pub struct Status {
     pub last_stall_at: Option<i64>,
     /// The notes among [`Status::notes_with_pictures_not_on_device`]
     /// naming a picture the account answered "not stored" the last time
-    /// it was asked for, in note-id order: the device that added it has
-    /// not uploaded it, and if that device is gone it never will, so the
-    /// screen says deleting the picture is the way out (RFC008). A note
-    /// naming a stalled picture is left out, the stall being what the
-    /// screen says of it. A note leaves when its picture lands, the
-    /// account answers it deleted, or the note stops naming it. Kept in
-    /// memory as the waits are, so a process that starts knows of none
-    /// until the account answers again.
+    /// it was asked for, in note-id order. **The last answer, not the
+    /// account's present state**: the picture may have been stored since,
+    /// and this device does not know until it asks again. A picture whose
+    /// device is gone is never stored, so the screen says what this
+    /// device was told and that deleting the picture is the way out
+    /// (RFC008); a drawing of the picture asks again before its delete
+    /// is offered. A note naming a stalled picture is left out, the stall
+    /// being what the screen says of it. A note leaves when its picture
+    /// lands, the account answers it deleted, or the note stops naming
+    /// it. Kept in memory as the waits are, so a process that starts
+    /// knows of none until the account answers again.
     pub notes_with_pictures_not_stored: Vec<String>,
     /// Those of [`Status::notes_with_pictures_not_stored`] in the trash,
     /// in note-id order: a trashed note takes no edits, so the screen

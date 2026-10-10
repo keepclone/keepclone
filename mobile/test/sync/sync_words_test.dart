@@ -361,18 +361,24 @@ void main() {
       check(picturesFailedFor(status, _now)).isEmpty();
     });
 
-    test('a note whose picture the server does not hold says who has not '
-        'uploaded it and the way out; any other says not downloaded', () {
-      const notStored = {'note-2'};
+    test('a note whose picture the server did not hold when this phone '
+        'last asked says that and the way out, a trashed one the '
+        "trash's way out; any other says not downloaded", () {
+      const notStored = {'note-2', 'note-3'};
       String sentence(String noteId) => pictureMissingSentenceFor(
         noteId,
         notStored: notStored,
-        trashed: const {},
+        trashed: const {'note-3'},
       );
 
       check(sentence('note-2')).equals(
-        'Not uploaded by the device that added it. If that device is '
-        'gone, delete the picture in the note.',
+        'Not on the server when this phone last asked. If the device that '
+        'added it is gone, delete the picture in the note.',
+      );
+      check(sentence('note-3')).equals(
+        'Not on the server when this phone last asked. The note is in the '
+        'trash: restore it and delete the picture, or delete the note '
+        'forever.',
       );
       check(sentence('note-1')).equals('Not downloaded yet.');
     });

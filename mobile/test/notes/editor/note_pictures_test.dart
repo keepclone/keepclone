@@ -19,6 +19,7 @@ import 'package:logging/logging.dart';
 
 import '../../support/fake_core_client.dart';
 import '../../sync/status_fixture.dart';
+import '../pictures/picture_fixture.dart';
 import 'note_fixture.dart';
 
 const _noteId = 'note-1';
@@ -119,7 +120,15 @@ final class _Note {
   /// as the bridge's typed calls meet it.
   Object? attachThrows;
 
+  /// What every load of a picture's bytes is answered with, from when it
+  /// is set: the picture has reached the server since the last ask.
+  /// Until then every load is refused as not stored yet.
+  Uint8List? bytesOnServer;
+
   int get reads => client.commands.whereType<Command_Note>().length;
+
+  int get bytesAsked =>
+      client.commands.whereType<Command_AttachmentBytes>().length;
 
   List<Operation> get operations => [
     for (final edit in client.commands.whereType<Command_Edit>())
@@ -155,6 +164,9 @@ final class _Note {
     Command_HoldCaret() => const Reply.caretHeld(anchorId: 1),
     Command_ResolveCaret() => const Reply.refused(
       failure: Failure.noSuchAnchor(anchorId: 1),
+    ),
+    Command_AttachmentBytes() when bytesOnServer != null => Reply.bytes(
+      bytes: bytesOnServer!,
     ),
     Command_AttachmentBytes(:final hash) => Reply.refused(
       failure: Failure.blobNotYetStored(hash: hash),
@@ -314,6 +326,7 @@ Future<void> _pumpOver(
   _Note note, {
   PicturePicker? picker,
   bool justCreated = false,
+  SyncPresence? presence,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -327,6 +340,7 @@ Future<void> _pumpOver(
                   noteId: _noteId,
                   picker: picker ?? _Picker(),
                   justCreated: justCreated,
+                  presence: presence,
                 ),
               ),
             ),
@@ -340,6 +354,18 @@ Future<void> _pumpOver(
   await tester.pumpAndSettle();
   addTearDown(note.client.close);
   addTearDown(imageCache.clear);
+}
+
+/// The decoder runs off the test's fake clock: real time is given to it
+/// until the frame is on screen.
+Future<void> _untilDrawn(WidgetTester tester) async {
+  for (var attempt = 0; attempt < 20; attempt++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump();
+    if (find.byType(RawImage).evaluate().isNotEmpty) return;
+  }
 }
 
 Future<void> _backOut(WidgetTester tester) async {
@@ -673,6 +699,28 @@ void main() {
       ).deepEquals(['p1']);
       expect(find.byType(AttachmentViewer), findsNothing);
       expect(find.byType(AttachmentTile), findsNothing);
+    });
+
+    testWidgets('opening a note listed as not stored asks for its picture '
+        'again, though a load of it failed, and draws the bytes that came', (
+      tester,
+    ) async {
+      final note = _Note(pictures: [pictureOf('p1')], notStored: true);
+      final presence = SyncPresence(core: note.client, syncNow: () async {});
+      await presence.readStatus();
+      await _pumpOver(tester, note, presence: presence);
+      check(note.bytesAsked).equals(1);
+      expect(find.byType(RawImage), findsNothing);
+      await _backOut(tester);
+      final askedBefore = note.bytesAsked;
+
+      note.bytesOnServer = threeByTwoPng;
+      await tester.tap(find.text('make a note'));
+      await _untilDrawn(tester);
+      await tester.pumpAndSettle();
+
+      check(note.bytesAsked).equals(askedBefore + 1);
+      expect(find.byType(RawImage), findsOneWidget);
     });
 
     testWidgets('a trashed note opens a picture to look at, and offers no '

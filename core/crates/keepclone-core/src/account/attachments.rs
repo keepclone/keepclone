@@ -127,8 +127,8 @@ pub struct AttachmentsNotOnDevice {
     /// When the latest of [`Self::stalled`] stalled, in Unix millis.
     pub last_stall_at: Option<i64>,
     /// Those the account answered "not stored" the last time they were
-    /// asked for, none of them stalled: the device that added each has
-    /// not uploaded it, and may never.
+    /// asked for, none of them stalled. The last answer, not the
+    /// account's present state: each may have been stored since.
     pub not_stored: BTreeSet<String>,
     /// Every note naming one of [`Self::not_stored`] and no stalled
     /// picture, by id.

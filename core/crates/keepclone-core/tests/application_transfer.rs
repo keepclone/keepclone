@@ -25,7 +25,10 @@ use keepclone_core::application::{
     Activity, Answering, Arrival, Call, Command, CoreEvent, Failure, Health,
     LifecycleEvent, Note, Operation, PassEnded, PassOutcome, Reply, Status,
 };
-use keepclone_sync::{FIRST_STALL_WAIT_MILLIS, LONGEST_WAIT_MILLIS, Method};
+use keepclone_sync::{
+    FIRST_STALL_WAIT_MILLIS, FIRST_WAIT_MILLIS, LONGEST_WAIT_MILLIS, Method,
+    TRANSFER_BUDGET_MILLIS,
+};
 use two_devices::{
     CADENCE, PNG_HEADER, Shell, TwoDevices, answer_every_call, attach,
     block_on, create_note, ended, lifecycle, pass, pass_ended, schedule, send,
@@ -1540,6 +1543,70 @@ fn a_drawing_that_lands_nothing_raises_no_arrival() {
     assert!(matches!(not_yet, Reply::Refused { .. }), "{not_yet:?}");
     assert!(!arrived(&stall_events), "{stall_events:?}");
     assert!(!arrived(&not_yet_events), "{not_yet_events:?}");
+}
+
+/// The sync screen's way to Delete a picture the account answered "not
+/// stored" is to open its note and its tile, and that drawing asks the
+/// account again first: before the 404's wait has run out, and beside a
+/// transfer whose upload is out and spends the pass's budget. Bytes
+/// stored since land, and the status restated with them lists the note
+/// neither as not stored nor as missing, so a picture on the server is
+/// drawn rather than offered for deletion.
+#[test]
+fn a_drawing_asks_again_for_a_picture_told_not_stored_and_lands_it() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let mut there = devices.device();
+    let theirs = titled_note(&mut there, "a holiday");
+    let address = attach(&mut there, &theirs, 10, 10).hash;
+    pass(&mut there);
+    sync(&mut shell);
+    let told = send(&mut shell, drawing(&address));
+    let told_at = devices.clock.millis();
+    let listed = status(&mut shell);
+    block_on(there.transfer_pass()).unwrap();
+    let (_, own) = an_open_note_with_a_picture(&mut shell);
+    let upload = a_transfer_with_its_call_out(&mut shell, 2);
+    devices.server.clear_requests();
+
+    let parked = ask_for(&mut shell, std::slice::from_ref(&address))[0];
+    let download = shell.take_call().unwrap();
+    let asked_at = devices.clock.millis();
+    let events = shell.arrived(block_on(download));
+    let drawn = shell.take_answers();
+    let after = status(&mut shell);
+    let clock = devices.clock.clone();
+    devices
+        .server
+        .on_each_blob_call(move || clock.advance(TRANSFER_BUDGET_MILLIS));
+    let mut finished = shell.arrived(block_on(upload));
+    finished.extend(answer_every_call(&mut shell));
+
+    assert!(
+        matches!(
+            told,
+            Reply::Refused {
+                failure: Failure::BlobNotYetStored { .. }
+            }
+        ),
+        "{told:?}"
+    );
+    assert_eq!(
+        listed.notes_with_pictures_not_stored,
+        std::slice::from_ref(&theirs)
+    );
+    assert!(asked_at - told_at < FIRST_WAIT_MILLIS, "its wait stands");
+    assert_eq!(downloads_asked(&devices), [address]);
+    let bytes = Reply::Bytes {
+        bytes: PNG_HEADER.to_vec(),
+    };
+    assert_eq!(drawn, [(parked, bytes)]);
+    assert_eq!(events.last(), Some(&CoreEvent::StatusChanged), "{events:?}");
+    assert!(after.notes_with_pictures_not_stored.is_empty());
+    assert!(!after.notes_with_pictures_not_on_device.contains(&theirs));
+    assert_eq!(after.attachments_not_on_device, 0);
+    assert!(devices.server.blob(&own).is_some(), "the upload was out");
+    assert_eq!(transferred(&finished).uploaded, 1);
 }
 
 // ---- a screen of pictures not on this device -----------------------

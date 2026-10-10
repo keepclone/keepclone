@@ -1660,11 +1660,14 @@ last_stall_at:  when the latest of them stalled, in Unix millis; None
     while the list is empty
 notes_with_pictures_not_stored:  the listed notes naming a picture the
     account answered "not stored" the last time it was asked for, none
-    of their pictures stalled, in note-id order: what the sync screen
-    tells "the device that added it has not uploaded it", with deleting
-    the picture as the way out (RFC008). A note leaves it when the
-    picture lands, the account answers it deleted, or the note stops
-    naming it
+    of their pictures stalled, in note-id order. The last answer, not
+    the account's present state: the picture may have been stored
+    since. The sync screen tells "not on the server when this phone
+    last asked", with deleting the picture as the way out (RFC008); the
+    tile on that way asks again before the Delete is offered
+    (attachments.md, "The not-stored list is the last answer"). A note
+    leaves it when the picture lands, the account answers it deleted,
+    or the note stops naming it
 trashed_notes_with_pictures_not_stored:  those of them in the trash, in
     note-id order: a trashed note takes no edits, so the screen names
     restoring it, or deleting it forever, as the way out. It follows a

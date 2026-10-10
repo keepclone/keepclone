@@ -1683,8 +1683,8 @@ fn one(item: &str) -> BTreeSet<String> {
 }
 
 /// RFC008: the account's "not stored" is named, picture and note, so a
-/// sync screen can say the device that added it has not uploaded it. A
-/// picture not asked for yet is not named so; Sync now ending the waits
+/// sync screen can say what this device was told the last time it asked.
+/// A picture not asked for yet is not named so; Sync now ending the waits
 /// leaves the answer it had standing.
 #[test]
 fn a_picture_told_not_stored_is_named_with_its_note() {
@@ -1724,8 +1724,8 @@ fn a_download_that_found_no_route_names_nothing_not_stored() {
     assert!(missing.notes_not_stored.is_empty());
 }
 
-/// The device that added it uploads it after all: the next ask lands the
-/// bytes, and the picture and its note leave every list.
+/// The picture reaches the account after the "not stored": the next ask
+/// lands the bytes, and the picture and its note leave every list.
 #[test]
 fn a_picture_not_stored_leaves_the_list_once_its_bytes_land() {
     let account = Account::new();

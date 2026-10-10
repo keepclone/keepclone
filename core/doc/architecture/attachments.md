@@ -440,9 +440,10 @@ which pictures the account answered "not stored" the last time they
 were asked for — a wait that has grown, which only that answer writes
 (`wait_longer`) — and the status names their notes
 (`notes_with_pictures_not_stored`). The sync screen's card for such a
-note says the device that added the picture has not uploaded it, and
-that if that device is gone, deleting the picture in the note is the
-way out; the note's grey tile opens the viewer, whose Delete does it.
+note says the picture was not on the server when this phone last
+asked, and that if the device that added it is gone, deleting the
+picture in the note is the way out; the note's grey tile opens the
+viewer, whose Delete does it ([below](#the-not-stored-list-is-the-last-answer-not-what-the-account-holds-now)).
 A lost device has no other answer: the server cannot know which
 pictures a note names, so only a person can say the picture is not
 coming. A note naming a stalled picture is left out of that list, since
@@ -459,6 +460,42 @@ uploader behind it from the headline too early.
 picture answered 404 through ten longest waits counted and its note
 listed as not stored, so a change that drops it turns that test red
 rather than landing silently.
+
+### The not-stored list is the last answer, not what the account holds now
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/engine.rs
+    - mobile/lib/sync/sync_words.dart
+```
+
+`notes_with_pictures_not_stored` names a note from the account's
+answer the last time this device asked for its picture, and nothing
+moves it until the next ask: the 404's wait, up to four minutes; every
+transfer download behind this device's own uploads (ADR-0014 §8); no
+pass at all offline or in the background. The other device's upload can
+land a minute after the answer, and the list still names the note.
+
+So **the words say what this device was told, never what the other
+device did**: "Not on the server when this phone last asked." A sentence
+stating that the device that added the picture has not uploaded it is
+false for as long as the list lags, and a person who believes it
+deletes a picture that is safe on the server.
+
+**The way out asks again first.** It is "Open note", then the grey
+tile, then the viewer's Delete, and the tile's drawing asks the account
+on its own call, beside the transfer: a 404's wait does not hold a
+drawing back, only a stall does (`transfer.rs`, `want_download`), and a
+tile whose load failed is evicted from the image cache, so the tile
+drawn anew asks again (`mobile/doc/architecture/pictures.md`, "A failed
+image load stays in the cache"). Bytes stored since land, the drawing's
+answer restates the status without the note, and the tile draws the
+picture instead of a box to delete.
+`application_transfer.rs`'s
+`a_drawing_asks_again_for_a_picture_told_not_stored_and_lands_it` and
+the shell's `note_pictures_test.dart` ("opening a note listed as not
+stored asks for its picture again") pin the two halves.
 
 ### The list a card draws is not the note's list
 

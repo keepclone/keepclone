@@ -15,10 +15,13 @@ import 'row_card.dart';
 /// again. A picture that can never arrive names no note: the core leaves
 /// it out, and its tile says it.
 ///
-/// **A note whose picture the server does not hold says so** (RFC008),
-/// with the way out: the device that added it may be gone, and then
-/// deleting the picture in the note is the only one. The note stays
-/// listed, since the same answer comes for a picture still on its way.
+/// **A note whose picture the server did not hold when this phone last
+/// asked says so** (RFC008), with the way out: the device that added it
+/// may be gone, and then deleting the picture in the note is the only
+/// one. The note stays listed, since the same answer comes for a picture
+/// still on its way, and the card says only what this phone was told:
+/// the picture may have reached the server since. Opening the note asks
+/// again before its Delete is offered.
 ///
 /// **The notes come from the status on every build**, as the owed
 /// section's do: a picture that lands takes its note off the next status

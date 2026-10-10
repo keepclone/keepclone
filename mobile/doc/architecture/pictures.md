@@ -166,7 +166,10 @@ the viewer draws its dark page and offers Delete, which takes the
 picture off the note. That is the way out the sync screen's card names
 for a picture whose device is gone (sync.md, "A picture not on this
 device yet says why, and where it is"). The tile says nothing itself:
-the same answer comes for a picture still on its way.
+the same answer comes for a picture still on its way. And the tile
+asks again when the note opens, though an earlier load failed (the
+trap below), so a picture stored since is drawn before Delete can be
+reached.
 
 **A tile that is not a picture yet wears the note's rung.** On a
 coloured note the box is `NotePalette.controlSurfaceOf(fill)`, the one
