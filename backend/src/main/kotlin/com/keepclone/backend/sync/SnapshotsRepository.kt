@@ -74,6 +74,12 @@ private const val SUPERSEDED = """
  *
  * Every method takes `accountId` and filters by it. That is not a
  * convention, it is the whole of the isolation story.
+ *
+ * A list of ids or seqs from a request is bound as one array and matched
+ * with `= any(...)`, never as `in (:list)`: `JdbcClient` turns a list into
+ * one parameter per element, and the driver refuses a statement with more
+ * than 65,535, which a device owing that many records would send
+ * (`backend/doc/architecture/persistence.md`).
  */
 @Repository
 class SnapshotsRepository(private val jdbc: JdbcClient) {
@@ -206,13 +212,14 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
         return jdbc.sql(
             """
             select $SNAPSHOT_COLUMNS from sync_snapshots s
-            where s.account_id = :accountId and s.record_id in (:recordIds)
+            where s.account_id = :accountId
+              and s.record_id = any(:recordIds)
               and not $SUPERSEDED
             order by s.seq
             """.trimIndent(),
         )
             .param("accountId", accountId)
-            .param("recordIds", recordIds)
+            .param("recordIds", recordIds.toTypedArray())
             .query { rs, _ -> rs.toSnapshot() }
             .list()
     }
@@ -258,7 +265,7 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
      *
      * A named record the account holds no row for is absent from the map
      * rather than present as zero -- there is no group without a row. That
-     * is the same set [latestByRecordIds] answers over, so a caller can put
+     * is the same set [currentByRecordIds] answers over, so a caller can put
      * the two side by side without reconciling their keys.
      */
     fun storageFiguresByRecordId(
@@ -272,12 +279,12 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
                    count(content_bytes) as count,
                    coalesce(sum(content_bytes), 0) as bytes
             from sync_snapshots
-            where account_id = :accountId and record_id in (:recordIds)
+            where account_id = :accountId and record_id = any(:recordIds)
             group by record_id
             """.trimIndent(),
         )
             .param("accountId", accountId)
-            .param("recordIds", recordIds)
+            .param("recordIds", recordIds.toTypedArray())
             .query { rs, _ ->
                 rs.getString("record_id") to rs.toStorageFigures()
             }
@@ -329,12 +336,12 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
         return jdbc.sql(
             """
             select record_id from sync_snapshots
-            where account_id = :accountId and record_id in (:recordIds)
+            where account_id = :accountId and record_id = any(:recordIds)
               and deleted = true
             """.trimIndent(),
         )
             .param("accountId", accountId)
-            .param("recordIds", recordIds.toList())
+            .param("recordIds", recordIds.toTypedArray())
             .query { rs, _ -> rs.getString("record_id") }
             .set()
     }
@@ -472,7 +479,7 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
         """
         delete from sync_snapshots
         where account_id = :accountId
-          and seq in (:seqs)
+          and seq = any(:seqs)
           and seq not in (
               select max(seq) from sync_snapshots
               where account_id = :accountId group by record_id
@@ -480,7 +487,7 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
         """.trimIndent(),
     )
         .param("accountId", accountId)
-        .param("seqs", seqs)
+        .param("seqs", seqs.toTypedArray())
         .update()
 
     /**

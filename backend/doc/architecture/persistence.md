@@ -184,6 +184,7 @@ device is invisible to tombstone collection
 ([`tombstone-collection.md`](tombstone-collection.md)), so skipping the
 write on an empty page would let a tombstone be dropped before the device it
 was meant for ever asked.
+
 ## `pg_advisory_xact_lock` returns `void`
 
 ```yaml
@@ -207,3 +208,39 @@ trap:
 Hibernate maps one fine, so entity fields hide this; raw `JdbcClient` code
 does not. Read the column as an `OffsetDateTime` and convert, and bind
 parameters the same way round (`DeviceCursorsRepository`).
+
+## A list bound to `in (:name)` is one parameter per element, and a statement holds at most 65,535
+
+```yaml
+trap:
+  binds:
+    - backend/src/main/kotlin/com/keepclone/backend/**
+```
+
+`JdbcClient` rewrites a named parameter holding a `List` or any other
+`Iterable` into one `?` per element. The Postgres wire protocol counts a
+statement's parameters in an unsigned 16-bit field, and pgjdbc refuses a
+statement with more than 65,535 before sending it. The refusal is an
+exception no handler maps, so the request is answered with a 500. A test
+with a handful of ids never sees it.
+
+When the list comes from a request, its length is the client's to choose:
+a push names every record its device owes, and a device owing 65,535 at
+once would get a 500 on every sync and never get through. So bind the
+list as one array parameter and compare with `= any(...)`:
+
+```kotlin
+.sql("... where record_id = any(:recordIds)")
+.param("recordIds", recordIds.toTypedArray())
+```
+
+`JdbcClient` does not expand an array, and pgjdbc binds a `String[]` or
+a `Long[]` as one Postgres array, which compares with `varchar` and
+`bigint` columns without a cast. Postgres plans `in (list)` as `= any(array)`
+anyway, so the plan and the index used do not change.
+
+`SnapshotsRepository` binds every request-sized list this way
+(`ManyRecordsApiTest` sends one past the limit through each endpoint).
+`DeviceCursorsRepository.forget` keeps `in (:deviceIds)`: its list is one
+page of the maintenance sweep, at most
+`keepclone.sync.maintenance-batch-size` long, and never a request.
