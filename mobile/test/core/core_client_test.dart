@@ -466,12 +466,28 @@ void main() {
           answering: (_) => Reply.addressVerdict(verdict: verdict),
         );
 
-        check(await core.addressVerdict(' http://nas.lan ')).equals(verdict);
+        check(
+          await core.addressVerdict(' http://nas.lan '),
+        ).equals((verdict: verdict, completedAddress: null));
         check(
           core.lastCommand,
         ).equals(const Command.addressVerdict(typed: ' http://nas.lan '));
       });
     }
+
+    test('a completed address comes back beside its verdict', () async {
+      final core = FakeCoreClient(
+        answering: (_) => const Reply.addressVerdict(
+          verdict: AddressVerdict.https,
+          completedAddress: 'https://nas.lan:8080',
+        ),
+      );
+
+      check(await core.addressVerdict('nas.lan:8080')).equals((
+        verdict: AddressVerdict.https,
+        completedAddress: 'https://nas.lan:8080',
+      ));
+    });
 
     test('any other reply is a defect', () async {
       final core = FakeCoreClient(answering: (_) => const Reply.done());

@@ -29,7 +29,7 @@ use crate::enrolment::{
 use crate::ports::{
     DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SecureStore, SecureStoreError,
 };
-use crate::server_address::verdict_on;
+use crate::server_address::{completion_of, verdict_on};
 use crate::storage::Storage;
 
 /// A device's whole life on an account, as one dispatch.
@@ -168,12 +168,9 @@ where
             Command::ServerInfo { base_url } => {
                 (self.server_info(&base_url).await, Vec::new())
             }
-            Command::AddressVerdict { typed } => (
-                Reply::AddressVerdict {
-                    verdict: verdict_on(&typed),
-                },
-                Vec::new(),
-            ),
+            Command::AddressVerdict { typed } => {
+                (address_verdict(&typed), Vec::new())
+            }
             Command::CreateAccount {
                 base_url,
                 plain_http_confirmed,
@@ -822,6 +819,17 @@ fn described(info: &crate::ServerInfo) -> ServerDescription {
         min_api_version: info.min_api_version,
         this_app_api_version: mine,
         too_old: info.min_api_version > mine,
+    }
+}
+
+/// The verdict is on the completed address when the text completes, so
+/// a bare name reads as the `https://` address the screen will show.
+fn address_verdict(typed: &str) -> Reply {
+    let completed_address = completion_of(typed);
+    let read = completed_address.as_deref().unwrap_or(typed);
+    Reply::AddressVerdict {
+        verdict: verdict_on(read),
+        completed_address,
     }
 }
 

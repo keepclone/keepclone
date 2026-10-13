@@ -190,16 +190,27 @@ final class FakeCoreClient implements CoreClient {
       refused: const [],
     ),
     Command_EmptyTrash() => const Reply.actedOnNotes(applied: [], refused: []),
-    Command_AddressVerdict(:final typed) => Reply.addressVerdict(
-      verdict: _verdictOn(typed),
-    ),
+    Command_AddressVerdict(:final typed) => _addressVerdict(typed),
     _ => const Reply.done(),
   };
 
-  /// This fake's reading of a typed address: the scheme and whether
-  /// anything follows it, and nothing more. The rule is the core's, and
-  /// its table test (`core/crates/keepclone-core/tests/plain_http.rs`)
-  /// is what owns it; a screen test needs only the four answers.
+  /// This fake's reading of a typed address: text with no `://` and
+  /// something in it completes to `https://`, and the rest is read by
+  /// [_verdictOn]. The rule is the core's, and its table test
+  /// (`core/crates/keepclone-core/tests/plain_http.rs`) is what owns it;
+  /// a screen test needs only the answers' shapes.
+  static Reply _addressVerdict(String typed) {
+    final text = typed.trim();
+    final completed = text.isEmpty || text.contains('://')
+        ? null
+        : 'https://$text';
+    return Reply.addressVerdict(
+      verdict: _verdictOn(completed ?? text),
+      completedAddress: completed,
+    );
+  }
+
+  /// The scheme and whether anything follows it, and nothing more.
   static AddressVerdict _verdictOn(String typed) {
     final text = typed.trim().toLowerCase();
     if (text.isEmpty) {

@@ -1132,9 +1132,11 @@ let _: String = mime;
         }
         keepclone_core::application::messages::Reply::AddressVerdict {
             verdict,
+            completed_address,
         } => {
             let _: keepclone_core::application::messages::AddressVerdict =
                 verdict;
+            let _: Option<String> = completed_address;
         }
         keepclone_core::application::messages::Reply::AccountCreated {
             account_id,
@@ -4027,7 +4029,9 @@ impl SseDecode for keepclone_core::application::messages::Reply {
             }
             20 => {
                 let mut var_verdict = <keepclone_core::application::messages::AddressVerdict>::sse_decode(deserializer);
-                return keepclone_core::application::messages::Reply::AddressVerdict{verdict: var_verdict};
+                let mut var_completedAddress =
+                    <Option<String>>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Reply::AddressVerdict{verdict: var_verdict, completed_address: var_completedAddress};
             }
             21 => {
                 let mut var_accountId = <String>::sse_decode(deserializer);
@@ -6797,8 +6801,13 @@ impl flutter_rust_bridge::IntoDart
                 .into_dart(),
             keepclone_core::application::messages::Reply::AddressVerdict {
                 verdict,
-            } => [20.into_dart(), verdict.into_into_dart().into_dart()]
-                .into_dart(),
+                completed_address,
+            } => [
+                20.into_dart(),
+                verdict.into_into_dart().into_dart(),
+                completed_address.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             keepclone_core::application::messages::Reply::AccountCreated {
                 account_id,
                 api_key,
@@ -9381,9 +9390,11 @@ impl SseEncode for keepclone_core::application::messages::Reply {
             }
             keepclone_core::application::messages::Reply::AddressVerdict {
                 verdict,
+                completed_address,
             } => {
                 <i32>::sse_encode(20, serializer);
                 <keepclone_core::application::messages::AddressVerdict>::sse_encode(verdict, serializer);
+                <Option<String>>::sse_encode(completed_address, serializer);
             }
             keepclone_core::application::messages::Reply::AccountCreated {
                 account_id,

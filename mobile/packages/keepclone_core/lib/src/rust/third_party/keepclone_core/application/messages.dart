@@ -701,11 +701,18 @@ sealed class Command with _$Command {
   /// Answered by [`Reply::AddressVerdict`] in every phase; it reads
   /// nothing and sends nothing.
   ///
+  /// A server name typed with no scheme, such as `notes.example.com`
+  /// or `nas.lan:8080`, completes to `https://`: the answer carries
+  /// the completed address, and the verdict is on that address. Every
+  /// other text gets no completion and the verdict on itself.
+  ///
   /// It is the same reading the three commands that carry a
-  /// credential gate on, so a screen that asks for the confirmation
-  /// exactly when this answers anything but
-  /// [`AddressVerdict::Https`] never sees
-  /// [`Failure::PlainHttpNotConfirmed`].
+  /// credential gate on, so a screen that sends the address the
+  /// verdict was on, and asks for the confirmation exactly when this
+  /// answers anything but [`AddressVerdict::Https`], never sees
+  /// [`Failure::PlainHttpNotConfirmed`]. The gate does not complete:
+  /// a bare name sent as a base URL is refused without the
+  /// confirmation.
   const factory Command.addressVerdict({required String typed}) =
       Command_AddressVerdict;
 
@@ -2275,8 +2282,15 @@ sealed class Reply with _$Reply {
       Reply_ServerDescribed;
 
   /// [`Command::AddressVerdict`]'s answer.
-  const factory Reply.addressVerdict({required AddressVerdict verdict}) =
-      Reply_AddressVerdict;
+  ///
+  /// `completed_address` is the `https://` address a name typed with
+  /// no scheme stands for, which the screen shows in place of the
+  /// text and sends from then on; `None` when the text was not such a
+  /// name. `verdict` is on the completed address when there is one.
+  const factory Reply.addressVerdict({
+    required AddressVerdict verdict,
+    String? completedAddress,
+  }) = Reply_AddressVerdict;
   const factory Reply.accountCreated({
     required String accountId,
     required SecretString apiKey,

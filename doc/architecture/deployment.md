@@ -35,6 +35,12 @@ http:// address:   joins only once the person ticks a box beside a
                    warning that someone on the network could delete
                    every note on every device, for good (ADR-0044).
                    Any host, a LAN address included
+a bare name:       notes.example.com or nas.lan:8080, with no scheme,
+                   is completed to https:// and shown in the field
+                   before it is asked. Against the stack as it comes,
+                   which is plain http://, that fails, and the message
+                   suggests http://; typing it brings the warning and
+                   the box above
 a redirect:        followed by no request, so a proxy that sends
                    http:// on to https:// answers the connection test
                    as no keepclone server; give the phone the https://

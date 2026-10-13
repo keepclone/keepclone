@@ -3019,6 +3019,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 20:
         return Reply_AddressVerdict(
           verdict: dco_decode_address_verdict(raw[1]),
+          completedAddress: dco_decode_opt_String(raw[2]),
         );
       case 21:
         return Reply_AccountCreated(
@@ -5344,7 +5345,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return Reply_ServerDescribed(server: var_server);
       case 20:
         var var_verdict = sse_decode_address_verdict(deserializer);
-        return Reply_AddressVerdict(verdict: var_verdict);
+        var var_completedAddress = sse_decode_opt_String(deserializer);
+        return Reply_AddressVerdict(
+          verdict: var_verdict,
+          completedAddress: var_completedAddress,
+        );
       case 21:
         var var_accountId = sse_decode_String(deserializer);
         var var_apiKey =
@@ -7653,9 +7658,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case Reply_ServerDescribed(server: final server):
         sse_encode_i_32(19, serializer);
         sse_encode_box_autoadd_server_description(server, serializer);
-      case Reply_AddressVerdict(verdict: final verdict):
+      case Reply_AddressVerdict(
+        verdict: final verdict,
+        completedAddress: final completedAddress,
+      ):
         sse_encode_i_32(20, serializer);
         sse_encode_address_verdict(verdict, serializer);
+        sse_encode_opt_String(completedAddress, serializer);
       case Reply_AccountCreated(
         accountId: final accountId,
         apiKey: final apiKey,

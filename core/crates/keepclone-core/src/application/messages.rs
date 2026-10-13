@@ -324,11 +324,18 @@ pub enum Command {
     /// Answered by [`Reply::AddressVerdict`] in every phase; it reads
     /// nothing and sends nothing.
     ///
+    /// A server name typed with no scheme, such as `notes.example.com`
+    /// or `nas.lan:8080`, completes to `https://`: the answer carries
+    /// the completed address, and the verdict is on that address. Every
+    /// other text gets no completion and the verdict on itself.
+    ///
     /// It is the same reading the three commands that carry a
-    /// credential gate on, so a screen that asks for the confirmation
-    /// exactly when this answers anything but
-    /// [`AddressVerdict::Https`] never sees
-    /// [`Failure::PlainHttpNotConfirmed`].
+    /// credential gate on, so a screen that sends the address the
+    /// verdict was on, and asks for the confirmation exactly when this
+    /// answers anything but [`AddressVerdict::Https`], never sees
+    /// [`Failure::PlainHttpNotConfirmed`]. The gate does not complete:
+    /// a bare name sent as a base URL is refused without the
+    /// confirmation.
     AddressVerdict {
         typed: String,
     },
@@ -834,8 +841,14 @@ pub enum Reply {
         server: ServerDescription,
     },
     /// [`Command::AddressVerdict`]'s answer.
+    ///
+    /// `completed_address` is the `https://` address a name typed with
+    /// no scheme stands for, which the screen shows in place of the
+    /// text and sends from then on; `None` when the text was not such a
+    /// name. `verdict` is on the completed address when there is one.
     AddressVerdict {
         verdict: AddressVerdict,
+        completed_address: Option<String>,
     },
     AccountCreated {
         account_id: String,

@@ -24,6 +24,15 @@ const _theBox =
     'good.';
 const _about = 'About unencrypted addresses';
 
+const _typeAnAddress =
+    "Enter your server's address, such as notes.example.com.";
+const _bareName = 'notes.example.com';
+const _offline =
+    'Could not reach that server. Check the address, and that you are '
+    'online.';
+const _tryHttp =
+    'If your server uses http://, put http:// in place of https://.';
+
 final _dialog = find.byType(AlertDialog);
 
 void main() {
@@ -61,18 +70,17 @@ void main() {
     testWidgets('text that is not an address is refused before it is sent', (
       tester,
     ) async {
+      const unusable = 'ftp://notes.example.com';
       final screen = await _pump(tester);
-      await tester.enterText(_field('Server address'), 'notes.example.com');
+      await tester.enterText(_field('Server address'), unusable);
       await tester.tap(find.text('Test connection'));
       await tester.pumpAndSettle();
 
-      expect(
-        find.text('Enter a full address, including http:// or https://.'),
-        findsOneWidget,
-      );
+      expect(find.text(_typeAnAddress), findsOneWidget);
+      check(_controller(tester, 'Server address').text).equals(unusable);
       check(
         screen.core.commands,
-      ).deepEquals([const Command.addressVerdict(typed: 'notes.example.com')]);
+      ).deepEquals([const Command.addressVerdict(typed: unusable)]);
     });
 
     testWidgets('nothing typed is refused before it is sent', (tester) async {
@@ -80,10 +88,7 @@ void main() {
       await tester.tap(find.text('Test connection'));
       await tester.pumpAndSettle();
 
-      expect(
-        find.text('Enter a full address, including http:// or https://.'),
-        findsOneWidget,
-      );
+      expect(find.text(_typeAnAddress), findsOneWidget);
       check(
         screen.core.commands,
       ).deepEquals([const Command.addressVerdict(typed: '')]);
@@ -128,6 +133,7 @@ void main() {
         ),
         findsOneWidget,
       );
+      expect(find.textContaining(_tryHttp), findsNothing);
       expect(find.text('Test connection'), findsOneWidget);
     });
 
@@ -155,6 +161,110 @@ void main() {
       );
       expect(find.text('Connect this device'), findsNothing);
       expect(find.text('Test connection'), findsNothing);
+    });
+  });
+
+  group('a name typed without http:// or https://', () {
+    testWidgets('is completed to https:// in the field, and asked there', (
+      tester,
+    ) async {
+      final screen = await _pump(tester);
+      await _testConnection(tester, address: _bareName);
+
+      check(_controller(tester, 'Server address').text).equals(_address);
+      check(screen.core.commands).deepEquals([
+        const Command.addressVerdict(typed: _bareName),
+        const Command.serverInfo(baseUrl: _address),
+      ]);
+      expect(find.text(_connect), findsOneWidget);
+      expect(find.text(_warning), findsNothing);
+    });
+
+    testWidgets('shows the completed address before the server answers', (
+      tester,
+    ) async {
+      late WithholdingCore<CoreClient> core;
+      await CoreHarness().pump(tester, (inner) {
+        core = WithholdingCore(
+          inner,
+          withholds: (command) => command is Command_ServerInfo,
+        );
+        return ConnectScreen(core: core, crossing: _Crossing());
+      });
+      await tester.enterText(_field('Server address'), _bareName);
+      await tester.tap(find.text('Test connection'));
+      await tester.pump();
+
+      check(core.holding).equals(1);
+      check(_controller(tester, 'Server address').text).equals(_address);
+      check(
+        tester.widget<TextField>(_field('Server address')).enabled,
+      ).equals(false);
+      core.release();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('joins and makes an account at the completed address', (
+      tester,
+    ) async {
+      final screen = await _pump(tester, enrol: const Failure.offline());
+      await _testConnection(tester, address: _bareName);
+      await tester.enterText(_field('API key'), 'kc_1');
+      await _press(tester, _connect);
+      await _createANewAccount(tester);
+
+      final joins = screen.core.commands.whereType<Command_Enrol>();
+      check(joins.map((join) => join.baseUrl)).deepEquals([_address, _address]);
+      check(
+        joins.map((join) => join.plainHttpConfirmed),
+      ).deepEquals([false, false]);
+      final create = screen.core.commands.whereType<Command_CreateAccount>();
+      check(create.single.baseUrl).equals(_address);
+    });
+
+    testWidgets('that cannot be reached suggests http://', (tester) async {
+      await _pump(tester, serverInfo: const Failure.offline());
+      await _testConnection(tester, address: _bareName);
+
+      expect(find.text('$_offline $_tryHttp'), findsOneWidget);
+      check(_controller(tester, 'Server address').text).equals(_address);
+    });
+
+    testWidgets('that answers as something else suggests nothing', (
+      tester,
+    ) async {
+      await _pump(tester, serverInfo: const Failure.notAKeepcloneServer());
+      await _testConnection(tester, address: _bareName);
+
+      expect(
+        find.text(
+          'Something answered at that address, but it is not a keepclone '
+          'server.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining(_tryHttp), findsNothing);
+    });
+
+    testWidgets('typed again as http:// gets the warning, and waits for it', (
+      tester,
+    ) async {
+      final screen = await _pump(tester, httpsUnreachable: true);
+      await _testConnection(tester, address: _bareName);
+      expect(find.textContaining(_tryHttp), findsOneWidget);
+
+      await _testConnection(tester, address: _plainHttp);
+
+      expect(find.textContaining(_tryHttp), findsNothing);
+      expect(find.text(_warning), findsOneWidget);
+      check(_ticked(tester)).isFalse();
+      check(_enabled(tester, _connect)).isFalse();
+      await _tickTheBox(tester);
+      await tester.enterText(_field('API key'), 'kc_1');
+      await _press(tester, _connect);
+      final enrol = screen.core.commands.whereType<Command_Enrol>().single;
+      check(enrol.baseUrl).equals(_plainHttp);
+      check(enrol.plainHttpConfirmed).isTrue();
     });
   });
 
@@ -1024,6 +1134,7 @@ Future<_Screen> _pump(
   Failure? restoreKeysAndEnrol,
   Failure? createAccount,
   AddressVerdict? verdict,
+  bool httpsUnreachable = false,
 }) async {
   final crossing = _Crossing();
   final core = FakeCoreClient(
@@ -1034,6 +1145,11 @@ Future<_Screen> _pump(
       Command_ServerInfo() when serverInfo != null => Reply.refused(
         failure: serverInfo,
       ),
+      // A server on plain http://, as the stack comes: https:// to it
+      // fails its handshake.
+      Command_ServerInfo(:final baseUrl)
+          when httpsUnreachable && baseUrl.startsWith('https://') =>
+        const Reply.refused(failure: Failure.offline()),
       Command_ServerInfo() => Reply.serverDescribed(
         server: ServerDescription(
           registrationOpen: registrationOpen,

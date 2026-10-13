@@ -163,8 +163,9 @@ to it, and `http:` joined to `/auth/enrol` is `http://auth/enrol`.
 
 **`Command::AddressVerdict` says how the core reads typed text**, in
 every phase, and sends nothing. It is `server_address::verdict_on`, the
-same reading the gate makes, so a screen that asks for the confirmation
-whenever the answer is not `Https` never meets the refusal:
+same reading the gate makes, so a screen that sends the address the
+verdict was on, and asks for the confirmation whenever the answer is
+not `Https`, never meets the refusal:
 
 ```yaml
 Empty:     nothing typed, or only whitespace
@@ -177,12 +178,45 @@ It reads with the `url` crate, the parser reqwest builds every request
 with, so text is judged the way it is sent: whitespace around it is
 ignored, `HTTP://` is `http://`, and `http:host` is `http://host/`.
 
+**A name typed with no scheme completes to `https://`.**
+`notes.example.com`, `nas.lan:8080`, `192.168.1.10:8080/keep` and
+`[fd00::1]:8080` answer `Https` with `completed_address` set to
+`https://` and the text as `url` reads it: trimmed, with any tab or
+line break inside it dropped (`server_address::completion_of`); the
+screen shows that address and sends it from then on (ADR-0044). Text
+with a scheme of its own, text holding `//` (`http//notes.test`), and
+text that would not complete to an `https://` address
+(`notes example.com`) get no completion and the verdict on themselves.
+
+**The gate does not complete.** `CreateAccount`, `Enrol` and
+`RestoreKeysAndEnrol` read their base URL through `verdict_on` alone, so
+a bare name sent as one is `Unusable` and refused without the
+confirmation. A shell that ignored the completion would otherwise send a
+key to an address the person never saw.
+
 **Nothing keeps the confirmation.** It covers the join it came with; the
 saved base URL's scheme says afterwards whether the link is encrypted,
 and the account's own requests to the saved address ask nothing. The
 client follows no redirect, so a typed `https://` stays `https://`
 (`sync.md`, "reqwest follows a redirect from `https://` to `http://`
 unless told not to").
+
+### `url` reads `nas.lan:8080` as a scheme, not a host and port
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/server_address.rs
+```
+
+`Url::parse("nas.lan:8080")` succeeds with the scheme `nas.lan` and no
+host; `localhost:8080` the same. Asking the parser "has this text a
+scheme?" therefore refuses every host-and-port a person types.
+`completion_of` reads a scheme the way `url` does, with one exception:
+`<name>:<digits>` up to the path is a host and port. `http` and
+`https` are always a scheme, so `http:8080` stays the `http://` address
+`url` sends it as. Tabs and line breaks are dropped before the reading,
+as `url` drops them: `ht\ttp:8080` is `http:8080`.
 
 ## The keyring is in the keychain before the server hears of it
 

@@ -622,7 +622,7 @@ pub(crate) async fn server_info_over<H: Http>(
 ) -> Result<ServerInfo, EnrolmentError> {
     let answer = call(
         http,
-        base_url,
+        &trimmed(base_url),
         Method::Get,
         SERVER_INFO_PATH,
         None,
@@ -646,10 +646,11 @@ pub(crate) async fn create_account_over<H: Http>(
     base_url: &str,
     plain_http_confirmed: bool,
 ) -> Result<CreatedAccount, EnrolmentError> {
-    confirmed_where_needed(base_url, plain_http_confirmed)?;
+    let base_url = trimmed(base_url);
+    confirmed_where_needed(&base_url, plain_http_confirmed)?;
     let answer = call(
         http,
-        base_url,
+        &base_url,
         Method::Post,
         ACCOUNTS_PATH,
         None,

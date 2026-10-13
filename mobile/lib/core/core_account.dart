@@ -29,10 +29,20 @@ extension CoreAccount on CoreClient {
   /// before anything is sent to it. The verdict is the core's: the
   /// screen draws it and judges nothing itself (ADR-0044). It answers in
   /// every phase and sends no request.
-  Future<AddressVerdict> addressVerdict(String typed) => reading(
+  ///
+  /// A server name typed with no scheme comes back as
+  /// `completedAddress`, the `https://` address the verdict is on; the
+  /// screen shows it and sends it in place of the text. `null` for any
+  /// other text, whose verdict is on the text itself.
+  Future<({AddressVerdict verdict, String? completedAddress})> addressVerdict(
+    String typed,
+  ) => reading(
     Command.addressVerdict(typed: typed),
     (reply) => switch (reply) {
-      Reply_AddressVerdict(:final verdict) => verdict,
+      Reply_AddressVerdict(:final verdict, :final completedAddress) => (
+        verdict: verdict,
+        completedAddress: completedAddress,
+      ),
       _ => null,
     },
   );

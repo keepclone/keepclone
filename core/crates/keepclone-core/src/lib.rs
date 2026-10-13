@@ -120,8 +120,9 @@ pub use image::{ENVELOPE_OVERHEAD_BYTES, MAX_PIXELS, sniff_media_type};
 pub use secret::SecretString;
 /// How the core reads a typed server address; the same reading decides
 /// whether a credential may go there without the person's confirmation
-/// (ADR-0044).
-pub use server_address::verdict_on;
+/// (ADR-0044). A name typed with no scheme completes to `https://`, and
+/// that completion is the screen's to show; the gate does not make it.
+pub use server_address::{completion_of, verdict_on};
 
 pub use crypto::{
     CryptoError, IdentityKeyPair, Sealed, StretchError, UnlockError,

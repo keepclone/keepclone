@@ -245,17 +245,44 @@ scheme or a host. The rule that a credential needs a confirmation over
 `http://` is the same on every platform, so it is the core's (P001,
 ADR-0044 r3); a second reading in Dart could disagree with the one that
 refuses. The widget tests' `FakeCoreClient` answers it by the scheme
-alone; the core's table test owns the rule.
+alone, and completes any text with no `://` in it; the core's table
+test owns the rule.
 
 **It is asked once, by Test connection, before `ServerInfo`.** Empty or
-unusable text gets "Enter a full address, including http:// or
-https://." and no `ServerInfo`. The address field is disabled from the
-first question on, and an edit takes the join form away, the box with
-it, so no answer can arrive for text the field no longer holds. Asking
-on every keystroke would be one command per key, an answer that can be
-stale, and the Test connection button moving down while a finger is on
-its way to it. The cost is that the warning shows only once the server
-has answered; with no answer, nothing can be joined anyway.
+unusable text gets "Enter your server's address, such as
+notes.example.com." and no `ServerInfo`. The address field is disabled
+from the first question on, and an edit takes the join form away, the
+box with it, so no answer can arrive for text the field no longer
+holds. Asking on every keystroke would be one command per key, an
+answer that can be stale, and the Test connection button moving down
+while a finger is on its way to it. The cost is that the warning shows
+only once the server has answered; with no answer, nothing can be
+joined anyway.
+
+### A name typed with no scheme is completed, and shown before it is asked
+
+**The core completes a bare name to `https://`**, such as
+`notes.example.com` or `nas.lan:8080`, and its answer carries the
+completed address (ADR-0044: `https://` is the default, `http://` a
+choice the person makes). Test connection writes it into the field
+before it sends `ServerInfo`, in the same tap, and sends `ServerInfo`
+with it. Every join reads the field, so every later command goes to
+the address on screen. Nothing that carries a credential goes before
+the person has seen it: the join controls come only after the server
+answered. The field is written through its controller, which calls no
+`onChanged`, so the test in flight is not taken for an edit.
+
+**When the completed address cannot be reached**, the sentence is the
+`Offline` one with "If your server uses http://, put http:// in place
+of https://." after it. The stack as it comes is plain `http://`, and
+an `https://` handshake against it fails as `Offline`. The field keeps
+the `https://` text, so the edit is one word. The app does not try
+`http://` itself and offers no button that does: the person types it,
+and the edit unticks the box and brings the warning as for any
+`http://` address. Any other refusal means something answered over
+`https://`, so it gets no suggestion. A server whose `https://`
+certificate the phone does not trust fails as `Offline` too, and is
+shown the same sentence; it is conditional for that reason.
 
 ## A centred column moves every control when the keyboard opens
 

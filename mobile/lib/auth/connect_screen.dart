@@ -24,6 +24,13 @@ import 'widgets/secret_field.dart';
 /// tick, and the tick crosses with the command, which the core refuses
 /// without it. The tick lives in this screen's state and nowhere else.
 ///
+/// A server name typed with no scheme is completed by the core to
+/// `https://`, and the completed address is written into the field
+/// before the server is asked, so every command goes to the address on
+/// screen. When it cannot be reached, the sentence suggests `http://`;
+/// the person types it, and the warning and the box follow as for any
+/// `http://` address.
+///
 /// The column hangs from the top of the screen and never re-centres: a
 /// centred one moves every control when the keyboard opens or the join
 /// form appears, and a finger already on its way lands on whatever took
@@ -111,9 +118,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   /// Asks the core how it reads the address, then the server what it
   /// is. The field is disabled from the first question on, so both
-  /// answers are about the text it still holds.
+  /// answers are about the text it still holds — the completed address,
+  /// when the core completed a bare name, written in before the server
+  /// is asked.
   Future<void> _testConnection() async {
-    final address = _address.text.trim();
+    final typed = _address.text.trim();
+    var completed = false;
     setState(() {
       _busy = true;
       _said = null;
@@ -122,19 +132,47 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _plainHttpConfirmed = false;
     });
     try {
-      final verdict = await widget.core.addressVerdict(address);
+      final (:verdict, :completedAddress) = await widget.core.addressVerdict(
+        typed,
+      );
       if (verdict case AddressVerdict.empty || AddressVerdict.unusable) {
         _stopWith(_typeAnAddress);
         return;
       }
-      final server = await widget.core.serverInfo(address);
+      if (completedAddress != null && !_show(completedAddress)) {
+        return;
+      }
+      completed = completedAddress != null;
+      final server = await widget.core.serverInfo(completedAddress ?? typed);
       _described(server, verdict);
     } on CoreRefused catch (refused) {
-      _stopWith(refusalSentence(refused.failure));
+      _stopWith(_testRefused(refused.failure, completed: completed));
     } on Object {
       _stopWith(_wentWrong);
     }
   }
+
+  /// Puts [address] in the field, the cursor at its end. Setting the
+  /// controller calls no `onChanged`, so the test in flight is not
+  /// taken for an edit. False when the screen has gone.
+  bool _show(String address) {
+    if (!mounted) {
+      return false;
+    }
+    _address.value = TextEditingValue(
+      text: address,
+      selection: TextSelection.collapsed(offset: address.length),
+    );
+    return true;
+  }
+
+  /// A completed `https://` address that cannot be reached is most often
+  /// a server on plain `http://`, as the stack comes. Any other refusal
+  /// means something answered over `https://`, so it gets no suggestion.
+  String _testRefused(Failure failure, {required bool completed}) =>
+      completed && failure is Failure_Offline
+      ? '${refusalSentence(failure)} $_tryHttp'
+      : refusalSentence(failure);
 
   void _described(ServerDescription server, AddressVerdict verdict) {
     if (!mounted) {
@@ -475,7 +513,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _busy || !_mayCarryACredential ? null : send;
 }
 
-const _typeAnAddress = 'Enter a full address, including http:// or https://.';
+const _typeAnAddress =
+    "Enter your server's address, such as notes.example.com.";
+
+/// Added to "Could not reach that server" after a bare name was
+/// completed. It names the edit and leaves it to the person: the
+/// `http://` they type gets the warning and the box (ADR-0044).
+const _tryHttp =
+    'If your server uses http://, put http:// in place of https://.';
 
 const _wentWrong = nothingChanged;
 

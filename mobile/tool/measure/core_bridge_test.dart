@@ -65,10 +65,17 @@ void main() {
 
       // The stack this runs against is plain http://, and the core's
       // verdict, which the connect screen draws its warning from, says so.
-      check(await core.addressVerdict(server)).equals(AddressVerdict.http);
+      check(
+        await core.addressVerdict(server),
+      ).equals((verdict: AddressVerdict.http, completedAddress: null));
       check(
         await core.addressVerdict('https://notes.example.com'),
-      ).equals(AddressVerdict.https);
+      ).equals((verdict: AddressVerdict.https, completedAddress: null));
+      // A name with no scheme is the core's to complete, not the screen's.
+      check(await core.addressVerdict(' nas.lan:8080/ ')).equals((
+        verdict: AddressVerdict.https,
+        completedAddress: 'https://nas.lan:8080/',
+      ));
       final account = await core.createAccount(
         server,
         plainHttpConfirmed: true,
