@@ -18,10 +18,16 @@ core/bindings/flutter/
                            enum with data crosses as a sum type
   src/frb_generated.rs     generated, committed
   src/lib.rs               the modules; the one `allow` on the generated one
-  examples/second_device.rs  device B for mobile/tool/measure and for the
+  examples/second_device/  device B for mobile/tool/measure and for the
                            toolbox's by-hand check: one process holds one
                            session, so the other device is a process of
                            its own
+    main.rs                the process: the environment, the database,
+                           the session over the platform's ports, the
+                           line it prints
+    script.rs              the steps, from enrolment to the pass
+  tests/second_device.rs   the same steps against the engine's fake
+                           server, by note id and by title
   tests/vocabulary_stubs.rs  the two directions of the stub guard
 mobile/packages/keepclone_core/
   lib/src/rust/*.dart      generated, committed

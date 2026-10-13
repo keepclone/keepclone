@@ -928,6 +928,16 @@ by exactly one of two variables: `KEEPCLONE_NOTE_ID`, which the
 measurement passes, or `KEEPCLONE_NOTE_TITLE`, which a person passes,
 since the app shows no note id.
 
+**`cd core && cargo test` runs its steps; it does not run the
+backend.** The steps are
+`core/bindings/flutter/examples/second_device/script.rs`, and the
+crate's `tests/second_device.rs` runs them against the engine's fake
+server, once with the note named by id and once by title. So a change
+to a reply the steps read fails `cargo test`, not only the
+measurement. The fake is the backend's wire kept in memory, not the
+backend: what a live server answers is still shown only by the
+measurement and by the steps below.
+
 ```sh
 cd core && cargo build --release -p keepclone-flutter --lib --examples
 ```

@@ -1516,7 +1516,10 @@ dependencies = [
  "flutter_rust_bridge",
  "jni",
  "keepclone-core",
+ "keepclone-crypto",
+ "keepclone-sync",
  "rustls-platform-verifier",
+ "serde_json",
  "tokio",
 ]
 

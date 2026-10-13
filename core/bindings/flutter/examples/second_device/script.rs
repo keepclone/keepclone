@@ -1,32 +1,17 @@
-//! Device B: another device's edit, for the measurement
-//! `mobile/tool/measure/` drives and for a device check run by hand.
+//! Device B's steps, from enrolment to the pass that sends its edit.
 //!
-//! `start()` holds one session per process, so the Dart side of the
-//! bridge cannot be two devices. This is the other one: it enrols on the
-//! account it is given, opens one note, types into it and sends a
-//! pass — over the same [`Session`] and the same command vocabulary the
-//! shell speaks, so what device A then receives is a real landing and
-//! not a fixture.
+//! `main.rs` runs them against a server; `tests/second_device.rs` runs
+//! the same file against the engine's fake server, so a change to a
+//! reply these steps read fails `cargo test` and not only the
+//! measurement. What belongs to a process stays in `main.rs`: the
+//! runtime, the environment, the database file and the line it prints.
 //!
-//! It is driven by the environment rather than by arguments, because
-//! everything it needs but the note is a secret and an argument list is
-//! readable from every process on the machine.
-//!
-//! The note is named by exactly one of two variables.
-//! `KEEPCLONE_NOTE_ID` is what the measurement passes: it holds the id.
-//! `KEEPCLONE_NOTE_TITLE` is for a person, because the app shows no note
-//! id: the title has to match exactly one note of the Notes list (not
-//! archived, not trashed), and none or several stops the run. Either way
-//! the note has to be on the server already, since this device holds
-//! only what its first pull brought.
-//!
-//! ```sh
-//! KEEPCLONE_SERVER_URL=http://localhost:8080 \
-//! KEEPCLONE_API_KEY=… KEEPCLONE_SECRET=… \
-//! KEEPCLONE_NOTE_TITLE=Groceries KEEPCLONE_TEXT=hello \
-//! KEEPCLONE_DATABASE=/tmp/device-b.sqlite \
-//!   cargo run --release -p keepclone-flutter --example second_device
-//! ```
+//! The session is the includer's `Device`: the example's is over the
+//! platform's HTTP client and clock, the test's over the fake server. A
+//! type the includer names rather than type parameters, because a
+//! function generic over the HTTP port has to name that port's trait,
+//! and the facade does not export it: the script would reach behind the
+//! facade, which a binding does not.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -36,50 +21,59 @@ use keepclone_core::application::{
     Card, Command, CoreEvent, Operation, PassEnded, PassOutcome, Reply,
     ViewFilter, ViewSort,
 };
-use keepclone_core::{
-    SecretString, SecureStore, SecureStoreError, Session, Storage,
-};
+use keepclone_core::{SecretString, SecureStore, SecureStoreError};
 
-fn main() -> Result<(), Box<dyn Error>> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    runtime.block_on(enrol_and_type())
+use super::Device;
+
+/// The account to enrol on, as [`Command::Enrol`] takes it.
+pub struct Credentials {
+    pub base_url: String,
+    pub api_key: SecretString,
+    pub secret: Option<SecretString>,
 }
 
-async fn enrol_and_type() -> Result<(), Box<dyn Error>> {
-    let secret = std::env::var("KEEPCLONE_SECRET").ok();
+/// Which note to type into: by its id, which is what the measurement
+/// passes, or by its title, because the app shows a person no note id.
+pub enum Note {
+    Id(String),
+    Title(String),
+}
+
+/// Enrols on the account, opens it, finds the note, types `text` at its
+/// start and sends a record pass. Answers how the pass ended; a reply
+/// other than the one a step calls for, or a pass that did not
+/// complete, is an error.
+pub async fn enrol_and_type(
+    session: &mut Device,
+    credentials: Credentials,
+    note: Note,
+    text: String,
+) -> Result<PassEnded, Box<dyn Error>> {
     let enrol = Command::Enrol {
-        base_url: named("KEEPCLONE_SERVER_URL")?,
-        api_key: SecretString::from(named("KEEPCLONE_API_KEY")?),
-        secret: secret.map(SecretString::from),
+        base_url: credentials.base_url,
+        api_key: credentials.api_key,
+        secret: credentials.secret,
         plain_http_confirmed: true,
     };
-    let note = which_note()?;
-    let text = named("KEEPCLONE_TEXT")?;
     let open = Command::Open {
         app_version: "f110-measure".to_owned(),
     };
-
-    let storage = Storage::open(&named("KEEPCLONE_DATABASE")?)?;
-    let mut session = Session::new(storage, Keychain::default())?;
-
-    expect("Enrolled", &send(&mut session, 1, enrol).await)?;
-    let opened = send(&mut session, 2, open).await;
+    expect("Enrolled", &send(session, 1, enrol).await)?;
+    let opened = send(session, 2, open).await;
     expect("Opened", &opened)?;
     let note_id = match note {
         Note::Id(id) => id,
-        Note::Title(title) => titled(&mut session, &opened, &title).await?,
+        Note::Title(title) => titled(session, &opened, &title).await?,
     };
-    type_into(&mut session, note_id, text).await
+    type_into(session, note_id, text).await
 }
 
 /// Opens the note, types `text` at its start and sends a pass.
 async fn type_into(
-    session: &mut Session<Keychain>,
+    session: &mut Device,
     note_id: String,
     text: String,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<PassEnded, Box<dyn Error>> {
     let opening = Command::OpenNote {
         note_id: note_id.clone(),
     };
@@ -92,33 +86,8 @@ async fn type_into(
         view: 0,
     };
     expect("Edited", &send(session, 8, edit).await)?;
-    let pass = synced(session, 9).await?;
-
-    println!("device B typed and pushed: {pass:?}");
-    Ok(())
+    synced(session, 9).await
 }
-
-/// Which note to type into, as the environment names it.
-enum Note {
-    Id(String),
-    Title(String),
-}
-
-fn which_note() -> Result<Note, Box<dyn Error>> {
-    let id = std::env::var("KEEPCLONE_NOTE_ID").ok();
-    let title = std::env::var("KEEPCLONE_NOTE_TITLE").ok();
-    match (id, title) {
-        (Some(id), None) => Ok(Note::Id(id)),
-        (None, Some(title)) => Ok(Note::Title(title)),
-        (Some(_), Some(_)) => Err(BOTH_NAMED.into()),
-        (None, None) => Err(NONE_NAMED.into()),
-    }
-}
-
-const BOTH_NAMED: &str = "KEEPCLONE_NOTE_ID and KEEPCLONE_NOTE_TITLE are \
-                          both set; set one of them";
-const NONE_NAMED: &str = "KEEPCLONE_NOTE_ID or KEEPCLONE_NOTE_TITLE names \
-                          the note to type into";
 
 /// The id of the one live note titled `title`, read from the Notes list
 /// this device's first pull filled.
@@ -126,7 +95,7 @@ const NONE_NAMED: &str = "KEEPCLONE_NOTE_ID or KEEPCLONE_NOTE_TITLE names \
 /// A pull that did not complete is a stop of its own: the list would be
 /// empty, and "no note titled" would then blame the title.
 async fn titled(
-    session: &mut Session<Keychain>,
+    session: &mut Device,
     opened: &Reply,
     title: &str,
 ) -> Result<String, Box<dyn Error>> {
@@ -165,9 +134,7 @@ fn no_note_titled(title: &str, live: usize) -> Box<dyn Error> {
 
 /// Every card of the Notes list. The view is closed again whatever the
 /// read answered.
-async fn live_notes(
-    session: &mut Session<Keychain>,
-) -> Result<Vec<Card>, Box<dyn Error>> {
+async fn live_notes(session: &mut Device) -> Result<Vec<Card>, Box<dyn Error>> {
     let opening = Command::OpenView {
         sort: ViewSort::Manual,
         filter: ViewFilter::Notes,
@@ -183,7 +150,7 @@ async fn live_notes(
 }
 
 async fn every_card(
-    session: &mut Session<Keychain>,
+    session: &mut Device,
     view_id: &str,
 ) -> Result<Vec<Card>, Box<dyn Error>> {
     let counting = Command::ViewCount {
@@ -209,7 +176,7 @@ async fn every_card(
 /// answer handed back until the `PassFinished` naming it. Answers how it
 /// ended, and fails unless it completed.
 async fn synced(
-    session: &mut Session<Keychain>,
+    session: &mut Device,
     command_id: u32,
 ) -> Result<PassEnded, Box<dyn Error>> {
     let (reply, mut events) =
@@ -240,16 +207,11 @@ fn ended(events: &[CoreEvent], command_id: u32) -> Option<PassEnded> {
 }
 
 async fn send(
-    session: &mut Session<Keychain>,
+    session: &mut Device,
     command_id: u32,
     command: Command,
 ) -> Reply {
     session.dispatch(command_id, command).await.0
-}
-
-fn named(variable: &str) -> Result<String, Box<dyn Error>> {
-    std::env::var(variable)
-        .map_err(|_| format!("{variable} names what this device needs").into())
 }
 
 /// The reply has to be the one the step calls for; a refusal here is a
@@ -278,7 +240,7 @@ fn unexpected(wanted: &str, reply: &Reply) -> Box<dyn Error> {
 /// The two entries in memory: this device lives for one run and keeps
 /// nothing after it.
 #[derive(Clone, Default)]
-struct Keychain(Arc<Mutex<BTreeMap<String, String>>>);
+pub struct Keychain(Arc<Mutex<BTreeMap<String, String>>>);
 
 impl Keychain {
     fn held(

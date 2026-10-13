@@ -42,6 +42,15 @@ keepclone-core = { workspace = true }
 # into from beside the loop.
 tokio = { workspace = true, features = ["net", "time", "sync"] }
 
+# What the engine's fake server imports, for the test that runs the
+# second device's script against it (`tests/second_device.rs` includes
+# the server's file by path). The test alone uses them; the library and
+# the example do not.
+[dev-dependencies]
+keepclone-crypto = { workspace = true }
+keepclone-sync = { workspace = true }
+serde_json = { workspace = true }
+
 # The one thing the core cannot do for itself on a phone: hand the TLS
 # verifier a JVM (ADR-0042). `rustls-platform-verifier` is the same
 # crate `reqwest` verifies with, and `init_with_env` sets the context it
