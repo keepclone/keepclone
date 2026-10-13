@@ -10,7 +10,7 @@ An index. Each page below is the whole of its scope.
 
 | Page | What it covers |
 |---|---|
-| [`architecture/android-build.md`](architecture/android-build.md) | how the app is built and run: what packs the core's `.so`, the TLS verifier's two halves, and what the emulator does that looks like a bug |
+| [`architecture/android-build.md`](architecture/android-build.md) | how the app is built and run: what packs the core's `.so`, the TLS verifier's two halves, what the emulator does that looks like a bug, and what a bump of the Flutter pin re-checks |
 | [`architecture/auth.md`](architecture/auth.md) | getting onto an account and staying on it: the phases and their screens, where a typed secret becomes a handle, and why every property of a secret field is pinned by hand |
 | [`architecture/editor.md`](architecture/editor.md) | writing one note: why no keystroke waits for the core, what a write does to the keyboard's open composition, the view an offset is counted in, and checklist mode: a field per row, the rows the core answers, the drag |
 | [`architecture/labels.md`](architecture/labels.md) | the labels screen: what it may decide and what only the core may, why every write re-reads `Labels`, and the sentence for each refusal |

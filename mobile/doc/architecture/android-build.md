@@ -26,7 +26,7 @@ CD  what produces what
 ## What is pinned, and where
 
 ```yaml
-flutter:     mobile/.fvmrc — 3.41.9
+flutter:     mobile/.fvmrc — 3.41.9; a bump re-checks the list below
 rust:        core/rust-toolchain.toml — 1.98.1 with
              aarch64-linux-android and x86_64-linux-android
 cargo-ndk:   4.1.2, installed outside the repository (doc/toolbox.md)
@@ -48,6 +48,42 @@ verifier:    rustls:rustls-platform-verifier:0.1.1@aar, resolved out of
 
 All of it is ADR-0010's rule — the toolchain travels with the repository
 — and ADR-0042's choice of TLS.
+
+## A bump of the Flutter pin builds clean and can still break the app
+
+```yaml
+trap:
+  binds:
+    - mobile/.fvmrc
+```
+
+Several facts hold only for the Flutter that `mobile/.fvmrc` pins: a
+name its Gradle plugin reads, values it sets, and lines of its source
+that pages cite. A bump that breaks one mostly still builds without an
+error, and some fail only at run time. Each is written on the page
+where it causes trouble, which a person editing the pin does not open;
+this list names them all from the pin.
+
+A bump is a hand edit of `.fvmrc`, then `cd mobile && fvm install`
+(`doc/toolbox.md`), then every row below, in the commit that moves the
+pin. In the checks, `<sdk>` is the SDK the build used — `flutter.sdk` in
+`mobile/android/local.properties`, which each Android build rewrites, so
+read it after the first build at the new pin — and `<old>` is the
+version being left. The plugin's greps search
+`<sdk>/packages/flutter_tools/gradle/src/main/` for a name, never a
+file and line, because files move between versions.
+
+| What the bump can change | Where it is explained | What shows it still holds |
+| --- | --- | --- |
+| Flutter's plugin still reads `disable-abi-filtering` by that name, and still asks only whether it exists | [the `abiFilters` trap](#flutters-gradle-plugin-widens-abifilters-and-gradle-takes-the-union) | Early warning: `grep -rn 'PROP_DISABLE_ABI_FILTERING' <sdk>/packages/flutter_tools/gradle/src/main/` prints the constant and the line that reads it. If that line reads the value rather than asking `hasProperty`, the trap's sentence that `false` does not bring the filters back changes in the bump's commit. Proof: the release row's `unzip -Z1 … 'lib/*'` listing (`doc/toolbox.md`) shows `arm64-v8a/` and `x86_64/` only — a constant can stay after nothing reads it |
+| `flutter.minSdkVersion`, the app's floor, has not moved, or every place that states the floor moves with it | the `minSdk` trap below; the Android line of [`doc/prototype.md`](../../../doc/prototype.md) | `grep -rn 'val minSdkVersion:' <sdk>/packages/flutter_tools/gradle/src/main/`. If the floor moved, the trap's heading (and so its anchor), its prose, and `prototype.md`'s line and its link change in the bump's commit |
+| The new Dart satisfies `environment: sdk` in `mobile/pubspec.yaml` and `mobile/packages/keepclone_core/pubspec.yaml`, and `flutter_rust_bridge`'s own constraint; the bridge's version does not move | [`flutter_rust_bridge` is one exact version on three sides](../../../core/doc/architecture/bindings.md#flutter_rust_bridge-is-one-exact-version-on-three-sides); the generator's install row (`doc/toolbox.md`) | `cd mobile && fvm flutter pub get` resolves, the core's package included; the three `cd mobile/packages/keepclone_core && fvm …` lines pass |
+| Regenerating the binding with the new Dart's formatter changes nothing | the generator's `generate` row (`doc/toolbox.md`) | that row's generate line, then `git status`: no generated file changed. The generator strips `.fvmrc`'s trailing newline, so `.fvmrc` is committed as the generator leaves it |
+| `flutter.ndkVersion`, the NDK the app builds with, has not moved, or `ANDROID_NDK_HOME` and `jniLibs/` follow it | the `ndk:` line of the pin table above; the `cargo ndk` rows (`doc/toolbox.md`) | `grep -rn 'val ndkVersion:' <sdk>/packages/flutter_tools/gradle/src/main/`. If it moved: install that NDK, point `ANDROID_NDK_HOME` at it, and run the `cargo ndk` build and clippy rows again |
+| The release build still ends with R8 off: the plugin turns it on, the app turns it off after it | [the R8 trap](#a-flutter-release-build-turns-r8-on-and-r8-deletes-the-verifier) | that trap's `unzip -p … classes.dex \| strings \| grep platformverifier` line on the release APK prints the verifier's classes |
+| Flutter's checks of the Gradle, Android Gradle plugin and Kotlin versions in `mobile/android/`, and its migrations, which rewrite Gradle files on disk printing only `Upgrading <file>` | this list | the release row's build output holds no `Warning: Flutter support for your project's` and no `Error: Your project's` line; `git status --short mobile/android/`, where every migration writes, shows no tracked file changed after the build. The two strings are Flutter's wording and can change with the bump; the `git status` half does not depend on them. Outside `mobile/android/` a bump does change files: `.fvmrc`, and both `pubspec.lock` files, which `pub get` rewrites because Flutter pins some packages exactly; they go into the bump's commit |
+| Facts that pages, tests and settings read in the pinned SDK, and the version they name | each file the check prints | `git grep -lF -e '<old>' -e 'pinned SDK' -e 'pinned Flutter' -- ':!doc/design-notes' ':!frontend'` (a design note records its moment; `frontend/` is frozen): read each cited fact again in `<sdk>`, and write the new version where the file names one |
+| The app still works | the toolbox's gate rows | `cd mobile && fvm flutter analyze`, `cd mobile && fvm flutter test` and `cd mobile && fvm flutter test tool/measure`, then `cd mobile && python3 tool/golden_path_check.py` on a device |
 
 ## Gradle does not drive cargo, and that is the trade
 

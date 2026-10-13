@@ -826,6 +826,25 @@ cd mobile/packages/keepclone_core && fvm flutter analyze
 cd mobile/packages/keepclone_core && fvm dart format .
 ```
 
+### `cd mobile && fvm install`
+
+**Who** both · **Reference**
+[`mobile/doc/architecture/android-build.md`](../mobile/doc/architecture/android-build.md)
+
+Fetches the Flutter that `mobile/.fvmrc` names, once per version, and
+needs the network for that one run; when it is already there it says
+so. Either way it rewrites fvm's own files under `mobile/.fvm/`, which
+are ignored, and no tracked file. A fresh machine runs it before any other `fvm`
+line. A bump of the pin is a hand edit of `.fvmrc`, committed without
+a trailing newline (the generator's row says why), then this line,
+then the list under "A bump of the Flutter pin builds clean and can
+still break the app" on the reference page: most of what a bump breaks
+still builds without an error.
+
+```sh
+cd mobile && fvm install
+```
+
 ### `cd mobile && fvm flutter pub get`
 
 **Who** both · **Reference** [`mobile/CLAUDE.md`](../mobile/CLAUDE.md)
