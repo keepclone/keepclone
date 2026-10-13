@@ -120,6 +120,37 @@ sealing it. A picture sealed before the number was lowered is refused with
 **413** on its upload, for good. A proxy in front has to clear the number
 too (`client_max_body_size` above).
 
+### When the nightly clean-up runs
+
+Once a day, at 04:00 by default, the backend drops what no device needs
+any more: the deleted notes' tombstones every device has already pulled,
+and its record of how far each signed-out or revoked device had pulled
+([tombstone collection](doc/architecture/tombstone-collection.md)).
+It only frees storage; nothing a device does waits for it.
+`keepclone.sync.maintenance-cron` moves it — through Compose,
+`KEEPCLONE_SYNC_MAINTENANCECRON`, passed on the same way:
+
+```shell
+KEEPCLONE_SYNC_MAINTENANCECRON="0 0 2 * * *" docker compose up -d  # at the root
+```
+
+The value is a Spring cron expression: six fields, seconds first, so the
+default is `0 0 4 * * *`. Quote it: it holds spaces and `*`. A
+five-field crontab value such as `0 4 * * *` stops the backend from
+starting at all: it logs `Cron expression must consist of 6 fields` and
+Compose restarts it, again and again. The hour is read on the
+container's clock, which is UTC: nothing in the image or the compose
+file sets a time zone, so 04:00 is 04:00 UTC whatever the host's zone.
+Devices silent for 90 days are signed out at 03:30
+([`doc/architecture/authentication.md`](doc/architecture/authentication.md)),
+so a device signed out today is usually gone by tonight's clean-up;
+running the clean-up before the sign-out delays a collection by a day and
+loses nothing.
+
+The backend logs a line only when the pass did something —
+`collected 2 delivered tombstone(s)`, for one — so a quiet log on a
+server where nothing was deleted does not mean it did not run.
+
 ### A stack of your own
 
 The compose file fixes `name: keepclone`, so the stack above is

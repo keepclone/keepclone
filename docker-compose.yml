@@ -60,6 +60,10 @@ services:
       # Passed only when the shell sets it, for the same reason; unset, the
       # server's own 10MB stands.
       KEEPCLONE_ATTACHMENT_MAX_BLOB_SIZE:
+      # When the nightly clean-up runs (keepclone.sync.maintenance-cron).
+      # Passed only when the shell sets it, for the same reason; unset, the
+      # server's own 04:00 stands.
+      KEEPCLONE_SYNC_MAINTENANCECRON:
     ports:
       - "${BACKEND_PORT:-8080}:8080"
     healthcheck:

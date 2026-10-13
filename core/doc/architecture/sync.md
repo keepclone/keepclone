@@ -1823,23 +1823,16 @@ material. Run them against a stack of your own (`backend/README.md`),
 never the shared one: `doc/toolbox.md` has the row.
 
 **The collected purge needs the backend's maintenance to run while the
-test waits**, and by default it runs at 04:00. The property is
-`keepclone.sync.maintenance-cron`, and the container reads it as
-`KEEPCLONE_SYNC_MAINTENANCECRON`; the compose file does not pass it, so a
-stack of your own gets it from a second compose file of your own beside
-the command, never an edit of the checked-in one:
-
-```yaml
-# maintenance.yml, anywhere outside the repository
-services:
-  backend:
-    environment:
-      KEEPCLONE_SYNC_MAINTENANCECRON: "*/2 * * * * *"
-```
+test waits**, and by default it runs at 04:00. So the stack of your own
+is started with `KEEPCLONE_SYNC_MAINTENANCECRON` set in the shell, which
+the compose file passes on to the backend;
+[`backend/README.md`](../../../backend/README.md#when-the-nightly-clean-up-runs)
+says what the value means:
 
 ```sh
-WEB_PORT=9091 BACKEND_PORT=8091 docker compose -p keepclone-mine \
-    -f docker-compose.yml -f maintenance.yml up --build -d backend
+KEEPCLONE_SYNC_MAINTENANCECRON="*/2 * * * * *" \
+    WEB_PORT=9091 BACKEND_PORT=8091 \
+    docker compose -p keepclone-mine up --build -d
 ```
 
 The backend's log then says `collected N delivered tombstone(s)` every

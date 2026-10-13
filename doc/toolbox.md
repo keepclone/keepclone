@@ -1335,6 +1335,13 @@ sync, auth or attachment slices. Never against the shared stack: a
 branch that edits `V1__init.sql` cannot start on the shared stack's
 database volume.
 
+Start that stack with the server's nightly clean-up running every two
+seconds, `KEEPCLONE_SYNC_MAINTENANCECRON="*/2 * * * * *"` in front of
+its `docker compose … up`
+([`backend/README.md`](../backend/README.md#when-the-nightly-clean-up-runs)).
+One case, a rejoin after a purge whose tombstone was collected, waits a
+minute for that clean-up and fails without it.
+
 ```sh
 cd core && KEEPCLONE_SERVER_URL=http://localhost:8091 \
     cargo test -p keepclone-core --test live_sync --test live_convergence \
