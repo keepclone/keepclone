@@ -179,6 +179,28 @@ impl Run {
     }
 }
 
+/// The line for a pass that found this device's copy of the account's
+/// settings unreadable and set it aside: an error, because it is a fault
+/// on this device, though the pass goes on and the first one that reaches
+/// the server repairs it. Said once, after the pass that set it aside —
+/// on its first step, or on the next record pass's when the opening's
+/// pass did it — and outside every run, since it is no pass's ending.
+/// It says what happened and not when the repair lands, which by then
+/// may be done. It names no setting and no value: the bytes could not
+/// be read, and what replaces them is the account's.
+pub(super) fn settings_set_aside() -> CoreEvent {
+    CoreEvent::Logged {
+        level: LogLevel::Error,
+        line: format!(
+            "{}: this device's copy of the account's settings could not \
+             be read; it was set aside to be fetched again from the \
+             account, and settings changed here that had not synced are \
+             lost",
+            Pass::Notes.name(),
+        ),
+    }
+}
+
 fn passes(count: u32) -> String {
     match count {
         1 => "1 pass".to_owned(),

@@ -2943,14 +2943,33 @@ is the same on every platform (P001), and an event rather than a
 logging facade because a global logger is one no parallel test can
 capture a test at a time.
 
-**A line reads the endings the status reads, and nothing else.** Every
-place a pass's ending is recorded — a record pass, an exit flush that
-reached the server, a transfer, each ending in an outcome or in an
+**A line reads the endings the status reads, and one fault besides.**
+Every place a pass's ending is recorded — a record pass, an exit flush
+that reached the server, a transfer, each ending in an outcome or in an
 error — goes through `SyncState`, which hands the ending to the
 pass's run in `application/pass_log.rs` as it records it. So a new site
 that records an ending cannot skip the log, and the log says nothing
 the status does not count: a cancel, and a flush that asked the server
 nothing, are neither.
+
+**The one line that is not an ending** says that a record pass or a
+flush found this device's copy of the account's settings unreadable
+and set it aside (`core/doc/architecture/sync.md`, "An unreadable
+settings record is set aside and fetched again"). The pass goes on and
+the status counts nothing, since the next pass that reaches the server
+repairs it; but settings changed here and not yet synced are lost, and
+a defect that keeps writing such bytes would otherwise repair itself
+unseen. It is an error, said once, on the step that set the record
+aside (`Account::take_settings_set_aside`), ahead of that pass's
+ending and outside every run. **The opening is the exception**:
+`Account::bootstrap` drives its pass in one call, which may set the
+record aside and replace it before any step is reported, so the line
+comes with the next record pass's first step. That is why it says what
+happened and not when the repair lands:
+
+```text
+Notes sync: this device's copy of the account's settings could not be read; it was set aside to be fetched again from the account, and settings changed here that had not synced are lost
+```
 
 **A run of equal endings is two lines.** Each pass keeps its run — the
 record pass and the flush share one, the transfer has its own, as their
@@ -2997,7 +3016,8 @@ account holding a marked title, body, checklist item and label, and
 checks that no line carries a marker, the server's address or the
 device's token. An error's Display can quote a SQLite or Loro message;
 none of the faults the test drives quotes content, and a variant that
-ever did would log its kind alone.
+ever did would log its kind alone. The settings line is fixed words,
+and `tests/application_unreadable_settings.rs` checks it the same way.
 
 ## What this module does not own
 
@@ -3179,6 +3199,11 @@ tests/application_label_race.rs
                               one label changed on two devices before
                               either has synced: the list, the chips
                               and whether each device is told
+tests/application_unreadable_settings.rs
+                              a settings record whose stored bytes do
+                              not decode: what still works while it
+                              does, how a pass and a flush replace it,
+                              and the one line the log says
 ```
 
 The two permanent failures those last files settle are named after what

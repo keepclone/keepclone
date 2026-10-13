@@ -75,7 +75,9 @@ pub struct RecordRow {
     /// live note, a fork reset it from its checkpoint, and rows pulled
     /// before the checkpoint went with the state they were imported
     /// into. On a record deleted here, the server refused its delete
-    /// over a newer row ([fetch owed], [`RecordRow::is_fetch_owed`]).
+    /// over a newer row ([fetch owed], [`RecordRow::is_fetch_owed`]). On
+    /// the live settings record, its stored bytes do not decode and the
+    /// fetch replaces them (`fetch.rs`, `set_aside_unreadable_settings`).
     pub refetch_due: bool,
     /// A write removed a name from this account record: the next
     /// checkpoint it seals carries the state with nothing behind it, and
@@ -293,7 +295,8 @@ pub fn mark_cut_due(db: &Connection, record_id: &str) -> Result<(), SyncError> {
 }
 
 /// Every record owing a fetch of its rows, in id order: a note a fork
-/// reset, and a record whose delete was refused over a newer row.
+/// reset, a record whose delete was refused over a newer row, and a
+/// settings record set aside because its bytes do not decode.
 pub fn records_to_refetch(db: &Connection) -> Result<Vec<String>, SyncError> {
     let mut statement = db.prepare(
         "SELECT record_id FROM sync_records WHERE refetch_due = 1 \

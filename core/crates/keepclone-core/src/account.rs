@@ -508,6 +508,15 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         self.notes_among(&returned)
     }
 
+    /// Whether a record pass has set the settings record aside since the
+    /// last call: its stored bytes did not decode, so it reads as the
+    /// defaults and is replaced with the account's copy by the next pass
+    /// that reaches the server ([`SyncEngine::take_settings_set_aside`]).
+    /// Once per set-aside, for the person's log.
+    pub fn take_settings_set_aside(&mut self) -> bool {
+        self.engine.take_settings_set_aside()
+    }
+
     /// What the transfer pass that ran last moved, on either of its
     /// answers: one that ended in an error has still committed what it
     /// moved before the error.

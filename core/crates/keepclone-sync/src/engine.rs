@@ -8,7 +8,7 @@ use keepclone_crypto::blob_envelope::is_address;
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_ids::settings_id;
 use keepclone_document::{
-    DocumentError, LoroDocument, MapRecord, Settings, SyncSurface, same_version,
+    DocumentError, LoroDocument, MapRecord, SyncSurface, same_version,
 };
 use keepclone_storage::Storage;
 use keepclone_storage::rusqlite::Connection;
@@ -18,6 +18,7 @@ use crate::apply::Reader;
 use crate::blobs::{self, BlobState, BlobsNotOnDevice, Undelivered};
 use crate::changed_records::{self, NoteChanges};
 use crate::checked::Writing;
+use crate::fetch::{readable_settings, stored_settings};
 use crate::header::RecordType;
 use crate::note_index::{self, HeldNote, Walker};
 use crate::pass::RecordPlan;
@@ -417,7 +418,8 @@ impl<'a> Kept<'a> {
 /// the process: the `seq`s of its own rows still ahead of the cursor,
 /// when storage was last read, when a pass last completed, the records a
 /// shell has open, the notes a fork reset and the records a refused
-/// delete brought back since the shell last asked, whether the log has
+/// delete brought back since the shell last asked, whether a pass set the
+/// settings record aside since then, whether the log has
 /// been read to its end in this session, the addresses a drawing is
 /// waiting on, the addresses whose bytes
 /// arrived and did not hash, and a transfer pass and a record pass each
@@ -447,6 +449,9 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     /// The records a refused delete brought back since the last
     /// [`SyncEngine::take_returned_records`].
     pub(crate) returned_records: BTreeSet<String>,
+    /// A record pass set the settings record aside since the last
+    /// [`SyncEngine::take_settings_set_aside`].
+    pub(crate) settings_set_aside: bool,
     /// A pull has reached the end of the log in this process: what the
     /// full copy waits for (ADR-0014 §8).
     pub(crate) pulled_to_end: bool,
@@ -532,6 +537,7 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             reset_records: BTreeSet::new(),
             received_records: BTreeSet::new(),
             returned_records: BTreeSet::new(),
+            settings_set_aside: false,
             pulled_to_end: false,
             wanted_blobs: BTreeMap::new(),
             stalled_blobs: BTreeMap::new(),
@@ -598,6 +604,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             reset_records: self.reset_records,
             received_records: self.received_records,
             returned_records: self.returned_records,
+            settings_set_aside: self.settings_set_aside,
             pulled_to_end: self.pulled_to_end,
             wanted_blobs: self.wanted_blobs,
             stalled_blobs: self.stalled_blobs,
@@ -643,11 +650,19 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// An account record's map as this device holds it, `None` when it
-    /// holds none or has deleted it.
+    /// holds none or has deleted it. The settings record is also `None`
+    /// while its stored bytes do not decode, until a pass replaces them
+    /// with the account's copy (`fetch.rs`, `readable_settings`).
     pub fn read_map(
         &mut self,
         record_id: &str,
     ) -> Result<Option<MapRecord>, SyncError> {
+        if record_id == self.settings_id {
+            let peer = self.peer;
+            return self
+                .storage
+                .transaction(|db| readable_settings(db, peer, record_id));
+        }
         match self.read(record_id)? {
             None => Ok(None),
             Some(RecordDocument::Map(map)) => Ok(Some(map)),
@@ -1555,21 +1570,16 @@ fn decoded(
 }
 
 /// How long an edit waits: the account's chosen cadence when the settings
-/// record holds one, the host's otherwise.
+/// record holds one this device can read, the host's otherwise.
 pub(crate) fn cadence_millis(
     db: &Connection,
     peer: u64,
     settings_id: &str,
     default_millis: i64,
 ) -> Result<i64, SyncError> {
-    let Some(record) = store::record(db, settings_id)? else {
+    let Some(settings) = stored_settings(db, peer, settings_id)? else {
         return Ok(default_millis);
     };
-    if record.document.is_empty() || record.tombstoned {
-        return Ok(default_millis);
-    }
-    let settings =
-        Settings::over(MapRecord::from_local(peer, &record.document)?);
     Ok(settings
         .chosen_snapshot_cadence_seconds()
         .map_or(default_millis, |seconds| seconds.saturating_mul(1000)))

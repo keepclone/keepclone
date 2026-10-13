@@ -33,6 +33,7 @@ use crate::engine::{
     CheckpointPolicy, Edited, Kept, KeptDocuments, NoteRowDecodes, SyncEngine,
     cadence_millis, merge_edit,
 };
+use crate::fetch::readable_settings;
 use crate::header::RecordType;
 use crate::note_index::{self, Walker};
 use crate::ports::{Clock, Http};
@@ -214,8 +215,12 @@ impl CheckedWrite<'_> {
     }
 
     /// An account record's map as this device holds it; `None` when it
-    /// holds none.
+    /// holds none, and for the settings record while its stored bytes do
+    /// not decode, as [`SyncEngine::read_map`] answers.
     pub fn map(&self, record_id: &str) -> Result<Option<MapRecord>, SyncError> {
+        if record_id == self.writing.settings_id {
+            return readable_settings(self.db, self.writing.peer, record_id);
+        }
         let Some(row) = store::record(self.db, record_id)? else {
             return Ok(None);
         };

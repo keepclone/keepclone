@@ -1,6 +1,7 @@
 //! `records:fetch`: named records read past the cursor. A device binding
 //! to an account reads the settings record and what it points at before
-//! anything else, and a note a fork reset reads every row of it again.
+//! anything else, a note a fork reset reads every row of it again, and so
+//! does a settings record whose stored bytes this device cannot decode.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
@@ -12,11 +13,12 @@ use crate::SyncError;
 use crate::apply::Reader;
 use crate::blobs;
 use crate::engine::{CheckpointPolicy, SyncEngine};
+use crate::header::RecordType;
 use crate::http::{Answer, Exchange};
 use crate::pass::{Out, Pulling, RecordPlan, RecordStep, from_json, to_json};
 use crate::ports::{Clock, Http, Method};
 use crate::status::PassOutcome;
-use crate::store;
+use crate::store::{self, RecordRow};
 use crate::wire::{FETCH_PATH, FetchRequest, PullResponse};
 
 /// Whether a fetch applied what came back, or the call ended the pass.
@@ -53,9 +55,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.sync_pass().await
     }
 
-    /// Asks for the rows of every note a fork reset and of every record
-    /// whose delete was refused, or goes on with the pass when none is
-    /// owed.
+    /// Asks for the rows of every note a fork reset, of every record
+    /// whose delete was refused and of a settings record set aside, or
+    /// goes on with the pass when none is owed.
     pub(crate) fn refetch(
         &mut self,
         plan: RecordPlan,
@@ -114,6 +116,10 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// or no row at all, means another device's delete was taken first:
     /// the record stays gone, named nowhere, and its pictures' deletes
     /// are owed.
+    ///
+    /// **A settings record set aside is replaced the same way**: forgotten
+    /// in this transaction, and what the account holds of it applied onto
+    /// nothing ([`replace_set_aside_settings`]).
     fn fetched(
         &mut self,
         answer: Answer,
@@ -139,6 +145,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let resets = &mut self.reset_records;
         let (rows, records) = self.storage.transaction(|db| {
             let returning = forget_refused_deletes(db, owed)?;
+            replace_set_aside_settings(
+                db,
+                owed,
+                reader.peer,
+                reader.settings_id,
+            )?;
             let mut none_skipped = BTreeSet::new();
             let mut rows: u32 = 0;
             let mut records = BTreeSet::new();
@@ -167,6 +179,31 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.returned_records.extend(records.iter().cloned());
         self.received_records.extend(records);
         Ok(ControlFlow::Continue(()))
+    }
+
+    /// Sets the settings record aside when its stored document does not
+    /// decode ([`set_aside_unreadable_settings`]), in one transaction, as
+    /// every record pass and exit flush starts: before the quarantine is
+    /// retried, which would import a held row of it onto those bytes.
+    pub(crate) fn set_aside_settings_if_unreadable(
+        &mut self,
+    ) -> Result<(), SyncError> {
+        let peer = self.peer;
+        let settings_id = self.settings_id.clone();
+        let set_aside = self.storage.transaction(|db| {
+            set_aside_unreadable_settings(db, peer, &settings_id)
+        })?;
+        self.settings_set_aside |= set_aside;
+        Ok(())
+    }
+
+    /// Whether a record pass has set the settings record aside since the
+    /// last call: once, on the pass that found its bytes unreadable, and
+    /// not again while it waits for the fetch that replaces it. What the
+    /// person's log says of it; kept in memory, as the records a fork
+    /// reset are.
+    pub fn take_settings_set_aside(&mut self) -> bool {
+        std::mem::take(&mut self.settings_set_aside)
     }
 
     fn is_fresh(&mut self) -> Result<bool, SyncError> {
@@ -234,18 +271,211 @@ fn mark_fetched(
     Ok(())
 }
 
-/// The settings record as the account holds it, when this device has it.
+/// The settings record as the account holds it, when this device has it
+/// and can read it ([`readable_settings`]).
 pub(crate) fn stored_settings(
-    db: &keepclone_storage::rusqlite::Connection,
+    db: &Connection,
     peer: u64,
     settings_id: &str,
 ) -> Result<Option<Settings>, SyncError> {
+    Ok(readable_settings(db, peer, settings_id)?.map(Settings::over))
+}
+
+/// The settings record's map as this device holds it: `None` when it
+/// holds none, has deleted it, or holds bytes that do not decode. Every
+/// read of the settings goes through here — the cadence, the account
+/// records a pass keeps, the facade's reads and a command's check — so
+/// none of them answers differently from another.
+///
+/// **Bytes that do not decode read as no record**, not as an error. The
+/// stored document is one this device wrote or merged (a pulled row that
+/// does not apply is held, ADR-0024), so nothing from the server can
+/// repair it in place, and refusing here would refuse every edit, every
+/// view and every pass for good. The next pass sets the record aside and
+/// replaces it with the account's copy
+/// ([`set_aside_unreadable_settings`]). Only the decode is caught: a
+/// storage error reading the row is the device's own fault and
+/// propagates (ADR-0024 §5), and a row stored as a note under the
+/// settings id is [`SyncError::TypeMismatch`], as for any map record.
+pub(crate) fn readable_settings(
+    db: &Connection,
+    peer: u64,
+    settings_id: &str,
+) -> Result<Option<MapRecord>, SyncError> {
     let Some(record) = store::record(db, settings_id)? else {
         return Ok(None);
     };
-    if record.tombstoned || record.document.is_empty() {
+    if record.tombstoned {
         return Ok(None);
     }
-    let map = MapRecord::from_local(peer, &record.document)?;
-    Ok(Some(Settings::over(map)))
+    if !is_map_row(&record) {
+        return Err(SyncError::TypeMismatch);
+    }
+    if record.document.is_empty() {
+        return Ok(None);
+    }
+    Ok(MapRecord::from_local(peer, &record.document).ok())
+}
+
+/// Whether the row is stored as an account record's map, of a type this
+/// build reads: what the settings id has to hold for its bytes to be the
+/// settings at all.
+fn is_map_row(record: &RecordRow) -> bool {
+    RecordType::from_wire(&record.record_type)
+        .is_some_and(|record_type| !record_type.forks())
+}
+
+/// Whether the settings record is set aside: held, not deleted, and owing
+/// the fetch that replaces it. No other way sets `refetch_due` on a live
+/// account record — a fork's reset is a note's — so the flag is the mark.
+pub(crate) fn is_set_aside(record: &RecordRow) -> bool {
+    !record.tombstoned && record.refetch_due
+}
+
+/// Sets the settings record aside when its stored document does not
+/// decode, in the caller's transaction, and answers whether it did now.
+///
+/// The bytes stay as they are, and nothing on this device writes over
+/// them: a write still decodes the stored document and is refused there
+/// (`engine.rs`, `merge_edit`), and a pulled row of the record is left
+/// to the fetch (`apply.rs`). What was owed of the record goes — its
+/// unsealed edit is in the bytes no build reads, and its sealed rows not
+/// yet stored were written against them — as a fork reset drops a note's
+/// (`fork.rs`). The fetch the record now owes is what replaces it
+/// ([`replace_set_aside_settings`]).
+pub(crate) fn set_aside_unreadable_settings(
+    db: &Connection,
+    peer: u64,
+    settings_id: &str,
+) -> Result<bool, SyncError> {
+    let Some(mut record) = store::record(db, settings_id)? else {
+        return Ok(false);
+    };
+    let readable = record.document.is_empty()
+        || MapRecord::from_local(peer, &record.document).is_ok();
+    let settled = record.tombstoned || record.refetch_due;
+    if settled || !is_map_row(&record) || readable {
+        return Ok(false);
+    }
+    store::forget_rows_of(db, settings_id)?;
+    record.refetch_due = true;
+    record.due_at = None;
+    store::save_record(db, &record)?;
+    Ok(true)
+}
+
+/// A settings record set aside whose bytes still do not decode is
+/// forgotten before what the fetch brought of it applies: its rows then
+/// apply onto nothing, as a fresh device's first fetch applies them, and
+/// a fetch that brought none leaves no record, as on a device that never
+/// held one. The account's copy holds every change this device's peer
+/// stored there, so the next write here continues after them.
+fn replace_set_aside_settings(
+    db: &Connection,
+    owed: &[String],
+    peer: u64,
+    settings_id: &str,
+) -> Result<(), SyncError> {
+    if !owed.iter().any(|record_id| record_id == settings_id) {
+        return Ok(());
+    }
+    let Some(record) = store::record(db, settings_id)? else {
+        return Ok(());
+    };
+    if !is_set_aside(&record)
+        || MapRecord::from_local(peer, &record.document).is_ok()
+    {
+        return Ok(());
+    }
+    store::forget_record(db, settings_id)
+}
+
+/// The fallback's edge, where a test can hand it a database that fails
+/// to read and a row no decode reads.
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use keepclone_storage::Storage;
+
+    use super::*;
+
+    const PEER: u64 = 7;
+    const SETTINGS: &str = "the-settings-id";
+
+    /// **A storage error is not a record that is not there.** A file the
+    /// device cannot read is its own fault to report (ADR-0024 §5); read
+    /// as no settings, it would seal edits on the wrong cadence and set
+    /// nothing aside. A database without the records table fails every
+    /// read of the row, as a damaged file would.
+    #[test]
+    fn a_storage_error_reading_the_settings_is_not_read_as_no_record() {
+        let db = Connection::open_in_memory().unwrap();
+
+        let read = readable_settings(&db, PEER, SETTINGS);
+        let set_aside = set_aside_unreadable_settings(&db, PEER, SETTINGS);
+
+        assert!(matches!(read, Err(SyncError::Storage(_))));
+        assert!(matches!(set_aside, Err(SyncError::Storage(_))));
+    }
+
+    /// Bytes no build reads answer no record, and set the record aside
+    /// once, keeping the bytes and dropping what it owed.
+    #[test]
+    fn settings_bytes_that_do_not_decode_read_as_no_record() {
+        let mut storage = Storage::open(":memory:").unwrap();
+        storage.migrate().unwrap();
+        let spoiled = vec![0x00, 0xff];
+
+        let (read, first, second, kept) = storage
+            .transaction(|db| {
+                let record = RecordRow {
+                    document: spoiled.clone(),
+                    due_at: Some(1),
+                    ..RecordRow::new(SETTINGS, "settings")
+                };
+                store::save_record(db, &record)?;
+                let read = readable_settings(db, PEER, SETTINGS)?;
+                let first = set_aside_unreadable_settings(db, PEER, SETTINGS)?;
+                let second = set_aside_unreadable_settings(db, PEER, SETTINGS)?;
+                let kept = store::record(db, SETTINGS)?.unwrap();
+                Ok::<_, SyncError>((read.is_none(), first, second, kept))
+            })
+            .unwrap();
+
+        assert!(read);
+        assert!(first);
+        assert!(!second);
+        assert_eq!(kept.document, spoiled);
+        assert!(kept.refetch_due);
+        assert_eq!(kept.due_at, None);
+    }
+
+    /// **A note under the settings id is no settings record.** A pull can
+    /// store one there — a note-typed row of an id this device holds
+    /// nothing of — and every read of it answers the type mismatch, as a
+    /// read of any map record does, rather than the defaults; nor is it set
+    /// aside and fetched again, since its bytes are a note's.
+    #[test]
+    fn a_note_stored_under_the_settings_id_is_still_a_type_mismatch() {
+        let mut storage = Storage::open(":memory:").unwrap();
+        storage.migrate().unwrap();
+
+        let (read, set_aside) = storage
+            .transaction(|db| {
+                let record = RecordRow {
+                    document: vec![0x00, 0xff],
+                    ..RecordRow::new(SETTINGS, "note")
+                };
+                store::save_record(db, &record)?;
+                let read = readable_settings(db, PEER, SETTINGS);
+                let set_aside =
+                    set_aside_unreadable_settings(db, PEER, SETTINGS)?;
+                Ok::<_, SyncError>((read, set_aside))
+            })
+            .unwrap();
+
+        assert!(matches!(read, Err(SyncError::TypeMismatch)));
+        assert!(!set_aside);
+    }
 }

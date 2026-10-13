@@ -15,7 +15,7 @@ use keepclone_sync::{Clock, Http};
 use super::messages::{
     Activity, CoreEvent, LifecycleEvent, PassOutcome, Reply, Schedule, Status,
 };
-use super::pass_log::{Pass, Run, Said};
+use super::pass_log::{self, Pass, Run, Said};
 use super::record::RecordInFlight;
 use super::status::{
     LAST_SUCCESSFUL_SYNC_KEY, activity_of, attempt_failed, went_offline,
@@ -107,6 +107,12 @@ impl SyncState {
     /// first: the first events of the step or flush that ended a pass.
     pub(super) fn take_lines(&mut self) -> Vec<CoreEvent> {
         std::mem::take(&mut self.lines)
+    }
+
+    /// Says that a pass set the settings record aside
+    /// ([`pass_log::settings_set_aside`]), ahead of the pass's ending.
+    pub(super) fn say_settings_set_aside(&mut self) {
+        self.lines.push(pass_log::settings_set_aside());
     }
 
     /// Records how a record pass or a flush that answered ended.
@@ -486,6 +492,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     async fn flush(&mut self) -> Reply {
         self.sync.last_tried_at = Some(self.account.now_millis());
         let flushed = self.account.flush_on_exit().await;
+        self.say_if_settings_set_aside();
         self.flush_pulled();
         match flushed {
             Ok(outcome) => {

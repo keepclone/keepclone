@@ -14,8 +14,8 @@
 //!                            tombstone ends it, and a row still
 //!                            waiting on its history is held
 //! 5 fetch                    every row the server holds of a note a fork
-//!                            reset, and of a record whose delete step 3
-//!                            had refused
+//!                            reset, of a record whose delete step 3 had
+//!                            refused, and of a settings record set aside
 //! 6 keep account records     republish a labels or devices record the
 //!                            settings do not point at; collapse labels
 //!                            sharing a name
@@ -60,6 +60,14 @@
 //! ack still grow with what is owed. The exit flush seals in one step: it
 //! runs inside one command, which holds the core across its network
 //! waits as well.
+//!
+//! **Before step 1, a settings record that does not decode is set
+//! aside**, in every pass and every exit flush: what it owed goes, its
+//! bytes stay, and its fetch is owed, which step 5 sends. Until then a
+//! read answers as for no record, a write is refused, and step 4 leaves
+//! a row of it to that fetch (`fetch.rs`;
+//! `core/doc/architecture/sync.md`, "An unreadable settings record is
+//! set aside and fetched again").
 //!
 //! **The blob deletes go first**, before the pull and the push: on a
 //! full account the room a delete frees has to be free before the
@@ -479,6 +487,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         if let Some(stopped) = self.stopped()? {
             return Ok(RecordStep::Ended(stopped));
         }
+        self.set_aside_settings_if_unreadable()?;
         let plan = RecordPlan {
             pass,
             sealed_at: None,

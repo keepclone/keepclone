@@ -219,6 +219,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         refresh_failed: Option<AccountError>,
         stepped: RecordStepped,
     ) -> Vec<CoreEvent> {
+        self.say_if_settings_set_aside();
         self.report_record_step(before);
         let refresh_failed = refresh_failed.or(stepped.refreshed.err());
         let ended = match stepped.next {
@@ -245,6 +246,14 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             events.push(CoreEvent::PassFinished { command_id, ended });
         }
         events
+    }
+
+    /// The log's line for a settings record the step set aside, when it
+    /// did: the first step of a pass or the flush, before its ending.
+    pub(super) fn say_if_settings_set_aside(&mut self) {
+        if self.account.take_settings_set_aside() {
+            self.sync.say_settings_set_aside();
+        }
     }
 
     /// The activity the step's own work earned: rows it stored on the

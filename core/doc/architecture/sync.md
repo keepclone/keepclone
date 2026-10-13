@@ -171,6 +171,10 @@ hash.
 ```text
 SD  sync_pass
 
+ 0 settings aside     a settings record whose stored bytes do not decode
+                      owes a fetch (step 5), keeps its bytes and loses
+                      what it owed; the exit flush does this too
+                      ([below](#an-unreadable-settings-record-is-set-aside-and-fetched-again))
  1 retry quarantine   oldest first; a record's chain stops at its first
                       row that still does not apply; a released row that
                       waits on history becomes a waiting row, unless it
@@ -203,11 +207,14 @@ SD  sync_pass
                       its record's rejoin mark, and a pull that drains
                       ends each note still marked as a tombstone would,
                       then holds a row still waiting as missing-history;
-                      a row of a record deleted here is dropped
- 5 refetch            records:fetch every note a fork reset, and every
-                      record whose delete was refused: that one is
-                      forgotten and its rows applied as for a record
-                      never held, in one transaction, counted as received
+                      a row of a record deleted here is dropped; a row of
+                      the settings set aside is left to step 5
+ 5 refetch            records:fetch every note a fork reset, every
+                      record whose delete was refused, and the settings
+                      set aside: the last two are forgotten and their
+                      rows applied as for a record never held, in one
+                      transaction; a refused delete's rows count as
+                      received
  6 account records    adopt and republish; a purged id repaired; one
                       active label per name
  7 open records due   every record a shell holds open owes its edit now,
@@ -310,9 +317,12 @@ rather than a transfer.
 
 An edit is scheduled, not sent: a write sets `due_at` to now plus the
 cadence — the settings record's `snapshot_cadence_seconds` when the
-account chose one, else the configured 5 s, restarted by every edit — and
-`close` makes it due now. A write that merges nothing into the stored
-document schedules nothing.
+account chose one and this device can read it, else the configured 5 s,
+restarted by every edit — and `close` makes it due now. A write that
+merges nothing into the stored document schedules nothing. A settings
+record whose stored bytes do not decode reads as one that chose
+nothing, so an edit still lands
+([below](#an-unreadable-settings-record-is-set-aside-and-fetched-again)).
 
 **The checkpoint rule** is `TailAsLargeAsCheckpoint`, one rule for every
 record: a checkpoint once the padded envelopes of the deltas this device
@@ -1538,6 +1548,66 @@ name**: after the same pull, two active labels whose names fold equal
 written `merged:<id>`, by whichever device reads them first — and before
 that, a name found under a purged id is written back to `purged`, one more
 write that removes a name and so one more cut.
+
+## An unreadable settings record is set aside and fetched again
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/fetch.rs
+    - core/crates/keepclone-sync/src/apply.rs
+    - core/crates/keepclone-sync/src/pass.rs
+    - core/crates/keepclone-sync/src/engine.rs
+    - core/crates/keepclone-sync/src/checked.rs
+```
+
+The settings record is read by almost everything: the cadence every
+write reads, the labels behind every view and the editor, a command's
+check, and the pass's step 6. If each decoded the stored document and
+failed on bytes that do not decode, one damaged page would stop every
+edit and every pass for good. Nothing would replace the bytes either: a
+pulled row merges into them, which needs them decoded first, and a
+pulled row that cannot be applied is held (ADR-0024), so the stored
+document is always one this device wrote or merged.
+
+**Every read of the settings goes through `readable_settings`**
+(`fetch.rs`), which answers bytes that do not decode as no record: the
+defaults, no labels pointer, no devices pointer. `SyncEngine::read_map`
+and `CheckedWrite::map` call it for the settings id, so the facade
+needs no case of its own. Only the decode is caught; a storage error
+reading the row propagates (ADR-0024 §5).
+
+**A write gets no fallback.** `merge_edit` still decodes the stored
+document, so a settings write is refused, and so is a label or device
+write that points the settings at its record in the same transaction.
+Writing onto a blank stand-in instead would let this device's peer
+mint change ids the account already holds of it
+([`document.md`](document.md#a-peer-id-is-minted-once-per-device-and-never-leaves-it)),
+and another device would drop the write as a change it already has.
+
+**The repair is the fetch.** Every record pass and exit flush starts by
+setting such a record aside (`set_aside_unreadable_settings`):
+`refetch_due` on the live record, its `due_at` cleared, its outbox,
+held and waiting rows dropped, its bytes kept. A pulled row of it is
+left to the fetch, and the cursor moves past it: the stored
+`refetch_due` is what brings it back (ADR-0024 r1). The fetch (step 5)
+forgets the record in its transaction and applies what the account
+holds onto nothing, as a fresh device's bootstrap does; with no row on
+the account the record stays forgotten, and the next settings write
+creates it. The account's copy holds every change this device's peer
+stored there, so the next write here continues after them.
+
+What it costs: a settings change this device had not stored on the
+account goes, whether still in the bytes or sealed and queued, as a
+fork reset drops a note's queued rows; the person's log says so once,
+after the pass that set the record aside
+([`application-api.md`](application-api.md#the-logs-lines)). Until the
+fetch, the settings read as the defaults — the recovery kit is offered
+again, the cadence is the host's — the labels and device names read as
+none, and a tombstone of a labels or devices record the settings do not
+point at is forgotten without its merge, since which record they point
+at cannot be read. A labels or devices record whose own bytes do not
+decode is not covered by this, and still refuses its readers.
 
 ## The native adapter needs a tokio runtime
 

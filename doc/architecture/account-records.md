@@ -119,6 +119,23 @@ saved and has no way to unmark it, so the map's merge has only `true` to
 converge on, and no concurrent write can reopen a question the user already
 settled.
 
+**A copy this device cannot read costs it the settings, never the notes.**
+Every screen and every edit reads this record — the cadence, the labels
+behind every view, the recovery-kit prompt — so a stored copy whose bytes
+no longer decode (a fault in the stored page, or a defect that wrote what
+it cannot read back) reads as a missing row: the defaults, no labels, no
+device names. Refusing instead would stop the list, every edit and every
+sync on that phone for good, because nothing from the server can be merged
+into bytes that do not decode. A write of the settings is still refused while
+the copy is unreadable, since it would land on those bytes or reuse change
+ids the account already holds. The next sync that reaches the server
+replaces the copy with every row the account holds of the record, as a
+fresh device's first fetch reads it; an account with no row of it leaves
+none. A settings change this device had not synced yet is lost, and the
+person's log says so once — there is no copy of a setting to review, as
+there is of a note. How the engine does it is
+[`core/doc/architecture/sync.md`](../../core/doc/architecture/sync.md#an-unreadable-settings-record-is-set-aside-and-fetched-again).
+
 ### An unpredictable id is not an anonymous one
 
 ```yaml

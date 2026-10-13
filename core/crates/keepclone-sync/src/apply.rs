@@ -3,7 +3,9 @@
 //!
 //! **Nothing is skipped.** The cursor only moves forward, so a row passed
 //! over is a row lost; a row this build cannot apply is kept sealed in
-//! the quarantine and tried again on every pass (ADR-0024). A record with
+//! the quarantine and tried again on every pass (ADR-0024). The one row
+//! passed over is one of a settings record set aside, whose stored fetch
+//! brings it again (`fetch.rs`). A record with
 //! a held row is frozen inbound — a later row of it is held behind it, so
 //! rows apply in the order they were written — and outbound, by the gate;
 //! unless every row it holds is one missing its history, below.
@@ -53,7 +55,7 @@ use crate::records::RecordDocument;
 use crate::status::error_types;
 use crate::store::{self, OutboxRow, QuarantineRow, RecordRow, SealedRow};
 use crate::wire::{PulledRow, RowKind};
-use crate::{account_records, fork, rebuild};
+use crate::{account_records, fetch, fork, rebuild};
 
 /// Why a row was held, and what it turned out to be if it got that far.
 pub(crate) struct Unapplied {
@@ -128,6 +130,13 @@ impl Reader<'_> {
     /// the account agreed; refused, the fetch after it brings every row —
     /// and the row's seq raises nothing, so the server still refuses a
     /// delete that never saw it.
+    ///
+    /// **A row of the settings record set aside is left to its fetch**:
+    /// not imported onto bytes that do not decode, and not held, since
+    /// nothing is wrong with the row. It counts as received, as the work
+    /// another device did. The fetch the record owes is stored, and
+    /// brings this row again with every other the account holds of it
+    /// (`fetch.rs`), so the cursor moving past it loses nothing.
     pub fn apply_pulled(
         &self,
         db: &Connection,
@@ -149,6 +158,9 @@ impl Reader<'_> {
         }
         if store::is_tombstoned(db, &row.record_id)? {
             return Ok(false);
+        }
+        if self.is_set_aside(db, &row.record_id)? {
+            return Ok(true);
         }
         let sealed = SealedRow {
             seq: row.seq,
@@ -183,6 +195,20 @@ impl Reader<'_> {
             Read::Reset => {}
         }
         Ok(true)
+    }
+
+    /// Whether `record_id` is the settings record, set aside for its
+    /// fetch ([`fetch::is_set_aside`]).
+    fn is_set_aside(
+        &self,
+        db: &Connection,
+        record_id: &str,
+    ) -> Result<bool, SyncError> {
+        if record_id != self.settings_id {
+            return Ok(false);
+        }
+        let record = store::record(db, record_id)?;
+        Ok(record.as_ref().is_some_and(fetch::is_set_aside))
     }
 
     /// `row` as the quarantine keeps it, stamped with this build: held
