@@ -378,9 +378,12 @@ the index of what each note says (`note_index`,
 (`blob_deletes.waits_on`), 0010 those waits as rows of their own
 (`blob_delete_waits`, the column dropped,
 [`sync.md`](sync.md#a-notes-delete-is-stored-state-not-a-step-of-the-pass)),
-and 0011 the records written since the readers last asked
+0011 the records written since the readers last asked
 (`changed_records`) with the three triggers that number them
-([below](#a-derived-table-is-invalidated-by-the-database-never-by-its-writers));
+([below](#a-derived-table-is-invalidated-by-the-database-never-by-its-writers)),
+and 0012 the flag on a record a push carried that no answer has spoken
+for (`sync_records.push_unanswered`,
+[`sync.md`](sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains));
 0006 is the first step to use `DROP COLUMN`, which needs SQLite 3.35 at
 run time (the host's bundled build and `sqlite-wasm-rs`'s 3.53.0 both
 carry it); their SQL is here so one `user_version` orders every step,

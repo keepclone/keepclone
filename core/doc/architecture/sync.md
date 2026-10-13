@@ -85,7 +85,7 @@ open, whose header is malformed, whose `type` it does not know, or whose
 
 ## The tables
 
-Steps 0002 to 0011 of `keepclone-storage`'s migration list;
+Steps 0002 to 0012 of `keepclone-storage`'s migration list;
 `src/store.rs` says what every column means, `src/blobs.rs` the
 blob tables', `src/note_index.rs` the index's and
 `src/changed_records.rs` the one that numbers what was written.
@@ -103,7 +103,10 @@ sync_records:    one row per record: its type, its document as local
                  applied_seq, the newest row of the record applied here,
                  and unapplied_seq, the lowest row a delete here forgot
                  unread — what the record's delete names (step 0009;
-                 [below](#a-notes-delete-is-stored-state-not-a-step-of-the-pass))
+                 [below](#a-notes-delete-is-stored-state-not-a-step-of-the-pass));
+                 push_unanswered, a record a push carried that no
+                 answer has spoken for, which the server may hold
+                 (step 0012; [below](#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains))
 sync_outbox:     sealed rows in the order they were sealed: kind,
                  envelope, the version they export through, the
                  pulled_through_seq a checkpoint carries, cuts_history,
@@ -221,7 +224,9 @@ SD  sync_pass
                       rejected-permanently, which only a later edit or
                       the person's retry releases
 10 push               nothing while a note awaits a rejoin's re-read;
-                      otherwise one batch in outbox order; stored rows retired,
+                      otherwise one batch in outbox order, each record in
+                      it flagged push_unanswered until an answer speaks
+                      for it; stored rows retired,
                       refused records held; account_full,
                       pulled_through_seq_behind_checkpoint and
                       record_deleted keep rows queued, the last two
@@ -1281,6 +1286,7 @@ trap:
     - core/crates/keepclone-sync/src/pass.rs
     - core/crates/keepclone-sync/src/push.rs
     - core/crates/keepclone-sync/src/store.rs
+    - core/crates/keepclone-sync/src/http/native.rs
 ```
 
 A device the server signed out holds no cursor there, so a tombstone
@@ -1296,9 +1302,18 @@ is evidence only of a read that reached the end.
 ```text
 SD  a rejoin after a purge whose tombstone was collected
 
+every push, before it goes (one transaction)
+  push_unanswered = 1 on each record it carries
+its answer
+  an ack                      push_unanswered = 0 on each record, in
+                              the transaction that retires the rows
+  any other status but 502    back to 0 on the records this push set;
+  or 504, or no connection    a flag an earlier push set stands
+  none, body lost, 502, 504   left as it is
 rejoin (one transaction)
   cursor 0, last_pull_at none, signed_out forgotten
-  awaiting_reread = 1 on every note with delivered_version, not deleted
+  awaiting_reread = 1 on every note with delivered_version or
+  push_unanswered, not deleted
 pull, page by page (one transaction each)
   every row but a tombstone: awaiting_reread = 0 on its record, BEFORE
   apply_pulled - applied, echoed, held or waiting, the log named it
@@ -1321,24 +1336,67 @@ reached only on an empty page**: the rail (a page that did not move the
 cursor) and a read cut off part-way have not seen what they did not
 reach. **The push guard is the whole push, not a hold**: it is a wait of
 a pass, not a row that could not be sent, and a hold would be reported.
-**Only notes, and only stored ones**: an account record is never judged
-by absence (ADR-0013's 2026-08-12 entry, ADR-0027 §3), and a note made
-here or a copy a fork made has no `delivered_version` and is this
-device's to send. **The mark lives in its own column**, written and read
-only by the four `store.rs` functions that name it: `RecordRow` does not
-carry it, so `save_record`'s upsert neither sets nor clears it, and
-`forget_record` takes it with the row — which is also why a tombstone the
-re-read still delivers ends the note once: the tombstone forgets it, mark
-and all, before the drain looks.
+**Only notes, and only those the server may hold**: an account record is
+never judged by absence (ADR-0013's 2026-08-12 entry, ADR-0027 §3), and a
+note made here, or a copy a fork made, that no push has carried without
+an answer is this device's to send. **The mark lives in its own
+column**, written and read only by the four `store.rs` functions that
+name it: `RecordRow` does not carry it, so `save_record`'s upsert
+neither sets nor clears it, and `forget_record` takes it with the row —
+which is also why a tombstone the re-read still delivers ends the note
+once: the tombstone forgets it, mark and all, before the drain looks.
 
-A note whose ack was lost before the sign-out has no `delivered_version`
-though the server stored it, so it is not marked and pushes. A re-read
-that names none of the stored notes ends every one of them: forgotten,
-or a copy where this device owes an edit and the note is not in its
-trash. The log cannot tell an account whose notes were all purged from
-a server that lost the account's rows, and the second is the one
-[`doc/recovery.md`](../../../doc/recovery.md) warns of: a rejoin takes
-the log it reads as the truth.
+**A push sent without an answer counts as stored.** A note made here
+whose first push the server stored, with the answer lost before the
+sign-out, has no `delivered_version`: the same row as a note never
+sent. The server's replay check is the `client_change_id` on the stored
+row, so once the purge takes the row and maintenance the tombstone, the
+server cannot tell a replay from a first push either, and stores it
+under the old id. So every push flags its records `push_unanswered`
+before it goes, in a transaction of its own — a process that ends with
+the push out leaves the flag — and the rejoin marks a flagged note as
+it marks a stored one. Unnamed by the drained re-read, it ends as any
+purged note with an edit owed: a copy under a new id with the
+`deleted_elsewhere` notice, never the old id again. The flag, like the
+mark, has functions of its own in `store.rs` and is not on `RecordRow`.
+
+**Which answer clears the flag** is the line between "the server said"
+and "it may have stored it", and what it said is about the push it
+answers. An ack clears the flag of every record in the batch, in the
+transaction that retires what it stored: the batch carries each
+record's queued rows again, an earlier unanswered push's included, and
+the server answers a replay with the seq it stored, so a stored note
+never has neither the flag nor `delivered_version`. Any other status —
+4xx, and the 5xx the backend sends before or instead of storing (500,
+503, 507), but not 502 and 504, which a proxy sends when it lost the
+backend's answer — says only that this push was not stored, so it puts
+back the flags this push set and no others. A 503 or a 401 on the exit
+flush, which pushes without pulling, after an unanswered push would
+otherwise clear the earlier push's flag with no echo of its stored row
+first, and bring the deleted note back. **A push that made no
+connection** — `Unreachable::NotConnected`, which the native adapter
+returns for reqwest's connect errors: refused, no route, TLS failed,
+the connect bound expired — does the same: the server never saw it.
+Without that, a phone offline for months would turn every note its exit
+flush tried to send into a copy with a notice after a rejoin. The
+headers bound expiring mid-connect is `BeforeHeaders`, so "may be
+stored".
+
+**The cost is a false notice.** A note whose push never reached the
+server, with no answer and no later pass before the sign-out, comes
+back after a rejoin as a copy saying it was deleted elsewhere. Its
+content is intact, and it takes the same rare order of events as the
+case it guards. The sibling with no sign-out — the same lost answer,
+the tombstone still alive, the next pull ending the note as a copy — is
+not this flag's to tell apart: only a tombstone that named the change
+ids it ended could.
+
+A re-read that names none of the notes the server may hold ends every
+one of them: forgotten, or a copy where this device owes an edit and
+the note is not in its trash. The log cannot tell an account whose
+notes were all purged from a server that lost the account's rows, and
+the second is the one [`doc/recovery.md`](../../../doc/recovery.md)
+warns of: a rejoin takes the log it reads as the truth.
 
 ## A write that removes a name cuts its record's history
 
@@ -1538,6 +1596,10 @@ download after it ends the transfer with an outcome of its own
 ([`attachments.md`](attachments.md#a-failed-upload-ends-the-uploads-not-the-pass-and-the-pass-keeps-its-failure)),
 and a blob delete's ends the record pass the same way
 ([`attachments.md`](attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)).
+Before the headers it also says whether a connection was made at all:
+`NotConnected` ends a pass exactly as `BeforeHeaders` does, and only a
+push reads the difference
+([above](#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains)).
 
 **An upload's bound grows with its bytes.** A fixed 2 minutes is 10 MiB
 at about 85 kB/s: on a slower link such a picture never finishes, and

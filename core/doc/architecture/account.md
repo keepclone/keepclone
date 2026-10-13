@@ -257,9 +257,10 @@ database carries.
 ```yaml
 same account:      the tables stay. The pull position goes back to zero,
                    a signed-out state is forgotten and every note the
-                   account had is marked (`keepclone_sync::rejoin`), so
-                   the log is read again from the start and what it
-                   never names is found deleted.
+                   account had, or may have had, is marked
+                   (`keepclone_sync::rejoin`), so the log is read again
+                   from the start and what it never names is found
+                   deleted.
 another account:   `clear_account_data` drops every table, `meta` with
                    them, and builds the schema again. Nothing is put
                    back, the device id included.
@@ -285,7 +286,11 @@ fork and tombstone machinery answers every record the re-read names.
 What it cannot answer is a note the account deleted for good while the
 device was away, whose tombstone was collected meanwhile: no row names
 it. So the rejoin marks every note the account had, in the transaction
-that puts the cursor back; each page clears the marks of what it names;
+that puts the cursor back — one the server is known to have stored, and
+one made here whose push went out with no answer and no ack since,
+since the server may have stored that too and can no longer tell a
+replay of it from a first push; each page clears the marks of what it
+names;
 the pull that drains ends each note still marked as its tombstone would
 have, an owed edit kept as a copy; and nothing is pushed until then
 ([`sync.md`](sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains)).

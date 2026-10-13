@@ -1,5 +1,5 @@
 //! The sync tables, read and written inside a transaction the caller
-//! holds. The schema is migrations 0002 to 0006, 0008 and 0009 in
+//! holds. The schema is migrations 0002 to 0006, 0008, 0009 and 0012 in
 //! `keepclone-storage`; what every column means is here.
 //!
 //! ```yaml
@@ -16,6 +16,10 @@
 //!                  record owing a cut; a note awaiting the log
 //!                  read again after a rejoin (awaiting_reread, written
 //!                  and read only by the four functions that name it);
+//!                  a record a push carried that no answer has spoken
+//!                  for, which the server may hold (push_unanswered,
+//!                  written only by the two functions that name it and
+//!                  read by those and await_reread);
 //!                  the seq of the newest row of it this device applied
 //!                  (applied_seq) and, once deleted here, the lowest
 //!                  row of it the device held without applying
@@ -273,11 +277,14 @@ pub fn records_to_refetch(db: &Connection) -> Result<Vec<String>, SyncError> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Marks every note the account had when this device was signed out as
-/// awaiting the log read again from the start: stored there
-/// (`delivered_version` set by an import or an ack), and not deleted
-/// here. A note made here and never stored, or a copy a fork made, has
-/// no `delivered_version` and is this device's own to send.
+/// Marks every note the account had, or may have had, when this device
+/// was signed out as awaiting the log read again from the start, unless
+/// it is deleted here. Stored there: `delivered_version` set by an
+/// import or an ack. May have been stored: a push carried it and no
+/// answer said whether the server kept it (`push_unanswered`), which
+/// this device cannot tell from a push that never arrived. A note made
+/// here that no push has carried without an answer, or a copy a fork
+/// made and never stored, is this device's own to send.
 ///
 /// Only the types whose absence is a deletion
 /// ([`RecordType::absence_is_delete`]): notes.
@@ -288,8 +295,50 @@ pub fn await_reread(db: &Connection) -> Result<(), SyncError> {
     for record_type in absent_is_deleted {
         db.execute(
             "UPDATE sync_records SET awaiting_reread = 1 WHERE type = ?1 \
-             AND delivered_version IS NOT NULL AND tombstoned = 0",
+             AND (delivered_version IS NOT NULL OR push_unanswered = 1) \
+             AND tombstoned = 0",
             params![record_type.wire_name()],
+        )?;
+    }
+    Ok(())
+}
+
+/// Flags each of `record_ids` as carried by a push no answer has spoken
+/// for yet, before the push goes out, so a process that ends with it out
+/// leaves the flag. Answers the records this call flagged, leaving out
+/// those an earlier push left flagged: what
+/// [`unflag_unanswered_push`] puts back if the push is answered with
+/// anything but an ack, or never connects.
+pub fn flag_unanswered_push(
+    db: &Connection,
+    record_ids: &[&str],
+) -> Result<Vec<String>, SyncError> {
+    let mut flagged = Vec::new();
+    for record_id in record_ids {
+        let changed = db.execute(
+            "UPDATE sync_records SET push_unanswered = 1 \
+             WHERE record_id = ?1 AND push_unanswered = 0",
+            params![record_id],
+        )?;
+        if changed > 0 {
+            flagged.push((*record_id).to_owned());
+        }
+    }
+    Ok(flagged)
+}
+
+/// An answer spoke for each of `record_ids`: an ack for every record
+/// in its batch, or, for the records that push flagged, a refusal or
+/// no connection. The flag goes.
+pub fn unflag_unanswered_push(
+    db: &Connection,
+    record_ids: &[&str],
+) -> Result<(), SyncError> {
+    for record_id in record_ids {
+        db.execute(
+            "UPDATE sync_records SET push_unanswered = 0 \
+             WHERE record_id = ?1",
+            params![record_id],
         )?;
     }
     Ok(())

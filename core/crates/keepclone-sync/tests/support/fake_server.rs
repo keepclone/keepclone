@@ -424,7 +424,8 @@ impl FakeServer {
         self.0.borrow_mut().page_size = size;
     }
 
-    /// No request gets an answer until this is turned off.
+    /// No request gets an answer until this is turned off: no connection
+    /// is made, as on a device offline.
     pub fn set_unreachable(&self, unreachable: bool) {
         let mut state = self.0.borrow_mut();
         state.unreachable = unreachable;
@@ -455,7 +456,9 @@ impl FakeServer {
         self.0.borrow_mut().storage_read_status = status;
     }
 
-    /// The next push is stored and its answer never arrives.
+    /// The next push is stored and its answer never arrives: the status
+    /// came and the body did not. Not a 5xx, which says the push was not
+    /// stored (`push.rs`).
     pub fn lose_next_push_answer(&self) {
         self.0.borrow_mut().lose_next_push_answer = true;
     }
@@ -616,7 +619,7 @@ impl Http for FakeServer {
             };
         }
         if state.unreachable {
-            return Err(Unreachable::BeforeHeaders);
+            return Err(Unreachable::NotConnected);
         }
         let stalls = path
             .strip_prefix(BLOBS)
@@ -716,7 +719,7 @@ impl Http for FakeServer {
         };
         if path == "/sync/push" && state.lose_next_push_answer {
             state.lose_next_push_answer = false;
-            return Ok(answer(503, json!({"error": "lost"})));
+            return Err(Unreachable::AfterHeaders);
         }
         if a_record_delete && state.lose_next_record_delete_answer {
             state.lose_next_record_delete_answer = false;

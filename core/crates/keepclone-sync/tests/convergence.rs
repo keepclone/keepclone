@@ -136,7 +136,7 @@ fn a_push_whose_answer_was_lost_is_retired_when_its_row_comes_back() {
     account.server.lose_next_push_answer();
 
     let lost = laptop.settle();
-    assert_eq!(lost, PassOutcome::ServerUnavailable { status: 503 });
+    assert_eq!(lost, PassOutcome::Unreachable);
     assert_eq!(laptop.status().queued, 1);
     laptop.pass();
 

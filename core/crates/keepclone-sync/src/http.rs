@@ -229,7 +229,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ) -> Result<ControlFlow<Stop, Response>, SyncError> {
         let response = match answer {
             Ok(response) => response,
-            Err(Unreachable::BeforeHeaders) => {
+            Err(Unreachable::NotConnected | Unreachable::BeforeHeaders) => {
                 let ended = Stop::Ended(PassOutcome::Unreachable);
                 return Ok(ControlFlow::Break(ended));
             }

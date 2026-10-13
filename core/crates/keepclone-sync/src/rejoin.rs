@@ -13,6 +13,17 @@ use crate::store;
 /// the log read again. One transaction, so a rejoin is all of that or
 /// none of it.
 ///
+/// **"Had" includes "may have had".** A note made here whose push went
+/// out and was never answered — the answer lost, the process ended
+/// first — may be stored there, and once the account has deleted it and
+/// collected the tombstone the server cannot tell a replay of that push
+/// from a first one. So it is marked as a stored note is
+/// (`store::await_reread`): if the re-read never names it, it ends as
+/// one, its owed row kept as a copy with the notice rather than stored
+/// again under the deleted id. A push that never connected, or was
+/// answered, adds no such doubt; only an ack takes away the doubt an
+/// earlier unanswered push left.
+///
 /// **The records stay, the outbox stays**, and what this device edited
 /// while it was away is still owed. Reading the log again from zero
 /// closes most of the gap, because the engine merges a row it has

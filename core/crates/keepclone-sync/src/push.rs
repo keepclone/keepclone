@@ -8,7 +8,7 @@ use crate::apply::retire;
 use crate::engine::{CheckpointPolicy, SyncEngine};
 use crate::http::{Answer, Exchange};
 use crate::pass::{Out, Pulling, RecordPlan, RecordStep, from_json, to_json};
-use crate::ports::{Clock, Http, Method, Request};
+use crate::ports::{Clock, Http, Method, Request, Unreachable};
 use crate::seal::Checkpoints;
 use crate::status::{AccountState, HoldReason, error_types};
 use crate::store::{self, OutboxRow};
@@ -188,6 +188,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// Sends `queued` as one batch; the pass waits for its ack.
+    ///
+    /// **Each record in it is flagged before it goes**, in a transaction
+    /// of its own: from here until an answer speaks for the batch the
+    /// server may hold it, and a rejoin has to judge it as a note the
+    /// account had (`store::await_reread`, `rejoin.rs`). Set before the
+    /// send, so a process that ends with the push out leaves the flag.
     fn deliver(
         &mut self,
         plan: RecordPlan,
@@ -195,20 +201,36 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         delivery: Delivery,
     ) -> Result<RecordStep, SyncError> {
         let body = to_json(&push_request(&queued))?;
+        let carried = records_of(&queued);
+        let flagged = self
+            .storage
+            .transaction(|db| store::flag_unanswered_push(db, &carried))?;
         let request = self.record_request(Method::Post, PUSH_PATH, body);
-        Ok(self.park_record(plan, Out::Push { queued, delivery }, request))
+        let out = Out::Push {
+            queued,
+            flagged,
+            delivery,
+        };
+        Ok(self.park_record(plan, out, request))
     }
 
     /// A batch's ack: what it stored retired, what it refused held or
     /// kept, and the storage read a full account's refusal asks for.
+    /// `flagged` is what `deliver` flagged for this push.
     pub(crate) fn push_answered(
         &mut self,
         plan: RecordPlan,
         queued: &[OutboxRow],
+        flagged: &[String],
         delivery: Delivery,
         answer: Answer,
     ) -> Result<RecordStep, SyncError> {
-        let answer = match self.record_answer_of(answer)? {
+        let heard = Heard::of(&answer);
+        let exchange = self.record_answer_of(answer);
+        if !matches!(exchange, Ok(Exchange::Answered(_))) {
+            self.account_for_the_answer(heard, flagged)?;
+        }
+        let answer = match exchange? {
             Exchange::Answered(answer) => answer,
             Exchange::Ended(ended) => return Ok(RecordStep::Ended(ended)),
             Exchange::Refused(_) => {
@@ -247,6 +269,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// is out would be refused by that trashing, and the note would come
     /// back once. Any other ack raises nothing here; the pull that skips
     /// those rows does, for a record not deleted.
+    ///
+    /// The ack speaks for every record in the batch, an earlier
+    /// unanswered push of it included: the batch carries the record's
+    /// queued rows again, and the server answers a replay with the seq
+    /// it stored. So their flags go, in the transaction that retires what
+    /// it stored: never a moment with neither the flag nor
+    /// `delivered_version` on a stored note.
     fn record_ack(
         &mut self,
         queued: &[OutboxRow],
@@ -255,6 +284,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ) -> Result<(), SyncError> {
         let own_sequences = &mut self.own_sequences;
         self.storage.transaction(|db| {
+            store::unflag_unanswered_push(db, &records_of(queued))?;
             let mut cursor = store::cursor(db)?;
             let contiguous = matches!(
                 (ack.first_seq, ack.last_seq),
@@ -301,6 +331,26 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             }
             Ok(())
         })
+    }
+
+    /// The flags of a push that came back without an ack. A status says
+    /// the server did not store this push, and no connection says it
+    /// never saw it: either way the flags this push set go back. Neither
+    /// says anything of an earlier push left unanswered — this one may
+    /// carry no row of it, or be refused before the server reads it — so
+    /// a flag that push set stands. With no status at all, every flag
+    /// stays: the server may have stored this push too.
+    fn account_for_the_answer(
+        &mut self,
+        heard: Heard,
+        flagged: &[String],
+    ) -> Result<(), SyncError> {
+        if heard == Heard::MaybeStored {
+            return Ok(());
+        }
+        let unflagged: Vec<&str> = flagged.iter().map(String::as_str).collect();
+        self.storage
+            .transaction(|db| store::unflag_unanswered_push(db, &unflagged))
     }
 
     pub(crate) fn account_state(&mut self) -> Result<AccountState, SyncError> {
@@ -441,6 +491,51 @@ impl Refusals {
         }
         refusals
     }
+}
+
+/// What a push's answer says about whether the server stored it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Heard {
+    /// The answer says: any status but 502 and 504 — every 2xx and 4xx,
+    /// and the 5xx the backend sends before or instead of storing (500,
+    /// 503, 507) — or no connection made, so the server never saw it.
+    Said,
+    /// The server may have stored it and nothing said so: no status, or
+    /// a body lost after one, or a gateway's 502 or 504, which is what a
+    /// proxy answers when it lost the backend's own answer.
+    MaybeStored,
+}
+
+/// The statuses a gateway answers in place of a backend it lost: the
+/// push may have been stored behind them.
+const ANSWER_LOST_BY_A_GATEWAY: [u16; 2] = [502, 504];
+
+impl Heard {
+    fn of(answer: &Answer) -> Self {
+        match answer {
+            Err(Unreachable::NotConnected) => Self::Said,
+            Err(Unreachable::BeforeHeaders | Unreachable::AfterHeaders) => {
+                Self::MaybeStored
+            }
+            Ok(response)
+                if ANSWER_LOST_BY_A_GATEWAY.contains(&response.status) =>
+            {
+                Self::MaybeStored
+            }
+            Ok(_) => Self::Said,
+        }
+    }
+}
+
+/// Each record a batch carries a row of, once, in the batch's order.
+fn records_of(queued: &[OutboxRow]) -> Vec<&str> {
+    let mut records: Vec<&str> = Vec::new();
+    for row in queued {
+        if !records.contains(&row.record_id.as_str()) {
+            records.push(&row.record_id);
+        }
+    }
+    records
 }
 
 fn push_request(queued: &[OutboxRow]) -> PushRequest<'_> {

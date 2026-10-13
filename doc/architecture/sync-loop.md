@@ -362,7 +362,11 @@ tombstone would have, keeping an owed edit as a note of its own
 pushed while a note is marked, so an owed edit never reaches the server
 under an id the account deleted. A re-read cut off part-way resumes from
 its saved position like any pull; only an account's notes are judged, and
-only those the account stored. The core's trap
+only those the account may hold: those it is known to have stored, and
+those this device sent in a push no answer ever spoke for, which it may
+have stored without this device hearing. A note this device made and
+never sent, or sent and was answered for, is its own to push. The
+core's trap
 ([`sync.md`](../../core/doc/architecture/sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains))
 has the sequence.
 

@@ -52,6 +52,14 @@ impl NativeHttp {
     /// Sends and reads, each phase in its bound: the headers phase
     /// covers the connection and, on an upload, every byte sent; a
     /// download's body is read as it arrives, each read in its bound.
+    ///
+    /// **A connect error is [`Unreachable::NotConnected`]**: reqwest
+    /// says so of a connection that never formed — refused, no route, a
+    /// TLS handshake that failed, the connect bound expired — and a push
+    /// reads it as a request the server never saw. Any other failure
+    /// before the headers, the headers bound expiring mid-connect
+    /// included, is [`Unreachable::BeforeHeaders`]: "may have been read"
+    /// is the safe side of that line.
     async fn exchange(
         &self,
         request: Request,
@@ -59,9 +67,14 @@ impl NativeHttp {
         let headers =
             self.bounds.headers_for(request.carries, request.body.len());
         let body_bound = self.bounds.body_for(request.carries);
-        let answer = bounded(headers, self.builder(request).send())
-            .await
-            .ok_or(Unreachable::BeforeHeaders)?;
+        let sent = tokio::time::timeout(headers, self.builder(request).send());
+        let answer = match sent.await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(error)) if error.is_connect() => {
+                return Err(Unreachable::NotConnected);
+            }
+            Ok(Err(_)) | Err(_) => return Err(Unreachable::BeforeHeaders),
+        };
         let status = answer.status().as_u16();
         let body = read_body(body_bound, answer)
             .await

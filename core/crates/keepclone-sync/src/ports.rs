@@ -189,10 +189,19 @@ pub struct Response {
 /// Which side of the headers it failed on is the one thing a caller can
 /// act on: a body that stalled reached a server that answered, so the
 /// failure is about what was asked for; no headers is about the route.
+/// No connection at all says one thing more — the server cannot have
+/// read the request — which only a push acts on (`push.rs`); every
+/// other caller reads [`Unreachable::NotConnected`] as it reads
+/// [`Unreachable::BeforeHeaders`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unreachable {
-    /// No status came back: no route, a refused connection, a bound
-    /// that expired before the headers.
+    /// No connection was made: no route, a refused connection, a TLS
+    /// handshake that failed, the connect bound expired. Nothing of the
+    /// request reached the server.
+    NotConnected,
+    /// No status came back from a connection that was made, or may have
+    /// been: a bound that expired before the headers. The server may
+    /// have read the request and acted on it.
     BeforeHeaders,
     /// The status and headers came back and the body did not: cut off,
     /// or stalled past its bound.

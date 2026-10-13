@@ -228,6 +228,13 @@ const MIGRATIONS: &[&str] = &[
         INSERT INTO changed_records (record_id, type) \
             VALUES (old.record_id, old.type); \
     END",
+    // 0012: a record a push carried that no answer has spoken for yet
+    // (keepclone-sync's store.rs says what the column means): the server
+    // may have stored it, so a rejoin owes it a verdict as it owes one to
+    // a note the server is known to hold. A file at step 11 kept no
+    // account of its pushes, so none is flagged.
+    "ALTER TABLE sync_records \
+        ADD COLUMN push_unanswered INTEGER NOT NULL DEFAULT 0",
 ];
 
 /// The version a freshly migrated file carries.

@@ -171,8 +171,11 @@ pub(crate) enum Out {
     Refetch { ids: Vec<String> },
     /// The storage read a push on a full account makes before it sends.
     RoomRead { checkpoints: Checkpoints },
+    /// A batch, and the records it flagged as carried by a push no
+    /// answer has spoken for (`push.rs`).
     Push {
         queued: Vec<OutboxRow>,
+        flagged: Vec<String>,
         delivery: Delivery,
     },
     /// The storage read a push's `account_full` asks for.
@@ -277,8 +280,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 
     /// Forgets the record pass in flight. What its steps committed stays,
     /// what it had not reached stays owed — a batch whose ack is dropped
-    /// is sent again under the same change ids — and its call's answer,
-    /// when it comes, finds nothing to step.
+    /// is sent again under the same change ids, its records flagged as
+    /// perhaps stored — and its call's answer, when it comes, finds
+    /// nothing to step.
     pub fn record_cancel(&mut self) {
         self.record = None;
     }
@@ -368,9 +372,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             Out::RoomRead { checkpoints } => {
                 self.room_answered(plan, checkpoints, answer)
             }
-            Out::Push { queued, delivery } => {
-                self.push_answered(plan, &queued, delivery, answer)
-            }
+            Out::Push {
+                queued,
+                flagged,
+                delivery,
+            } => self.push_answered(plan, &queued, &flagged, delivery, answer),
             Out::FullRead { asked, delivery } => {
                 self.storage_answered(answer)?;
                 self.delivered(plan, asked, delivery)

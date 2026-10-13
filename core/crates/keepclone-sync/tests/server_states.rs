@@ -83,7 +83,7 @@ fn an_edit_sealed_during_a_failing_push_stays_queued() {
 
     let outcome = laptop.pass();
 
-    assert_eq!(outcome, PassOutcome::ServerUnavailable { status: 503 });
+    assert_eq!(outcome, PassOutcome::Unreachable);
     assert_eq!(laptop.status().queued, 1);
 }
 

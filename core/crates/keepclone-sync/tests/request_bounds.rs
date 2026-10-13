@@ -2,8 +2,9 @@
 //! server that accepts and never answers, one that reads an upload
 //! late, one that reads it a little at a time, one that sends its
 //! headers and stalls the body, one that sends a picture slowly and
-//! keeps moving or stops, one whose accept queue is full; and a whole
-//! pass over the adapter pointed at the silent one. The kernel's
+//! keeps moving or stops, one whose accept queue is full, a port nothing
+//! listens on, one that answers a TLS handshake in plain text; and a
+//! whole pass over the adapter pointed at the silent one. The kernel's
 //! limit on unacknowledged bytes is seen only where the adapter sets
 //! it: on Android, Linux and Fuchsia.
 #![allow(clippy::unwrap_used)]
@@ -478,9 +479,54 @@ async fn an_upload_to_a_route_that_never_connects_ends_within_the_connect_bound(
         timed_send(request(&url, Method::Put, vec![7u8; 16], Carries::Upload))
             .await;
 
-    assert_eq!(answer, Err(Unreachable::BeforeHeaders));
+    assert_eq!(answer, Err(Unreachable::NotConnected));
     assert!(took < Duration::from_secs(2), "took {took:?}");
     drop((listener, queued));
+}
+
+/// Nothing listens on the port, so the host refuses the connection: the
+/// server never saw the request, which a push reads differently from a
+/// server that accepted and then said nothing
+/// ([`a_server_that_never_answers_is_unreachable_within_the_bound`]).
+#[tokio::test]
+async fn a_refused_connection_is_one_never_made() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let url = format!("http://{address}");
+
+    let (answer, _) = timed_send(request(
+        &url,
+        Method::Post,
+        vec![7u8; 16],
+        Carries::Nothing,
+    ))
+    .await;
+
+    assert_eq!(answer, Err(Unreachable::NotConnected));
+}
+
+/// The host answers in plain text where a TLS handshake was asked for:
+/// the connection never forms, so the request never went out.
+#[tokio::test]
+async fn a_failed_tls_handshake_is_a_connection_never_made() {
+    let url = server(|mut socket| async move {
+        let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n";
+        socket.write_all(answer).await.unwrap();
+        tokio::time::sleep(GIVE_UP).await;
+    })
+    .await
+    .replace("http://", "https://");
+
+    let (answer, _) = timed_send(request(
+        &url,
+        Method::Post,
+        vec![7u8; 16],
+        Carries::Nothing,
+    ))
+    .await;
+
+    assert_eq!(answer, Err(Unreachable::NotConnected));
 }
 
 #[tokio::test]

@@ -93,7 +93,14 @@ a push under the id would reach the server unrefused, which is the case
 this paragraph began with; but a tombstone is collected only past every
 enrolled device's cursor, so the device still owing that edit is one that
 was signed out, and a rejoined device pushes nothing until its re-read
-has found the purge.
+has found the purge. The re-read judges every note the server may hold,
+not only those it is known to: a note this device made, whose push went
+out and was never answered, may have been stored, and once the purge
+and the collection have taken both the row and the tombstone the server
+cannot tell a replay of that push from a first one. Such a note comes
+back as a copy under a new id when the re-read never names it; the cost
+is a copy with a notice that is not true, for a push that in fact never
+arrived.
 
 ## A nearby timestamp is not the timestamp
 
