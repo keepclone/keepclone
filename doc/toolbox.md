@@ -1503,9 +1503,52 @@ time to find.
   `uptime`; the golden path checks the load itself and prints it with
   every failure (its row below). Wait for the load to fall and run
   again.
-- **Gboard floats while a hardware keyboard is in use**, so a "keyboard
-  open" frame shows no inset. Dock it under Gboard → Physical keyboard →
-  Show on-screen keyboard, and take such frames with taps only.
+- **Gboard either floats or docks, and only a cold boot was seen to dock
+  it.** Floating, it draws a toolbar or a whole keyboard over the app
+  and gives the app no inset, so a "keyboard open" frame lays out as if
+  the keyboard were shut — a layout no phone has. Nothing in reach
+  docked a floating Gboard: not
+  `adb -s <serial> shell settings put secure show_ime_with_hard_keyboard 1`,
+  not Gboard → Physical keyboard → "Show on-screen keyboard", not the
+  toolbar menu's item of the same name, not dragging the keyboard to the
+  bottom edge, not Gboard's Resize. After a cold boot (the bullet after
+  next) it came up docked with the setting at 0. It stayed docked
+  through `adb -s <serial> shell input text` and `input keyevent`; what
+  floats it again was not found. Setting `hw.keyboard=no` in the AVD's
+  `config.ini` was not tried here. Read which state it is in before a
+  frame: docked, the keyboard spans the width and the app's bottom bar
+  sits above it, and
+  `adb -s <serial> shell dumpsys window windows | grep -A16 'InputMethod}:'`
+  shows `mGivenContentInsets` with a top smaller than the window's
+  height. A frame taken right after tapping a field can miss a keyboard
+  the dump already reports. Leave the setting at 0, the value the golden
+  path and the other steps were written against.
+- **The emulator's Gboard never composes, docked or floating.**
+  `adb shell input text` does not pass through the keyboard's keys, so
+  a check of what the keyboard does types with
+  `adb -s <serial> shell input tap <x> <y>` on a key whose place is read
+  off a frame. A word typed that way, with the suggestion strip showing
+  it, still leaves `mComposingTextStart=-1`
+  (`adb -s <serial> shell dumpsys input_method | grep mComposingTextStart`).
+  So a check of anything composing — the underline, an input restart —
+  needs a phone: that is the editor's by-hand gate in
+  [`editor.md`
+  ](../mobile/doc/architecture/editor.md#a-write-keeps-the-keyboards-composition-where-its-characters-stand).
+- **A cold boot empties `adb reverse` and leaves the launcher in front.**
+  After `emulator -avd <avd> -no-snapshot-load`,
+  `adb -s <serial> reverse --list` prints nothing and the launcher is
+  the resumed activity, so the app reaches no stack and a frame shows
+  the home screen. Wait for `adb -s <serial> shell getprop
+  sys.boot_completed` to print 1. Then lay the reverse again for the
+  port the device joined at, with
+  `adb -s <serial> reverse tcp:8080 tcp:8080`, and read it back with
+  `reverse --list`. Start the app with
+  `adb -s <serial> shell am start -W -n dev.keepclone.keepclone/.MainActivity`.
+  Before the first frame, check that
+  `adb -s <serial> shell dumpsys activity activities | grep topResumedActivity`
+  names it. A headless boot also leaves the user locked
+  ([`android-build.md`
+  ](../mobile/doc/architecture/android-build.md#a-headless-emulator-boots-with-the-user-locked-and-hides-every-app)).
 
 ### `cd mobile && python3 tool/golden_path_check.py`
 
