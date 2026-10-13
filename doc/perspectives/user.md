@@ -4,8 +4,7 @@
 
 Someone who moved their notes from Google Keep and keeps them on a
 phone, often offline, sometimes with a second device. They want the
-app to be predictable: the same action gives the same result, and
-nothing happens that they did not ask for. They want to see how
+app to have nice, clear, fast UX. They want to see how
 things sit: whether a note is synced, waiting or stuck, and why. They
 lose trust when a note goes missing, comes back after a delete, or
 changes without them asking. An error that tells them what to do is a
