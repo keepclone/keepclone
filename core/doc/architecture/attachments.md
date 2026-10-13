@@ -223,7 +223,8 @@ a failure: unreachable, a 5xx, any status but 200, or a 200 whose body
           number: nothing written, the read still owed, and the pass
           goes on to its uploads
 pending:  a picture already sealed is not judged again against a lower
-          number. The server's 413 stays the only thing that marks one
+          number. A 413, the server's or a proxy's in front of it,
+          stays the only thing that marks one
 ```
 
 **The read goes around the classifier every other call goes through.**
@@ -427,7 +428,8 @@ too_large: phone A's photo is refused as too large (413). A says "Too
            large for this server" on its tile and holds nothing off
            itself. Rare: A refuses an oversized photo before it is
            written into the note, so a 413 needs the server's limit
-           lowered below what A last read
+           lowered below what A last read, or a proxy in front whose
+           body limit is below it
 on_B:      phone B pulls the note, is answered 404 for the photo for
            ever, and reads "Your changes are on the server. Some
            pictures are not on this device yet." with the note listed,
@@ -595,7 +597,10 @@ What each answer to an upload does:
                   pass sends it again and nothing clears the mark: the
                   person removes or replaces the picture. With the cap
                   read before the seal, a 413 means the server lowered
-                  its number after the picture was sealed
+                  its number after the picture was sealed, or a reverse
+                  proxy in front has a body limit below that number: its
+                  413 marks the picture the same, though the server never
+                  saw the bytes (backend/README.md, "Bounding one blob")
 410 blob_deleted: the debt goes and the address is remembered deleted.
                   The bytes stay until the edit that removed the picture
                   arrives, and the free takes them (§6)

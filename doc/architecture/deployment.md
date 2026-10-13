@@ -139,9 +139,13 @@ which is the message to read the right way round the first time.
 
 ## Both proxy layouts work
 
-`KEEPCLONE_WEB_URL` and the server address a device is given are all a
-reverse proxy needs; nothing in the backend's image knows which layout
-it is behind.
+`KEEPCLONE_WEB_URL`, the server address a device is given and a body
+limit above the per-blob cap are all a reverse proxy needs; nothing in
+the backend's image knows which layout it is behind. The body limit is
+the one a phone cannot check: a proxy below the cap refuses pictures
+the server would take
+([`backend/README.md`](../../backend/README.md#bounding-one-blob),
+"Bounding one blob", has the setting and what a phone shows).
 
 **Two subdomains.** `api.example.com` to the backend port, and the
 browser's client on `notes.example.com` once it exists; set

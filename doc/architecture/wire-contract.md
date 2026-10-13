@@ -235,8 +235,10 @@ rather than by `Content-Length`, and published as `max_blob_bytes` on
 `GET /server/info`, in bytes of the sealed blob. A 413 on the same bytes
 never turns into a 201, so the device reads the number before it uploads
 and refuses a picture over it before sealing it; a 413 then means the
-number was lowered after the picture was sealed. A server that names no
-`max_blob_bytes` is read as 10 MiB.
+number was lowered after the picture was sealed, or that a reverse proxy
+in front has a body limit below the number and answered for the server
+([`backend/README.md`](../../backend/README.md#bounding-one-blob)). A
+server that names no `max_blob_bytes` is read as 10 MiB.
 
 **Deleting is an act, and a deleted address stays refused**
 ([ADR-0014](../adr/0014-attachments-as-content-addressed-blobs.md) §5). The

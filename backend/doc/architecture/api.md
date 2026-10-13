@@ -309,8 +309,12 @@ blob, straight from `AttachmentProperties.maxBlobSize`. The same bytes are
 refused on every attempt, so a client that learnt the cap from a 413 would
 learn it by losing a picture; reading it from the anonymous answer lets the
 client refuse the picture before sealing it, and a 413 is left for a cap an
-operator lowered after the picture was sealed. The 413 body names no number:
-the answer that teaches it is the one read before any upload.
+operator lowered after the picture was sealed, or for a reverse proxy in
+front whose body limit is below the cap: that 413 is the proxy's, and the
+request never reaches this server
+([`backend/README.md`](../../README.md#bounding-one-blob)). The server's
+413 body names no number: the answer that teaches it is the one read
+before any upload.
 
 **Deleting is an act, and the server carries it out blind.**
 `DELETE /attachment/blobs/{hash}` answers **204** every time: for a stored

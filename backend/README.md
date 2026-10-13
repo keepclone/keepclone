@@ -56,9 +56,9 @@ server {
     listen 443 ssl;
     # ssl_certificate, ssl_certificate_key ...
 
-    # nginx refuses bodies over 1m by default, and that 413 would reach a
-    # device as "this attachment will never be accepted". Clear the
-    # per-blob cap (keepclone.attachment.max-blob-size) with room to spare.
+    # nginx refuses bodies over 1m by default. 11m is for the default
+    # per-blob cap of 10 MB, with room to spare; it has to move with
+    # KEEPCLONE_ATTACHMENT_MAX_BLOB_SIZE ("Bounding one blob" below).
     client_max_body_size 11m;
 
     location / {
@@ -117,8 +117,25 @@ KEEPCLONE_ATTACHMENT_MAX_BLOB_SIZE=500KB docker compose up -d   # at the root
 The server publishes the number on `/server/info` as `max_blob_bytes`, and
 a device reads it once per launch and refuses a picture over it before
 sealing it. A picture sealed before the number was lowered is refused with
-**413** on its upload, for good. A proxy in front has to clear the number
-too (`client_max_body_size` above).
+**413** on its upload, for good.
+
+A reverse proxy in front has to let a body over the cap through,
+whatever the cap is set to: raise its body limit with the cap, with
+room to spare (for nginx, `client_max_body_size` in the sample above).
+The phone checks a picture against the server's number and cannot see
+the proxy's. A picture between the two is refused by the proxy, and
+the request never reaches the server. One of two things follows on the
+phone. If the proxy answers 413, the phone marks the picture too large
+for this server, for good. If the proxy drops the connection instead,
+the phone sends the picture again on every sync, and every picture
+attached after it on that phone waits until the proxy lets that one
+through. The server logs nothing of this; the proxy's log shows it
+(nginx: `client intended to send too large body`).
+
+Raising the proxy's limit afterwards releases no picture already
+marked. The person deletes it from its note and attaches it again from
+the original; a photo taken with the app's camera may have no copy
+outside the app.
 
 ### When the nightly clean-up runs
 
