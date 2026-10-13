@@ -146,15 +146,15 @@ void main() {
       );
     });
 
-    test('two neighbours no longer in order name the card after the '
-        'previous one instead', () {
+    test('two neighbours no longer in order are named as the person saw '
+        'them', () {
       final move = _dragOf(
         'f',
         target: 1,
       ).moveAcross(seen: _section, now: ['e', 'd', 'f', 'g', 'h']);
 
       check(move).equals(
-        const CardMove(noteId: 'f', previousNoteId: 'd', nextNoteId: 'g'),
+        const CardMove(noteId: 'f', previousNoteId: 'd', nextNoteId: 'e'),
       );
     });
   });

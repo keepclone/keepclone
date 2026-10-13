@@ -620,12 +620,16 @@ trap:
     - mobile/lib/notes/list/layout/masonry_layout.dart
 ```
 
-`MoveNote` writes the rank between the ranks of the two notes it is
-given, and **does not check that they are in order.** Pinned and Others
-are two runs of one rank order, so the last pinned card's rank says
-nothing about the first other card's: named as the `previous` of a card
-dropped at the head of Others, it gives a rank that is not between the
-two, and the card lands somewhere nobody dropped it.
+`MoveNote` places the note against the two notes it is given, in the
+account's one manual order: **between them when they ascend, right
+after the previous when they do not**
+(`core/doc/architecture/application-api.md`, "A MoveNote whose
+neighbours do not ascend lands after the previous"). Pinned and Others
+are two runs of that one order, interleaved, so the last pinned card
+bounds nothing in Others: named as the `previous` of a card dropped at
+the head of Others, it puts the card after every other card ranked
+below it, which can be anywhere in Others; the head only when no card
+there is ranked below it.
 
 So a drag works on its own section's ids and nothing else. The
 neighbours are two of them, and `null` at either end of the section —
@@ -636,10 +640,11 @@ are the two the person saw either side of the gap, each replaced by the
 nearest card beyond it that the section still holds at the drop: a card
 that left is skipped and never named, a drop on the card's own slot
 sends nothing, and a card that itself left sends nothing
-(`CardDrag.moveAcross`). If the two kept are out of order in the section
-now, the next becomes the card after the previous there; a pair that a
-card arriving between them made non-adjacent is still sent as it is,
-since the core ranks between the two whatever lies between them. Reading
+(`CardDrag.moveAcross`). Two kept that the redraw put out of order are
+sent as the person saw them: the core lands the note right after the
+previous, where it was dropped. A pair that a card arriving between
+them made non-adjacent is sent as it is too, since the core ranks
+between the two whatever lies between them. Reading
 the drop's position as an index into the changed section instead lands
 it one slot off for every card that left before it. The pointer is read
 against the section's own layout only: over the other section, or its

@@ -69,10 +69,13 @@ What follows from that is easy to get wrong, and each is checked:
   only statement of a view's length.
 - **The list never scans, filters or sorts what it holds.** A changed
   range is answered by asking the core again.
-- **A drop names neighbours from its own section.** The core ranks
-  between the two it is given without checking their order, so a
-  neighbour from across the pinned boundary would land the card where
-  nobody dropped it; a drag never pins or unpins either.
+- **A drop names neighbours from its own section.** The core places
+  the note in the account's one order, between the two it is given or
+  right after the previous when they do not ascend
+  (`core/doc/architecture/application-api.md`). Pinned and Others
+  interleave in that order, so a neighbour from across the pinned
+  boundary can land the card where nobody dropped it; a drag never
+  pins or unpins either.
 
 - **A batch is one command.** `ActOnNotes` over the selected ids and
   `EmptyTrash` over the whole trash; the core says which notes took it

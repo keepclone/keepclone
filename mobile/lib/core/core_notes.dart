@@ -101,8 +101,10 @@ extension CoreNotes on CoreClient {
     },
   );
 
-  /// Puts the note between its two neighbours, named by id. The shell
-  /// holds no rank; the core reads what those two carry (ADR-0015).
+  /// Puts the note against its two neighbours, named by id: between
+  /// them when they ascend, right after the previous when they do not
+  /// (`core/doc/architecture/application-api.md`). The shell holds no
+  /// rank; the core reads what those two carry (ADR-0015).
   Future<void> moveNote({
     required String noteId,
     String? previousNoteId,

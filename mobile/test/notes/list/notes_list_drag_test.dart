@@ -824,6 +824,51 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    testWidgets('a card dropped between two neighbours a redraw swapped '
+        'stands right after the previous one the person saw', (tester) async {
+      final keep = _Keep(_others(['d', 'e', 'f', 'g', 'h']));
+      var holdWindows = false;
+      final windows = WithholdingCore(
+        keep.core,
+        withholds: (command) => holdWindows && command is Command_ViewWindow,
+      );
+      final moves = WithholdingCore(
+        windows,
+        withholds: (command) => command is Command_MoveNote,
+      );
+      await _pumpOver(tester, moves);
+      final slots = [
+        for (final id in ['d', 'e', 'f']) _slotOf(tester, id),
+      ];
+      holdWindows = true;
+      // Another device moves e before d: the section is now e d f g h.
+      final e = keep.notes.firstWhere((note) => note.id == 'e');
+      keep.notes
+        ..remove(e)
+        ..insert(0, e);
+      await startRedraw(tester, keep);
+
+      final gesture = await _lift(tester, 'h');
+      await _carryTo(tester, gesture, _upperHalfOf(slots[1]));
+      windows.release();
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      void checkHeldAfterD() {
+        check(_slotOf(tester, 'e').topLeft).equals(slots[0].topLeft);
+        check(_slotOf(tester, 'd').topLeft).equals(slots[1].topLeft);
+        check(_slotOf(tester, 'h').topLeft).equals(slots[2].topLeft);
+      }
+
+      checkHeldAfterD();
+      moves.release();
+      await tester.pumpAndSettle();
+      checkHeldAfterD();
+      check(keep.moves).length.equals(1);
+    });
+
     testWidgets('a dragged card that left the section mid-drag moves '
         'nothing', (tester) async {
       final keep = _Keep(_others(['d', 'e', 'f', 'g', 'h']));

@@ -6,7 +6,9 @@ import 'package:flutter/foundation.dart';
 /// its own section, named by id, `null` at that section's ends.
 ///
 /// The shell names neighbours and nothing else: the core reads what
-/// the two carry and places the note between them (ADR-0015).
+/// the two carry and places the note between them, or right after the
+/// previous when they do not ascend (ADR-0015,
+/// `core/doc/architecture/application-api.md`).
 @immutable
 final class CardMove {
   const CardMove({
@@ -150,9 +152,10 @@ final class CardDrag {
   /// pinned on another device, say. The neighbours are the ones the
   /// person saw either side of the gap, each replaced by the nearest
   /// card beyond it that is still in [now]: a card that left is
-  /// skipped, never named. A drop on the card's own slot, as the person
-  /// saw it, asks for nothing, and so does a note no longer in the
-  /// section.
+  /// skipped, never named. Two kept that are no longer in that order in
+  /// [now] are named as they are: the core lands the note right after
+  /// the previous. A drop on the card's own slot, as the person saw it,
+  /// asks for nothing, and so does a note no longer in the section.
   CardMove? moveAcross({
     required List<String> seen,
     required List<String> now,
@@ -164,7 +167,7 @@ final class CardDrag {
     final kept = {...now}..remove(noteId);
     final previous = _nearest(preview.take(at).toList().reversed, kept);
     final next = _nearest(preview.skip(at + 1), kept);
-    return _inOrder(now, previous, next);
+    return CardMove(noteId: noteId, previousNoteId: previous, nextNoteId: next);
   }
 
   /// The first of [ids] still in [kept], or null when none is.
@@ -175,30 +178,15 @@ final class CardDrag {
     return null;
   }
 
-  /// The move naming [previous] and [next], with the next taken from
-  /// [now] after the previous when the two are no longer in that order
-  /// there: the core does not check the order it is given.
-  CardMove _inOrder(List<String> now, String? previous, String? next) {
-    final others = [
-      for (final id in now)
-        if (id != noteId) id,
-    ];
-    final before = previous == null ? -1 : others.indexOf(previous);
-    final after = next == null ? others.length : others.indexOf(next);
-    return CardMove(
-      noteId: noteId,
-      previousNoteId: previous,
-      nextNoteId: after > before ? next : others.elementAtOrNull(before + 1),
-    );
-  }
-
   /// The move a drop now asks for over [sectionIds], or null when the
   /// drop leaves the note where it was.
   ///
   /// The neighbours come from [sectionIds] and nowhere else, `null` at
-  /// the section's ends. The core does not check that the two it is
-  /// given are in order, so a neighbour from across the pinned boundary
-  /// would place the note somewhere that is not between them
+  /// the section's ends. The core places the note in the account's one
+  /// order: between the two, or right after the previous when they do
+  /// not ascend (`core/doc/architecture/application-api.md`). Pinned
+  /// and Others interleave in that order, so a neighbour from across
+  /// the pinned boundary can land it away from where it was dropped
   /// (`mobile/doc/architecture/notes-list.md`).
   CardMove? moveIn(List<String> sectionIds) {
     if (!moves) return null;
