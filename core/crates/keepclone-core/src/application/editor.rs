@@ -8,10 +8,16 @@
 //! keeps that session alive for the process's life, and a
 //! [`Command::Start`] is the one thing that drops them all.
 //!
+//! A pass step can end a session too, when the note stops reading (a
+//! purge, for one). The facade drops that session's views and carets in
+//! the same step, as a close would; the shell's close that follows finds
+//! nothing left to drop.
+//!
 //! **A session's views outlive it only as numbers never issued again.**
-//! Closing a note, a `Start` and a fork reset each retire every view the
-//! note's log issued, and the next log starts past them all, so a screen
-//! still drawing the note from before is refused whatever it names.
+//! Closing a note, a `Start`, a fork reset and a step that ends the
+//! session each retire every view the note's log issued, and the next
+//! log starts past them all, so a screen still drawing the note from
+//! before is refused whatever it names.
 //!
 //! **Every offset is a count of Unicode scalar values** from the start
 //! of the body, `\n`s included — the unit the document counts in. The
@@ -67,9 +73,10 @@ pub(super) struct Editors {
     /// one would otherwise be kept until the note closes.
     newest_held: BTreeMap<String, u32>,
     /// What each open note has absorbed that the shell has not drawn.
-    /// It goes with the session: `close_note` drops one and
-    /// `close_every_editor` drops them all, each through
-    /// [`Editors::retire`].
+    /// It goes with the session: `close_note` drops one,
+    /// `close_every_editor` drops them all, and the pass step that ends a
+    /// session drops that one's ([`Application::forget_ended_sessions`]),
+    /// each through [`Editors::retire`].
     logs: BTreeMap<String, ViewLog>,
     /// The view every log made from here on starts at: one past the
     /// highest any dropped log reached, 0 until one is dropped.
@@ -101,6 +108,27 @@ impl Editors {
         if let Some(log) = self.logs.remove(note_id) {
             self.floor = self.floor.max(log.view().saturating_add(1));
         }
+    }
+
+    /// Drops what the facade holds for one note's session: every caret,
+    /// held or answered, so no anchor outlives the session, and its log,
+    /// retired.
+    fn forget(&mut self, note_id: &str) {
+        self.held.retain(|_, held| held.note_id != note_id);
+        self.answered.remove(note_id);
+        self.newest_held.remove(note_id);
+        self.retire(note_id);
+    }
+
+    /// Every note the facade holds a log or a caret for.
+    fn note_ids(&self) -> BTreeSet<String> {
+        self.logs
+            .keys()
+            .chain(self.answered.keys())
+            .chain(self.newest_held.keys())
+            .chain(self.held.values().map(|held| &held.note_id))
+            .cloned()
+            .collect()
     }
 
     /// Keeps the anchor and answers the token that spends it.
@@ -190,10 +218,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// every operation was written as it was made. Every view it issued
     /// is retired, so none holds after the note is opened again.
     pub(super) fn close_note(&mut self, note_id: &str) -> Reply {
-        self.editors.held.retain(|_, held| held.note_id != note_id);
-        self.editors.answered.remove(note_id);
-        self.editors.newest_held.remove(note_id);
-        self.editors.retire(note_id);
+        self.editors.forget(note_id);
         match self.account.close_note(note_id) {
             Ok(()) => Reply::Done,
             Err(error) => refused(error, note_id),
@@ -612,6 +637,28 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     pub(super) fn forget_reset_views(&mut self) {
         for note_id in self.account.take_reset_open_notes() {
             self.editors.renew(&note_id);
+        }
+    }
+
+    /// Drops the log and the carets of every note whose session the
+    /// account no longer holds, as a close of it would.
+    ///
+    /// A pass step ends a session the shell did not close when the note
+    /// stops reading — a tombstone, a purge, a fork reset whose row will
+    /// not read — and tells the shell only that the note moved. Its log
+    /// and carets serve no command after that: every editor command is
+    /// refused at the session before it reads either. So they go in the
+    /// step, and the log's views are retired, so none is issued again
+    /// if the note reads once more.
+    ///
+    /// **A sweep, not a list the account hands over**: a log or a caret
+    /// exists only for a note the account held open, so whichever path
+    /// ended the session, it is found here.
+    pub(super) fn forget_ended_sessions(&mut self) {
+        for note_id in self.editors.note_ids() {
+            if !self.account.holds_note_open(&note_id) {
+                self.editors.forget(&note_id);
+            }
         }
     }
 

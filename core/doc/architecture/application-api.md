@@ -1089,7 +1089,8 @@ MarksOn is a read command of its own, not a field on Edited:
 shell can only hand that number back. The token is spent by resolving:
 there is no release command, because a shell would forget to send it and
 the anchor would then live as long as the session. `CloseNote` drops
-every caret of that note.
+every caret of that note, and so does the pass step that ends the
+note's session.
 
 **A hold replaces the note's previous one.** The core keeps one held
 caret per open note, beside the one an edit answered, and neither
@@ -2857,7 +2858,13 @@ tombstone drops its session: a read or an edit after that step answers
 `NoteNotOpen`, and the `OpenNote` a shell sends to recover answers
 `NoSuchNote`. One event, then refusals, and no second event type; the
 last refusal is the one that says the note is gone
-(`tests/application_rows.rs` pins the sequence). A note a fork reset
+(`tests/application_rows.rs` pins the sequence). That step also drops
+what the facade held for the session, as a close does: its view log,
+with every view it issued retired, and its carets, so a `ResolveCaret`
+naming one answers `NoSuchAnchor`. It is one sweep after each step's
+refresh (`Application::forget_ended_sessions`), so whichever path ended
+the session, nothing of it waits on the shell's `CloseNote`, which
+then answers `Done` with nothing left to drop. A note a fork reset
 that will not re-open goes the same way up to the `OpenNote`, which
 answers `Done` on the reset row once it reads, with every view drawn
 before refused (`tests/application_view.rs`).

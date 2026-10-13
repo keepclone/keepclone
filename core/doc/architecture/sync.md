@@ -251,8 +251,8 @@ call, as `bootstrap` drives them inside a join. **Each step ends in the
 open notes' refresh** (`keepclone-core`'s `Account::record_answer`),
 with no wait between the page's transaction and it: a page that
 rewrote an open note is merged into its session, a fork reset reopens
-the session and renews its view log, and a tombstone drops it, before
-the next command is served; a purge the step's pull brought is taken
+the session and renews its view log, and a tombstone drops it with its
+view log and carets, before the next command is served; a purge the step's pull brought is taken
 off the notes it left the label on in the same step.
 
 **The uploads and the downloads are not in it.** They run in

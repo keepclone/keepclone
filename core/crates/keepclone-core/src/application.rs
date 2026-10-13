@@ -341,9 +341,12 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// A step that changed no open note raises none of these, so a shell
     /// is never told to redraw an editor that did not move. A note a fork
     /// reset has its view log renewed here, in the step that reopened it
-    /// and before any operation is served against it.
+    /// and before any operation is served against it; a note whose
+    /// session the step ended has its view log and carets dropped here,
+    /// as a close would drop them.
     fn changed_notes(&mut self, origin: Origin) -> Vec<CoreEvent> {
         self.forget_reset_views();
+        self.forget_ended_sessions();
         self.account
             .take_changed_open_notes()
             .into_iter()

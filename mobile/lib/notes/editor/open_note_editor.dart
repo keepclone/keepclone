@@ -223,7 +223,9 @@ class OpenNoteEditor extends ChangeNotifier {
   /// Nothing is asked about it after that but the one `CloseNote`.
   ///
   /// **Not [_closed]:** that one stops [_closeSession] too, and a note
-  /// that is gone still has its session's view log and anchors to drop.
+  /// that is gone still sends the one close its one open owes. The core
+  /// dropped the session, its view log and its anchors in the step that
+  /// removed the note, so that close drops nothing more.
   var _gone = false;
 
   /// The refusal of this editor's own read that no second read cures,

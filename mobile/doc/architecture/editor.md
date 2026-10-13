@@ -893,8 +893,10 @@ no send gate passes, `refresh` and `readAgain` read nothing. A
 `NoSuchNote` naming another note (a label's, a sheet's) says nothing
 about this one. Gone is a flag of its own and not the one that says the
 screen is finishing, because `leave()` still sends its one `CloseNote`:
-the core drops the session's view log and anchors there, note or no
-note. Leaving a gone note sends only that — a note this screen made is
+it is the screen's one close for its one open. The core has already
+dropped the session, its view log and its anchors in the step that
+removed the note, so that close answers `Done` and drops nothing more.
+Leaving a gone note sends only that — a note this screen made is
 not read and not discarded, since there is nothing left to discard.
 
 **The screen closes rather than locking in place.** A trashed note can
