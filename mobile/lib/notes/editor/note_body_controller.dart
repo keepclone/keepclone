@@ -143,11 +143,10 @@ class NoteBodyController extends TextEditingController {
   ///
   /// Each span's style is resolved against the field's base style —
   /// `styleForRun` starts from it, and the remainder is it — so the
-  /// decoration read here is the one the character is drawn with. A
-  /// heading run and an underline-marked run carry none of the base's
-  /// decoration (`styleForRun` replaces it there), so a ticked row's
-  /// strikethrough survives under the underline in a plain, bold or
-  /// italic run and in the remainder, not in those two.
+  /// decoration read here is the one the character is drawn with. Every
+  /// run keeps the base's decoration, whatever marks or heading it
+  /// carries, so a ticked row's strikethrough stays under the composing
+  /// underline on every character.
   static List<TextSpan> _underlined(List<TextSpan> spans, TextRange region) {
     final drawn = <TextSpan>[];
     var start = 0;
@@ -194,10 +193,19 @@ class NoteBodyController extends TextEditingController {
   }
 }
 
-/// One run's style: the line's heading, then the character's marks.
+/// One run's style over the field's `base`: the line's heading, then
+/// the character's marks.
 ///
-/// Public because the title field paints the same heading scale and the
-/// markup toolbar shows what is on under the caret.
+/// The decoration is the base's, with the run's underline **added** to
+/// it: a ticked row's base carries its strikethrough, and every
+/// character of the row is drawn struck, an underlined word and a
+/// heading line included. The heading's merge brings its size, weight,
+/// spacing, height, family and colour, but not its decoration: the
+/// theme's text styles carry a decoration of none, which a plain merge
+/// would put in place of the strike.
+///
+/// Public so the controller's tests can name the style a run is drawn
+/// with.
 TextStyle? styleForRun(BuildContext context, TextStyle? base, StyledRun run) {
   final text = Theme.of(context).textTheme;
   final heading = switch (run.heading) {
@@ -210,6 +218,13 @@ TextStyle? styleForRun(BuildContext context, TextStyle? base, StyledRun run) {
       .copyWith(
         fontWeight: run.bold ? FontWeight.bold : null,
         fontStyle: run.italic ? FontStyle.italic : null,
-        decoration: run.underline ? TextDecoration.underline : null,
+        decoration: _decorationOf(base, run),
       );
 }
+
+/// The base's decoration with the run's underline added. Null where
+/// the base sets no decoration and the run is not underlined, which
+/// keeps what the merge gave.
+TextDecoration? _decorationOf(TextStyle? base, StyledRun run) => run.underline
+    ? TextDecoration.combine([?base?.decoration, TextDecoration.underline])
+    : base?.decoration;

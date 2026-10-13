@@ -148,8 +148,11 @@ Line lineSaying(
   indented: indented,
 );
 
-Line lineOfSpans(List<Span> spans, {Heading heading = Heading.none}) =>
-    Line(spans: spans, heading: heading, checked: false, indented: false);
+Line lineOfSpans(
+  List<Span> spans, {
+  Heading heading = Heading.none,
+  bool checked = false,
+}) => Line(spans: spans, heading: heading, checked: checked, indented: false);
 
 Span spanSaying(
   String text, {

@@ -432,12 +432,14 @@ framework's version would get wrong here:
   span, and a merge *replaces* a decoration: a composing word in a
   ticked row would lose its strikethrough for as long as it composes.
   The underline is added instead (`TextDecoration.combine`), to the
-  span's own decoration. A plain, bold or italic run and the remainder
-  carry the base style's decoration, so a ticked row keeps its
-  strikethrough there; a heading run and an underline-marked run carry
-  none of it, because `styleForRun` replaces the decoration for those,
-  and a ticked row composing in one shows the underline alone, as it
-  shows no strikethrough there when not composing either.
+  span's own decoration. Every run keeps the base style's decoration,
+  whatever marks or heading it carries, and so does the remainder: a
+  ticked row composing in an underlined word or a heading line shows
+  the strikethrough and the underline on the same characters.
+  `styleForRun` sets the decoration after merging the heading, because
+  the theme's text styles carry a decoration of none and a merge would
+  put it in place of the strike; a run's own underline mark is added
+  to the base's decoration in the same way.
 - **It draws the text in one style.** Calling `super` for the composing
   case loses every mark.
 

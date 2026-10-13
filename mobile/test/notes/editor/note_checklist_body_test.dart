@@ -1978,8 +1978,107 @@ void _theDragFeelsLikeKeep() {
         _drawnWith(tester, 'bread', TextDecoration.lineThrough),
       ).equals('bread');
     });
+
+    testWidgets('in a ticked row, inside an underlined word: every '
+        'character stays struck through', (tester) async {
+      await _pump(tester, _Checklist(_eggsUnderlined(checked: true)));
+
+      await _composesIn(tester, _eggsRow, const TextRange(start: 13, end: 17));
+
+      check(
+        _drawnWith(tester, _eggsRow, TextDecoration.lineThrough),
+      ).equals(_eggsRow);
+      check(
+        _drawnWith(tester, _eggsRow, TextDecoration.underline),
+      ).equals('eggs');
+    });
+
+    testWidgets('in a ticked heading row, ending before the row\'s end: '
+        'every character struck through, the region alone underlined', (
+      tester,
+    ) async {
+      await _pump(tester, _Checklist(_tickedHeading()));
+
+      await _composesIn(tester, _headingRow, const TextRange(start: 0, end: 7));
+
+      check(
+        _drawnWith(tester, _headingRow, TextDecoration.lineThrough),
+      ).equals(_headingRow);
+      check(
+        _drawnWith(tester, _headingRow, TextDecoration.underline),
+      ).equals('Weekend');
+    });
+  });
+
+  group('a ticked row is struck through whatever its marks', () {
+    testWidgets('an underlined word: struck through, and underlined as '
+        'well', (tester) async {
+      await _pump(tester, _Checklist(_eggsUnderlined(checked: true)));
+
+      check(
+        _drawnWith(tester, _eggsRow, TextDecoration.lineThrough),
+      ).equals(_eggsRow);
+      check(
+        _drawnWith(tester, _eggsRow, TextDecoration.underline),
+      ).equals('eggs');
+    });
+
+    testWidgets('unticked, an underlined word is underlined and nothing '
+        'struck through', (tester) async {
+      await _pump(tester, _Checklist(_eggsUnderlined(checked: false)));
+
+      check(
+        _drawnWith(tester, _eggsRow, TextDecoration.underline),
+      ).equals('eggs');
+      check(_drawnWith(tester, _eggsRow, TextDecoration.lineThrough)).isEmpty();
+    });
+
+    testWidgets('a heading line: struck through, at the heading\'s size', (
+      tester,
+    ) async {
+      await _pump(tester, _Checklist(_tickedHeading()));
+
+      final heading = Theme.of(
+        tester.element(find.widgetWithText(TextField, _headingRow)),
+      ).textTheme.headlineSmall!;
+      check(
+        _drawnWith(tester, _headingRow, TextDecoration.lineThrough),
+      ).equals(_headingRow);
+      check(
+        _drawn(tester, _headingRow).map((piece) => piece.$2.fontSize),
+      ).every((size) => size.equals(heading.fontSize));
+    });
   });
 }
+
+/// The row `buy milk and eggs`, its last word underlined.
+const _eggsRow = 'buy milk and eggs';
+
+/// `tea` unticked, then [_eggsRow], ticked as `checked` says.
+Note _eggsUnderlined({required bool checked}) => checklistOf(
+  [
+    lineSaying('tea'),
+    lineOfSpans([
+      spanSaying('buy milk and '),
+      spanSaying('eggs', underline: true),
+    ], checked: checked),
+  ],
+  unchecked: [rowOf(0), if (!checked) rowOf(1)],
+  checked: [if (checked) rowOf(1)],
+);
+
+/// A row whose line is a heading of the first size.
+const _headingRow = 'Weekend plans';
+
+/// `tea` unticked, [_headingRow] ticked.
+Note _tickedHeading() => checklistOf(
+  [
+    lineSaying('tea'),
+    lineSaying(_headingRow, heading: Heading.one, checked: true),
+  ],
+  unchecked: [rowOf(0)],
+  checked: [rowOf(1)],
+);
 
 /// Focuses the row showing `text` and leaves `region` of it composing,
 /// as a soft keyboard leaves the word being typed.
@@ -2000,23 +2099,33 @@ Future<void> _composesIn(
 }
 
 /// The characters of the row showing `text` drawn carrying
-/// `decoration`, in order: what its field paints, each piece's style
-/// resolved against those above.
-String _drawnWith(WidgetTester tester, String text, TextDecoration decoration) {
+/// `decoration`, in order.
+String _drawnWith(
+  WidgetTester tester,
+  String text,
+  TextDecoration decoration,
+) => [
+  for (final (piece, style) in _drawn(tester, text))
+    if (style.decoration?.contains(decoration) ?? false) piece,
+].join();
+
+/// What the field of the row showing `text` paints, piece by piece,
+/// each piece's style resolved against those above.
+List<(String, TextStyle)> _drawn(WidgetTester tester, String text) {
   final field = tester.state<EditableTextState>(
     find.descendant(
       of: find.widgetWithText(TextField, text),
       matching: find.byType(EditableText),
     ),
   );
-  final drawn = StringBuffer();
+  final drawn = <(String, TextStyle)>[];
   void visit(InlineSpan span, TextStyle above) {
     final style = above.merge(span.style);
     if (span is! TextSpan) {
       return;
     }
-    if (style.decoration?.contains(decoration) ?? false) {
-      drawn.write(span.text ?? '');
+    if (span.text case final piece? when piece.isNotEmpty) {
+      drawn.add((piece, style));
     }
     for (final child in span.children ?? const <InlineSpan>[]) {
       visit(child, style);
@@ -2024,7 +2133,7 @@ String _drawnWith(WidgetTester tester, String text, TextDecoration decoration) {
   }
 
   visit(field.buildTextSpan(), const TextStyle());
-  return drawn.toString();
+  return drawn;
 }
 
 /// `milk`, `bread` and `eggs`, named `m`, `b` and `e` wherever a line
