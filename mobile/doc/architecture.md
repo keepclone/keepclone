@@ -200,3 +200,43 @@ by `MediaQuery.paddingOf(context)` and removes that padding for its
 children (`MediaQuery.removePadding`), or a `ListTile` adds the side
 strip a second time. A test holds either by setting
 `tester.view.padding` and checking where the last line is drawn.
+
+## A centred column moves everything in it when it changes height
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/start_screen.dart
+    - mobile/lib/auth/opening_screen.dart
+```
+
+A `Center` puts a column's middle at the screen's middle. When the
+column grows by `d`, its top moves up by `d/2`, and so does every line
+in it. The screens a launch passes before the notes change height
+while a person is looking at them: the line that the keystore is slow
+appears under "Starting…" or "Opening your account…", a stop's sentence
+and its buttons replace them, and Try again brings the first line back.
+Centred, each of those moves the spinner, the words and the buttons.
+Any alignment other than the top moves the top edge the same way, and
+reserving room for the next state does not help, because the sentences
+differ in length.
+
+So the start screen and the opening screen hang their column from the
+top, in the connect screen's shape: `SafeArea > SingleChildScrollView
+(padding 24) > Align(topCenter) > ConstrainedBox(420)`. A line's place
+then depends only on what is above it. The first line — the spinner,
+"Opening your account…" or a stop's sentence — is always at the top,
+and a slow line or a button is added below it without moving anything
+above. The connect screen hangs from the top for the keyboard's sake
+(`architecture/auth.md`, "A centred column moves every control when the
+keyboard opens"); the reason here is the same move, caused by content.
+
+One move is left: on the opening screen, a failed sign-out replaces the
+refusal with "Signing out did not finish. Try again." and keeps both
+buttons, which move by the difference in the sentence's height. It
+comes after a question was answered and a wait, and the control that
+can land under a tap meant for Try again is Sign out, which asks first.
+
+`test/phase_route_test.dart` and `test/auth/opening_screen_test.dart`
+hold it on a phone-sized view, comparing where each line is drawn
+before and after the screen changes.

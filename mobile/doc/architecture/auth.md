@@ -305,7 +305,9 @@ Align(topCenter) > ConstrainedBox(420)`. The scroll offset stays where
 it was when the viewport shrinks, so a control above the keyboard keeps
 its place and one below it is covered, not moved. `SafeArea` because
 the heading starts at the top and would otherwise sit under the status
-bar.
+bar. The start and opening screens take the same shape for the same
+move caused by what they say (`mobile/doc/architecture.md`, "A centred
+column moves everything in it when it changes height").
 
 One move is left, and it is Flutter's own: a focused field the keyboard
 would cover is scrolled just into view. That moves the form only for

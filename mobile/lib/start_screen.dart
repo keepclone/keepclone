@@ -109,6 +109,9 @@ enum StartStop {
 /// Pure presentation: the route owns the attempts, and this draws
 /// [stopped] when there is one, a spinner otherwise — with a second line
 /// once [slow] says a start has already failed and another is coming.
+///
+/// The column hangs from the top, so a line added under the first one
+/// or a stop in its place moves nothing above it.
 class StartScreen extends StatelessWidget {
   const StartScreen({
     required this.stopped,
@@ -131,12 +134,16 @@ class StartScreen extends StatelessWidget {
     final stopped = this.stopped;
     return Scaffold(
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: stopped == null
-                ? _Starting(slow: slow)
-                : _Stopped(stopped: stopped, onTryAgain: onTryAgain),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: stopped == null
+                  ? _Starting(slow: slow)
+                  : _Stopped(stopped: stopped, onTryAgain: onTryAgain),
+            ),
           ),
         ),
       ),

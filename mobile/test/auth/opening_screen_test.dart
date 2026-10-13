@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/opening_screen.dart';
 import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/core/core_client.dart';
 
 import '../support/core_harness.dart';
 import '../support/fake_core_client.dart';
+import '../support/withholding_core.dart';
 
 void main() {
   testWidgets('an enrolled device opens its account on arrival', (
@@ -228,7 +230,98 @@ void main() {
       semantics.dispose();
     });
   });
+
+  group('the screen keeps its lines where they were drawn', () {
+    testWidgets('"Opening your account…" does not move when the slow line '
+        'appears', (tester) async {
+      _aPhone(tester);
+      await _firstFrameOver(tester, _openingAfter(refusals: 99));
+      expect(find.text(_stillTrying), findsNothing);
+      final drawn = tester.getTopLeft(_openingLine);
+
+      await tester.pump();
+
+      expect(find.text(_stillTrying), findsOneWidget);
+      check(tester.getTopLeft(_openingLine)).equals(drawn);
+      await _refusedThreeTimes(tester);
+    });
+
+    testWidgets('a refusal\'s sentence starts where "Opening your account…" '
+        'started', (tester) async {
+      _aPhone(tester);
+      await _firstFrameOver(tester, _openingAfter(refusals: 99));
+      final opening = tester.getTopLeft(_openingLine);
+
+      await _refusedThreeTimes(tester);
+
+      expect(_openingLine, findsNothing);
+      check(tester.getTopLeft(_refusal).dy).equals(opening.dy);
+    });
+
+    testWidgets('after Try again the opening line is back at that place, and '
+        'the same refusal draws its sentence and both buttons where they '
+        'were', (tester) async {
+      _aPhone(tester);
+      final held = WithholdingCore(_openingAfter(refusals: 99));
+      await _firstFrameOver(tester, held.inner, shown: held);
+      final opening = tester.getTopLeft(_openingLine);
+      await _refusedThreeTimes(tester);
+      final drawn = _refusalPositions(tester);
+
+      held.withholds = (command) => command is Command_Open;
+      await tester.tap(find.text('Try again'));
+      await tester.pump();
+
+      check(tester.getTopLeft(_openingLine)).equals(opening);
+      check(opening.dy).equals(drawn['sentence']!.dy);
+      held.release();
+      await tester.pumpAndSettle();
+      check(_opens(held.inner)).equals(4);
+      check(_refusalPositions(tester)).deepEquals(drawn);
+    });
+  });
 }
+
+/// The emulator the device checks run on: 1080 by 2400 pixels at 2.625.
+void _aPhone(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1080, 2400);
+  tester.view.devicePixelRatio = 2.625;
+  addTearDown(tester.view.reset);
+}
+
+/// The screen over [shown], [core] by default, in its first frame: the
+/// first open is sent and not yet answered.
+Future<void> _firstFrameOver(
+  WidgetTester tester,
+  FakeCoreClient core, {
+  CoreClient? shown,
+}) {
+  addTearDown(core.close);
+  return tester.pumpWidget(
+    MaterialApp(
+      home: OpeningScreen(core: shown ?? core, appVersion: '9.9.9'),
+    ),
+  );
+}
+
+/// Lets the two pauses run out, so the third refused open ends on the
+/// sentence and both buttons.
+Future<void> _refusedThreeTimes(WidgetTester tester) async {
+  await tester.pump(const Duration(seconds: 1));
+  await tester.pump(const Duration(seconds: 3));
+  await tester.pumpAndSettle();
+}
+
+final _openingLine = find.text('Opening your account…');
+
+final _refusal = find.textContaining(_keystoreSilent);
+
+/// Where the refusal and its buttons are drawn, by their name.
+Map<String, Offset> _refusalPositions(WidgetTester tester) => {
+  'sentence': tester.getTopLeft(_refusal),
+  'Try again': tester.getTopLeft(find.text('Try again')),
+  'Sign out': tester.getTopLeft(find.text('Sign out')),
+};
 
 /// Whether the button labelled [label] would answer a tap now.
 bool _isEnabled(WidgetTester tester, String label) {

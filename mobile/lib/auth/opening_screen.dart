@@ -24,6 +24,9 @@ import 'widgets/refusal_text.dart';
 ///
 /// A failure is where the screen earns its keep: the reason, and the
 /// two things a person can do about it.
+///
+/// The column hangs from the top, so a line added under the first one
+/// or a refusal in its place moves nothing above it.
 class OpeningScreen extends StatefulWidget {
   const OpeningScreen({
     required this.core,
@@ -200,34 +203,40 @@ class _OpeningScreenState extends State<OpeningScreen> {
     final theme = Theme.of(context);
     final said = _said;
     return Scaffold(
-      body: Center(
-        child: Padding(
+      body: SafeArea(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (said == null)
-                _Opening(slow: _slow)
-              else ...[
-                Text(
-                  said,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.error,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                FilledButton(
-                  onPressed: _busy ? null : _tryAgain,
-                  child: const Text('Try again'),
-                ),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: _busy ? null : _signOut,
-                  child: const Text('Sign out'),
-                ),
-              ],
-            ],
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (said == null)
+                    _Opening(slow: _slow)
+                  else ...[
+                    Text(
+                      said,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.error,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    FilledButton(
+                      onPressed: _busy ? null : _tryAgain,
+                      child: const Text('Try again'),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: _busy ? null : _signOut,
+                      child: const Text('Sign out'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ),

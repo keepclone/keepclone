@@ -930,7 +930,119 @@ void main() {
       check(records.single.message).startsWith('a start was refused');
     });
   });
+
+  group('the start screen keeps its lines where they were drawn', () {
+    testWidgets('the spinner and Starting… do not move when the slow line '
+        'appears', (tester) async {
+      _aPhone(tester);
+      final core = _startingAfter(refusals: 99);
+      addTearDown(core.close);
+      await _pumpStarting(tester, core);
+      expect(find.text(_stillTrying), findsNothing);
+      final drawn = _startingPositions(tester);
+
+      await tester.pump();
+
+      expect(find.text(_stillTrying), findsOneWidget);
+      check(_startingPositions(tester)).deepEquals(drawn);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    for (final (kind, refusing, sentence) in [
+      ('with Try again', () => _startingAfter(refusals: 99), _keystoreSilent),
+      (
+        'with no button',
+        () => _refusingTheStart(CoreUnavailableKind.deviceFull),
+        _deviceFull,
+      ),
+    ]) {
+      testWidgets("a stop's sentence starts where the spinner started, "
+          '$kind', (tester) async {
+        _aPhone(tester);
+        final core = refusing();
+        addTearDown(core.close);
+        await _pumpStarting(tester, core);
+        final spinner = tester.getTopLeft(_spinner);
+
+        await tester.pump(const Duration(seconds: 5));
+
+        expect(_spinner, findsNothing);
+        check(tester.getTopLeft(find.text(sentence)).dy).equals(spinner.dy);
+      });
+    }
+
+    testWidgets('after Try again the spinner is drawn where it was first '
+        'drawn, and where the sentence started', (tester) async {
+      _aPhone(tester);
+      final held = WithholdingCore(_startingAfter(refusals: 99));
+      addTearDown(held.inner.close);
+      await _pumpStarting(tester, held);
+      final first = tester.getTopLeft(_spinner);
+      await tester.pump(const Duration(seconds: 5));
+      final sentence = tester.getTopLeft(find.text(_keystoreSilent));
+
+      held.withholds = (command) => command is Command_Start;
+      await tester.tap(find.text('Try again'));
+      await tester.pump();
+
+      expect(find.text(_keystoreSilent), findsNothing);
+      check(tester.getTopLeft(_spinner)).equals(first);
+      check(tester.getTopLeft(_spinner).dy).equals(sentence.dy);
+      held.release();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('the same stop after Try again draws its sentence and Try '
+        'again where they were', (tester) async {
+      _aPhone(tester);
+      final core = _startingAfter(refusals: 99);
+      addTearDown(core.close);
+      await _pumpStarting(tester, core);
+      await tester.pump(const Duration(seconds: 5));
+      final drawn = _stopPositions(tester);
+
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+
+      check(_starts(core)).equals(4);
+      check(_stopPositions(tester)).deepEquals(drawn);
+    });
+  });
 }
+
+/// The emulator the device checks run on: 1080 by 2400 pixels at 2.625.
+void _aPhone(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1080, 2400);
+  tester.view.devicePixelRatio = 2.625;
+  addTearDown(tester.view.reset);
+}
+
+/// The route over [core], in its first frame: the first start is sent
+/// and not yet answered.
+Future<void> _pumpStarting(WidgetTester tester, CoreClient core) =>
+    tester.pumpWidget(
+      MaterialApp(
+        home: PhaseRoute(
+          core: core,
+          themeChoice: _systemTheme(),
+          onAppLog: _noLog,
+        ),
+      ),
+    );
+
+final _spinner = find.byType(CircularProgressIndicator);
+
+/// Where the starting lines are drawn, by their name.
+Map<String, Offset> _startingPositions(WidgetTester tester) => {
+  'spinner': tester.getTopLeft(_spinner),
+  'Starting…': tester.getTopLeft(find.text('Starting…')),
+};
+
+/// Where the keystore's stop is drawn, by its name.
+Map<String, Offset> _stopPositions(WidgetTester tester) => {
+  'sentence': tester.getTopLeft(find.text(_keystoreSilent)),
+  'Try again': tester.getTopLeft(find.text('Try again')),
+};
 
 /// A core whose first start is answered only when the test says so, and
 /// every other command once the ones sent before it have answered, as
