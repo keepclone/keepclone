@@ -212,10 +212,12 @@ the process id and a counter — `keepclone-core-…`, `keepclone-sync-…`,
 which removes the file, its `-wal` and its `-shm` when the test is
 done, a failing one included. The one exception to the directory is
 the ignored `editor_write_cost` measurement, whose tmpfs arms put their
-`keepclone-sync-…` files in `/dev/shm` whatever `TMPDIR` says. A killed
-run (a Ctrl-C of `cargo test`, a `SIGKILL`, an abort) drops no guard
-and leaves its files in either place, and the prefix says which suite
-left them; those two are where to look when a disk fills.
+`keepclone-sync-…` files in `/dev/shm` whatever `TMPDIR` says. On a
+host without `/dev/shm`, such as macOS, those arms are skipped and
+every file it makes is under `TMPDIR`. A killed run (a Ctrl-C of
+`cargo test`, a `SIGKILL`, an abort) drops no guard and leaves its
+files in either place, and the prefix says which suite left them;
+those two are where to look when a disk fills.
 
 For a count, a baseline or a mutation run, add `--no-fail-fast`: the
 plain run stops at the first failing test binary.
@@ -351,7 +353,12 @@ reaches the server's row limit
 Its byte figures do not depend on the host's load; the device rows move
 by about 1% with the peer id a device draws. The whole run takes three
 to six minutes. It prints and asserts nothing, so it is `#[ignore]`d and
-`--nocapture` is what makes the numbers visible.
+`--nocapture` is what makes the numbers visible. The tmpfs arms run only
+where `/dev/shm` is a directory. On a host without it, such as macOS,
+each test that has them prints a `skipped …` line naming them and
+every other arm runs. No other directory stands in for the tmpfs: on a
+Mac the temporary directory is on the disk, and its figures would read
+as tmpfs ones.
 
 **`--test-threads=1` is not optional.** Run in parallel the cases stall
 each other and every number moves by up to a factor of two — which is

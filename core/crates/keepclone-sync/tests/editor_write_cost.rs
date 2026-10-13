@@ -24,10 +24,31 @@ use support::{Device, FakeServer, ManualClock, TemporaryDatabase};
 
 const TYPING_STEP: u64 = 100;
 
+/// The tmpfs: a file there still goes through the file system and the
+/// write-ahead log, but no commit waits for a device.
+const TMPFS: &str = "/dev/shm";
+
+/// Whether this host has the tmpfs. Linux has it and macOS does not;
+/// without it the tmpfs arms are skipped rather than run elsewhere,
+/// because no other directory means "a file, no device wait" and a disk
+/// figure under a tmpfs label would read as a real tmpfs one.
+fn has_tmpfs() -> bool {
+    Path::new(TMPFS).is_dir()
+}
+
+/// Says which arms were left out and why, on a host without the tmpfs.
+fn print_tmpfs_skipped(arms: &[&str]) {
+    println!(
+        "skipped {}: {TMPFS} is not a directory on this host",
+        arms.join(", ")
+    );
+}
+
 /// A database file on the tmpfs, where a commit's wait for the disk is
-/// gone and what is left is SQLite's own work.
+/// gone and what is left is SQLite's own work. Asked only where
+/// `has_tmpfs` holds: without the directory the open fails.
 fn tmpfs_database() -> TemporaryDatabase {
-    TemporaryDatabase::in_directory(Path::new("/dev/shm"), "keepclone-sync")
+    TemporaryDatabase::in_directory(Path::new(TMPFS), "keepclone-sync")
 }
 
 /// A clock that moves on every reading, so the session's typing step
@@ -197,17 +218,27 @@ fn measure(
 #[ignore = "the measurement: doc/toolbox.md says how to run it"]
 fn what_one_editor_operation_costs() {
     print_pragmas();
-    let readings = vec![
-        measure("200B disk", 200, 1, 200, Disk::File),
-        measure("5KB disk", 5_000, 1, 120, Disk::File),
-        measure("100KB disk", 100_000, 40, 60, Disk::File),
-        measure("200B tmpfs", 200, 1, 200, Disk::Tmpfs),
-        measure("5KB tmpfs", 5_000, 1, 120, Disk::Tmpfs),
-        measure("100KB tmpfs", 100_000, 40, 60, Disk::Tmpfs),
-        measure("200B mem", 200, 1, 200, Disk::Memory),
-        measure("5KB mem", 5_000, 1, 120, Disk::Memory),
-        measure("100KB mem", 100_000, 40, 60, Disk::Memory),
+    let arms = [
+        ("200B disk", 200, 1, 200, Disk::File),
+        ("5KB disk", 5_000, 1, 120, Disk::File),
+        ("100KB disk", 100_000, 40, 60, Disk::File),
+        ("200B tmpfs", 200, 1, 200, Disk::Tmpfs),
+        ("5KB tmpfs", 5_000, 1, 120, Disk::Tmpfs),
+        ("100KB tmpfs", 100_000, 40, 60, Disk::Tmpfs),
+        ("200B mem", 200, 1, 200, Disk::Memory),
+        ("5KB mem", 5_000, 1, 120, Disk::Memory),
+        ("100KB mem", 100_000, 40, 60, Disk::Memory),
     ];
+    let tmpfs = has_tmpfs();
+    let (runnable, skipped): (Vec<_>, Vec<_>) = arms
+        .into_iter()
+        .partition(|&(.., on_disk)| tmpfs || on_disk != Disk::Tmpfs);
+    let readings: Vec<Reading> = runnable
+        .into_iter()
+        .map(|(label, bytes, chunk, strokes, on_disk)| {
+            measure(label, bytes, chunk, strokes, on_disk)
+        })
+        .collect();
     println!(
         "\n{:<12} {:>8} {:>8} {:>8} {:>9} {:>9} {:>8} {:>8} {:>8} {:>8}",
         "note",
@@ -236,6 +267,11 @@ fn what_one_editor_operation_costs() {
             micros(r.export_delta),
             micros(r.merge),
         );
+    }
+    if !skipped.is_empty() {
+        let labels: Vec<&str> =
+            skipped.iter().map(|&(label, ..)| label).collect();
+        print_tmpfs_skipped(&labels);
     }
 }
 
@@ -329,6 +365,10 @@ fn what_emptying_the_log_costs() {
 #[ignore = "the measurement: doc/toolbox.md says how to run it"]
 fn where_the_file_backed_write_note_time_goes() {
     for place in ["disk", "tmpfs"] {
+        if place == "tmpfs" && !has_tmpfs() {
+            print_tmpfs_skipped(&[place]);
+            continue;
+        }
         let server = FakeServer::new();
         let clock = ManualClock::new();
         let ring = Keyring::generate().unwrap();
