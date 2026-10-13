@@ -14,6 +14,11 @@ pub mod api;
 // what it is built out of.
 mod actor;
 mod secrets;
+// The test database guard every crate's tests include, so the actor's
+// tests get the next fix to it rather than drifting on a copy.
+#[cfg(test)]
+#[path = "../../../crates/keepclone-storage/tests/support/temporary_database.rs"]
+mod temporary_database;
 // Attribute overrides merged onto the scanned vocabulary. The stub
 // enums are inhabited by nothing and only their attributes are read,
 // which is what `dead_code` is about here.

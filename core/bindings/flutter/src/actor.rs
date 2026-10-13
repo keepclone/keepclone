@@ -606,7 +606,7 @@ mod tests {
 
     use std::io::{Seek, SeekFrom, Write};
     use std::pin::Pin;
-    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc::Receiver;
     use std::sync::{Arc, Mutex};
     use std::task::Context;
@@ -626,6 +626,7 @@ mod tests {
         CoreUnavailableKind, ShellStoreError, StoreEntry, StoreWrite,
     };
     use crate::secrets::StoreCall;
+    use crate::temporary_database::TemporaryDatabase;
 
     // ---- the loop over a stand-in whose calls the test holds ----------
 
@@ -1293,7 +1294,7 @@ mod tests {
         let database = Database::bound();
         let (sink, holding) = HeldSink::new();
         let actor = Actor::spawn(
-            database.path.clone(),
+            database.path().to_owned(),
             Box::new(sink),
             Box::new(FakeStore::holding_both()),
         )
@@ -1350,7 +1351,7 @@ mod tests {
     fn a_sink_whose_isolate_went_away_does_not_stop_the_next_start() {
         let database = Database::bound();
         let actor = Actor::spawn(
-            database.path.clone(),
+            database.path().to_owned(),
             Box::new(GoneSink),
             Box::new(FakeStore::holding_both()),
         )
@@ -1439,7 +1440,7 @@ mod tests {
 
         let started = start_in(
             &slot,
-            database.path.clone(),
+            database.path().to_owned(),
             Box::new(sink.clone()),
             Box::new(FakeStore::holding_both()),
         );
@@ -1472,7 +1473,7 @@ mod tests {
 
         let started = start_in(
             &slot,
-            elsewhere.path.clone(),
+            elsewhere.path().to_owned(),
             Box::new(second.clone()),
             Box::new(FakeStore::holding_nothing()),
         );
@@ -1481,9 +1482,9 @@ mod tests {
         started.unwrap();
         assert_eq!(reply.unwrap(), Reply::Started);
         assert!(
-            !std::path::Path::new(&elsewhere.path).exists(),
+            !std::path::Path::new(elsewhere.path()).exists(),
             "a re-subscribe opened a database at {}",
-            elsewhere.path
+            elsewhere.path()
         );
         assert_eq!(first.events().len(), 1);
         assert_eq!(
@@ -1572,7 +1573,7 @@ mod tests {
     fn a_database_ahead_of_this_build_is_refused_by_its_own_kind() {
         let database = Database::ahead();
 
-        let refusal = refusal_of_start(database.path.clone());
+        let refusal = refusal_of_start(database.path().to_owned());
 
         assert_eq!(refusal.kind, CoreUnavailableKind::SchemaAhead);
         assert!(refusal.message.contains("999"), "{}", refusal.message);
@@ -1587,7 +1588,7 @@ mod tests {
     /// database: the facade exports no constant for it.
     fn this_builds_schema() -> u32 {
         let database = Database::unopened();
-        let mut storage = Storage::open(&database.path).unwrap();
+        let mut storage = Storage::open(database.path()).unwrap();
         let known = storage.migrate().unwrap();
         storage.close().unwrap();
         known
@@ -1643,7 +1644,7 @@ mod tests {
 
     fn spawn(database: &Database, sink: &Recorder, store: FakeStore) -> Actor {
         Actor::spawn(
-            database.path.clone(),
+            database.path().to_owned(),
             Box::new(sink.clone()),
             Box::new(store),
         )
@@ -1662,13 +1663,13 @@ mod tests {
     /// A database file this test owns, bound to an account so that the
     /// two entries are all a `Start` still needs to settle `Enrolled`.
     struct Database {
-        path: String,
+        file: TemporaryDatabase,
     }
 
     impl Database {
         fn bound() -> Self {
             let database = Self::unopened();
-            let mut storage = Storage::open(&database.path).unwrap();
+            let mut storage = Storage::open(database.path()).unwrap();
             storage.migrate().unwrap();
             storage
                 .meta_set(ACCOUNT_SETTINGS_ID_KEY, "a-settings-record")
@@ -1679,15 +1680,14 @@ mod tests {
 
         /// A path of this test's with no file at it yet.
         fn unopened() -> Self {
-            static NEXT: AtomicU32 = AtomicU32::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "keepclone-actor-{}-{}.sqlite",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
             Self {
-                path: path.to_string_lossy().into_owned(),
+                file: TemporaryDatabase::new("keepclone-actor"),
             }
+        }
+
+        /// Where the database is: what an actor is started on.
+        fn path(&self) -> &str {
+            self.file.path()
         }
 
         /// A database a newer core wrote: `user_version` is the four
@@ -1698,19 +1698,11 @@ mod tests {
             let database = Self::bound();
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
-                .open(&database.path)
+                .open(database.path())
                 .unwrap();
             file.seek(SeekFrom::Start(60)).unwrap();
             file.write_all(&999_u32.to_be_bytes()).unwrap();
             database
-        }
-    }
-
-    impl Drop for Database {
-        fn drop(&mut self) {
-            for suffix in ["", "-wal", "-shm"] {
-                let _ = std::fs::remove_file(format!("{}{suffix}", self.path));
-            }
         }
     }
 
