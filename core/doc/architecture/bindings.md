@@ -490,9 +490,10 @@ current-thread runtime to frb's multi-thread one as any channel does.
 The loop runs on a `LocalSet` over the runtime: it awaits the next
 envelope, awaits the session's `serve`, pushes the events and answers. A
 `SyncPass` or a `TransferPass` answers `Accepted` and leaves a call
-behind (`Session::take_call`); a `Devices`, a `RevokeDevice` or an
-`AttachmentBytes` that has to download answers `Later`, parked on its
-call, and the loop keeps its reply channel by the parked id. The loop
+behind (`Session::take_call`); a `Devices`, a `RevokeDevice`, an
+`AttachmentBytes` that has to download, and a passphrase, recovery kit
+or API key command answer `Later`, parked on their call, and the loop
+keeps each reply channel by the parked id. The loop
 spawns each call with `spawn_local` beside itself and serves the next
 envelope. When a call comes back it posts `Envelope::Arrived` into the
 same inbox, behind whatever was queued first, and the loop hands it to
@@ -573,8 +574,10 @@ the proof; a race that is not seen is not one that is closed.
 bindings a command only once the previous one's reply has completed,
 so the lane's commands cross all three layers in the order they were
 sent. A screen can send without awaiting and count on the order, which
-the editor does on every keystroke. The three commands the core parks
-on a call — `Devices`, `RevokeDevice`, `AttachmentBytes` — are handed
+the editor does on every keystroke. The commands the core parks on a
+call — `Devices`, `RevokeDevice`, `AttachmentBytes` and the eight on
+the passphrase, the repair, the recovery kit and the API keys, which
+`answeredByItsCall` in `lib/core/core_client.dart` names — are handed
 over once the lane before them has answered, and nothing after them
 waits for their reply, which comes when the network does. It has one
 rule: nothing the core does may wait on a
@@ -632,7 +635,7 @@ empty and be refused `NotStarted`. `actor::start` returns only once
 the new sink is installed or the slot is filled, and
 `#[frb(stream_dart_await)]` on `start` makes the Dart call a `Future`
 that answers then (below). `BridgeCoreClient` starts its lane from
-that future, so every command, the three beside the lane included,
+that future, so every command, those beside the lane included,
 reaches the bindings after it. `test/core/core_client_test.dart` holds
 `start()`'s answer and is the check.
 
@@ -707,8 +710,8 @@ No command met that lock in 62 restarts, and the timing leaves no
 room for one in practice, for three reasons:
 
 - **The new isolate sends none.** `BridgeCoreClient` hands the
-  bindings no command before `start()` has answered, the three beside
-  the lane included (above).
+  bindings no command before `start()` has answered, those beside the
+  lane included (above).
 - **The old isolate's commands are past it.** frb spawns a `dispatch`
   on its runtime when Dart calls it (`wrap_async`), and the task takes
   the lock within microseconds. The new `start()` runs only once the

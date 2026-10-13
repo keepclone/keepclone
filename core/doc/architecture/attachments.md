@@ -984,8 +984,8 @@ the first picture arrives in about two pictures' time. Two rather
 than one, so a fast link has the next request out while the last
 body comes, and one stalling picture holds half the downloads rather
 than all of them; chosen, not measured. The passes' calls and the
-other parked commands — the device list, a revocation — are not
-counted and go at once.
+other parked commands — the device list, a revocation, the passphrase
+and API key commands — are not counted and go at once.
 
 ```yaml
 the order:     the ask made last goes next. No ask is withdrawn — a

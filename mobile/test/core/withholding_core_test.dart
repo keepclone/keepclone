@@ -86,21 +86,20 @@ void main() {
   test('nothing waits for an answer beside the order', () async {
     final core = WithholdingCore(
       FakeCoreClient(),
-      withholds: (command) =>
-          command is Command_Devices ||
-          command is Command_RevokeDevice ||
-          command is Command_AttachmentBytes,
+      withholds: answeredByItsCall,
     );
     final answered = _Answered()
       ..watch(core, const Command.devices())
       ..watch(core, const Command.revokeDevice(deviceRowId: 'd'))
       ..watch(core, const Command.attachmentBytes(hash: 'h'))
+      ..watch(core, const Command.passphrase())
+      ..watch(core, const Command.revokeApiKey(keyId: 'k'))
       ..watch(core, const Command.settings());
 
     await _turns();
 
     check(answered.commands).deepEquals([const Command.settings()]);
-    check(core.holding).equals(3);
+    check(core.holding).equals(5);
   });
 
   test(

@@ -2630,8 +2630,9 @@ server's; only the names are the account's, joined on by the id a device
 enrolled under. `RenameDevice` is a record edit and not a call, and it
 cuts the devices record's history so the old name is in no row the
 account keeps. `Devices` and `RevokeDevice` are parked on their calls
-("What this module does not own"): the core serves every other command
-while the list comes back, and the reply follows when it has.
+("What this module does not own"), as the API key commands beside them
+are: the core serves every other command while the list comes back,
+and the reply follows when it has.
 
 **A row carries both ids, because a revoke and a name want different
 ones.** `id` is the account's row id, which is what the server's path
@@ -2977,24 +2978,27 @@ The thread, the mailbox, the reply channel, the `StreamSink` and the
 runtime are the bindings' — one answer per shell, and the worker spike
 showed each of the four is answered there. `serve` is `async` because
 some commands are still held to their end inside themselves: the exit
-flush; the commands on the key material (`SetPassphrase`,
-`RemovePassphrase`, `RestoreKeys`, the API keys), which reach the
-server or the secure store; and the session's `Start`, which reads the
-secure store, the way onto an account (`ServerInfo`, `CreateAccount`,
-`Enrol`, `RestoreKeysAndEnrol`, `Open` with its bootstrap) and
-`SignOut`. The `Http` port carries no `Send` bound, so a `!Send` future
-satisfies it. No executor is linked in: the tests drive it with a bare
+flush; and the session's `Start`, which reads the secure store, the way
+onto an account (`ServerInfo`, `CreateAccount`, `Enrol`,
+`RestoreKeysAndEnrol`, `Open` with its bootstrap) and `SignOut`. The
+`Http` port carries no `Send` bound, so a `!Send` future satisfies it.
+No executor is linked in: the tests drive it with a bare
 `block_on`, the phone's actor thread on a current-thread tokio runtime,
 and a worker with `spawn_local`.
 
 **Nor does it send any call** (`application/calls.rs`). A binding
 sends a command through `serve`, which answers `Now` with the reply or
 `Later` with the command parked on a call: `Devices`, `RevokeDevice`,
-and an `AttachmentBytes` whose bytes are not on this device, have
-nothing to do but wait for the server, so their reply waits at the
-network, not the core. After every command and every
-answer the binding asks `take_call` for each call waiting to go out —
-a record pass's, a transfer pass's, a parked command's; a `'static`
+an `AttachmentBytes` whose bytes are not on this device, and the open
+account's lifecycle commands (`Passphrase`, `SetPassphrase`,
+`RemovePassphrase`, `RestoreKeys`, `RecoveryKit`, `ApiKeys`,
+`MintApiKey`, `RevokeApiKey`) have nothing to do but wait for the
+server, so their reply waits at the network, not the core. `parks` in
+`calls.rs` is the one list of them, which `Session::serve` and
+`Application::serve` both route by: a command it does not name goes to
+`dispatch_now` (below, the trap). After every command and every answer
+the binding asks `take_call` for each call waiting to go out — a
+record pass's, a transfer pass's, a parked command's; a `'static`
 future owning a clone of the `Http` port and the request, nothing of
 the application — sends it beside its loop, and hands what it
 resolves to back through `arrived`, then collects the parked
@@ -3016,6 +3020,72 @@ way. `dispatch` is `serve` for a caller with nothing else to serve
 meanwhile, the tests': it drives a parked command's call to its answer
 in place, a drawing's with no count of what else is out, and leaves a
 pass's calls to `take_call`.
+
+**Setting or removing a passphrase makes two calls**: the read of the
+account's key material, and the write of it rewrapped, parked again
+under a new ticket as a revocation's delete is. A secret the command
+carried waits parked as the `SecretString` it came in and goes in the
+step that opens the material; the keyring that opens is never parked.
+A sign-out between the two calls answers the command `NoAccount` and
+the read's late answer makes no write. A write already sent when the
+account closes may still land on the server: nothing is lost by it,
+since the passphrase just typed or the recovery code opens the account
+either way.
+
+### A command whose work is a call goes in `parks`, never in `dispatch_now`
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/calls.rs
+    - core/crates/keepclone-core/src/application/session.rs
+    - mobile/lib/core/core_client.dart
+```
+
+`Session::serve` and `Application::serve` both route by `parks`, and
+only what it names reaches `park_command`. A new command whose work is
+a call is named in both. Written instead as an arm of `dispatch_now`
+that awaits its call, it gives the same reply, so no test of the reply
+sees anything, and every command behind it waits out the round trip.
+A parked command left out of `parks` is not held: it reaches
+`dispatch_now`, which has no arm for it, and is answered
+`Refused { Internal }` ("dispatched to the wrong half"), which its
+reply tests see.
+
+The shell has the same list: the new command joins `answeredByItsCall`
+too. A command the core parks but the shell keeps in its lane still
+holds every later command in Dart until it answers.
+`tests/session.rs`,
+`an_edit_is_answered_while_a_passphrase_or_key_commands_call_is_out`,
+and `test/core/core_client_test.dart` are the checks.
+
+### What a passphrase's stretch holds
+
+The calls wait at the network, but the Argon2id work between them runs
+on the core's thread, in the step that hands the read's answer back:
+the material is opened with the secret given, and sealed again under
+the new passphrase, each at the settled cost (`doc/encryption.md`). So
+setting the first passphrase stretches once, replacing one twice, and
+removing one once; the repair, the kit and the key commands not at all.
+A command sent meanwhile — the clock's pass, a note opened from the list
+behind — waits for that step and not for the round trips. Moving the
+work off the core's thread would need a thread or a blocking task the
+core does not have (no executor is linked in, and a browser worker has
+no second thread), and the person is on the passphrase screen waiting
+for this same answer, so it stays.
+
+What the step holds the core for, release, median of 3
+(`keystroke_over_a_session.rs`,
+`what_a_command_waits_behind_a_passphrase_change`, `doc/toolbox.md`):
+
+```yaml
+host (x86_64, F152):
+  setting the first one (1 stretch):  94 ms
+  replacing one (2 stretches):       179 ms
+  removing one (1 stretch):           90 ms
+phone (arm64-v8a):  not measured yet; the cargo ndk row of
+  doc/toolbox.md runs the same test on one
+```
 
 ## The tests
 
@@ -3385,8 +3455,10 @@ NoSuchApiKey rather than a silent success:
 src/application/session.rs    Session, the phase read, the transitions,
                               the routing table, the pre-open commands,
                               EnrolmentError -> Failure
-src/application/lifecycle.rs  the open account's lifecycle commands, and
-                              the four AccountError kinds only they meet
+src/application/lifecycle.rs  the open account's lifecycle commands: the
+                              call each parks on, the step each answer
+                              is for, and the four AccountError kinds
+                              only they meet
 tests/session.rs              the phases, the routing, the refusals, the
                               enrolment commands, the secrets claim
 tests/live_session.rs         #[ignore]d: the defaulted constructor

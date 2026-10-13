@@ -26,9 +26,35 @@ abstract interface class CoreClient {
   /// sent**, awaited or not: a screen may send the next before the last
   /// has answered and count on the core having applied the last first.
   /// Over the bridge that order is `BridgeCoreClient`'s to keep, since
-  /// frb does not (`core/doc/architecture/bindings.md`).
+  /// frb does not (`core/doc/architecture/bindings.md`). The commands
+  /// [answeredByItsCall] picks are served in that order and answered
+  /// when their call is.
   Sent send(Command command);
 }
+
+/// Whether the core answers [command] when its call over the network
+/// does, rather than in its turn: the commands whose whole work is a
+/// call, which the core parks there while it serves every other command
+/// (`core/doc/architecture/application-api.md`). A command sent after
+/// one of these may be answered first.
+///
+/// **The shell's one list of them.** `BridgeCoreClient` sends these
+/// beside its ordered lane and the test seam that holds answers holds
+/// them beside its order, so the two cannot name different commands.
+bool answeredByItsCall(Command command) => switch (command) {
+  Command_Devices() ||
+  Command_RevokeDevice() ||
+  Command_AttachmentBytes() ||
+  Command_Passphrase() ||
+  Command_SetPassphrase() ||
+  Command_RemovePassphrase() ||
+  Command_RestoreKeys() ||
+  Command_RecoveryKit() ||
+  Command_ApiKeys() ||
+  Command_MintApiKey() ||
+  Command_RevokeApiKey() => true,
+  _ => false,
+};
 
 /// A command on its way, and the id its events will carry.
 ///

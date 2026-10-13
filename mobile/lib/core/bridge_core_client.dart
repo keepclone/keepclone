@@ -17,10 +17,10 @@ final _logger = Logger('BridgeCoreClient');
 ///
 /// **It hands the bindings one command of its lane at a time**, the next
 /// once the previous one's reply has completed, with a value or an
-/// error; the three commands answered by a call of their own go beside
-/// the lane ([send]). frb
-/// runs each `dispatch` as a task of its own on its async runtime and
-/// two of them race to the actor's mailbox, and their replies race back
+/// error; the commands answered by a call of their own go beside the
+/// lane ([send]). frb runs each `dispatch` as a task of its own on its
+/// async runtime and two of them race to the actor's mailbox, and their
+/// replies race back
 /// (`core/doc/architecture/bindings.md`, "Two `dispatch` calls are not
 /// ordered by frb"); the editor sends every keystroke unawaited and
 /// counts the next one's offsets as if the last had landed. Waiting for
@@ -121,11 +121,12 @@ final class BridgeCoreClient implements CoreClient {
   /// answered. After a refused start it never does, and its reply
   /// throws that refusal.
   ///
-  /// **A command whose work is a call is sent outside the lane**: the
-  /// device list, a revocation, a picture's bytes. The core parks each
-  /// on its call and answers it when the network does, so it waits for
-  /// the commands before it — bytes asked right after an attach still see
-  /// the picture — and nothing after it waits for its answer.
+  /// **A command whose work is a call is sent outside the lane**
+  /// ([answeredByItsCall]): the device list, a revocation, a picture's
+  /// bytes, a passphrase, the recovery kit, an API key. The core parks
+  /// each on its call and answers it when the network does, so it waits
+  /// for the commands before it — bytes asked right after an attach
+  /// still see the picture — and nothing after it waits for its answer.
   ///
   /// **Nothing the core does may wait on a command sent later**, or
   /// both wait for ever. None does: the core calls out only to the
@@ -133,7 +134,7 @@ final class BridgeCoreClient implements CoreClient {
   @override
   Sent send(Command command) {
     final commandId = _lastCommandId = (_lastCommandId + 1) % _idLimit;
-    if (_answeredByItsCall(command)) {
+    if (answeredByItsCall(command)) {
       final reply = _lastAnswered.then((_) => _dispatch(commandId, command));
       return Sent(commandId, reply);
     }
@@ -157,11 +158,4 @@ final class BridgeCoreClient implements CoreClient {
     }
     return _bindings.dispatch(commandId: commandId, command: command);
   }
-
-  static bool _answeredByItsCall(Command command) => switch (command) {
-    Command_Devices() ||
-    Command_RevokeDevice() ||
-    Command_AttachmentBytes() => true,
-    _ => false,
-  };
 }

@@ -3,8 +3,11 @@
 //! work is a call (ADR-0038, "One writer, and what it serialises").
 //!
 //! ```text
+//! parks         which commands are parked: the one list a session
+//!               routes by, so no parked command is driven in place
 //! serve         a command answered Now, or Later: a device list, a
-//!               revocation or a picture's download is parked on its call
+//!               revocation, a picture's download and every lifecycle
+//!               command (`lifecycle.rs`) is parked on its call
 //! take_call     each call waiting to go out, once; 'static, owning a
 //!               clone of the port and its request and nothing of the
 //!               application, so no borrow can be held across the wait.
@@ -36,11 +39,31 @@ use keepclone_sync::{Answer, Clock, Drawings, Http, Request};
 
 use super::devices::device;
 use super::editor::bytes_reply;
+use super::lifecycle::{self, Next, Step};
 use super::messages::{Command, CoreEvent, Failure, Reply};
 use super::{Application, Origin, refusal};
 use crate::account::{AccountError, BytesStart};
 
 static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
+
+/// Whether [`Application::serve`] parks the command on a call: the
+/// commands whose whole work is the network.
+///
+/// **One list, read by both entry points**, `Session::serve` and
+/// [`Application::serve`]. A command whose work is a call goes here and
+/// in `park_command`, never as an arm of `dispatch_now` that awaits its
+/// call: that arm would hold every command behind it for the round trip
+/// and answer the same reply, so no test would see it. A parked command
+/// left out of this list reaches `dispatch_now` and is refused
+/// `Internal`, which its tests do see.
+pub(super) fn parks(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Devices
+            | Command::RevokeDevice { .. }
+            | Command::AttachmentBytes { .. }
+    ) || lifecycle::owns(command)
+}
 
 /// How many drawings' downloads are out at once, at most.
 ///
@@ -145,14 +168,17 @@ enum Waiting {
         address: String,
         sent_at: i64,
     },
+    /// A passphrase, the repair, the recovery kit or an API key.
+    Lifecycle(Step),
 }
 
 impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
     /// One command, answered now or parked on its call.
     ///
-    /// **A command whose work is a call is parked there** — the device
-    /// list, a revocation, a picture this device has not got — and every
-    /// other command is served meanwhile; its reply comes with the call's
+    /// **A command whose work is a call is parked there** ([`parks`]) —
+    /// the device list, a revocation, a picture this device has not got,
+    /// a passphrase, the recovery kit, an API key — and every other
+    /// command is served meanwhile; its reply comes with the call's
     /// answer. A picture's ask waits its turn before its call is made
     /// ([`Application::take_call`]). Every other command is answered
     /// here, a pass with `Accepted`.
@@ -161,25 +187,36 @@ impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
         command_id: u32,
         command: Command,
     ) -> (Answering, Vec<CoreEvent>) {
-        let parked = match command {
+        if !parks(&command) {
+            let (reply, events) = self.dispatch_now(command_id, command).await;
+            return (Answering::now(reply), events);
+        }
+        (self.park_command(command), Vec::new())
+    }
+
+    /// One of the commands [`parks`] names, parked on its first call; or
+    /// answered now, where this device answers it or it is refused
+    /// before any call is made.
+    fn park_command(&mut self, command: Command) -> Answering {
+        let (request, waiting) = match command {
             Command::Devices => {
-                let request = self.account.devices_request();
-                self.park(request, Waiting::Devices)
+                (self.account.devices_request(), Waiting::Devices)
             }
-            Command::RevokeDevice { device_row_id } => {
-                let request = self.account.devices_request();
-                self.park(request, Waiting::DeviceList { device_row_id })
-            }
-            Command::AttachmentBytes { hash } => {
-                return (self.bytes(hash), Vec::new());
-            }
-            other => {
-                let (reply, events) =
-                    self.dispatch_now(command_id, other).await;
-                return (Answering::now(reply), events);
-            }
+            Command::RevokeDevice { device_row_id } => (
+                self.account.devices_request(),
+                Waiting::DeviceList { device_row_id },
+            ),
+            Command::AttachmentBytes { hash } => return self.bytes(hash),
+            other => match self.lifecycle_call(other) {
+                Next::Call(request, step) => {
+                    (request, Waiting::Lifecycle(step))
+                }
+                Next::Reply(reply) => return Answering::now(reply),
+            },
         };
-        (Answering::Later { parked }, Vec::new())
+        Answering::Later {
+            parked: self.park(request, waiting),
+        }
     }
 
     /// One command, its answer, and every event it raised, a parked
@@ -496,6 +533,16 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Waiting::Revocation { device_row_id } => {
                 let revoked = self.account.revoke_answered(answer);
                 revoked_reply(&device_row_id, revoked)
+            }
+            Waiting::Lifecycle(step) => {
+                match self.lifecycle_arrived(step, answer) {
+                    Next::Reply(reply) => reply,
+                    Next::Call(request, step) => {
+                        let waiting = Waiting::Lifecycle(step);
+                        self.repark(parked, request, waiting);
+                        return events;
+                    }
+                }
             }
             Waiting::Bytes { address, sent_at } => {
                 let answered = self

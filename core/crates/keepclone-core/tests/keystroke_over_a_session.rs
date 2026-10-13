@@ -8,9 +8,9 @@
 //! note holds grows, a reopened session on Loro, the sync tick
 //! while typing, the keystroke and the tick as closed notes grow, what the
 //! end of a pass adds to the keystroke behind it, a view
-//! over 1,000 and 10,000 notes, a note merged from many pulled rows, and
-//! the memory 10,000 held carets keep — print rather than assert, so
-//! they are ignored;
+//! over 1,000 and 10,000 notes, a note merged from many pulled rows, the
+//! memory 10,000 held carets keep, and what a command waits behind a
+//! passphrase change — print rather than assert, so they are ignored;
 //! `doc/toolbox.md` says how to run them. So are the three guards, which
 //! assert only when that row runs them. Each compares one timing with
 //! another, which a loaded host can push past its bound with the code
@@ -28,12 +28,17 @@
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use keepclone_core::NoteOperation;
 use keepclone_core::application::{
-    Command, CoreEvent, Operation, PassEnded, Reply, ViewFilter, ViewSort,
+    Answering, Command, CoreEvent, Operation, PassEnded, Reply, ViewFilter,
+    ViewSort,
+};
+use keepclone_core::{
+    NoteOperation, SecretString, SecureStore, SecureStoreError,
 };
 use keepclone_document::{Clock, Document, LoroDocument, Session};
 use keepclone_storage::rusqlite::{Connection, params};
@@ -2162,5 +2167,126 @@ fn where_a_reopened_session_spends_a_keystroke() {
     for (start, reopen, name) in arms {
         let split = split_arm(start, reopen);
         split_report(name, &split);
+    }
+}
+
+/// A passphrase change, as the passphrase screen sends one.
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    /// Setting the first passphrase: one stretch, the seal under it.
+    First,
+    /// Replacing one: two, the unlock with the old and the seal.
+    Replace,
+    /// Removing one: one, the unlock with it.
+    Remove,
+}
+
+const FIRST_PASSPHRASE: &str = "the first passphrase";
+
+/// The secret store an enrolment fills, in memory.
+#[derive(Clone, Default)]
+struct Keychain(Rc<RefCell<BTreeMap<String, String>>>);
+
+impl SecureStore for Keychain {
+    async fn read(
+        &self,
+        name: &str,
+    ) -> Result<Option<String>, SecureStoreError> {
+        Ok(self.0.borrow().get(name).cloned())
+    }
+
+    async fn write(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<(), SecureStoreError> {
+        self.0
+            .borrow_mut()
+            .insert(name.to_owned(), value.to_owned());
+        Ok(())
+    }
+
+    async fn remove(&self, name: &str) -> Result<(), SecureStoreError> {
+        self.0.borrow_mut().remove(name);
+        Ok(())
+    }
+}
+
+/// The application over an account enrolled on a fake server of its own,
+/// so the account's calls carry a token the server knows, which the
+/// fixture's devices do not; the trash and the views play no part.
+fn an_enrolled_shell() -> Shell {
+    let server = two_devices::FakeServer::new();
+    let api_key = server.mint_api_key();
+    let storage = keepclone_core::Storage::open(":memory:").unwrap();
+    let secrets = Keychain::default();
+    let mut enrolment =
+        keepclone_core::Enrolment::new(storage, server, secrets).unwrap();
+    block_on(enrolment.enrol("https://notes.test", &api_key, None, false))
+        .unwrap();
+    let opened = block_on(
+        enrolment.open_account("1.0.0", two_devices::ManualClock::new()),
+    )
+    .unwrap();
+    Shell::new(opened.account)
+}
+
+fn set_passphrase(current: Option<&str>, passphrase: &str) -> Command {
+    Command::SetPassphrase {
+        current: current.map(SecretString::from),
+        passphrase: SecretString::from(passphrase),
+    }
+}
+
+/// How long the core is held by the step that hands a passphrase
+/// change's read back: the key material opened and sealed again, which
+/// is where its Argon2id work runs.
+fn rewrap_step(change: Change) -> Duration {
+    let mut shell = an_enrolled_shell();
+    if change != Change::First {
+        let first = set_passphrase(None, FIRST_PASSPHRASE);
+        assert_eq!(send(&mut shell, first), Reply::Done);
+    }
+    let command = match change {
+        Change::First => set_passphrase(None, FIRST_PASSPHRASE),
+        Change::Replace => {
+            set_passphrase(Some(FIRST_PASSPHRASE), "the second passphrase")
+        }
+        Change::Remove => Command::RemovePassphrase {
+            current: Some(SecretString::from(FIRST_PASSPHRASE)),
+        },
+    };
+    let (answering, _) = block_on(shell.serve(2, command));
+    let Answering::Later { parked } = answering else {
+        panic!("a passphrase change is parked on its call: {answering:?}");
+    };
+    let read = block_on(shell.take_call().unwrap());
+    let step = Instant::now();
+    shell.arrived(read);
+    let held = step.elapsed();
+    let write = shell.take_call().unwrap();
+    shell.arrived(block_on(write));
+    assert_eq!(shell.take_answers(), vec![(parked, Reply::Done)]);
+    held
+}
+
+/// What a command waits behind a passphrase change, which waits at the
+/// network without holding the core and runs its Argon2id work, at the
+/// settled cost, on the core's thread between its two calls: the most a
+/// command sent meanwhile waits. Out of the change's own command, the
+/// person is on the passphrase screen waiting for it.
+#[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
+fn what_a_command_waits_behind_a_passphrase_change() {
+    let arms = [
+        (Change::First, "setting the first one (1 stretch)"),
+        (Change::Replace, "replacing one (2 stretches)"),
+        (Change::Remove, "removing one (1 stretch)"),
+    ];
+    println!("\nthe step between a passphrase change's calls (median of 3)");
+    for (change, name) in arms {
+        let samples: Vec<Duration> =
+            (0..3).map(|_| rewrap_step(change)).collect();
+        println!("  {name:<38} {:>9.2} ms", quantile(&samples, 0.5) / 1e3);
     }
 }

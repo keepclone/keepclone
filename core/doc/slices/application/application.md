@@ -63,10 +63,10 @@ src/application/editor.rs    the editor session: the note a screen
 src/application/sync.rs      when a pass is due, the lifecycle a shell
                  feeds it, and the one event that says the core's
                  answer moved
-src/application/calls.rs     what is out at the network: serve, a
-                 command answered now or parked on its call, the
-                 'static calls a binding sends, arrived by ticket, the
-                 parked commands' answers
+src/application/calls.rs     what is out at the network: the one list of
+                 commands parked on a call, serve, a command answered
+                 now or parked, the 'static calls a binding sends,
+                 arrived by ticket, the parked commands' answers
 src/application/record.rs    the record pass parked at the network: its
                  steps, each ending in the open notes' refresh and its
                  events, one pass in flight, and the cancel
@@ -92,6 +92,8 @@ src/application/session.rs   Session<S, H, C> in front of Application:
                  account and off it, and EnrolmentError as a refusal
 src/application/lifecycle.rs the open account's lifecycle commands —
                  the passphrase, the repair, the recovery kit, the keys
+                 — each parked on its call: the first call, and the
+                 reply or second call each answer leads to
 tests/           the facade against the vectors, a file that survives a
                  close and a reopen, the account offline, device.rs and
                  enrolment.rs and account_keys.rs over the lifecycle,

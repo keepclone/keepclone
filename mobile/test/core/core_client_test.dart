@@ -146,26 +146,24 @@ void main() {
   group('a command answered by its own call goes beside the lane', () {
     test('it waits for the commands before it, so bytes asked after an '
         'attach see the picture', () async {
-      final bindings = _HeldBindings();
-      final client = BridgeCoreClient(bindings, _startedQuietly());
+      for (final parked in _answeredByTheirCall()) {
+        final bindings = _HeldBindings();
+        final client = BridgeCoreClient(bindings, _startedQuietly());
 
-      client.send(const Command.phase());
-      client.send(const Command.attachmentBytes(hash: 'a-picture'));
-      await pumpEventQueue();
-      final whileTheFirstIsOut = [...bindings.dispatched];
-      bindings.answer(1);
-      await pumpEventQueue();
+        client.send(const Command.phase());
+        client.send(parked);
+        await pumpEventQueue();
+        final whileTheFirstIsOut = [...bindings.dispatched];
+        bindings.answer(1);
+        await pumpEventQueue();
 
-      check(whileTheFirstIsOut).deepEquals([1]);
-      check(bindings.dispatched).deepEquals([1, 2]);
+        check(because: '$parked', whileTheFirstIsOut).deepEquals([1]);
+        check(because: '$parked', bindings.dispatched).deepEquals([1, 2]);
+      }
     });
 
     test('nothing after it waits for its answer', () async {
-      for (final parked in [
-        const Command.devices(),
-        const Command.revokeDevice(deviceRowId: 'a-row'),
-        const Command.attachmentBytes(hash: 'a-picture'),
-      ]) {
+      for (final parked in _answeredByTheirCall()) {
         final bindings = _HeldBindings();
         final client = BridgeCoreClient(bindings, _startedQuietly());
 
@@ -223,11 +221,7 @@ void main() {
     });
 
     test('a command answered by its own call waits for it as well', () async {
-      for (final parked in [
-        const Command.devices(),
-        const Command.revokeDevice(deviceRowId: 'a-row'),
-        const Command.attachmentBytes(hash: 'a-picture'),
-      ]) {
+      for (final parked in _answeredByTheirCall()) {
         final bindings = _HeldBindings(holdingStarts: true);
         final client = _starting(bindings);
 
@@ -720,6 +714,23 @@ final class _HeldBindings implements CoreBindings {
   @override
   Future<String> version() => Future.value('0.0.0-test');
 }
+
+/// Every command the core parks on its call over the network: the
+/// device list, a revocation, a picture's bytes, and the account's
+/// passphrase, repair, recovery kit and API key commands.
+List<Command> _answeredByTheirCall() => [
+  const Command.devices(),
+  const Command.revokeDevice(deviceRowId: 'a-row'),
+  const Command.attachmentBytes(hash: 'a-picture'),
+  const Command.passphrase(),
+  Command.setPassphrase(current: null, passphrase: _Handle()),
+  Command.removePassphrase(current: _Handle()),
+  const Command.restoreKeys(),
+  const Command.recoveryKit(),
+  const Command.apiKeys(),
+  const Command.mintApiKey(),
+  const Command.revokeApiKey(keyId: 'a-key'),
+];
 
 /// An API key as it crosses: a handle the test compares by identity.
 final class _Handle implements SecretString {

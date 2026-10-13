@@ -2262,6 +2262,264 @@ fn a_repair_another_device_already_made_answers_already_restored() {
     );
 }
 
+// ------------------------ the open account's lifecycle, parked at its call
+
+/// One command served and parked, then driven the way the actor drives
+/// it: each of its calls taken, an `Edit` to the open note sent and
+/// answered while that call is out, then the call's answer handed back.
+/// Its reply, and how many edits were answered meanwhile.
+fn parked_with_edits_meanwhile(
+    shell: &mut Shell,
+    note_id: &str,
+    command: Command,
+) -> (Reply, usize) {
+    let (answering, _) = block_on(shell.serve(2, command));
+    let Answering::Later { parked } = answering else {
+        panic!("answered at once, holding the core across its call");
+    };
+    let mut meanwhile = 0;
+    loop {
+        let answered = shell.take_answers();
+        if let Some((_, reply)) =
+            answered.into_iter().find(|(id, _)| *id == parked)
+        {
+            return (reply, meanwhile);
+        }
+        let Some(call) = shell.take_call() else {
+            panic!("a parked command with no reply has no call out");
+        };
+        type_into(shell, note_id, "typed while the call was out");
+        meanwhile += 1;
+        block_on(shell.arrived(block_on(call)));
+    }
+}
+
+/// [`parked_with_edits_meanwhile`], for a command that makes one call.
+fn parked_reply(shell: &mut Shell, note_id: &str, command: Command) -> Reply {
+    let (reply, meanwhile) =
+        parked_with_edits_meanwhile(shell, note_id, command);
+    assert_eq!(meanwhile, 1, "one edit while its one call was out");
+    reply
+}
+
+/// Every passphrase and key command waits at the network without holding
+/// the core: an edit to an open note is answered while its call is out,
+/// and the command's own reply is the one it always gave.
+#[test]
+fn an_edit_is_answered_while_a_passphrase_or_key_commands_call_is_out() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let note_id = a_note_being_written(&mut shell);
+    let typed = || Some(SecretString::from(TYPED_SECRET));
+
+    let first_read = parked_reply(&mut shell, &note_id, Command::Passphrase);
+    let (set, _) = parked_with_edits_meanwhile(
+        &mut shell,
+        &note_id,
+        Command::SetPassphrase {
+            current: None,
+            passphrase: SecretString::from(TYPED_SECRET),
+        },
+    );
+    let second_read = parked_reply(&mut shell, &note_id, Command::Passphrase);
+    let (removed, _) = parked_with_edits_meanwhile(
+        &mut shell,
+        &note_id,
+        Command::RemovePassphrase { current: typed() },
+    );
+    let restored = parked_reply(&mut shell, &note_id, Command::RestoreKeys);
+    let kit = parked_reply(&mut shell, &note_id, Command::RecoveryKit);
+    let keys = parked_reply(&mut shell, &note_id, Command::ApiKeys);
+    let minted = parked_reply(&mut shell, &note_id, Command::MintApiKey);
+    let Reply::ApiKeyMinted { key_id, .. } = minted else {
+        panic!("the account mints a key: {minted:?}")
+    };
+    let revoke = Command::RevokeApiKey { key_id };
+    let revoked = parked_reply(&mut shell, &note_id, revoke);
+
+    assert_eq!(first_read, Reply::Passphrase { set: false });
+    assert_eq!(set, Reply::Done);
+    assert_eq!(second_read, Reply::Passphrase { set: true });
+    assert_eq!(removed, Reply::Done);
+    assert!(!passphrase_set(&mut shell), "and it is gone again");
+    assert_eq!(
+        restored,
+        Reply::KeysRestored {
+            already_restored: true
+        }
+    );
+    assert!(
+        matches!(&kit, Reply::RecoveryKit { server_url, .. }
+            if server_url == SERVER),
+        "{kit:?}"
+    );
+    assert!(
+        matches!(&keys, Reply::ApiKeys { keys } if keys.len() >= 2),
+        "the key the account was made with and the kit's: {keys:?}"
+    );
+    assert_eq!(revoked, Reply::Done);
+}
+
+/// Setting and removing a passphrase each make two calls, the read of
+/// the key material and the write of it rewrapped, and the core is free
+/// while either is out.
+#[test]
+fn setting_or_removing_a_passphrase_lets_an_edit_through_at_each_call() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let note_id = a_note_being_written(&mut shell);
+    let before = server.material();
+
+    let set = parked_with_edits_meanwhile(
+        &mut shell,
+        &note_id,
+        Command::SetPassphrase {
+            current: None,
+            passphrase: SecretString::from(TYPED_SECRET),
+        },
+    );
+    let with_one = server.material();
+    let removed = parked_with_edits_meanwhile(
+        &mut shell,
+        &note_id,
+        Command::RemovePassphrase {
+            current: Some(SecretString::from(TYPED_SECRET)),
+        },
+    );
+
+    assert_eq!(set, (Reply::Done, 2), "an edit while each call was out");
+    assert_eq!(removed, (Reply::Done, 2), "and again on the way back");
+    assert_ne!(with_one, before, "the write reached the server");
+}
+
+/// Two key commands out at once, answered the other way round: each
+/// reply comes under the parked id its own serve named.
+#[test]
+fn two_key_commands_out_at_once_each_answer_under_their_own_id() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let (keys, _) = block_on(shell.serve(2, Command::ApiKeys));
+    let (passphrase, _) = block_on(shell.serve(3, Command::Passphrase));
+    let (Answering::Later { parked: keys }, Answering::Later { parked: read }) =
+        (keys, passphrase)
+    else {
+        panic!("both are parked on their calls");
+    };
+    let first_out = shell.take_call().unwrap();
+    let second_out = shell.take_call().unwrap();
+
+    block_on(shell.arrived(block_on(second_out)));
+    let second_answers = shell.take_answers();
+    block_on(shell.arrived(block_on(first_out)));
+    let first_answers = shell.take_answers();
+
+    assert_eq!(second_answers.len(), 1, "{second_answers:?}");
+    assert_eq!(first_answers.len(), 1, "{first_answers:?}");
+    let answers = [second_answers, first_answers].concat();
+    let reply_to = |parked: u64| {
+        answers
+            .iter()
+            .find(|(id, _)| *id == parked)
+            .map(|(_, reply)| reply.clone())
+    };
+    assert_eq!(reply_to(read), Some(Reply::Passphrase { set: false }));
+    assert!(
+        matches!(reply_to(keys), Some(Reply::ApiKeys { .. })),
+        "{answers:?}"
+    );
+}
+
+/// A key command whose call the server refuses for the token reaches the
+/// same place a refused pass does, once its answer is handed back.
+#[test]
+fn a_parked_key_command_refused_for_the_token_signs_this_device_out() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let token = device.secrets.peek(DEVICE_TOKEN_ENTRY).unwrap();
+    let (answering, _) = block_on(shell.serve(2, Command::MintApiKey));
+    let Answering::Later { parked } = answering else {
+        panic!("the mint is parked on its call: {answering:?}");
+    };
+    let call = shell.take_call().unwrap();
+    let phase_while_out = phase_of(&mut shell);
+
+    server.revoke_token(&token);
+    let events = block_on(shell.arrived(block_on(call)));
+
+    assert_eq!(phase_while_out, Phase::Open);
+    assert_eq!(
+        shell.take_answers(),
+        vec![(
+            parked,
+            Reply::Refused {
+                failure: Failure::SignedOut
+            }
+        )]
+    );
+    assert!(
+        events.contains(&CoreEvent::PhaseChanged { phase: SIGNED_OUT }),
+        "{events:?}"
+    );
+    assert_eq!(phase_of(&mut shell), SIGNED_OUT);
+    assert_eq!(
+        device.secrets.names(),
+        vec![KEYRING_ENTRY.to_owned()],
+        "the token alone went"
+    );
+}
+
+/// A sign-out while a passphrase's read is out answers the parked
+/// command that there is no account any more; the read's late answer
+/// writes nothing, so no rewrapped material ever goes up.
+#[test]
+fn a_sign_out_while_a_passphrase_is_out_answers_it_and_writes_nothing() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let before = server.material();
+    let set = Command::SetPassphrase {
+        current: None,
+        passphrase: SecretString::from(TYPED_SECRET),
+    };
+    let (answering, _) = block_on(shell.serve(2, set));
+    let Answering::Later { parked } = answering else {
+        panic!("the change is parked on its call: {answering:?}");
+    };
+    let read = shell.take_call().unwrap();
+
+    let signed_out = send(&mut shell, Command::SignOut);
+    let late = block_on(shell.arrived(block_on(read)));
+
+    assert_eq!(signed_out, Reply::Done);
+    assert_eq!(
+        shell.take_answers(),
+        vec![(
+            parked,
+            Reply::Refused {
+                failure: Failure::NoAccount
+            }
+        )]
+    );
+    assert!(late.is_empty(), "{late:?}");
+    assert!(shell.take_call().is_none(), "no write follows the read");
+    assert!(shell.calls_in_flight().is_empty());
+    assert_eq!(server.material(), before, "the key material is untouched");
+}
+
 // ---------------------------------- the editor session and the phases
 
 /// What is typed after the last pass, and so the thing only a close

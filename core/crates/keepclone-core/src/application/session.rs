@@ -16,6 +16,7 @@ use std::mem;
 
 use keepclone_sync::{Clock, Http, NativeHttp};
 
+use super::calls::parks;
 use super::messages::{
     Command, CoreEvent, Failure, NoAccountCause, PassEnded, PassOutcome, Phase,
     Reply, ServerDescription,
@@ -793,16 +794,6 @@ fn ended_signed_out(events: &[CoreEvent]) -> bool {
             }
         )
     })
-}
-
-/// The commands the application parks on their call.
-fn parks(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Devices
-            | Command::RevokeDevice { .. }
-            | Command::AttachmentBytes { .. }
-    )
 }
 
 /// What the server said about itself, with the verdict derived here.

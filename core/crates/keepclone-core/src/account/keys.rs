@@ -47,10 +47,14 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// server rather than from this device: another device may have set
     /// or removed one since this one last looked.
     pub async fn has_passphrase(&mut self) -> Result<bool, AccountError> {
-        Ok(self.key_material().await?.has_passphrase())
+        let answer = self.engine.http().send(self.key_material_request());
+        Ok(self.key_material_answered(answer.await)?.has_passphrase())
     }
 
-    /// Sets the account's passphrase, or replaces the one it has.
+    /// Sets the account's passphrase, or replaces the one it has:
+    /// [`Account::key_material_request`],
+    /// [`Account::passphrase_set_request`] and
+    /// [`Account::key_material_replaced`] in one call.
     ///
     /// `current` is the passphrase in force, and the recovery code is
     /// accepted there too — which is what a person who has forgotten the
@@ -61,15 +65,11 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         current: Option<&str>,
         passphrase: &str,
     ) -> Result<(), AccountError> {
-        let (material, keyring) = self.opened_material(current).await?;
-        let rewrapped = vault::with_passphrase(
-            &keyring,
-            &material,
-            passphrase,
-            SETTLED_COST,
-        )
-        .map_err(|_| AccountError::KeysUnusable)?;
-        self.replace_key_material(&rewrapped).await
+        let read = self.engine.http().send(self.key_material_request());
+        let request =
+            self.passphrase_set_request(read.await, current, passphrase)?;
+        let written = self.engine.http().send(request).await;
+        self.key_material_replaced(written)
     }
 
     /// Removes the passphrase, leaving the recovery code as the way in.
@@ -78,9 +78,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         &mut self,
         current: Option<&str>,
     ) -> Result<(), AccountError> {
-        let (material, _) = self.opened_material(current).await?;
-        let rewrapped = vault::without_passphrase(&material);
-        self.replace_key_material(&rewrapped).await
+        let read = self.engine.http().send(self.key_material_request());
+        let request = self.passphrase_removed_request(read.await, current)?;
+        let written = self.engine.http().send(request).await;
+        self.key_material_replaced(written)
     }
 
     /// The recovery kit, with a freshly minted API key in it.
@@ -90,7 +91,16 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// the kit again is about to save this one instead. The old keys
     /// stay until they are revoked from the keys list.
     pub async fn recovery_kit(&mut self) -> Result<RecoveryKit, AccountError> {
-        let minted = self.mint_api_key().await?;
+        let answer = self.engine.http().send(self.mint_api_key_request());
+        self.recovery_kit_answered(answer.await)
+    }
+
+    /// The kit around the key a mint answered.
+    pub(crate) fn recovery_kit_answered(
+        &self,
+        answer: keepclone_sync::Answer,
+    ) -> Result<RecoveryKit, AccountError> {
+        let minted = self.minted_api_key(answer)?;
         Ok(RecoveryKit {
             server_url: self.server.base_url.clone(),
             api_key: minted.api_key,
@@ -112,19 +122,30 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// repair another device made a moment earlier looks like — the
     /// account has them either way, so it is not a failure.
     pub async fn restore_key_material(&mut self) -> Result<bool, AccountError> {
+        let request = self.restore_key_material_request()?;
+        let answer = self.engine.http().send(request).await;
+        self.key_material_restored(answer)
+    }
+
+    /// The repair's call: the document rebuilt from this device's
+    /// keyring, which needs no stretch. Refused before any call when the
+    /// keyring cannot be written out.
+    pub(crate) fn restore_key_material_request(
+        &self,
+    ) -> Result<Request, AccountError> {
         let material = vault::material_for(self.engine.keyring())
             .map_err(|_| AccountError::KeysUnusable)?;
-        let document =
-            material.encode().map_err(|_| AccountError::KeysUnusable)?;
-        let body = KeyMaterialDocument {
-            material_json: &document,
-        };
-        let body = serde_json::to_vec(&body)
-            .map_err(|_| AccountError::KeysUnusable)?;
-        match self
-            .send(Method::Post, RESTORE_KEY_MATERIAL_PATH, body)
-            .await?
-        {
+        let body = material_body(&material)?;
+        Ok(self.account_request(Method::Post, RESTORE_KEY_MATERIAL_PATH, body))
+    }
+
+    /// What the repair's call came back with: `false` where the account
+    /// already held its keys.
+    pub(crate) fn key_material_restored(
+        &self,
+        answer: keepclone_sync::Answer,
+    ) -> Result<bool, AccountError> {
+        match Self::answered(answer)? {
             Ok(_) => Ok(true),
             Err(refusal) if refusal.is(409, KEY_MATERIAL_EXISTS) => Ok(false),
             Err(refusal) => Err(self.refused(refusal)),
@@ -162,20 +183,78 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         SecretString::from(self.engine.keyring().recovery_code.clone())
     }
 
-    /// The account's key material, as the server holds it.
-    pub(super) async fn key_material(
-        &mut self,
+    /// The read of the account's key material, for a caller that sends
+    /// it itself and hands the answer to
+    /// [`Account::key_material_answered`].
+    pub(crate) fn key_material_request(&self) -> Request {
+        self.account_request(Method::Get, KEY_MATERIAL_PATH, Vec::new())
+    }
+
+    /// The account's key material, as the server answered it.
+    pub(crate) fn key_material_answered(
+        &self,
+        answer: keepclone_sync::Answer,
     ) -> Result<KeyMaterial, AccountError> {
-        let answer = self
-            .send(Method::Get, KEY_MATERIAL_PATH, Vec::new())
-            .await?
-            .map_err(|refusal| match refusal.is(404, NO_KEY_MATERIAL) {
-                true => AccountError::NoKeyMaterial,
-                false => self.refused(refusal),
+        let answer =
+            Self::answered(answer)?.map_err(|refusal| {
+                match refusal.is(404, NO_KEY_MATERIAL) {
+                    true => AccountError::NoKeyMaterial,
+                    false => self.refused(refusal),
+                }
             })?;
         let held: KeyMaterialBody = read(&answer, KEY_MATERIAL_PATH)?;
         KeyMaterial::decode(&held.material_json)
             .map_err(|_| AccountError::KeysUnusable)
+    }
+
+    /// The write that sets or replaces the passphrase, built on the key
+    /// material the read answered: opened with `current`, then sealed
+    /// again under `passphrase`.
+    ///
+    /// **Both are Argon2id at the settled cost**, so this runs one
+    /// stretch where no passphrase was set and two where one is
+    /// replaced, on the caller's thread (`doc/encryption.md`).
+    pub(crate) fn passphrase_set_request(
+        &self,
+        read: keepclone_sync::Answer,
+        current: Option<&str>,
+        passphrase: &str,
+    ) -> Result<Request, AccountError> {
+        let (material, keyring) = self.opened_material(read, current)?;
+        let rewrapped = vault::with_passphrase(
+            &keyring,
+            &material,
+            passphrase,
+            SETTLED_COST,
+        )
+        .map_err(|_| AccountError::KeysUnusable)?;
+        self.replace_request(&rewrapped)
+    }
+
+    /// The write that removes the passphrase, built on the key material
+    /// the read answered once `current` has opened it: one stretch where
+    /// a passphrase is set.
+    pub(crate) fn passphrase_removed_request(
+        &self,
+        read: keepclone_sync::Answer,
+        current: Option<&str>,
+    ) -> Result<Request, AccountError> {
+        let (material, _) = self.opened_material(read, current)?;
+        self.replace_request(&vault::without_passphrase(&material))
+    }
+
+    /// What the write of rewrapped key material came back with.
+    pub(crate) fn key_material_replaced(
+        &self,
+        answer: keepclone_sync::Answer,
+    ) -> Result<(), AccountError> {
+        Self::answered(answer)?.map_err(|refusal| {
+            match refusal.is(404, NO_KEY_MATERIAL) {
+                true => AccountError::NoKeyMaterial,
+                false => self.refused(refusal),
+            }
+        })?;
+        Ok(())
     }
 
     /// The stored material and the keyring it opens.
@@ -184,11 +263,12 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// copy.** A rewrap replaces the whole document, so it has to be
     /// built on the one that is there — and opening it is what proves
     /// the secret the caller gave.
-    async fn opened_material(
-        &mut self,
+    fn opened_material(
+        &self,
+        read: keepclone_sync::Answer,
         secret: Option<&str>,
     ) -> Result<(KeyMaterial, Keyring), AccountError> {
-        let material = self.key_material().await?;
+        let material = self.key_material_answered(read)?;
         let own_code = self.own_recovery_code();
         let secret = match secret {
             Some(secret) => secret,
@@ -202,50 +282,22 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok((material, keyring))
     }
 
-    /// Replaces the account's key material with the rewrapped document.
-    async fn replace_key_material(
-        &mut self,
+    /// The write that replaces the account's key material with the
+    /// rewrapped document.
+    fn replace_request(
+        &self,
         material: &KeyMaterial,
-    ) -> Result<(), AccountError> {
-        let document =
-            material.encode().map_err(|_| AccountError::KeysUnusable)?;
-        let body = KeyMaterialDocument {
-            material_json: &document,
-        };
-        let body = serde_json::to_vec(&body)
-            .map_err(|_| AccountError::KeysUnusable)?;
-        self.send(Method::Put, KEY_MATERIAL_PATH, body)
-            .await?
-            .map_err(|refusal| match refusal.is(404, NO_KEY_MATERIAL) {
-                true => AccountError::NoKeyMaterial,
-                false => self.refused(refusal),
-            })?;
-        Ok(())
+    ) -> Result<Request, AccountError> {
+        let body = material_body(material)?;
+        Ok(self.account_request(Method::Put, KEY_MATERIAL_PATH, body))
     }
 }
 
 impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
-    /// One call to this account's server, over the port the engine sends
-    /// its rows through and with the token it was opened with.
-    pub(super) async fn send(
-        &self,
-        method: Method,
-        path: &str,
-        body: Vec<u8>,
-    ) -> Result<api::Answer, AccountError> {
-        Ok(api::call(
-            self.engine.http(),
-            &self.server.base_url,
-            method,
-            path,
-            Some(self.server.token.reveal()),
-            body,
-        )
-        .await?)
-    }
-
-    /// The request [`Account::send`] would send, for a command that sends
-    /// it itself and hands the answer to [`Account::answered`].
+    /// A call to this account's server, with the token it was opened
+    /// with, for a caller that sends it itself — over the port the engine
+    /// sends its rows through — and hands the answer to
+    /// [`Account::answered`].
     pub(super) fn account_request(
         &self,
         method: Method,
@@ -261,8 +313,8 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         )
     }
 
-    /// What such a request came back with, classified as
-    /// [`Account::send`] classifies it.
+    /// What such a request came back with: the endpoint's answer or its
+    /// refusal, or the failure every call shares.
     pub(super) fn answered(
         answer: keepclone_sync::Answer,
     ) -> Result<api::Answer, AccountError> {
@@ -279,6 +331,15 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             }
         }
     }
+}
+
+/// Key material as the body the server stores it under.
+fn material_body(material: &KeyMaterial) -> Result<Vec<u8>, AccountError> {
+    let document = material.encode().map_err(|_| AccountError::KeysUnusable)?;
+    let body = KeyMaterialDocument {
+        material_json: &document,
+    };
+    serde_json::to_vec(&body).map_err(|_| AccountError::KeysUnusable)
 }
 
 /// Reads an answer as what the endpoint promises.

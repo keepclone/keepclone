@@ -122,7 +122,8 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         self.account_request(Method::Delete, &path, Vec::new())
     }
 
-    /// What a revocation's call came back with: `false` for a 404.
+    /// What a revocation's call came back with, a device's or an API
+    /// key's: `false` for a 404.
     pub fn revoke_answered(
         &self,
         answer: keepclone_sync::Answer,
@@ -139,10 +140,22 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     pub async fn api_keys(
         &mut self,
     ) -> Result<Vec<ApiKeyListing>, AccountError> {
-        let answer = self
-            .send(Method::Get, KEYS_PATH, Vec::new())
-            .await?
-            .map_err(|refusal| self.refused(refusal))?;
+        let answer = self.engine.http().send(self.api_keys_request()).await;
+        self.api_keys_answered(answer)
+    }
+
+    /// The call the key list is, for a caller that sends it itself.
+    pub(crate) fn api_keys_request(&self) -> Request {
+        self.account_request(Method::Get, KEYS_PATH, Vec::new())
+    }
+
+    /// The key list the server answered.
+    pub(crate) fn api_keys_answered(
+        &self,
+        answer: keepclone_sync::Answer,
+    ) -> Result<Vec<ApiKeyListing>, AccountError> {
+        let answer =
+            Self::answered(answer)?.map_err(|refusal| self.refused(refusal))?;
         let rows: Vec<ApiKeyRow> = read(&answer, KEYS_PATH)?;
         Ok(rows
             .into_iter()
@@ -157,10 +170,22 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Mints a key, for another device to enrol with or for a recovery
     /// kit to carry. It is returned once and never again.
     pub async fn mint_api_key(&mut self) -> Result<MintedApiKey, AccountError> {
-        let answer = self
-            .send(Method::Post, KEYS_PATH, Vec::new())
-            .await?
-            .map_err(|refusal| self.refused(refusal))?;
+        let answer = self.engine.http().send(self.mint_api_key_request());
+        self.minted_api_key(answer.await)
+    }
+
+    /// The call a mint is, for a caller that sends it itself.
+    pub(crate) fn mint_api_key_request(&self) -> Request {
+        self.account_request(Method::Post, KEYS_PATH, Vec::new())
+    }
+
+    /// The key a mint answered.
+    pub(crate) fn minted_api_key(
+        &self,
+        answer: keepclone_sync::Answer,
+    ) -> Result<MintedApiKey, AccountError> {
+        let answer =
+            Self::answered(answer)?.map_err(|refusal| self.refused(refusal))?;
         let minted: MintedKey = read(&answer, KEYS_PATH)?;
         Ok(MintedApiKey {
             id: minted.id,
@@ -170,19 +195,20 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
 
     /// Revokes a key. Devices already enrolled keep working: a key is
     /// only used to enrol, so this signs nothing out (`doc/recovery.md`).
+    /// `false` where the account has no such key.
     pub async fn revoke_api_key(
         &mut self,
         id: &str,
     ) -> Result<bool, AccountError> {
-        self.revoke(&format!("{KEYS_PATH}/{id}")).await
+        let request = self.revoke_api_key_request(id);
+        let answer = self.engine.http().send(request).await;
+        self.revoke_answered(answer)
     }
 
-    /// A delete whose 404 is an answer rather than a failure.
-    async fn revoke(&mut self, path: &str) -> Result<bool, AccountError> {
-        match self.send(Method::Delete, path, Vec::new()).await? {
-            Ok(_) => Ok(true),
-            Err(refusal) if refusal.status == 404 => Ok(false),
-            Err(refusal) => Err(self.refused(refusal)),
-        }
+    /// A key's revocation, for a caller that sends it itself and hands
+    /// the answer to [`Account::revoke_answered`].
+    pub(crate) fn revoke_api_key_request(&self, id: &str) -> Request {
+        let path = format!("{KEYS_PATH}/{id}");
+        self.account_request(Method::Delete, &path, Vec::new())
     }
 }

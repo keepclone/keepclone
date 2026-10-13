@@ -35,8 +35,9 @@
 //!            Empty trash a person asks for
 //! labels     the label commands
 //! devices    the devices on the account, their names and a revocation
-//! lifecycle  the lifecycle commands an open account answers: the
-//!            passphrase, the repair, the recovery kit and the API keys
+//! lifecycle  the lifecycle commands an open account answers, each
+//!            parked on its call: the passphrase, the repair, the
+//!            recovery kit and the API keys
 //! ```
 //!
 //! What this module does **not** own is the thread, the mailbox, the
@@ -177,13 +178,13 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     /// One command that is answered as it is served, its answer and
-    /// every event it raised: every command but the three parked on a
-    /// call ([`Application::serve`]).
+    /// every event it raised: every command but those parked on a call
+    /// ([`Application::serve`]).
     ///
-    /// Asynchronous because an account's lifecycle and the exit flush
-    /// still wait inside their command. No executor is linked in here: a
-    /// test drives it with a bare `block_on`, the phone's actor thread on
-    /// a current-thread runtime, and a worker with `spawn_local`.
+    /// Asynchronous because the exit flush still waits inside its
+    /// command. No executor is linked in here: a test drives it with a
+    /// bare `block_on`, the phone's actor thread on a current-thread
+    /// runtime, and a worker with `spawn_local`.
     ///
     /// The events come back with the reply rather than through a sink,
     /// because who owns the sink is the binding's answer; posting them
@@ -196,7 +197,6 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let reply = match command {
             Command::SyncPass => return self.sync_pass(command_id),
             Command::SyncNow => return self.sync_now(command_id),
-            other if lifecycle::owns(&other) => self.lifecycle(other).await,
             Command::TransferPass => return self.transfer(command_id),
             Command::Lifecycle { event } => {
                 return self.shell_lifecycle(event).await;

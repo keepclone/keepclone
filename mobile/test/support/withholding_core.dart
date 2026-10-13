@@ -16,10 +16,10 @@ import 'package:keepclone/core/core_client.dart';
 /// over the bridge (ADR-0038, "Commands are answered in the order they
 /// were sent"): a held answer also holds every answer sent after it,
 /// and letting a later one through hands it over only once every earlier
-/// one has been. The device list, a revocation and a picture's bytes go
-/// beside that order, as `BridgeCoreClient` sends them: each waits for
-/// the answers sent before it, and nothing sent after it waits for its
-/// own.
+/// one has been. The commands `answeredByItsCall` picks — the device
+/// list, a picture's bytes, a passphrase, an API key — go beside that
+/// order, as `BridgeCoreClient` sends them: each waits for the answers
+/// sent before it, and nothing sent after it waits for its own.
 ///
 /// A held answer that fails is held like any other: the failure reaches
 /// the caller when the answer is let through, and never the test runner
@@ -87,7 +87,7 @@ final class WithholdingCore<C extends CoreClient> implements CoreClient {
     reply.ignore();
     final released = _gateFor(command);
     final handedOver = _lastHandedOver.then((_) => released).then((_) => reply);
-    if (_besideTheOrder(command)) {
+    if (answeredByItsCall(command)) {
       return Sent(sent.commandId, handedOver);
     }
     // A completer of its own, as in `BridgeCoreClient`: a handler on
@@ -107,13 +107,4 @@ final class WithholdingCore<C extends CoreClient> implements CoreClient {
     _held.add((command: command, gate: gate));
     return gate.future;
   }
-
-  /// The commands `BridgeCoreClient` sends outside its order, because
-  /// the core answers each when a call over the network does.
-  static bool _besideTheOrder(Command command) => switch (command) {
-    Command_Devices() ||
-    Command_RevokeDevice() ||
-    Command_AttachmentBytes() => true,
-    _ => false,
-  };
 }

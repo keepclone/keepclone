@@ -13,8 +13,9 @@
 //! needs to know a runtime exists.
 //!
 //! **The loop waits at its inbox, never at the network.** A pass answers
-//! `Accepted` and leaves a call behind; a device list, a revocation or a
-//! picture's download is parked on its call and answered later. The
+//! `Accepted` and leaves a call behind; a device list, a revocation, a
+//! picture's download and a passphrase, recovery kit or API key command
+//! are parked on their call and answered later. The
 //! loop spawns each call on the same thread, beside itself, and serves
 //! the next envelope. A call owns a clone of the port and its request
 //! and nothing of the session, so the session stays a plain `&mut` of
