@@ -15,6 +15,8 @@
 //!               DRAWINGS_OUT_AT_ONCE are out, the ask made last first
 //! arrived       an answer, routed by its ticket to the pass or command
 //!               waiting on it; one nothing waits on writes nothing
+//! call_lost     a call that ended without resolving, routed the same:
+//!               a pass ends refused, a parked command is refused
 //! take_answers  the replies of parked commands that came back
 //! ```
 //!
@@ -420,6 +422,39 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
+    /// A call that ended without resolving — it panicked where the
+    /// binding polled it — routed by its ticket as an answer is. A
+    /// pass waiting on it ends refused with a failed attempt on this
+    /// device, what it had not finished still owed
+    /// ([`Application::record_lost`], [`Application::transfer_lost`]); a
+    /// parked command is answered refused with no event, and a
+    /// picture's download frees its place for the next with no wait put
+    /// on the picture. A ticket nothing waits on writes nothing.
+    ///
+    /// Only the ticket comes in: what the call panicked with may name
+    /// the server's address, and no reply, event or log line carries it.
+    pub fn call_lost(&mut self, ticket: u64) -> Vec<CoreEvent> {
+        if self.record_ticket() == Some(ticket) {
+            return self.record_lost();
+        }
+        if self.transfer_ticket() == Some(ticket) {
+            return self.transfer_lost();
+        }
+        let parked = self
+            .parked
+            .iter()
+            .find(|(_, parked)| {
+                parked.ticket == ticket
+                    && !matches!(parked.waiting, Waiting::Drawing { .. })
+            })
+            .map(|(id, _)| *id);
+        if let Some(parked) = parked {
+            self.parked.remove(&parked);
+            self.answers.push((parked, lost_call()));
+        }
+        Vec::new()
+    }
+
     /// The replies of parked commands whose calls came back, by the id
     /// [`Answering::Later`] named, once each.
     pub fn take_answers(&mut self) -> Vec<(u64, Reply)> {
@@ -613,9 +648,9 @@ fn revoked_reply(
     }
 }
 
-/// A parked command whose call is gone and whose reply never came: only
-/// a caller that took the call itself and dropped it leaves one. Not a
-/// state a shell branches on.
+/// A parked command whose call is gone and whose reply never came: a
+/// call that panicked ([`Application::call_lost`]), or a caller that took
+/// the call itself and dropped it. Not a state a shell branches on.
 fn lost_call() -> Reply {
     Reply::Refused {
         failure: Failure::Internal {

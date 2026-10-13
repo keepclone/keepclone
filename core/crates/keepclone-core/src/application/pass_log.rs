@@ -136,6 +136,7 @@ fn kind_of(error: &AccountError) -> (LogLevel, &'static str) {
         AccountError::Storage(_) => (LogLevel::Error, "storage"),
         AccountError::Record(_) => (LogLevel::Error, "local record"),
         AccountError::Keyring => (LogLevel::Error, "keyring"),
+        AccountError::CallLost => (LogLevel::Error, "lost call"),
         _ => (LogLevel::Error, "other"),
     }
 }

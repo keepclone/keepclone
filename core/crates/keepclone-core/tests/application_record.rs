@@ -13,8 +13,9 @@
 mod two_devices;
 
 use keepclone_core::application::{
-    Activity, Answering, Call, Command, CoreEvent, Failure, LifecycleEvent,
-    Note, NoticeCause, Operation, Origin, PassEnded, PassOutcome, Reply,
+    Activity, Answering, Call, Command, CoreEvent, Failure, Health,
+    LifecycleEvent, LogLevel, Note, NoticeCause, Operation, Origin, PassEnded,
+    PassOutcome, Reply,
 };
 
 use keepclone_storage::Storage;
@@ -1148,4 +1149,195 @@ fn dispatching_a_parked_command_answers_it_and_leaves_a_pass_waiting() {
         shell.take_call().is_some(),
         "the pass's call is still there"
     );
+}
+
+// ---- a call that ended without an answer -------------------------------
+//
+// A call the binding reports lost is one that panicked where it was
+// polled. Here it is taken, sent or not, and reported by its ticket.
+
+/// Whether `ended` is a refusal for a fault inside this device.
+fn refused_internally(ended: &PassEnded) -> bool {
+    matches!(
+        ended,
+        PassEnded::Refused {
+            failure: Failure::Internal { .. }
+        }
+    )
+}
+
+/// A record pass whose call is lost ends at once, once, refused under
+/// its own id and after the status; nothing is left in flight, the
+/// schedule names the next pass, and a `SyncPass` then starts a pass
+/// with a call of its own rather than being coalesced into the lost one.
+#[test]
+fn a_record_pass_whose_call_is_lost_ends_refused_and_the_next_one_starts() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let started = devices.clock.millis();
+    send_as(&mut shell, PASS, Command::SyncPass);
+    let lost = shell.take_call().unwrap();
+
+    let events = shell.call_lost(lost.ticket());
+    let in_flight = shell.calls_in_flight();
+    let after = schedule(&mut shell);
+    devices.clock.advance(INTERVAL);
+    let (accepted, _) = send_as(&mut shell, 3, Command::SyncPass);
+    let next = shell.take_call();
+
+    let ends: Vec<&CoreEvent> = events
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::PassFinished { .. }))
+        .collect();
+    assert_eq!(ends.len(), 1, "{events:?}");
+    let last_two = &events[events.len() - 2..];
+    let [
+        CoreEvent::StatusChanged,
+        CoreEvent::PassFinished { command_id, ended },
+    ] = last_two
+    else {
+        panic!("the status, then the pass's end: {events:?}");
+    };
+    assert_eq!(*command_id, PASS);
+    assert!(refused_internally(ended), "{ended:?}");
+    assert!(in_flight.is_empty(), "{in_flight:?}");
+    assert!(!after.pass_in_flight);
+    assert_eq!(after.next_pass_at, Some(started + INTERVAL));
+    assert_eq!(accepted, Reply::Accepted);
+    assert_ne!(next.map(|call| call.ticket()), None, "the next pass sent");
+}
+
+/// The words and the level of every log line among `events`.
+fn lines_of(events: &[CoreEvent]) -> Vec<(LogLevel, String)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::Logged { level, line } => Some((*level, line.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A lost call is a fault on this device, not the server out of reach:
+/// the status says the last attempt failed and is not offline, and the
+/// log says so at error level, naming the lost call.
+#[test]
+fn a_lost_call_reads_as_a_failed_attempt_on_this_device_and_not_offline() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    send_as(&mut shell, PASS, Command::SyncPass);
+    let lost = shell.take_call().unwrap();
+
+    let events = shell.call_lost(lost.ticket());
+    let after = status(&mut shell);
+
+    assert!(after.last_attempt_failed);
+    assert!(!after.is_offline);
+    assert_eq!(after.health, Health::Blocked);
+    let lines = lines_of(&events);
+    let [(level, line)] = lines.as_slice() else {
+        panic!("one line: {lines:?}");
+    };
+    assert_eq!(*level, LogLevel::Error);
+    assert!(line.starts_with("Notes sync: failed (lost call)"), "{line}");
+    assert!(!line.contains("reached"), "{line}");
+}
+
+/// The push's rows reached the account, and its answer never reached
+/// this device: they stay owed, go again on the next pass under the same
+/// change ids, and the account holds them once; another device sees the
+/// note.
+#[test]
+fn a_push_lost_after_the_server_stored_it_is_sent_again_and_stored_once() {
+    let learning = TwoDevices::new();
+    let mut learner = learning.shell();
+    a_note_being_written(&mut learner);
+    learning.clock.advance(CADENCE);
+    let calls = calls_of(&learning, &mut learner);
+    let push_at = nth_call(&calls, Method::Post, PUSH_PATH, 0);
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = a_note_being_written(&mut shell);
+    devices.clock.advance(CADENCE);
+    send_as(&mut shell, PASS, Command::SyncPass);
+    for _ in 0..push_at {
+        let call = shell.take_call().unwrap();
+        shell.arrived(block_on(call));
+    }
+    let push = shell.take_call().unwrap();
+    let ticket = push.ticket();
+    let _answer_never_handed_back = block_on(push);
+    let stored = devices.server.rows_of(&note_id).len();
+
+    let events = shell.call_lost(ticket);
+    let owed = status(&mut shell).queued;
+    devices.clock.advance(INTERVAL);
+    let (_, next) = sync_as(&mut shell, 3);
+    let mut there = devices.device();
+    pass(&mut there);
+
+    assert!(refused_internally(&pass_ended(&events)), "{events:?}");
+    assert!(stored > 0, "the server stored the push");
+    assert!(owed > 0, "the rows stayed owed");
+    assert_eq!(record_outcome(&next), PassOutcome::Completed);
+    assert_eq!(devices.server.rows_of(&note_id).len(), stored);
+    assert_eq!(status(&mut shell).queued, 0);
+    let theirs = there.note_ids().unwrap();
+    let copies = theirs.iter().filter(|id| **id == note_id).count();
+    assert_eq!(copies, 1, "{theirs:?}");
+}
+
+/// A command parked on its call — a device list, a revocation's list, a
+/// passphrase's read, the API keys — whose call is lost is answered
+/// refused through `take_answers`, and raises nothing.
+#[test]
+fn a_parked_command_whose_call_is_lost_is_answered_refused() {
+    let commands = [
+        Command::Devices,
+        Command::RevokeDevice {
+            device_row_id: "a device".to_owned(),
+        },
+        Command::Passphrase,
+        Command::ApiKeys,
+    ];
+    for command in commands {
+        let devices = TwoDevices::new();
+        let mut shell = devices.shell();
+        let (answering, _) = block_on(shell.serve(7, command.clone()));
+        let Answering::Later { parked } = answering else {
+            panic!("{command:?} was answered at once: {answering:?}");
+        };
+        let call = shell.take_call().unwrap();
+
+        let events = shell.call_lost(call.ticket());
+        let answers = shell.take_answers();
+
+        assert!(events.is_empty(), "{command:?}: {events:?}");
+        let [(id, Reply::Refused { failure })] = answers.as_slice() else {
+            panic!("{command:?} answered once: {answers:?}");
+        };
+        assert_eq!(*id, parked, "{command:?}");
+        assert!(
+            matches!(failure, Failure::Internal { .. }),
+            "{command:?}: {failure:?}"
+        );
+        assert!(shell.calls_in_flight().is_empty(), "{command:?}");
+    }
+}
+
+/// A lost ticket nothing waits on — a cancelled pass's — ends nothing,
+/// writes no line and leaves the status as it was.
+#[test]
+fn a_lost_call_nothing_waits_on_writes_and_raises_nothing() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    send_as(&mut shell, PASS, Command::SyncPass);
+    let cancelled = shell.take_call().unwrap();
+    lifecycle(&mut shell, LifecycleEvent::Background);
+    let before = status(&mut shell);
+
+    let events = shell.call_lost(cancelled.ticket());
+
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(status(&mut shell), before);
 }

@@ -846,6 +846,12 @@ pub enum AccountError {
     /// The account is at its storage limit (ADR-0035).
     #[error("this account has no room left")]
     AccountFull,
+    /// A call to the server ended without resolving: it panicked where
+    /// the binding polled it. A defect on this device, not offline, and
+    /// what it panicked with is not carried: it may name the server's
+    /// address, which no reply and no log line carries.
+    #[error("a call to the server ended without an answer")]
+    CallLost,
 }
 
 impl From<crate::api::Wire> for AccountError {

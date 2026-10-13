@@ -1507,6 +1507,50 @@ fn a_sign_out_while_a_page_is_out_cancels_the_pass_and_answers_the_parked() {
     assert!(!device.still_bound());
 }
 
+/// A call that ended without an answer — it panicked where the binding
+/// polled it — reaches the open account through the session: the record
+/// pass waiting on it ends refused, and a device list parked beside it
+/// is answered refused.
+#[test]
+fn a_lost_call_ends_its_pass_and_answers_its_parked_command_refused() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    block_on(shell.serve(2, Command::SyncPass));
+    let page = shell.take_call().unwrap().ticket();
+    let (listing, _) = block_on(shell.serve(3, Command::Devices));
+    let Answering::Later { parked } = listing else {
+        panic!("the list was answered at once: {listing:?}");
+    };
+    let list = shell.take_call().unwrap().ticket();
+
+    let ended = shell.call_lost(page);
+    let answered = shell.call_lost(list);
+    let answers = shell.take_answers();
+
+    let internal =
+        |failure: &Failure| matches!(failure, Failure::Internal { .. });
+    assert!(
+        matches!(
+            ended.last(),
+            Some(CoreEvent::PassFinished {
+                command_id: 2,
+                ended: PassEnded::Refused { failure },
+            }) if internal(failure)
+        ),
+        "{ended:?}"
+    );
+    assert!(answered.is_empty(), "{answered:?}");
+    let [(id, Reply::Refused { failure })] = answers.as_slice() else {
+        panic!("the list answered once: {answers:?}");
+    };
+    assert_eq!(*id, parked);
+    assert!(internal(failure), "{failure:?}");
+    assert!(shell.calls_in_flight().is_empty());
+}
+
 /// A sign-out with drawings out and one waiting its turn answers every
 /// one of them that there is no account any more: none is dropped.
 #[test]

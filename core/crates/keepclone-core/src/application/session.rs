@@ -574,6 +574,16 @@ where
         events
     }
 
+    /// A call that ended without resolving, by its ticket: what waited on
+    /// it ends refused ([`Application::call_lost`]). Nothing while no
+    /// account is open, as for an answer nothing waits on.
+    pub fn call_lost(&mut self, ticket: u64) -> Vec<CoreEvent> {
+        match &mut self.held {
+            Held::Open(application) => application.call_lost(ticket),
+            _ => Vec::new(),
+        }
+    }
+
     /// The replies of parked commands whose calls came back, or which the
     /// account closing under them refused, by the id
     /// [`Answering::Later`] named, once each.

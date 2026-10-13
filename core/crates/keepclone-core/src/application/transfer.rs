@@ -31,7 +31,8 @@ use super::messages::{CoreEvent, PassEnded, Reply, Transfer};
 use super::status::activity_of;
 use super::{Application, Origin, outcome_of, refusal};
 use crate::account::{
-    AttachmentStanding, TransferNext, TransferOutcome, TransferStepped,
+    AccountError, AttachmentStanding, TransferMoved, TransferNext,
+    TransferOutcome, TransferStepped,
 };
 
 /// The transfer pass in flight, between two of its steps.
@@ -120,6 +121,24 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             command_id: in_flight.command_id,
             ended: PassEnded::Cancelled,
         }]
+    }
+
+    /// Ends the transfer pass in flight whose call ended without an
+    /// answer ([`Application::call_lost`]): the engine is told as for a
+    /// cancel, and the pass ends as a step that failed on this device
+    /// does, recorded in the transfer's slot, `PassFinished` refused,
+    /// last. A picture whose upload was out goes again whole.
+    pub(super) fn transfer_lost(&mut self) -> Vec<CoreEvent> {
+        let Some(in_flight) = self.sync.transfer.take() else {
+            return Vec::new();
+        };
+        let before = self.account.attachment_standing().ok();
+        self.account.transfer_cancel();
+        let stepped = TransferStepped {
+            moved: TransferMoved::default(),
+            next: Err(AccountError::CallLost),
+        };
+        self.after_step(in_flight.command_id, before, stepped)
     }
 
     /// Cancels the transfer pass in flight when its call out is an upload

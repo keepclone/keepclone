@@ -531,6 +531,98 @@ passes need an open account and that needs a server to enrol on. The
 session's own held-call tests are the core's
 (`tests/application_record.rs`, `tests/application_transfer.rs`).
 
+## A call that panics ends what waits on it, refused
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/actor.rs
+    - core/crates/keepclone-core/src/application/calls.rs
+```
+
+A call spawned with `spawn_local` that panics ends its own task and
+nothing else: tokio keeps the panic in the `JoinHandle`, the loop goes
+on serving, and no answer is ever posted. Whatever waited on the call
+then waits for the rest of the session. A record pass counts as in
+flight until the app is left, so every `SyncPass` and *Sync now* is
+coalesced into it and no next pass is scheduled; a transfer moves no
+picture; a device list, a revocation or a key command never answers;
+and two lost picture downloads hold both drawing places. A panic there
+needs a bug in what the call runs — `reqwest`, `hyper`, `rustls`, the
+adapter — and none has been seen.
+
+So `actor.rs`'s `caught` wraps each poll of the call in
+`catch_unwind`, and drops the call inside one too once it has resolved
+or panicked, so a panic in its clean-up does not end the task before
+it posts. A call that panics posts `Envelope::Lost(ticket)` in
+place of its answer, and the loop hands the ticket to
+`Session::call_lost`, which routes it as `arrived` routes an answer
+(`calls.rs`):
+
+```yaml
+record pass:    the engine is told as for a cancel — what the steps
+                committed stays, the rest stays owed and goes again on
+                the next pass under the same change ids — and the pass
+                ends PassFinished Refused { Internal }, after the
+                status, recorded as a failed attempt on this device
+                (AccountError::CallLost), offline left as it was. The
+                log says "failed (lost call)" at error level
+transfer pass:  the same, in the transfer's slot
+parked command: answered Refused { Internal }, no event. A picture's
+                download frees its place for the next picture and puts
+                no wait on its own: the panic says nothing about the
+                server, and the tile's next ask downloads again
+anything else:  a ticket nothing waits on writes nothing
+```
+
+**Not offline**: offline is an expected state the app does not report,
+and a panic is a defect. Read as offline, a panic on every pass would
+show "offline" for ever and never reach the at-risk headline that a
+fault on this device earns after a day (ADR-0032).
+
+**What it panicked with goes nowhere.** `caught` drops the payload
+unread, and `call_lost` takes a ticket and nothing else, so no reply,
+event or log line can carry it: a message from the HTTP stack may name
+the server's address, which the log never carries (`pass_log.rs`,
+`doc/security.md`). Rust's default panic hook still writes it to the
+process's standard error, as it does for every panic.
+
+**It needs unwinding.** No profile here sets `panic = "abort"`; one
+that did would turn every caught panic back into the process's end.
+
+**A call that never ends needs nothing more.** The adapter bounds every
+phase of every request (`sync.md`, "Every request is bounded by
+phase"), so such a call needs a bug in the adapter. No outer limit is
+put on a call here: a picture download's body has no bound on the
+whole by design, and an upload's bound grows with its bytes (about
+53 minutes for 50 MiB at the 16 KiB/s floor), so any outer limit would
+either cut a slow picture or never fire for anything else.
+
+**A panic in a call awaited inside a command is the thread's**: the
+exit flush, and `Session::dispatch`'s inline drive, await their call
+on the actor thread itself. That panic ends the thread, every command
+answers `Stopped`, and the next `start()` spawns a fresh one ("One
+`start()` over a thread that died", below).
+
+A panic can leave state the call shares broken — the HTTP client's
+pool is shared by every clone of the port — so every later call may
+panic too. Each pass then ends refused every five seconds rather than
+hanging, the log collapses the run into two lines, and the status
+reaches the at-risk headline after a day. The browser's worker
+(`F099`) spawns its calls the same way and needs the same catch.
+
+`actor.rs`'s
+`a_record_pass_whose_call_panics_ends_refused_and_the_next_one_runs`
+and `a_parked_command_whose_call_panics_is_refused_and_the_loop_serves_on`
+are the binding's checks, over a stand-in whose held call panics when
+the test says, and
+`a_call_whose_drop_panics_still_hands_back_its_answer_or_its_loss` is
+`caught`'s own. The routing's are the core's `*_lost_*` tests in
+`tests/application_record.rs` and `tests/application_transfer.rs`, and
+`tests/session.rs`'s
+`a_lost_call_ends_its_pass_and_answers_its_parked_command_refused` for
+the session's link the app goes through.
+
 ## Two `dispatch` calls are not ordered by frb
 
 ```yaml

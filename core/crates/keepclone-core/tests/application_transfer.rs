@@ -2121,3 +2121,100 @@ fn a_picture_not_stored_lands_once_stored_while_an_upload_always_fails() {
     assert_eq!(transferred(&events).uploaded, 0);
     assert_eq!(transferred(&events).outcome, failing);
 }
+
+// ---- a call that ended without an answer ---------------------------
+//
+// A call the binding reports lost is one that panicked where it was
+// polled. Here it is taken, not sent, and reported by its ticket.
+
+/// A transfer whose upload is lost ends at once, refused, recorded as a
+/// failed attempt on this device and not offline; the schedule names
+/// the next transfer, and that one sends the picture whole.
+#[test]
+fn a_transfer_whose_upload_is_lost_ends_refused_and_the_next_sends_it() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let (note_id, hash) = an_open_note_with_a_picture(&mut shell);
+    let started = devices.clock.millis();
+    let lost = a_transfer_with_its_call_out(&mut shell, 2);
+
+    let events = shell.call_lost(lost.ticket());
+    let next_at = schedule(&mut shell).next_transfer_at;
+    let after = status(&mut shell);
+    devices.clock.advance(INTERVAL);
+    let (_, next) = transfer(&mut shell);
+
+    assert_eq!(pass_ends(&events), 1, "{events:?}");
+    let Some(CoreEvent::PassFinished { command_id, ended }) = events.last()
+    else {
+        panic!("the pass ended last: {events:?}");
+    };
+    assert_eq!(*command_id, 2);
+    assert!(
+        matches!(
+            ended,
+            PassEnded::Refused {
+                failure: Failure::Internal { .. }
+            }
+        ),
+        "{ended:?}"
+    );
+    assert_eq!(next_at, Some(started + INTERVAL));
+    assert!(after.last_attempt_failed);
+    assert!(!after.is_offline);
+    assert_eq!(after.notes_with_pictures_owed, vec![note_id]);
+    assert_eq!(transferred(&next).uploaded, 1);
+    assert!(devices.server.blob(&hash).is_some());
+    assert!(status(&mut shell).notes_with_pictures_owed.is_empty());
+}
+
+/// Both drawings' downloads lost: each ask is answered refused with no
+/// event, their places go to the next picture asked, and a lost picture
+/// is not put off — its next ask downloads it.
+#[test]
+fn lost_downloads_are_refused_and_free_their_places_for_the_next_picture() {
+    let devices = TwoDevices::new();
+    let mut shell = a_shell_that_has_read_the_cap(&devices);
+    let addresses = pictures_not_on_this_device(&devices, &mut shell, 3);
+    let parked = ask_for(&mut shell, &addresses);
+    let lost = [shell.take_call().unwrap(), shell.take_call().unwrap()];
+    let both_places_held = shell.take_call().is_none();
+    devices.server.clear_requests();
+
+    let mut events = Vec::new();
+    for call in lost {
+        events.extend(shell.call_lost(call.ticket()));
+    }
+    let mut answers = shell.take_answers();
+    let third = shell.take_call().unwrap();
+    shell.arrived(block_on(third));
+    let third_answered = shell.take_answers();
+    let asked_again = ask_for(&mut shell, &addresses[2..]);
+    let mut again = Vec::new();
+    for arrival in send_every_call(&mut shell) {
+        shell.arrived(arrival);
+        again.extend(shell.take_answers());
+    }
+
+    assert!(both_places_held);
+    assert!(events.is_empty(), "{events:?}");
+    answers.sort_by_key(|(id, _)| *id);
+    let refused: Vec<u64> = answers.iter().map(|(id, _)| *id).collect();
+    assert_eq!(refused, parked[1..].to_vec());
+    assert!(
+        answers.iter().all(|(_, reply)| matches!(
+            reply,
+            Reply::Refused {
+                failure: Failure::Internal { .. }
+            }
+        )),
+        "{answers:?}"
+    );
+    let bytes = Reply::Bytes {
+        bytes: PNG_HEADER.to_vec(),
+    };
+    assert_eq!(third_answered, vec![(parked[0], bytes.clone())]);
+    assert_eq!(again, vec![(asked_again[0], bytes)]);
+    let downloaded = [addresses[0].clone(), addresses[2].clone()];
+    assert_eq!(downloads_asked(&devices), downloaded);
+}

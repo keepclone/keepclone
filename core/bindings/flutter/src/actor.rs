@@ -23,7 +23,9 @@
 //! a call comes back it posts its answer into the same inbox, behind
 //! whatever was queued before it, and the session takes the next step
 //! there — or answers the parked command, on the reply channel the loop
-//! kept for it.
+//! kept for it. A call that panics posts its ticket as lost instead, and
+//! what waited on it ends refused (`core/doc/architecture/bindings.md`,
+//! "A call that panics ends what waits on it, refused").
 //!
 //! ```text
 //! SD  a keystroke while a pull page is out
@@ -40,9 +42,11 @@
 //! ```
 
 use std::collections::BTreeMap;
-use std::future::Future;
+use std::future::{Future, poll_fn};
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, MutexGuard};
+use std::task::Poll;
 use std::thread;
 
 use keepclone_core::application::messages::{Command, CoreEvent, Reply};
@@ -86,6 +90,9 @@ enum Envelope<A = Arrival> {
     },
     /// A call's answer, posted by the call itself from this thread.
     Arrived(A),
+    /// The ticket of a call that panicked where it was polled, posted
+    /// in place of its answer; what it panicked with is dropped.
+    Lost(u64),
 }
 
 /// The thread, and the one way to reach it.
@@ -343,6 +350,10 @@ pub(crate) trait Served {
         arrival: Self::Arrival,
     ) -> impl Future<Output = Vec<CoreEvent>>;
 
+    /// A call that ended without an answer: what waits on its ticket
+    /// ends refused.
+    fn call_lost(&mut self, ticket: u64) -> Vec<CoreEvent>;
+
     /// The next call waiting to go out, and its ticket.
     fn take_call(&mut self) -> Option<(u64, Self::Call)>;
 
@@ -370,6 +381,10 @@ impl Served for Session<ShellSecrets> {
         arrival: Arrival,
     ) -> impl Future<Output = Vec<CoreEvent>> {
         Session::arrived(self, arrival)
+    }
+
+    fn call_lost(&mut self, ticket: u64) -> Vec<CoreEvent> {
+        Session::call_lost(self, ticket)
     }
 
     fn take_call(&mut self) -> Option<(u64, Call)> {
@@ -462,24 +477,40 @@ impl<S: Served> Serving<S> {
             }
             Envelope::Arrived(arrival) => {
                 let events = self.session.arrived(arrival).await;
-                self.follow_the_calls();
-                self.push(events);
-                self.answer_the_parked();
+                self.after_a_call(events);
+            }
+            Envelope::Lost(ticket) => {
+                let events = self.session.call_lost(ticket);
+                self.after_a_call(events);
             }
         }
+    }
+
+    /// What follows a call's end, answered or lost: the calls it left,
+    /// its events, and the parked commands it answered.
+    fn after_a_call(&mut self, events: Vec<CoreEvent>) {
+        self.follow_the_calls();
+        self.push(events);
+        self.answer_the_parked();
     }
 
     /// Spawns every call the session left waiting, and aborts each one it
     /// holds that nothing waits on any more: a cancelled pass's call is
     /// dropped, and with it the request, so an upload goes whole again on
     /// a later pass.
+    ///
+    /// A call that panics posts its ticket as lost ([`caught`]), so what
+    /// waits on it ends rather than waiting for the rest of the session.
     fn follow_the_calls(&mut self) {
         while let Some((ticket, call)) = self.session.take_call() {
             let poster = self.poster.clone();
             let sending = tokio::task::spawn_local(async move {
-                let arrival = call.await;
+                let envelope = match caught(call).await {
+                    Some(arrival) => Envelope::Arrived(arrival),
+                    None => Envelope::Lost(ticket),
+                };
                 if let Some(inbox) = poster.upgrade() {
-                    let _ = inbox.send(Envelope::Arrived(arrival));
+                    let _ = inbox.send(envelope);
                 }
             });
             if let Some(replaced) = self.calls.insert(ticket, sending) {
@@ -518,6 +549,48 @@ impl<S: Served> Serving<S> {
     }
 }
 
+/// The call's answer, or `None` when polling it panicked.
+///
+/// A panic in a task spawned on the `LocalSet` would end only that task:
+/// tokio keeps it in the `JoinHandle`, the loop goes on, and whatever
+/// waits on the call waits for the rest of the session. So it is caught
+/// here, on each poll, and the call is never polled again. What it
+/// panicked with is dropped unread: a message from the HTTP stack may
+/// name the server's address, which no reply and no log line carries.
+///
+/// **The call is dropped inside a catch too**, as soon as it has
+/// resolved or panicked: its drop runs the HTTP stack's own clean-up,
+/// and a panic there, left to the end of the task, would end the task
+/// before it posts anything.
+///
+/// `AssertUnwindSafe` holds because the call owns nothing of the
+/// session: a clone of the port and its request, both dropped with it.
+/// A clone shares the HTTP client's pool, so a panic that left the pool
+/// broken can make the next call panic too; each then ends refused.
+///
+/// `Box::pin` and not `std::pin::pin!`: the generator cannot parse what
+/// `pin!` expands to ("The generator expands the whole crate").
+async fn caught<F: Future>(call: F) -> Option<F::Output> {
+    let mut call = Some(Box::pin(call));
+    poll_fn(|context| {
+        let Some(sending) = call.as_mut() else {
+            return Poll::Ready(None);
+        };
+        let polled = panic::catch_unwind(AssertUnwindSafe(|| {
+            sending.as_mut().poll(context)
+        }));
+        let answer = match polled {
+            Ok(Poll::Pending) => return Poll::Pending,
+            Ok(Poll::Ready(answer)) => Some(answer),
+            Err(_) => None,
+        };
+        let done = call.take();
+        let _ = panic::catch_unwind(AssertUnwindSafe(move || drop(done)));
+        Poll::Ready(answer)
+    })
+    .await
+}
+
 /// `enable_all`, because a pass reaches the network and the timer, and
 /// a runtime without those drivers panics where the pass awaits.
 fn runtime() -> Result<Runtime, CoreUnavailable> {
@@ -536,6 +609,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
     use std::sync::mpsc::Receiver;
     use std::sync::{Arc, Mutex};
+    use std::task::Context;
     use std::time::{Duration, Instant};
 
     use keepclone_core::application::messages::{
@@ -697,6 +771,85 @@ mod tests {
         );
     }
 
+    /// **A call that panics ends its pass.** The panic is caught where
+    /// the loop polls the call and the session is told the ticket is
+    /// lost, so the pass ends refused at once rather than counting as
+    /// out until the app is left; and the next pass is a new one, not
+    /// coalesced into the lost one. A loop that let the panic end the
+    /// call's task silently posts nothing, and this fails.
+    #[test]
+    fn a_record_pass_whose_call_panics_ends_refused_and_the_next_one_runs() {
+        let holds = Holds::new();
+        let sink = Recorder::default();
+        let actor = serving_a_stand_in(&holds, &sink);
+        answered_within(&actor, 1, Command::SyncPass).unwrap();
+
+        holds.fall_over(Held::Record);
+        let lost = sink.wait_for(1);
+        let next = answered_within(&actor, 3, Command::SyncPass);
+
+        assert_eq!(lost, vec![pass_lost(1)]);
+        assert_eq!(next, Some(Reply::Accepted));
+        assert_eq!(sink.wait_for(2), vec![pass_lost(1), record_ended(3)]);
+        let said = format!("{:?}", sink.events());
+        assert!(!said.contains(WHERE_IT_FELL), "{said}");
+    }
+
+    /// A parked command whose call panics is answered refused, and the
+    /// loop goes on serving the commands sent after it.
+    #[test]
+    fn a_parked_command_whose_call_panics_is_refused_and_the_loop_serves_on() {
+        let holds = Holds::new();
+        let sink = Recorder::default();
+        let actor = serving_a_stand_in(&holds, &sink);
+        let listing = dispatched_in_the_background(&actor, 1, Command::Devices);
+        assert_eq!(holds.parked_within(1), 1, "the list parked");
+
+        holds.fall_over(Held::Devices);
+        let listed = listing.recv_timeout(A_WHILE).ok().and_then(Result::ok);
+        let typed = answered_within(&actor, 2, a_keystroke());
+
+        assert_eq!(listed, Some(lost_reply()));
+        assert_eq!(typed, Some(Reply::Done));
+        assert!(sink.events().is_empty(), "{:?}", sink.events());
+    }
+
+    /// A call whose drop panics as well still hands back what it came
+    /// to: its answer, or that it was lost. Dropped outside the catch,
+    /// the panic would end the task before it posted either.
+    #[test]
+    fn a_call_whose_drop_panics_still_hands_back_its_answer_or_its_loss() {
+        let answering = FallsOverOnDrop { panics: false };
+        let falling = FallsOverOnDrop { panics: true };
+
+        let answered = runtime().unwrap().block_on(caught(answering));
+        let lost = runtime().unwrap().block_on(caught(falling));
+
+        assert_eq!(answered, Some(7));
+        assert_eq!(lost, None);
+    }
+
+    /// A call that answers 7, or panics, when polled, and panics when
+    /// dropped.
+    struct FallsOverOnDrop {
+        panics: bool,
+    }
+
+    impl Future for FallsOverOnDrop {
+        type Output = u64;
+
+        fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<u64> {
+            assert!(!self.panics, "the call fell over at {WHERE_IT_FELL}");
+            Poll::Ready(7)
+        }
+    }
+
+    impl Drop for FallsOverOnDrop {
+        fn drop(&mut self) {
+            panic!("the call's drop fell over at {WHERE_IT_FELL}");
+        }
+    }
+
     fn a_keystroke() -> Command {
         Command::Edit {
             note_id: "a note".to_owned(),
@@ -739,6 +892,40 @@ mod tests {
         }
     }
 
+    /// A pass whose call was lost, as the stand-in ends it.
+    fn pass_lost(command_id: u32) -> CoreEvent {
+        CoreEvent::PassFinished {
+            command_id,
+            ended: PassEnded::Refused {
+                failure: lost_failure(),
+            },
+        }
+    }
+
+    /// A parked command whose call was lost, as the stand-in answers it.
+    fn lost_reply() -> Reply {
+        Reply::Refused {
+            failure: lost_failure(),
+        }
+    }
+
+    fn lost_failure() -> Failure {
+        Failure::Internal {
+            message: "the stand-in's call was lost".to_owned(),
+        }
+    }
+
+    /// What a call that falls over panics with: an address, as a
+    /// message from the HTTP stack may carry, which nothing may repeat.
+    const WHERE_IT_FELL: &str = "https://notes.example.org";
+
+    /// How the test lets a held call go.
+    #[derive(Clone, Copy)]
+    enum Release {
+        Answer,
+        FallOver,
+    }
+
     /// The calls the stand-in makes, each held until the test releases
     /// it; the ticket each carries is its index.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -774,8 +961,8 @@ mod tests {
     /// What the test holds of the stand-in: one release per call,
     /// whether each call's answer landed, and how many commands parked.
     struct Holds {
-        releases: Mutex<Vec<Option<oneshot::Sender<()>>>>,
-        waits: Mutex<Option<Vec<oneshot::Receiver<()>>>>,
+        releases: Mutex<Vec<Option<oneshot::Sender<Release>>>>,
+        waits: Mutex<Option<Vec<oneshot::Receiver<Release>>>>,
         landed: Arc<[AtomicBool; EVERY_HELD]>,
         parked: Arc<AtomicUsize>,
     }
@@ -795,9 +982,18 @@ mod tests {
         }
 
         fn release(&self, held: Held) {
+            self.let_go(held, Release::Answer);
+        }
+
+        /// The held call panics instead of answering.
+        fn fall_over(&self, held: Held) {
+            self.let_go(held, Release::FallOver);
+        }
+
+        fn let_go(&self, held: Held, how: Release) {
             let index = usize::try_from(held.ticket()).unwrap();
             if let Some(release) = self.releases.lock().unwrap()[index].take() {
-                let _ = release.send(());
+                let _ = release.send(how);
             }
         }
 
@@ -825,9 +1021,10 @@ mod tests {
     /// A session whose record pass and transfer each park on a call that
     /// waits for the test, whose device list and downloads are parked the
     /// same way, and whose lifecycle event cancels both passes; every
-    /// other command answers `Done`.
+    /// other command answers `Done`. A held call answers when the test
+    /// releases it, or panics when the test makes it fall over.
     struct StandIn {
-        waits: Vec<Option<oneshot::Receiver<()>>>,
+        waits: Vec<Option<oneshot::Receiver<Release>>>,
         landed: Arc<[AtomicBool; EVERY_HELD]>,
         parked: Arc<AtomicUsize>,
         /// Each call in flight, and the command it answers for.
@@ -849,8 +1046,10 @@ mod tests {
             self.waiting.push((
                 ticket,
                 Box::pin(async move {
-                    if let Some(wait) = wait {
-                        let _ = wait.await;
+                    if let Some(wait) = wait
+                        && let Ok(Release::FallOver) = wait.await
+                    {
+                        panic!("the call fell over at {WHERE_IT_FELL}");
                     }
                     landed[index].store(true, Ordering::SeqCst);
                     ticket
@@ -940,6 +1139,21 @@ mod tests {
                 None => Vec::new(),
             };
             async move { ended }
+        }
+
+        /// A pass's lost call ends it refused; a parked command's is
+        /// answered refused.
+        fn call_lost(&mut self, ticket: u64) -> Vec<CoreEvent> {
+            let Some(command_id) = self.in_flight.remove(&ticket) else {
+                return Vec::new();
+            };
+            if Held::Record.ticket() == ticket
+                || Held::Transfer.ticket() == ticket
+            {
+                return vec![pass_lost(command_id)];
+            }
+            self.answers.push((ticket, lost_reply()));
+            Vec::new()
         }
 
         fn take_call(&mut self) -> Option<(u64, StandInCall)> {

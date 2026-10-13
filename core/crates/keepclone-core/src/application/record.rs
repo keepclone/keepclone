@@ -149,6 +149,28 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }]
     }
 
+    /// Ends the record pass in flight whose call ended without an answer
+    /// ([`Application::call_lost`]). The engine is told as for a cancel —
+    /// what the steps committed stays, the rest stays owed, a batch sent
+    /// again under the same change ids — and the pass then ends as a step
+    /// that failed on this device does: the attempt recorded, its log
+    /// line, the status restated, and `PassFinished` refused, last.
+    pub(super) fn record_lost(&mut self) -> Vec<CoreEvent> {
+        let Some(in_flight) = self.sync.record.take() else {
+            return Vec::new();
+        };
+        let before = self.account.last_pass_moved();
+        self.account.record_cancel();
+        let stepped = RecordStepped {
+            next: Err(AccountError::CallLost),
+            applied: false,
+            refreshed: Ok(()),
+        };
+        let (command_id, failed) =
+            (in_flight.command_id, in_flight.refresh_failed);
+        self.after_record_step(command_id, before, failed, stepped)
+    }
+
     /// What a step leaves behind: the activity it earned, the pass
     /// parked on its next call or ended, and its events in the fixed
     /// order, the pass's end last.

@@ -3012,6 +3012,12 @@ tickets something still waits on, so a binding holding a call of
 another ticket drops it: that pass was cancelled, and an answer that
 came anyway is ignored by ticket. Tickets are unique in the process,
 so a call sent before a sign-out never answers the next account's.
+A call that ended without resolving — it panicked where the binding
+polled it — is handed back by its ticket through `call_lost`: a pass
+waiting on it ends refused, a failed attempt on this device with what
+it had not finished still owed, and a parked command is answered
+refused
+([`bindings.md`](bindings.md#a-call-that-panics-ends-what-waits-on-it-refused)).
 Because the call borrows nothing, the application stays a plain `&mut`
 of whoever serves it, and a borrow held across the wait does not
 compile (ADR-0038, "One writer, and what it serialises"). The phone's
