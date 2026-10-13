@@ -13,7 +13,17 @@
 //! arrived   the next step: its transactions, the open notes brought up
 //!           to what it stored, its events and its activity, and the
 //!           next call or the end: PassFinished, last
+//! continued the next piece of a sync's seal or compaction, a step like
+//!           any other, after a call that sent nothing
 //! ```
+//!
+//! **A piece's turn is a call.** A sync seals and compacts in pieces
+//! with nothing sent between them (`keepclone-sync`'s `pass.rs`), and
+//! the next piece is parked on a call that answers as soon as it is
+//! polled (`calls.rs`, `continue_call`). A binding spawns it as it spawns
+//! any call, and its answer joins the inbox behind every command already
+//! there, so a keystroke sent while 500 owed notes are sealed waits for
+//! the piece that was running, not for the seal.
 //!
 //! **A pass does not empty the trash**; the core's clock does
 //! (`trash.rs`). A step that applied rows, and a pass's end, only mark
@@ -33,7 +43,7 @@
 
 use keepclone_sync::{Answer, Clock, Http, RecordPass, Request};
 
-use super::calls::{Call, next_ticket};
+use super::calls::{Call, continue_call, next_ticket};
 use super::messages::{CoreEvent, PassEnded, Reply};
 use super::status::activity_of;
 use super::{Application, Origin, outcome_of, refusal};
@@ -48,8 +58,8 @@ pub(super) struct RecordInFlight {
     command_id: u32,
     /// The call out. An answer carrying another is a cancelled pass's.
     ticket: u64,
-    /// The request, until the binding takes it to send.
-    request: Option<Request>,
+    /// The call, until the binding takes it.
+    call: Option<RecordCall>,
     /// The call out is a push: a batch of this device's rows on its way,
     /// which is the activity while it is out (ADR-0032 §4).
     pushing: bool,
@@ -63,6 +73,15 @@ impl RecordInFlight {
     pub(super) fn pushing(&self) -> bool {
         self.pushing
     }
+}
+
+/// What the record pass in flight waits on.
+enum RecordCall {
+    /// A request for the server.
+    Request(Request),
+    /// Its next piece, behind the commands waiting
+    /// ([`super::calls::continue_call`]).
+    Continue,
 }
 
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
@@ -122,6 +141,19 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         };
         let before = self.account.last_pass_moved();
         let stepped = self.account.record_answer(answer);
+        let (command_id, failed) =
+            (in_flight.command_id, in_flight.refresh_failed);
+        self.after_record_step(command_id, before, failed, stepped)
+    }
+
+    /// The record pass's continue came back: its next piece, and the
+    /// events that step raised.
+    pub(super) fn record_continued(&mut self) -> Vec<CoreEvent> {
+        let Some(in_flight) = self.sync.record.take() else {
+            return Vec::new();
+        };
+        let before = self.account.last_pass_moved();
+        let stepped = self.account.record_continue();
         let (command_id, failed) =
             (in_flight.command_id, in_flight.refresh_failed);
         self.after_record_step(command_id, before, failed, stepped)
@@ -191,7 +223,13 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let refresh_failed = refresh_failed.or(stepped.refreshed.err());
         let ended = match stepped.next {
             Ok(RecordNext::Call(request)) => {
-                self.park_record(command_id, request, refresh_failed);
+                let call = RecordCall::Request(request);
+                self.park_record(command_id, call, refresh_failed);
+                None
+            }
+            Ok(RecordNext::Continue) => {
+                let call = RecordCall::Continue;
+                self.park_record(command_id, call, refresh_failed);
                 None
             }
             Ok(RecordNext::Ended(outcome)) => {
@@ -224,13 +262,13 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     fn park_record(
         &mut self,
         command_id: u32,
-        request: Request,
+        call: RecordCall,
         refresh_failed: Option<AccountError>,
     ) {
         self.sync.record = Some(RecordInFlight {
             command_id,
             ticket: next_ticket(),
-            request: Some(request),
+            call: Some(call),
             pushing: self.account.record_pushing(),
             refresh_failed,
         });
@@ -311,11 +349,14 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 }
 
 impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
-    /// The call the record pass in flight is waiting to send, once.
+    /// The call the record pass in flight is waiting to make, once.
     pub(super) fn take_record_call(&mut self) -> Option<Call> {
         let in_flight = self.sync.record.as_mut()?;
-        let request = in_flight.request.take()?;
+        let call = in_flight.call.take()?;
         let ticket = in_flight.ticket;
-        Some(self.call(ticket, request))
+        Some(match call {
+            RecordCall::Request(request) => self.call(ticket, request),
+            RecordCall::Continue => continue_call(ticket),
+        })
     }
 }

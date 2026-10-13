@@ -647,9 +647,14 @@ fn row_applied(db: &Connection, row: &SealedRow) -> Result<(), SyncError> {
 /// carried is what the server holds of its record, and its size counts
 /// towards the next checkpoint. A note's stored checkpoint lets the
 /// device drop what the horizon leaves out.
+///
+/// The record's document is neither read nor written: a stored row
+/// changes nothing in it, and an ack retires a row of every record it
+/// carries, so reading each document would grow the ack's step with
+/// the size of every note sent.
 pub fn retire(db: &Connection, row: &OutboxRow) -> Result<(), SyncError> {
     store::delete_outbox_row(db, &row.client_change_id)?;
-    let Some(mut record) = store::record(db, &row.record_id)? else {
+    let Some(mut record) = store::delivery(db, &row.record_id)? else {
         return Ok(());
     };
     record.delivered_version = Some(row.exported_version.clone());
@@ -666,7 +671,7 @@ pub fn retire(db: &Connection, row: &OutboxRow) -> Result<(), SyncError> {
             record.deltas_bytes = record.deltas_bytes.saturating_add(size);
         }
     }
-    store::save_record(db, &record)
+    store::save_delivery(db, &row.record_id, &record)
 }
 
 fn envelope_bytes(envelope: &str) -> i64 {

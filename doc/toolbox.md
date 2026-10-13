@@ -424,6 +424,13 @@ behind a passphrase change — the step between its two calls, where the
 Argon2id work runs, setting the first passphrase, replacing one and
 removing one
 ([`application-api.md`](../core/doc/architecture/application-api.md#what-a-passphrases-stretch-holds));
+what a command waits behind a record pass that pushes 500 and 1,000
+notes written offline, one open, on a file and in memory — the whole
+pass, its longest step, the steps it took and the longest step of each
+kind: a piece of the seal, the step sending the push, the step taking
+its ack, a piece of the compaction
+(`what_a_command_waits_behind_a_push_of_owed_notes`;
+[`application-api.md`](../core/doc/architecture/application-api.md#a-tick-reads-the-open-note-from-the-kept-copy));
 one note merged from 300 pulled rows beside the same text typed
 here, its first view and its second; and the resident memory 10,000
 `HoldCaret`s on one open note add, beside the same holds each resolved

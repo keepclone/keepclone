@@ -200,6 +200,21 @@ pub fn records_owing(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// The ids [`records_owing`] names, in its order, read without a
+/// document.
+pub fn record_ids_owing(
+    db: &Connection,
+    due_by: Option<i64>,
+) -> Result<Vec<String>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT record_id FROM sync_records WHERE due_at IS NOT NULL \
+         AND tombstoned = 0 AND (?1 IS NULL OR due_at <= ?1) \
+         ORDER BY due_at, record_id",
+    )?;
+    let rows = statement.query_map(params![due_by], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Every record of `record_type` this device holds and has not deleted,
 /// in id order.
 pub fn records_of_type(
@@ -229,19 +244,19 @@ pub fn record_ids_of_type(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Records owing a compaction, with nothing of them due or waiting.
-pub fn records_to_compact(
+/// The ids of the records owing a compaction, with nothing of them due
+/// or waiting, in id order, read without a document.
+pub fn record_ids_to_compact(
     db: &Connection,
-) -> Result<Vec<RecordRow>, SyncError> {
-    let sql = format!(
-        "SELECT {RECORD_COLUMNS} FROM sync_records WHERE compact_due = 1 \
+) -> Result<Vec<String>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT record_id FROM sync_records WHERE compact_due = 1 \
          AND tombstoned = 0 AND due_at IS NULL \
          AND NOT EXISTS (SELECT 1 FROM sync_waiting \
              WHERE sync_waiting.record_id = sync_records.record_id) \
-         ORDER BY record_id"
-    );
-    let mut statement = db.prepare(&sql)?;
-    let rows = statement.query_map([], record_from)?;
+         ORDER BY record_id",
+    )?;
+    let rows = statement.query_map([], |row| row.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -254,6 +269,17 @@ pub fn records_cutting(db: &Connection) -> Result<Vec<RecordRow>, SyncError> {
     );
     let mut statement = db.prepare(&sql)?;
     let rows = statement.query_map([], record_from)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The ids [`records_cutting`] names, in its order, read without a
+/// document.
+pub fn record_ids_cutting(db: &Connection) -> Result<Vec<String>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT record_id FROM sync_records WHERE cut_due = 1 \
+         AND tombstoned = 0 ORDER BY record_id",
+    )?;
+    let rows = statement.query_map([], |row| row.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -314,12 +340,12 @@ pub fn flag_unanswered_push(
     record_ids: &[&str],
 ) -> Result<Vec<String>, SyncError> {
     let mut flagged = Vec::new();
+    let mut statement = db.prepare_cached(
+        "UPDATE sync_records SET push_unanswered = 1 \
+         WHERE record_id = ?1 AND push_unanswered = 0",
+    )?;
     for record_id in record_ids {
-        let changed = db.execute(
-            "UPDATE sync_records SET push_unanswered = 1 \
-             WHERE record_id = ?1 AND push_unanswered = 0",
-            params![record_id],
-        )?;
+        let changed = statement.execute(params![record_id])?;
         if changed > 0 {
             flagged.push((*record_id).to_owned());
         }
@@ -334,12 +360,11 @@ pub fn unflag_unanswered_push(
     db: &Connection,
     record_ids: &[&str],
 ) -> Result<(), SyncError> {
+    let mut statement = db.prepare_cached(
+        "UPDATE sync_records SET push_unanswered = 0 WHERE record_id = ?1",
+    )?;
     for record_id in record_ids {
-        db.execute(
-            "UPDATE sync_records SET push_unanswered = 0 \
-             WHERE record_id = ?1",
-            params![record_id],
-        )?;
+        statement.execute(params![record_id])?;
     }
     Ok(())
 }
@@ -467,13 +492,13 @@ pub fn raise_applied_seq(
     seq: i64,
     including_deleted_here: bool,
 ) -> Result<(), SyncError> {
-    db.execute(
+    let mut statement = db.prepare_cached(
         "UPDATE sync_records SET applied_seq = max(coalesce(applied_seq, 0), \
              ?2) \
          WHERE record_id = ?1 \
              AND (tombstoned = 0 OR (?3 AND refetch_due = 0))",
-        params![record_id, seq, including_deleted_here],
     )?;
+    statement.execute(params![record_id, seq, including_deleted_here])?;
     Ok(())
 }
 
@@ -551,6 +576,62 @@ pub fn save_record(
             record.unapplied_seq,
         ],
     )?;
+    Ok(())
+}
+
+/// The columns of a record that the server storing one of its rows
+/// moves: what retiring an outbox row reads and writes, without the
+/// document, which a stored row leaves as it is.
+pub struct Delivery {
+    pub record_type: String,
+    pub delivered_version: Option<Vec<u8>>,
+    pub has_checkpoint: bool,
+    pub checkpoint_bytes: Option<i64>,
+    pub deltas_bytes: i64,
+    pub compact_due: bool,
+}
+
+pub fn delivery(
+    db: &Connection,
+    record_id: &str,
+) -> Result<Option<Delivery>, SyncError> {
+    let mut statement = db.prepare_cached(
+        "SELECT type, delivered_version, has_checkpoint, checkpoint_bytes, \
+             deltas_bytes, compact_due \
+         FROM sync_records WHERE record_id = ?1",
+    )?;
+    let read = |row: &Row<'_>| {
+        Ok(Delivery {
+            record_type: row.get(0)?,
+            delivered_version: row.get(1)?,
+            has_checkpoint: row.get(2)?,
+            checkpoint_bytes: row.get(3)?,
+            deltas_bytes: row.get(4)?,
+            compact_due: row.get(5)?,
+        })
+    };
+    Ok(statement.query_row(params![record_id], read).optional()?)
+}
+
+pub fn save_delivery(
+    db: &Connection,
+    record_id: &str,
+    delivery: &Delivery,
+) -> Result<(), SyncError> {
+    let mut statement = db.prepare_cached(
+        "UPDATE sync_records SET delivered_version = ?2, \
+             has_checkpoint = ?3, checkpoint_bytes = ?4, deltas_bytes = ?5, \
+             compact_due = ?6 \
+         WHERE record_id = ?1",
+    )?;
+    statement.execute(params![
+        record_id,
+        delivery.delivered_version,
+        delivery.has_checkpoint,
+        delivery.checkpoint_bytes,
+        delivery.deltas_bytes,
+        delivery.compact_due,
+    ])?;
     Ok(())
 }
 
@@ -658,6 +739,46 @@ pub fn outbox(db: &Connection) -> Result<Vec<OutboxRow>, SyncError> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// An outbox row as the gate reads it: which row, of which record, and
+/// its hold — without the envelope, which the gate never reads.
+pub struct OutboxHold {
+    pub client_change_id: String,
+    pub record_id: String,
+    pub hold: Option<HoldReason>,
+}
+
+/// Every outbox row's hold, in position order.
+pub fn outbox_holds(db: &Connection) -> Result<Vec<OutboxHold>, SyncError> {
+    let mut statement = db.prepare_cached(
+        "SELECT client_change_id, record_id, hold_reason FROM sync_outbox \
+         ORDER BY position",
+    )?;
+    let rows = statement.query_map([], |row| {
+        let hold: Option<String> = row.get(2)?;
+        Ok(OutboxHold {
+            client_change_id: row.get(0)?,
+            record_id: row.get(1)?,
+            hold: hold.as_deref().and_then(HoldReason::from_name),
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The record's newest applied row's `min_write`, read without its
+/// document; `None` for a record this device does not hold.
+pub fn newest_min_write(
+    db: &Connection,
+    record_id: &str,
+) -> Result<Option<u32>, SyncError> {
+    let mut statement = db.prepare_cached(
+        "SELECT newest_min_write FROM sync_records WHERE record_id = ?1",
+    )?;
+    let found = statement
+        .query_row(params![record_id], |row| row.get(0))
+        .optional()?;
+    Ok(found.flatten())
+}
+
 pub fn outbox_row(
     db: &Connection,
     client_change_id: &str,
@@ -687,10 +808,10 @@ pub fn delete_outbox_row(
     db: &Connection,
     client_change_id: &str,
 ) -> Result<(), SyncError> {
-    db.execute(
+    let mut statement = db.prepare_cached(
         "DELETE FROM sync_outbox WHERE client_change_id = ?1",
-        params![client_change_id],
     )?;
+    statement.execute(params![client_change_id])?;
     Ok(())
 }
 
@@ -800,12 +921,14 @@ pub fn is_frozen_by_quarantine(
     db: &Connection,
     record_id: &str,
 ) -> Result<bool, SyncError> {
-    Ok(db.query_row(
+    let mut statement = db.prepare_cached(
         "SELECT EXISTS (SELECT 1 FROM sync_quarantine \
              WHERE record_id = ?1 AND error_type <> ?2)",
-        params![record_id, error_types::MISSING_HISTORY],
-        |row| row.get(0),
-    )?)
+    )?;
+    Ok(statement
+        .query_row(params![record_id, error_types::MISSING_HISTORY], |row| {
+            row.get(0)
+        })?)
 }
 
 pub fn release(db: &Connection, seq: i64) -> Result<(), SyncError> {

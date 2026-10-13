@@ -499,7 +499,11 @@ envelope. When a call comes back it posts `Envelope::Arrived` into the
 same inbox, behind whatever was queued first, and the loop hands it to
 `Session::arrived`, which takes the pass's next step and answers its
 events for the sink, then answers every parked command whose reply
-came (`Session::take_answers`) on the channel it kept.
+came (`Session::take_answers`) on the channel it kept. A record pass
+between two pieces of its seal leaves a call that sends nothing and
+resolves at once; spawned the same way, its `Arrived` lands behind the
+keystrokes already queued, which is what keeps one piece the most a
+keystroke waits for (`sync.md`, "A step may also end with no call").
 
 ```yaml
 the call is 'static:

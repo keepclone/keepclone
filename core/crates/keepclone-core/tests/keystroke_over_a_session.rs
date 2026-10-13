@@ -42,6 +42,7 @@ use keepclone_core::{
 };
 use keepclone_document::{Clock, Document, LoroDocument, Session};
 use keepclone_storage::rusqlite::{Connection, params};
+use keepclone_sync::wire::{PULL_PATH, PUSH_PATH};
 use two_devices::{
     CADENCE, DAY, Device, Shell, TemporaryDatabase, TwoDevices, block_on, body,
     open_view, pass, pass_ended, send, send_as, sync_as, titled_note, transfer,
@@ -1475,6 +1476,167 @@ fn record_pass_arm(devices: &TwoDevices, notes: usize, views: usize) {
         "  its longest step          {:>9.2}",
         quantile(&longest, 0.5) / 1e3
     );
+}
+
+/// What a step of a record pass took in: its first step, an answer from
+/// the server by its path, or no call at all — a piece of the seal or of
+/// the compaction (`pass.rs`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StepKind {
+    First,
+    Page,
+    /// A piece of the seal, before the push.
+    Seal,
+    /// The step that sends the push: the seal's last piece, the gate and
+    /// the batch's request.
+    Request,
+    /// The step that takes the push's answer: the ack, and the first
+    /// piece of the compaction.
+    Ack,
+    /// A piece of the compaction, after the push.
+    Compaction,
+    Other,
+}
+
+const STEP_KINDS: [(StepKind, &str); 7] = [
+    (StepKind::First, "its first step"),
+    (StepKind::Page, "a page"),
+    (StepKind::Seal, "a seal piece"),
+    (StepKind::Request, "the step sending the push"),
+    (StepKind::Ack, "the step taking the ack"),
+    (StepKind::Compaction, "a compaction piece"),
+    (StepKind::Other, "any other step"),
+];
+
+/// `owed` notes this device wrote and never sent, each with a title and
+/// two lines, one of them open: what a person who wrote offline comes
+/// back with. On the database at `location`. Answers the devices and
+/// the shell.
+fn owed_notes(owed: usize, location: &str) -> (TwoDevices, Shell) {
+    let devices = TwoDevices::new();
+    let mut device = devices.device_at(location);
+    let mut notes = Vec::new();
+    for index in 0..owed {
+        let id = titled_note(&mut device, &format!("note {index}"));
+        body(&mut device, &id, &["oat milk and bread", "call Anna"]);
+        notes.push(id);
+    }
+    devices.clock.advance(CADENCE * 2);
+    let mut shell = Shell::new(device);
+    let started = send(&mut shell, Command::Start);
+    assert!(!matches!(started, Reply::Refused { .. }), "{started:?}");
+    let open = Command::OpenNote {
+        note_id: notes[0].clone(),
+    };
+    assert_eq!(send(&mut shell, open), Reply::Done);
+    (devices, shell)
+}
+
+/// A record pass driven to its end with each step timed apart from its
+/// call, and what each step took in: the fake server's request log says
+/// which call it was, and a call that sent nothing is a continue.
+fn kinded_record_steps(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+) -> (Vec<(StepKind, Duration)>, Duration) {
+    devices.server.clear_requests();
+    let started = Instant::now();
+    let (reply, mut events) = send_as(shell, 2, Command::SyncPass);
+    let mut steps = vec![(StepKind::First, started.elapsed())];
+    assert_eq!(reply, Reply::Accepted);
+    let mut pushed = false;
+    while !two_devices::ended(&events, 2) {
+        let call = shell.take_call().unwrap();
+        let sent_before = devices.server.requests().len();
+        let arrival = block_on(call);
+        let sent = devices.server.requests();
+        let kind = match sent.get(sent_before) {
+            None if pushed => StepKind::Compaction,
+            None => StepKind::Seal,
+            Some((_, path)) if path.ends_with(PULL_PATH) => StepKind::Page,
+            Some((_, path)) if path.ends_with(PUSH_PATH) => StepKind::Ack,
+            Some(_) => StepKind::Other,
+        };
+        if kind == StepKind::Ack {
+            pushed = true;
+            if let Some(last) = steps.last_mut() {
+                last.0 = StepKind::Request;
+            }
+        }
+        let step = Instant::now();
+        events.extend(shell.arrived(arrival));
+        steps.push((kind, step.elapsed()));
+    }
+    assert!(matches!(pass_ended(&events), PassEnded::Record { .. }));
+    (steps, started.elapsed())
+}
+
+fn longest_of(steps: &[(StepKind, Duration)], kind: StepKind) -> Duration {
+    steps
+        .iter()
+        .filter(|(each, _)| *each == kind)
+        .map(|(_, took)| *took)
+        .max()
+        .unwrap_or_default()
+}
+
+/// What a command waits behind a record pass that pushes the notes a
+/// person wrote offline, at 500 owed notes and 1,000: the whole pass, its
+/// longest step, how many steps it took, and the longest step of each
+/// kind — a piece of the seal, the step that sends the push, the step
+/// that takes its ack, a piece of the compaction. The calls are the fake
+/// server's, so the network's share is the bridge harness's
+/// (`tool/measure`), which times a keystroke while 500 owed notes go up.
+///
+/// On a file, as the app keeps it, and on a database held in memory,
+/// which has no write-ahead log: a commit that crosses SQLite's thousand
+/// pages copies the log into the file on a file only, and so does the
+/// pass's own emptying of the log in its last step.
+#[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
+fn what_a_command_waits_behind_a_push_of_owed_notes() {
+    for owed in [500, 1_000] {
+        for on_file in [true, false] {
+            owed_push_arm(owed, on_file);
+        }
+    }
+}
+
+fn owed_push_arm(owed: usize, on_file: bool) {
+    let (mut whole, mut longest, mut counts) = (vec![], vec![], vec![]);
+    let mut by_kind = vec![Vec::new(); STEP_KINDS.len()];
+    for _ in 0..3 {
+        let database = temporary_database();
+        let location = if on_file { database.path() } else { ":memory:" };
+        let (devices, mut shell) = owed_notes(owed, location);
+        let (steps, total) = kinded_record_steps(&devices, &mut shell);
+        assert!(devices.server.log().len() >= owed, "every note went up");
+        counts.push(steps.len());
+        longest.push(steps.iter().map(|(_, took)| *took).max().unwrap());
+        whole.push(total);
+        for (at, (kind, _)) in STEP_KINDS.iter().enumerate() {
+            by_kind[at].push(longest_of(&steps, *kind));
+        }
+    }
+    let held = if on_file { "on a file" } else { "in memory" };
+    println!(
+        "\nN = {owed} owed notes pushed, one open, {held} \
+         (median of 3, ms; steps {counts:?})"
+    );
+    println!(
+        "  the whole pass            {:>9.2}",
+        quantile(&whole, 0.5) / 1e3
+    );
+    println!(
+        "  its longest step          {:>9.2}",
+        quantile(&longest, 0.5) / 1e3
+    );
+    for (at, (_, label)) in STEP_KINDS.iter().enumerate() {
+        println!(
+            "    longest, {label:<27} {:>9.2}",
+            quantile(&by_kind[at], 0.5) / 1e3
+        );
+    }
 }
 
 /// One closed note merged from `deltas` rows another device pushed, and

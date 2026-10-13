@@ -11,6 +11,7 @@
 //! take_call     each call waiting to go out, once; 'static, owning a
 //!               clone of the port and its request and nothing of the
 //!               application, so no borrow can be held across the wait.
+//!               A record pass's continue is a call that sends nothing.
 //!               A drawing's download only while fewer than
 //!               DRAWINGS_OUT_AT_ONCE are out, the ask made last first
 //! arrived       an answer, routed by its ticket to the pass or command
@@ -93,7 +94,7 @@ pub(super) fn next_ticket() -> u64 {
 /// whole on a later pass.
 pub struct Call {
     ticket: u64,
-    sending: Pin<Box<dyn Future<Output = Answer>>>,
+    sending: Pin<Box<dyn Future<Output = Answered>>>,
 }
 
 impl Call {
@@ -113,14 +114,38 @@ impl Future for Call {
         call.sending
             .as_mut()
             .poll(context)
-            .map(|answer| Arrival { ticket, answer })
+            .map(|answered| Arrival { ticket, answered })
     }
 }
 
 /// A call's answer, and which call it answers.
 pub struct Arrival {
     pub(super) ticket: u64,
-    pub(super) answer: Answer,
+    pub(super) answered: Answered,
+}
+
+/// What a call comes back with.
+pub(super) enum Answered {
+    /// The server's answer, or why there was none.
+    Server(Answer),
+    /// Nothing was sent: a record pass's turn to take its next piece
+    /// ([`continue_call`]).
+    Continue,
+}
+
+/// A call that sends nothing and answers as soon as it is polled: a
+/// record pass's next piece of its seal or its compaction.
+///
+/// **A call, so that its turn comes behind every command already
+/// waiting.** A binding spawns it beside its loop as it spawns any call,
+/// and posts its answer behind what is already in its inbox; a step that
+/// ran the next piece at once would hold a keystroke for every piece
+/// left (`record.rs`).
+pub(super) fn continue_call(ticket: u64) -> Call {
+    Call {
+        ticket,
+        sending: Box::pin(std::future::ready(Answered::Continue)),
+    }
 }
 
 /// How a command was answered.
@@ -323,7 +348,9 @@ impl<H: Http + Clone + 'static, C: Clock + Clone + 'static> Application<H, C> {
         let http = self.account.http().clone();
         Call {
             ticket,
-            sending: Box::pin(async move { http.send(request).await }),
+            sending: Box::pin(async move {
+                Answered::Server(http.send(request).await)
+            }),
         }
     }
 
@@ -405,11 +432,19 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// and the events it raised; nothing at all for an answer nothing
     /// waits on — a cancelled pass's, a signed-out account's.
     pub fn arrived(&mut self, arrival: Arrival) -> Vec<CoreEvent> {
-        if self.record_ticket() == Some(arrival.ticket) {
-            return self.record_arrived(arrival.answer);
+        let for_the_record = self.record_ticket() == Some(arrival.ticket);
+        let answer = match arrival.answered {
+            Answered::Server(answer) => answer,
+            Answered::Continue if for_the_record => {
+                return self.record_continued();
+            }
+            Answered::Continue => return Vec::new(),
+        };
+        if for_the_record {
+            return self.record_arrived(answer);
         }
         if self.transfer_ticket() == Some(arrival.ticket) {
-            return self.transfer_arrived(arrival.answer);
+            return self.transfer_arrived(answer);
         }
         let parked = self
             .parked
@@ -417,7 +452,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             .find(|(_, parked)| parked.ticket == arrival.ticket)
             .map(|(id, _)| *id);
         match parked {
-            Some(parked) => self.command_arrived(parked, arrival.answer),
+            Some(parked) => self.command_arrived(parked, answer),
             None => Vec::new(),
         }
     }

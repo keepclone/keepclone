@@ -2127,8 +2127,10 @@ the phone's figure is stays open until a device measures it.
 **A command waits behind one step of a record pass, never behind the
 pass.** The record pass is steps the same way (`application/record.rs`):
 a page's step is its transaction, the open notes' refresh and, when it
-applied rows, one reprojection of every open view; a push's step is
-its seal or its ack. Each page's step re-places in every open view
+applied rows, one reprojection of every open view; the seal and the
+compaction are a piece of ten notes a step (`pass.rs`,
+`RECORDS_PER_STEP`); the push's steps are its gate and request, and its
+ack. Each page's step re-places in every open view
 only the notes that page wrote ("What a reprojection costs"), so on a
 first sync of 10,000 notes two open views add little to the pass, and
 the list follows every page:
@@ -2145,16 +2147,41 @@ a first sync, release, host, ms, median of 3 (load 2-5):
 taken by: what_a_command_waits_behind_a_record_pass in
   keystroke_over_a_session.rs (doc/toolbox.md)
 
-over the bridge, release library, a backend on this host:
-  500 owed notes pushed, Accepted -> PassFinished:        1391 ms
-  Accepted, after the first step:                          1.7 ms
-  338 keystrokes sent while it was out: median 2.1 ms, slowest 390 ms
-  a steady keystroke, nothing going out: median 1.6 ms
+500 notes written offline pushed, one open, release, host, ms, median
+of 3 (load 2.5):
+                          the whole pass  its longest step  steps
+  on a file                      646           31            101
+  in memory, no log              541           11            101
+  the longest step of each kind, on a file / in memory:
+    a seal piece 19 / 4.6, the step sending the push 7.6 / 6.9,
+    the step taking the ack 31 / 11, a compaction piece 27 / 8.2
+  at 1,000 notes: longest 31 on a file, 16 in memory; sending 26 / 10
+taken by: what_a_command_waits_behind_a_push_of_owed_notes in
+  keystroke_over_a_session.rs (doc/toolbox.md)
+
+over the bridge, release library, a backend on this host, median of
+3 runs (load 4-7):
+  500 owed notes pushed, Accepted -> PassFinished:        1343 ms
+  Accepted, after the first step:                          1.8 ms
+  398 keystrokes sent while it was out: median 2.2 ms, slowest 30 ms
+  (the three runs' slowest: 27, 30, 40 ms)
+  a steady keystroke, nothing going out: median 1.5 ms
 taken by: tool/measure/core_bridge_test.dart (doc/toolbox.md)
 ```
 
-The slowest keystroke is the one that arrived behind the step sealing
-the 500 notes; every other waited for a step's transaction at most.
+**What is left over a frame is the write-ahead log, not the pass.**
+On a database held in memory every step stays near a frame or under
+it; on a file the longest steps are those whose commit crosses
+SQLite's thousand pages and copies the log into the file, 15-30 ms on
+this host, and the pass's own last step, which empties the log
+(`storage.md`). A pass writing 500 notes crosses that mark two or
+three times, and any write may cross it, a keystroke's included.
+
+**What still grows with the backlog** is the one batch: the gate, the
+push's request and its ack each run over every row sent, reading no
+document and no envelope they do not send — a few ms at 500 notes,
+about twice that at 1,000, one long step each at ten thousand. One
+note whose own decode passes a frame cannot be split either.
 
 ### A pass's activity is each step's
 
@@ -3002,7 +3029,11 @@ record pass's, a transfer pass's, a parked command's; a `'static`
 future owning a clone of the `Http` port and the request, nothing of
 the application — sends it beside its loop, and hands what it
 resolves to back through `arrived`, then collects the parked
-commands' replies with `take_answers`. A drawing's download is handed
+commands' replies with `take_answers`. A record pass between two
+pieces of its seal or its compaction has a call too, one that sends
+nothing and answers as soon as it is polled: the binding spawns it
+like any other, so the next piece's turn comes behind every command
+already waiting (`application/record.rs`). A drawing's download is handed
 out only while fewer than two are out, the ask made last first, and an
 ask its turn answers from this device leaves a reply and no call; while
 any drawing waits, a transfer step downloads nothing

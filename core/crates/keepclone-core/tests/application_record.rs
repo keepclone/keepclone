@@ -13,17 +13,17 @@
 mod two_devices;
 
 use keepclone_core::application::{
-    Activity, Answering, Call, Command, CoreEvent, Failure, Health,
+    Activity, Answering, Arrival, Call, Command, CoreEvent, Failure, Health,
     LifecycleEvent, LogLevel, Note, NoticeCause, Operation, Origin, PassEnded,
     PassOutcome, Reply,
 };
 
 use keepclone_storage::Storage;
 use keepclone_storage::rusqlite::Connection;
-use keepclone_sync::Method;
 use keepclone_sync::wire::{
     PULL_PATH, PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT, PUSH_PATH, STORAGE_PATH,
 };
+use keepclone_sync::{Method, RECORDS_PER_STEP};
 use two_devices::{
     CADENCE, PNG_HEADER, Shell, TemporaryDatabase, TwoDevices,
     a_note_behind_the_horizon, attach, block_on, create_label, create_note,
@@ -1340,4 +1340,273 @@ fn a_lost_call_nothing_waits_on_writes_and_raises_nothing() {
 
     assert!(events.is_empty(), "{events:?}");
     assert_eq!(status(&mut shell), before);
+}
+
+// ---- a backlog sealed in pieces ------------------------------------------
+
+/// Notes this device wrote offline, more than a piece holds, each closed
+/// and so due: a shell over them, and their ids in the order the seal
+/// takes them — all due at one instant, so by id.
+fn a_backlog(devices: &TwoDevices, notes: usize) -> (Shell, Vec<String>) {
+    let mut device = devices.device();
+    let mut ids: Vec<String> = (0..notes)
+        .map(|index| titled_note(&mut device, &format!("note {index}")))
+        .collect();
+    ids.sort();
+    devices.clock.advance(CADENCE);
+    (Shell::new(device), ids)
+}
+
+/// A sync driven until the turn of its piece `nth` (from 0) has come
+/// back, and held there: the arrival of a call that sent nothing, not
+/// handed over. Answers it and the events so far.
+fn to_a_held_piece(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+    nth: usize,
+) -> (Arrival, Vec<CoreEvent>) {
+    let (reply, mut events) = send_as(shell, PASS, Command::SyncPass);
+    assert_eq!(reply, Reply::Accepted);
+    let mut pieces = 0;
+    loop {
+        let Some(call) = shell.take_call() else {
+            panic!("the pass made no call: {events:?}");
+        };
+        let sent = devices.server.requests().len();
+        let arrival = block_on(call);
+        if devices.server.requests().len() == sent {
+            if pieces == nth {
+                return (arrival, events);
+            }
+            pieces += 1;
+        }
+        events.extend(shell.arrived(arrival));
+    }
+}
+
+/// The pass after a held arrival, driven to its end: every event.
+fn from_the_held_piece(
+    shell: &mut Shell,
+    arrival: Arrival,
+    mut events: Vec<CoreEvent>,
+) -> Vec<CoreEvent> {
+    events.extend(shell.arrived(arrival));
+    to_its_end(shell, events)
+}
+
+/// A pass in flight driven to its end: every event.
+fn to_its_end(shell: &mut Shell, mut events: Vec<CoreEvent>) -> Vec<CoreEvent> {
+    while !ended(&events, PASS) {
+        let call = shell.take_call().unwrap();
+        events.extend(shell.arrived(block_on(call)));
+    }
+    events
+}
+
+/// Opens a closed note, types `text` into it and closes it again: an
+/// edit a person makes between two pieces.
+fn edit_closed(shell: &mut Shell, note_id: &str, text: &str) {
+    open(shell, note_id);
+    assert!(matches!(
+        type_into(shell, note_id, text),
+        Reply::Edited { .. }
+    ));
+    let close = Command::CloseNote {
+        note_id: note_id.to_owned(),
+    };
+    assert_eq!(send(shell, close), Reply::Done);
+}
+
+fn text_there(devices: &TwoDevices, note_id: &str) -> String {
+    let mut there = devices.device();
+    pass(&mut there);
+    there.note(note_id).unwrap().plaintext()
+}
+
+#[test]
+fn a_keystroke_while_a_pieces_turn_is_held_is_answered_and_the_piece_waits() {
+    let devices = TwoDevices::new();
+    let (mut shell, _) = a_backlog(&devices, 25);
+    let note_id = a_note_being_written(&mut shell);
+    let (arrival, events) = to_a_held_piece(&devices, &mut shell, 0);
+    let sealed = status(&mut shell).queued;
+
+    let typed = type_into(&mut shell, &note_id, "meanwhile ");
+    let sealed_meanwhile = status(&mut shell).queued;
+    let nothing_else_out = shell.take_call().is_none();
+    let mut events = events;
+    events.extend(shell.arrived(arrival));
+    let sealed_after = status(&mut shell).queued;
+    let events = to_its_end(&mut shell, events);
+
+    assert!(matches!(typed, Reply::Edited { .. }), "{typed:?}");
+    assert_eq!(sealed_meanwhile, sealed, "no piece ran while it was held");
+    assert!(nothing_else_out, "the pass waits on its held turn alone");
+    assert!(sealed_after > sealed, "the next piece ran once handed back");
+    assert_eq!(record_outcome(&events), PassOutcome::Completed);
+    assert!(text_there(&devices, &note_id).contains("meanwhile"));
+}
+
+#[test]
+fn a_note_edited_between_two_pieces_before_its_own_goes_out_with_the_edit() {
+    let devices = TwoDevices::new();
+    let (mut shell, ids) = a_backlog(&devices, 25);
+    let last = ids.last().unwrap().clone();
+    let (arrival, events) = to_a_held_piece(&devices, &mut shell, 0);
+
+    devices.clock.advance(1);
+    edit_closed(&mut shell, &last, "edited ");
+    let events = from_the_held_piece(&mut shell, arrival, events);
+
+    assert_eq!(record_outcome(&events), PassOutcome::Completed);
+    assert_eq!(
+        devices.server.rows_of(&last).len(),
+        1,
+        "one row, edit in it"
+    );
+    assert!(text_there(&devices, &last).contains("edited"));
+    assert!(!status(&mut shell).has_undelivered_work);
+}
+
+#[test]
+fn a_note_edited_after_its_piece_goes_out_as_packed_and_the_edit_next() {
+    let devices = TwoDevices::new();
+    let (mut shell, ids) = a_backlog(&devices, 25);
+    let first = ids[0].clone();
+    let (arrival, events) = to_a_held_piece(&devices, &mut shell, 1);
+
+    devices.clock.advance(1);
+    edit_closed(&mut shell, &first, "edited ");
+    let events = from_the_held_piece(&mut shell, arrival, events);
+    let rows_after_this_pass = devices.server.rows_of(&first).len();
+    let owed_after_this_pass = status(&mut shell).has_undelivered_work;
+    let text_after_this_pass = text_there(&devices, &first);
+    devices.clock.advance(INTERVAL);
+    let next = sync(&mut shell);
+
+    assert_eq!(record_outcome(&events), PassOutcome::Completed);
+    assert_eq!(rows_after_this_pass, 1, "the row its piece sealed");
+    assert!(owed_after_this_pass, "the edit is owed to the next pass");
+    assert!(!text_after_this_pass.contains("edited"));
+    assert_eq!(next, PassOutcome::Completed);
+    assert!(text_there(&devices, &first).contains("edited"));
+    assert!(!status(&mut shell).has_undelivered_work);
+}
+
+#[test]
+fn the_open_note_typed_into_between_two_pieces_goes_out_in_this_pass() {
+    let devices = TwoDevices::new();
+    let (mut shell, _) = a_backlog(&devices, 25);
+    let note_id = a_note_being_written(&mut shell);
+    let (arrival, events) = to_a_held_piece(&devices, &mut shell, 0);
+
+    devices.clock.advance(1);
+    let typed = type_into(&mut shell, &note_id, "between ");
+    let events = from_the_held_piece(&mut shell, arrival, events);
+
+    assert!(matches!(typed, Reply::Edited { .. }), "{typed:?}");
+    assert_eq!(record_outcome(&events), PassOutcome::Completed);
+    assert!(text_there(&devices, &note_id).contains("between"));
+    assert!(!status(&mut shell).has_undelivered_work);
+}
+
+#[test]
+fn a_sync_pass_sent_between_two_pieces_starts_nothing_and_one_pass_ends() {
+    let devices = TwoDevices::new();
+    let (mut shell, _) = a_backlog(&devices, 25);
+    let (arrival, events) = to_a_held_piece(&devices, &mut shell, 0);
+
+    let (reply, coalesced) = send_as(&mut shell, 3, Command::SyncPass);
+    let nothing_out = shell.take_call().is_none();
+    let events = from_the_held_piece(&mut shell, arrival, events);
+
+    assert_eq!(reply, Reply::Accepted);
+    assert!(coalesced.is_empty(), "{coalesced:?}");
+    assert!(nothing_out, "the second sent nothing");
+    let ends: Vec<u32> = events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::PassFinished { command_id, .. } => Some(*command_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends, vec![PASS]);
+    assert_eq!(record_outcome(&events), PassOutcome::Completed);
+}
+
+fn leaving_between_two_pieces_cancels_the_pass(event: LifecycleEvent) {
+    let devices = TwoDevices::new();
+    let (mut shell, ids) = a_backlog(&devices, 25);
+    let (arrival, _) = to_a_held_piece(&devices, &mut shell, 0);
+
+    let (reply, events) = lifecycle(&mut shell, event);
+    let late = shell.arrived(arrival);
+
+    assert!(matches!(reply, Reply::PassFinished { .. }), "{reply:?}");
+    assert_eq!(
+        events.last(),
+        Some(&CoreEvent::PassFinished {
+            command_id: PASS,
+            ended: PassEnded::Cancelled,
+        }),
+        "{events:?}"
+    );
+    assert!(late.is_empty(), "{late:?}");
+    assert!(shell.calls_in_flight().is_empty());
+    for id in &ids {
+        assert_eq!(devices.server.rows_of(id).len(), 1, "{id}");
+    }
+}
+
+#[test]
+fn going_to_the_background_between_two_pieces_flushes_every_note_once() {
+    leaving_between_two_pieces_cancels_the_pass(LifecycleEvent::Background);
+}
+
+#[test]
+fn going_away_between_two_pieces_flushes_every_note_once() {
+    leaving_between_two_pieces_cancels_the_pass(LifecycleEvent::GoingAway);
+}
+
+/// The count that holds the timing in the ordinary suite: a step decodes
+/// at most a piece's notes, however many are owed
+/// (`keystroke_over_a_session.rs` times it). A step of the compaction
+/// reads each note it rewrote once more: the status the step restates
+/// reads the notes' pictures from the device's index, which the rewrite
+/// emptied for that note.
+#[test]
+fn with_500_owed_notes_no_step_of_the_pass_decodes_more_than_a_piece() {
+    let devices = TwoDevices::new();
+    let (mut shell, ids) = a_backlog(&devices, 500);
+    let (mut sealing, mut compacting, mut steps) = (0, 0, 0);
+
+    let mut before = shell.note_rows_decoded();
+    let (_, mut events) = send_as(&mut shell, PASS, Command::SyncPass);
+    loop {
+        let decoded = shell.note_rows_decoded() - before;
+        match devices.server.pushes() {
+            0 => sealing = decoded.max(sealing),
+            _ => compacting = decoded.max(compacting),
+        }
+        steps += 1;
+        if ended(&events, PASS) {
+            break;
+        }
+        let call = shell.take_call().unwrap();
+        let arrival = block_on(call);
+        before = shell.note_rows_decoded();
+        events.extend(shell.arrived(arrival));
+    }
+
+    assert_eq!(record_outcome(&events), PassOutcome::Completed);
+    let piece = RECORDS_PER_STEP as u64;
+    assert!(sealing <= piece, "a step before the push decoded {sealing}");
+    assert!(
+        compacting <= 2 * piece,
+        "a step after it decoded {compacting}"
+    );
+    assert!(steps > 2 * ids.len() / RECORDS_PER_STEP, "{steps}");
+    for id in &ids {
+        assert_eq!(devices.server.rows_of(id).len(), 1, "{id}");
+    }
 }

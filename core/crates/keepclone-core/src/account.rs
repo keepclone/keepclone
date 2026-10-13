@@ -323,14 +323,16 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             if let Err(error) = stepped.refreshed {
                 refresh_failed.get_or_insert(error);
             }
-            let request = match stepped.next? {
+            stepped = match stepped.next? {
                 RecordNext::Ended(outcome) => {
                     return refresh_failed.map_or(Ok(outcome), Err);
                 }
-                RecordNext::Call(request) => request,
+                RecordNext::Continue => self.record_continue(),
+                RecordNext::Call(request) => {
+                    let answer = self.engine.http().send(request).await;
+                    self.record_answer(answer)
+                }
             };
-            let answer = self.engine.http().send(request).await;
-            stepped = self.record_answer(answer);
         }
     }
 
@@ -339,7 +341,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// the step stored. The request borrows nothing of the account; its
     /// answer goes to [`Account::record_answer`].
     ///
-    /// A record pass already waiting on a call answers
+    /// A record pass already in flight answers
     /// [`AccountError::Record`] carrying the engine's refusal, and moves
     /// nothing: one is in flight at a time.
     pub fn record_start(&mut self, pass: RecordPass) -> RecordStepped {
@@ -361,6 +363,15 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     pub fn record_answer(&mut self, answer: Answer) -> RecordStepped {
         let purged = self.purged_label_ids().ok();
         let answered = self.engine.record_answer(answer);
+        self.record_stepped(purged, answered)
+    }
+
+    /// The step after [`RecordNext::Continue`]: the next piece of the
+    /// seal or the compaction, and the next continue, request or end,
+    /// with the open notes brought up to it as after every step.
+    pub fn record_continue(&mut self) -> RecordStepped {
+        let purged = self.purged_label_ids().ok();
+        let answered = self.engine.record_continue();
         self.record_stepped(purged, answered)
     }
 
@@ -392,6 +403,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
                 keepclone_sync::RecordStep::Call(request) => {
                     RecordNext::Call(request)
                 }
+                keepclone_sync::RecordStep::Continue => RecordNext::Continue,
                 keepclone_sync::RecordStep::Ended(outcome) => {
                     RecordNext::Ended(outcome.into())
                 }
@@ -612,6 +624,10 @@ pub struct RecordStepped {
 pub enum RecordNext {
     /// This request goes out next; it borrows nothing of the account.
     Call(Request),
+    /// Nothing goes out: the next piece of the seal or the compaction is
+    /// [`Account::record_continue`], once what came in meanwhile is
+    /// served.
+    Continue,
     Ended(PassOutcome),
 }
 

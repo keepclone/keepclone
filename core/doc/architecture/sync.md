@@ -218,7 +218,10 @@ SD  sync_pass
                       holds none and none is queued, or the policy asks —
                       never while the record has a quarantined row or a
                       waiting row; a record owing a cut seals one
-                      instead, marked cuts_history, and its queued rows go
+                      instead, marked cuts_history, and its queued rows go;
+                      in pieces of RECORDS_PER_STEP records or
+                      STEP_BUDGET_MILLIS, the records owed as it starts,
+                      then the cuts
  9 gate               recomputes two of the three holds on each queued
                       row; skips a row the push (step 10) held
                       rejected-permanently, which only a later edit or
@@ -236,7 +239,7 @@ SD  sync_pass
 11 echo               an ack contiguous with the cursor moves the cursor
                       past this device's own rows
 12 compact            every note owing it that is not open and has nothing
-                      due, queued, held or waiting
+                      due, queued, held or waiting; in pieces as step 8
 ```
 
 **The three holds are described once, at the root**: what each means,
@@ -259,6 +262,45 @@ rewrote an open note is merged into its session, a fork reset reopens
 the session and renews its view log, and a tombstone drops it with its
 view log and carets, before the next command is served; a purge the step's pull brought is taken
 off the notes it left the label on in the same step.
+
+**A step may also end with no call.** A sync's seal (step 8) and its
+compaction (step 12) each grow with the notes owed — a person back
+from writing offline owes hundreds — so a step seals or compacts at
+most `RECORDS_PER_STEP` (10) records, or what `STEP_BUDGET_MILLIS`
+(8 ms on the engine's clock) allows, always at least one, and ends in
+`RecordStep::Continue`; `record_continue` takes the next piece. The
+pass is parked and in flight between two pieces as on a call:
+`record_start` is refused, an answer is refused, and `record_cancel`
+leaves what the pieces sealed queued and the rest owed. Above the
+engine the continue is a call that sends nothing and answers as soon
+as it is polled (`application/calls.rs`), so a binding posts its turn
+behind the commands already waiting, and a keystroke waits for the
+piece that was running, not for the seal.
+
+What a sync seals is fixed as its sealing starts: the records owing an
+edit due by then, in their order, and once those are sealed the
+records owing a cut. Each piece reads each record again in its own
+transaction. One still owing an edit is sealed with whatever was
+typed into it meanwhile, even when that moved its due time past the
+pass's own — so the open note step 7 brought due goes out in this
+pass however much is typed into it. One sealed before an edit goes
+out as it was sealed; the edit sets `due_at` again and the next pass
+seals it as a delta from the version the piece exported, as an edit
+made while the push is out always has. One deleted meanwhile is
+passed over. Nothing pulls between two pieces, so every checkpoint
+names the cursor the pass drained to. The compaction takes the notes
+owing it as it starts, each re-checked in its piece.
+
+**The push stays one batch**, so the gate, the push's request and its
+ack still grow with what is owed; they read no document and no
+envelope they do not send, which keeps them to a few ms at 500 notes
+(`application-api.md`). Four seals stay one step each. The exit flush
+and bootstrap run inside one command that holds the core across its
+network waits too. The re-seal after a behind checkpoint names only
+the records the push's refusals named. A full account's fold runs in
+an ordinary sync's step and seals every record with rows queued, so it
+still grows with what is queued; it runs only on a full account, at
+most once a minute (`READ_WHILE_FULL_EVERY_MILLIS`).
 
 **The uploads and the downloads are not in it.** They run in
 `transfer_pass`, beside this one and never inside it (ADR-0014 §7), and

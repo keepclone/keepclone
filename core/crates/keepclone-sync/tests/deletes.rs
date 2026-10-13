@@ -269,6 +269,10 @@ fn until(
     loop {
         let request = match step {
             RecordStep::Ended(_) => return None,
+            RecordStep::Continue => {
+                step = device.engine.record_continue().unwrap();
+                continue;
+            }
             RecordStep::Call(request) => request,
         };
         if stop_at(&request) {
@@ -287,6 +291,10 @@ fn and_on(device: &mut Device, request: Request) -> PassOutcome {
     loop {
         let request = match step {
             RecordStep::Ended(outcome) => return outcome,
+            RecordStep::Continue => {
+                step = device.engine.record_continue().unwrap();
+                continue;
+            }
             RecordStep::Call(request) => request,
         };
         let answer = block_on(device.server.send(request));

@@ -80,7 +80,8 @@ pub use http::Answer;
 pub use http::native::NativeHttp;
 pub use note_index::HeldNote;
 pub use pass::{
-    EXIT_WITHOUT_PULL_MARGIN_MILLIS, HORIZON_MILLIS, RecordPass, RecordStep,
+    EXIT_WITHOUT_PULL_MARGIN_MILLIS, HORIZON_MILLIS, RECORDS_PER_STEP,
+    RecordPass, RecordStep, STEP_BUDGET_MILLIS,
 };
 pub use ports::{
     BodyBound, Carries, Clock, Http, Method, Request, RequestBounds, Response,

@@ -20,14 +20,16 @@
 //!                            settings do not point at; collapse labels
 //!                            sharing a name
 //! 7 bring open records due   what an editor holds open owes its edit now
-//! 8 seal what is due         each owed edit as a checkpoint or a delta
+//! 8 seal what is due         each owed edit as a checkpoint or a delta,
+//!                            in pieces: the records owed as it starts,
+//!                            then the cuts
 //! 9 gate                     hold what may not be sent
 //! 10 push                    one batch; on a full account only what can
 //!                            free room
 //! 11 echo                    skip this device's own rows when nothing
 //!                            interleaved
 //! 12 compact                 notes whose checkpoint is stored, and which
-//!                            nothing owes or holds open
+//!                            nothing owes or holds open, in pieces
 //! 13 empty the log           the write-ahead log into the database,
 //!                            however the pass ended
 //! ```
@@ -42,6 +44,22 @@
 //! [`SyncEngine::sync_pass`] and [`SyncEngine::flush_on_exit`] are the
 //! same steps driven in one call. One record pass is in flight at a
 //! time, and a second is refused ([`SyncError::RecordPassInFlight`]).
+//!
+//! **A sync's seal and its compaction are pieces, with no call between
+//! them.** Each grows with the notes owed — a person back from writing
+//! offline owes hundreds — so a step seals or compacts at most
+//! [`RECORDS_PER_STEP`] records, or what [`STEP_BUDGET_MILLIS`] allows,
+//! and ends in [`RecordStep::Continue`]: whoever holds the engine serves
+//! the commands that came in meanwhile, then takes the next piece
+//! ([`SyncEngine::record_continue`]). What a sync seals is fixed as its
+//! sealing starts, and each piece reads each record again: one edited
+//! before its piece goes out with the edit, one edited after goes out as
+//! it was sealed and owes the edit to the next pass. Nothing pulls
+//! between two pieces, so every checkpoint names the cursor the pass
+//! drained to. The push stays one batch, so the gate, the request and the
+//! ack still grow with what is owed. The exit flush seals in one step: it
+//! runs inside one command, which holds the core across its network
+//! waits as well.
 //!
 //! **The blob deletes go first**, before the pull and the push: on a
 //! full account the room a delete frees has to be free before the
@@ -90,7 +108,7 @@ use crate::engine::{CheckpointPolicy, SyncEngine};
 use crate::http::{Answer, Exchange};
 use crate::ports::{Clock, Http, Method, Request};
 use crate::push::{Delivery, PullAsked};
-use crate::seal::Checkpoints;
+use crate::seal::{Checkpoints, Sealing};
 use crate::status::{AccountState, PassMoved, PassOutcome};
 use crate::store::{self, OutboxRow};
 use crate::wire::{
@@ -99,6 +117,24 @@ use crate::wire::{
 };
 
 const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
+
+/// The most records one step of a sync seals or compacts.
+///
+/// A seal or a compaction decodes its record, under 0.8 ms a note on the
+/// development host, so ten keep a piece under half a frame at 60 Hz,
+/// leaving the rest of the frame for the step's own work and a keystroke
+/// (`core/doc/architecture/application-api.md`). A count
+/// rather than a clock alone, so a test on a clock that does not move
+/// knows where every piece ends.
+pub const RECORDS_PER_STEP: usize = 10;
+
+/// How long one step of a sync goes on sealing or compacting, on the
+/// engine's clock: a piece ends once this much has passed since it began,
+/// after at least one record, whatever the count. It caps a piece of
+/// notes with long histories, which ten records alone would let run to
+/// tens of ms. A clock that jumps only ends a piece early, or leaves the
+/// count to end it.
+pub const STEP_BUDGET_MILLIS: i64 = 8;
 
 /// How long a device may go without reading the log before a delta it
 /// writes may build on history the account has compacted away: ADR-0040's
@@ -134,12 +170,17 @@ pub enum RecordStep {
     /// This request goes out next. It borrows nothing of the engine, and
     /// its answer is the next step's ([`SyncEngine::record_answer`]).
     Call(Request),
+    /// Nothing goes out: the pass has more to seal or to compact, and its
+    /// next step is [`SyncEngine::record_continue`]. The pass is parked
+    /// and in flight as it is on a call, so whoever holds the engine
+    /// serves what came in meanwhile first.
+    Continue,
     /// The pass is over, and the write-ahead log has been emptied.
     Ended(PassOutcome),
 }
 
 /// A record pass between two of its steps: which pass it is, what it has
-/// to remember, and the one call it has out.
+/// to remember, and what it waits on.
 ///
 /// On the engine and not in a stack frame, because between two steps
 /// whoever holds the engine serves other commands: nothing of the pass
@@ -150,7 +191,61 @@ pub(crate) struct RecordPlan {
     /// The instant a sync sealed at, which is what it records as its
     /// completion when it reaches the end.
     pub(crate) sealed_at: Option<i64>,
-    pub(crate) out: Option<Out>,
+    pub(crate) waits: Option<Waits>,
+}
+
+/// What a parked record pass waits on: the answer to its one call, or
+/// its turn to take the next piece.
+pub(crate) enum Waits {
+    Call(Out),
+    Continue(Pieces),
+}
+
+/// The work a sync does in pieces, and what of it is left.
+pub(crate) enum Pieces {
+    Sealing(Sealing),
+    /// The notes still to compact, read as the compaction started.
+    Compacting(VecDeque<String>),
+}
+
+/// One piece's room: [`RECORDS_PER_STEP`] records, or
+/// [`STEP_BUDGET_MILLIS`] on the engine's clock, whichever runs out
+/// first, and always one record.
+pub(crate) struct Piece {
+    started_at: i64,
+    taken: usize,
+}
+
+impl Piece {
+    pub(crate) fn start(clock: &impl Clock) -> Self {
+        Self {
+            started_at: clock.now_millis(),
+            taken: 0,
+        }
+    }
+
+    /// The next id, taken off the front of `ids`, while the piece has
+    /// room; none once it has not, or `ids` is empty.
+    pub(crate) fn next(
+        &mut self,
+        clock: &impl Clock,
+        ids: &mut VecDeque<String>,
+    ) -> Option<String> {
+        if self.is_over(clock) {
+            return None;
+        }
+        let id = ids.pop_front()?;
+        self.taken += 1;
+        Some(id)
+    }
+
+    fn is_over(&self, clock: &impl Clock) -> bool {
+        if self.taken == 0 {
+            return false;
+        }
+        self.taken >= RECORDS_PER_STEP
+            || clock.now_millis() - self.started_at >= STEP_BUDGET_MILLIS
+    }
 }
 
 /// The call a parked record pass is waiting on, and what it still means
@@ -229,19 +324,21 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ) -> Result<PassOutcome, SyncError> {
         let mut step = self.record_start(pass)?;
         loop {
-            let request = match step {
+            step = match step {
                 RecordStep::Ended(outcome) => return Ok(outcome),
-                RecordStep::Call(request) => request,
+                RecordStep::Continue => self.record_continue()?,
+                RecordStep::Call(request) => {
+                    let answer = self.http.send(request).await;
+                    self.record_answer(answer)?
+                }
             };
-            let answer = self.http.send(request).await;
-            step = self.record_answer(answer)?;
         }
     }
 
     /// The first step of a record pass: what runs before its first call,
     /// and that call, or the end.
     ///
-    /// A pass already waiting on a call is
+    /// A pass already waiting on a call or on its next piece is
     /// [`SyncError::RecordPassInFlight`], and nothing changes: a second
     /// pass beside it would share the one cursor, the echo rule and the
     /// pass's bookkeeping (`core/doc/architecture/sync.md`).
@@ -262,20 +359,67 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ///
     /// Every write here re-reads what it changes in its own transaction:
     /// the call may have been out while anything else ran. An answer
-    /// with no record pass waiting for it is
+    /// with no record pass waiting for one — none in flight, or one
+    /// waiting on [`SyncEngine::record_continue`] — is
     /// [`SyncError::NoRecordPassInFlight`], and changes nothing.
     pub fn record_answer(
         &mut self,
         answer: Answer,
     ) -> Result<RecordStep, SyncError> {
-        let mut plan =
-            self.record.take().ok_or(SyncError::NoRecordPassInFlight)?;
-        let Some(out) = plan.out.take() else {
-            return Err(SyncError::NoRecordPassInFlight);
-        };
+        let (plan, out) = self.take_waiting_call()?;
         self.record_applied = false;
         let stepped = self.answered(plan, out, answer);
         self.after_record_step(stepped)
+    }
+
+    /// The step after [`RecordStep::Continue`]: the next piece of the
+    /// seal or the compaction, and the next continue, the push's request
+    /// or the end.
+    ///
+    /// Each piece is one transaction that reads every record it seals or
+    /// compacts again: commands ran since the last one. With no record
+    /// pass waiting on a continue — none in flight, or one with a call out
+    /// — it is [`SyncError::NoRecordPassInFlight`], and changes nothing.
+    pub fn record_continue(&mut self) -> Result<RecordStep, SyncError> {
+        let (plan, pieces) = self.take_waiting_continue()?;
+        self.record_applied = false;
+        let stepped = match pieces {
+            Pieces::Sealing(sealing) => self.sealed(plan, sealing),
+            Pieces::Compacting(ids) => self.compacted(plan, ids),
+        };
+        self.after_record_step(stepped)
+    }
+
+    /// The pass in flight and the call it waits on, taken off the engine;
+    /// a pass waiting on anything else is left as it is.
+    fn take_waiting_call(&mut self) -> Result<(RecordPlan, Out), SyncError> {
+        let mut plan =
+            self.record.take().ok_or(SyncError::NoRecordPassInFlight)?;
+        match plan.waits.take() {
+            Some(Waits::Call(out)) => Ok((plan, out)),
+            other => {
+                plan.waits = other;
+                self.record = Some(plan);
+                Err(SyncError::NoRecordPassInFlight)
+            }
+        }
+    }
+
+    /// The pass in flight and the pieces it has left, taken off the
+    /// engine; a pass waiting on anything else is left as it is.
+    fn take_waiting_continue(
+        &mut self,
+    ) -> Result<(RecordPlan, Pieces), SyncError> {
+        let mut plan =
+            self.record.take().ok_or(SyncError::NoRecordPassInFlight)?;
+        match plan.waits.take() {
+            Some(Waits::Continue(pieces)) => Ok((plan, pieces)),
+            other => {
+                plan.waits = other;
+                self.record = Some(plan);
+                Err(SyncError::NoRecordPassInFlight)
+            }
+        }
     }
 
     /// Forgets the record pass in flight. What its steps committed stays,
@@ -287,7 +431,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.record = None;
     }
 
-    /// Whether a record pass has a call out.
+    /// Whether a record pass is parked: a call out, or its next piece
+    /// waiting on [`SyncEngine::record_continue`].
     pub fn record_in_flight(&self) -> bool {
         self.record.is_some()
     }
@@ -296,8 +441,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// this device's rows on its way, which is what uploading means for
     /// the record flush (ADR-0032 §4).
     pub fn record_pushing(&self) -> bool {
-        let out = self.record.as_ref().and_then(|plan| plan.out.as_ref());
-        matches!(out, Some(Out::Push { .. }))
+        let waits = self.record.as_ref().and_then(|plan| plan.waits.as_ref());
+        matches!(waits, Some(Waits::Call(Out::Push { .. })))
     }
 
     /// Whether the last record step applied rows a reader may see: a page
@@ -310,13 +455,16 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.record_applied
     }
 
-    /// A step that did not leave a call out ended the pass: its plan
-    /// goes, and the log is emptied, as it is however a pass ends.
+    /// A step that left neither a call out nor a piece to take ended the
+    /// pass: its plan goes, and the log is emptied, as it is however a
+    /// pass ends.
     fn after_record_step(
         &mut self,
         stepped: Result<RecordStep, SyncError>,
     ) -> Result<RecordStep, SyncError> {
-        if !matches!(stepped, Ok(RecordStep::Call(_))) {
+        let parked =
+            matches!(stepped, Ok(RecordStep::Call(_) | RecordStep::Continue));
+        if !parked {
             self.record = None;
             self.empty_the_log();
         }
@@ -334,7 +482,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let plan = RecordPlan {
             pass,
             sealed_at: None,
-            out: None,
+            waits: None,
         };
         match pass {
             RecordPass::Sync => {
@@ -391,9 +539,20 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         out: Out,
         request: Request,
     ) -> RecordStep {
-        plan.out = Some(out);
+        plan.waits = Some(Waits::Call(out));
         self.record = Some(plan);
         RecordStep::Call(request)
+    }
+
+    /// Parks the pass until its next piece is asked for.
+    fn park_continue(
+        &mut self,
+        mut plan: RecordPlan,
+        pieces: Pieces,
+    ) -> RecordStep {
+        plan.waits = Some(Waits::Continue(pieces));
+        self.record = Some(plan);
+        RecordStep::Continue
     }
 
     /// Copies the write-ahead log into the database and empties it.
@@ -433,22 +592,53 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.keep_account_records()?;
         let now = self.clock.now_millis();
         self.seal_open_records(now)?;
-        self.seal_owed(Some(now), Checkpoints::Allowed)?;
-        self.gate()?;
         plan.sealed_at = Some(now);
+        let owed = self
+            .storage
+            .transaction(|db| store::record_ids_owing(db, Some(now)))?;
+        self.sealed(plan, Sealing::of(owed))
+    }
+
+    /// A piece of a sync's seal, then a continue while any is left, else
+    /// the gate and the push.
+    fn sealed(
+        &mut self,
+        plan: RecordPlan,
+        mut sealing: Sealing,
+    ) -> Result<RecordStep, SyncError> {
+        self.seal_piece(&mut sealing)?;
+        if !sealing.is_done() {
+            return Ok(self.park_continue(plan, Pieces::Sealing(sealing)));
+        }
+        self.gate()?;
         self.push(plan, Checkpoints::Allowed)
     }
 
-    /// The push is over, or had nothing to send: a sync compacts and
-    /// records its completion, and the pass ends.
+    /// The push is over, or had nothing to send: a sync compacts, in
+    /// pieces, and records its completion, and the pass ends.
     pub(crate) fn push_done(
         &mut self,
         plan: RecordPlan,
     ) -> Result<RecordStep, SyncError> {
-        if plan.pass == RecordPass::Sync {
-            self.compact_idle_notes()?;
-            self.last_completed_pass = plan.sealed_at;
+        if plan.pass != RecordPass::Sync {
+            return Ok(RecordStep::Ended(PassOutcome::Completed));
         }
+        let ids = self.storage.transaction(store::record_ids_to_compact)?;
+        self.compacted(plan, ids.into())
+    }
+
+    /// A piece of a sync's compaction, then a continue while any is left,
+    /// else the sync's completion and its end.
+    fn compacted(
+        &mut self,
+        plan: RecordPlan,
+        mut ids: VecDeque<String>,
+    ) -> Result<RecordStep, SyncError> {
+        self.compact_piece(&mut ids)?;
+        if !ids.is_empty() {
+            return Ok(self.park_continue(plan, Pieces::Compacting(ids)));
+        }
+        self.last_completed_pass = plan.sealed_at;
         Ok(RecordStep::Ended(PassOutcome::Completed))
     }
 

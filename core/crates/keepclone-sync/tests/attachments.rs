@@ -2650,13 +2650,21 @@ fn timed_pass_steps(device: &mut Device) -> Vec<Duration> {
     let started = Instant::now();
     let mut step = device.engine.record_start(RecordPass::Sync).unwrap();
     let mut steps = vec![started.elapsed()];
-    while let RecordStep::Call(request) = step {
-        let answer = block_on(device.server.send(request));
+    loop {
+        let answer = match step {
+            RecordStep::Ended(_) => return steps,
+            RecordStep::Continue => None,
+            RecordStep::Call(request) => {
+                Some(block_on(device.server.send(request)))
+            }
+        };
         let started = Instant::now();
-        step = device.engine.record_answer(answer).unwrap();
+        step = match answer {
+            Some(answer) => device.engine.record_answer(answer).unwrap(),
+            None => device.engine.record_continue().unwrap(),
+        };
         steps.push(started.elapsed());
     }
-    steps
 }
 
 /// The laptop's forking pass, on a file or in memory, with `pictures`

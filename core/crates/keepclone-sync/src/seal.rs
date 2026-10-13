@@ -9,6 +9,8 @@
 //! the next pass. A cut row dropped before the server stored it hands the
 //! cut back to the record, so whatever replaces it cuts instead.
 
+use std::collections::VecDeque;
+
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_envelope::{RecordSealError, seal_record};
 use keepclone_storage::rusqlite::Connection;
@@ -20,7 +22,7 @@ use crate::engine::{
     SyncEngine,
 };
 use crate::header::{self, GENERATION, RecordType};
-use crate::pass::HORIZON_MILLIS;
+use crate::pass::{HORIZON_MILLIS, Piece};
 use crate::ports::{Clock, Http};
 use crate::records::{RecordDocument, empty_version};
 use crate::status::HoldReason;
@@ -34,7 +36,89 @@ pub enum Checkpoints {
     Forbidden,
 }
 
+/// What a sync's seal has left: the records it found owing as it
+/// started, in their order, then the records owing a cut, read once
+/// those are sealed.
+pub(crate) struct Sealing {
+    owed: VecDeque<String>,
+    cutting: Option<VecDeque<String>>,
+}
+
+impl Sealing {
+    pub(crate) fn of(owed: Vec<String>) -> Self {
+        Self {
+            owed: owed.into(),
+            cutting: None,
+        }
+    }
+
+    pub(crate) fn is_done(&self) -> bool {
+        self.owed.is_empty()
+            && self.cutting.as_ref().is_some_and(VecDeque::is_empty)
+    }
+}
+
 impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
+    /// Seals the next piece of a sync's seal, in one transaction, taking
+    /// each record off the front of `sealing` ([`Piece`]).
+    ///
+    /// **Each record is read again here**, since commands ran between the
+    /// pieces: one still owing an edit is sealed with whatever was typed
+    /// into it meanwhile, even when that moved its due time past the
+    /// pass's own; one sealed, or deleted, meanwhile is passed over. A
+    /// cut is sealed as [`Sealer::seal_carried_cut`] decides.
+    pub(crate) fn seal_piece(
+        &mut self,
+        sealing: &mut Sealing,
+    ) -> Result<(), SyncError> {
+        let keyring = &self.keyring;
+        let policy = &self.policy;
+        let peer = self.peer;
+        let note_rows = &self.note_rows;
+        let kept = &self.kept;
+        let clock = &self.clock;
+        let horizon = horizon_seconds(clock.now_millis());
+        self.storage.transaction(|db| {
+            let sealer = Sealer {
+                keyring,
+                policy,
+                peer,
+                note_rows,
+                kept: Some(kept),
+                cursor: store::cursor(db)?.cursor,
+                checkpoints: Checkpoints::Allowed,
+                horizon,
+            };
+            let mut piece = Piece::start(clock);
+            while let Some(id) = piece.next(clock, &mut sealing.owed) {
+                let Some(record) = store::record(db, &id)? else {
+                    continue;
+                };
+                if record.due_at.is_some() && !record.tombstoned {
+                    sealer.seal(db, record)?;
+                }
+            }
+            if !sealing.owed.is_empty() {
+                return Ok(());
+            }
+            let cutting = match &mut sealing.cutting {
+                Some(cutting) => cutting,
+                None => sealing
+                    .cutting
+                    .insert(store::record_ids_cutting(db)?.into()),
+            };
+            while let Some(id) = piece.next(clock, cutting) {
+                let Some(record) = store::record(db, &id)? else {
+                    continue;
+                };
+                if record.cut_due && !record.tombstoned {
+                    sealer.seal_carried_cut(db, record)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// Seals every owed edit due by `due_by`, or every one for `None`.
     pub(crate) fn seal_owed(
         &mut self,
@@ -71,9 +155,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// Recomputes, row by row, the holds that clear on their own.
+    ///
+    /// It reads each row's hold and each record's `min_write` alone: it
+    /// runs over every queued row, all of a backlog sent at once
+    /// included, so an envelope or a document read here would grow the
+    /// step that sends the push with the size of every note in it.
     pub(crate) fn gate(&mut self) -> Result<(), SyncError> {
         self.storage.transaction(|db| {
-            for row in store::outbox(db)? {
+            for row in store::outbox_holds(db)? {
                 if row.hold == Some(HoldReason::RejectedPermanently) {
                     continue;
                 }
@@ -459,8 +548,7 @@ fn gate_hold(
     if store::is_frozen_by_quarantine(db, record_id)? {
         return Ok(Some(HoldReason::FrozenByQuarantine));
     }
-    let newest_min_write = store::record(db, record_id)?
-        .and_then(|record| record.newest_min_write);
+    let newest_min_write = store::newest_min_write(db, record_id)?;
     if newest_min_write.is_some_and(|min_write| min_write > GENERATION) {
         return Ok(Some(HoldReason::NeedsANewerWriter));
     }
