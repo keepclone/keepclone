@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-08-13, 2026-08-19, 2026-09-14, 2026-09-24, 2026-09-25, 2026-09-26, 2026-10-07, 2026-10-09]
+revised: [2026-08-13, 2026-08-19, 2026-09-14, 2026-09-24, 2026-09-25, 2026-09-26, 2026-10-07, 2026-10-09, 2026-10-13]
 rationale:
   - id: r1
     kind: logical
@@ -543,4 +543,17 @@ cost of a permanent trail. That trade was rejected.
   told. A `DELETE` that
   failed for a while (no network, a server error) is sent again and
   brings nothing back, so it says nothing.
-
+- **2026-10-13** — **A note pushed without an answer is one the account
+  may have** (`B162`). "A record it has never seen on the server is a
+  note made here and not yet pushed", above, is left as written. The
+  records this device knows the account had are those it imported, or
+  whose push the server answered as stored. Also included are those
+  with a push that got no answer: no status, a gateway's 502 or 504, or
+  a process that ended first. A note made here is outside the
+  subtraction only if no push of it reached the server, or every push
+  that did was answered as not stored. A note inside it that the
+  re-read does not deliver ends as a purged note with an owed edit
+  does. It becomes a copy under a new id and the user is told (r4),
+  unless it is in this device's trash (r5). The cost: a note whose push
+  never arrived comes back as a copy whose notice says it was deleted
+  elsewhere.
