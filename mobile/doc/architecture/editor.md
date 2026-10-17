@@ -553,7 +553,11 @@ picture. Whitespace is no word, in the title or the body, checklist
 rows included (a row's box is an attribute, not text): a note of
 spaces and newlines is discarded as an empty one is, as the old client
 and Keep do. A list marker is text on the line and keeps the note; the
-text is judged, never trimmed. A picture is content (`ADR-0034`,
+text is judged, never trimmed. So a new note holding only "• ", "- " or
+"1. " is kept as a card, as Keep and the old client keep it: a marker
+is characters on the line, and calling a line of one marker empty would
+need the marker rules, which are the core's, not Dart's (the section on
+where the rules are not). A picture is content (`ADR-0034`,
 `doc/architecture/records.md`), whatever its delivery: an owed or a
 refused-for-space entry keeps the note as a delivered one does. Keep
 does the same: a note made from the image entry and holding nothing
