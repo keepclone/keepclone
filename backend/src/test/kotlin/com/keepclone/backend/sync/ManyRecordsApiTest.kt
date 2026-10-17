@@ -1,6 +1,5 @@
 package com.keepclone.backend.sync
 
-import com.keepclone.backend.support.APPLIED_EVERY_ROW
 import com.keepclone.backend.support.ApiTestClient
 import com.keepclone.backend.support.PostgresTest
 import org.assertj.core.api.Assertions.assertThat
@@ -69,7 +68,7 @@ class ManyRecordsApiTest @Autowired constructor(
     private fun deletedRecord(): String {
         val recordId = UUID.randomUUID().toString()
         pushOne(recordId)
-        api.purgeRecord(device, recordId, APPLIED_EVERY_ROW)
+        api.purgeRecordAppliedThroughNewest(device, recordId)
         return recordId
     }
 

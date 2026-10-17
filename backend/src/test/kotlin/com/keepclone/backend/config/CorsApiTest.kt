@@ -32,7 +32,8 @@ class CorsApiTest @Autowired constructor(
     fun `a preflight from the configured origin is allowed`() {
         val result = preflight(
             origin = "http://localhost:9090",
-            headers = "authorization,content-type,keepclone-api-version",
+            headers = "authorization,content-type,keepclone-api-version," +
+                "keepclone-log-id,keepclone-log-seen",
         )
 
         assertThat(result.response.status).isEqualTo(HttpStatus.OK.value())
@@ -45,6 +46,8 @@ class CorsApiTest @Autowired constructor(
         assertThat(allowed.lowercase())
             .contains("authorization")
             .contains("keepclone-api-version")
+            .contains("keepclone-log-id")
+            .contains("keepclone-log-seen")
     }
 
     @Test

@@ -25,8 +25,10 @@ deleted -> confirm a fresh account is told the limit this stack
 holds it to, and, on a stack started with a default, that a push and an
 upload one byte past it are refused -> confirm a second
 account sees none of it and that unauthenticated calls are rejected ->
-confirm the API answers a browser's preflight from the app's origin and
-from nowhere else.
+confirm a pull from beyond the log's end is refused as a log restored from
+an older backup, under a new identity the old one is refused by -> confirm
+the API answers a browser's preflight from the app's origin and from
+nowhere else.
 
 Deliberately uses nothing but the standard library, so it runs in CI or on a
 fresh self-hosted box without installing anything.
@@ -139,12 +141,17 @@ class Api:
             return error.code, lower_keys(error.headers)
 
     def request(
-        self, method: str, path: str, body: dict | None, token: str | None = None
+        self,
+        method: str,
+        path: str,
+        body: dict | None,
+        token: str | None = None,
+        headers: dict[str, str] | None = None,
     ) -> tuple[int, dict | list | None]:
         request = urllib.request.Request(
             self.base_url + path,
             data=json.dumps(body).encode() if body is not None else None,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **(headers or {})},
             method=method,
         )
         return self.send(request, token)
@@ -1121,8 +1128,74 @@ def run(api: Api, web_url: str, storage_default_bytes: int | None) -> Checks:
         f"status={status}",
     )
 
+    check_restored_log(api, check)
     check_cross_origin(api, web_url, check)
     return check
+
+
+def check_restored_log(api: Api, check: Checks) -> None:
+    """What a device that read further than the log now reaches is told
+    (doc/adr/0045-a-restored-log-is-found-by-its-identity.md).
+
+    Nothing here restores a database: this script cannot reach one. A
+    position the log never handed out stands in for one a restore took
+    back -- to the server they are the same evidence -- on an account of
+    its own, so the new identity it causes sends no other check's device
+    round.
+    """
+    print("11b. a log restored from an older backup")
+    _, created = api.post("/accounts", {})
+    _, enrolled = api.post(
+        "/auth/enrol", {"api_key": created["api_key"], "device_id": "dev-restore"}
+    )
+    token = enrolled["token"]
+    api.post("/sync/push", push_payload(str(uuid.uuid4()), str(uuid.uuid4()), "r1"), token)
+    _, page = api.post("/sync/pull", {"cursor": {"value": "0"}}, token)
+    old_log = (page or {}).get("log_id")
+    check("a pull names the log it was read from", bool(old_log), f"page={page}")
+
+    status, refused = api.request(
+        "POST",
+        "/sync/pull",
+        {"cursor": {"value": "5"}},
+        token,
+        {"Keepclone-Log-Id": old_log or "", "Keepclone-Log-Seen": "5"},
+    )
+    new_log = (refused or {}).get("log_id")
+    check(
+        "a pull from beyond the log's end is refused as a restarted log",
+        status == 409
+        and (refused or {}).get("error") == "log_restarted"
+        and bool(new_log)
+        and new_log != old_log,
+        f"status={status} body={refused}",
+    )
+
+    status, again = api.request(
+        "POST",
+        "/sync/pull",
+        {"cursor": {"value": "1"}},
+        token,
+        {"Keepclone-Log-Id": old_log or "", "Keepclone-Log-Seen": "1"},
+    )
+    check(
+        "a call naming the old log afterwards is refused with the new one",
+        status == 409 and (again or {}).get("log_id") == new_log,
+        f"status={status} body={again}",
+    )
+
+    status, reread = api.request(
+        "POST",
+        "/sync/pull",
+        {"cursor": {"value": "0"}},
+        token,
+        {"Keepclone-Log-Id": new_log or "", "Keepclone-Log-Seen": "0"},
+    )
+    check(
+        "the log read again under the new one is answered",
+        status == 200 and (reread or {}).get("log_id") == new_log,
+        f"status={status}",
+    )
 
 
 def check_cross_origin(api: Api, web_url: str, check: Checks) -> None:
@@ -1140,8 +1213,10 @@ def check_cross_origin(api: Api, web_url: str, check: Checks) -> None:
         origin=web_url,
         method="POST",
         # Exactly what the client sends: a bearer token, the version every
-        # request declares, and the two content types.
-        headers="authorization,content-type,keepclone-api-version",
+        # request declares, the two content types, and the log every sync
+        # call names.
+        headers="authorization,content-type,keepclone-api-version,"
+        "keepclone-log-id,keepclone-log-seen",
     )
     check(
         "a preflight from the app's origin is answered",
@@ -1156,7 +1231,15 @@ def check_cross_origin(api: Api, web_url: str, check: Checks) -> None:
     allowed = headers.get("access-control-allow-headers", "").lower()
     check(
         "the headers the client actually sends are allowed",
-        "authorization" in allowed and "keepclone-api-version" in allowed,
+        all(
+            name in allowed
+            for name in (
+                "authorization",
+                "keepclone-api-version",
+                "keepclone-log-id",
+                "keepclone-log-seen",
+            )
+        ),
         f"allow-headers={allowed!r}",
     )
 

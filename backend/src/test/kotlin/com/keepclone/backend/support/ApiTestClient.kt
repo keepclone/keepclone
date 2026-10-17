@@ -14,10 +14,14 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 
 /**
- * The `applied_seq` of a device that has applied every row there is: its
- * delete is never refused as `record_changed`.
+ * The log a device names on a sync call: the identity it holds and the
+ * highest position it has heard, each sent only when set -- a device
+ * holding no identity yet sends no `Keepclone-Log-Id`.
  */
-const val APPLIED_EVERY_ROW = Long.MAX_VALUE
+data class NamedLog(val logId: String? = null, val seen: Long? = null)
+
+/** A device naming no log at all, as one from before the headers. */
+val NO_LOG = NamedLog()
 
 /**
  * Drives the API the way the Flutter client does -- JSON in, JSON out, with
@@ -101,21 +105,46 @@ class ApiTestClient(
             token?.let { header("Authorization", "Bearer $it") }
         }.andReturn()
 
-    fun push(token: String, body: String): MvcResult = postJson("/sync/push", body, token)
+    fun push(token: String, body: String, log: NamedLog = NO_LOG): MvcResult =
+        postJson("/sync/push", body, token, log)
 
-    fun pull(token: String, cursor: String? = null): MvcResult =
-        postJson("/sync/pull", mapOf("cursor" to mapOf("value" to cursor)), token)
+    fun pull(
+        token: String,
+        cursor: String? = null,
+        log: NamedLog = NO_LOG,
+    ): MvcResult = postJson(
+        "/sync/pull",
+        mapOf("cursor" to mapOf("value" to cursor)),
+        token,
+        log,
+    )
 
     /**
      * Deletes the record for good as a device that has applied its rows
-     * through [appliedSeq]; [APPLIED_EVERY_ROW] for a test whose claim is not
-     * about the refusal.
+     * through [appliedSeq].
      */
     fun purgeRecord(
         token: String,
         recordId: String,
         appliedSeq: Long,
-    ): MvcResult = purgeRecordNaming(token, recordId, appliedSeq.toString())
+        log: NamedLog = NO_LOG,
+    ): MvcResult =
+        purgeRecordNaming(token, recordId, appliedSeq.toString(), log)
+
+    /**
+     * Deletes the record for good as a device that has applied every row
+     * of it: it names the newest row a fetch of the record answers, 0 for
+     * a record the account holds none of. For a test whose claim is not
+     * about the refusal; a fetch writes nothing, so it moves no cursor.
+     */
+    fun purgeRecordAppliedThroughNewest(
+        token: String,
+        recordId: String,
+    ): MvcResult {
+        val fetched = readJson(fetchRecords(token, listOf(recordId)))
+        val newest = fetched["snapshots"].maxOfOrNull { it["seq"].asLong() }
+        return purgeRecord(token, recordId, newest ?: 0)
+    }
 
     /**
      * [purgeRecord] with `applied_seq` as the text a client sent, and none at
@@ -125,18 +154,28 @@ class ApiTestClient(
         token: String,
         recordId: String,
         appliedSeq: String?,
+        log: NamedLog = NO_LOG,
     ): MvcResult =
         mockMvc.delete("/sync/records/{recordId}", recordId) {
             declareApiVersion()
+            nameLog(log)
             appliedSeq?.let { param("applied_seq", it) }
             header("Authorization", "Bearer $token")
         }.andReturn()
 
-    fun fetchRecords(token: String, recordIds: List<String>): MvcResult =
-        postJson("/sync/records:fetch", mapOf("record_ids" to recordIds), token)
+    fun fetchRecords(
+        token: String,
+        recordIds: List<String>,
+        log: NamedLog = NO_LOG,
+    ): MvcResult =
+        postJson("/sync/records:fetch", mapOf("record_ids" to recordIds), token, log)
 
-    fun purgeSnapshots(token: String, seqs: List<Long>): MvcResult =
-        postJson("/sync/snapshots:purge", mapOf("seqs" to seqs), token)
+    fun purgeSnapshots(
+        token: String,
+        seqs: List<Long>,
+        log: NamedLog = NO_LOG,
+    ): MvcResult =
+        postJson("/sync/snapshots:purge", mapOf("seqs" to seqs), token, log)
 
     /**
      * Uploads a blob as a raw body, the way the client will.
@@ -181,12 +220,23 @@ class ApiTestClient(
             token?.let { header("Authorization", "Bearer $it") }
         }.andReturn()
 
-    fun postJson(path: String, body: Map<String, Any?>, token: String? = null): MvcResult =
-        postJson(path, objectMapper.writeValueAsString(body), token)
+    fun postJson(
+        path: String,
+        body: Map<String, Any?>,
+        token: String? = null,
+        log: NamedLog = NO_LOG,
+    ): MvcResult =
+        postJson(path, objectMapper.writeValueAsString(body), token, log)
 
-    fun postJson(path: String, body: String, token: String? = null): MvcResult =
+    fun postJson(
+        path: String,
+        body: String,
+        token: String? = null,
+        log: NamedLog = NO_LOG,
+    ): MvcResult =
         mockMvc.post(path) {
             declareApiVersion()
+            nameLog(log)
             contentType = MediaType.APPLICATION_JSON
             content = body
             token?.let { header("Authorization", "Bearer $it") }
@@ -198,5 +248,11 @@ class ApiTestClient(
     /** Declares [apiVersion], as every real request does, unless it is null. */
     private fun MockHttpServletRequestDsl.declareApiVersion() {
         apiVersion?.let { header(API_VERSION_HEADER, it) }
+    }
+
+    /** The two log headers, each only when [log] sets it. */
+    private fun MockHttpServletRequestDsl.nameLog(log: NamedLog) {
+        log.logId?.let { header("Keepclone-Log-Id", it) }
+        log.seen?.let { header("Keepclone-Log-Seen", it) }
     }
 }

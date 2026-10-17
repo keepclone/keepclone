@@ -168,6 +168,36 @@ The backend logs a line only when the pass did something —
 `collected 2 delivered tombstone(s)`, for one — so a quiet log on a
 server where nothing was deleted does not mean it did not run.
 
+### Backing up, and restoring from a backup
+
+Back up the whole database, and restore it whole: the notes, the
+accounts' keys and the sync tables belong together
+([`doc/security.md`](../doc/security.md), "For people running this"). With
+the compose stack, from the repository root:
+
+```shell
+docker compose exec -T db pg_dump -U keepclone -Fc keepclone > keepclone.dump
+docker compose exec -T db pg_restore -U keepclone -d keepclone \
+    --clean --if-exists --single-transaction < keepclone.dump
+```
+
+**Restoring is supported, and the devices put right what it took
+back** ([ADR-0045](../doc/adr/0045-a-restored-log-is-found-by-its-identity.md)).
+A device still signed in names, on its next sync, a place in the log the
+restored database does not reach; the server answers that the log
+restarted, and the device reads it again from the start and sends back
+every note it holds, the ones written after the backup included. Every
+other device learns of it from the same answer. Nothing is asked of
+anyone. What to tell the people you host for:
+
+- a device that first signed in after the backup is signed out, since its
+  sign-in is not in the backup, and has to sign in again;
+- a note deleted for good after the backup comes back, as the backup had
+  it, and has to be deleted again;
+- a picture added after the backup stays missing (B231).
+
+The backend needs no restart for it, and logs nothing about it.
+
 ### A stack of your own
 
 The compose file fixes `name: keepclone`, so the stack above is

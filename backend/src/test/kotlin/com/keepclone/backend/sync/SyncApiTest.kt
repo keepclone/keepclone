@@ -1,6 +1,5 @@
 package com.keepclone.backend.sync
 
-import com.keepclone.backend.support.APPLIED_EVERY_ROW
 import com.keepclone.backend.support.ApiTestClient
 import com.keepclone.backend.support.PostgresTest
 import org.assertj.core.api.Assertions.assertThat
@@ -295,7 +294,7 @@ class SyncApiTest @Autowired constructor(
         val stranger = newAccountDevice()
 
         val result =
-            api.readJson(api.purgeRecord(stranger, recordId, APPLIED_EVERY_ROW))
+            api.readJson(api.purgeRecordAppliedThroughNewest(stranger, recordId))
 
         assertThat(result["purged_count"].asInt()).isEqualTo(0)
         assertThat(pulledSnapshots(deviceB)).hasSize(1)

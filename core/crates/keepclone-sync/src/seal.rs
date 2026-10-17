@@ -299,11 +299,21 @@ pub(crate) fn horizon_seconds(now_millis: i64) -> i64 {
 
 impl<P: CheckpointPolicy> Sealer<'_, P> {
     /// Seals what `record` owes as one row and queues it.
+    ///
+    /// A record owing its put-back after the log restarted is left owing
+    /// it while no checkpoint may be written: the put-back is a
+    /// checkpoint, after a pull that drained the restarted log
+    /// (`restart.rs`).
     fn seal(
         &self,
         db: &Connection,
         record: RecordRow,
     ) -> Result<(), SyncError> {
+        if self.checkpoints == Checkpoints::Forbidden
+            && store::owes_put_back(db, &record.record_id)?
+        {
+            return Ok(());
+        }
         let record_type = record_type_of(&record)?;
         let since = superseding_base(db, self.peer, &record, record_type)?;
         let kind = self.kind_for(db, &record, record_type)?;
@@ -371,7 +381,8 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         }
         record.exported_version = Some(version);
         record.due_at = None;
-        store::save_record(db, &record)
+        store::save_record(db, &record)?;
+        store::put_back(db, &record.record_id)
     }
 
     /// What a seal that does not cut sends: the record's checkpoint or
@@ -439,12 +450,14 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         })
     }
 
-    /// A checkpoint when this sync has pulled and the record owes a cut,
-    /// or the log holds none of it and none is queued, or the policy
-    /// asks — never while a row of the record is held or waiting beside
-    /// it, since the server lets go of the deltas the checkpoint says it
-    /// holds, and those rows are not in it. A record owing a cut
-    /// therefore keeps owing it until nothing of it is frozen.
+    /// A checkpoint when this sync has pulled and the record owes a cut
+    /// or its put-back after the log restarted, or the log holds none of
+    /// it and none is queued, or the policy asks — never while a row of
+    /// the record is held or waiting beside it, since the server lets go
+    /// of the deltas the checkpoint says it holds, and those rows are not
+    /// in it. A record owing a cut therefore keeps owing it until nothing
+    /// of it is frozen; one owing its put-back is put back as a delta from
+    /// nothing, which carries everything as well.
     fn kind_for(
         &self,
         db: &Connection,
@@ -466,7 +479,8 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
             deltas_bytes: record.deltas_bytes,
         };
         let asked = self.policy.wants_checkpoint(&question);
-        Ok(if record.cut_due || checkpoint_owed || asked {
+        let put_back = store::owes_put_back(db, &record.record_id)?;
+        Ok(if record.cut_due || put_back || checkpoint_owed || asked {
             RowKind::Checkpoint
         } else {
             RowKind::Delta

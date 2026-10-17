@@ -86,7 +86,9 @@ class SecurityConfig {
      * `server/`: what a browser may ask for is this chain's business, and
      * reaching into the slice that enforces the floor would be a
      * dependency taken for a string (`doc/adr/0025-...` and
-     * `backend/doc/slices/config/meta.yml`).
+     * `backend/doc/slices/config/meta.yml`). The two log headers every
+     * sync call carries are spelled out for the same reason, and `sync/`
+     * may not be pointed into at all.
      */
     @Bean
     fun corsConfigurationSource(
@@ -101,6 +103,8 @@ class SecurityConfig {
                 HttpHeaders.AUTHORIZATION,
                 HttpHeaders.CONTENT_TYPE,
                 "Keepclone-Api-Version",
+                "Keepclone-Log-Id",
+                "Keepclone-Log-Seen",
             )
             allowCredentials = false
             maxAge = PREFLIGHT_MAX_AGE.toSeconds()

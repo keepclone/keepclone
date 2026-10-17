@@ -124,7 +124,8 @@ administrator gives you no way in.
 Your devices hold every note, but they treat the server's log as the truth
 about what still exists — they have to, because that is the only way a note
 you delete on one device stays deleted on the others. A server that has lost
-notes therefore looks exactly like an account whose notes were deleted.
+notes, without saying so, therefore looks exactly like an account whose notes
+were deleted. A server restored from its own backup does say so, below.
 
 What that means in practice:
 
@@ -133,9 +134,23 @@ What that means in practice:
   another. There is no "point my phone at the new server and re-upload"
   today, and pointing it at one will not rescue your notes — it will destroy
   the copy on that device.
-- **A server restored from an older backup** may be missing notes your device
-  has. If your device signs in again after that, it takes the restored log as
-  the truth and drops what the log no longer mentions.
+- **A server restored from an older backup puts back what your devices
+  hold.** Every device still signed in finds the restore on its next sync,
+  reads the server again from the start, and sends back every note it
+  holds — the ones written after the backup included — so every device ends
+  with every note. Nothing asks you anything. A device signed in for the
+  first time after the backup is signed out by the restore, since its
+  sign-in is not in the backup; sign it in again and it does the same. Two
+  things come back that you may not expect: a note deleted for good after
+  the backup returns, as the backup had it, and has to be deleted again;
+  and pictures added after the backup are not sent again yet, so they stay
+  missing (task `B231`). The rule is
+  [ADR-0045](adr/0045-a-restored-log-is-found-by-its-identity.md).
+
+  One case it does not reach: if devices signed in after the restore write
+  more than the restore lost before an older device syncs, that older device
+  cannot tell, and misses those changes as before. After a restore, open
+  the devices you already had before you sign in new ones.
 
 So **the server is not your backup, and neither is a device**. Back up the
 server's database, the way you would for anything you self-host, and keep

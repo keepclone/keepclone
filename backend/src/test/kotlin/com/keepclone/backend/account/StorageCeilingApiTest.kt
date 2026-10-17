@@ -2,7 +2,6 @@ package com.keepclone.backend.account
 
 import com.keepclone.backend.attachment.BlobInsert
 import com.keepclone.backend.attachment.BlobsRepository
-import com.keepclone.backend.support.APPLIED_EVERY_ROW
 import com.keepclone.backend.support.ApiTestClient
 import com.keepclone.backend.support.PostgresTest
 import org.assertj.core.api.Assertions.assertThat
@@ -170,7 +169,7 @@ class StorageCeilingApiTest @Autowired constructor(
     fun `a record the account deleted is refused as deleted however full the account is`() {
         val recordId = newRecordId()
         pushed(snapshot(recordId, UUID.randomUUID(), payload(10)))
-        api.purgeRecord(deviceA, recordId, APPLIED_EVERY_ROW)
+        api.purgeRecordAppliedThroughNewest(deviceA, recordId)
         limitTo(0)
         val edit = UUID.randomUUID()
 
@@ -257,7 +256,7 @@ class StorageCeilingApiTest @Autowired constructor(
         val versionsPurged =
             api.readJson(api.purgeSnapshots(deviceA, listOf(older)))
         val recordPurged =
-            api.readJson(api.purgeRecord(deviceA, recordId, APPLIED_EVERY_ROW))
+            api.readJson(api.purgeRecordAppliedThroughNewest(deviceA, recordId))
         val deleted = api.deleteBlob(deviceA, sha256(bytes))
 
         assertThat(rewrapped.response.status)

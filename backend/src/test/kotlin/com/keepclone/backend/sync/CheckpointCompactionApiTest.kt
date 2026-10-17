@@ -362,17 +362,25 @@ class CheckpointCompactionApiTest @Autowired constructor(
     }
 
     @Test
-    fun `a checkpoint naming rows the log does not hold is refused`() {
+    fun `a checkpoint naming rows the log does not hold refuses the push whole`() {
         // Its own push would allocate the sequence it names, so it would
-        // delete a delta stored after the checkpoint was taken.
+        // delete a delta stored after the checkpoint was taken. A position
+        // the log never reached is one a restore took back, so nothing of
+        // the push is stored, the other record's row neither.
         val elsewhere = UUID.randomUUID().toString()
         pushRow(writerA, rowBody(recordId = elsewhere, content = "d1"))
+        val otherRecord = UUID.randomUUID().toString()
+        val body = """{"snapshots": [
+            ${rowJson(kind = "checkpoint", pulledThroughSeq = 2)},
+            ${rowBody(recordId = otherRecord, content = "kept").rowOnly()}]}"""
 
-        assertRefusedAlone(
-            rowJson(kind = "checkpoint", pulledThroughSeq = 2),
-            reason = "pulled_through_seq_out_of_range",
-            field = "pulledThroughSeq",
-        )
+        val result = api.push(writerA, body)
+
+        assertThat(result.response.status).isEqualTo(409)
+        assertThat(api.readJson(result)["error"].asString())
+            .isEqualTo("log_restarted")
+        assertThat(pulledRows(freshDevice).map { it["record_id"].asString() })
+            .containsExactly(elsewhere)
     }
 
     @Test

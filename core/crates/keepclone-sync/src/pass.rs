@@ -200,6 +200,9 @@ pub(crate) struct RecordPlan {
     /// completion when it reaches the end.
     pub(crate) sealed_at: Option<i64>,
     pub(crate) waits: Option<Waits>,
+    /// The log restarted in this pass (`restart.rs`): a second restart
+    /// ends it.
+    pub(crate) restarted: bool,
 }
 
 /// What a parked record pass waits on: the answer to its one call, or
@@ -492,6 +495,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             pass,
             sealed_at: None,
             waits: None,
+            restarted: false,
         };
         match pass {
             RecordPass::Sync => {
@@ -702,7 +706,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             return self.start_blob_deletes(plan, AfterBlobDeletes::Pull);
         };
         let path = record_delete_path(&record_id, applied_seq);
-        let request = self.record_request(Method::Delete, &path, Vec::new());
+        let request = self.log_request(Method::Delete, &path, Vec::new())?;
         let out = Out::RecordDelete {
             record_id,
             rest: owed,
@@ -726,6 +730,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ) -> Result<RecordStep, SyncError> {
         let changed = match self.record_answer_of(answer)? {
             Exchange::Ended(ended) => return Ok(RecordStep::Ended(ended)),
+            Exchange::LogRestarted { log_id } => {
+                return self.log_restarted(plan, &log_id);
+            }
             Exchange::Answered(_) => false,
             Exchange::Refused(refusal) => {
                 refusal.code().as_deref() == Some(RECORD_CHANGED)
@@ -759,7 +766,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             },
         };
         let body = to_json(&request)?;
-        let request = self.record_request(Method::Post, PULL_PATH, body);
+        let request = self.log_request(Method::Post, PULL_PATH, body)?;
         Ok(self.park_record(plan, Out::Page { cursor, pulling }, request))
     }
 
@@ -777,6 +784,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             Exchange::Answered(answer) => from_json(&answer)?,
             Exchange::Ended(ended) => {
                 return self.pull_stopped(&plan, &pulling, ended);
+            }
+            Exchange::LogRestarted { log_id } => {
+                return self.log_restarted(plan, &log_id);
             }
             Exchange::Refused(refusal) => {
                 let status = refusal.status;
@@ -843,6 +853,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// first, whatever its import then comes to — applied, an echo, held
     /// in the quarantine, waiting on history: the log named the record,
     /// so the account still has it (`rejoin.rs`).
+    ///
+    /// The page's next cursor is heard in the same transaction (Seen,
+    /// `restart.rs`), and a device holding no identity yet takes the one
+    /// the page names. One that holds an identity keeps it whatever the
+    /// page says: only a refusal hands it another, with the restart that
+    /// goes with it.
     fn apply_page(
         &mut self,
         page: &PullResponse,
@@ -873,6 +889,10 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             }
             let mut cursor = store::cursor(db)?;
             cursor.cursor = cursor.cursor.max(next);
+            cursor.heard(next);
+            if cursor.log_id.is_none() {
+                cursor.log_id.clone_from(&page.log_id);
+            }
             store::save_cursor(db, &cursor)?;
             Ok::<_, SyncError>((rows, records))
         })?;

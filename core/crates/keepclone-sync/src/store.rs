@@ -1,6 +1,6 @@
 //! The sync tables, read and written inside a transaction the caller
-//! holds. The schema is migrations 0002 to 0006, 0008, 0009 and 0012 in
-//! `keepclone-storage`; what every column means is here.
+//! holds. The schema is migrations 0002 to 0006, 0008, 0009, 0012 and 0013
+//! in `keepclone-storage`; what every column means is here.
 //!
 //! ```yaml
 //! sync_records:    one row per record this device holds: its document
@@ -19,7 +19,10 @@
 //!                  a record a push carried that no answer has spoken
 //!                  for, which the server may hold (push_unanswered,
 //!                  written only by the two functions that name it and
-//!                  read by those and await_reread);
+//!                  read by those and await_reread); a record owing its
+//!                  put-back after the log restarted (put_back_due,
+//!                  written by restart_log and put_back, read by
+//!                  owes_put_back);
 //!                  the seq of the newest row of it this device applied
 //!                  (applied_seq) and, once deleted here, the lowest
 //!                  row of it the device held without applying
@@ -36,7 +39,9 @@
 //!                  and moved to the quarantine as missing their history
 //!                  if they still wait once a pull has drained the log
 //! sync_cursor:     one row: the cursor, when a pull last drained the
-//!                  log, and the account's state
+//!                  log, the account's state, and the identity of the log
+//!                  this device reads with the highest position it has
+//!                  heard there
 //! sync_notices:    a copy a fork made, until the shell acknowledges it
 //! ```
 //!
@@ -1035,12 +1040,29 @@ pub struct CursorRow {
     pub account_state: AccountState,
     pub state_app_version: Option<String>,
     pub baseline: Option<StorageFigure>,
+    /// The identity of the log this device reads, as the server named
+    /// it: on the first pull that answered one, or on the refusal that
+    /// restarted the log. `None` until then.
+    pub log_id: Option<String>,
+    /// The highest position this device has heard in that log: a page's
+    /// next cursor, an ack's seqs. Kept across a rejoin, which starts the
+    /// cursor again and not what the server once said; 0 again only when
+    /// the log restarts (`restart.rs`).
+    pub log_seen: i64,
+}
+
+impl CursorRow {
+    /// `position` was heard in this log: what Seen names from now on, if
+    /// it is the highest yet.
+    pub fn heard(&mut self, position: i64) {
+        self.log_seen = self.log_seen.max(position);
+    }
 }
 
 pub fn cursor(db: &Connection) -> Result<CursorRow, SyncError> {
     let row = db.query_row(
         "SELECT cursor, last_pull_at, account_state, state_app_version, \
-             baseline_total_bytes, baseline_limit_bytes \
+             baseline_total_bytes, baseline_limit_bytes, log_id, log_seen \
          FROM sync_cursor WHERE id = 1",
         [],
         |row| {
@@ -1056,6 +1078,8 @@ pub fn cursor(db: &Connection) -> Result<CursorRow, SyncError> {
                     total_bytes,
                     limit_bytes: limit,
                 }),
+                log_id: row.get(6)?,
+                log_seen: row.get(7)?,
             })
         },
     )?;
@@ -1066,7 +1090,8 @@ pub fn save_cursor(db: &Connection, row: &CursorRow) -> Result<(), SyncError> {
     db.execute(
         "UPDATE sync_cursor SET cursor = ?1, account_state = ?2, \
              state_app_version = ?3, baseline_total_bytes = ?4, \
-             baseline_limit_bytes = ?5, last_pull_at = ?6 WHERE id = 1",
+             baseline_limit_bytes = ?5, last_pull_at = ?6, log_id = ?7, \
+             log_seen = ?8 WHERE id = 1",
         params![
             row.cursor,
             row.account_state.name(),
@@ -1074,8 +1099,81 @@ pub fn save_cursor(db: &Connection, row: &CursorRow) -> Result<(), SyncError> {
             row.baseline.map(|figure| figure.total_bytes),
             row.baseline.and_then(|figure| figure.limit_bytes),
             row.last_pull_at,
+            row.log_id,
+            row.log_seen,
         ],
     )?;
+    Ok(())
+}
+
+/// The log restarted under `log_id`, in the caller's transaction: this
+/// device starts it again from nothing, and owes the account everything it
+/// holds (`restart.rs` says why each part).
+///
+/// - the cursor: the new identity, Seen 0, read from 0, no drained pull;
+/// - every live record owes a put-back checkpoint now, its queued rows
+///   folded into it (a cut they carried is owed again), and what the
+///   device knew of the server's copy goes: the stored version, the sizes,
+///   `applied_seq`, whether a checkpoint is stored, a compaction owed;
+/// - a record deleted here names 0 in its delete;
+/// - the quarantine and the waiting rows go, keyed by seqs the old log
+///   gave;
+/// - a rejoin's marks and the flags of unanswered pushes go.
+///
+/// A record owing a fetch is left owing it, and is not put back: a
+/// settings record set aside has bytes no seal can read, and a note a
+/// fork reset holds what the account sent it.
+pub fn restart_log(
+    db: &Connection,
+    log_id: &str,
+    now: i64,
+) -> Result<(), SyncError> {
+    db.execute(
+        "UPDATE sync_cursor SET log_id = ?1, log_seen = 0, cursor = 0, \
+             last_pull_at = NULL WHERE id = 1",
+        params![log_id],
+    )?;
+    db.execute_batch(
+        "UPDATE sync_records SET cut_due = 1 WHERE tombstoned = 0 \
+             AND record_id IN \
+                 (SELECT record_id FROM sync_outbox WHERE cuts_history = 1); \
+         DELETE FROM sync_outbox; \
+         DELETE FROM sync_quarantine; \
+         DELETE FROM sync_waiting; \
+         UPDATE sync_records SET delivered_version = NULL, \
+             exported_version = NULL, has_checkpoint = 0, \
+             checkpoint_bytes = NULL, deltas_bytes = 0, compact_due = 0, \
+             applied_seq = NULL, unapplied_seq = NULL, awaiting_reread = 0, \
+             push_unanswered = 0",
+    )?;
+    db.execute(
+        "UPDATE sync_records SET put_back_due = 1, \
+             due_at = min(coalesce(due_at, ?1), ?1) \
+         WHERE tombstoned = 0 AND refetch_due = 0 AND length(document) > 0",
+        params![now],
+    )?;
+    Ok(())
+}
+
+/// Whether the record owes its put-back after the log restarted.
+pub fn owes_put_back(
+    db: &Connection,
+    record_id: &str,
+) -> Result<bool, SyncError> {
+    let mut statement = db.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM sync_records \
+             WHERE record_id = ?1 AND put_back_due = 1)",
+    )?;
+    Ok(statement.query_row(params![record_id], |row| row.get(0))?)
+}
+
+/// The record's put-back is sealed: it owes nothing more for the restart.
+pub fn put_back(db: &Connection, record_id: &str) -> Result<(), SyncError> {
+    let mut statement = db.prepare_cached(
+        "UPDATE sync_records SET put_back_due = 0 \
+         WHERE record_id = ?1 AND put_back_due = 1",
+    )?;
+    statement.execute(params![record_id])?;
     Ok(())
 }
 

@@ -50,6 +50,48 @@ change to it ([ADR-0012](../adr/0012-blind-append-only-log.md),
   up; the "approximate size" the log always leaked is now exact and
   answerable, and the account it belongs to is the only one that can ask.
 
+## Every sync call names the log it reads
+
+```text
+Keepclone-Log-Id:   <identity>    the log the device reads; absent until
+                                  a pull has answered one
+Keepclone-Log-Seen: <n>           the highest position the device has heard
+                                  there: a page's next cursor, an ack's
+                                  seqs; absent means 0
+
+POST /sync/pull   200 {..., "log_id": "<identity>"}
+
+any /sync/ call   409 {"error": "log_restarted", "log_id": "<identity>"}
+                  the log is not the one the call names: the server was
+                  restored from an older backup. Nothing of the call was
+                  carried out
+                  400 {"error": "log_seen_invalid"}
+                  Seen is not a number of at least 0
+```
+
+**An account's log has an identity** — a random UUID the server keeps in
+a table of the sync slice's own, created the first time a sync call needs
+it, and answered on every pull. A device takes it from the first pull that
+answers one, and names it, with Seen, on every `/sync/` call: pull, push,
+`records:fetch`, a record's `DELETE`, `snapshots:purge`. Seen survives a
+rejoin, which starts the cursor over; a restart sets it to 0.
+
+**The server checks the log before the call reads or writes anything**
+([ADR-0045](../adr/0045-a-restored-log-is-found-by-its-identity.md)). A
+call naming another identity is refused `log_restarted` with the current
+one, and changes nothing. A call naming a position above `accounts.last_seq`
+— Seen, a pull's cursor, a checkpoint's `pulled_through_seq`, a delete's
+`applied_seq` — with the current identity or none is a position the log
+handed out and lost: the server gives the log a new identity, under the
+account lock and only if the position is still above the end once the lock
+is held, commits it, and refuses the call with it. A refused call stores
+no row, spends no seq, compacts and purges nothing, and writes no device
+cursor. The device then reads the log again from 0 and puts back a
+checkpoint of every record it holds ([`sync-loop.md`](sync-loop.md#a-restored-server-is-read-again-and-refilled)).
+
+The identity and Seen are stored nowhere per device and logged nowhere;
+the identity says which log, not when it restarted or why.
+
 ## Content is opaque
 
 Everything leaves the device in an envelope — `{"v":1,"enc":"aead-1",…}`,
@@ -93,8 +135,9 @@ is refused, through the same per-record channel, under a stable code naming
 the field: `kind_invalid` when `kind` is absent or neither value,
 `pulled_through_seq_missing` on a checkpoint without a position,
 `pulled_through_seq_unexpected` on a delta with one,
-`pulled_through_seq_out_of_range` for a position below zero or above the
-account's last `seq` before this push,
+`pulled_through_seq_out_of_range` for a position below zero (one above the
+account's last `seq` refuses the whole push first, as a restored log:
+[above](#every-sync-call-names-the-log-it-reads)),
 `cuts_history_unexpected` for a delta claiming to cut, and
 `pulled_through_seq_behind_checkpoint` for a new checkpoint whose position
 is below its record's newest stored checkpoint. The last is not permanent:
@@ -201,7 +244,9 @@ delta is behind the checkpoint in the log and not in it. Only the position
 the writer names says which deltas the checkpoint holds, so compaction
 deletes up to `pulled_through_seq` and never up to the checkpoint's own
 `seq`, and a position above the account's last `seq` is refused because it
-would delete deltas pushed after the checkpoint was taken.
+would delete deltas pushed after the checkpoint was taken — the whole push
+is, as a log restored from an older backup
+([above](#every-sync-call-names-the-log-it-reads)).
 
 The same holds between checkpoints. A device that pulled through 40 and
 checkpoints after another device's checkpoint at 45 compacted up to 44

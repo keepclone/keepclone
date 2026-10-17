@@ -107,7 +107,12 @@ so "work laptop" is not something the server gets to read.
   carries `applied_seq`, the newest row of that record its device had
   applied, so the server can refuse it over a newer one; it is compared
   and dropped the same way, stored and logged nowhere, and says less than
-  the cursor the same device pulls with.
+  the cursor the same device pulls with. Every sync call also names the
+  highest position its device has heard (`Keepclone-Log-Seen`) and the
+  identity of the log it reads, so a restore from an older backup is
+  found; both are compared and dropped, and the one identity stored per
+  account is random and says which log, not when or why it restarted
+  ([ADR-0045](adr/0045-a-restored-log-is-found-by-its-identity.md)).
 - **When a change was made.** No timestamp is stored on a log row at all
   ([ADR-0012](adr/0012-blind-append-only-log.md)) — a per-write timestamp is
   a precise activity timeline (working hours, sleep, timezone, holidays) and
@@ -429,8 +434,12 @@ test drives quotes content
 
 - **Encryption at rest on the device**, per the section above.
 - **Integrity.** Nothing currently detects a host that withholds or rolls
-  back records. Signing the sequence, or a hash chain over it, is the known
-  direction.
+  back records on purpose. An honest operator's restore from an older
+  backup is found — a device's position above the log's end makes the
+  server give the log a new identity, and every device reads it again
+  ([ADR-0045](adr/0045-a-restored-log-is-found-by-its-identity.md)) — but
+  a host that lies can answer the old identity and a log that fits it.
+  Signing the sequence, or a hash chain over it, is the known direction.
 - **Recovery from an exposed keyring.** The format keeps epochs so rotation
   stays possible, but nothing re-encrypts an account, and rotation cannot
   un-expose what is already stored: anyone holding the old keys and a copy of
@@ -466,6 +475,14 @@ test drives quotes content
   used to end — the next device to enrol adopting the account and stranding
   everything written before the restore — but it is a repair and not a
   backup: if no enrolled device survives, the records stay sealed for good.
+- **Restoring the whole database from a backup is supported.** The devices
+  still signed in find it on their next sync and send back every note they
+  hold, the ones written after the backup included
+  ([`doc/recovery.md`](recovery.md#what-if-i-lose-the-server),
+  [ADR-0045](adr/0045-a-restored-log-is-found-by-its-identity.md)). A device
+  enrolled after the backup is signed out and enrols again; a note deleted
+  for good after the backup comes back once; pictures added after it stay
+  lost. `backend/README.md` has the steps.
 - Tell anyone you host for that you *cannot* read their notes, and that this
   cuts both ways: there is no escrow and no support path that recovers an
   account ([ADR-0020](adr/0020-key-management.md)). Their recovery kit is the

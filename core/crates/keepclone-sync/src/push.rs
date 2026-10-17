@@ -205,7 +205,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let flagged = self
             .storage
             .transaction(|db| store::flag_unanswered_push(db, &carried))?;
-        let request = self.record_request(Method::Post, PUSH_PATH, body);
+        let request = self.log_request(Method::Post, PUSH_PATH, body)?;
         let out = Out::Push {
             queued,
             flagged,
@@ -233,6 +233,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let answer = match exchange? {
             Exchange::Answered(answer) => answer,
             Exchange::Ended(ended) => return Ok(RecordStep::Ended(ended)),
+            Exchange::LogRestarted { log_id } => {
+                return self.log_restarted(plan, &log_id);
+            }
             Exchange::Refused(_) => {
                 self.hold_whole_request(queued)?;
                 return self.delivered(plan, PullAsked::default(), delivery);
@@ -276,6 +279,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// it stored. So their flags go, in the transaction that retires what
     /// it stored: never a moment with neither the flag nor
     /// `delivered_version` on a stored note.
+    ///
+    /// **Every seq the ack names is heard** (Seen, `restart.rs`), whatever
+    /// the cursor does: a device whose own rows were stored above the
+    /// cursor has heard of positions a restore can take back, and its
+    /// cursor alone would not tell the server so.
     fn record_ack(
         &mut self,
         queued: &[OutboxRow],
@@ -311,6 +319,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 _ => own_sequences
                     .extend(ack.seq_by_client_change_id.values().copied()),
             }
+            let acked = ack.seq_by_client_change_id.values().copied();
+            cursor.heard(acked.chain(ack.last_seq).max().unwrap_or(0));
             if refusals.full {
                 cursor.account_state = AccountState::Full;
                 cursor.baseline = None;

@@ -381,9 +381,13 @@ the index of what each note says (`note_index`,
 0011 the records written since the readers last asked
 (`changed_records`) with the three triggers that number them
 ([below](#a-derived-table-is-invalidated-by-the-database-never-by-its-writers)),
-and 0012 the flag on a record a push carried that no answer has spoken
+0012 the flag on a record a push carried that no answer has spoken
 for (`sync_records.push_unanswered`,
-[`sync.md`](sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains));
+[`sync.md`](sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains)),
+and 0013 what finds a server restored from an older backup and what the
+device then owes it (`sync_cursor.log_id`, `sync_cursor.log_seen`, seeded
+from the cursor, and `sync_records.put_back_due`,
+[`sync.md`](sync.md#a-restored-log-is-read-again-and-every-record-put-back));
 0006 is the first step to use `DROP COLUMN`, which needs SQLite 3.35 at
 run time (the host's bundled build and `sqlite-wasm-rs`'s 3.53.0 both
 carry it); their SQL is here so one `user_version` orders every step,

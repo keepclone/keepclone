@@ -373,6 +373,12 @@ class SyncService(
      * Otherwise it may lag the log, never lead it: whatever sits above it is
      * still waiting, and since a cursor only moves forward, leading it once
      * would lose that change for good.
+     *
+     * A cursor above the log's end never reaches here: the controller
+     * refuses it first, as a log restored from an older backup
+     * (`LogIdentityCheck`). Answered here, it would be written as the
+     * device's position, which never comes down, and tombstones the device
+     * has not read would be collected past it.
      */
     @Transactional
     fun pull(caller: AuthenticatedDevice, request: PullRequest): PullResponse {
@@ -649,8 +655,11 @@ private fun SnapshotDto.envelopeFault(): RejectedSnapshotDto? = when {
  *
  * A position above [lastSeq] is refused because compaction trusts it: a
  * checkpoint claiming rows that did not exist when it was taken would
- * delete deltas pushed after it that it does not contain. A replayed
- * checkpoint still passes, since the account's last sequence only grows.
+ * delete deltas pushed after it that it does not contain. The controller
+ * refuses such a push whole before it gets here, as a log restored from an
+ * older backup (`LogIdentityCheck`), so what this still answers is a
+ * negative position. A replayed checkpoint passes: within one log the
+ * account's last sequence only grows, and a restore is what makes it fall.
  */
 private fun SnapshotDto.positionFault(lastSeq: Long): RejectedSnapshotDto? =
     when (kind) {

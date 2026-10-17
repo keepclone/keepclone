@@ -41,6 +41,13 @@ use crate::store;
 /// the account deleted (`pass.rs`, `push.rs`). The marks are rows, so a
 /// re-read cut off part-way resumes from the saved cursor like any pull.
 ///
+/// **The log's identity and Seen stay** (`restart.rs`): they say what this
+/// device heard from the server, which a new token does not change. A
+/// device signed out because the server was restored from an older backup
+/// — its token is not in the backup — names on its first pull a position
+/// the restored log does not reach, and puts its notes back rather than
+/// judging them by an absence the restore made.
+///
 /// It runs without an engine, before the account is opened, which is why
 /// it takes the database rather than a `SyncEngine`.
 pub fn rejoin(storage: &mut Storage) -> Result<(), SyncError> {

@@ -21,8 +21,16 @@ use crate::status::PassOutcome;
 use crate::store::{self, RecordRow};
 use crate::wire::{FETCH_PATH, FetchRequest, PullResponse};
 
-/// Whether a fetch applied what came back, or the call ended the pass.
-type Fetched = ControlFlow<PassOutcome>;
+/// What a fetch came to.
+enum Fetched {
+    /// What came back is applied.
+    Applied,
+    /// The call ended the pass.
+    Ended(PassOutcome),
+    /// The server's log restarted under this identity (`restart.rs`);
+    /// nothing was applied.
+    LogRestarted(String),
+}
 
 impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// Binds a fresh device to its account, then runs a pass. A device
@@ -30,6 +38,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// its derived id, then the labels and devices records it points at,
     /// so they are in place before any note that names a label arrives.
     /// A fetch that finds nothing is a new account, and writes nothing.
+    /// One answered `log_restarted` restarts the log and leaves the rest
+    /// to the pass, which reads it from the start.
     ///
     /// Driven in one call: it runs inside a join, before any session
     /// serves commands.
@@ -37,22 +47,30 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         if let Some(stopped) = self.stopped()? {
             return Ok(stopped);
         }
-        if self.is_fresh()? {
-            let settings = [self.settings_id.clone()];
-            if let ControlFlow::Break(ended) =
-                self.fetch_records(&settings).await?
-            {
-                return Ok(ended);
-            }
-            let pointed_at = self.pointed_at()?;
-            if !pointed_at.is_empty()
-                && let ControlFlow::Break(ended) =
-                    self.fetch_records(&pointed_at).await?
-            {
-                return Ok(ended);
-            }
+        if self.is_fresh()?
+            && let ControlFlow::Break(ended) = self.fetch_bound().await?
+        {
+            return Ok(ended);
         }
         self.sync_pass().await
+    }
+
+    /// A fresh device's first fetches: the settings record, then the
+    /// labels and devices records it points at. Breaks with how the pass
+    /// ends when a call ends it.
+    async fn fetch_bound(
+        &mut self,
+    ) -> Result<ControlFlow<PassOutcome>, SyncError> {
+        let settings = [self.settings_id.clone()];
+        let flow = self.fetch_records(&settings).await?;
+        if flow.is_break() {
+            return Ok(flow);
+        }
+        let pointed_at = self.pointed_at()?;
+        if pointed_at.is_empty() {
+            return Ok(ControlFlow::Continue(()));
+        }
+        self.fetch_records(&pointed_at).await
     }
 
     /// Asks for the rows of every note a fork reset, of every record
@@ -67,7 +85,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             return self.refetched(plan);
         }
         let body = to_json(&FetchRequest { record_ids: &ids })?;
-        let request = self.record_request(Method::Post, FETCH_PATH, body);
+        let request = self.log_request(Method::Post, FETCH_PATH, body)?;
         Ok(self.park_record(plan, Out::Refetch { ids }, request))
     }
 
@@ -81,23 +99,37 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         ids: &[String],
         answer: Answer,
     ) -> Result<RecordStep, SyncError> {
-        if let ControlFlow::Break(ended) = self.fetched(answer, ids)? {
-            return self.pull_stopped(&plan, &Pulling::ForThePass, ended);
+        match self.fetched(answer, ids)? {
+            Fetched::Applied => {}
+            Fetched::Ended(ended) => {
+                return self.pull_stopped(&plan, &Pulling::ForThePass, ended);
+            }
+            Fetched::LogRestarted(log_id) => {
+                return self.log_restarted(plan, &log_id);
+            }
         }
         self.record_applied = true;
         self.refetched(plan)
     }
 
     /// Fetches `record_ids` and applies what comes back as a pull would,
-    /// without moving the cursor, in one call.
+    /// without moving the cursor, in one call. A log restarted is
+    /// restarted here, and the caller goes on to the pass.
     async fn fetch_records(
         &mut self,
         record_ids: &[String],
-    ) -> Result<Fetched, SyncError> {
+    ) -> Result<ControlFlow<PassOutcome>, SyncError> {
         let body = to_json(&FetchRequest { record_ids })?;
-        let request = self.record_request(Method::Post, FETCH_PATH, body);
+        let request = self.log_request(Method::Post, FETCH_PATH, body)?;
         let answer = self.http.send(request).await;
-        self.fetched(answer, &[])
+        Ok(match self.fetched(answer, &[])? {
+            Fetched::Applied => ControlFlow::Continue(()),
+            Fetched::Ended(ended) => ControlFlow::Break(ended),
+            Fetched::LogRestarted(log_id) => {
+                self.restart_log(&log_id)?;
+                ControlFlow::Continue(())
+            }
+        })
     }
 
     /// What a fetch came back with, applied as a pull would apply it,
@@ -127,7 +159,10 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ) -> Result<Fetched, SyncError> {
         let page: PullResponse = match self.record_answer_of(answer)? {
             Exchange::Answered(answer) => from_json(&answer)?,
-            Exchange::Ended(ended) => return Ok(ControlFlow::Break(ended)),
+            Exchange::Ended(ended) => return Ok(Fetched::Ended(ended)),
+            Exchange::LogRestarted { log_id } => {
+                return Ok(Fetched::LogRestarted(log_id));
+            }
             Exchange::Refused(refusal) => {
                 let status = refusal.status;
                 return Err(SyncError::UnexpectedStatus { status });
@@ -178,7 +213,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             self.pass_moved.received.saturating_add(rows);
         self.returned_records.extend(records.iter().cloned());
         self.received_records.extend(records);
-        Ok(ControlFlow::Continue(()))
+        Ok(Fetched::Applied)
     }
 
     /// Sets the settings record aside when its stored document does not

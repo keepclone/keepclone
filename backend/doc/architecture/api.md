@@ -19,7 +19,7 @@ bridges them via one property in `application.yml`).
 | `PUT /account/key-material` | replace it, after a passphrase change |
 | `GET /account/storage` | what the account is storing: snapshots, blobs, their sum, and the limit it is held to |
 | `POST /sync/push` | store rows — deltas and checkpoints — get back the `seq` range they occupied and what was refused, and compact the record of a stored checkpoint |
-| `POST /sync/pull` | get the rows after a cursor, less checkpoints a later checkpoint supersedes |
+| `POST /sync/pull` | get the rows after a cursor, less checkpoints a later checkpoint supersedes, and the identity of the log they were read from |
 | `POST /sync/records:fetch` | get named records by id as their newest checkpoint and stored deltas, for bootstrap, with what each one's history costs |
 | `DELETE /sync/records/{recordId}?applied_seq=n` | purge a record: all its rows, plus a tombstone — refused while it holds a live row above `n` |
 | `POST /sync/snapshots:purge` | purge specific versions by `seq` |
@@ -85,6 +85,23 @@ There is no parameter a client could set to reach another account's data;
 isolation is not a filter that could be forgotten but the only way the query
 can be written.
 
+**Every `/sync/` call names the log it reads, and is checked against it
+before anything else.** `Keepclone-Log-Id` is the identity a pull last
+answered as `log_id` (absent until then), `Keepclone-Log-Seen` the highest
+position the device has heard in that log (absent means 0; anything but a
+number of at least 0 is **400** `log_seen_invalid`). A call naming another
+identity, or a position above `accounts.last_seq` — Seen, a pull's
+cursor, a checkpoint's `pulled_through_seq`, a delete's `applied_seq` — is
+**409** `{"error": "log_restarted", "log_id": ...}`: the server was
+restored from an older backup, and the device reads the log again from
+the start and puts back what it holds. The second case gives the log a new
+identity first, in `LogIdentityCheck`'s own transaction, committed before
+the refusal; nothing of a refused call is carried out
+([ADR-0045](../../../doc/adr/0045-a-restored-log-is-found-by-its-identity.md),
+`doc/architecture/wire-contract.md`). The 409 is the second error body
+carrying more than a code, for the 426's reason: the device cannot go on
+without the identity. Both headers are on the CORS allow list.
+
 **`push` returns the `seq` range it occupied.** Clients use its contiguity
 with their own cursor to skip their own writes without the server filtering
 by device — see
@@ -119,7 +136,9 @@ the field named: `kind_invalid`, `pulled_through_seq_missing`,
 `pulled_through_seq_unexpected`, and `pulled_through_seq_out_of_range` for a
 position below zero or above the account's `last_seq` as it stood before
 this push — read under the advisory lock, so a checkpoint can never claim a
-row stored after it was taken — and `pulled_through_seq_behind_checkpoint`
+row stored after it was taken; one above it is refused before, as a
+restored log, so in practice this answers a negative one — and
+`pulled_through_seq_behind_checkpoint`
 for a new checkpoint whose position is below its record's newest stored
 checkpoint. That one is not permanent: its writer pulls and checkpoints
 again. A replayed checkpoint is not checked against it, so a lost ack is

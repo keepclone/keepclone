@@ -151,7 +151,9 @@ const val PULLED_THROUGH_SEQ_UNEXPECTED = "pulled_through_seq_unexpected"
  * A checkpoint naming a position below zero or above the account's last
  * sequence before this push. A writer cannot have pulled a row that did not
  * exist yet, and compaction would delete deltas pushed after the checkpoint
- * was taken that it does not hold.
+ * was taken that it does not hold. A position above the end is found before
+ * the push, as a restored log ([LOG_RESTARTED]), so this answers a negative
+ * one.
  */
 const val PULLED_THROUGH_SEQ_OUT_OF_RANGE = "pulled_through_seq_out_of_range"
 
@@ -312,7 +314,40 @@ data class PullResponse(
     val snapshots: List<RemoteSnapshotDto>,
     val nextCursor: SyncCursorDto,
     val storageByRecordId: Map<String, RecordStorageDto>? = null,
+    /**
+     * The identity of the log the page was read from, on a pull and on
+     * nothing else: a device that holds none takes it, and names it on
+     * every sync call after (`LOG_ID_HEADER`).
+     */
+    val logId: String? = null,
 )
+
+/**
+ * The identity of the log a device has been reading, as a pull answered
+ * it; absent until the device holds one
+ * (`doc/adr/0045-a-restored-log-is-found-by-its-identity.md`).
+ */
+const val LOG_ID_HEADER = "Keepclone-Log-Id"
+
+/**
+ * The highest position a device has heard in that log -- a pull's next
+ * cursor, an ack's `last_seq` -- whatever it has read since. Absent means
+ * 0. A number above the account's `last_seq` is a position the log handed
+ * out and lost.
+ */
+const val LOG_SEEN_HEADER = "Keepclone-Log-Seen"
+
+/**
+ * A 409 on any sync call: the log the call names is not the account's any
+ * more, because the server was restored from an older backup. The body
+ * carries `log_id`, the identity to name from now on; the device reads the
+ * log again from the start and puts back what it holds. Nothing of the call
+ * was carried out.
+ */
+const val LOG_RESTARTED = "log_restarted"
+
+/** A 400 on any sync call: `Keepclone-Log-Seen` is not a number of at least 0. */
+const val LOG_SEEN_INVALID = "log_seen_invalid"
 
 /**
  * Versions to drop, identified by sequence alone -- `seq` is unique within

@@ -52,6 +52,17 @@
 //! refused `cuts_history_unexpected`, and only when it is true, since
 //! absent and false say the same thing. The flag is stored nowhere and no
 //! read answers it.
+//!
+//! The log has an identity, created on the first sync call, and a pull
+//! answers it as `log_id`. Every sync call is checked first, as the backend
+//! checks it (ADR-0045): one naming another identity in `Keepclone-Log-Id`
+//! is refused 409 `log_restarted` with the current one; one naming a
+//! position above the log's end — `Keepclone-Log-Seen`, a pull's cursor, a
+//! checkpoint's `pulled_through_seq`, a delete's `applied_seq` — with the
+//! current identity or none is refused the same way under a new identity.
+//! Nothing of a refused call is carried out. The log can be backed up and
+//! restored from that backup, rows, end and identity together: a server
+//! restored from an older backup. The pictures are left as they are.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -165,6 +176,21 @@ struct State {
     /// What every blob upload meets instead of an answer; nothing is
     /// stored.
     upload_fault: Option<UploadFault>,
+    /// The log's identity; `None` until a sync call needs it.
+    log_id: Option<String>,
+    /// How many identities this server has given its log, for the next
+    /// one's name.
+    logs_named: usize,
+    /// How many sync calls were refused `log_restarted`.
+    log_restarted_answers: usize,
+}
+
+/// The log as a backup holds it: its rows, its end and its identity.
+#[derive(Clone)]
+pub struct Backup {
+    log: Vec<StoredRow>,
+    last_seq: i64,
+    log_id: Option<String>,
 }
 
 /// How a blob upload fails while [`FakeServer::fail_blob_uploads`] says
@@ -556,6 +582,41 @@ impl FakeServer {
         self.0.borrow_mut().log.retain(|row| row.seq != seq);
     }
 
+    /// The log as it stands now, to restore later.
+    pub fn back_up(&self) -> Backup {
+        let state = self.0.borrow();
+        Backup {
+            log: state.log.clone(),
+            last_seq: state.last_seq,
+            log_id: state.log_id.clone(),
+        }
+    }
+
+    /// The log goes back to `backup`: every row stored since is gone, the
+    /// end is the backup's, and so is the identity — the one the devices
+    /// that read it already hold.
+    pub fn restore(&self, backup: &Backup) {
+        let mut state = self.0.borrow_mut();
+        state.log = backup.log.clone();
+        state.last_seq = backup.last_seq;
+        state.log_id = backup.log_id.clone();
+    }
+
+    /// The log's identity now, if a sync call has given it one.
+    pub fn log_id(&self) -> Option<String> {
+        self.0.borrow().log_id.clone()
+    }
+
+    /// How many sync calls were refused `log_restarted`.
+    pub fn log_restarted_answers(&self) -> usize {
+        self.0.borrow().log_restarted_answers
+    }
+
+    /// The highest seq the log has handed out.
+    pub fn last_seq(&self) -> i64 {
+        self.0.borrow().last_seq
+    }
+
     /// Every reason a pushed row was refused with, in order.
     pub fn refusals(&self) -> Vec<String> {
         self.0.borrow().refusals.clone()
@@ -667,6 +728,11 @@ impl Http for FakeServer {
         }
         let body: Value =
             serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+        if path.starts_with("/sync/")
+            && let Some(refused) = state.log_check(&request, &path, &body)
+        {
+            return Ok(refused);
+        }
         let bearer = bearer_of(&request);
         let last_seq = state.last_seq;
         let published_max_blob_bytes = (!state.info_names_no_max_blob_bytes)
@@ -730,6 +796,51 @@ impl Http for FakeServer {
 }
 
 impl State {
+    /// The refusal a sync call meets when it names another log, or a
+    /// position above this one's end; none when it may go on. A position
+    /// above the end with this log's identity or none gives the log a new
+    /// one first (ADR-0045).
+    fn log_check(
+        &mut self,
+        request: &Request,
+        path: &str,
+        body: &Value,
+    ) -> Option<Response> {
+        let current = self.current_log_id();
+        let claimed = header_of(request, "Keepclone-Log-Id");
+        if claimed.is_some_and(|claimed| claimed != current) {
+            return Some(self.log_restarted(current));
+        }
+        let seen = header_of(request, "Keepclone-Log-Seen")
+            .and_then(|seen| seen.parse::<i64>().ok())
+            .unwrap_or(0);
+        let highest = seen.max(position_named(path, body));
+        if highest <= self.last_seq {
+            return None;
+        }
+        let renamed = self.name_log();
+        Some(self.log_restarted(renamed))
+    }
+
+    fn current_log_id(&mut self) -> String {
+        match &self.log_id {
+            Some(log_id) => log_id.clone(),
+            None => self.name_log(),
+        }
+    }
+
+    fn name_log(&mut self) -> String {
+        self.logs_named += 1;
+        let log_id = format!("log-{}", self.logs_named);
+        self.log_id = Some(log_id.clone());
+        log_id
+    }
+
+    fn log_restarted(&mut self, log_id: String) -> Response {
+        self.log_restarted_answers += 1;
+        answer(409, json!({"error": "log_restarted", "log_id": log_id}))
+    }
+
     fn sync_route(
         &mut self,
         method: Method,
@@ -848,6 +959,38 @@ impl State {
         self.blobs.insert(address.to_owned(), Blob::Deleted);
         no_content()
     }
+}
+
+/// The value of the header `name` on `request`, if it carries one.
+fn header_of(request: &Request, name: &str) -> Option<String> {
+    request
+        .headers
+        .iter()
+        .find(|(header, _)| header.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.clone())
+}
+
+/// The highest position a sync call names in its own right: a pull's
+/// cursor, a checkpoint's `pulled_through_seq`, a delete's `applied_seq`.
+fn position_named(path: &str, body: &Value) -> i64 {
+    if path == "/sync/pull" {
+        return body["cursor"]["value"]
+            .as_str()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+    }
+    if path == "/sync/push" {
+        return body["snapshots"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["pulled_through_seq"].as_i64())
+            .max()
+            .unwrap_or(0);
+    }
+    path.split_once("?applied_seq=")
+        .and_then(|(_, seq)| seq.parse().ok())
+        .unwrap_or(0)
 }
 
 /// The bearer token a request carries, if it carries one.
@@ -1321,6 +1464,7 @@ impl State {
             json!({
                 "snapshots": page.iter().map(|row| row_json(row)).collect::<Vec<_>>(),
                 "next_cursor": {"value": next.to_string()},
+                "log_id": self.log_id,
             }),
         )
     }

@@ -235,6 +235,18 @@ const MIGRATIONS: &[&str] = &[
     // account of its pushes, so none is flagged.
     "ALTER TABLE sync_records \
         ADD COLUMN push_unanswered INTEGER NOT NULL DEFAULT 0",
+    // 0013: what finds a server restored from an older backup, and what
+    // this device owes it then (keepclone-sync's store.rs and restart.rs
+    // say what the columns mean): the identity of the log this device
+    // reads, the highest position it has heard in that log, and a record
+    // owing its put-back. A file at step 12 has heard as far as its
+    // cursor, and holds no identity until its next pull answers one.
+    "ALTER TABLE sync_cursor ADD COLUMN log_id TEXT; \
+    ALTER TABLE sync_cursor \
+        ADD COLUMN log_seen INTEGER NOT NULL DEFAULT 0; \
+    UPDATE sync_cursor SET log_seen = cursor; \
+    ALTER TABLE sync_records \
+        ADD COLUMN put_back_due INTEGER NOT NULL DEFAULT 0",
 ];
 
 /// The version a freshly migrated file carries.

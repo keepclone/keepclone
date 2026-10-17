@@ -9,6 +9,7 @@
 | `sync_snapshots`       | `sync/` | the log: one row per delta or checkpoint of a record, each carrying its own size and no writer's pull position; append-only but for the purges and compaction in a checkpoint's push |
 | `sync_device_cursors`  | `sync/` | how far each device has pulled |
 | `sync_maintenance`     | `sync/` | one row: where the daily pass last looked for new devices |
+| `sync_log_identities`  | `sync/` | one row per account: the random identity of the log its devices read, replaced when a device shows a position the log lost to a restore from an older backup (ADR-0045) |
 | `attachment_blobs`     | `attachment/` | one row per encrypted attachment, or the marker a deleted one leaves, keyed by the hash of its own ciphertext — no note id, no reference count, ever |
 
 Migrations are immutable and a change is a new `V<n>__<name>.sql`.

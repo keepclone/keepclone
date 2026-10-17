@@ -16,6 +16,21 @@ pub const API_VERSION_HEADER: &str = "Keepclone-Api-Version";
 /// The API generation this build speaks.
 pub const API_VERSION: u32 = 1;
 
+/// The header every sync call names the identity of the log it reads
+/// in, absent until a pull has answered one (ADR-0045).
+pub const LOG_ID_HEADER: &str = "Keepclone-Log-Id";
+
+/// The header every sync call names the highest position this device has
+/// heard in that log in. A position the log no longer reaches tells the
+/// server it was restored from an older backup.
+pub const LOG_SEEN_HEADER: &str = "Keepclone-Log-Seen";
+
+/// A 409 on any sync call: the log it names is not the account's any more,
+/// because the server was restored from an older backup. Its body names
+/// the identity to read from now on, as `log_id`; nothing of the call was
+/// carried out.
+pub const LOG_RESTARTED: &str = "log_restarted";
+
 /// What the server says about itself, to anyone: the one endpoint
 /// that goes without the version header, because a client below the
 /// floor still has to be able to read it (ADR-0029), and without a
@@ -194,6 +209,17 @@ pub struct Cursor {
 pub struct PullResponse {
     pub snapshots: Vec<PulledRow>,
     pub next_cursor: Cursor,
+    /// The identity of the log a pull's page was read from; absent on a
+    /// fetch, and on a server from before it had one.
+    #[serde(default)]
+    pub log_id: Option<String>,
+}
+
+/// The body of a `log_restarted` refusal.
+#[derive(Deserialize)]
+pub struct LogRestarted {
+    pub error: String,
+    pub log_id: String,
 }
 
 /// One row of the log as a read returns it.

@@ -370,6 +370,59 @@ core's trap
 ([`sync.md`](../../core/doc/architecture/sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains))
 has the sequence.
 
+A rejoin keeps the log's identity and Seen
+([the wire contract](wire-contract.md#every-sync-call-names-the-log-it-reads)):
+they say what this device heard from the server, which a new token does
+not change. A device the server signed out because it was restored from
+an older backup finds the restore on its first pull, and the next
+section's restart replaces the rejoin's verdict.
+
+## A restored server is read again and refilled
+
+**A device that learns its server was restored from an older backup reads
+the log again and puts back everything it holds**
+([ADR-0045](../adr/0045-a-restored-log-is-found-by-its-identity.md)). It
+learns it from a sync call refused `log_restarted`: a position it names is
+above the restored log's end, or the identity it names was replaced
+because another device showed one. In one transaction it takes the new
+identity, starts its cursor and Seen at 0, and owes every live record a
+checkpoint, its queued rows folded in; what it knew of the server's copy
+goes, and so do its held and waiting rows, which are keyed by seqs of the
+lost log. The same pass reads the log from 0; once that read drains, the
+seal sends a checkpoint of every record, and the merge makes every
+device's copy of a note the restore lost one again.
+
+```text
+SD  a restore found, and put right
+
+phone (id E0, seen 120)   server (restored: id E0, end 100)   tablet (id E0, seen 118)
+  pull, cursor 120 ------>  120 > 100: new id E1, committed
+  <---- 409 log_restarted E1
+  restart; pull from 0 -->  rows 1..100, log_id E1
+  drained: a checkpoint of every record
+  push, id E1 ----------->  stored at 101..
+                                                      pull, id E0, seen 118
+                            E0 is not E1: refused
+                                                      <---- 409 log_restarted E1
+                                                      restart; read again; put back
+```
+
+**Nothing is dropped for being absent.** After a restore an absence
+means the restore lost the note, not that the account deleted it, so a
+rejoin's re-read under way when the restart comes ends without its
+verdict. A record deleted here names 0 in its delete from then on, so a
+log that still holds it refuses the delete and the record comes back
+once; a note deleted for good after the backup comes back the same way.
+An exit flush that meets the restart restarts and sends nothing more: the
+put-back is a checkpoint, and waits for a pull that drains. The core's
+`restart.rs` has the parts and why each goes.
+
+**What it does not reach.** Devices that joined after the restore could
+write more rows than the restore lost before any older device syncs; an
+older device whose identity still matches then holds no evidence, and
+misses rows as before. Pictures added after the backup are not sent again
+(B231).
+
 ## The loop runs in the foreground only
 
 **The loop runs in the foreground only.** There is no background sync: a

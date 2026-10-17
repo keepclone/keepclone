@@ -19,7 +19,10 @@ use crate::ports::{
 };
 use crate::status::{AccountState, PassOutcome};
 use crate::store;
-use crate::wire::{API_VERSION, API_VERSION_HEADER};
+use crate::wire::{
+    API_VERSION, API_VERSION_HEADER, LOG_ID_HEADER, LOG_RESTARTED,
+    LOG_SEEN_HEADER, LogRestarted,
+};
 
 /// How an exchange came out, as the pass acts on it.
 pub enum Exchange {
@@ -31,6 +34,12 @@ pub enum Exchange {
     /// The server refused the request as a whole, and will again: 400,
     /// 409, 413, 422.
     Refused(Refusal),
+    /// A 409 `log_restarted`: the server was restored from an older
+    /// backup, and the log goes on under `log_id`. Nothing of the call was
+    /// carried out, and every call site hands it to the restart
+    /// (`restart.rs`): read as a refusal, a push would hold its rows for
+    /// good and a delete would fetch its record back.
+    LogRestarted { log_id: String },
 }
 
 /// A refusal of a record call: its status, and the code its
@@ -105,6 +114,18 @@ enum Stop {
 /// not "any 4xx": a 401 is a session, a 404 an address, a 429 "not now".
 const REFUSED: [u16; 4] = [400, 409, 413, 422];
 
+/// The identity a 409 `log_restarted` names, or none for any other
+/// answer. A body naming the code and no identity is none too: it is no
+/// restart this device could follow, and it stays the refusal it says it
+/// is.
+fn restarted_log(response: &Response) -> Option<String> {
+    if response.status != 409 {
+        return None;
+    }
+    let body = serde_json::from_slice::<LogRestarted>(&response.body).ok()?;
+    (body.error == LOG_RESTARTED).then_some(body.log_id)
+}
+
 /// What a body is, as the one header that describes it. A request
 /// without a body declares nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,8 +149,9 @@ impl ContentType {
 pub type Answer = Result<Response, Unreachable>;
 
 impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
-    /// A record or account call: the request a record step sends, whose
-    /// answer [`SyncEngine::record_answer_of`] reads.
+    /// An account call: the request a record step sends to the account
+    /// rather than to its log, whose answer
+    /// [`SyncEngine::record_answer_of`] reads.
     pub(crate) fn record_request(
         &self,
         method: Method,
@@ -139,7 +161,32 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.request(method, path, body, ContentType::Json, Carries::Nothing)
     }
 
+    /// A sync call — a pull, a push, a fetch, a record's delete: a
+    /// [`SyncEngine::record_request`] that also names the log it reads,
+    /// as the cursor row holds it, so a server restored from an older
+    /// backup finds out from this device (ADR-0045). No identity yet, no
+    /// identity header; Seen always.
+    pub(crate) fn log_request(
+        &mut self,
+        method: Method,
+        path: &str,
+        body: Vec<u8>,
+    ) -> Result<Request, SyncError> {
+        let cursor = self.storage.transaction(store::cursor)?;
+        let mut request = self.record_request(method, path, body);
+        if let Some(log_id) = cursor.log_id {
+            request.headers.push((LOG_ID_HEADER.to_owned(), log_id));
+        }
+        let seen = cursor.log_seen.to_string();
+        request.headers.push((LOG_SEEN_HEADER.to_owned(), seen));
+        Ok(request)
+    }
+
     /// What the answer to a record call means for the pass.
+    ///
+    /// **`log_restarted` is read here and nowhere else**, before any other
+    /// reading of a 409, as a 401 and a 426 are read before any status:
+    /// one place no call site can misread.
     pub(crate) fn record_answer_of(
         &mut self,
         answer: Answer,
@@ -154,6 +201,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             ControlFlow::Continue(response) => response,
         };
         let status = response.status;
+        if let Some(log_id) = restarted_log(&response) {
+            return Ok(Exchange::LogRestarted { log_id });
+        }
         Ok(match status {
             200..=299 => Exchange::Answered(response.body),
             429 | 500..=599 => {

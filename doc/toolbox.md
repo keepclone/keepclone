@@ -1295,8 +1295,9 @@ docker compose -p keepclone-mine down -v
 
 Drives every endpoint over HTTP against a running stack: account
 creation, two-device enrolment, key material, push and pull, deletion and
-both purges, key management, account isolation and version negotiation.
-It belongs to no task's done gate, because it needs a stack that no test
+both purges, key management, account isolation, version negotiation, and
+a pull from beyond the log's end answered as a log restored from an older
+backup. It belongs to no task's done gate, because it needs a stack that no test
 task brings up — which is exactly why it is worth running by hand after a
 change to the wire.
 
@@ -1374,6 +1375,31 @@ cd core && KEEPCLONE_SERVER_URL=http://localhost:8091 \
     cargo test -p keepclone-core --test live_sync --test live_convergence \
     --test live_account --test live_session --test live_attachments \
     -- --ignored
+```
+
+### `cd core && KEEPCLONE_SERVER_URL=<url> KEEPCLONE_DATABASE_CONTAINER=<container> cargo test -p keepclone-core --test live_restore -- --ignored`
+
+**Who** both · **Reference**
+[`core/doc/architecture/sync.md`](../core/doc/architecture/sync.md#the-live-tests),
+[ADR-0045](adr/0045-a-restored-log-is-found-by-its-identity.md)
+
+Whether two devices signed in across a server restored from an older
+backup end with every note: the database dumped with `pg_dump`, a note
+made, the dump put back with `pg_restore`, a note made on the other
+device. It runs both in the stack's Postgres container through
+`docker exec`, so it needs that container's name — `<project>-db-1` for a
+stack started with `docker compose -p <project>`.
+
+**It restores the whole database**, so it is a binary of its own and runs
+alone: anything else on the same server loses what it wrote since the
+dump. Never against the shared stack. Run it after a change to how a
+device finds or answers a restore: the log's identity, Seen, the restart,
+the put-back.
+
+```sh
+cd core && KEEPCLONE_SERVER_URL=http://localhost:8091 \
+    KEEPCLONE_DATABASE_CONTAINER=keepclone-mine-db-1 \
+    cargo test -p keepclone-core --test live_restore -- --ignored
 ```
 
 ### The shell on the emulator, against the packed release library

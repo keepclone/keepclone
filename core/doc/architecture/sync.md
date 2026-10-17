@@ -85,7 +85,7 @@ open, whose header is malformed, whose `type` it does not know, or whose
 
 ## The tables
 
-Steps 0002 to 0012 of `keepclone-storage`'s migration list;
+Steps 0002 to 0013 of `keepclone-storage`'s migration list;
 `src/store.rs` says what every column means, `src/blobs.rs` the
 blob tables', `src/note_index.rs` the index's and
 `src/changed_records.rs` the one that numbers what was written.
@@ -106,7 +106,10 @@ sync_records:    one row per record: its type, its document as local
                  [below](#a-notes-delete-is-stored-state-not-a-step-of-the-pass));
                  push_unanswered, a record a push carried that no
                  answer has spoken for, which the server may hold
-                 (step 0012; [below](#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains))
+                 (step 0012; [below](#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains));
+                 put_back_due, a record owing its put-back after the
+                 log restarted (step 0013;
+                 [below](#a-restored-log-is-read-again-and-every-record-put-back))
 sync_outbox:     sealed rows in the order they were sealed: kind,
                  envelope, the version they export through, the
                  pulled_through_seq a checkpoint carries, cuts_history,
@@ -118,8 +121,10 @@ sync_waiting:    rows from the server whose import waits on history not
                  when a pull drains moves to sync_quarantine as
                  missing-history
 sync_cursor:     one row: the cursor, the account's state, the app version
-                 a 426 was seen in, when a pull last drained, and the
-                 storage baseline read after an account_full refusal
+                 a 426 was seen in, when a pull last drained, the
+                 storage baseline read after an account_full refusal,
+                 and the log's identity and Seen, the highest position
+                 heard in it (step 0013)
 sync_notices:    the copies a fork made, until the shell acknowledges
                  them: copy id, note id, cause
 blobs,           a note's pictures on this device: what the account
@@ -167,6 +172,11 @@ drawing is waiting on, and the addresses whose bytes arrived and did not
 hash.
 
 ## The pass
+
+Every call of the pass to `/sync/` names the log's identity and Seen
+(`http.rs`, `log_request`); one answered `log_restarted`, whichever step
+sent it, restarts the log and goes back to step 4 from 0
+([below](#a-restored-log-is-read-again-and-every-record-put-back)).
 
 ```text
 SD  sync_pass
@@ -1448,7 +1458,91 @@ one of them: forgotten, or a copy where this device owes an edit and
 the note is not in its trash. The log cannot tell an account whose
 notes were all purged from a server that lost the account's rows, and
 the second is the one [`doc/recovery.md`](../../../doc/recovery.md)
-warns of: a rejoin takes the log it reads as the truth.
+warns of: a rejoin takes the log it reads as the truth. A server
+restored from its own backup is the exception it can tell, and the
+rejoin's verdict then never runs (next section).
+
+## A restored log is read again, and every record put back
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/restart.rs
+    - core/crates/keepclone-sync/src/http.rs
+    - core/crates/keepclone-sync/src/pass.rs
+    - core/crates/keepclone-sync/src/push.rs
+    - core/crates/keepclone-sync/src/fetch.rs
+    - core/crates/keepclone-sync/src/seal.rs
+    - core/crates/keepclone-sync/src/store.rs
+```
+
+A server restored from an older backup has a log that ends below what
+its devices heard. Nothing on the server can tell — what it would
+remember is in the database the restore replaced — so every `/sync/`
+call names the log's identity and Seen, the highest position the device
+heard there, and the server refuses one that names a position above its
+end, or an identity it replaced, as `log_restarted`
+([the wire contract](../../../doc/architecture/wire-contract.md#every-sync-call-names-the-log-it-reads),
+ADR-0045). Without it, the device's cursor stays above the restored end
+and every row another device pushes below it is never delivered; its
+own rows' seqs in `own_sequences` belong to other devices' rows in the
+restored log, and are skipped as echoes; and its checkpoints and
+deletes act on positions from the lost log.
+
+```text
+SD  a restart
+
+any /sync/ call answered 409 log_restarted (http.rs, record_answer_of,
+                                            before any other 409 reading)
+restart (one transaction, store::restart_log)
+  sync_cursor   log_id = the new one, log_seen 0, cursor 0, no last pull
+  outbox        every row gone; a cut one carried is owed again
+  live record   put_back_due = 1, due now; delivered and exported
+                version, sizes, has_checkpoint, compact_due, applied_seq
+                cleared - unless it owes a fetch
+  deleted here  applied_seq, unapplied_seq cleared: its delete names 0
+  quarantine,   gone: keyed by seqs of the lost log
+  waiting
+  marks, flags  awaiting_reread, push_unanswered cleared
+  memory        own_sequences emptied
+a sync          pull from 0 in the same pass; seal after the drain:
+                a record owing its put-back seals a checkpoint (a delta
+                from nothing while a row of it is held or waits)
+an exit flush   ends Completed, nothing more sent; until a pull drains,
+                its seal leaves every put-back owed
+a second one    in the same pass: SyncError::UnexpectedStatus { 409 }
+```
+
+**Read once, in `record_answer_of`.** Every call site would read a 409
+its own way: a push holds its whole batch as refused for good, a delete
+reads `record_changed`, a pull or a fetch answers an unexpected status.
+The variant `Exchange::LogRestarted` makes each of them hand the answer
+to `log_restarted` (`restart.rs`), which no site can misread.
+
+**Seen is not the cursor.** A device whose own rows were stored above
+its cursor, acked out of order, heard positions its cursor never
+reached; a rejoin sets the cursor to 0 and keeps Seen. So Seen is raised
+in the transaction that saves a page's cursor and in the ack's, and only
+the restart lowers it.
+
+**The put-back waits for a drained pull.** It is a checkpoint, and a
+checkpoint names the cursor it pulled through. A restart cut off
+part-way resumes from the saved cursor like any pull, and the put-back
+marks are rows, so the next pass that drains seals them. A record owing
+its put-back is sealed as a checkpoint whatever the policy says; frozen
+by a row held or waiting, it goes as a delta from nothing, which carries
+everything as well.
+
+**Nothing is judged by absence.** A rejoin under way when the restart
+comes loses its marks: after a restore, a note the log no longer names
+is one the restore lost. A record deleted here names 0 in its delete, so
+a log that still holds it refuses the delete and the record is fetched
+back once.
+
+**What it does not reach.** A device whose identity still matches and
+whose positions are all within the log has no evidence: devices that
+joined after the restore wrote past them first. Pictures added after the
+backup are not uploaded again (B231).
 
 ## A write that removes a name cuts its record's history
 
@@ -1883,9 +1977,9 @@ wire's own cases), `live_convergence.rs` (every record as a document:
 the convergence table, labels, device names, bootstrap, the horizon, an
 exit flush refused `record_deleted` coming back as a copy, a delete
 refused `record_changed` over a restore, and a rejoin after a purge whose
-tombstone was collected)
-and `live_attachments.rs` (the blob store's three calls), over the
-shared `tests/live_support/`. Every test is `#[ignore]`, reads
+tombstone was collected), `live_attachments.rs` (the blob store's three
+calls) and `live_restore.rs` (two devices across a server restored from
+a `pg_dump`), over the shared `tests/live_support/`. Every test is `#[ignore]`, reads
 `KEEPCLONE_SERVER_URL` and fails when it is unset or the server does not
 answer. Each creates an account (`POST /accounts`), enrols its devices
 (`POST /auth/enrol`) and generates a keyring locally; nothing uploads key
@@ -1908,6 +2002,14 @@ KEEPCLONE_SYNC_MAINTENANCECRON="*/2 * * * * *" \
 The backend's log then says `collected N delivered tombstone(s)` every
 time it collects, which is how to tell the variable took: the test waits
 a minute for its two tombstones to go and fails if they do not.
+
+**The restore puts back the whole database**, so `live_restore.rs` is a
+binary of its own — cargo runs one test binary at a time, and a test
+beside it on the same server would lose what it wrote. It runs
+`pg_dump` and `pg_restore --clean --single-transaction` in the stack's
+Postgres container through `docker exec`, and reads the container's name
+from `KEEPCLONE_DATABASE_CONTAINER`
+(`<project>-db-1` for a stack started with `docker compose -p <project>`).
 
 A replayed push is produced without a fault injector: the device's
 database is copied while it owes a sealed row, and both copies send it

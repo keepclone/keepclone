@@ -1,8 +1,9 @@
 # sync — the log, and everything that is allowed to touch it
 
-Push, pull, the two purges, the device cursors and the tombstone sweep.
-Nothing in the server points into this slice: it is the top of the graph,
-and the only thing that reads `sync_snapshots` and `sync_device_cursors`.
+Push, pull, the two purges, the device cursors, the log's identity and
+the tombstone sweep. Nothing in the server points into this slice: it is
+the top of the graph, and the only thing that reads `sync_snapshots`,
+`sync_device_cursors` and `sync_log_identities`.
 Keeping it the top is what shapes the one port it implements for somebody
 else, below.
 
@@ -25,9 +26,29 @@ stored, leaving out the older checkpoints through the one `SUPERSEDED`
 predicate in `SnapshotsRepository`
 ([ADR-0040](../../../../doc/adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
 
+**Every call is checked against the log first** (`LogIdentityCheck`,
+[ADR-0045](../../../../doc/adr/0045-a-restored-log-is-found-by-its-identity.md)).
+`SyncController` reads `Keepclone-Log-Id` and `Keepclone-Log-Seen`, takes
+the highest position the call names — Seen, a pull's cursor, a
+checkpoint's `pulled_through_seq`, a delete's `applied_seq` — and asks
+for a verdict before it calls `SyncService`. A call naming another
+identity than the account's, or a position above `last_seq`, is refused
+409 `log_restarted` with the identity to read from now on; the second
+replaces the identity first, under the account lock and only once the
+position is found above the end again with the lock held. **The verdict
+is its own transaction**, committed before the controller throws: thrown
+out of the service's transaction, as `record_changed` is, the new
+identity would roll back with the refused call. Nothing of a refused call
+runs, so it writes no device cursor, spends no `seq` and compacts or
+purges nothing. `SyncController` maps the refusal itself, with the
+identity in the body, for the same reason as `record_changed` below. The
+identity is never logged; `LogRestartedException` carries it as a field,
+not in its message.
+
 **A row's `kind` and a checkpoint's `pulled_through_seq` are checked in
 `SyncService`, per record**, beside the id shape and the content ceiling.
-The position may not pass the account's `last_seq` before the push, and a
+The position may not be negative — one above the account's `last_seq`
+never reaches the service (above) — and a
 new checkpoint's may not fall below its record's newest stored checkpoint:
 that checkpoint's compaction already deleted deltas the new one lacks.
 **The position is never stored**; kept, it would record how far behind each
