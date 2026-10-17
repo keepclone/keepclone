@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-08-09, 2026-09-17]
+revised: [2026-08-09, 2026-09-17, 2026-10-18]
 rationale:
   - id: r1
     kind: logical
@@ -146,11 +146,14 @@ writer had pulled through; in the same transaction the server deletes that
 record's deltas at or below it and all but its three newest checkpoints.
 The position is used and never stored. A push is refused for its record
 alone when `kind` is missing or unknown, when a checkpoint lacks the
-position or a delta carries one, when the position is negative or above
-the account's `last_seq`, and when it is below the record's newest stored
-checkpoint (`pulled_through_seq_behind_checkpoint`). No push names the
-version it supersedes: every row merges, so the server checks no claim
-about a record's head.
+position or a delta carries one, when the position is negative, and when
+it is below the record's newest stored checkpoint
+(`pulled_through_seq_behind_checkpoint`). A position above the account's
+`last_seq` refuses the whole push before anything is read: the log it was
+taken in is one the server lost to a restore
+([ADR-0045](0045-a-restored-log-is-found-by-its-identity.md)). No push
+names the version it supersedes: every row merges, so the server checks no
+claim about a record's head.
 
 ## A ceiling on `content_json`
 
@@ -237,6 +240,15 @@ naive `DateTime` unparseable by the server.
   cannot be entirely device-blind; it is only the *log* that is.
 
 ## Revisions
+
+- **2026-10-18** — The server keeps one fact beside the log: which log an
+  account's devices read, as a random identity in a table of sync's own
+  ([ADR-0045](0045-a-restored-log-is-found-by-its-identity.md), `B163`).
+  It is what this record asks of anything stored — something depends on
+  it: after a restore from an older backup, a second device could not
+  learn of the restore the first one found. It names no device and no
+  time. `last_seq` "only grows" within one log; a restore is the one thing
+  that makes it fall, and a position above it is how a device shows one.
 
 - **2026-09-17** — The row gains `kind`, and a checkpoint push carries a
   pulled position it compacts by and never stores (`F101`,

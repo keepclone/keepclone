@@ -93,3 +93,4 @@ record's `## Revisions` section and in git.
 | [0042](0042-the-phones-tls-is-rustls-on-ring.md) | The phone's TLS is rustls on ring, with the platform verifier | Build | Accepted, built |
 | [0043](0043-an-edit-is-counted-in-the-note-the-app-showed.md) | An edit is counted in the note as the app showed it, and the app keeps a caret only as a marker the core holds | Client | Accepted, built |
 | [0044](0044-a-plain-http-server-needs-the-persons-consent.md) | A credential goes to a plain http:// server only once the person has confirmed the risk | Auth | Accepted, built |
+| [0045](0045-a-restored-log-is-found-by-its-identity.md) | A server restored from an older backup is found by its log's identity, and every device puts back what it holds | System | Accepted, partly built; a device does not send again the pictures it holds (B231) |

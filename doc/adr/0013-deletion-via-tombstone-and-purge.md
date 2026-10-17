@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-08-13, 2026-08-19, 2026-09-14, 2026-09-24, 2026-09-25, 2026-09-26, 2026-10-07, 2026-10-09, 2026-10-13]
+revised: [2026-08-13, 2026-08-19, 2026-09-14, 2026-09-24, 2026-09-25, 2026-09-26, 2026-10-07, 2026-10-09, 2026-10-13, 2026-10-18]
 rationale:
   - id: r1
     kind: logical
@@ -557,3 +557,15 @@ cost of a permanent trail. That trade was rejected.
   unless it is in this device's trash (r5). The cost: a note whose push
   never arrived comes back as a copy whose notice says it was deleted
   elsewhere.
+- **2026-10-18** — **After a restore, an absence is not a deletion**
+  ([ADR-0045](0045-a-restored-log-is-found-by-its-identity.md), `B163`).
+  A server restored from an older backup has lost the notes written
+  since, so a note the log no longer names was lost, not deleted. A
+  device that learns of the restore reads the log again and puts back
+  every note it holds; a rejoin's re-read under way then ends without
+  its verdict, and its notes are put back rather than forgotten. A
+  delete never runs on a position from the lost log: the record's delete
+  names 0 afterwards, so a log that still holds the record refuses it and
+  the record is fetched back once. What a restore undoes is a delete
+  forever made after the backup: that note comes back, as the backup had
+  it, and has to be deleted again.
