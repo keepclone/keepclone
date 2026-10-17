@@ -176,8 +176,8 @@ class _NotesListScreenState extends State<NotesListScreen> {
   }
 
   /// Every redraw also prunes the selection to what the view holds,
-  /// which is what ends the mode after an archive or a trash: nothing
-  /// clears it explicitly.
+  /// which is what ends the mode after a trash, and after an archive
+  /// outside a label's view: the notes leave the view.
   void _redraw() {
     _selection.keepOnly(_view.cards.map((card) => card.id));
     if (mounted) setState(() {});
@@ -549,11 +549,17 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// out. Back, the close control, a tap or a long press meanwhile is a
   /// later choice than the run, and stands; the redraw's own prune is
   /// not the person's and does not count.
+  ///
+  /// [endsSelection] makes a clean run hold its refused notes too —
+  /// none, so the mode ends — under the same condition. Archive and
+  /// Unarchive ask for it: in a label's view their notes stay, and
+  /// Keep ends the mode there as it does where the notes leave.
   Future<BatchOutcome?> _run(
     List<String> noteIds,
     core.NoteAction action, {
     required String done,
     bool holdRefused = true,
+    bool endsSelection = false,
   }) async {
     final BatchOutcome outcome;
     final changesBefore = _selection.changesByPerson;
@@ -566,11 +572,10 @@ class _NotesListScreenState extends State<NotesListScreen> {
     // The screen can go while the run is out — a sign-out mid-batch —
     // and the selection went with it.
     if (!mounted) return outcome;
-    if (!outcome.isClean) {
-      final untouched = _selection.changesByPerson == changesBefore;
-      if (holdRefused && untouched) _selection.holdOnly(outcome.refused.keys);
-      _say(_sentenceForRefused(outcome, done: done));
-    }
+    final holds = outcome.isClean ? endsSelection : holdRefused;
+    final untouched = _selection.changesByPerson == changesBefore;
+    if (holds && untouched) _selection.holdOnly(outcome.refused.keys);
+    if (!outcome.isClean) _say(_sentenceForRefused(outcome, done: done));
     return outcome;
   }
 
@@ -640,11 +645,13 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// says so with an undo over exactly those: no question first, because
   /// both are reversible from the other view.
   ///
-  /// The ids are read before the write: outside a label's view the notes
-  /// leave it and the selection empties itself, so an undo that read the
-  /// selection afterwards would act on nothing. In a label's view a mixed
-  /// selection's undo that took the whole selection would archive notes
-  /// that were live, or the other way round.
+  /// A clean run ends selection mode in every view, a mixed selection's
+  /// notes it did not change included: outside a label's view the notes
+  /// leave it and the prune empties the selection, and inside one the
+  /// run ends it ([_run]'s `endsSelection`), as Keep does.
+  ///
+  /// The undo's ids are what the run applied, never the selection read
+  /// afterwards: that has ended by then, so it would act on nothing.
   Future<void> _archiveSelection(
     List<String> noteIds, {
     required bool archived,
@@ -653,6 +660,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
       noteIds,
       core.NoteAction.setArchived(archived: archived),
       done: archived ? 'archived' : 'unarchived',
+      endsSelection: true,
     );
     if (outcome == null || !outcome.isClean) return;
     _offerUndo(

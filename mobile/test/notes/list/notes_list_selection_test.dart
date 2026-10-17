@@ -1548,6 +1548,175 @@ void main() {
       check(keep.notes.map((note) => note.archived)).deepEquals([false, true]);
     });
 
+    testWidgets('a clean Archive ends selection mode, the notes under '
+        'Archive', (tester) async {
+      final keep = _Keep(labelled());
+      await _pump(tester, keep);
+      await _openTheDrawerAndTap(tester, 'Work');
+      await _select(tester, ['p', 'o']);
+
+      await _overflow(tester, 'Archive');
+
+      expect(find.byTooltip('Cancel selection'), findsNothing);
+      check(_isSelected(tester, 'p')).isFalse();
+      check(_isSelected(tester, 'o')).isFalse();
+      expect(find.text('2 notes archived'), findsOneWidget);
+      check(_top(tester, 'Archive')).isLessThan(_top(tester, 'p'));
+      check(_top(tester, 'Archive')).isLessThan(_top(tester, 'o'));
+    });
+
+    testWidgets('a clean Unarchive ends selection mode', (tester) async {
+      final keep = _Keep(labelled());
+      await _pump(tester, keep);
+      await _openTheDrawerAndTap(tester, 'Work');
+      await _select(tester, ['z', 'zp']);
+
+      await _overflow(tester, 'Unarchive');
+
+      expect(find.byTooltip('Cancel selection'), findsNothing);
+      check(_isSelected(tester, 'z')).isFalse();
+      check(_isSelected(tester, 'zp')).isFalse();
+      expect(find.text('2 notes unarchived'), findsOneWidget);
+      expect(find.text('Archive'), findsNothing);
+    });
+
+    testWidgets('a mixed selection\'s clean Archive ends selection mode, '
+        'its archived note deselected too', (tester) async {
+      final keep = _Keep(labelled());
+      await _pump(tester, keep);
+      await _openTheDrawerAndTap(tester, 'Work');
+      await _select(tester, ['o', 'z']);
+      final from = keep.core.commands.length;
+
+      await _overflow(tester, 'Archive');
+
+      check(keep.batchesSince(from)).deepEquals([
+        _batch(['o'], const NoteAction.setArchived(archived: true)),
+      ]);
+      expect(find.byTooltip('Cancel selection'), findsNothing);
+      check(_isSelected(tester, 'z')).isFalse();
+    });
+
+    testWidgets('Undo after a clean Archive takes back exactly those, and '
+        'leaves a selection made since as it is', (tester) async {
+      final keep = _Keep(labelled());
+      await _pump(tester, keep);
+      await _openTheDrawerAndTap(tester, 'Work');
+      await _select(tester, ['o']);
+      await _overflow(tester, 'Archive');
+      await _select(tester, ['p']);
+      final from = keep.core.commands.length;
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      check(keep.batchesSince(from)).deepEquals([
+        _batch(['o'], const NoteAction.setArchived(archived: false)),
+      ]);
+      expect(find.text('1'), findsOneWidget);
+      check(_isSelected(tester, 'p')).isTrue();
+      check(_isSelected(tester, 'o')).isFalse();
+    });
+
+    testWidgets('a partly refused Archive leaves exactly the refused note '
+        'selected, and says so', (tester) async {
+      final keep = _Keep(labelled())..refusing.add('o');
+      await _pump(tester, keep);
+      await _openTheDrawerAndTap(tester, 'Work');
+      await _select(tester, ['p', 'o']);
+
+      await _overflow(tester, 'Archive');
+
+      expect(find.text('1'), findsOneWidget);
+      check(_isSelected(tester, 'o')).isTrue();
+      check(_isSelected(tester, 'p')).isFalse();
+      expect(
+        find.text('1 note could not be archived. Try again.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a selection made while a clean Archive is out is the one '
+        'left when it ends', (tester) async {
+      final keep = _Keep(labelled());
+      final withheld = WithholdingCore(
+        keep.core,
+        withholds: (command) => command is Command_ActOnNotes,
+      );
+      await _pumpOver(tester, withheld);
+      await _openTheDrawerAndTap(tester, 'Work');
+      await _select(tester, ['p', 'o']);
+      await _overflow(tester, 'Archive');
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await _select(tester, ['z']);
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      expect(find.text('1'), findsOneWidget);
+      check(_isSelected(tester, 'z')).isTrue();
+      check(_isSelected(tester, 'p')).isFalse();
+    });
+
+    testWidgets('back pressed while a clean Archive is out leaves the mode '
+        'closed when it ends', (tester) async {
+      final keep = _Keep(labelled());
+      final withheld = WithholdingCore(
+        keep.core,
+        withholds: (command) => command is Command_ActOnNotes,
+      );
+      await _pumpOver(tester, withheld);
+      await _openTheDrawerAndTap(tester, 'Work');
+      await _select(tester, ['p', 'o']);
+      await _overflow(tester, 'Archive');
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Cancel selection'), findsNothing);
+      expect(find.text('Work'), findsOneWidget);
+    });
+
+    testWidgets('a clean pin keeps the whole selection', (tester) async {
+      final keep = _Keep(labelled());
+      await _pump(tester, keep);
+      await _openTheDrawerAndTap(tester, 'Work');
+      await _select(tester, ['p', 'o']);
+
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+
+      check(
+        keep.notes.take(2).map((note) => note.pinned),
+      ).deepEquals([true, true]);
+      expect(find.text('2'), findsOneWidget);
+      check(_isSelected(tester, 'p')).isTrue();
+      check(_isSelected(tester, 'o')).isTrue();
+    });
+
+    testWidgets('a clean colour keeps the whole selection, the sheet open', (
+      tester,
+    ) async {
+      final keep = _Keep(labelled());
+      await _pump(tester, keep);
+      await _openTheDrawerAndTap(tester, 'Work');
+      await _select(tester, ['p', 'o']);
+      await _openTheColourSheet(tester);
+
+      await tester.tap(find.byTooltip('Mint'));
+      await tester.pumpAndSettle();
+
+      check(
+        keep.notes.take(2).map((note) => note.colour),
+      ).deepEquals(['#E2F6D3', '#E2F6D3']);
+      expect(find.byTooltip('Sage'), findsOneWidget);
+      check(_isSelected(tester, 'p')).isTrue();
+      check(_isSelected(tester, 'o')).isTrue();
+    });
+
     testWidgets('Notes and Archive offer the one action each did', (
       tester,
     ) async {

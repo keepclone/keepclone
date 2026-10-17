@@ -506,9 +506,11 @@ several destinations").
 
 **The selection holds ids and never cards**, and selecting *is* the set
 being non-empty, so no flag can disagree with it. Every redraw prunes it
-to the ids the view answered, which is what ends the mode after an
-archive or a trash: the notes leave the view, they leave the selection,
-and an empty selection is not selecting. Nothing clears it explicitly.
+to the ids the view answered, which is what ends the mode after a trash,
+and after an archive outside a label's view: the notes leave the view,
+they leave the selection, and an empty selection is not selecting. In a
+label's view the notes stay, so a clean `Archive` or `Unarchive` ends
+the mode itself (see the batch section below).
 
 **Selection is not a layout input.** The border is the side of the
 card's own `Card.shape`, which a `Material` strokes inside the box it
@@ -739,12 +741,18 @@ holds live and archived notes at once, so its bar reads `Card.archived`
 (`selectedChangedBy` in `selection.dart`): `Archive` is offered when a
 live card is selected, `Unarchive` when an archived one is, both for a
 mix, and each acts on the selected cards it changes. The notes stay in
-that view, moved between `Others` and `Archive`, so the selection stays
-too. Archive and trash say what they did
+that view, moved between `Others` and `Archive`, so the prune does not
+end the mode; a clean run ends it instead, as Keep does there, and a
+mixed selection's notes the press did not change are deselected with
+the rest. The end is `holdOnly` over the refused notes, none, which
+`changesByPerson` does not count, and it applies only when the person
+has not changed the selection while the run was out. Pin and colour
+keep the selection in every view. Archive and trash say what they did
 with an `Undo`, which runs the same batch the other way over the ids
 the first one **applied**, as its `BatchOutcome` answered them — never
-the selection, which has emptied itself by the time anyone presses it,
-or in a label's view still holds notes the first run did not change.
+the selection, which has ended by the time anyone presses it, or holds
+whatever the person selected since. The undo's own run leaves the
+selection as it finds it.
 The notice goes by itself: a snackbar carrying an action persists
 unless told otherwise, and an `Undo` still up after the editor was
 opened and closed would take back a decision long since made. Trashing

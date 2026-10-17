@@ -47,17 +47,19 @@ class NotesSelection extends ChangeNotifier {
   void clear() => _changeByPerson(const {});
 
   /// Holds exactly [noteIds] — what a run that was partly refused leaves
-  /// behind, so the person can try those again. The caller holds them
-  /// only when [changesByPerson] has not moved since the run began: a
-  /// selection the person cleared or changed meanwhile is theirs.
+  /// behind, so the person can try those again. A clean archive holds
+  /// its refused notes too, which are none, and that ends the mode
+  /// without counting as the person's. The caller holds them only when
+  /// [changesByPerson] has not moved since the run began: a selection
+  /// the person cleared or changed meanwhile is theirs.
   void holdOnly(Iterable<String> noteIds) => _replace({...noteIds});
 
   /// Drops every selected id the view no longer holds.
   ///
   /// Called on every redraw with the ids the view answered, which is what
-  /// ends the mode after an archive or a trash: the notes leave the view,
-  /// they leave the selection, and an empty selection is not selecting.
-  /// Nothing clears it explicitly.
+  /// ends the mode after a trash, or an archive outside a label's view:
+  /// the notes leave the view, they leave the selection, and an empty
+  /// selection is not selecting.
   void keepOnly(Iterable<String> visibleNoteIds) {
     if (_ids.isEmpty) return;
     final visible = visibleNoteIds.toSet();
