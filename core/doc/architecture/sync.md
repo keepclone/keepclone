@@ -1510,6 +1510,9 @@ a sync          pull from 0 in the same pass; seal after the drain:
                 from nothing while a row of it is held or waits)
 an exit flush   ends Completed, nothing more sent; until a pull drains,
                 its seal leaves every put-back owed
+either          PassMoved.drained back to false: a drain of the lost
+                log does not count, so the shell records no successful
+                sync for a flush that ends here
 a second one    in the same pass: SyncError::UnexpectedStatus { 409 }
 ```
 

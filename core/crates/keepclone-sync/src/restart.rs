@@ -82,9 +82,16 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// A call of the pass was answered `log_restarted`: the restart, then
     /// the log read again from 0 in the same pass, whose drain the
     /// put-back waits on. An exit flush sends nothing more and leaves the
-    /// re-read to the next start: it has no time for a full read. It ends
-    /// as completed, since the server answered and nothing is wrong on
-    /// either side.
+    /// re-read to the next start: it has no time for a full read.
+    ///
+    /// **A drain before the restart does not count**: it read the log the
+    /// server lost, so [`crate::PassMoved::drained`] goes back to false
+    /// and only the re-read's drain sets it again. An exit flush therefore
+    /// ends completed having drained nothing and sent nothing, which the
+    /// shell takes as a flush that asked the server nothing: it records no
+    /// ending and no successful sync. No outcome says "restarted" — every
+    /// other one would say something false about the server — and none is
+    /// added (row 14).
     pub(crate) fn log_restarted(
         &mut self,
         mut plan: RecordPlan,
@@ -94,6 +101,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             return Err(SyncError::UnexpectedStatus { status: CONFLICT });
         }
         self.restart_log(log_id)?;
+        self.pass_moved.drained = false;
         plan.restarted = true;
         match plan.pass {
             RecordPass::ExitFlush => {

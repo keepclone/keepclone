@@ -9,7 +9,10 @@ mod support;
 
 use keepclone_crypto::keyring::Keyring;
 use keepclone_storage::Storage;
-use keepclone_sync::{Http, PassOutcome, RecordPass, RecordStep};
+use keepclone_sync::{
+    EXIT_WITHOUT_PULL_MARGIN_MILLIS, HORIZON_MILLIS, Http, PassOutcome,
+    RecordPass, RecordStep,
+};
 use support::fake_server::Backup;
 use support::*;
 
@@ -220,6 +223,38 @@ fn a_push_answered_log_restarted_holds_nothing_and_its_edit_is_put_back() {
     let mut laptop = account.new_device();
     laptop.pass();
     assert_eq!(laptop.note_text(&kept), "before the backup, edited");
+}
+
+/// An exit flush whose pull drained the old log and whose push then met
+/// the restart has drained nothing that counts and sent nothing: it says
+/// no more about the server than a flush that asked it nothing, so the
+/// shell does not record it as a successful sync.
+#[test]
+fn an_exit_flush_that_meets_the_restart_reports_no_drain_and_nothing_sent() {
+    let mut account = Account::new();
+    let (kept, _) = account.backed_up_with_a_note();
+    account.phone.create_note("lost by the restore");
+    account.phone.settle();
+    let backup = account.server.back_up();
+    account.phone.create_note("and this");
+    account.phone.settle();
+    account.phone.type_into(&kept, ", edited");
+    account
+        .clock
+        .advance(HORIZON_MILLIS - EXIT_WITHOUT_PULL_MARGIN_MILLIS + DAY);
+
+    let outcome = pass_restored_before(
+        &mut account.phone,
+        RecordPass::ExitFlush,
+        "/sync/push",
+        &backup,
+    );
+
+    assert_eq!(outcome, PassOutcome::Completed);
+    assert_eq!(account.server.log_restarted_answers(), 1);
+    let moved = account.phone.engine.last_pass_moved();
+    assert!(!moved.drained, "the drain was of the lost log");
+    assert_eq!(moved.sent, 0);
 }
 
 #[test]
