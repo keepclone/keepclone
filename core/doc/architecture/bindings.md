@@ -21,9 +21,11 @@ Both generated halves — `frb_generated.rs` and the Dart files under
 `lib/src/rust/` — are tracked. `cargo test` and the package's
 `fvm flutter test` then need no generator installed, and the pin lives
 in the generated headers where a mismatch is visible in a diff. The
-cost is a gate line: a task that touches `api.rs` proves regenerating
-changes nothing by hashing the generated files before and after (`md5sum`,
-because `git status` cannot see a change inside an untracked path).
+cost is a gate line: a task that touches `api.rs` or `keepclone-core`'s
+`application/messages.rs`, a doc comment there included, proves
+regenerating changes nothing by hashing the generated files before and
+after (`md5sum`, because `git status` cannot see a change inside an
+untracked path).
 `pkg/`, wasm-pack's output, is ignored: it is a build, not a seam.
 
 ## How each is built and checked
@@ -371,6 +373,38 @@ re-exports both, so a caller still needs one import.
 which **strips the trailing newline from `mobile/.fvmrc`**. The file is
 committed without one, so that the "regenerating moves nothing" gate
 line is a no-op rather than failing once on every fresh checkout.
+
+## A doc comment in `messages.rs` is copied into the committed Dart
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/messages.rs
+```
+
+The generator scans `keepclone-core::application::messages` and copies
+the `///` comments of what it translates into the Dart it writes. **An
+edit to one sentence there is a regeneration**, exactly as an edit to
+`api.rs` is, and the "regenerating moves nothing" gate line applies to
+it. The regeneration row in `doc/toolbox.md` has the commands.
+
+At frb 2.13.0 the copies land in
+`lib/src/rust/third_party/keepclone_core/application/messages.dart`:
+
+- the `///` on a struct and on an enum without data (`ChecklistRow`,
+  `Activity`);
+- the `///` on a variant (`Command::Start`);
+- the `///` on a field, which also lands in `messages.freezed.dart`
+  (`Reply::Counted`'s `archived_count`).
+
+The `//!` module header, plain `//` comments and the `///` above an
+enum with data (`Command`, `Reply`) are not copied. That list is the
+generator's behaviour and can move with a version bump; the rule does
+not depend on it — regenerate after any `///` edit in `messages.rs`.
+
+It is missed because nothing fails: `cargo test` and the package's
+`fvm flutter test` stay green on a stale Dart half. The mismatch shows
+up later, as an unrelated diff in the next task that regenerates.
 
 ## `flutter_rust_bridge` turns a failing Dart callback into a Rust panic
 

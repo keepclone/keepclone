@@ -731,13 +731,14 @@ Regenerates both halves of the Flutter binding from
 `core/bindings/flutter/src/api.rs`: `frb_generated.rs` beside it and
 `lib/src/rust/` in the Dart package. The config file beside the package
 says where each is; the command is run from the package because that
-is where the generator looks for it. Run after any edit to `api.rs`,
-and commit what it wrote — the output is tracked, so `cargo test` needs
-no generator installed and the done gate can ask whether regenerating
-changes anything. It asks by hashing the generated files from the
-repository root before and after a second run: the two outputs match
-when nothing moved. `git status` cannot answer it while the task's own
-regeneration is still uncommitted.
+is where the generator looks for it. Run after any edit to `api.rs`
+or to `keepclone-core`'s `application/messages.rs` (a doc comment
+counts), and commit what it wrote — the output is tracked, so
+`cargo test` needs no generator installed and the done gate can ask
+whether regenerating changes anything. It asks by hashing the
+generated files from the repository root before and after a second
+run: the two outputs match when nothing moved. `git status` cannot
+answer it while the task's own regeneration is still uncommitted.
 
 ```sh
 cd mobile/packages/keepclone_core && flutter_rust_bridge_codegen generate
