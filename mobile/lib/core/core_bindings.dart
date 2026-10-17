@@ -50,9 +50,16 @@ abstract interface class CoreBindings {
 
   /// How many scalars a return on [line] removes while the checkboxes
   /// are hidden: the whole line where that return ends a list, 0
-  /// otherwise. **Synchronous**, the one call here that is: it is pure,
+  /// otherwise. **Synchronous**, as [titleInsertion] is: it is pure,
   /// and needs the library loaded and no started core.
   int removedByReturn(String line);
+
+  /// What a title insert of [text] writes into a title of
+  /// [titleLength] scalars, counted without the range the same edit
+  /// deletes: the text folded to one line and cut to the room left,
+  /// and whether it was cut. **Synchronous** and pure, as
+  /// [removedByReturn] is.
+  generated.TitleInsertion titleInsertion(int titleLength, String text);
 }
 
 /// The real bindings, over the library the process loaded.
@@ -84,6 +91,10 @@ final class GeneratedCoreBindings implements CoreBindings {
 
   @override
   int removedByReturn(String line) => generated.removedByReturn(line: line);
+
+  @override
+  generated.TitleInsertion titleInsertion(int titleLength, String text) =>
+      generated.titleInsertion(titleLength: titleLength, text: text);
 }
 
 /// Opens the core's library for this process. The generated loader's

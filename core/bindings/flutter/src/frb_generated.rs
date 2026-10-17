@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1856142210;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 353217711;
 
 // Section: executor
 
@@ -578,6 +578,20 @@ let api_parallelism = <u32>::sse_decode(&mut deserializer);deserializer.end(); m
                          let output_ok = crate::api::stretch_passphrase(api_passphrase, api_salt, api_memory_kib, api_iterations, api_parallelism)?;   std::result::Result::Ok(output_ok)
                     })())
                 } })
+}
+fn wire__crate__api__title_insertion_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "title_insertion", port: None, mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_title_length = <u32>::sse_decode(&mut deserializer);
+let api_text = <String>::sse_decode(&mut deserializer);deserializer.end();
+                transform_result_sse::<_, ()>((move || {
+                     let output_ok = Ok::<_, ()>(crate::api::title_insertion(api_title_length, api_text))?;   std::result::Result::Ok(output_ok)
+                })()) })
 }
 fn wire__crate__api__unlock_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
@@ -4435,6 +4449,20 @@ impl SseDecode for crate::api::StoreWrite {
     }
 }
 
+impl SseDecode for crate::api::TitleInsertion {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut var_text = <String>::sse_decode(deserializer);
+        let mut var_cut = <bool>::sse_decode(deserializer);
+        return crate::api::TitleInsertion {
+            text: var_text,
+            cut: var_cut,
+        };
+    }
+}
+
 impl SseDecode for keepclone_core::application::messages::Transfer {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -4594,8 +4622,8 @@ fn pde_ffi_dispatcher_primary_impl(
 28 => wire__keepclone_core__application__messages__span_default_impl(port, ptr, rust_vec_len, data_len),
 29 => wire__crate__api__start_impl(port, ptr, rust_vec_len, data_len),
 30 => wire__crate__api__stretch_passphrase_impl(port, ptr, rust_vec_len, data_len),
-31 => wire__crate__api__unlock_impl(port, ptr, rust_vec_len, data_len),
-32 => wire__crate__api__version_impl(port, ptr, rust_vec_len, data_len),
+32 => wire__crate__api__unlock_impl(port, ptr, rust_vec_len, data_len),
+33 => wire__crate__api__version_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -4613,6 +4641,9 @@ fn pde_ffi_dispatcher_sync_impl(
             rust_vec_len,
             data_len,
         ),
+        31 => {
+            wire__crate__api__title_insertion_impl(ptr, rust_vec_len, data_len)
+        }
         _ => unreachable!(),
     }
 }
@@ -7267,6 +7298,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::StoreWrite>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::TitleInsertion {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.text.into_into_dart().into_dart(),
+            self.cut.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::TitleInsertion
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::TitleInsertion>
+    for crate::api::TitleInsertion
+{
+    fn into_into_dart(self) -> crate::api::TitleInsertion {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart
     for FrbWrapper<keepclone_core::application::messages::Transfer>
 {
@@ -9755,6 +9807,17 @@ impl SseEncode for crate::api::StoreWrite {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseEncode for crate::api::TitleInsertion {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <String>::sse_encode(self.text, serializer);
+        <bool>::sse_encode(self.cut, serializer);
     }
 }
 

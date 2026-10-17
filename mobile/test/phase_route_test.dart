@@ -1060,6 +1060,10 @@ final class _HeldStart implements CoreClient {
   int removedByReturn(String line) => 0;
 
   @override
+  TitleInsertion titleInsertion(int titleLength, String text) =>
+      TitleInsertion(text: text, cut: false);
+
+  @override
   Sent send(Command command) {
     sent.add(command);
     final answer = switch (command) {

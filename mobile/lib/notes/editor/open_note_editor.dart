@@ -774,16 +774,6 @@ class OpenNoteEditor extends ChangeNotifier {
     _shownTitle = title.text;
     _generation += 1;
     for (final operation in operations) {
-      // A title insert holding a line break comes back folded into a
-      // space, and the answer does not carry `automatic`. Nothing else
-      // would say the two had parted, so the reconcile is asked for
-      // before the reply rather than waiting for a flag that never
-      // arrives.
-      if (operation case Operation_TitleInsert(
-        :final text,
-      ) when titleInsertIsRewritten(text)) {
-        _wants(ReconcileReason.automatic);
-      }
       _sendEdit(operation, typed: typed);
     }
   }
@@ -1187,11 +1177,6 @@ class OpenNoteEditor extends ChangeNotifier {
   /// person left them.
   void _sendAgain(List<_Sent> refused, _Typed typed) {
     for (final (:operation, :decidesCaret) in refused) {
-      if (operation case Operation_TitleInsert(
-        :final text,
-      ) when titleInsertIsRewritten(text)) {
-        _wants(ReconcileReason.automatic);
-      }
       _sendEdit(operation, decidesCaret: decidesCaret, typed: typed);
     }
   }
@@ -2436,6 +2421,10 @@ final class _MineToo implements CoreClient {
 
   @override
   int removedByReturn(String line) => _core.removedByReturn(line);
+
+  @override
+  TitleInsertion titleInsertion(int titleLength, String text) =>
+      _core.titleInsertion(titleLength, text);
 
   /// Far more commands than the bridge ever has between an event and
   /// the reply that follows it.

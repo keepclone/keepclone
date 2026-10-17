@@ -1191,6 +1191,10 @@ final class _Silent implements CoreClient {
 
   @override
   int removedByReturn(String line) => 0;
+
+  @override
+  TitleInsertion titleInsertion(int titleLength, String text) =>
+      TitleInsertion(text: text, cut: false);
 }
 
 /// What the bridge fails a command with once the core is gone.

@@ -17,6 +17,8 @@ lib/notes/editor/
   checklist_fields.dart      a controller and a focus per row, and
                              their lifetime
   note_title_field.dart      the title, its `next` key, its clear
+  title_insert_formatter.dart  a title insert drawn as the core
+                             writes it, before the frame
   note_pictures.dart         the collage above the title, the viewer
                              pushed over it, a pick attached
   input/                     the mapping, and nothing else
@@ -54,7 +56,7 @@ to it locks in place and says why
 
 ## Why `input/` is a directory and not three functions in the screen
 
-The four files under `input/` have **no Flutter in them, no note id and
+The files under `input/` have **no Flutter in them, no note id and
 no core client**: they are functions over strings, integers and the
 core's `Operation`. Two things follow.
 

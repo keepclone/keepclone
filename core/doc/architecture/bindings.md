@@ -492,7 +492,7 @@ well. `ExternalLibrary` itself is not exported by
 `flutter_rust_bridge_for_generated.dart`; the package's barrel re-exports
 it so a caller needs one import.
 
-## One call is synchronous, and only because it is pure
+## A call is synchronous only because it is pure
 
 ```yaml
 trap:
@@ -503,13 +503,31 @@ trap:
 ```
 
 Every function in `api.rs` answers a `Future` on the Dart side, the
-generator's default, except `removed_by_return`, which carries
-`#[frb(sync)]` and answers an `int`. A text field asks it inside the
-keyboard's report: does a return on this line end a list, and how many
-characters go? The answer has to be drawn in the frame the keyboard's
-own line would be drawn in, and no `Future` answers before that frame
-(`mobile/doc/architecture/editor.md`, "A return that ends a list is
-drawn as the core will write it").
+generator's default, except two that carry `#[frb(sync)]`. A text field
+asks each inside the keyboard's report, and has to draw the answer in
+the frame the keyboard's own value would be drawn in; no `Future`
+answers before that frame.
+
+```yaml
+removed_by_return(line) -> u32:
+  asks:  does a return on this line end a list, and how many characters
+         go?
+  page:  mobile/doc/architecture/editor.md, "A return that ends a list
+         is drawn as the core will write it"
+title_insertion(title_length, text) -> TitleInsertion:
+  asks:  what does a title insert write — folded to one line, cut to
+         the room below 999 characters — and was it cut?
+  page:  mobile/doc/architecture/editor.md, "A title insert is drawn as
+         the core will write it"
+```
+
+**Each is the rule the operation applies, not a copy of it.**
+`split_line` asks `marker::removed_by_return` and `title_insert` asks
+`editor::title_insertion`, so the answer a shell draws and the text the
+core writes cannot disagree. `TitleInsertion` is restated in `api.rs`
+and kept off `keepclone_core`'s root, which returns the document
+crate's type ("A type's bare name has to be unique across everything
+scanned", above).
 
 **A call may be synchronous only if it is pure**: no account, no
 session, no storage, no lock and no network, answered from its
@@ -521,10 +539,11 @@ loaded and no started core. Anything that reads the account is a
 call that took the actor's lock or waited for its answer would hold
 the UI thread for a commit, 11–17 ms, or for a pass.
 
-**The browser shell needs the same call in the page.** The core runs
+**The browser shell needs the same calls in the page.** The core runs
 there in a worker (ADR-0038), and an answer within a frame cannot come
-back from one, so F099 has to load the function into the page as well.
-`keepclone_core::removed_by_return` is native-only until then, like the
+back from one, so F099 has to load both functions into the page as
+well. `keepclone_core::removed_by_return` and
+`keepclone_core::title_insertion` are native-only until then, like the
 rest of the document crate's reach.
 
 ## The actor thread owns the runtime, and the session never leaves it

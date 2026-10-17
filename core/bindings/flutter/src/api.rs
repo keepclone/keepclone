@@ -4,12 +4,12 @@
 //! facade's, so a vector that fails through this binding names the same
 //! primitive it would name through the wasm one.
 //!
-//! Every function but one is asynchronous on the Dart side, the
+//! Every function but two is asynchronous on the Dart side, the
 //! generator's default: the settled-cost unlock holds a thread for a
 //! good part of a second, and a shell must never hold its UI thread for
-//! that. The one is [`removed_by_return`], which a text field needs
-//! answered before the next frame, and which is pure
-//! (`core/doc/architecture/bindings.md`).
+//! that. The two are [`removed_by_return`] and [`title_insertion`],
+//! which a text field needs answered before the next frame, and which
+//! are pure (`core/doc/architecture/bindings.md`).
 
 use std::fmt::Display;
 use std::sync::{Mutex, MutexGuard};
@@ -36,9 +36,9 @@ pub fn version() -> String {
 /// a return there ends a list, 0 on any other line
 /// ([`keepclone_core::removed_by_return`]).
 ///
-/// **Synchronous on the Dart side**, the only function here that is: a
-/// text field asks it inside the keyboard's report and draws the answer
-/// in the same frame, which no `Future` can. It may be because it is
+/// **Synchronous on the Dart side**, as [`title_insertion`] is: a text
+/// field asks it inside the keyboard's report and draws the answer in
+/// the same frame, which no `Future` can. It may be because it is
 /// pure — no actor, no session, no storage, no lock, answered from
 /// `line` alone — so it holds the calling thread no longer than a Dart
 /// function over the same string would. It needs the library loaded and
@@ -46,6 +46,32 @@ pub fn version() -> String {
 #[frb(sync)]
 pub fn removed_by_return(line: String) -> u32 {
     keepclone_core::removed_by_return(&line)
+}
+
+/// What a title insert of `text` writes into a title of `title_length`
+/// scalars, counted without the range the same edit deletes
+/// ([`keepclone_core::title_insertion`]): the text with its line breaks
+/// folded into spaces and cut to the room below 999 characters, and
+/// whether it was cut.
+///
+/// **Synchronous on the Dart side**, and pure, for the reasons
+/// [`removed_by_return`] gives: the title field asks it before it draws
+/// a keystroke or a paste.
+#[frb(sync)]
+pub fn title_insertion(title_length: u32, text: String) -> TitleInsertion {
+    let insertion = keepclone_core::title_insertion(title_length, &text);
+    TitleInsertion {
+        text: insertion.text,
+        cut: insertion.cut,
+    }
+}
+
+/// What [`title_insertion`] answers: the text the insert writes, and
+/// whether anything of what was asked was left out to stay at the limit.
+/// A fold alone is not a cut.
+pub struct TitleInsertion {
+    pub text: String,
+    pub cut: bool,
 }
 
 /// Subscribes the shell's event stream, installs its secret store and

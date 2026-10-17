@@ -628,21 +628,6 @@ void main() {
     await _leave(editor);
   });
 
-  test('a title insert holding a line break is reconciled', () async {
-    final core = _Core();
-    final editor = await _opened(core);
-
-    core.title = 'one two';
-    editor.title.value = const TextEditingValue(
-      text: 'one\ntwo',
-      selection: TextSelection.collapsed(offset: 7),
-    );
-    await _settle();
-
-    check(editor.title.text).equals('one two');
-    await _leave(editor);
-  });
-
   group('an operation a button sent does not leave a reconcile waiting', () {
     test('a heading refused on a view the core moved draws the note '
         'without a keystroke', () async {

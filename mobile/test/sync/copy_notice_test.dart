@@ -1856,4 +1856,8 @@ final class _HeldReply implements CoreClient {
 
   @override
   int removedByReturn(String line) => _core.removedByReturn(line);
+
+  @override
+  TitleInsertion titleInsertion(int titleLength, String text) =>
+      _core.titleInsertion(titleLength, text);
 }

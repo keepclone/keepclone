@@ -1,9 +1,9 @@
 import 'core_bindings.dart';
 
 /// The whole seam between this shell and the core: one stream out, one
-/// send in, and one question answered at once.
+/// send in, and two questions answered at once.
 ///
-/// Three members and not seventy, so a hand-written fake is three
+/// Four members and not seventy, so a hand-written fake is four
 /// members too. Everything typed is an extension over this interface,
 /// written once beside it, so the fake gets the typed surface for free
 /// and cannot drift from what the bridge does.
@@ -42,6 +42,17 @@ abstract interface class CoreClient {
   /// changes nothing and is not ordered with [send]
   /// (`core/doc/architecture/bindings.md`).
   int removedByReturn(String line);
+
+  /// What a title insert of [text] writes into a title of
+  /// [titleLength] characters — Unicode scalar values — counted without
+  /// the range the same edit deletes: [text] with its line breaks
+  /// folded into spaces and cut to the room left below the title's
+  /// limit, and whether anything was cut. The rule and the limit are the
+  /// core's; the shell asks and holds neither.
+  ///
+  /// **Answered at once, on this thread**, as [removedByReturn] is: the
+  /// title field asks it before it draws a keystroke or a paste.
+  TitleInsertion titleInsertion(int titleLength, String text);
 }
 
 /// Whether the core answers [command] when its call over the network

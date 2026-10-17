@@ -12,13 +12,18 @@ import 'golden_path.dart';
 /// a fake lives in the file that uses it: five screen units share this
 /// seam, and a fake copied five times is five fakes that disagree.
 ///
-/// It implements the three members [CoreClient] has. Everything typed
+/// It implements the four members [CoreClient] has. Everything typed
 /// is an extension over that interface, so the typed surface a screen
 /// calls is the same code here as over the bridge.
 ///
 /// **It knows no list marker.** What a return removes is answered from
 /// [returnRemoves], which a test fills with the core's answer for the
 /// lines it types on, and is 0 for every other line.
+///
+/// **It knows no title limit and no fold.** What a title insert writes
+/// is answered from [titleInsertions], which a test fills with the
+/// core's answer for the inserts it makes; any other insert is answered
+/// as asked, with nothing cut.
 ///
 /// **A read of a note no session holds is refused `NoteNotOpen`**,
 /// before the test's answer is asked, as the core refuses it
@@ -75,6 +80,13 @@ final class FakeCoreClient implements CoreClient {
   /// Every line [removedByReturn] was asked about, in order.
   final List<String> returnsAsked = [];
 
+  /// What the core answers [titleInsertion] for a title's length and an
+  /// insert, as the test writes it down.
+  final Map<(int, String), TitleInsertion> titleInsertions = {};
+
+  /// Every title insert [titleInsertion] was asked about, in order.
+  final List<(int, String)> titleInsertionsAsked = [];
+
   /// What a replayed pass raises **after** its reply, as the binding
   /// sends a pass's calls' events once the command has answered.
   final List<CoreEvent> _raisesAfterReply = [];
@@ -86,6 +98,13 @@ final class FakeCoreClient implements CoreClient {
   int removedByReturn(String line) {
     returnsAsked.add(line);
     return returnRemoves[line] ?? 0;
+  }
+
+  @override
+  TitleInsertion titleInsertion(int titleLength, String text) {
+    titleInsertionsAsked.add((titleLength, text));
+    return titleInsertions[(titleLength, text)] ??
+        TitleInsertion(text: text, cut: false);
   }
 
   /// Records [command] and answers it.

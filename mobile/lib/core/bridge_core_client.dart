@@ -166,6 +166,26 @@ final class BridgeCoreClient implements CoreClient {
     }
   }
 
+  /// Asks the bindings at once, as [removedByReturn] does.
+  ///
+  /// **Throws nothing**, for the same reason: a throw is logged and
+  /// answered with [text] as asked and nothing cut, which leaves the
+  /// keystroke as the keyboard drew it. The core still holds the title
+  /// to its rule when the insert reaches it.
+  @override
+  TitleInsertion titleInsertion(int titleLength, String text) {
+    try {
+      return _bindings.titleInsertion(titleLength, text);
+    } on Object catch (went, stackTrace) {
+      _logger.severe(
+        'the core did not answer a title insert',
+        went,
+        stackTrace,
+      );
+      return TitleInsertion(text: text, cut: false);
+    }
+  }
+
   /// Hands [command] to the bindings, or throws the start's refusal
   /// when there is no core to hand it to.
   Future<Reply> _dispatch(int commandId, Command command) {

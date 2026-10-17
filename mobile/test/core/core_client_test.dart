@@ -289,6 +289,36 @@ void main() {
     });
   });
 
+  group('what a title insert writes is answered at once', () {
+    test('before start() has answered and with a command out', () {
+      final bindings = _HeldBindings(holdingStarts: true);
+      const cut = TitleInsertion(text: 'ab', cut: true);
+      bindings.titleInsertions[(997, 'abc')] = cut;
+      final client = _starting(bindings);
+      client.send(const Command.start());
+
+      final answer = client.titleInsertion(997, 'abc');
+
+      check(answer).equals(cut);
+    });
+
+    test('a library that throws answers the insert as asked and says so '
+        'in the log', () async {
+      final bindings = _HeldBindings()..returnThrows = true;
+      final client = _starting(bindings);
+      final logged = <String>[];
+      final logging = Logger.root.onRecord.listen(
+        (record) => logged.add(record.message),
+      );
+
+      final answer = client.titleInsertion(999, 'x');
+      await logging.cancel();
+
+      check(answer).equals(const TitleInsertion(text: 'x', cut: false));
+      check(logged).deepEquals(['the core did not answer a title insert']);
+    });
+  });
+
   test('the id is known while the reply is still pending', () async {
     final pending = Completer<Reply>();
     final bindings = _RecordingBindings(answering: (_) => pending);
@@ -666,6 +696,10 @@ final class _RecordingBindings implements CoreBindings {
 
   @override
   int removedByReturn(String line) => 0;
+
+  @override
+  TitleInsertion titleInsertion(int titleLength, String text) =>
+      TitleInsertion(text: text, cut: false);
 }
 
 const _refusal = Reply.refused(failure: Failure.noSuchView(viewId: 'v1'));
@@ -712,8 +746,12 @@ final class _HeldBindings implements CoreBindings {
   /// a line not in it answers 0.
   final Map<String, int> returnRemoves = {};
 
-  /// Whether asking what a return removes throws, as a panic in the
-  /// library reaches Dart.
+  /// What a title insert writes, as the library would answer it; an
+  /// insert not in it is answered as asked, with nothing cut.
+  final Map<(int, String), TitleInsertion> titleInsertions = {};
+
+  /// Whether asking what a return removes, or what a title insert
+  /// writes, throws, as a panic in the library reaches Dart.
   var returnThrows = false;
 
   final _held = <int, Completer<Reply>>{};
@@ -760,6 +798,15 @@ final class _HeldBindings implements CoreBindings {
       throw StateError('the library panicked');
     }
     return returnRemoves[line] ?? 0;
+  }
+
+  @override
+  TitleInsertion titleInsertion(int titleLength, String text) {
+    if (returnThrows) {
+      throw StateError('the library panicked');
+    }
+    return titleInsertions[(titleLength, text)] ??
+        TitleInsertion(text: text, cut: false);
   }
 }
 

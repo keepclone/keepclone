@@ -278,6 +278,10 @@ final class _InOrder implements CoreClient {
   int removedByReturn(String line) => _inner.removedByReturn(line);
 
   @override
+  TitleInsertion titleInsertion(int titleLength, String text) =>
+      _inner.titleInsertion(titleLength, text);
+
+  @override
   Sent send(Command command) {
     final reply = _turn.then((_) => _handOn(command));
     // A picture's bytes go beside the order, as `BridgeCoreClient`

@@ -75,6 +75,22 @@ fn redo_puts_back_the_undone_step_around_a_remote_edit() {
     assert_eq!(texts(&devices.phone), ["hot tea!"]);
 }
 
+/// The cut tail of a paste is kept nowhere: undo takes back what went
+/// in, as for any paste.
+#[test]
+fn undo_after_a_cut_paste_gives_back_the_title_before_the_paste() {
+    let before = "a".repeat(990);
+    let mut session = session_over(titled(&before)).0;
+    session.title_insert(990, &"b".repeat(20)).unwrap();
+    assert_eq!(session.note().title.chars().count(), 999);
+
+    assert!(session.undo().unwrap());
+
+    assert_eq!(session.note().title, before);
+    assert!(session.redo().unwrap());
+    assert_eq!(session.note().title, before + &"b".repeat(9));
+}
+
 #[test]
 fn a_session_opened_over_the_same_bytes_has_nothing_to_undo() {
     let mut session = session_with(&[plain("")]);

@@ -50,19 +50,4 @@ void main() {
       ).deepEquals([const Operation.titleInsert(at: 0, text: 'one\ntwo')]);
     });
   });
-
-  group('a title insert the core will rewrite is recognised before it', () {
-    test('a newline is folded, so the insert is rewritten', () {
-      check(titleInsertIsRewritten('one\ntwo')).isTrue();
-    });
-
-    test('a carriage return is folded too', () {
-      check(titleInsertIsRewritten('one\rtwo')).isTrue();
-      check(titleInsertIsRewritten('one\r\ntwo')).isTrue();
-    });
-
-    test('ordinary text is left alone', () {
-      check(titleInsertIsRewritten('Shopping list')).isFalse();
-    });
-  });
 }

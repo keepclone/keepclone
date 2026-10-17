@@ -228,6 +228,16 @@ pub fn session_with(lines: &[Line]) -> Tested {
     session_over(document_with(lines)).0
 }
 
+/// A note with an empty body titled `title`, written through the
+/// document's primitive, so a title past the editor's limit can be
+/// built too; reopened, with nothing to undo.
+pub fn titled(title: &str) -> LoroDocument {
+    let mut document = document_with(&[]);
+    document.insert_title(0, title).unwrap();
+    document.commit();
+    reopened(&document)
+}
+
 pub fn checklist_with(lines: &[Line]) -> Tested {
     session_over(checklist_document_with(lines)).0
 }

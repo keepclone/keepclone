@@ -1154,9 +1154,19 @@ stays under "tent" where it rendered.
 
 ```yaml
 title_insert(at, text):   "\r\n", "\n", "\r" each become a space: a
-                          pasted paragraph reads as one line. There is
-                          no mark operation on the title
+                          pasted paragraph reads as one line. Then cut
+                          to the room below TITLE_LIMIT, 999 scalars,
+                          Keep's limit: the tail is kept nowhere, and a
+                          title with no room left writes nothing. What
+                          goes in is `title_insertion`, the function a
+                          shell asks before it draws. There is no mark
+                          operation on the title
 title_delete(range):      empty range writes nothing
+                          nothing else cuts a title: not a read, a
+                          merge, write_content or a copy. Two devices
+                          typing up to the limit merge past it; that
+                          title is kept whole, takes deletes, and takes
+                          no insert until it is below the limit
 set_meta(key, value):     the same value again writes nothing
 clear_meta(key):          removes the key; a key the note does not
                           carry writes nothing

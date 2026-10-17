@@ -775,6 +775,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                         focusNode: _titleFocus,
                         readOnly: readOnly,
                         onMoveToBody: _handOffToTheBody,
+                        askTitleInsertion: widget.core.titleInsertion,
+                        // Keep's toast, in its words ("Titel ist zu
+                        // lang."), for a paste and a keystroke alike.
+                        onTooLong: () => _say('Title is too long'),
                       ),
                     ),
                     if (_editor.showsCheckboxes)

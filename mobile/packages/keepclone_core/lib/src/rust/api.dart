@@ -22,15 +22,32 @@ Future<String> version() => RustLib.instance.api.crateApiVersion();
 /// a return there ends a list, 0 on any other line
 /// ([`keepclone_core::removed_by_return`]).
 ///
-/// **Synchronous on the Dart side**, the only function here that is: a
-/// text field asks it inside the keyboard's report and draws the answer
-/// in the same frame, which no `Future` can. It may be because it is
+/// **Synchronous on the Dart side**, as [`title_insertion`] is: a text
+/// field asks it inside the keyboard's report and draws the answer in
+/// the same frame, which no `Future` can. It may be because it is
 /// pure — no actor, no session, no storage, no lock, answered from
 /// `line` alone — so it holds the calling thread no longer than a Dart
 /// function over the same string would. It needs the library loaded and
 /// no started core.
 int removedByReturn({required String line}) =>
     RustLib.instance.api.crateApiRemovedByReturn(line: line);
+
+/// What a title insert of `text` writes into a title of `title_length`
+/// scalars, counted without the range the same edit deletes
+/// ([`keepclone_core::title_insertion`]): the text with its line breaks
+/// folded into spaces and cut to the room below 999 characters, and
+/// whether it was cut.
+///
+/// **Synchronous on the Dart side**, and pure, for the reasons
+/// [`removed_by_return`] gives: the title field asks it before it draws
+/// a keystroke or a paste.
+TitleInsertion titleInsertion({
+  required int titleLength,
+  required String text,
+}) => RustLib.instance.api.crateApiTitleInsertion(
+  titleLength: titleLength,
+  text: text,
+);
 
 /// Subscribes the shell's event stream, installs its secret store and
 /// opens the database, starting the core if this is the first call, or
@@ -458,4 +475,25 @@ sealed class StoreWrite with _$StoreWrite {
   const factory StoreWrite.done() = StoreWrite_Done;
   const factory StoreWrite.failed({required ShellStoreError failure}) =
       StoreWrite_Failed;
+}
+
+/// What [`title_insertion`] answers: the text the insert writes, and
+/// whether anything of what was asked was left out to stay at the limit.
+/// A fold alone is not a cut.
+class TitleInsertion {
+  final String text;
+  final bool cut;
+
+  const TitleInsertion({required this.text, required this.cut});
+
+  @override
+  int get hashCode => text.hashCode ^ cut.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TitleInsertion &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          cut == other.cut;
 }

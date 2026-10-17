@@ -629,6 +629,111 @@ fn the_title_can_be_cleared() {
     assert_eq!(session.note().title, "");
 }
 
+// ---- the title's length, as Keep bounds it (RFC018 d) ---------------------
+
+fn a_title_of(length: usize) -> String {
+    "a".repeat(length)
+}
+
+fn session_titled(title: &str) -> Tested {
+    session_over(titled(title)).0
+}
+
+#[test]
+fn a_paste_that_would_pass_the_limit_is_cut_to_fill_the_title_to_999() {
+    let mut session = session_titled(&a_title_of(990));
+
+    let edit = session.title_insert(990, "0123456789abc").unwrap();
+
+    assert!(edit.changed);
+    assert_eq!(session.note().title, a_title_of(990) + "012345678");
+    assert_eq!(session.note().title.chars().count(), editor::TITLE_LIMIT);
+}
+
+#[test]
+fn a_character_typed_into_a_title_of_999_writes_nothing() {
+    let mut session = session_titled(&a_title_of(999));
+    let before = session.document().version();
+
+    let edit = session.title_insert(5, "x").unwrap();
+
+    assert!(!edit.changed);
+    assert!(wrote_nothing(&session, &before));
+    assert_eq!(session.note().title, a_title_of(999));
+}
+
+#[test]
+fn a_line_break_is_folded_before_it_is_counted() {
+    let mut session = session_titled(&a_title_of(997));
+
+    session.title_insert(997, "\r\nbc").unwrap();
+
+    assert_eq!(session.note().title, a_title_of(997) + " b");
+}
+
+#[test]
+fn the_cut_counts_scalars_not_bytes() {
+    let mut session = session_titled(&a_title_of(997));
+
+    session.title_insert(997, "😀é😀").unwrap();
+
+    assert_eq!(session.note().title, a_title_of(997) + "😀é");
+}
+
+/// Two devices each typing up to the limit merge past it. Nothing cuts
+/// the merged title: it reads whole, takes deletes, takes no insert,
+/// and once below the limit takes what fits.
+#[test]
+fn a_title_merged_past_the_limit_is_kept_whole_and_takes_no_insert() {
+    let mut devices = devices_over(titled(&a_title_of(500)), 1);
+    devices.phone.title_insert(500, &"b".repeat(499)).unwrap();
+    devices.laptop.title_insert(0, &"c".repeat(499)).unwrap();
+    let merged = devices.sync().title;
+    assert_eq!(merged.chars().count(), 1498);
+    let phone = &mut devices.phone;
+
+    let refused = phone.title_insert(0, "x").unwrap();
+    let deleted = phone.title_delete(0..508).unwrap();
+    let filled = phone.title_insert(0, "0123456789").unwrap();
+
+    assert!(!refused.changed);
+    assert!(deleted.changed);
+    assert!(filled.changed);
+    let expected = format!("{}{}", "012345678", &merged[508..]);
+    assert_eq!(phone.note().title, expected);
+    assert_eq!(phone.note().title.chars().count(), editor::TITLE_LIMIT);
+}
+
+/// What a shell asks before it draws is what the insert writes, near
+/// the limit and past it, for line breaks and characters outside the
+/// Basic Multilingual Plane.
+#[test]
+fn what_a_title_insert_writes_is_what_the_shell_is_told() {
+    let texts = [
+        "x",
+        "ab\r\ncd",
+        "\n\r\n\r",
+        "😀😀😀",
+        "e\u{301}e\u{301}",
+        "",
+    ];
+    for length in [0, 900, 996, 997, 998, 999, 1000] {
+        for text in texts {
+            let mut session = session_titled(&a_title_of(length));
+            let told = editor::title_insertion(length, text);
+
+            let edit = session.title_insert(length, text).unwrap();
+
+            let what = format!("{length} {text:?}");
+            assert_eq!(edit.changed, !told.text.is_empty(), "{what}");
+            assert_eq!(session.note().title, a_title_of(length) + &told.text);
+            let written = told.text.chars().count();
+            let whole = text.replace("\r\n", " ").chars().count();
+            assert_eq!(told.cut, written < whole, "{what}");
+        }
+    }
+}
+
 #[test]
 fn pin_archive_colour_rank_and_trash_are_registers_and_a_repeat_writes_nothing()
 {

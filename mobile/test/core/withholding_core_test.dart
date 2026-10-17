@@ -170,4 +170,8 @@ final class _Failing implements CoreClient {
 
   @override
   int removedByReturn(String line) => 0;
+
+  @override
+  TitleInsertion titleInsertion(int titleLength, String text) =>
+      TitleInsertion(text: text, cut: false);
 }

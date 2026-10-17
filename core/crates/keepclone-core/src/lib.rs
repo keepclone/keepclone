@@ -155,3 +155,22 @@ pub fn removed_by_return(line: &str) -> u32 {
     let removed = keepclone_document::marker::removed_by_return(line);
     u32::try_from(removed).unwrap_or(u32::MAX)
 }
+
+/// What a `TitleInsert` of `text` writes into a title of `title_length`
+/// scalars, counted without the range the same edit deletes: `text`
+/// with its line breaks folded into spaces and cut to the room left
+/// below Keep's 999 characters, and whether it was cut.
+///
+/// The rule `TitleInsert` applies, asked without a note, so a shell may
+/// ask it on its UI thread and draw the answer before the frame, as for
+/// [`removed_by_return`]. The type stays off this crate's root: the
+/// binding restates it under the same name, and a generator keys its
+/// types on the bare name (`core/doc/architecture/bindings.md`).
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub fn title_insertion(
+    title_length: u32,
+    text: &str,
+) -> keepclone_document::editor::TitleInsertion {
+    let length = usize::try_from(title_length).unwrap_or(usize::MAX);
+    keepclone_document::editor::title_insertion(length, text)
+}

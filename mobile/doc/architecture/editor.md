@@ -52,10 +52,12 @@ has typed two more characters.
 
 So the field is **optimistic**: the value the platform reports is
 accepted, the operations it became are sent in order and not awaited,
-and the frame is already drawn. One value is drawn other than reported,
-and still without waiting: a return that ends a list, which the core
-answers synchronously ("A return that ends a list is drawn as the core
-will write it", below).
+and the frame is already drawn. Two values are drawn other than
+reported, and still without waiting, because the core answers each
+synchronously: a return that ends a list ("A return that ends a list is
+drawn as the core will write it", below), and a title insert the core
+folds or cuts ("A title insert is drawn as the core will write it",
+below).
 
 ```text
 SD  one keystroke
@@ -82,8 +84,8 @@ automatic:  the answer says the core changed the text beyond the
             operation — "* " became "• ", a return continued a marker
             and renumbered the lines below — or an operation reshaped
             the checklist's rows, which only the answer can say; or the
-            shell asked it itself, for a title insert holding a break
-            and for a return that ends a list, which no flag announces
+            shell asked it itself, for a return that ends a list, which
+            no flag announces
 refused:    the core would not take the operation, so the field is
             showing a character the note does not have — until the
             read, which sends typing refused for its view again where
@@ -498,26 +500,71 @@ Where that diff reads an ambiguous change on the wrong side of the
 caret, the caret slides by it; what the anchor buys is the core's own
 answer, in every case after the first one.
 
-## `TitleInsert` folds a line break and does not say so
+## A title insert is drawn as the core will write it
 
 ```yaml
 trap:
   binds:
-    - mobile/lib/notes/editor/input/title_operations.dart
-    - mobile/lib/notes/editor/open_note_editor.dart
+    - mobile/lib/notes/editor/title_insert_formatter.dart
+    - mobile/lib/notes/editor/note_title_field.dart
+    - mobile/lib/core/core_client.dart
 ```
 
-`TitleInsert` turns `\r\n`, `\r` and `\n` each into **one space**
-(`core/doc/architecture/document.md`, "Title, registers, sets") so that
-a pasted paragraph reads as one line. The answer does **not** carry
-`automatic`, so the one signal that normally says "the core changed more
-than you asked" is silent, and the field would keep showing the line
-break the title does not have.
+`TitleInsert` writes something other than it was sent in two cases
+(`core/doc/architecture/document.md`, "Title, registers, sets"). It
+turns `\r\n`, `\r` and `\n` each into **one space**, so a pasted
+paragraph reads as one line. And it stops the title at 999 characters,
+Keep's limit: a paste is cut to the room left, and a character typed
+into a full title is not added. The answer says neither — it carries no
+`automatic` and no cut — so nothing after it would tell the field it
+shows text the note does not hold.
 
-A single-line field cannot be typed into this way; a paste can. So the
-shell reads the text it is about to send: an insert holding a break sets
-a reconcile before the answer comes back, rather than waiting for a flag
-that never arrives.
+So the field asks before it draws. A `TitleInsertFormatter` on the
+title's `TextField` takes every value that inserts text, asks the core
+what that insert writes (`CoreClient.titleInsertion`, the title's
+length in scalars without the replaced range, and the inserted text),
+and returns the value with the core's text in place of the keyboard's.
+Flutter runs the formatter before the value reaches the controller, so
+no frame draws a line break or a character past the limit, and the
+insert `_titleReported` sends is already the one the core writes: no
+read is asked for it. It is the second question the core answers at
+once, on this thread (`core/doc/architecture/bindings.md`, "A call is
+synchronous only because it is pure"). The limit and the fold are the
+core's; Dart holds neither number nor characters.
+
+```text
+SD  a paste of 13 characters into a title of 990
+
+ paste ─▶ formatter: titleInsertion(990, "0123456789abc")
+                     = ("012345678", cut)
+          value drawn: title + "012345678", caret 999
+          onCut ─▶ snackbar "Title is too long"
+ _titleReported ─▶ TitleInsert(at: 990, "012345678") ─▶ core: fits
+ frame drawn: 999 characters
+```
+
+**The caret, the selection and the composing region are carried into
+the text drawn**: ahead of the insert unmoved, after it moved by the
+difference, inside it held inside what was written. A character typed
+into a full title while a word is composing leaves the region on the
+word it was, so the framework does not throw on the next frame. A
+delete is not asked about: it never takes a title past the limit, and
+a title already past it — two devices' typing merged — may always
+shrink.
+
+**The toast is the screen's.** The formatter calls `onTooLong` when the
+core says it cut, and the screen says "Title is too long", Keep's "Titel
+ist zu lang.", through its snackbar: the same words for a paste and a
+keystroke, a new one replacing the last. A snackbar is a live region, so
+a screen reader reads it.
+
+**A shell that did not ask is cut all the same.** The core cuts what it
+is sent, and the view log takes the difference as a change the shell
+did not draw, so the next read repairs the field. That is the path when
+another device lengthened the title between the question and the
+write, and when a burst refused for its view is sent again: no toast
+shows for those cuts. Whether a formatter that rewrites a value makes
+Gboard restart input is the handset check's to say.
 
 ## A return that ends a list is drawn as the core will write it
 
@@ -540,10 +587,10 @@ two had parted.
 Which lines this is the core's rule, and Dart holds no marker
 ("Where the rules are not", below). So `_bodyReported` asks the core,
 for a value that inserted exactly one `\n`, how many characters a
-return on that line removes (`CoreClient.removedByReturn`). It is the
-one question the core answers at once, on this thread
-(`core/doc/architecture/bindings.md`, "One call is synchronous, and
-only because it is pure"). A nonzero answer is written into the field
+return on that line removes (`CoreClient.removedByReturn`). It is one
+of the two questions the core answers at once, on this thread
+(`core/doc/architecture/bindings.md`, "A call is synchronous only
+because it is pure"). A nonzero answer is written into the field
 inside the keyboard's report, line start as the caret, so no frame
 draws the keyboard's line:
 
@@ -560,8 +607,8 @@ SD  return on "• " at the end of "• milk\n• "
 
 **The return is still sent as the keyboard made it**, and the core
 applies its own rule to it; the shell's answer is only what the field
-draws meanwhile. **The reconcile is asked by the shell**, as for a
-title insert above: the read hands over the view the core moved to,
+draws meanwhile. **The reconcile is asked by the shell**, since no flag
+says the two parted: the read hands over the view the core moved to,
 and draws the core's text should the two ever differ. Until it lands,
 an offset is counted in the old view. A character typed at the caret
 lands right, because the caret stands where the marker was; one typed
@@ -2119,7 +2166,8 @@ not in Dart:   what a list marker is, when one continues, how numbered
                rows read in, what a tick carries with it, where a dropped
                row lands and at what level, which notes a view holds,
                which labels a typed token finds, which marks are on at
-               the caret or over a selection
+               the caret or over a selection, how long a title may be,
+               which characters a title folds into a space
 not sorted:    nothing under lib/notes/editor/ sorts, ranks or compares
                rows; the core answers the order and the shell draws it
 not compared:  no two label names are compared for sameness; the `#`

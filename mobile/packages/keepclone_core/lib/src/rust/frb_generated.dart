@@ -66,7 +66,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1856142210;
+  int get rustContentHash => 353217711;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -179,6 +179,11 @@ abstract class RustLibApi extends BaseApi {
     required int memoryKib,
     required int iterations,
     required int parallelism,
+  });
+
+  TitleInsertion crateApiTitleInsertion({
+    required int titleLength,
+    required String text,
   });
 
   Future<String> crateApiUnlock({
@@ -1167,6 +1172,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  TitleInsertion crateApiTitleInsertion({
+    required int titleLength,
+    required String text,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(titleLength, serializer);
+          sse_encode_String(text, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 31)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_title_insertion,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTitleInsertionConstMeta,
+        argValues: [titleLength, text],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTitleInsertionConstMeta => const TaskConstMeta(
+    debugName: "title_insertion",
+    argNames: ["titleLength", "text"],
+  );
+
+  @override
   Future<String> crateApiUnlock({
     required String materialJson,
     required String secret,
@@ -1180,7 +1214,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1209,7 +1243,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 33,
             port: port_,
           );
         },
@@ -3270,6 +3304,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw Exception("unreachable");
     }
+  }
+
+  @protected
+  TitleInsertion dco_decode_title_insertion(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return TitleInsertion(
+      text: dco_decode_String(arr[0]),
+      cut: dco_decode_bool(arr[1]),
+    );
   }
 
   @protected
@@ -5645,6 +5691,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TitleInsertion sse_decode_title_insertion(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_text = sse_decode_String(deserializer);
+    var var_cut = sse_decode_bool(deserializer);
+    return TitleInsertion(text: var_text, cut: var_cut);
+  }
+
+  @protected
   Transfer sse_decode_transfer(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_uploaded = sse_decode_u_32(deserializer);
@@ -7890,6 +7944,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(1, serializer);
         sse_encode_box_autoadd_shell_store_error(failure, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_title_insertion(
+    TitleInsertion self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.text, serializer);
+    sse_encode_bool(self.cut, serializer);
   }
 
   @protected

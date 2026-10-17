@@ -83,6 +83,11 @@ final class WithholdingCore<C extends CoreClient> implements CoreClient {
   @override
   int removedByReturn(String line) => inner.removedByReturn(line);
 
+  /// Asked of [inner] at once, as [removedByReturn] is.
+  @override
+  TitleInsertion titleInsertion(int titleLength, String text) =>
+      inner.titleInsertion(titleLength, text);
+
   @override
   Sent send(Command command) {
     final sent = inner.send(command);

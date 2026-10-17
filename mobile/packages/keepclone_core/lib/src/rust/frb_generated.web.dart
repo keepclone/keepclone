@@ -498,6 +498,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StoreWrite dco_decode_store_write(dynamic raw);
 
   @protected
+  TitleInsertion dco_decode_title_insertion(dynamic raw);
+
+  @protected
   Transfer dco_decode_transfer(dynamic raw);
 
   @protected
@@ -1007,6 +1010,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StoreWrite sse_decode_store_write(SseDeserializer deserializer);
+
+  @protected
+  TitleInsertion sse_decode_title_insertion(SseDeserializer deserializer);
 
   @protected
   Transfer sse_decode_transfer(SseDeserializer deserializer);
@@ -1664,6 +1670,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_store_write(StoreWrite self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_title_insertion(
+    TitleInsertion self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_transfer(Transfer self, SseSerializer serializer);

@@ -22,14 +22,3 @@ List<Operation> titleOperations(TextDelta delta, {required String before}) {
       Operation.titleInsert(at: startScalar, text: delta.inserted),
   ];
 }
-
-/// Whether a title insert of this text will come back changed.
-///
-/// `TitleInsert` folds `\r\n`, `\r` and `\n` each into **one space**
-/// (`core/doc/architecture/document.md`, "Title, registers, sets") and
-/// the answer does not carry `automatic`, so nothing else would tell
-/// the shell the field and the core have parted. A paste carrying a
-/// line break is the only way to type one into a single-line field, and
-/// it is what this catches.
-bool titleInsertIsRewritten(String text) =>
-    text.contains('\n') || text.contains('\r');

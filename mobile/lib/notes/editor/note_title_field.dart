@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'title_insert_formatter.dart';
+
 /// The note's title: one field of plain text that wraps, and the clear
 /// control that rides its bottom corner.
 ///
@@ -7,12 +9,18 @@ import 'package:flutter/material.dart';
 /// body, which is Keep's behaviour and not Flutter's default — the
 /// default walks the focus tree and lands wherever the tree happens to
 /// put it.
+///
+/// Every value that inserts text is drawn as the core will write it
+/// ([TitleInsertFormatter]): [askTitleInsertion] is the core's answer,
+/// and [onTooLong] runs when it cut what was typed or pasted.
 class NoteTitleField extends StatefulWidget {
   const NoteTitleField({
     required this.controller,
     required this.focusNode,
     required this.readOnly,
     required this.onMoveToBody,
+    required this.askTitleInsertion,
+    required this.onTooLong,
     super.key,
   });
 
@@ -20,12 +28,19 @@ class NoteTitleField extends StatefulWidget {
   final FocusNode focusNode;
   final bool readOnly;
   final VoidCallback onMoveToBody;
+  final AskTitleInsertion askTitleInsertion;
+  final VoidCallback onTooLong;
 
   @override
   State<NoteTitleField> createState() => _NoteTitleFieldState();
 }
 
 class _NoteTitleFieldState extends State<NoteTitleField> {
+  late final _asTheCoreWrites = TitleInsertFormatter(
+    ask: (titleLength, text) => widget.askTitleInsertion(titleLength, text),
+    onCut: () => widget.onTooLong(),
+  );
+
   @override
   void initState() {
     super.initState();
@@ -78,6 +93,7 @@ class _NoteTitleFieldState extends State<NoteTitleField> {
           focusNode: widget.focusNode,
           readOnly: widget.readOnly,
           maxLines: null,
+          inputFormatters: [_asTheCoreWrites],
           textInputAction: TextInputAction.next,
           keyboardType: TextInputType.text,
           onEditingComplete: widget.readOnly ? null : _handOffToTheBody,

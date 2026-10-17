@@ -37,10 +37,11 @@ a view:                 opened, sized and answered for a range; its id
                         is a string a message carries
 one event enum:         a StreamSink on frb, messages in a worker
 every command:          asynchronous — the shell never blocks on the core.
-                        The one synchronous call beside the commands,
-                        what a return removes, is pure and reads no
-                        account (bindings.md, "One call is synchronous,
-                        and only because it is pure")
+                        The two synchronous calls beside the commands,
+                        what a return removes and what a title insert
+                        writes, are pure and read no account
+                        (bindings.md, "A call is synchronous only
+                        because it is pure")
 a refusal:              a typed variant of the reply, never a string with
                         a message in it
 every count and offset: u32 or i64. A usize crosses frb as a BigInt, so
@@ -432,7 +433,11 @@ each shell does with these fields is its own.
 id:              what a tap opens, and what an event names
 title:           laid out unbounded — a long title makes a tall card, so
                  a cut one cannot be handed over. Empty is empty: the
-                 "Untitled note" placeholder is the shell's wording
+                 "Untitled note" placeholder is the shell's wording.
+                 Its length is bounded in the editor instead: typing
+                 and a paste stop at 999 scalars, as in Keep
+                 (document.md, "Title, registers, sets"), and the card
+                 draws those whole
 preview.lines:   the checklist plan measures row by row at a width the
                  indent changes, so lines and their runs both cross
   runs:          bold/italic/underline change a run's measured width

@@ -1699,6 +1699,79 @@ fn typed_at(at: u32, text: &str) -> Operation {
     }
 }
 
+// ---- the title's length ----------------------------------------------------
+
+/// A title operation sent against `view`, as a shell computed it.
+fn in_title(
+    shell: &mut Shell,
+    note_id: &str,
+    view: u32,
+    operation: Operation,
+) -> Reply {
+    let command = Command::Edit {
+        note_id: note_id.to_owned(),
+        operation,
+        view,
+    };
+    send(shell, command)
+}
+
+fn title_insert(at: u32, text: &str) -> Operation {
+    Operation::TitleInsert {
+        at,
+        text: text.to_owned(),
+    }
+}
+
+/// A shell that did not ask first is cut all the same, and the core's
+/// next read hands over a view the next title keystroke lands in.
+#[test]
+fn a_title_insert_past_the_limit_stores_999_and_the_next_read_catches_up() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, title_insert(0, &"a".repeat(995)));
+    let drawn = current_view(&mut shell, &note_id);
+
+    let cut = in_title(&mut shell, &note_id, drawn, title_insert(995, "bcdef"));
+    let caught_up = current_view(&mut shell, &note_id);
+    in_title(
+        &mut shell,
+        &note_id,
+        caught_up,
+        Operation::TitleDelete { at: 0, end: 1 },
+    );
+    in_title(&mut shell, &note_id, caught_up, title_insert(0, "X"));
+
+    assert!(
+        matches!(cut, Reply::Edited { changed: true, .. }),
+        "{cut:?}"
+    );
+    assert!(
+        caught_up > drawn,
+        "the cut is a change the shell did not draw"
+    );
+    let expected = format!("X{}bcde", "a".repeat(994));
+    assert_eq!(read(&mut shell, &note_id).title, expected);
+}
+
+/// The core cuts nothing that fits, so it writes nothing the shell did
+/// not draw: the view stays the one the shell holds.
+#[test]
+fn a_title_insert_that_fits_leaves_nothing_for_a_read_to_catch_up() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(&mut shell, &note_id, title_insert(0, &"a".repeat(990)));
+    let drawn = current_view(&mut shell, &note_id);
+
+    in_title(&mut shell, &note_id, drawn, title_insert(990, "bcdefghij"));
+
+    assert_eq!(current_view(&mut shell, &note_id), drawn);
+    let note = read(&mut shell, &note_id);
+    assert_eq!(note.title, format!("{}bcdefghij", "a".repeat(990)));
+}
+
 // ---- pictures through the vocabulary -------------------------------------
 
 /// P2.10: an attachment is an edit of the note, so it takes the same

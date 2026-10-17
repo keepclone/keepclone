@@ -351,20 +351,63 @@ pub fn clear_marks<D: Document>(
     Ok(finish(document, changed))
 }
 
+/// The most characters, in Unicode scalar values, typing or a paste
+/// takes a title to: Keep's own limit. Only [`title_insert`] holds a
+/// title to it. A title already longer — two devices' edits merged — is
+/// kept whole, takes deletes, and takes no insert until it is shorter.
+pub const TITLE_LIMIT: usize = 999;
+
+/// What an insert into the title writes: `text` with every line break
+/// folded into one space and cut to the room the title has left, and
+/// whether that cut anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TitleInsertion {
+    pub text: String,
+    pub cut: bool,
+}
+
+/// What inserting `text` into a title of `title_length` scalars writes
+/// ([`TitleInsertion`]). `title_length` is counted without the range
+/// the same edit deletes, so a replace takes what fits after it.
+///
+/// Pure, so a shell can ask it before it draws a keystroke or a paste,
+/// and [`title_insert`] asks the same function: the two cannot disagree
+/// (`core/doc/architecture/bindings.md`). The fold comes before the
+/// count, so a pasted `"\r\n"` is one character of the limit. The cut
+/// falls between two scalars, and may split a letter from its accent.
+pub fn title_insertion(title_length: usize, text: &str) -> TitleInsertion {
+    let one_line = text.replace("\r\n", " ").replace(['\n', '\r'], " ");
+    let room = TITLE_LIMIT.saturating_sub(title_length);
+    match one_line.char_indices().nth(room) {
+        Some((cut_at, _)) => TitleInsertion {
+            text: one_line[..cut_at].to_owned(),
+            cut: true,
+        },
+        None => TitleInsertion {
+            text: one_line,
+            cut: false,
+        },
+    }
+}
+
 /// Types into the title, which is one line: every line break becomes a
-/// space, so a pasted paragraph reads as one line and nothing is lost.
-/// There is no mark operation on the title, by design.
+/// space, so a pasted paragraph reads as one line. What would take the
+/// title past [`TITLE_LIMIT`] is cut off and kept nowhere, as Keep does;
+/// an insert into a title with no room left writes nothing
+/// ([`title_insertion`]). There is no mark operation on the title, by
+/// design.
 pub fn title_insert<D: Document>(
     document: &mut D,
     at: usize,
     text: &str,
 ) -> Result<Edit, DocumentError> {
-    let one_line = text.replace("\r\n", " ").replace(['\n', '\r'], " ");
-    check_range(&(at..at), document.title().chars().count())?;
-    if one_line.is_empty() {
+    let length = document.title().chars().count();
+    check_range(&(at..at), length)?;
+    let insertion = title_insertion(length, text);
+    if insertion.text.is_empty() {
         return Ok(Edit::unchanged());
     }
-    document.insert_title(at, &one_line)?;
+    document.insert_title(at, &insertion.text)?;
     Ok(finish(document, true))
 }
 
