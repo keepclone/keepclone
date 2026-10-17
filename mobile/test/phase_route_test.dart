@@ -1057,6 +1057,9 @@ final class _HeldStart implements CoreClient {
   Stream<CoreEvent> get events => _raised.stream;
 
   @override
+  int removedByReturn(String line) => 0;
+
+  @override
   Sent send(Command command) {
     sent.add(command);
     final answer = switch (command) {

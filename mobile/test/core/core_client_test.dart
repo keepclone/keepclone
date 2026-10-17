@@ -260,6 +260,35 @@ void main() {
     });
   });
 
+  group('what a return removes is answered at once', () {
+    test('before start() has answered and with a command out', () {
+      final bindings = _HeldBindings(holdingStarts: true);
+      bindings.returnRemoves['• '] = 2;
+      final client = _starting(bindings);
+      client.send(const Command.start());
+
+      final removed = client.removedByReturn('• ');
+
+      check(removed).equals(2);
+      check(client.removedByReturn('• milk')).equals(0);
+    });
+
+    test('a library that throws answers 0 and says so in the log', () async {
+      final bindings = _HeldBindings()..returnThrows = true;
+      final client = _starting(bindings);
+      final logged = <String>[];
+      final logging = Logger.root.onRecord.listen(
+        (record) => logged.add(record.message),
+      );
+
+      final removed = client.removedByReturn('• ');
+      await logging.cancel();
+
+      check(removed).equals(0);
+      check(logged).deepEquals(['the core did not answer a return']);
+    });
+  });
+
   test('the id is known while the reply is still pending', () async {
     final pending = Completer<Reply>();
     final bindings = _RecordingBindings(answering: (_) => pending);
@@ -634,6 +663,9 @@ final class _RecordingBindings implements CoreBindings {
 
   @override
   Future<String> version() => Future.value('0.0.0-test');
+
+  @override
+  int removedByReturn(String line) => 0;
 }
 
 const _refusal = Reply.refused(failure: Failure.noSuchView(viewId: 'v1'));
@@ -676,6 +708,14 @@ final class _HeldBindings implements CoreBindings {
   /// Ids answered `Reply.done` at once rather than held.
   final Set<int> answeringAtOnce = {};
 
+  /// What a return on a line removes, as the library would answer it;
+  /// a line not in it answers 0.
+  final Map<String, int> returnRemoves = {};
+
+  /// Whether asking what a return removes throws, as a panic in the
+  /// library reaches Dart.
+  var returnThrows = false;
+
   final _held = <int, Completer<Reply>>{};
 
   void answer(int commandId, [Reply reply = const Reply.done()]) =>
@@ -713,6 +753,14 @@ final class _HeldBindings implements CoreBindings {
 
   @override
   Future<String> version() => Future.value('0.0.0-test');
+
+  @override
+  int removedByReturn(String line) {
+    if (returnThrows) {
+      throw StateError('the library panicked');
+    }
+    return returnRemoves[line] ?? 0;
+  }
 }
 
 /// Every command the core parks on its call over the network: the

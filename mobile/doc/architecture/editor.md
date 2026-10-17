@@ -52,7 +52,10 @@ has typed two more characters.
 
 So the field is **optimistic**: the value the platform reports is
 accepted, the operations it became are sent in order and not awaited,
-and the frame is already drawn.
+and the frame is already drawn. One value is drawn other than reported,
+and still without waiting: a return that ends a list, which the core
+answers synchronously ("A return that ends a list is drawn as the core
+will write it", below).
 
 ```text
 SD  one keystroke
@@ -78,7 +81,9 @@ ways, each of which sets a reconcile and nothing else does:
 automatic:  the answer says the core changed the text beyond the
             operation — "* " became "• ", a return continued a marker
             and renumbered the lines below — or an operation reshaped
-            the checklist's rows, which only the answer can say
+            the checklist's rows, which only the answer can say; or the
+            shell asked it itself, for a title insert holding a break
+            and for a return that ends a list, which no flag announces
 refused:    the core would not take the operation, so the field is
             showing a character the note does not have — until the
             read, which sends typing refused for its view again where
@@ -288,11 +293,11 @@ in it.
   it is not sent again and that keystroke is lost.
 
 **What this does not close** is a *content* divergence rather than a
-moved offset. A return on a line holding only a list marker deletes the
-marker and inserts no line (`editor/lines.rs`, `marker.is_whole`), so the
-field then holds text the core does not — which no offset transform can
-repair. The edit answers `automatic`, so the reconcile that follows is
-what puts the two back together.
+moved offset: a field holding text the core never wrote, which no offset
+transform can repair. A return on a line holding only a list marker is
+the one a keystroke makes, and the field draws the core's text for it
+before the frame ("A return that ends a list is drawn as the core will
+write it", below).
 
 Repainting the **marks** is not a write: bold over a selection changes
 `Note.lines[].spans` and not the text, so the run list is refreshed and
@@ -513,6 +518,60 @@ A single-line field cannot be typed into this way; a paste can. So the
 shell reads the text it is about to send: an insert holding a break sets
 a reconcile before the answer comes back, rather than waiting for a flag
 that never arrives.
+
+## A return that ends a list is drawn as the core will write it
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/open_note_editor.dart
+    - mobile/lib/core/core_client.dart
+```
+
+A return on a line holding nothing but leading spaces and a list marker
+ends the list, as in Keep: the core deletes the spaces and the marker
+and inserts no line (`core/doc/architecture/document.md`, "Return"). The
+keyboard has already put its `\n` into the field by then, and the frame
+after it would draw the marker and an added line the note never holds.
+The answer is not `automatic` — making it so would also arm the next
+backspace to put the marker back — so nothing after it would say the
+two had parted.
+
+Which lines this is the core's rule, and Dart holds no marker
+("Where the rules are not", below). So `_bodyReported` asks the core,
+for a value that inserted exactly one `\n`, how many characters a
+return on that line removes (`CoreClient.removedByReturn`). It is the
+one question the core answers at once, on this thread
+(`core/doc/architecture/bindings.md`, "One call is synchronous, and
+only because it is pure"). A nonzero answer is written into the field
+inside the keyboard's report, line start as the caret, so no frame
+draws the keyboard's line:
+
+```text
+SD  return on "• " at the end of "• milk\n• "
+
+ key ─▶ field "• milk\n• \n"  ─▶ removedByReturn("• ") = 2
+                                 field written "• milk\n", caret 7
+                                 SplitLine(at: 9), view 0 ─▶ core:
+                                   "• " deleted, no line, view 1
+                                 reconcile asked ─▶ read: view 1
+ frame drawn: "• milk\n"
+```
+
+**The return is still sent as the keyboard made it**, and the core
+applies its own rule to it; the shell's answer is only what the field
+draws meanwhile. **The reconcile is asked by the shell**, as for a
+title insert above: the read hands over the view the core moved to,
+and draws the core's text should the two ever differ. Until it lands,
+an offset is counted in the old view. A character typed at the caret
+lands right, because the caret stands where the marker was; one typed
+after a caret move past the removed marker in that window lands as
+many characters early as the marker had.
+
+Writing the field inside the keyboard's own report sends the new value
+back to the input method, as every write does. Whether Gboard restarts
+input on it (the suggestion strip flickering, shift lost) is the
+handset check's to say.
 
 ## A session is closed by leaving, and by nothing else
 

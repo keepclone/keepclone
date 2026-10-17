@@ -553,7 +553,9 @@ at offset 0 of a line      the empty line goes above with no heading; the
   with characters          line keeps its own attributes
 "  - " and nothing else    the spaces and the marker go, no line is
   (any marker, any caret)  inserted: the list ends, caret at the line's
-                           start (D4)
+                           start (D4). How many characters go is
+                           `marker::removed_by_return`, the function a
+                           shell asks before it draws the return
 "  2. two|three", caret    two commits: the return alone; then,
   at or past the marker    automatic, the leading spaces, the next marker
                            and the renumbering below

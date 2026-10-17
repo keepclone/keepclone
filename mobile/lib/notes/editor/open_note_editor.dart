@@ -46,7 +46,9 @@ enum ReconcileReason {
   /// below — or an operation of the shell's own rewrote it, as undo
   /// does, or reshaped the checklist's rows, as a return between rows
   /// and every checklist operation do: which rows there are and where
-  /// each stands is the core's answer, so it is read, not guessed.
+  /// each stands is the core's answer, so it is read, not guessed. A
+  /// return that ends a list is one too, though the field already
+  /// draws its text: the read hands over the view the core moved to.
   automatic,
 
   /// The core would not take an operation, so the field is showing a
@@ -701,14 +703,54 @@ class OpenNoteEditor extends ChangeNotifier {
       caretWasAt: wasAt,
     );
     final typed = (inTitle: false, countedIn: _shown);
-    _shown = next.text;
-    _shownSelection = next.selection;
+    final ended = _listEndedBy(delta);
     _generation += 1;
+    if (ended == null) {
+      _shown = next.text;
+      _shownSelection = next.selection;
+    } else {
+      _shown = ended.text;
+      body.writeValue(ended.text, ended.caret);
+      _shownSelection = body.selection;
+      // Its answer is not `automatic`, and the field already shows its
+      // text: only a read hands over the view the core moved to.
+      _wants(ReconcileReason.automatic);
+    }
     for (final operation in operations) {
       _sendEdit(operation, typed: typed);
     }
-    _holdCaret(next.selection.baseOffset);
+    _holdCaret(_shownSelection.baseOffset);
     _reconcileWhenReady();
+  }
+
+  /// What the field shows for a return the core says ends a list — the
+  /// text and the caret, in units — or null for any other change.
+  ///
+  /// That return removes the line's marker and inserts no line
+  /// (`core/doc/architecture/document.md`), so the keyboard's value
+  /// holds a line the note never will. The core says how many
+  /// characters go before this frame is drawn
+  /// ([CoreClient.removedByReturn]); the shell cuts that many from the
+  /// line's start and knows no marker. The return is still sent as the
+  /// keyboard made it, and the core applies its own rule to it.
+  ({String text, int caret})? _listEndedBy(TextDelta delta) {
+    if (delta.inserted != '\n' ||
+        delta.removedEnd != delta.start ||
+        showsCheckboxes) {
+      return null;
+    }
+    final start = delta.start - lineAndOffsetAt(_shown, delta.start).units;
+    final end = _shown.indexOf('\n', delta.start);
+    final line = _shown.substring(start, end < 0 ? _shown.length : end);
+    final removed = _core.removedByReturn(line);
+    if (removed == 0) {
+      return null;
+    }
+    final cut = start + unitsBefore(line, removed);
+    return (
+      text: _shown.substring(0, start) + _shown.substring(cut),
+      caret: start,
+    );
   }
 
   void _titleReported() {
@@ -2391,6 +2433,9 @@ final class _MineToo implements CoreClient {
     }
     return sent;
   }
+
+  @override
+  int removedByReturn(String line) => _core.removedByReturn(line);
 
   /// Far more commands than the bridge ever has between an event and
   /// the reply that follows it.

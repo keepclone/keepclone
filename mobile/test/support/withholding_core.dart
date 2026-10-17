@@ -78,6 +78,11 @@ final class WithholdingCore<C extends CoreClient> implements CoreClient {
   @override
   Stream<CoreEvent> get events => inner.events;
 
+  /// Asked of [inner] at once: no command answers it, so nothing holds
+  /// it.
+  @override
+  int removedByReturn(String line) => inner.removedByReturn(line);
+
   @override
   Sent send(Command command) {
     final sent = inner.send(command);

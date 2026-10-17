@@ -167,4 +167,7 @@ final class _Failing implements CoreClient {
       ),
     ),
   );
+
+  @override
+  int removedByReturn(String line) => 0;
 }

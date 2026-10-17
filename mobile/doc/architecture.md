@@ -112,12 +112,14 @@ android/…/MainActivity.kt      loads the library, then hands the TLS
 
 ## How the shell reaches the core
 
-**One seam, two members.** `CoreClient` is a `Stream<CoreEvent>` and a
-`Sent send(Command)`, and nothing else; everything typed — `openView`,
-`edit`, `syncPass`, `enrol` — is a hand-written extension over that
-interface, grouped by subject. A fake implements two members and gets
-the whole typed surface for free, which is why five screen units can be
-written against it without five fakes that disagree.
+**One seam, three members.** `CoreClient` is a `Stream<CoreEvent>`, a
+`Sent send(Command)` and one synchronous question, what a return on a
+line removes (`doc/architecture/editor.md`), and nothing else;
+everything typed — `openView`, `edit`, `syncPass`, `enrol` — is a
+hand-written extension over that interface, grouped by subject. A fake
+implements three members and gets the whole typed surface for free,
+which is why five screen units can be written against it without five
+fakes that disagree.
 
 ```text
 SD  one command, and what comes back before it

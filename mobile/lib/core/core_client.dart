@@ -1,12 +1,12 @@
 import 'core_bindings.dart';
 
 /// The whole seam between this shell and the core: one stream out, one
-/// send in.
+/// send in, and one question answered at once.
 ///
-/// Two members and not seventy, so a hand-written fake is two members
-/// too. Everything typed is an extension over this interface, written
-/// once beside it, so the fake gets the typed surface for free and
-/// cannot drift from what the bridge does.
+/// Three members and not seventy, so a hand-written fake is three
+/// members too. Everything typed is an extension over this interface,
+/// written once beside it, so the fake gets the typed surface for free
+/// and cannot drift from what the bridge does.
 abstract interface class CoreClient {
   /// Everything the shell did not ask for, in the order the core raised
   /// it: the views, then the open note, then the notices, then the
@@ -30,6 +30,18 @@ abstract interface class CoreClient {
   /// [answeredByItsCall] picks are served in that order and answered
   /// when their call is.
   Sent send(Command command);
+
+  /// How many characters — Unicode scalar values — a return on [line]
+  /// removes while the note's checkboxes are hidden: the whole line
+  /// where that return ends a list, 0 on any other line. The rule is
+  /// the core's; the shell asks it and decides nothing.
+  ///
+  /// **Answered at once, on this thread**, unlike every command: a text
+  /// field asks it inside the keyboard's report and draws the answer in
+  /// the frame the return would otherwise be drawn in. It reads no note,
+  /// changes nothing and is not ordered with [send]
+  /// (`core/doc/architecture/bindings.md`).
+  int removedByReturn(String line);
 }
 
 /// Whether the core answers [command] when its call over the network

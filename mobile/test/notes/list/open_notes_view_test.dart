@@ -1188,6 +1188,9 @@ final class _Silent implements CoreClient {
 
   @override
   Sent send(Command command) => Sent(1, Future.error(_stopped));
+
+  @override
+  int removedByReturn(String line) => 0;
 }
 
 /// What the bridge fails a command with once the core is gone.

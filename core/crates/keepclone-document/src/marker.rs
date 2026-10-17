@@ -90,6 +90,21 @@ fn marker_at(rest: &str) -> Option<(MarkerKind, String)> {
     Some((MarkerKind::Number(number), format!("{digits}. ")))
 }
 
+/// How many characters a return on `line` removes while the note's
+/// checkboxes are hidden: all of them where the line holds nothing but
+/// its leading spaces and a marker, because that return ends the list
+/// and inserts no line (D4); 0 on any other line, where a return
+/// removes nothing. Where on the line the caret stands does not matter.
+///
+/// Pure, so a shell can ask it before it draws a return, and
+/// [`crate::editor::split_line`] asks the same function: the two cannot
+/// disagree (`core/doc/architecture/bindings.md`).
+pub fn removed_by_return(line: &str) -> usize {
+    LineMarker::of(line)
+        .filter(|marker| marker.is_whole(line))
+        .map_or(0, |marker| marker.len())
+}
+
 /// Whether typing `inserted` after `before` (the line's characters ahead
 /// of the caret) turns a star into the bullet: all of `before` is spaces
 /// and one `*`, and the character typed is the space after it.

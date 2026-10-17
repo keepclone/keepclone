@@ -17,6 +17,21 @@ part 'api.freezed.dart';
 /// The core's own version, for a shell to show and a log to name.
 Future<String> version() => RustLib.instance.api.crateApiVersion();
 
+/// How many characters, in Unicode scalar values, a return on `line`
+/// removes while the note's checkboxes are hidden: the whole line where
+/// a return there ends a list, 0 on any other line
+/// ([`keepclone_core::removed_by_return`]).
+///
+/// **Synchronous on the Dart side**, the only function here that is: a
+/// text field asks it inside the keyboard's report and draws the answer
+/// in the same frame, which no `Future` can. It may be because it is
+/// pure — no actor, no session, no storage, no lock, answered from
+/// `line` alone — so it holds the calling thread no longer than a Dart
+/// function over the same string would. It needs the library loaded and
+/// no started core.
+int removedByReturn({required String line}) =>
+    RustLib.instance.api.crateApiRemovedByReturn(line: line);
+
 /// Subscribes the shell's event stream, installs its secret store and
 /// opens the database, starting the core if this is the first call, or
 /// if the core's thread has died.

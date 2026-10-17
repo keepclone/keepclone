@@ -8,7 +8,7 @@ use super::{
     insert_pieces, key_of, mint_key, pieces_of, writable,
 };
 use crate::document::{Document, DocumentError};
-use crate::marker::{LineMarker, MarkerKind};
+use crate::marker::{LineMarker, MarkerKind, removed_by_return};
 use crate::model::{Heading, LineAttribute, Marks};
 
 /// Return at body position `at`.
@@ -35,7 +35,9 @@ use crate::model::{Heading, LineAttribute, Marks};
 /// an empty body        writes the first line's \n, then returns
 /// ```
 ///
-/// Markers are not read while the note shows its checkboxes.
+/// Markers are not read while the note shows its checkboxes. Whether
+/// the return ends the list is [`removed_by_return`]'s answer, the one a
+/// shell asks before it draws the return.
 pub fn split_line<D: Document>(
     document: &mut D,
     at: usize,
@@ -45,13 +47,18 @@ pub fn split_line<D: Document>(
     let line = body.line_at(at);
     let offset = at - body.start(line);
     let plain = body.lines[line].text.to_plain();
+    let removed = if body.shows() {
+        0
+    } else {
+        removed_by_return(&plain)
+    };
+    if removed > 0 {
+        let start = body.start(line);
+        document.delete_text(start..start + removed)?;
+        return Ok(finish(document, true).with_caret(start));
+    }
     let marker = LineMarker::of(&plain).filter(|_| !body.shows());
     match marker {
-        Some(marker) if marker.is_whole(&plain) => {
-            let start = body.start(line);
-            document.delete_text(start..start + marker.len())?;
-            Ok(finish(document, true).with_caret(start))
-        }
         Some(marker) if offset >= marker.len() => {
             continue_the_list(document, &body, at, marker)
         }

@@ -36,7 +36,11 @@ plain data in and out:  ids, never a handle per note or per view
 a view:                 opened, sized and answered for a range; its id
                         is a string a message carries
 one event enum:         a StreamSink on frb, messages in a worker
-every command:          asynchronous — the shell never blocks on the core
+every command:          asynchronous — the shell never blocks on the core.
+                        The one synchronous call beside the commands,
+                        what a return removes, is pure and reads no
+                        account (bindings.md, "One call is synchronous,
+                        and only because it is pure")
 a refusal:              a typed variant of the reply, never a string with
                         a message in it
 every count and offset: u32 or i64. A usize crosses frb as a BigInt, so

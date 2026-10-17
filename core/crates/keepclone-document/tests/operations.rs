@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 use keepclone_document::{
     AttachmentRef, DocumentError, Heading, Mark, MetaKey, MetaValue, editor,
+    marker,
 };
 use support::*;
 
@@ -308,6 +309,40 @@ fn return_on_a_line_of_only_spaces_and_a_marker_ends_the_list() {
     assert!(!edit.automatic);
     assert_eq!(edit.caret, Some(10));
     assert_eq!(texts(&session), ["  * hello", ""]);
+}
+
+/// What a shell asks before it draws a return is what the return does:
+/// for each marker, with and without leading spaces, alone or with text
+/// after it, and with the caret at the line's end and at its start.
+#[test]
+fn what_a_return_removes_is_what_the_return_does() {
+    let alone = ["• ", "* ", "- ", "1. ", "007. ", "  • ", "  - ", "    12. "];
+    let more = ["• milk", "- a", "  3. three", "•  ", "•", "-", "1.", "1.5 "];
+    for line in alone.into_iter().chain(more).chain(["  ", "milk"]) {
+        for at in [line.chars().count(), 0] {
+            let mut session = session_with(&[plain(line)]);
+            let removed = marker::removed_by_return(line);
+
+            session.split_line(at).unwrap();
+
+            assert_eq!(removed > 0, alone.contains(&line), "{line:?}");
+            if removed > 0 {
+                let left: String = line.chars().skip(removed).collect();
+                assert_eq!(texts(&session), [left], "{line:?} at {at}");
+            } else {
+                assert_eq!(texts(&session).len(), 2, "{line:?} at {at}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_return_removes_the_whole_line_only_when_it_is_a_marker_and_spaces() {
+    assert_eq!(marker::removed_by_return("  • "), 4);
+    assert_eq!(marker::removed_by_return("10. "), 4);
+    assert_eq!(marker::removed_by_return("• milk"), 0);
+    assert_eq!(marker::removed_by_return("•  "), 0);
+    assert_eq!(marker::removed_by_return(""), 0);
 }
 
 #[test]

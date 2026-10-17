@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2046895477;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1856142210;
 
 // Section: executor
 
@@ -408,6 +408,19 @@ fn wire__crate__api__public_key_of_impl(
                          let output_ok = crate::api::public_key_of(api_private_key)?;   std::result::Result::Ok(output_ok)
                     })())
                 } })
+}
+fn wire__crate__api__removed_by_return_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "removed_by_return", port: None, mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_line = <String>::sse_decode(&mut deserializer);deserializer.end();
+                transform_result_sse::<_, ()>((move || {
+                     let output_ok = Ok::<_, ()>(crate::api::removed_by_return(api_line))?;   std::result::Result::Ok(output_ok)
+                })()) })
 }
 fn wire__crate__api__reveal_secret_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
@@ -4572,17 +4585,17 @@ fn pde_ffi_dispatcher_primary_impl(
 18 => wire__keepclone_core__application__messages__preview_line_default_impl(port, ptr, rust_vec_len, data_len),
 19 => wire__keepclone_core__application__messages__preview_run_default_impl(port, ptr, rust_vec_len, data_len),
 20 => wire__crate__api__public_key_of_impl(port, ptr, rust_vec_len, data_len),
-21 => wire__crate__api__reveal_secret_impl(port, ptr, rust_vec_len, data_len),
-22 => wire__keepclone_core__application__messages__schedule_default_impl(port, ptr, rust_vec_len, data_len),
-23 => wire__crate__api__seal_impl(port, ptr, rust_vec_len, data_len),
-24 => wire__crate__api__seal_with_nonce_impl(port, ptr, rust_vec_len, data_len),
-25 => wire__crate__api__secret_from_text_impl(port, ptr, rust_vec_len, data_len),
-26 => wire__crate__api__settings_id_impl(port, ptr, rust_vec_len, data_len),
-27 => wire__keepclone_core__application__messages__span_default_impl(port, ptr, rust_vec_len, data_len),
-28 => wire__crate__api__start_impl(port, ptr, rust_vec_len, data_len),
-29 => wire__crate__api__stretch_passphrase_impl(port, ptr, rust_vec_len, data_len),
-30 => wire__crate__api__unlock_impl(port, ptr, rust_vec_len, data_len),
-31 => wire__crate__api__version_impl(port, ptr, rust_vec_len, data_len),
+22 => wire__crate__api__reveal_secret_impl(port, ptr, rust_vec_len, data_len),
+23 => wire__keepclone_core__application__messages__schedule_default_impl(port, ptr, rust_vec_len, data_len),
+24 => wire__crate__api__seal_impl(port, ptr, rust_vec_len, data_len),
+25 => wire__crate__api__seal_with_nonce_impl(port, ptr, rust_vec_len, data_len),
+26 => wire__crate__api__secret_from_text_impl(port, ptr, rust_vec_len, data_len),
+27 => wire__crate__api__settings_id_impl(port, ptr, rust_vec_len, data_len),
+28 => wire__keepclone_core__application__messages__span_default_impl(port, ptr, rust_vec_len, data_len),
+29 => wire__crate__api__start_impl(port, ptr, rust_vec_len, data_len),
+30 => wire__crate__api__stretch_passphrase_impl(port, ptr, rust_vec_len, data_len),
+31 => wire__crate__api__unlock_impl(port, ptr, rust_vec_len, data_len),
+32 => wire__crate__api__version_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -4595,6 +4608,11 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
+        21 => wire__crate__api__removed_by_return_impl(
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         _ => unreachable!(),
     }
 }

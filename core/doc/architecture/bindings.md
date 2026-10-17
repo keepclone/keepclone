@@ -458,6 +458,41 @@ well. `ExternalLibrary` itself is not exported by
 `flutter_rust_bridge_for_generated.dart`; the package's barrel re-exports
 it so a caller needs one import.
 
+## One call is synchronous, and only because it is pure
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/api.rs
+    - core/crates/keepclone-core/src/lib.rs
+    - mobile/lib/core/core_client.dart
+```
+
+Every function in `api.rs` answers a `Future` on the Dart side, the
+generator's default, except `removed_by_return`, which carries
+`#[frb(sync)]` and answers an `int`. A text field asks it inside the
+keyboard's report: does a return on this line end a list, and how many
+characters go? The answer has to be drawn in the frame the keyboard's
+own line would be drawn in, and no `Future` answers before that frame
+(`mobile/doc/architecture/editor.md`, "A return that ends a list is
+drawn as the core will write it").
+
+**A call may be synchronous only if it is pure**: no account, no
+session, no storage, no lock and no network, answered from its
+arguments alone. Such a call runs on the calling thread for as long as
+a Dart function over the same arguments would, and needs the library
+loaded and no started core. Anything that reads the account is a
+`Command` through `dispatch`, answered by the actor
+(`application-api.md`, "every command: asynchronous"): a synchronous
+call that took the actor's lock or waited for its answer would hold
+the UI thread for a commit, 11–17 ms, or for a pass.
+
+**The browser shell needs the same call in the page.** The core runs
+there in a worker (ADR-0038), and an answer within a frame cannot come
+back from one, so F099 has to load the function into the page as well.
+`keepclone_core::removed_by_return` is native-only until then, like the
+rest of the document crate's reach.
+
 ## The actor thread owns the runtime, and the session never leaves it
 
 ```yaml

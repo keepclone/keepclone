@@ -5,7 +5,8 @@ lib/core/core_bindings.dart       the ONE file that names
                                   package:keepclone_core, and the
                                   generated free functions as an
                                   interface
-lib/core/core_client.dart         CoreClient: a stream and a send. Sent,
+lib/core/core_client.dart         CoreClient: a stream, a send and one
+                                  synchronous question. Sent,
                                   CoreRefused, and the three helpers
                                   every typed extension is built on
 lib/core/bridge_core_client.dart  that interface over the real bridge
@@ -153,13 +154,25 @@ the failure as unhandled, as it would on the device. The one throw out
 of `FakeCoreClient.send` is a replayed walk's order check, because that
 is the test failing, not the core.
 
-## The interface has two members, and everything typed is an extension
+## The interface has three members, and everything typed is an extension
 
-`CoreClient` is a `Stream<CoreEvent>` and a `Sent send(Command)`. A
-screen unit writes a fake by implementing two members, not seventy, and
-the typed surface it calls — `openView`, `edit`, `enrol` — is an
-extension over the interface, written once here. So a fake cannot drift
-from the bridge: there is nothing on the bridge side to drift from.
+`CoreClient` is a `Stream<CoreEvent>`, a `Sent send(Command)` and an
+`int removedByReturn(String line)`. A screen unit writes a fake by
+implementing three members, not seventy, and the typed surface it
+calls — `openView`, `edit`, `enrol` — is an extension over the
+interface, written once here. So a fake cannot drift from the bridge:
+there is nothing on the bridge side to drift from.
+
+**The third member answers at once, and is not a command.** It is the
+core's one synchronous call (`core/doc/architecture/bindings.md`, "One
+call is synchronous, and only because it is pure"): what a return on a
+line removes, which the editor draws before the frame
+(`mobile/doc/architecture/editor.md`). It is not ordered with `send`
+and no gate holds it. `BridgeCoreClient` asks the library whether or
+not the core started, and answers 0, logged, where the library throws:
+a throw there would stop the editor before it sent the return. The
+shared fake knows no marker: it answers what the test wrote into
+`returnRemoves`, and 0 for any other line.
 
 **`Sent` answers the command id before the reply.** The core puts a
 command's events on the stream and answers afterwards, so a screen that

@@ -149,6 +149,23 @@ final class BridgeCoreClient implements CoreClient {
     return Sent(commandId, reply);
   }
 
+  /// Asks the bindings at once, whether the core started or not: the
+  /// answer needs only the library.
+  ///
+  /// **Throws nothing.** The core's function is pure and cannot fail,
+  /// so a throw is a defect in the bridge; it is logged and answered 0,
+  /// which leaves the return as the keyboard drew it. A throw out of
+  /// here would stop the editor before it sent the return at all.
+  @override
+  int removedByReturn(String line) {
+    try {
+      return _bindings.removedByReturn(line);
+    } on Object catch (went, stackTrace) {
+      _logger.severe('the core did not answer a return', went, stackTrace);
+      return 0;
+    }
+  }
+
   /// Hands [command] to the bindings, or throws the start's refusal
   /// when there is no core to hand it to.
   Future<Reply> _dispatch(int commandId, Command command) {

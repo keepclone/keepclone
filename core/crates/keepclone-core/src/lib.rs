@@ -138,3 +138,20 @@ pub use storage::{Storage, StorageError};
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
+
+/// How many characters, in Unicode scalar values, a return on `line`
+/// removes while the note's checkboxes are hidden: the whole line where
+/// it holds nothing but leading spaces and a list marker, since that
+/// return ends the list and inserts no line; 0 on any other line.
+///
+/// The rule `SplitLine` applies, asked without a note. It reads no
+/// account, no session and no storage, and answers from `line` alone, so
+/// a shell may ask it on its UI thread and draw the answer in the frame
+/// the return would otherwise be drawn in
+/// (`core/doc/architecture/bindings.md`). Native until the browser's
+/// shell, which needs it in the page as well as the worker (F099).
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub fn removed_by_return(line: &str) -> u32 {
+    let removed = keepclone_document::marker::removed_by_return(line);
+    u32::try_from(removed).unwrap_or(u32::MAX)
+}

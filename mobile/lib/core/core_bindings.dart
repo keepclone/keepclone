@@ -47,6 +47,12 @@ abstract interface class CoreBindings {
   /// The core's own version, for the header of a shared log. It needs
   /// the library loaded and no started core.
   Future<String> version();
+
+  /// How many scalars a return on [line] removes while the checkboxes
+  /// are hidden: the whole line where that return ends a list, 0
+  /// otherwise. **Synchronous**, the one call here that is: it is pure,
+  /// and needs the library loaded and no started core.
+  int removedByReturn(String line);
 }
 
 /// The real bindings, over the library the process loaded.
@@ -75,6 +81,9 @@ final class GeneratedCoreBindings implements CoreBindings {
 
   @override
   Future<String> version() => generated.version();
+
+  @override
+  int removedByReturn(String line) => generated.removedByReturn(line: line);
 }
 
 /// Opens the core's library for this process. The generated loader's

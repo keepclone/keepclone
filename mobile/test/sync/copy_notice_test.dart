@@ -1853,4 +1853,7 @@ final class _HeldReply implements CoreClient {
 
   @override
   Sent send(Command command) => _core.send(command);
+
+  @override
+  int removedByReturn(String line) => _core.removedByReturn(line);
 }

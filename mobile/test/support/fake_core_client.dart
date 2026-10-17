@@ -12,9 +12,13 @@ import 'golden_path.dart';
 /// a fake lives in the file that uses it: five screen units share this
 /// seam, and a fake copied five times is five fakes that disagree.
 ///
-/// It implements the two members [CoreClient] has. Everything typed is
-/// an extension over that interface, so the typed surface a screen calls
-/// is the same code here as over the bridge.
+/// It implements the three members [CoreClient] has. Everything typed
+/// is an extension over that interface, so the typed surface a screen
+/// calls is the same code here as over the bridge.
+///
+/// **It knows no list marker.** What a return removes is answered from
+/// [returnRemoves], which a test fills with the core's answer for the
+/// lines it types on, and is 0 for every other line.
 ///
 /// **A read of a note no session holds is refused `NoteNotOpen`**,
 /// before the test's answer is asked, as the core refuses it
@@ -64,12 +68,25 @@ final class FakeCoreClient implements CoreClient {
   /// order the bridge keeps. The send that follows takes them.
   final List<CoreEvent> raisesNext = [];
 
+  /// What the core answers [removedByReturn] for a line, as the test
+  /// writes it down; a line not in it answers 0.
+  final Map<String, int> returnRemoves = {};
+
+  /// Every line [removedByReturn] was asked about, in order.
+  final List<String> returnsAsked = [];
+
   /// What a replayed pass raises **after** its reply, as the binding
   /// sends a pass's calls' events once the command has answered.
   final List<CoreEvent> _raisesAfterReply = [];
 
   @override
   Stream<CoreEvent> get events => _raised.stream;
+
+  @override
+  int removedByReturn(String line) {
+    returnsAsked.add(line);
+    return returnRemoves[line] ?? 0;
+  }
 
   /// Records [command] and answers it.
   ///
