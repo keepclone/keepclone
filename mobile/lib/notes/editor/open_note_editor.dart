@@ -281,6 +281,17 @@ class OpenNoteEditor extends ChangeNotifier {
   /// handed over, and nothing is sent a third time.
   int? _resentAgainst;
 
+  /// The view of the last refused caret hold that asked a read. A view
+  /// number is never given out twice for a note while the app runs
+  /// (ADR-0043), so a read that cures the refusal hands over a later
+  /// view. A hold refused again at this one asks no read: either it was
+  /// sent beside the first, before that read landed, and the read is
+  /// already asked, or the core refused the view it had just handed
+  /// over, which another read would only repeat. Not [_resentAgainst]:
+  /// one field for both would let a resend silence a hold, or a hold a
+  /// resend.
+  int? _holdReadAskedAt;
+
   /// What [takeUnplacedTyping] answers until it is taken.
   UnplacedTyping? _unplaced;
   var _canUndo = false;
@@ -294,6 +305,10 @@ class OpenNoteEditor extends ChangeNotifier {
   /// Whether a caret hold that met trouble has been logged. A hold
   /// carries nothing written, so that is all it does.
   var _loggedHoldTrouble = false;
+
+  /// Whether a hold refused again at the view it already asked a read
+  /// for has been logged; see [_holdReadAskedAt].
+  var _loggedHoldStop = false;
 
   /// Whether a way out that met trouble has been logged. A way out
   /// neither locks nor throws, so that is all it does.
@@ -964,18 +979,20 @@ class OpenNoteEditor extends ChangeNotifier {
     }
     final at = scalarsBefore(_shown, units);
     final request = ++_anchorRequest;
+    final view = _view;
     unawaited(
-      _core.holdCaret(noteId: noteId, at: at, view: _view).then((anchorId) {
+      _core.holdCaret(noteId: noteId, at: at, view: view).then((anchorId) {
         if (request == _anchorRequest) {
           _anchorId = anchorId;
         }
-      }, onError: _holdFailed),
+      }, onError: (Object went) => _holdFailed(went, view)),
     );
   }
 
-  void _holdFailed(Object went) {
+  /// [view] is the one the hold named: `_view` may have moved since.
+  void _holdFailed(Object went, int view) {
     if (went is CoreRefused) {
-      _holdRefused(went);
+      _holdRefused(went, view);
       return;
     }
     _holdInTrouble(went);
@@ -1005,7 +1022,13 @@ class OpenNoteEditor extends ChangeNotifier {
   /// counted wrong — would be refused again after the read it asked
   /// for, without end. Without an anchor the field keeps the caret it
   /// draws, as a refused `ResolveCaret` already leaves it.
-  void _holdRefused(CoreRefused refused) {
+  ///
+  /// **One read per view the hold named** ([_holdReadAskedAt]): a hold
+  /// refused again at a view it already asked a read for asks nothing.
+  /// Judged by the hold's own view, not `_view`: with no caret held, a
+  /// read sent before the hold draws as soon as it is answered, which
+  /// is before the hold's refusal is handed over.
+  void _holdRefused(CoreRefused refused, int view) {
     if (_endsWhenGone(refused)) {
       return;
     }
@@ -1017,9 +1040,26 @@ class OpenNoteEditor extends ChangeNotifier {
     if (reason == null) {
       return;
     }
+    if (view == _holdReadAskedAt) {
+      _holdStopped(refused);
+      return;
+    }
+    _holdReadAskedAt = view;
     _wants(reason);
     _notify();
     _reconcileWhenReady();
+  }
+
+  /// Logged once, by the refusal's case and nothing of the note
+  /// ([CoreRefused.toString]): the field keeps the caret it draws.
+  void _holdStopped(CoreRefused refused) {
+    if (_loggedHoldStop) {
+      return;
+    }
+    _loggedHoldStop = true;
+    _logger.warning(
+      'a caret hold refused again at its view asks no read: $refused',
+    );
   }
 
   // ---------------------------------------------------------------

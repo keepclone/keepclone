@@ -2240,6 +2240,27 @@ void main() {
     expect(find.text('This is not built yet.'), findsOneWidget);
   });
 
+  group('a caret the core will not hold leaves the note editable', () {
+    testWidgets('a core refusing the caret at the view it hands over reads '
+        'once more, says nothing, and the note takes typing', (tester) async {
+      // A core defect: every hold refused for the view the read handed
+      // over.
+      final note = _Note(body: 'milk')..refusesEveryHold(_heldViewRefused);
+      await _pump(tester, note);
+
+      await _typeInTheBody(tester, 'milk!');
+
+      check(_reads(note)).equals(2);
+      check(_bodyField(tester).readOnly).isFalse();
+      check(_bodyField(tester).controller!.text).equals('milk!');
+      check(_editsSince(note, 0)).isGreaterThan(0);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text(_cannotBeRead), findsNothing);
+      expect(find.text(_couldNotOpen), findsNothing);
+      expect(find.text(_coreStopped), findsNothing);
+    });
+  });
+
   group('the fake refuses as the core does', () {
     test('a Trash, Restore or DeleteForever naming another note', () async {
       final note = _Note(body: 'milk', trashedAt: 1);
@@ -2345,6 +2366,15 @@ Future<void> _lockElsewhere(WidgetTester tester, _Note note) async {
 
 /// What the core answers a keystroke naming a view it retired.
 const _viewRetired = Failure.viewOutOfDate(noteId: _noteId, view: 0, held: 1);
+
+/// What a core with a defect answers a hold naming view 0, the view
+/// every read of [_Note] hands over: refused, as no correct core
+/// refuses the view it holds.
+const _heldViewRefused = Failure.viewOutOfDate(
+  noteId: _noteId,
+  view: 0,
+  held: 0,
+);
 
 const _couldNotBePlaced =
     'This note changed while you typed. What you typed last could not be '
@@ -2769,6 +2799,18 @@ final class _Note {
     readRefusalsLeft = 20;
   }
 
+  /// What the next caret holds are refused with, and how many of them,
+  /// bounded as the reads are. Set to refuse the view every read hands
+  /// over, it stands for a core defect: no correct core refuses the
+  /// view it holds.
+  Failure? refusesHolds;
+  var holdRefusalsLeft = 0;
+
+  void refusesEveryHold(Failure failure) {
+    refusesHolds = failure;
+    holdRefusalsLeft = 20;
+  }
+
   /// Whether the account is closed: every command but a read and the
   /// way out's is refused `NoAccount`, as the core refuses them.
   var _accountClosed = false;
@@ -2875,7 +2917,7 @@ final class _Note {
     Command_SetColour() when trashedAt != null => const Reply.refused(
       failure: Failure.noteInTrash(noteId: _noteId),
     ),
-    Command_HoldCaret() => const Reply.caretHeld(anchorId: 1),
+    Command_HoldCaret() => _caretHeld(),
     Command_ResolveCaret() => _resolved(),
     Command_LabelsMatching(:final query) => Reply.labels(
       labels: _matching(query),
@@ -2957,6 +2999,14 @@ final class _Note {
         updatedAt: updatedAt,
       ),
     );
+  }
+
+  Reply _caretHeld() {
+    if (refusesHolds case final refusal? when holdRefusalsLeft > 0) {
+      holdRefusalsLeft -= 1;
+      return Reply.refused(failure: refusal);
+    }
+    return const Reply.caretHeld(anchorId: 1);
   }
 
   Reply _restored() {

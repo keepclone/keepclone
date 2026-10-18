@@ -2382,6 +2382,130 @@ void main() {
       await _leave(editor);
     });
 
+    test('a caret hold refused at the view the read handed over asks one '
+        'read and no more, and the editor takes typing', () async {
+      final core = _Core(body: 'milk')..writes = true;
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      // A core defect: every hold is refused for the view it names, the
+      // one the read has just handed over included.
+      core.refusesEveryHold(_heldViewRefused);
+      _types(editor, 'milk', caret: 2);
+      await _settle();
+
+      check(core.readsSince(before)).equals(1);
+      check(editor.acceptsEdits).isTrue();
+      _types(editor, 'mi!lk', caret: 3);
+      await _settle();
+      check(
+        _edits(core),
+      ).deepEquals([const Operation.insertText(at: 2, text: '!')]);
+      check(core.body).equals('mi!lk');
+      check(editor.body.text).equals('mi!lk');
+      check(core.readsSince(before)).equals(1);
+      await _leave(editor);
+    });
+
+    test('a caret hold refused as not open while the session stays open '
+        'reopens and reads once, and no more', () async {
+      final core = _Core(body: 'milk')..writes = true;
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      // A core defect: every hold is refused as not open, while the
+      // session stays open and its reopen hands the same view back.
+      core.refusesEveryHold(const Failure.noteNotOpen(noteId: _noteId));
+      _types(editor, 'milk', caret: 2);
+      await _settle();
+
+      check(core.opensSince(before)).equals(1);
+      check(core.readsSince(before)).equals(1);
+      check(editor.acceptsEdits).isTrue();
+      _types(editor, 'mi!lk', caret: 3);
+      await _settle();
+      check(core.body).equals('mi!lk');
+      check(core.opensSince(before)).equals(1);
+      check(core.readsSince(before)).equals(1);
+      await _leave(editor);
+    });
+
+    test('a caret hold refused on each of two views the core moved past '
+        'asks one read for each', () async {
+      final core = _Core(body: 'milk')..writes = true;
+      final editor = await _opened(core);
+      final before = core.client.commands.length;
+
+      core.retiresAfterTheNextEdit();
+      _types(editor, 'milk!');
+      await _settle();
+      check(core.readsSince(before)).equals(1);
+      core.retiresAfterTheNextEdit();
+      _types(editor, 'milk!?');
+      await _settle();
+
+      check(core.readsSince(before)).equals(2);
+      check(core.body).equals('milk!?');
+      check(editor.acceptsEdits).isTrue();
+      await _leave(editor);
+    });
+
+    test('a caret hold refused after a read moved the editor past its '
+        'view leaves the next view its own read', () async {
+      // The first hold refused as a fault: no caret is held, so a read
+      // draws as soon as it is answered, with no ResolveCaret after it.
+      final core = _Core(body: 'milk')
+        ..writes = true
+        ..refusesEveryHold(_fault, times: 1);
+      final editor = await _opened(core);
+      core
+        ..retiresTheViews()
+        ..withholds(WithholdingCore.everything);
+      core.raiseRemoteChange();
+      await _settle();
+      // A hold naming view 0, sent while the read is out.
+      _types(editor, 'milk', caret: 2);
+      await _settle();
+      core.client.releaseOldest();
+      await _settle();
+      // The read drew view 1 before the hold's refusal is handed over.
+      check(
+        core.client.commands.whereType<Command_HoldCaret>().last.view,
+      ).equals(1);
+      core.releaseWhatIsHeld();
+      await _settle();
+      final before = core.client.commands.length;
+
+      core.retiresAfterTheNextEdit();
+      _types(editor, 'mi!lk', caret: 3);
+      await _settle();
+
+      check(core.readsSince(before)).equals(1);
+      check(editor.acceptsEdits).isTrue();
+      await _leave(editor);
+    });
+
+    test('the first stop is logged once at warning, by its case and '
+        'nothing of the note', () async {
+      final warnings = _logged(Level.WARNING);
+      final core = _Core(body: 'milk')..writes = true;
+      final editor = await _opened(core);
+
+      // A core defect, as above.
+      core.refusesEveryHold(_heldViewRefused);
+      _types(editor, 'milk', caret: 2);
+      await _settle();
+      _types(editor, 'mi!lk', caret: 3);
+      await _settle();
+
+      check(warnings).length.equals(1);
+      check(warnings.single.message)
+        ..contains('ViewOutOfDate')
+        ..not((it) => it.contains('milk'))
+        ..not((it) => it.contains('mi!lk'));
+      await _leave(editor);
+    });
+
     test('a read that answers after the lock takes it away', () async {
       final core = _Core(body: 'milk')..refusesEveryRead(_fault);
       final editor = OpenNoteEditor(core: core.client, noteId: _noteId);
@@ -3274,6 +3398,15 @@ void main() {
 
 /// A refusal no read cures: a record that would not read.
 const _fault = Failure.internal(message: 'a record would not read');
+
+/// What a core with a defect answers a hold naming view 0, the view
+/// every read of [_Core] hands over until a test moves it: refused, as
+/// no correct core refuses the view it holds.
+const _heldViewRefused = Failure.viewOutOfDate(
+  noteId: _noteId,
+  view: 0,
+  held: 0,
+);
 
 /// What every command answers once the actor's thread is gone.
 const _stopped = CoreUnavailable(

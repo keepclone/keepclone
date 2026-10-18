@@ -1113,8 +1113,16 @@ a refused caret hold:
   read that hands the view over; anything else asks nothing. Every
   draw holds the caret again, so a hold refused for a reason the read
   does not change (Internal, an offset counted wrong) would loop
-  through a read that answers. Without the anchor the field keeps the
-  caret it draws
+  through a read that answers. NoteNotOpen and ViewOutOfDate ask one
+  read per view the hold named: a hold refused again at a view a read
+  was already asked for asks nothing, logged once at warning by the
+  refusal's case. A view number is never given out twice for a note
+  while the app runs (ADR-0043), so a read that cures the refusal
+  hands over a later view. The same view refused again is a second
+  hold sent before that read landed, whose read is already asked, or
+  a core that refuses the view it has just handed over, which another
+  read would only repeat. Without the anchor the field keeps the caret
+  it draws
 ```
 
 **The lock is a state beside `trashed` and `gone`:** `readRefusal`,
