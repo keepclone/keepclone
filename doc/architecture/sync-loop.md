@@ -85,18 +85,23 @@ or now when the record is closed. The due time is a
 column, so a killed process resumes owing the edit. A pass seals what is
 due; nothing is sealed while the user is still typing inside the cadence.
 
-**The exit flush seals everything owed, due or not.** Whether it pulls
-first depends on how recently this device read the log:
+**The exit flush seals everything owed, due or not, except a record
+owing a cut while it has not pulled.** Whether it pulls first depends on
+how recently this device read the log:
 
 ```yaml
 last completed pull inside HORIZON - margin (90 - 30 = 60 days):
-  seal every owed edit as a delta and push, without pulling
+  seal every owed edit as a delta and push, without pulling;
+  a record owing a cut is held back, still owing, for the next pass
 otherwise, or never pulled:
   pull first; then seal (a checkpoint where one is owed) and push
 the pull does not complete:
-  seal every owed edit as a delta and keep it queued for the next start
+  seal every owed edit as a delta and keep it queued for the next start;
+  a record owing a cut is held back the same way
 never:
-  a checkpoint without a pull in the same flush
+  a checkpoint without a pull in the same flush, and never a cutting
+  write as a delta while it has not pulled (history.md, "An exit flush
+  that has not pulled")
 ```
 
 A device back after the horizon would otherwise push a delta built on

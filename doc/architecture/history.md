@@ -73,7 +73,8 @@ record is closed. The schedule is written to the device's
 database with the edit, so a process the system kills inside the quiet
 window resumes owing the row rather than losing it. When the process ends,
 the exit flush seals every owed edit whatever its schedule and sends it
-([`sync-loop.md`](sync-loop.md)).
+([`sync-loop.md`](sync-loop.md)), except an edit of a record owing a cut
+while the flush has not pulled, which waits for the next pass (below).
 
 ## A removed name leaves the account
 
