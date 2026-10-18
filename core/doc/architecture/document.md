@@ -2244,9 +2244,10 @@ and "renamed and trashed here, the cut left it as it was" (own
 `trashed(chores)`, cut `active(errands)`) are the same pair of shapes and
 need the name from opposite sides. A two-value rule undoes a device's own
 rename-then-trash, or its own restore, whenever another device cuts the
-record for an unrelated reason. The third value is the entry at the newest version both
-hold — the version `keys_beyond` already reads from — and `Labels::replay`
-takes each part from the side that changed it since then
+record for an unrelated reason. The third value is the entry at the
+newest version both hold — the version `keys_beyond` already reads from —
+and `Labels::replay` takes each part from the side that changed it since
+then
 (`a_rename_then_a_trash_made_here_survives_a_cut_of_another_label`,
 `a_restore_made_here_survives_a_cut_of_another_label`).
 

@@ -2545,9 +2545,11 @@ label back each cut the labels record's history, as `RenameLabel` does,
 though none removes a name: another device that renamed the label before
 syncing then rebuilds on the cut, where the label's name and state merge
 one by one. A label renamed on one device and trashed on another ends in
-the trash under the typed name on both, in either sync order (ADR-0018,
-"The labels record"; `B235`). A `CreateLabel` of a new name goes as a
-delta.
+the trash under the typed name on both, in either sync order, and also
+when the app is left right after the change: the exit flush holds a
+record owing a cut back for the next pass rather than send it as a
+delta (ADR-0018, "The labels record"; `B235`). A `CreateLabel` of a new
+name goes as a delta.
 
 A purge takes the label off every note that carried it and cuts the
 labels record's history, so the name is in no row the account keeps

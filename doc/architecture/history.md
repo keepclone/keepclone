@@ -112,6 +112,13 @@ entry and lets a peer id choose it
 ([ADR-0040](../adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
 r14). Each one costs every other device a rebuild and one more pass.
 
+**An exit flush that has not pulled sends no cut, and no cutting write
+as a delta either.** A checkpoint needs a pull in the same sync, so the
+flush seals nothing of a record owing a cut. The edit waits on the
+device, owing, and the next pass that pulls sends it as the cut: a
+label trashed just before the app is left reaches the other devices
+one pass later, and still meets their changes in a rebuild.
+
 The name is out of the device's own files on the same schedule: the
 database as the cut is written, the log at the end of the pass that
 sends it (`storage.md`, above).

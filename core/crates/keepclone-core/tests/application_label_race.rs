@@ -11,9 +11,14 @@
 //! - a rename against a rename: both read one of the two typed names,
 //!   the one the device that syncs later typed;
 //! - a rename against a trash: both read the label trashed under the
-//!   typed name, and a restore brings that name back (ADR-0018);
+//!   typed name, and a restore brings that name back (ADR-0018); the
+//!   same when each device leaves the app right after its write, so an
+//!   exit flush runs without a pull of its own;
 //! - a restore, by its button or by creating the name, against a
 //!   rename: both read the label active under the typed name;
+//! - a rename then a trash against a rename: both read the label
+//!   trashed, under the name the device that syncs later typed;
+//! - a trash then a restore against a trash: both read it trashed;
 //! - a rename against a delete for good: the delete wins, the note
 //!   loses the label, and the one checkpoint the account keeps spells
 //!   neither name;
@@ -21,9 +26,11 @@
 //!   restore brings its chip back on both devices.
 //!
 //! The peer numbers decide none of them. A rename, a trash and a
-//! restore each cut the labels record, so the device that syncs later
-//! rebuilds on the other's cut, and the rebuild merges the label's name
-//! and state one by one against the entry it started from (ADR-0040).
+//! restore each cut the labels record, and an exit flush that has not
+//! pulled holds such a record back for the next pass, so the device
+//! that syncs later rebuilds on the other's cut, and the rebuild merges
+//! the label's name and state one by one against the entry it started
+//! from (ADR-0040).
 //!
 //! The races already pinned elsewhere are not proved again here:
 //!
@@ -49,12 +56,12 @@ mod two_devices;
 
 use keepclone_core::LabelEntry;
 use keepclone_core::application::{
-    Command, Label, Reply, ViewFilter, ViewSort,
+    Command, Label, LifecycleEvent, Reply, ViewFilter, ViewSort,
 };
 use two_devices::{
     CADENCE, Shell, TwoDevices, a_database_file, cards, create_label,
-    create_note, labels, labels_events, labels_rows, open_view, pass,
-    record_outcome, send, sync, sync_as,
+    create_note, labels, labels_events, labels_rows, lifecycle, open_view,
+    pass, record_outcome, send, sync, sync_as,
 };
 
 /// Which device syncs first, and which peer each device writes as: a
@@ -351,6 +358,93 @@ fn a_rename_and_a_trash_of_one_label_at_once_end_trashed_as_typed() {
         let list = race.agreed_list();
         let chores = active(&race.label_id, "chores");
         assert_eq!(list, [chores], "{case:?}: the restore");
+    }
+}
+
+/// Leaves the app and comes back, as a phone does right after an edit:
+/// the exit flush runs without a pull of its own, since the pass before
+/// it pulled.
+fn leave_and_come_back(shell: &mut Shell) {
+    lifecycle(shell, LifecycleEvent::Background);
+    lifecycle(shell, LifecycleEvent::Foreground);
+}
+
+#[test]
+fn a_rename_and_a_trash_each_flushed_on_leaving_end_trashed_as_typed() {
+    for case in CASES {
+        for laptop_renames in [true, false] {
+            let mut race = Race::new(case, true);
+            let label_id = race.label_id.clone();
+            let (renaming, trashing) = if laptop_renames {
+                (&mut race.laptop, &mut race.phone)
+            } else {
+                (&mut race.phone, &mut race.laptop)
+            };
+            rename(renaming, &label_id, "chores");
+            leave_and_come_back(renaming);
+            trash(trashing, &label_id);
+            leave_and_come_back(trashing);
+            let renamed = [active(&label_id, "chores")];
+            let trashed_as_found = [trashed(&label_id, "errands")];
+            let (laptop_wrote, phone_wrote) = if laptop_renames {
+                (renamed, trashed_as_found)
+            } else {
+                (trashed_as_found, renamed)
+            };
+
+            race.settle();
+
+            let list = race.agreed_list();
+            let chores = trashed(&label_id, "chores");
+            let arm = (case, laptop_renames);
+            assert_eq!(list, [chores], "{arm:?}: the trash, as typed");
+            race.assert_told_where_it_lost(&laptop_wrote, &phone_wrote, &list);
+        }
+    }
+}
+
+#[test]
+fn a_rename_then_a_trash_against_a_rename_ends_trashed_as_typed_last() {
+    for case in CASES {
+        let mut race = Race::new(case, true);
+        rename(&mut race.laptop, &race.label_id, "chores");
+        trash(&mut race.laptop, &race.label_id);
+        rename(&mut race.phone, &race.label_id, "tasks");
+        let laptop_wrote = [trashed(&race.label_id, "chores")];
+        let phone_wrote = [active(&race.label_id, "tasks")];
+        assert_eq!(labels(&mut race.laptop), laptop_wrote, "{case:?}");
+        assert_eq!(labels(&mut race.phone), phone_wrote, "{case:?}");
+
+        race.settle();
+
+        let list = race.agreed_list();
+        let later = if case.laptop_syncs_first {
+            "tasks"
+        } else {
+            "chores"
+        };
+        let expected = [trashed(&race.label_id, later)];
+        assert_eq!(list, expected, "{case:?}: trashed, as typed last");
+        race.assert_told_where_it_lost(&laptop_wrote, &phone_wrote, &list);
+    }
+}
+
+#[test]
+fn a_trash_then_a_restore_against_a_trash_ends_trashed() {
+    for case in CASES {
+        let mut race = Race::new(case, true);
+        trash(&mut race.laptop, &race.label_id);
+        restore(&mut race.laptop, &race.label_id);
+        trash(&mut race.phone, &race.label_id);
+        let laptop_wrote = [active(&race.label_id, "errands")];
+        let phone_wrote = [trashed(&race.label_id, "errands")];
+        assert_eq!(labels(&mut race.laptop), laptop_wrote, "{case:?}");
+
+        race.settle();
+
+        let list = race.agreed_list();
+        assert_eq!(list, phone_wrote, "{case:?}: the trash");
+        race.assert_told_where_it_lost(&laptop_wrote, &phone_wrote, &list);
     }
 }
 

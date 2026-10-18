@@ -105,12 +105,14 @@ rationale:
     kind: logical
     claim: >-
       A label's trash, its restore and a create that brings it back out
-      of the trash cut the labels record too, though they remove no name.
-      Then every race between two of a rename, a trash and a restore
-      meets in a rebuild, in either sync order, where ADR-0018 merges the
-      label's name and state one by one; as a delta, a restore against a
-      rename meets it in the map's merge, which keeps one whole entry and
-      lets a peer id choose it.
+      of the trash cut the labels record too, though they remove no name,
+      and an exit flush that may not seal a checkpoint holds a record
+      owing a cut back for the next pass rather than send its edit as a
+      delta. Then every race between two of a rename, a trash and a
+      restore meets in a rebuild, in either sync order, where ADR-0018
+      merges the label's name and state one by one; as a delta, a restore
+      against a rename meets it in the map's merge, which keeps one whole
+      entry and lets a peer id choose it.
 alternatives:
   - name: Full CRDT state on every push, nothing on the server changes
     rejected_because: >-
@@ -331,6 +333,14 @@ A cut costs each other device one rebuild and one more pass. A label set
 is a handful of entries, so the second list is cheap; a create of a new
 label, and every other write, still goes as a delta.
 
+**An exit flush sends no cutting write as a delta.** A checkpoint needs a pull
+in the same sync (r12), and an exit flush after a recent pull sends
+without one. It therefore seals nothing of a record owing a cut: the
+edit waits on the device, owing, and the next pass that pulls sends it
+as the cut. Sent as a delta, it would meet another device's change of
+the same label in the map's merge (r14). The rest of the flush is
+unchanged.
+
 ## Cost accepted
 
 A number in the middle of the design: the horizon decides how far behind
@@ -395,10 +405,12 @@ without whose document there is nothing to export a delta from.
   device and trashed on another (`RFC016`, `RFC024`;
   [ADR-0018](0018-records-on-the-wire.md) r6) is reached only where the
   two changes meet in a rebuild, and a write that cuts is what makes the
-  device that syncs later rebuild. The rebuild hands the record's view
-  the value it started from beside its own, so the labels merge their
-  name and state one by one. "Every record is a document" lists the
-  writes that cut and the reason for each.
+  device that syncs later rebuild. For the same reason an exit flush that
+  may not seal a checkpoint holds a record owing a cut back for the next
+  pass instead of sending its edit as a delta. The rebuild hands the
+  record's view the value it started from beside its own, so the labels
+  merge their name and state one by one. "Every record is a document"
+  lists the writes that cut and the reason for each.
 
 - **2026-09-26** — Where a waiting delta waits (r7, re-derived). A
   document keeps a waiting import only while it is in memory: what a

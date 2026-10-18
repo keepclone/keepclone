@@ -163,9 +163,12 @@ bug. Each entry is one text value (`active:<name>`, `merged:<id>`, …), so
 two deltas writing one label settle on one whole entry.
 
 **A rename against a trash ends trashed under the typed name.** A rename,
-a trash and a restore each cut the record, so two of them made on two
-devices before either syncs meet in a rebuild on the device that syncs
-later, never as two deltas. There the label's name and state merge one
+a trash and a restore each cut the record, and an exit flush that has
+not pulled holds such a record back for the next pass rather than send
+the edit as a delta. So two of them made on two devices before either
+syncs meet in a rebuild on the device that syncs later, never as two
+deltas — leaving the app right after the change included. There the
+label's name and state merge one
 by one against the entry that device started from: each takes that
 device's value where it changed it, and the cut's otherwise
 ([ADR-0018](../adr/0018-records-on-the-wire.md), "The labels record").

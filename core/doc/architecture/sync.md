@@ -52,7 +52,8 @@ attachments:   a note's pictures, sealed as blobs at the hash of their
                one ([`attachments.md`](attachments.md))
 bootstrap:     a fresh device fetches the settings, then the labels and
                devices records they point at, then passes
-exit flush:    deltas without a pull after a recent pull; else pull first
+exit flush:    deltas without a pull after a recent pull, a record owing
+               a cut held back for the next pass; else pull first
 server states: unreachable, 5xx/429, 426, 401, refused record, full
 facade:        Account (native), over any Http and Clock
 proven:        against FakeServer (tests/), and live against a backend
@@ -348,7 +349,9 @@ edits is never rewritten. `CheckpointPolicy` is the seam a test swaps. **The exi
 When the last drained pull is inside `HORIZON_MILLIS -
 EXIT_WITHOUT_PULL_MARGIN_MILLIS` (60 days) it pushes deltas without
 pulling; otherwise it pulls first, and a pull that does not complete
-leaves the edits sealed as deltas and queued.
+leaves the edits sealed as deltas and queued. Either way an account
+record owing a cut is not sealed without a pull: it waits, owing, for
+the next pass ("A write that cuts its record's history").
 
 **A full account.** An `account_full` refusal sets the state `full` and
 reads `GET /account/storage` as a baseline. Nothing is held: while full,
@@ -1602,9 +1605,13 @@ SD  a label deleted for good, and what every other device does
 ```
 
 A sync that has not pulled may write no checkpoint at all
-(`Checkpoints::Forbidden`), so an exit flush sends the edit as a delta and
-the record stays `cut_due` for the next pass; the cut's own push deletes
-that delta with the rest. The outbox row carries the flag too, so a cut
+(`Checkpoints::Forbidden`), so an exit flush seals nothing of a record
+owing a cut: the record stays owing, `cut_due`, and the next pass that
+pulls sends the edit as the cut. Sent as a delta, a label's rename, trash
+or restore would meet another device's change of that label in the map's
+merge of whole entries, where a peer id decides, and not in the rebuild
+below (ADR-0040 r14). The rest of the flush is unchanged. The outbox
+row carries the flag too, so a cut
 sealed before a push that failed still cuts when it lands, and the
 `pulled_through_seq_behind_checkpoint` retry and the full-account fold
 reseal a cut as a cut.

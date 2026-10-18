@@ -340,8 +340,9 @@ impl Labels {
     /// device no longer holds is left as the cut has it.
     ///
     /// `started_from` holds the entry this device held where it last
-    /// agreed with the cut ([`crate::Rebuild::started_from`]). Where it, this device's entry and the cut's are each
-    /// active or trashed, the name and the state merge one by one: each
+    /// agreed with the cut ([`crate::Rebuild::started_from`]). Where it,
+    /// this device's entry and the cut's are each active or trashed, the
+    /// name and the state merge one by one: each
     /// takes this device's value where this device changed it, the cut's
     /// otherwise ([`merged`]). Anywhere else, and for a key `started_from`
     /// lacks, this device's whole entry is written, as the merge of an

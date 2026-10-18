@@ -3,12 +3,13 @@
 //! **A record owing a cut seals a checkpoint that cuts.** A write that
 //! cuts ([`SyncEngine::write_records_cutting`]) marks its record
 //! `cut_due`; the first seal in a sync that has pulled drops what the
-//! record has queued, exports a checkpoint
-//! carrying the state with nothing behind it, and stores those same bytes
-//! as the record's document. Without a pull no checkpoint may be written
-//! at all, so the edit goes as a delta and the record stays `cut_due` for
-//! the next pass. A cut row dropped before the server stored it hands the
-//! cut back to the record, so whatever replaces it cuts instead.
+//! record has queued, exports a checkpoint carrying the state with
+//! nothing behind it, and stores those same bytes as the record's
+//! document. Without a pull no checkpoint may be written at all, so an
+//! exit flush seals nothing of such a record: it stays owing, `cut_due`,
+//! for the next pass, which sends the edit as the cut. A cut row dropped
+//! before the server stored it hands the cut back to the record, so
+//! whatever replaces it cuts instead.
 
 use std::collections::VecDeque;
 
@@ -301,17 +302,21 @@ pub(crate) fn horizon_seconds(now_millis: i64) -> i64 {
 impl<P: CheckpointPolicy> Sealer<'_, P> {
     /// Seals what `record` owes as one row and queues it.
     ///
-    /// A record owing its put-back after the log restarted is left owing
-    /// it while no checkpoint may be written: the put-back is a
-    /// checkpoint, after a pull that drained the restarted log
-    /// (`restart.rs`).
+    /// While no checkpoint may be written, two records are left owing
+    /// what they owe, sealed as nothing. One owing its put-back after the
+    /// log restarted: the put-back is a checkpoint, after a pull that
+    /// drained the restarted log (`restart.rs`). And one owing a cut: as
+    /// a delta, a label's rename, trash or restore would meet another
+    /// device's change of that label in the map's merge of whole
+    /// entries, where a peer id decides, rather than in a rebuild
+    /// (ADR-0040 r14). The next pass that pulls seals it as the cut.
     fn seal(
         &self,
         db: &Connection,
         record: RecordRow,
     ) -> Result<(), SyncError> {
         if self.checkpoints == Checkpoints::Forbidden
-            && store::owes_put_back(db, &record.record_id)?
+            && (record.cut_due || store::owes_put_back(db, &record.record_id)?)
         {
             return Ok(());
         }
@@ -321,12 +326,12 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         self.seal_as(db, record, kind, since)
     }
 
-    /// Seals a record owing a cut but no edit: an exit flush sent the
-    /// edit as a delta, or the row carrying the cut was dropped before the
-    /// server stored it. Nothing is sealed while no checkpoint may be
-    /// written — a frozen record waits for the row that freezes it, and
-    /// sealing a delta here would queue a row saying nothing on every
-    /// pass.
+    /// Seals a record owing a cut but no edit: the row carrying the cut
+    /// was dropped before the server stored it, or the edit was sealed as
+    /// a delta while a row of the record was frozen. Nothing is sealed
+    /// while no checkpoint may be written — a frozen record waits for the
+    /// row that freezes it, and sealing a delta here would queue a row
+    /// saying nothing on every pass.
     fn seal_carried_cut(
         &self,
         db: &Connection,

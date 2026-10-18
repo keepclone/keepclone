@@ -301,10 +301,13 @@ merge function would resurrect them from any device holding an older copy.
 Persistence is a requirement of the algorithm, not a convenience.
 
 **Where a rebuild meets a label, its name and its state merge one by
-one.** A rename, a trash and a restore each cut the record
-([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)), so
-when two devices change one label before either syncs, the device that
-syncs later rebuilds on the other's cut and writes its own entry back.
+one.** A rename, a trash and a restore each cut the record, and an exit
+flush that may not seal a checkpoint holds such a record back for the
+next pass rather than send the edit as a delta
+([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
+r14). So when two devices change one label before either syncs, the
+device that syncs later rebuilds on the other's cut and writes its own
+entry back.
 It writes neither whole entry. Measured against the entry it started
 from — the one it held where it last agreed with the cut — the state
 takes this device's value if this device changed it, the cut's
@@ -420,9 +423,10 @@ it to make ad-hoc SQL nicer; build the decrypting replica instead.
   keeps one device's whole entry, and where the two writes carry the
   same Lamport count the peer id picks which. So a trash, a restore and a
   create that brings a trashed label back cut the labels record, as a
-  rename does
-  ([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)),
-  and where the rebuild meets a label its name and state merge one by one
+  rename does, an exit flush holds a record owing a cut back rather than
+  send it as a delta
+  ([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
+  r14), and where the rebuild meets a label its name and state merge one by one
   against the entry this device started from (r7), as "The labels
   record" says. The merge of an adopted record has no common version to
   start from and writes each entry whole.
