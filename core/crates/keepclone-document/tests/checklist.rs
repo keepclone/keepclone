@@ -16,8 +16,8 @@ mod support;
 
 use keepclone_document::editor;
 use keepclone_document::{
-    Checklist, ChecklistItem, Document, DocumentError, Heading, Key, Line,
-    LineAttribute, LoroDocument, Mark, MetaKey, MetaValue, Note,
+    Checklist, ChecklistItem, Document, DocumentError, Edit, Heading, Key,
+    Line, LineAttribute, LoroDocument, Mark, MetaKey, MetaValue, Note,
 };
 use support::*;
 
@@ -56,6 +56,39 @@ fn checklist_as_written(lines: &[Line]) -> Tested {
     document.set_meta(MetaKey::ShowCheckboxes, shown).unwrap();
     document.commit();
     session_over(reopened(&document)).0
+}
+
+/// `document` with each line at those text indices given the key its
+/// `\n` mints, committed and reopened.
+fn with_own_keys(document: LoroDocument, lines: &[usize]) -> LoroDocument {
+    let mut document = document;
+    for line in lines {
+        let key = document.newline_key(*line).unwrap();
+        let key = LineAttribute::Key(Some(key));
+        document.set_line_attribute(*line, key).unwrap();
+    }
+    document.commit();
+    reopened(&document)
+}
+
+/// `document` with the `\n` of its last line deleted, its attributes
+/// with it, as a second device's delta can leave it.
+fn without_final_newline(document: LoroDocument) -> LoroDocument {
+    let mut document = document;
+    let length: usize = document
+        .lines()
+        .iter()
+        .map(|line| line.text.len() + 1)
+        .sum();
+    document.delete_text(length - 1..length).unwrap();
+    document.commit();
+    reopened(&document)
+}
+
+/// Whether every line of `note` ends in a `\n` of its own: each one
+/// mints a key, and a last line with none does not.
+fn every_line_has_its_newline(note: &Note) -> bool {
+    note.newline_keys.len() == note.lines.len()
 }
 
 /// Camping, whose text order is not its order: the view reads food
@@ -144,6 +177,54 @@ fn a_line_without_a_rank_sorts_right_after_the_line_before_it_in_text() {
     ]);
 
     assert_eq!(view(&session).0, strings(&["eggs", "oats", "milk", "jam"]));
+}
+
+#[test]
+fn showing_checkboxes_on_a_line_whose_newline_another_device_deleted_makes_it_an_item()
+ {
+    let mut devices = devices_with(&[plain("milk")]);
+    devices.phone.delete_line(0).unwrap();
+    devices.laptop.insert_text(4, "y").unwrap();
+    let merged = devices.sync();
+    assert_eq!(line_texts(&merged), ["y"]);
+    assert!(!every_line_has_its_newline(&merged));
+
+    devices.phone.show_checkboxes().unwrap();
+    let note = devices.sync();
+
+    assert!(every_line_has_its_newline(&note));
+    let line = &note.lines[0];
+    assert_eq!(line.key, Some(note.newline_keys[0]));
+    assert_eq!(line.parent, None);
+    assert!(line.rank.is_some());
+    assert_eq!(rows_of(&note), [row("y", false)]);
+}
+
+#[test]
+fn showing_checkboxes_makes_a_last_line_with_no_newline_an_item_below_ranked_ones()
+ {
+    let ranked_lines = with_own_keys(
+        document_with(&[
+            ranked("b", plain("milk")),
+            ranked("n", plain("eggs")),
+            plain("jam"),
+        ]),
+        &[0, 1],
+    );
+    let (mut session, _) = session_over(without_final_newline(ranked_lines));
+    let before = placements(&session);
+    assert!(!every_line_has_its_newline(&session.note()));
+
+    session.show_checkboxes().unwrap();
+
+    let note = session.note();
+    assert!(every_line_has_its_newline(&note));
+    assert_eq!(placements(&session)[..2], before[..2]);
+    let jam = &note.lines[2];
+    assert_eq!(jam.key, Some(note.newline_keys[2]));
+    assert_eq!(jam.parent, None);
+    assert!(jam.rank.as_deref() > Some("n"));
+    assert_eq!(view(&session).0, strings(&["milk", "eggs", "jam"]));
 }
 
 #[test]
@@ -742,6 +823,138 @@ fn outdenting_makes_a_nested_line_flat() {
     session.outdent(1).unwrap();
 
     assert!(!session.note().lines[1].is_nested());
+}
+
+#[test]
+fn outdenting_a_nested_row_whose_line_has_no_newline_makes_it_flat_with_a_key()
+{
+    let document = checklist_document_with(&[
+        plain("food"),
+        nested("bread"),
+        nested("salt"),
+    ]);
+    let (mut session, _) = session_over(without_final_newline(document));
+    assert_eq!(
+        rows(&session),
+        [row("food", false), row("bread", true), row("salt", true)]
+    );
+    assert!(!every_line_has_its_newline(&session.note()));
+
+    session.outdent(2).unwrap();
+
+    assert_eq!(
+        rows(&session),
+        [row("food", false), row("bread", true), row("salt", false)]
+    );
+    let note = session.note();
+    assert!(every_line_has_its_newline(&note));
+    assert_eq!(note.lines[2].key, Some(note.newline_keys[2]));
+}
+
+#[test]
+fn indenting_a_row_under_a_line_with_no_newline_places_it_under_that_lines_key()
+{
+    let document = checklist_document_with(&[
+        ranked("s", plain("tent")),
+        ranked("g", plain("food")),
+        plain("milk"),
+    ]);
+    let (mut session, _) = session_over(without_final_newline(document));
+    assert_eq!(
+        rows(&session),
+        [row("food", false), row("milk", false), row("tent", false)]
+    );
+    assert!(!every_line_has_its_newline(&session.note()));
+
+    session.indent(0).unwrap();
+
+    assert_eq!(
+        rows(&session),
+        [row("food", false), row("milk", false), row("tent", true)]
+    );
+    let note = session.note();
+    assert!(every_line_has_its_newline(&note));
+    assert_eq!(note.lines[2].key, Some(note.newline_keys[2]));
+    assert_eq!(note.lines[0].parent, note.lines[2].key);
+}
+
+type Operation<D> = fn(&mut D) -> Result<Edit, DocumentError>;
+
+/// The operations `operation` writes on a copy of `document`: through
+/// `LoroDocument`'s own batch, and through [`Recording`], which has no
+/// batch of its own and so makes each write as one call, as the trait's
+/// default does. Also whether the calls wrote a key.
+fn written_both_ways(
+    document: &LoroDocument,
+    through_batch: Operation<LoroDocument>,
+    call_by_call: Operation<Recording>,
+) -> (Vec<String>, Vec<String>, bool) {
+    let since = document.version();
+    let copy = || {
+        let stored = document.export_local().unwrap();
+        LoroDocument::from_local(AUTHOR, &stored).unwrap()
+    };
+    let mut batch = copy();
+    through_batch(&mut batch).unwrap();
+    let mut calls = Recording::over(copy());
+    call_by_call(&mut calls).unwrap();
+    let wrote_a_key = calls.written().iter().any(|(_, name)| *name == "key");
+    (
+        batch.operations_since(&since).unwrap(),
+        calls.inner.operations_since(&since).unwrap(),
+        wrote_a_key,
+    )
+}
+
+/// Where the line has its `\n`, minting its key writes what the two calls
+/// it stands for write: the key read, then the key written. One
+/// operation stands for each way in: through `key_of` (indent, outdent),
+/// on a line just inserted (add item, a return) and on the first line of
+/// an empty body.
+#[test]
+fn minting_a_key_on_a_line_with_its_newline_writes_what_the_calls_one_by_one_write()
+ {
+    let keyless = |lines: &[Line]| checklist_as_written(lines).into_document();
+    let flat =
+        keyless(&[ranked("b", plain("food")), ranked("n", plain("tent"))]);
+    let nested_row =
+        keyless(&[ranked("b", plain("food")), ranked("n", nested("bread"))]);
+    let empty = empty_document(true);
+    let cases: [(&str, &LoroDocument, Operation<_>, Operation<_>); 5] = [
+        (
+            "indent",
+            &flat,
+            |d| editor::indent(d, 1),
+            |d| editor::indent(d, 1),
+        ),
+        (
+            "outdent",
+            &nested_row,
+            |d| editor::outdent(d, 1),
+            |d| editor::outdent(d, 1),
+        ),
+        ("add item", &flat, editor::append_item, editor::append_item),
+        (
+            "return",
+            &flat,
+            |d| editor::split_line(d, 4),
+            |d| editor::split_line(d, 4),
+        ),
+        (
+            "first character",
+            &empty,
+            |d| editor::insert_text(d, 0, "a", &[]),
+            |d| editor::insert_text(d, 0, "a", &[]),
+        ),
+    ];
+
+    for (operation, document, through_batch, call_by_call) in cases {
+        let (batch, calls, wrote_a_key) =
+            written_both_ways(document, through_batch, call_by_call);
+
+        assert!(wrote_a_key, "{operation} minted no key");
+        assert_eq!(batch, calls, "{operation}");
+    }
 }
 
 // ---- the drag (D11, 4.2) --------------------------------------------------

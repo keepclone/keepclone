@@ -14,10 +14,12 @@
 //!
 //! **Positions.** A body position counts characters from the start of
 //! the body, `\n`s included. Every line ends in its own `\n`, so the
-//! body is empty or ends in `\n`; the caret stands at most before the
-//! final `\n`, at 0 in an empty body. Whole-line writes touch only their
-//! own lines: a line deleted takes its own `\n`, a line inserted after
-//! the last goes after the final `\n`.
+//! body is empty or ends in `\n`, except after a merge in which one
+//! device deleted the last line, `\n` included, while another typed into
+//! it: the next body write gives that line its `\n`. The caret stands at
+//! most before the final `\n`, at 0 in an empty body. Whole-line writes
+//! touch only their own lines: a line deleted takes its own `\n`, a line
+//! inserted after the last goes after the final `\n`.
 //!
 //! **The checklist's order is the keys' and ranks'** (D16, D19,
 //! [`crate::model::Order`]). While checkboxes show, every rule that needs
@@ -55,7 +57,7 @@ pub use text::{
 
 use std::ops::Range;
 
-use crate::document::{Document, DocumentError};
+use crate::document::{Document, DocumentError, LineWrite};
 use crate::model::{
     Key, Line, LineAttribute, Mark, Marks, MetaKey, MetaValue, Order, RichText,
 };
@@ -348,13 +350,18 @@ fn writable<D: Document>(document: &mut D) -> Result<Body, DocumentError> {
 }
 
 /// Gives `line` the key minted from its `\n`, and says which key.
+///
+/// Written as a batch of one, since a last line whose `\n` another
+/// device deleted has nothing to mint from until a write gives it one,
+/// and [`crate::LoroDocument`]'s batch writes that `\n` before it mints.
+/// Where the line has its `\n`, the batch makes the operations a read of
+/// the key and a write of it make.
 fn mint_key<D: Document>(
     document: &mut D,
     line: usize,
 ) -> Result<Key, DocumentError> {
-    let key = document.newline_key(line)?;
-    document.set_line_attribute(line, LineAttribute::Key(Some(key)))?;
-    Ok(key)
+    document.write_line_attributes(&[LineWrite::MintKey(line)])?;
+    document.newline_key(line)
 }
 
 /// The key `line` holds in `body`, minted and written if it holds none.

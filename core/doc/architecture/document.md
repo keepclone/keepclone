@@ -92,7 +92,10 @@ reads:
 ```
 
 **Every line ends in its own `\n`**, the last one included, so a body
-is either empty, with no lines, or ends in `\n`. A line's attributes
+is either empty, with no lines, or ends in `\n`. A merge in which one
+device deleted the last line, `\n` included, while another typed into
+it leaves a last line with none, until the next body write gives it
+one ("The checklist's order", a key). A line's attributes
 belong to the `\n` that ends it. A new note's body is `"\n"`: one empty
 line. An empty body is what removing the last item leaves (D12).
 
@@ -768,7 +771,11 @@ a key:         64 bits, minted from the identity of the line's own \n
                random source enters the crate. The tail of a split inside
                an item takes a key derived (splitmix64's finaliser) from
                the key of the \n the split inserted, since the item's key
-               may have been minted from the \n the tail now stands on
+               may have been minted from the \n the tail now stands on.
+               A last line with no \n (a merge leaves one: a device
+               deletes the line, \n included, while another types into
+               it) is given its \n before its key is minted from it, by
+               the show and by every operation that mints a key
 a placement:   {parent, rank}: the key of the line it is placed under, or
                none; a rank among the lines placed under the same parent
 the order:     model::Order::of(lines). Flat lines by (rank, text index);
@@ -904,8 +911,9 @@ show_checkboxes():         sets the register and, in the same commit,
                            key and a placement between its neighbours (so
                            a note that never showed them reads in text
                            order), and ties apart; no visible order
-                           changes. An empty body writes the register
-                           alone
+                           changes. A last line with no \n is given one
+                           and is an item like the others. An empty body
+                           writes the register alone
 hide_checkboxes(delete_checked):
                            one commit: with delete_checked the ticked
                            lines go first; the lines out of the order are
