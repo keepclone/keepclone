@@ -1649,4 +1649,235 @@ mod tests {
         assert!(pieces <= 20, "the session holds {pieces} pieces");
         assert_eq!(session.note(), account.stored_note(&id).unwrap().note());
     }
+
+    /// What each register write stores, spelled operation by operation
+    /// (`LoroDocument::operations_since`), without the line naming the
+    /// peers, which is random per account.
+    fn stored_by(
+        account: &mut Account<Offline, Fixed>,
+        id: &str,
+        write: impl FnOnce(&mut Account<Offline, Fixed>),
+    ) -> Vec<String> {
+        let before = account.stored_note(id).unwrap().version();
+        write(account);
+        let after = account.stored_note(id).unwrap();
+        after.operations_since(&before).unwrap().split_off(1)
+    }
+
+    fn set(
+        account: &mut Account<Offline, Fixed>,
+        id: &str,
+        key: MetaKey,
+        value: Option<MetaValue>,
+    ) {
+        account.set_note_meta(id, key, value).unwrap();
+    }
+
+    fn closed_note(account: &mut Account<Offline, Fixed>) -> String {
+        let id = account.create_note().unwrap();
+        account.close_note(&id).unwrap();
+        id
+    }
+
+    /// The line `operations_since` spells for the register write that
+    /// is change `counter` of a note on the account's own peer, written
+    /// at the fixed clock's second.
+    fn register(counter: u32, operation: &str) -> String {
+        let after = counter - 1;
+        format!(
+            "{counter}@0 lamport {counter} at 1700000000 after [{after}@0]: \
+             cid:root-meta:Map #{counter} {operation}"
+        )
+    }
+
+    fn rank(counter: u32, rank: &str) -> Vec<String> {
+        let value = format!("insert rank String(LoroStringValue({rank:?}))");
+        vec![register(counter, &value)]
+    }
+
+    /// What each write path stored at `b7fe18d6`, captured there before
+    /// the registers became typed fields: the claims below compare
+    /// against these lines.
+    #[test]
+    fn a_new_note_stores_its_body_then_its_creation_and_rank() {
+        let mut account = an_account();
+        let first = account.create_note().unwrap();
+        let empty = LoroDocument::blank(1).version();
+
+        let stored = account.stored_note(&first).unwrap();
+        let operations = stored.operations_since(&empty).unwrap().split_off(1);
+
+        let change = "0@0 lamport 0 at 1700000000 after []";
+        assert_eq!(
+            operations,
+            [
+                format!(
+                    "{change}: cid:root-body:Text #0 \
+                     Text(Insert {{ pos: 0, text: \"\\n\" }})"
+                ),
+                format!(
+                    "{change}: cid:root-meta:Map #1 \
+                     insert created_at I64(1700000000)"
+                ),
+                format!(
+                    "{change}: cid:root-meta:Map #2 \
+                     insert rank String(LoroStringValue(\"n\"))"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_flag_and_colour_write_stores_what_it_stored_before() {
+        let mut account = an_account();
+        let mut stored = Vec::new();
+        let writes = [
+            (MetaKey::Pinned, Some(MetaValue::Bool(true))),
+            (MetaKey::Pinned, Some(MetaValue::Bool(false))),
+            (MetaKey::Archived, Some(MetaValue::Bool(true))),
+            (MetaKey::Archived, Some(MetaValue::Bool(false))),
+            (MetaKey::Colour, Some(MetaValue::Text("#fff475".into()))),
+            (MetaKey::Colour, None),
+            (MetaKey::Colour, None),
+        ];
+        for open in [false, true] {
+            let id = closed_note(&mut account);
+            if open {
+                account.open_note(&id).unwrap();
+            }
+            for (key, value) in writes.clone() {
+                let id_now = id.clone();
+                stored.push(stored_by(&mut account, &id, |account| {
+                    set(account, &id_now, key, value);
+                }));
+            }
+        }
+
+        let one_note = vec![
+            vec![register(3, "insert pinned Bool(true)")],
+            vec![register(4, "insert pinned Bool(false)")],
+            vec![register(5, "insert archived Bool(true)")],
+            vec![register(6, "insert archived Bool(false)")],
+            vec![register(
+                7,
+                "insert colour String(LoroStringValue(\"#fff475\"))",
+            )],
+            vec![register(8, "Map(Delete { key: \"colour\" })")],
+            vec![],
+        ];
+        assert_eq!(stored, [one_note.clone(), one_note].concat());
+    }
+
+    #[test]
+    fn an_unpin_or_unarchive_of_a_note_never_pinned_or_archived() {
+        let mut account = an_account();
+        let mut stored = Vec::new();
+        for open in [false, true] {
+            for key in [MetaKey::Pinned, MetaKey::Archived] {
+                let id = closed_note(&mut account);
+                if open {
+                    account.open_note(&id).unwrap();
+                }
+                let id_now = id.clone();
+                stored.push(stored_by(&mut account, &id, |account| {
+                    set(account, &id_now, key, Some(MetaValue::Bool(false)));
+                }));
+            }
+        }
+
+        let unpin = vec![register(3, "insert pinned Bool(false)")];
+        let unarchive = vec![register(3, "insert archived Bool(false)")];
+        assert_eq!(
+            stored,
+            [unpin.clone(), unarchive.clone(), unpin, unarchive]
+        );
+    }
+
+    #[test]
+    fn a_trash_and_a_restore_store_what_they_stored_before() {
+        let mut account = an_account();
+        let id = closed_note(&mut account);
+        let stamp = Some(MetaValue::Integer(account.seconds()));
+        let mut stored = Vec::new();
+        for open in [false, true] {
+            if open {
+                account.open_note(&id).unwrap();
+            }
+            for value in [stamp.clone(), stamp.clone(), None, None] {
+                let id_now = id.clone();
+                stored.push(stored_by(&mut account, &id, |account| {
+                    set(account, &id_now, MetaKey::TrashedAt, value);
+                }));
+            }
+        }
+
+        let trash = |counter| {
+            vec![register(counter, "insert trashed_at I64(1700000000)")]
+        };
+        let restore = |counter| {
+            vec![register(counter, "Map(Delete { key: \"trashed_at\" })")]
+        };
+        let unchanged = Vec::new();
+        assert_eq!(
+            stored,
+            [
+                trash(3),
+                unchanged.clone(),
+                restore(4),
+                unchanged.clone(),
+                trash(5),
+                unchanged.clone(),
+                restore(6),
+                unchanged,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_move_between_ranked_notes_stores_what_it_stored_before() {
+        let mut account = an_account();
+        let lower = closed_note(&mut account);
+        let upper = closed_note(&mut account);
+        let moved = closed_note(&mut account);
+
+        let stored = stored_by(&mut account, &moved, |account| {
+            account
+                .move_note(&moved, Some(&upper), Some(&lower))
+                .unwrap();
+        });
+
+        assert_eq!(stored, rank(3, "k"));
+    }
+
+    #[test]
+    fn a_move_between_twins_stores_what_it_stored_before() {
+        let mut account = an_account();
+        let one = closed_note(&mut account);
+        let other = closed_note(&mut account);
+        let moved = closed_note(&mut account);
+        for twin in [&one, &other] {
+            let rank = Some(MetaValue::Text("p".to_owned()));
+            set(&mut account, twin, MetaKey::Rank, rank);
+        }
+        let first = one.clone().min(other.clone());
+        let second = one.max(other);
+        let versions: Vec<Vec<u8>> = [&first, &second, &moved]
+            .iter()
+            .map(|id| account.stored_note(id).unwrap().version())
+            .collect();
+
+        account
+            .move_note(&moved, Some(&first), Some(&second))
+            .unwrap();
+
+        let stored: Vec<Vec<String>> = [&first, &second, &moved]
+            .iter()
+            .zip(&versions)
+            .map(|(id, before)| {
+                let after = account.stored_note(id).unwrap();
+                after.operations_since(before).unwrap().split_off(1)
+            })
+            .collect();
+        assert_eq!(stored, [rank(4, "g"), rank(4, "u"), rank(3, "n")]);
+    }
 }
