@@ -127,6 +127,13 @@ a device reads it once per launch and refuses a picture over it before
 sealing it. A picture sealed before the number was lowered is refused with
 **413** on its upload, for good.
 
+That 413 reaches the phone however far over the cap the picture is. The
+server reads the rest of a refused picture and throws it away, up to
+500 MB, the highest cap, so the connection stays open until the phone
+has sent it all and read the answer. It does so whatever the cap is set
+to, and there is nothing to set for it
+(`server.tomcat.max-swallow-size`, set once in `application.yml`).
+
 A reverse proxy in front has to let a body over the cap through,
 whatever the cap is set to: raise its body limit with the cap, with
 room to spare (for nginx, `client_max_body_size` in the sample above).

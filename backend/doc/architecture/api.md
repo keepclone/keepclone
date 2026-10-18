@@ -317,11 +317,16 @@ way.
 is read one byte past the configured maximum and refused there with **413**
 `blob_too_large`, so a client that sends a wrong length or a chunked body
 with none is refused all the same and nothing is stored. `Content-Length` is
-only the cheap first refusal. `server.tomcat.max-swallow-size` is raised to
-clear the cap for a related reason: past it Tomcat aborts the connection
-rather than swallowing a body the application declined to read, and a refusal
-that reaches the client as a reset looks like a network failure and is
-retried forever.
+only the cheap first refusal. `server.tomcat.max-swallow-size` is raised for
+a related reason: past it Tomcat aborts the connection rather than
+swallowing a body the application declined to read, and a refusal that
+reaches the client as a reset looks like a network failure and is retried
+forever. It is set to the highest cap the server accepts, 500 MiB, and not
+to the cap in force: the refused body is a picture sealed under an earlier,
+higher cap, so its size is bounded by the highest cap ever set. The
+operator sets nothing for it. `TooLargeOverASocketTest` fails if it drops
+below that ceiling, and drives a real port, where a client that sends the
+whole body before reading gets the 413.
 
 **The blob cap is published, because its refusal is permanent.**
 `GET /server/info` carries it as `max_blob_bytes`, in bytes of the sealed

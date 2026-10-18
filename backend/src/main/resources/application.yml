@@ -24,11 +24,16 @@ server:
     # instead, which reaches the client as a reset rather than as the JSON
     # refusal it needs -- and a refusal a client cannot parse looks like a
     # network failure and gets retried forever. An oversized attachment is
-    # refused before its body is read, so this has to clear
-    # keepclone.attachment.max-blob-size with room for the framing. Not
-    # unlimited: swallowing whatever a client cares to send is the cost this
-    # bound exists to cap.
-    max-swallow-size: 11MB
+    # refused before its body is read, so this has to clear the largest
+    # picture a device can still be sending. That is bounded by the highest
+    # cap the server ever ran with, not by today's: a picture sealed under
+    # an earlier, higher cap is the one refused. So it is the highest cap
+    # keepclone.attachment.max-blob-size accepts, 500MB, whatever the cap is
+    # set to, and the operator sets nothing for it. Not unlimited:
+    # swallowing whatever a client cares to send is the cost this bound
+    # exists to cap. TooLargeOverASocketTest fails if it falls below the
+    # ceiling or is made unlimited.
+    max-swallow-size: 500MB
 
 management:
   endpoints:
