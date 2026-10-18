@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:keepclone/core/core_bindings.dart'
     show
+        CoreEvent,
+        CoreEvent_LabelsChanged,
         Failure,
         Failure_AccountFull,
         Failure_AccountNotOpen,
@@ -147,6 +149,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// a later ask has overtaken it.
   var _asks = 0;
 
+  /// Follows the core's events for `LabelsChanged`, which re-asks the
+  /// `#` picker's token; the note's own events are the editor's.
+  late final StreamSubscription<CoreEvent> _events;
+
   /// The label sheet is being read or is open: a second tap while the
   /// read is out would open a second sheet.
   var _labelling = false;
@@ -188,6 +194,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _bodyFocus.addListener(_bodyChanged);
     _editor.body.addListener(_bodyChanged);
     _editor.addListener(_rowsChanged);
+    _events = widget.core.events.listen(_heard);
     unawaited(_open());
   }
 
@@ -204,7 +211,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     // `_editor.dispose` sets — for a new note with no words, after it
     // has read the note — so nothing here has to wait for it. The way
     // out's listener goes first: this context reaches no focus scope.
+    // The events go before the focus nodes, which a re-ask reads.
     _editor.removeListener(_followTheWayOut);
+    unawaited(_events.cancel());
     unawaited(_editor.leave());
     _titleFocus.dispose();
     _bodyFocus.dispose();
@@ -455,9 +464,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   /// The core is asked which labels a token matches each time the token
-  /// under the caret changes, and not before a `#` is there, so a note
-  /// nobody labels costs no round trip. The match is the core's: it
-  /// folds accents, and a fold here would be a second one.
+  /// under the caret changes, and each time the labels move
+  /// ([_labelsMoved]), and not before a `#` is there, so a note nobody
+  /// labels costs no round trip. The match is the core's: it folds
+  /// accents, and a fold here would be a second one.
   void _bodyChanged() {
     _redraw();
     _askWhenTheTokenChanged();
@@ -616,11 +626,22 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     }
   }
 
+  void _heard(CoreEvent event) {
+    if (event is CoreEvent_LabelsChanged) _labelsMoved();
+  }
+
+  /// A label renamed, trashed or made — on another device, on the labels
+  /// screen, or by this picker — leaves the `#` picker's rows out of
+  /// date. The event says nothing of what moved, so the token under the
+  /// caret is asked again as a keystroke would ask it.
+  void _labelsMoved() => unawaited(_reaskForTheToken());
+
   /// A label made in the sheet or by a create is one the `#` picker's
-  /// rows do not hold, and a `#token` may already be under the caret
-  /// waiting for it: the core is asked again at once about the token
-  /// under the caret now, not on the next keystroke — or, with the
-  /// focus still in the sheet, as soon as the body takes it back.
+  /// rows do not hold, and one moved anywhere may be drawn as it was: the
+  /// core is asked again at once about the token under the caret now,
+  /// not on the next keystroke — or, with the focus still in the sheet,
+  /// as soon as the body takes it back. With no token there, the token
+  /// asked is forgotten, so the next `#` on it asks afresh.
   Future<void> _reaskForTheToken() async {
     _askedFor = null;
     final token = _underCaret?.hashtag.token;

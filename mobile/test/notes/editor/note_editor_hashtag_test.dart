@@ -35,6 +35,7 @@ const _groceries = Label(
   trashed: false,
   aliases: [],
 );
+const _wood = Label(id: 'l-wood', name: 'Wood', trashed: false, aliases: []);
 
 /// The titles of the picker's rows, top to bottom.
 List<String> _rows(WidgetTester tester) => [
@@ -503,7 +504,148 @@ void main() {
       check(_rowTexts(tester)).deepEquals(['milk #gym']);
     });
   });
+
+  group('when the labels change while the picker is open', () {
+    testWidgets('a label renamed elsewhere shows its new name with no '
+        'keystroke', (tester) async {
+      final account = _Account(onFile: [_work]);
+      await _pump(tester, account);
+      await _typeInTheBody(tester, account, 'milk #wo');
+
+      account.labelsChangedElsewhere([_renamed('Workout')]);
+      await tester.pumpAndSettle();
+
+      check(_rows(tester)).deepEquals(['Create "wo"', 'Workout']);
+    });
+
+    testWidgets('a label renamed to a name the token no longer matches '
+        'leaves the rows', (tester) async {
+      final account = _Account(onFile: [_work, _groceries]);
+      await _pump(tester, account);
+      await _typeInTheBody(tester, account, 'milk #o');
+
+      account.labelsChangedElsewhere([_renamed('Gym'), _groceries]);
+      await tester.pumpAndSettle();
+
+      check(_rows(tester)).deepEquals(['Create "o"', 'Groceries']);
+    });
+
+    testWidgets('a label trashed elsewhere leaves the rows', (tester) async {
+      final account = _Account(onFile: [_work]);
+      await _pump(tester, account);
+      await _typeInTheBody(tester, account, 'milk #wo');
+
+      account.labelsChangedElsewhere([_trashed(_work)]);
+      await tester.pumpAndSettle();
+
+      check(_rows(tester)).deepEquals(['Create "wo"']);
+    });
+
+    testWidgets('a label made elsewhere that matches the token joins the '
+        'rows', (tester) async {
+      final account = _Account(onFile: [_work]);
+      await _pump(tester, account);
+      await _typeInTheBody(tester, account, 'milk #wo');
+
+      account.labelsChangedElsewhere([_wood, _work]);
+      await tester.pumpAndSettle();
+
+      check(_rows(tester)).deepEquals(['Create "wo"', 'Wood', 'Work']);
+    });
+
+    testWidgets('a label renamed elsewhere shows its new name under a '
+        'token in a checklist item', (tester) async {
+      final account = _Account(onFile: [_work])
+        ..items = [_item('a', 'milk'), _item('b', 'eggs')];
+      await _pump(tester, account);
+      await _typeInRow(tester, account, 'b', 'eggs #wo');
+
+      account.labelsChangedElsewhere([_renamed('Workout')]);
+      await tester.pumpAndSettle();
+
+      check(_rows(tester)).deepEquals(['Create "wo"', 'Workout']);
+    });
+
+    testWidgets('an answer to an ask made before the labels changed is '
+        'never drawn once they have', (tester) async {
+      final account = _Account(onFile: [_work]);
+      final core = WithholdingCore(
+        account.client,
+        withholds: (command) => command is Command_LabelsMatching,
+      );
+      await _pumpOver(tester, account, core);
+      await _typeInTheBody(tester, account, 'milk #wo');
+      account.labelsChangedElsewhere([_renamed('Workout')]);
+      await tester.pumpAndSettle();
+
+      core.releaseOldest();
+      await tester.pumpAndSettle();
+      final beforeTheLast = _rows(tester);
+      core.release();
+      await tester.pumpAndSettle();
+
+      check(core.holding).equals(0);
+      check(beforeTheLast).deepEquals(['Create "wo"']);
+      check(_rows(tester)).deepEquals(['Create "wo"', 'Workout']);
+    });
+
+    testWidgets('with no token under the caret the core is asked '
+        'nothing', (tester) async {
+      final account = _Account(onFile: [_work]);
+      await _pump(tester, account);
+      await _typeInTheBody(tester, account, 'milk #wo');
+      await _typeInTheBody(tester, account, 'milk eggs');
+      final from = account.client.commands.length;
+
+      account.labelsChangedElsewhere([_renamed('Workout')]);
+      await tester.pumpAndSettle();
+
+      check(_asked(account.client, from: from)).isEmpty();
+    });
+
+    testWidgets('a token asked before the labels changed is asked afresh '
+        'when it is under the caret again', (tester) async {
+      final account = _Account(onFile: [_work]);
+      await _pump(tester, account);
+      await _typeInTheBody(tester, account, 'milk #wo');
+      await _typeInTheBody(tester, account, 'milk ');
+      account.labelsChangedElsewhere([_renamed('Workout')]);
+      await tester.pumpAndSettle();
+      final from = account.client.commands.length;
+
+      await _typeInTheBody(tester, account, 'milk #wo');
+
+      check(_asked(account.client, from: from)).deepEquals(['wo']);
+      check(_rows(tester)).deepEquals(['Create "wo"', 'Workout']);
+    });
+
+    testWidgets('a change after the editor has closed asks nothing and '
+        'throws nothing: nothing of the editor listens any more', (
+      tester,
+    ) async {
+      final account = _Account(onFile: [_work]);
+      await _pump(tester, account);
+      await _typeInTheBody(tester, account, 'milk #wo');
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      final from = account.client.commands.length;
+
+      account.labelsChangedElsewhere([_renamed('Workout')]);
+      await tester.pumpAndSettle();
+
+      check(_asked(account.client, from: from)).isEmpty();
+      check(tester.takeException()).isNull();
+      check(account.client.hasListeners).isFalse();
+    });
+  });
 }
+
+/// [_work] as it reads once renamed to [name] elsewhere: the same id.
+Label _renamed(String name) =>
+    Label(id: _work.id, name: name, trashed: false, aliases: const []);
+
+Label _trashed(Label label) =>
+    Label(id: label.id, name: label.name, trashed: true, aliases: const []);
 
 Future<void> _pump(WidgetTester tester, _Account account) => CoreHarness(
   core: account.client,
@@ -584,7 +726,10 @@ final class _Account {
   }
 
   late final FakeCoreClient client;
-  final List<Label> onFile;
+
+  /// The account's labels, as `LabelsMatching` filters them; a test
+  /// changes them through [labelsChangedElsewhere].
+  List<Label> onFile;
 
   /// What `LabelsMatching` answers for a query, where a test says: the
   /// core's fold, written out for the accented names it is about. Any
@@ -632,6 +777,13 @@ final class _Account {
   void editElsewhere(String text) {
     body = text;
     client.raise(_remoteChange);
+  }
+
+  /// What a pass that pulled another device's labels raises, or the
+  /// labels screen writing them: no payload, only that they moved.
+  void labelsChangedElsewhere(List<Label> next) {
+    onFile = next;
+    client.raise(const CoreEvent.labelsChanged());
   }
 
   static const _remoteChange = CoreEvent.noteChanged(

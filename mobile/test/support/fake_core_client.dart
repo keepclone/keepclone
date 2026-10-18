@@ -211,6 +211,11 @@ final class FakeCoreClient implements CoreClient {
   /// An event nobody asked for: a pass landing, another device's edit.
   void raise(CoreEvent event) => _raised.add(event);
 
+  /// Whether anything still listens to [events]: false once every
+  /// screen that listened has cancelled, which is how a test sees a
+  /// subscription that outlived its screen.
+  bool get hasListeners => _raised.hasListener;
+
   Command get lastCommand => commands.last;
 
   Future<void> close() => _raised.close();

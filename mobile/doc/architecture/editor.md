@@ -2014,6 +2014,12 @@ asked:     each time the token under the caret changes, the body
            taking the focus back and the focus moving to another row
            included; nothing before a `#` is under the caret, and a
            bare `#` asks for every label
+re-asked:  on each `LabelsChanged` — a pass, the labels screen, this
+           picker's own create — about the token under the caret now;
+           with none there, nothing is asked and the token asked is
+           forgotten, so the next `#` on it asks afresh. The screen
+           hears the event, not the session: the picker's state is the
+           screen's
 drawn:     the answer as given, in its order, under the Create row,
            which is drawn from the token alone and waits for nothing
 while out: the rows last drawn stay; an answer a later ask overtook
