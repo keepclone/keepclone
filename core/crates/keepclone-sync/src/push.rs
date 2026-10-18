@@ -20,9 +20,11 @@ use crate::wire::{
 
 /// How often a full account's storage is read by the passes the
 /// schedule makes due: often enough to notice room made on another
-/// device, and no push of what cannot fit on every pass. A person's
-/// *Sync now* makes the read due at once
-/// ([`SyncEngine::read_storage_on_next_push`]).
+/// device, and no push of what cannot fit on every pass. Two things make
+/// the read due at once ([`SyncEngine::read_storage_on_next_push`]): a
+/// person's *Sync now*, and a delete of this device's that the server
+/// took — a note's or a picture's — whose room the same pass's push then
+/// uses.
 pub const READ_WHILE_FULL_EVERY_MILLIS: i64 = 60_000;
 
 /// Which batch a push is: the pass's own, or the one a checkpoint refused
@@ -368,15 +370,19 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// Makes a full account's storage read due on the next push, whatever
-    /// the floor says: a person asked whether room freed elsewhere has
-    /// come, and waiting up to a minute would answer no when it has.
+    /// the floor says. Two callers: a person's *Sync now*, who asked
+    /// whether room freed elsewhere has come; and a delete this device
+    /// sent that the server took (`blob_delete_answered`,
+    /// `record_delete_answered`), which freed room here. Waiting up to a
+    /// minute would answer no when there is room.
     ///
     /// It forgets when the storage was last read and nothing else, so it
     /// serves a record pass in flight that has not pushed yet as well as
-    /// the next one; the figure is judged as any other read's. On an
-    /// account that is not full it changes nothing a push does: only a
-    /// full account's push reads, and the refusal that makes it full
-    /// reads its baseline at once.
+    /// the next one; the figure is judged as any other read's. However
+    /// many deletes a pass makes, its push reads once. On an account that
+    /// is not full it changes nothing a push does: only a full account's
+    /// push reads, and both ways into the full state — a push's
+    /// `account_full`, an upload's 507 — read their baseline at once.
     pub fn read_storage_on_next_push(&mut self) {
         self.last_storage_read = None;
     }

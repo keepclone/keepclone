@@ -713,6 +713,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// address it never held alike, so anything that is not a reason to
     /// end the pass settles the debt: a delete kept forever would be
     /// sent on every pass for the life of the device.
+    ///
+    /// **A 204 makes a full account's storage read due**
+    /// ([`SyncEngine::read_storage_on_next_push`]): the deletes run before
+    /// the push, so the room it freed is used by this pass's push rather
+    /// than after the minute's floor. Any other answer that settles the
+    /// debt deleted nothing in this call, and brings nothing forward.
     pub(crate) fn blob_delete_answered(
         &mut self,
         plan: RecordPlan,
@@ -721,17 +727,21 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         then: AfterBlobDeletes,
         answer: Answer,
     ) -> Result<RecordStep, SyncError> {
-        match self.blob_answer(answer)? {
+        let freed = match self.blob_answer(answer)? {
             BlobExchange::Ended(ended) => return Ok(RecordStep::Ended(ended)),
             // The 204 came and its empty body did not: whether the
             // account took the delete is unknown, so it stays owed.
             BlobExchange::BodyLost => {
                 return Ok(RecordStep::Ended(PassOutcome::Unreachable));
             }
-            _ => {}
-        }
+            BlobExchange::Answered(_) => true,
+            _ => false,
+        };
         self.storage
             .transaction(|db| blobs::settle_delete(db, address))?;
+        if freed {
+            self.read_storage_on_next_push();
+        }
         self.next_blob_delete(plan, rest, then)
     }
 

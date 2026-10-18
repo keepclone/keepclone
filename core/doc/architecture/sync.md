@@ -193,10 +193,12 @@ SD  sync_pass
  2 send blob deletes  DELETE /attachment/blobs/{address} for each address
                       this device owes; first, so on a full account the
                       room a delete frees is free before the edit's
-                      version asks for it (ADR-0014 §5)
+                      version asks for it (ADR-0014 §5); a 204 makes a
+                      full account's storage read due (step 10)
  3 send deletes       DELETE /sync/records/{id}?applied_seq=n for each
                       record deleted here; taken, it is forgotten and its
-                      pictures' deletes are owed, and sent at once;
+                      pictures' deletes are owed, and sent at once; a 200
+                      makes a full account's storage read due (step 10);
                       refused record_changed, it owes a fetch (step 5)
                       ([below](#a-notes-delete-is-stored-state-not-a-step-of-the-pass))
  4 pull to drain      page by page; each page's effects and the cursor in
@@ -317,7 +319,8 @@ network waits too. The re-seal after a behind checkpoint names only
 the records the push's refusals named. A full account's fold runs in
 an ordinary sync's step and seals every record with rows queued, so it
 still grows with what is queued; it runs only on a full account, at
-most once a minute (`READ_WHILE_FULL_EVERY_MILLIS`).
+most once a minute (`READ_WHILE_FULL_EVERY_MILLIS`) or after a *Sync
+now* or a delete the server took made the read due.
 
 **The uploads and the downloads are not in it.** They run in
 `transfer_pass`, beside this one and never inside it (ADR-0014 §7), and
@@ -358,12 +361,28 @@ state; a read that answers no figure changes nothing.
 `READ_WHILE_FULL_EVERY_MILLIS` (a minute) has passed since the last
 read, the refusal's baseline and a transfer's 507 read included — a due
 pass inside that minute reads nothing and pushes nothing at all,
-checkpoints included. A person's *Sync now* (`Command::SyncNow`) calls
-`read_storage_on_next_push`, which forgets when the storage was last
-read, so the next push reads whatever the floor says: the running
-pass's when it has not pushed yet, else the next pass's. Only the time
-is forgotten; the baseline and the judgment stay, so a tap never ends
-the full state itself, and one on an account that is not full changes
+checkpoints included. Two things call `read_storage_on_next_push`,
+which forgets when the storage was last read, so the next push reads
+whatever the floor says: the running pass's when it has not pushed
+yet, else the next pass's.
+
+- A person's *Sync now* (`Command::SyncNow`): room may have been freed
+  on another device.
+- A delete of this device's that the server answered 2xx: a record's
+  200, `purged_count` 0 included — a retry whose first answer was lost,
+  and nothing has read since that first try freed the room — and a
+  blob's 204. Emptying the trash, Delete forever, the seven-day sweep
+  and a picture's removal all end in one. The deletes run before the
+  pull, so the same pass's push uses the room; a pass that ends before
+  its push leaves the read due for the next. A refused delete freed
+  nothing and brings nothing forward. A checkpoint the fold stored does
+  not count: the fold runs only after a read that found no room, and
+  counting it would read and fold again on every pass while the person
+  types.
+
+Only the time is forgotten; the baseline and the judgment stay, so
+neither ends the full state itself, a pass reads once however many
+deletes it sent, and either on an account that is not full changes
 nothing a push does.
 
 **How a status is classified** is `src/http.rs`: 2xx answered; 426

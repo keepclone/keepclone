@@ -35,8 +35,10 @@
 //! to the address the client names, refused when the bytes hash to
 //! something else, 201 the first time and 200 for a repeat; a `GET` of
 //! those bytes back; and a `DELETE` that answers 204 whatever it finds
-//! and leaves a marker holding no bytes. A deleted address is 410 on
-//! both a download and an upload. Its uploads alone can be made to fail
+//! and leaves a marker holding no bytes — or, when a test asks, answers
+//! every delete with another status and deletes nothing. A deleted
+//! address is 410 on both a download and an upload. Its uploads alone
+//! can be made to fail
 //! — a status, no route, or a body lost after the headers — while every
 //! other call is answered: a proxy that fails a large `PUT` and serves a
 //! `GET`. A proxy with a body limit of its own can stand in front of the
@@ -134,6 +136,8 @@ struct State {
     status: Option<u16>,
     push_status: Option<u16>,
     storage_read_status: Option<u16>,
+    /// Every blob `DELETE` is answered with this, and deletes nothing.
+    blob_delete_status: Option<u16>,
     lose_next_push_answer: bool,
     /// The next record delete is carried out and its answer never
     /// arrives.
@@ -517,6 +521,12 @@ impl FakeServer {
         self.0.borrow_mut().storage_read_status = status;
     }
 
+    /// Every picture's delete, and nothing else, is answered with
+    /// `status` until `None`, and deletes nothing.
+    pub fn answer_blob_deletes_with(&self, status: Option<u16>) {
+        self.0.borrow_mut().blob_delete_status = status;
+    }
+
     /// The next push is stored and its answer never arrives: the status
     /// came and the body did not. Not a 5xx, which says the push was not
     /// stored (`push.rs`).
@@ -580,6 +590,9 @@ impl FakeServer {
         self.0.borrow_mut().limit_bytes = limit;
     }
 
+    /// The bytes of the log's rows alone. The account's limit and its
+    /// storage figure also count the pictures' bytes, so a limit set to
+    /// this on an account holding a picture is already past.
     pub fn total_bytes(&self) -> i64 {
         self.0.borrow().log.iter().map(StoredRow::bytes).sum()
     }
@@ -747,6 +760,12 @@ impl Http for FakeServer {
         }
         if let Some(status) = state.storage_read_status
             && path == "/account/storage"
+        {
+            return Ok(answer(status, json!({"error": "injected"})));
+        }
+        if let Some(status) = state.blob_delete_status
+            && request.method == Method::Delete
+            && path.starts_with(BLOBS)
         {
             return Ok(answer(status, json!({"error": "injected"})));
         }

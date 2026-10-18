@@ -1,22 +1,25 @@
 //! A full account through the application API: when its storage is
-//! read, and what a person's *Sync now* changes about that.
+//! read, and what a person's *Sync now* or room freed on this device
+//! changes about that.
 //!
 //! While the account is full the push reads the storage at most once
 //! a minute (`READ_WHILE_FULL_EVERY_MILLIS`); `SyncNow` makes the read
-//! due on the pass it asks for, and the judgment of the figure is the
-//! engine's as it always was (ADR-0028 §3).
+//! due on the pass it asks for, and so does a delete of this device's
+//! that the server took — emptying the trash, say — on the pass that
+//! sent it. The judgment of the figure is the engine's as it always was
+//! (ADR-0028 §3).
 #![allow(clippy::unwrap_used)]
 
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
 use keepclone_core::application::{
-    AccountState, Command, CoreEvent, LifecycleEvent, Reply,
+    AccountState, Command, CoreEvent, LifecycleEvent, PassOutcome, Reply,
 };
 use keepclone_sync::Method;
 use two_devices::{
     CADENCE, Shell, TwoDevices, block_on, create_note, ended, lifecycle,
-    record_outcome, send_as, status, sync, sync_as,
+    record_outcome, send, send_as, status, sync, sync_as,
 };
 
 /// How long before the tap the full account's storage was last read:
@@ -143,6 +146,51 @@ fn a_tap_joining_a_pass_before_its_push_is_served_by_that_pass() {
     assert!(shell.take_call().is_none());
     assert_eq!(storage_reads(&devices), 2);
     assert_eq!(status(&mut shell).account_state, AccountState::Ok);
+}
+
+/// A device with a note in its trash, stored on the account; the account
+/// then refused a new note for want of room, its baseline read back
+/// [`SINCE_THE_LAST_READ`] ago. Answers the shell and the trashed note.
+fn full_with_a_note_in_the_trash(devices: &TwoDevices) -> (Shell, String) {
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    let trashed = create_note(&mut shell);
+    let trash = Command::Trash {
+        note_id: trashed.clone(),
+    };
+    assert_eq!(send(&mut shell, trash), Reply::Done);
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    let stored = devices.server.total_bytes();
+    devices.server.set_limit_bytes(Some(stored));
+    create_note(&mut shell);
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    assert_eq!(status(&mut shell).account_state, AccountState::Full);
+    assert_eq!(storage_reads(devices), 1);
+    devices.clock.advance(SINCE_THE_LAST_READ);
+    (shell, trashed)
+}
+
+#[test]
+fn emptying_the_trash_on_a_full_account_sends_what_waited_on_the_next_pass() {
+    let devices = TwoDevices::new();
+    let (mut shell, trashed) = full_with_a_note_in_the_trash(&devices);
+    let now = devices.clock.millis();
+
+    let emptied = send(&mut shell, Command::EmptyTrash);
+    let (_, events) = sync_as(&mut shell, 7);
+
+    let applied = vec![trashed];
+    let refused = vec![];
+    assert_eq!(emptied, Reply::ActedOnNotes { applied, refused });
+    assert_eq!(record_outcome(&events), PassOutcome::Completed);
+    assert_eq!(storage_reads(&devices), 2);
+    let answer = status(&mut shell);
+    assert_eq!(answer.account_state, AccountState::Ok);
+    assert_eq!(answer.queued, 0);
+    assert!(answer.notes_waiting_for_room.is_empty());
+    assert_eq!(devices.clock.millis(), now);
 }
 
 /// Every request one pass sends, on an account with room, after the same

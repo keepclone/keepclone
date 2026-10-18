@@ -61,7 +61,9 @@ core ends each picture's wait and makes a transfer due at once, and the
 schedule read after the tap names it, so the clock sends `TransferPass`
 through the same guard with no code of its own for it. Coming back to
 the front sends `SyncPass`, as a due pass does: a full account's storage
-is read on the core's once-a-minute floor, and no picture's wait ends.
+is read on the core's once-a-minute floor — unless the pass sends a
+delete the server takes, such as an emptied trash's, which makes the
+read due at once in the core — and no picture's wait ends.
 
 `Schedule` carries four absolute instants and no duration:
 `next_pass_at`, `next_transfer_at`, `next_status_change_at` and

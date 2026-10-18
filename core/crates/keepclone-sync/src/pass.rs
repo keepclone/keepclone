@@ -71,7 +71,10 @@
 //!
 //! **The blob deletes go first**, before the pull and the push: on a
 //! full account the room a delete frees has to be free before the
-//! edit's version asks for it (ADR-0014 §5). Uploads and downloads are
+//! edit's version asks for it (ADR-0014 §5). A delete of a picture or a
+//! record that the server took makes a full account's storage read due,
+//! so step 10 of the same pass reads it and finds that room rather than
+//! waiting out the minute (`push.rs`). Uploads and downloads are
 //! not here at all — they run in `transfer.rs`, outside the record
 //! flush (§7). A note deleted here keeps its pictures' deletes back
 //! until the server has taken the note's own (`blobs.rs`).
@@ -721,6 +724,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// pictures' deletes are owed. `record_changed` leaves the record
     /// owing a fetch, which step 5 sends; the delete is never sent again
     /// as it was.
+    ///
+    /// **A 200 makes a full account's storage read due**
+    /// ([`SyncEngine::read_storage_on_next_push`]), "nothing left"
+    /// included: that is a retry whose first try freed the room, and
+    /// nothing has read since. The answer decides, not the row here — a
+    /// 200 for a record no longer deleted here still freed room on the
+    /// account. A refusal deleted nothing, and brings nothing forward.
     fn record_delete_answered(
         &mut self,
         plan: RecordPlan,
@@ -733,7 +743,10 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             Exchange::LogRestarted { log_id } => {
                 return self.log_restarted(plan, &log_id);
             }
-            Exchange::Answered(_) => false,
+            Exchange::Answered(_) => {
+                self.read_storage_on_next_push();
+                false
+            }
             Exchange::Refused(refusal) => {
                 refusal.code().as_deref() == Some(RECORD_CHANGED)
             }
