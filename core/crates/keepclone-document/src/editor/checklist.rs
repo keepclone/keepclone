@@ -9,8 +9,8 @@
 
 use super::ranks::{place, spread};
 use super::{
-    Body, Edit, delete_lines, finish, give_attributes, insert_lines, key_of,
-    mint_key, place_line,
+    Body, Edit, attribute_writes, delete_lines, finish, insert_line_at,
+    insert_lines, key_of, mint_key, place_line,
 };
 use crate::document::{Document, DocumentError, LineWrite};
 use crate::model::{Key, Line, LineAttribute, MetaKey, MetaValue};
@@ -120,14 +120,62 @@ pub fn hide_checkboxes<D: Document>(
         changed |= delete_where(document, |line| line.checked)?;
     }
     changed |= move_into_order(document)?;
-    for (index, line) in document.lines().into_iter().enumerate() {
-        changed |= give_attributes(document, index, &text_mode(line))?;
-    }
+    changed |= clear_the_mode(document)?;
     if Body::shows_checkboxes(document) {
         document.set_meta(MetaKey::ShowCheckboxes, MetaValue::Bool(false))?;
         changed = true;
     }
     Ok(finish(document, changed))
+}
+
+/// Writes every tick, key and placement a line holds back to the
+/// default, in one batch decided from one read of the body, line by line
+/// in text order. Says whether it wrote.
+///
+/// **Then it reads again, and clears what that read still finds, until a
+/// read finds nothing.** A line-attribute write can hand the line's old
+/// value to another line: after a return typed on another device beside
+/// a ticked line, the tick's mark spans both `\n`s, and rewriting the
+/// tick leaves the other `\n` alone in the old range, which then reads
+/// as ticked (`core/doc/architecture/document.md`, "A line attribute is
+/// a mark on its `\n` that names that `\n`"). One read cannot see that.
+/// On a body no such race touched, the second read finds nothing.
+///
+/// It ends: each write gives one line's attribute a mark of its own,
+/// which that line reads from then on, so every pass after the first
+/// writes attributes no pass wrote before. A pass more than there are
+/// line attributes to write is a defect, and is refused.
+fn clear_the_mode<D: Document>(
+    document: &mut D,
+) -> Result<bool, DocumentError> {
+    let mut changed = false;
+    let mut passes = 0;
+    loop {
+        let body = Body::read(document);
+        let writes = mode_writes(&body);
+        if writes.is_empty() {
+            return Ok(changed);
+        }
+        passes += 1;
+        if passes > 3 * body.lines.len() + 1 {
+            return Err(DocumentError::Refused(
+                "hiding checkboxes did not clear the lines".to_owned(),
+            ));
+        }
+        document.write_line_attributes(&writes)?;
+        changed = true;
+    }
+}
+
+/// The writes that take every line of `body` to [`text_mode`].
+fn mode_writes(body: &Body) -> Vec<LineWrite> {
+    body.lines
+        .iter()
+        .enumerate()
+        .flat_map(|(index, line)| {
+            attribute_writes(index, line, &text_mode(line.clone()))
+        })
+        .collect()
 }
 
 /// A line as it stands with checkboxes hidden: its text and heading.
@@ -144,20 +192,34 @@ fn text_mode(line: Line) -> Line {
 /// Cuts and reinserts the lines that stand out of the order, so the text
 /// reads in it; the longest run already in order stays where it is.
 /// Says whether it moved a line.
+///
+/// Every line's content and every position come from one read of the
+/// body: a whole line cut, or inserted at a line's start, changes no
+/// other line's text, so the read stays true of every line but the one
+/// moved, and the positions are kept in step with each cut and insert.
+/// A moved line with a heading takes one read more, to write it.
 fn move_into_order<D: Document>(
     document: &mut D,
 ) -> Result<bool, DocumentError> {
     let body = Body::read(document);
     let order = body.order().to_vec();
     let stays = longest_ascending(&order);
+    let lengths: Vec<usize> =
+        body.lines.iter().map(|line| line.text.len() + 1).collect();
+    let length = |line: usize| lengths[line];
+    let start = |text: &[usize], index: usize| -> usize {
+        text[..index].iter().map(|line| length(*line)).sum()
+    };
     let mut text: Vec<usize> = (0..order.len()).collect();
     for (at, line) in order.iter().enumerate() {
         if stays[at] {
             continue;
         }
         let from = text.iter().position(|l| l == line).unwrap_or(at);
-        let content = text_mode(document.lines()[from].clone());
-        delete_lines(document, &[from])?;
+        let moved = text[from];
+        let content = text_mode(body.lines[moved].clone());
+        let cut = start(&text, from);
+        document.delete_text(cut..cut + length(moved))?;
         text.remove(from);
         let to = match at.checked_sub(1) {
             Some(previous) => {
@@ -168,7 +230,7 @@ fn move_into_order<D: Document>(
             }
             None => 0,
         };
-        insert_lines(document, to, &[content])?;
+        insert_line_at(document, start(&text, to), to, &content)?;
         text.insert(to, *line);
     }
     Ok(stays.iter().any(|stays| !stays))
@@ -270,19 +332,20 @@ pub fn untick_items_holding_unticked_rows<D: Document>(
     Ok(changed)
 }
 
-/// Unticks every ticked line where it stands.
+/// Unticks every ticked line where it stands, in one batch decided from
+/// one read of the body.
 pub fn uncheck_all<D: Document>(
     document: &mut D,
 ) -> Result<Edit, DocumentError> {
-    let mut changed = false;
-    for (index, line) in document.lines().iter().enumerate() {
-        if line.checked {
-            document
-                .set_line_attribute(index, LineAttribute::Checked(false))?;
-            changed = true;
-        }
-    }
-    Ok(finish(document, changed))
+    let writes: Vec<LineWrite> = document
+        .lines()
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.checked)
+        .map(|(index, _)| LineWrite::Set(index, LineAttribute::Checked(false)))
+        .collect();
+    document.write_line_attributes(&writes)?;
+    Ok(finish(document, !writes.is_empty()))
 }
 
 /// Deletes every ticked line. It may leave an empty body, which is a

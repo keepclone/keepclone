@@ -400,15 +400,24 @@ fn give_attributes<D: Document>(
     wanted: &Line,
 ) -> Result<bool, DocumentError> {
     let body = Body::read(document);
-    let current = body.line(line)?.clone();
-    let mut changed = false;
-    for attribute in wanted.attributes() {
-        if current.attribute(&attribute) != attribute {
-            document.set_line_attribute(line, attribute)?;
-            changed = true;
-        }
-    }
-    Ok(changed)
+    let writes = attribute_writes(line, body.line(line)?, wanted);
+    document.write_line_attributes(&writes)?;
+    Ok(!writes.is_empty())
+}
+
+/// The writes that give `line`, which reads `current`, every attribute
+/// of `wanted` it does not already have, in [`Line::attributes`] order.
+fn attribute_writes(
+    line: usize,
+    current: &Line,
+    wanted: &Line,
+) -> Vec<LineWrite> {
+    wanted
+        .attributes()
+        .into_iter()
+        .filter(|attribute| current.attribute(attribute) != *attribute)
+        .map(|attribute| LineWrite::Set(line, attribute))
+        .collect()
 }
 
 /// Inserts pieces of text at `at`, each carrying exactly its marks.
@@ -420,6 +429,17 @@ fn insert_pieces<D: Document>(
     pieces: &[(String, Marks)],
 ) -> Result<(), DocumentError> {
     let inherited = Body::read(document).marks_before(at);
+    write_pieces(document, at, pieces, inherited)
+}
+
+/// [`insert_pieces`], for a caller that knows the marks `inherited` of
+/// the character before `at`.
+fn write_pieces<D: Document>(
+    document: &mut D,
+    at: usize,
+    pieces: &[(String, Marks)],
+    inherited: Marks,
+) -> Result<(), DocumentError> {
     let text: String = pieces.iter().map(|(t, _)| t.as_str()).collect();
     document.insert_text(at, &text)?;
     let mut start = at;
@@ -470,8 +490,35 @@ fn insert_lines<D: Document>(
     Ok(())
 }
 
+/// Inserts `line` whole at body position `at`, a line's start, as line
+/// `index`: its text, its marks and its attributes.
+///
+/// [`insert_lines`] without its reads. At a line's start the character
+/// before is a `\n` or nothing, so the text inherits no mark; and a `\n`
+/// just inserted reads no attribute, so only the attributes `line` holds
+/// other than the defaults are written, after the one read
+/// [`give_attributes`] makes.
+fn insert_line_at<D: Document>(
+    document: &mut D,
+    at: usize,
+    index: usize,
+    line: &Line,
+) -> Result<(), DocumentError> {
+    let mut pieces = pieces_of(&line.text);
+    pieces.push(("\n".to_owned(), Marks::default()));
+    write_pieces(document, at, &pieces, Marks::default())?;
+    if line.attributes() != Line::default().attributes() {
+        give_attributes(document, index, line)?;
+    }
+    Ok(())
+}
+
 /// Deletes whole lines, each its characters and its own `\n`, and
 /// writes no other line. The last line deleted leaves an empty body.
+///
+/// From one read of the body: the lines go from the last up, so a range
+/// still to delete stands where that read put it, and the first line
+/// checked is the last, as reading again before each would check it.
 fn delete_lines<D: Document>(
     document: &mut D,
     lines: &[usize],
@@ -479,8 +526,11 @@ fn delete_lines<D: Document>(
     let mut sorted = lines.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
+    if sorted.is_empty() {
+        return Ok(());
+    }
+    let body = Body::read(document);
     for line in sorted.into_iter().rev() {
-        let body = Body::read(document);
         body.line(line)?;
         document.delete_text(body.start(line)..body.end(line) + 1)?;
     }

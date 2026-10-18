@@ -316,7 +316,9 @@ at 250, 1,000 and 2,000 lines of 80 characters, each figure the median
 of five runs from the same stored bytes. It prints the host's load
 before each arm and asserts nothing, so it is `#[ignore]`d. The shape
 is the answer: 2,000 lines should cost about twice 1,000, where reading
-the note once per line costs four times. The suite holds the same claim
+the note once per line costs four times; the hide that moves every line
+and the paste into a checklist cost more, for a reason in Loro that the
+page above gives. The suite holds the same claim
 by counting reads (`tests/hide_untick_paste_in_one_read.rs`). Release
 and `--test-threads=1` for the reasons the `editor_write_cost` row
 gives. Run it when one of these operations' writes, the line-attribute

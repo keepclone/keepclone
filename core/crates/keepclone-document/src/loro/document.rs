@@ -281,11 +281,15 @@ impl LoroDocument {
     /// The body, with the `\n` of its last line written if characters
     /// stand after the last `\n` (a line whose `\n` another device
     /// deleted while this one typed into it). An empty body stays empty.
+    ///
+    /// Every body write comes through here, so it reads the last
+    /// character alone: reading the whole body would make every write
+    /// cost the note's length, and a hide that moves many lines pay that
+    /// once per line moved.
     fn writable_body(&self) -> Result<LoroText, DocumentError> {
         let text = self.body();
-        let plain = text.to_string();
-        if !plain.is_empty() && !plain.ends_with('\n') {
-            let end = text.len_unicode();
+        let end = text.len_unicode();
+        if end > 0 && text.char_at(end - 1).map_err(refused)? != '\n' {
             text.insert(end, "\n").map_err(refused)?;
         }
         Ok(text)

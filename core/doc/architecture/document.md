@@ -205,10 +205,21 @@ Removing the id check makes
 `text_typed_beside_a_newline_while_it_is_marked_elsewhere_stays_plain`
 fail; removing the one-`\n` case makes the undone-join, undone-deletion
 and undone-hide tests of `tests/undo.rs` fail (a drag no longer deletes
-text, so its undo does not reach that case). The one case it misreads
-is two anomalies at once: a `\n` inserted concurrently inside a mark
-whose own `\n` was later deleted, or restored by an undo while so
+text, so its undo does not reach that case). It misreads two cases.
+One is two anomalies at once: a `\n` inserted concurrently inside a
+mark whose own `\n` was later deleted, or restored by an undo while so
 disturbed. It is accepted.
+
+**The other is one race and one later write, and is the filed bug
+B237.** A `\n` inserted concurrently inside a line's mark reads the
+default while the mark names the other `\n`. A later write of that
+line's attribute marks its own `\n` alone, and the old range, holding
+the one inserted `\n` from then on, gives that `\n` the old value.
+Probed from `milk`, `eggs`: one device ticks `milk` while the other
+types `new` and a return beside it; after Untick all, or an untick of
+`milk`, a tick stands on `new` or on `milk` itself, by where the return
+was typed and by peer order. Hiding checkboxes clears what such a write
+reveals (below); Untick all and an untick do not.
 
 ### A mark's range takes in text typed concurrently at its edge
 
@@ -1088,8 +1099,112 @@ What holds the positions still across the batch: a mark moves no
 character, and the one text write, the last line's missing `\n`, is
 made by `writable_body` before the first mark, as the first
 `set_line_attribute` would make it. An empty batch writes nothing, not
-even that `\n`. The other checklist loops (hiding, unticking, the
-paste) write one line at a time.
+even that `\n`. Hiding checkboxes, Untick all, the paste and the
+return batch their writes the same way (below).
+
+### Hiding, unticking and the paste write in one batch too
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/editor/checklist.rs
+    - core/crates/keepclone-document/src/editor/text.rs
+    - core/crates/keepclone-document/src/editor/lines.rs
+    - core/crates/keepclone-document/src/editor.rs
+    - core/crates/keepclone-document/src/loro/document.rs
+```
+
+**Each decides its line-attribute writes from one read of the body and
+hands them to one `write_line_attributes` call**, in the sequence the
+writes would have line by line, reading the body again before each.
+Line by line, each would read the whole note once or more per line it
+changes: hiding a 1,000-line list would read it thousands of times.
+
+```yaml
+uncheck_all:        one read; Checked(false) per ticked line
+hide_checkboxes:    the ticked lines deleted from one read (delete_lines,
+                    last line first); move_into_order (below); one read,
+                    then per line in text order the tick, key and
+                    placement that differ from the default; then the
+                    closing pass (below)
+split_attributes:   one read after the insert (and one newline_keys for
+                    the keys); per made line what give_attributes,
+                    start_fresh and tick_like wrote one by one, then the
+                    placements (Placement::writes)
+the return:         at the end of an item, MintKey, its tick, its
+                    placement, as one batch
+give_attributes:    one read, its writes as a batch
+```
+
+**A decision from one read equals the re-reads only while no write
+changes what another line reads.** On a body no race touched it never
+does: a mark moves no character, and each line's mark covers its own
+`\n` alone. After a race it can: rewriting a line's attribute can hand
+its old value to another line (the carrier section above, B237). Untick
+all and the paste take the risk the single untick takes; hiding does
+not, since it promises that nothing of the mode survives.
+
+**So a hide ends with a closing pass**: it reads again and clears what
+that read still finds, until a read finds nothing. On a body no race
+touched the first read after the batch finds nothing and nothing more
+is written. It ends because every write gives one line's attribute a
+mark of its own, which that line reads from then on; a pass more than
+there are line attributes is refused as a defect.
+
+**`move_into_order` reads the body once.** A whole line cut, or a line
+inserted at a line's start, changes no other line's text, so each moved
+line's content comes from that read and the positions are kept in step
+with each cut and insert. At a line's start nothing is inherited, so
+the insert reads no marks; a `\n` just inserted reads no attribute, so
+only a moved line with a heading reads the body again, to write it.
+`longest_ascending` is unchanged and quadratic, in integers only.
+
+**`writable_body` reads the last character, not the body.** Every text
+write goes through it; reading the whole body made each cut and insert
+of a hide cost the note's length.
+
+The sequence is held by `tests/hide_untick_paste_in_one_read.rs`. Each
+scenario's file under `tests/hide_untick_paste_in_one_read/` is every
+write the operation makes when it reads the body again before each
+line, in order; a double that does not override the batch must make
+exactly those writes, and `LoroDocument`'s own batch must make the same
+operations (`operations_since`) and leave the same lines. A scenario
+with no file writes one and fails. The scenarios: hide in
+order, on keyless ties, on a last line with no `\n`, moving marked and
+heading lines, moving a nested run, with delete; Untick all; a paste
+above, inside and at the end of an item, among ties, in non-ASCII text
+and into a plain note; a return at an item's end, inside, at its start
+and in a plain note; and the other callers of the helpers changed (the
+cross, Delete ticked items, `write_content`, both backspaces, a delete
+across a line break, Add item). The same file counts the reads each
+operation makes through the trait at 8 and at 32 lines, and runs a hide
+after a return beside a ticked line in both layouts and both peer
+orders.
+
+```text
+release, long_checklist_cost.rs, n lines x 80 characters, median of 5;
+line by line at load 4-23, one batch at load 15-16 (a shared host)
+
+                     line by line             one batch          2,000
+arm                  1,000      2,000       1,000     2,000    / 1,000
+hide, in order       5,628 ms  30,852 ms     89 ms    175 ms    2.0x
+hide, reversed      34,564 ms 122,976 ms    318 ms  1,190 ms    3.7x
+hide, with delete    8,532 ms  38,699 ms     71 ms    143 ms    2.0x
+untick all             917 ms   3,913 ms     31 ms     64 ms    2.1x
+paste, checklist     8,209 ms  29,284 ms    102 ms    290 ms    2.8x
+paste, plain note      591 ms   2,404 ms    3.1 ms    6.1 ms    2.0x
+```
+
+**What still grows faster than the lines is Loro's, not the reads.**
+Split at 1,000 and 2,000 lines (a timing double, run once): a hide
+that moves every line spends 193 then 820 ms in Loro's `delete_text`
+(1,999 calls at 2,000) and 97 then 396 ms in its one commit; the paste
+spends 50 then 231 ms in its commit and 22 then 45 ms in the batch.
+The editor's own work, `longest_ascending` and the positions included,
+is 8 then 30 ms. A delete and a commit each cost more on a longer
+note, so a hide that moves most lines of a long list costs more than
+twice as much at twice the lines, and a paste of many lines about
+three times.
 
 ### The same writes export the same bytes on one build target
 

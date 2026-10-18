@@ -1,15 +1,15 @@
 //! Characters, marks, the title, the registers and the two sets.
 
 use std::collections::BTreeSet;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use super::checklist::untick_items_holding_unticked_rows;
 use super::ranks::place;
 use super::{
-    Body, Edit, check_range, finish, give_attributes, insert_pieces, mint_key,
-    writable,
+    Body, Edit, attribute_writes, check_range, finish, give_attributes,
+    insert_pieces, writable,
 };
-use crate::document::{Document, DocumentError};
+use crate::document::{Document, DocumentError, LineWrite};
 use crate::marker::{self, BULLET};
 use crate::model::{
     AttachmentRef, Heading, Key, Line, LineAttribute, Mark, Marks, MetaKey,
@@ -108,6 +108,10 @@ fn typed_pieces(text: &str, marks: Marks) -> Vec<(String, Marks)> {
 /// The last new line stands on the item's own `\n`, whose identity the
 /// item's key may have been minted from, so its key is derived from the
 /// `\n` the head now stands on instead.
+///
+/// Every write is decided from one read of the body after the insert and
+/// goes in one batch, in the sequence the lines one by one would make
+/// them: a paste of many lines reads the body a fixed number of times.
 pub(super) fn split_attributes<D: Document>(
     document: &mut D,
     body: &Body,
@@ -115,102 +119,135 @@ pub(super) fn split_attributes<D: Document>(
     offset: usize,
     breaks: usize,
 ) -> Result<(), DocumentError> {
-    let item = body.lines[line].clone();
+    let item = &body.lines[line];
     let above = offset == 0 && !item.text.is_empty();
     let inside = offset > 0 && offset < item.text.len();
     let heading = if inside { item.heading } else { Heading::None };
-    if !body.shows() {
+    let writes = if !body.shows() {
         let item_at = if above { line + breaks } else { line };
-        for made in line..=line + breaks {
-            let wanted = if made == item_at {
-                item.clone()
-            } else {
-                Line {
-                    heading,
-                    ..Line::default()
-                }
-            };
-            give_attributes(document, made, &wanted)?;
-        }
-        return Ok(());
-    }
-    if above {
+        hidden_writes(document, line..=line + breaks, item_at, item, heading)?
+    } else if above {
         let new: Vec<usize> = (line..line + breaks).collect();
+        let mut writes = Vec::new();
         for made in &new {
-            mint_key(document, *made)?;
-            tick_like(document, *made, &item)?;
+            writes.push(LineWrite::MintKey(*made));
+            writes.extend(tick_like(*made, item));
         }
-        return place_before(document, body, line, &new);
+        writes.extend(place_before(body, line, &new)?);
+        writes
+    } else {
+        let mut writes = writes_after(document, line, breaks, item, heading)?;
+        writes.extend(place_after(body, line, breaks)?);
+        writes
+    };
+    document.write_line_attributes(&writes)
+}
+
+/// While checkboxes are hidden: the item's attributes on `item_at`, and
+/// on every other line `made` a line with `heading` and nothing else,
+/// each written where it differs from what the line reads.
+fn hidden_writes<D: Document>(
+    document: &D,
+    made: RangeInclusive<usize>,
+    item_at: usize,
+    item: &Line,
+    heading: Heading,
+) -> Result<Vec<LineWrite>, DocumentError> {
+    let now = Body::read(document);
+    let fresh = Line {
+        heading,
+        ..Line::default()
+    };
+    let mut writes = Vec::new();
+    for made in made {
+        let wanted = if made == item_at { item } else { &fresh };
+        writes.extend(attribute_writes(made, now.line(made)?, wanted));
     }
-    give_attributes(document, line, &item)?;
+    Ok(writes)
+}
+
+/// While checkboxes show, for lines made after the item's start: the
+/// item's attributes on `line`, then each line after it started fresh
+/// ([`start_fresh`]) with its own key, the last one's derived from the
+/// `\n` of `line`.
+fn writes_after<D: Document>(
+    document: &D,
+    line: usize,
+    breaks: usize,
+    item: &Line,
+    heading: Heading,
+) -> Result<Vec<LineWrite>, DocumentError> {
+    let now = Body::read(document);
+    let keys = document.newline_keys();
+    let key_of = |made: usize| {
+        keys.get(made).copied().ok_or(DocumentError::NoSuchLine {
+            line: made,
+            lines: keys.len(),
+        })
+    };
+    let mut writes = attribute_writes(line, now.line(line)?, item);
     let tail = line + breaks;
     for made in line + 1..=tail {
         let key = if made == tail {
-            derived_key(document.newline_key(line)?)
+            derived_key(key_of(line)?)
         } else {
-            document.newline_key(made)?
+            key_of(made)?
         };
-        start_fresh(document, made, key, heading, item.checked)?;
+        let current = now.line(made)?;
+        writes.extend(start_fresh(made, current, key, heading, item.checked));
     }
-    place_after(document, body, line, breaks)
+    Ok(writes)
 }
 
-/// Gives `line` `heading`, the tick `checked` and `key`, writing only
-/// what differs.
-fn start_fresh<D: Document>(
-    document: &mut D,
+/// The writes that give `line`, which reads `current`, `heading`, the
+/// tick `checked` and `key`: the first two only where they differ.
+fn start_fresh(
     line: usize,
+    current: &Line,
     key: Key,
     heading: Heading,
     checked: bool,
-) -> Result<(), DocumentError> {
-    let current = Body::read(document).line(line)?.clone();
+) -> Vec<LineWrite> {
+    let mut writes = Vec::new();
     if current.heading != heading {
         let wanted = LineAttribute::Heading(heading);
-        document.set_line_attribute(line, wanted)?;
+        writes.push(LineWrite::Set(line, wanted));
     }
     if current.checked != checked {
         let wanted = LineAttribute::Checked(checked);
-        document.set_line_attribute(line, wanted)?;
+        writes.push(LineWrite::Set(line, wanted));
     }
-    document.set_line_attribute(line, LineAttribute::Key(Some(key)))
+    writes.push(LineWrite::Set(line, LineAttribute::Key(Some(key))));
+    writes
 }
 
-/// Ticks `line`, a line a return or a paste just made, when `item`, the
-/// line it was made from, is ticked: a return on a ticked item makes a
-/// ticked item (the maintainer, as Keep), so a ticked item never gains an
-/// unticked row.
-pub(super) fn tick_like<D: Document>(
-    document: &mut D,
-    line: usize,
-    item: &Line,
-) -> Result<(), DocumentError> {
-    if item.checked {
-        document.set_line_attribute(line, LineAttribute::Checked(true))?;
-    }
-    Ok(())
+/// The tick of `line`, a line a return or a paste just made, when
+/// `item`, the line it was made from, is ticked: a return on a ticked
+/// item makes a ticked item (the maintainer, as Keep), so a ticked item
+/// never gains an unticked row.
+pub(super) fn tick_like(line: usize, item: &Line) -> Option<LineWrite> {
+    let ticked = LineWrite::Set(line, LineAttribute::Checked(true));
+    item.checked.then_some(ticked)
 }
 
-/// Places `new`, lines inserted right above `item` in the text, before
-/// `item` among its siblings, under its parent.
-fn place_before<D: Document>(
-    document: &mut D,
+/// The placements of `new`, lines inserted right above `item` in the
+/// text, before `item` among its siblings, under its parent.
+fn place_before(
     body: &Body,
     item: usize,
     new: &[usize],
-) -> Result<(), DocumentError> {
+) -> Result<Vec<LineWrite>, DocumentError> {
     let parent = body.parent(item).and_then(|parent| body.key(parent));
     let siblings = body.siblings(item);
     let gap = siblings.iter().position(|s| *s == item).unwrap_or(0);
     let placement = place(body, siblings, gap, new.len(), parent)?;
-    placement.write_placed(document, new)?;
     let count = new.len();
     let shift = |l: usize| if l >= item { l + count } else { l };
-    placement.write_reranked_shifted(document, shift)
+    Ok(placement.writes(new, shift))
 }
 
-/// Places the `count` lines inserted right after `item` in the text
-/// (4.1, C, D20):
+/// The placements of the `count` lines inserted right after `item` in
+/// the text (4.1, C, D20):
 ///
 /// ```text
 /// an item with lines placed under it   the new lines go first among them,
@@ -219,12 +256,11 @@ fn place_before<D: Document>(
 ///                                      under its parent: nested after a
 ///                                      nested row, flat after a flat one
 /// ```
-pub(super) fn place_after<D: Document>(
-    document: &mut D,
+pub(super) fn place_after(
     body: &Body,
     item: usize,
     count: usize,
-) -> Result<(), DocumentError> {
+) -> Result<Vec<LineWrite>, DocumentError> {
     let children = body.children(item);
     let placement = if children.is_empty() {
         let parent = body.parent(item).and_then(|parent| body.key(parent));
@@ -238,9 +274,8 @@ pub(super) fn place_after<D: Document>(
         place(body, children, 0, count, body.key(item))?
     };
     let new: Vec<usize> = (item + 1..=item + count).collect();
-    placement.write_placed(document, &new)?;
     let shift = |l: usize| if l > item { l + count } else { l };
-    placement.write_reranked_shifted(document, shift)
+    Ok(placement.writes(&new, shift))
 }
 
 /// Deletes the body characters in `range`. A `\n` among them joins its

@@ -9,8 +9,8 @@
 //! the first rank above it. A line the order reads no rank for is
 //! re-ranked the same way, since it has no rank to place against.
 
-use crate::document::{Document, DocumentError};
-use crate::model::Key;
+use crate::document::{Document, DocumentError, LineWrite};
+use crate::model::{Key, LineAttribute};
 use crate::rank::rank_between;
 
 use super::{Body, place_line, refused};
@@ -57,6 +57,31 @@ impl Placement {
             place_line(document, *line, self.parent, rank)?;
         }
         Ok(())
+    }
+
+    /// What [`Placement::write_placed`] and then
+    /// [`Placement::write_reranked_shifted`] write, as a batch for
+    /// [`Document::write_line_attributes`].
+    pub fn writes(
+        &self,
+        lines: &[usize],
+        shift: impl Fn(usize) -> usize,
+    ) -> Vec<LineWrite> {
+        let placed = lines.iter().copied().zip(&self.placed);
+        let reranked = self
+            .reranked
+            .iter()
+            .map(|(line, rank)| (shift(*line), rank));
+        placed
+            .chain(reranked)
+            .map(|(line, rank)| self.placement(line, rank))
+            .collect()
+    }
+
+    fn placement(&self, line: usize, rank: &str) -> LineWrite {
+        let parent = self.parent;
+        let rank = Some(rank.to_owned());
+        LineWrite::Set(line, LineAttribute::Placement { parent, rank })
     }
 }
 

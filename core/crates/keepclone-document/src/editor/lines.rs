@@ -5,9 +5,9 @@ use super::ranks::place;
 use super::text::{place_after, split_attributes, tick_like};
 use super::{
     Body, Edit, check_range, delete_lines, finish, give_attributes,
-    insert_pieces, key_of, mint_key, pieces_of, writable,
+    insert_pieces, key_of, pieces_of, writable,
 };
-use crate::document::{Document, DocumentError};
+use crate::document::{Document, DocumentError, LineWrite};
 use crate::marker::{LineMarker, MarkerKind, removed_by_return};
 use crate::model::{Heading, LineAttribute, Marks};
 
@@ -83,9 +83,10 @@ fn split<D: Document>(
     if body.shows() && offset == body.lines[line].text.len() {
         let after = body.end(line) + 1;
         insert_pieces(document, after, &pieces)?;
-        mint_key(document, line + 1)?;
-        tick_like(document, line + 1, &body.lines[line])?;
-        place_after(document, body, line, 1)?;
+        let mut writes = vec![LineWrite::MintKey(line + 1)];
+        writes.extend(tick_like(line + 1, &body.lines[line]));
+        writes.extend(place_after(body, line, 1)?);
+        document.write_line_attributes(&writes)?;
         return Ok(Edit::changed().with_caret(after));
     }
     insert_pieces(document, at, &pieces)?;
