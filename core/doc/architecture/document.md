@@ -189,8 +189,11 @@ unmark, and the editor writes only the attributes that differ.
 one identical value:
 
 ```yaml
-a run holding one \n:       that \n takes the value, whatever its id
-                            (the case an undo-restored \n reaches)
+a run holding one \n:       that \n takes the value when the value names
+                            it, or names a \n no longer in the body (the
+                            case an undo-restored \n reaches); when the
+                            value names another \n still in the body,
+                            the default
 a run holding several \n:   only the \n whose id the value names takes
                             it; the others read the default
 characters that are not \n: never read for a line attribute
@@ -201,25 +204,65 @@ a rank rank_between refuses as a bound (outside a-z, ending in a, ""):
                             read, not where it was written
 ```
 
-Removing the id check makes
-`text_typed_beside_a_newline_while_it_is_marked_elsewhere_stays_plain`
-fail; removing the one-`\n` case makes the undone-join, undone-deletion
-and undone-hide tests of `tests/undo.rs` fail (a drag no longer deletes
-text, so its undo does not reach that case). It misreads two cases.
-One is two anomalies at once: a `\n` inserted concurrently inside a
-mark whose own `\n` was later deleted, or restored by an undo while so
-disturbed. It is accepted.
+**Why a lone `\n` does not take a value that names a `\n` still in the
+body: a later write leaves part of a raced range behind.** A `\n`
+inserted concurrently inside a line's mark reads the default while the
+run names the other `\n`. A later write of that line's attribute marks
+its own `\n` alone, and what is left of the old range holds the
+inserted `\n` by itself. From `milk`, `eggs`: one device ticks `milk`
+while the other types `new` and a return beside it; read "whatever its
+id", Untick all or an untick of `milk` would leave a tick on `new`, or
+on `milk` itself, by where the return was typed and by peer order. The
+value names `milk`'s `\n`, which is still there, so the lone `\n` reads
+the default. An undo-restored `\n` is told apart by the id: its value
+names the `\n` the undo replaced, which is gone. So is a row one device
+rewrites while the other ticks it: the value names the deleted `\n`,
+so the new one takes it by peer order, as
+`a_tick_stays_on_a_kept_row_and_goes_by_peer_on_a_rewritten_one` pins.
 
-**The other is one race and one later write, and is the filed bug
-B237.** A `\n` inserted concurrently inside a line's mark reads the
-default while the mark names the other `\n`. A later write of that
-line's attribute marks its own `\n` alone, and the old range, holding
-the one inserted `\n` from then on, gives that `\n` the old value.
-Probed from `milk`, `eggs`: one device ticks `milk` while the other
-types `new` and a return beside it; after Untick all, or an untick of
-`milk`, a tick stands on `new` or on `milk` itself, by where the return
-was typed and by peer order. Hiding checkboxes clears what such a write
-reveals (below); Untick all and an untick do not.
+Each half has a test that fails without it:
+
+```yaml
+the id check, several \n:
+  text_typed_beside_a_newline_while_it_is_marked_elsewhere_stays_plain
+the gone half, one \n (the lone \n reading only its own id):
+  14 tests: the undone-join, undone-deletion, undone-hide and
+  undone-cross tests of tests/undo.rs (8),
+  an_undone_join_brings_the_line_back_with_its_attributes of
+  tests/document.rs, 3 of tests/checklist.rs, 1 of tests/content.rs
+  and the one-undo-step test of hide_untick_paste_in_one_read.rs
+the still-in-the-body half, one \n (reading it whatever its id):
+  tests/a_line_attribute_stays_on_its_line.rs, every attribute, both
+  layouts, both peer orders, Untick all and the single untick
+```
+
+A drag no longer deletes text, so its undo does not reach the gone
+half. **It misreads one case, two anomalies at once:** a `\n` inserted
+concurrently inside a mark whose own `\n` was later deleted (the value
+names a gone `\n`, so the lone `\n` takes it), or restored by an undo
+while so disturbed. It is accepted.
+
+**The read pays one id per `\n` that carries a lone value**, looked up
+once however many keys ask (`NewlineIds` in `loro/body.rs`): the same
+lookup `newline_keys` makes per `\n`. The set of every `\n`'s id is
+built only when a lone value names another `\n`, after a race or an
+undo. Measured on a 1,000- and a 2,000-line checklist, keyed, ranked,
+every other line ticked (`long_checklist_cost.rs`, "read, checklist",
+release, the median of three runs of the median of five, before and
+after alternating, a shared host at load 3-5):
+
+```text
+                 lines()    lines()    extra     newline_keys()
+                 before     after
+1,000 lines      3.07 ms    4.01 ms    0.94 ms   0.89 ms
+2,000 lines      6.57 ms    8.55 ms    1.98 ms   1.91 ms
+```
+
+The extra cost is about one `newline_keys` pass (3 to 5 percent over
+it at the medians), every run after slower than every run before, and
+2,000 lines cost about twice 1,000. At load 6-11 the figures moved by
+up to half from run to run, more than the difference they measure;
+compare at low load.
 
 ### A mark's range takes in text typed concurrently at its edge
 
@@ -262,7 +305,8 @@ one had, their values unchanged. **So a map from a `\n`'s id to its
 attributes, the plan's named fallback, loses the attributes of every
 line an undone join, line deletion or drag brings back.** A mark comes
 back with the text, and the one-`\n`-per-run rule reads the restored
-`\n` even though its value names the old id. Do not key anything
+`\n` even though its value names the old id, since that id is no
+longer in the body. Do not key anything
 durable by a character id that an undo can re-create.
 
 ### An undo's restoring mark spills onto a `\n` typed concurrently at its edge
@@ -1139,17 +1183,23 @@ give_attributes:    one read, its writes as a batch
 **A decision from one read equals the re-reads only while no write
 changes what another line reads.** On a body no race touched it never
 does: a mark moves no character, and each line's mark covers its own
-`\n` alone. After a race it can: rewriting a line's attribute can hand
-its old value to another line (the carrier section above, B237). Untick
-all and the paste take the risk the single untick takes; hiding does
-not, since it promises that nothing of the mode survives.
+`\n` alone. After a return typed concurrently beside a line's `\n` it
+does not either: the read gives the rest of a raced range to no `\n`
+(the carrier section above). It still can in the case accepted there,
+two anomalies at once: when the `\n` a raced range names was deleted
+or restored by an undo, rewriting the line can hand its old value to
+the other `\n`. Untick all and the paste take the risk the single
+untick takes; hiding does not, since it promises that nothing of the
+mode survives.
 
 **So a hide ends with a closing pass**: it reads again and clears what
 that read still finds, until a read finds nothing. On a body no race
-touched the first read after the batch finds nothing and nothing more
-is written. It ends because every write gives one line's attribute a
-mark of its own, which that line reads from then on; a pass more than
-there are line attributes is refused as a defect.
+touched, and after the three races below, the first read after the
+batch finds nothing and nothing more is written: a hide that stops
+after its batch passes the three race tests too. It ends because every
+write gives one line's attribute a mark of its own, which that line
+reads from then on; a pass more than there are line attributes is
+refused as a defect.
 
 **`move_into_order` reads the body once.** A whole line cut, or a line
 inserted at a line's start, changes no other line's text, so each moved
@@ -1180,10 +1230,13 @@ across a line break, Add item). The same file counts the reads each
 operation makes through the trait at 8 and at 32 lines, and runs a hide
 after a return beside a ticked line in both peer orders and three
 layouts: a return at the start of the next line, a return typed alone
-at the end of the ticked line (both reveal the tick on the new line),
-and `\nnew` typed at its end in one insert, which reveals it on the
-ticked line itself. A hide that re-reads before each line misses that
-last one, since the line it clears comes after the one revealed.
+at the end of the ticked line, and `\nnew` typed at its end in one
+insert. Read "whatever its id", a write would reveal the tick on the
+new line in the first two and on the ticked line itself in the third,
+which a hide that re-reads before each line also misses, since the
+line it clears comes after the one revealed. The read of the carrier
+section reveals nothing in any of them, and the tests hold the hide to
+its promise whatever the read.
 
 ```text
 release, long_checklist_cost.rs, n lines x 80 characters, median of 5;

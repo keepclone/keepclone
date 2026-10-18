@@ -1,6 +1,6 @@
-//! What hiding checkboxes, Untick all and a paste of many lines cost on a
-//! long note: 250, 1,000 and 2,000 lines of 80 characters, each figure
-//! the median of five runs from the same stored bytes, the opening
+//! What hiding checkboxes, Untick all, a paste of many lines and one read
+//! cost on a long note: 250, 1,000 and 2,000 lines of 80 characters, each
+//! figure the median of five runs from the same stored bytes, the opening
 //! untimed. The host's load is printed before each arm, since the host is
 //! shared. It prints and asserts nothing, so it is ignored;
 //! `doc/toolbox.md` has its row and `core/doc/architecture/document.md`
@@ -14,6 +14,9 @@
 //! untick all          every line ticked
 //! paste, checklist    n lines pasted at the end of a one-item checklist
 //! paste, plain note   n lines pasted at the end of a one-line note
+//! read, checklist     lines() on the checklist hide, in order starts from
+//! newline keys,       newline_keys() on the same checklist: the yardstick
+//!   checklist         a read's cost is held to
 //! ```
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -182,6 +185,20 @@ fn hiding_unticking_and_pasting_on_a_long_note() {
         |_| one_line(false),
         |document, lines| {
             editor::insert_text(document, 4, &paste(lines), &[]).unwrap();
+        },
+    );
+    arm(
+        "read, checklist",
+        |lines| checklist(lines, every_other, false),
+        |document, _| {
+            std::hint::black_box(document.lines());
+        },
+    );
+    arm(
+        "newline keys, checklist",
+        |lines| checklist(lines, every_other, false),
+        |document, _| {
+            std::hint::black_box(document.newline_keys());
         },
     );
 }

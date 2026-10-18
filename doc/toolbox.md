@@ -309,21 +309,26 @@ cd core && cargo test --release -p keepclone-document \
 **Who** both · **Reference**
 [`core/doc/architecture/document.md`](../core/doc/architecture/document.md#hiding-unticking-and-the-paste-write-in-one-batch-too)
 
-What hiding checkboxes, Untick all and a paste of many lines cost on a
-long note: six arms (hide in order, hide reversed, hide with delete,
-Untick all, a paste into a checklist, a paste into a plain note), each
-at 250, 1,000 and 2,000 lines of 80 characters, each figure the median
-of five runs from the same stored bytes. It prints the host's load
-before each arm and asserts nothing, so it is `#[ignore]`d. The shape
-is the answer: 2,000 lines should cost about twice 1,000, where reading
-the note once per line costs four times; the hide that moves every line
-and the paste into a checklist cost more, for a reason in Loro that the
-page above gives. The suite holds the same claim
-by counting reads (`tests/hide_untick_paste_in_one_read.rs`). Release
-and `--test-threads=1` for the reasons the `editor_write_cost` row
-gives. Run it when one of these operations' writes, the line-attribute
-carrier or the pinned CRDT version changes, and put the numbers on the
-page above.
+What hiding checkboxes, Untick all, a paste of many lines and one read
+cost on a long note: eight arms (hide in order, hide reversed, hide
+with delete, Untick all, a paste into a checklist, a paste into a plain
+note, one `lines()` read of a checklist, and one `newline_keys()` of it
+as the yardstick that read is held to), each at 250, 1,000 and 2,000
+lines of 80 characters, each figure the median of five runs from the
+same stored bytes. It prints the host's load before each arm and
+asserts nothing, so it is `#[ignore]`d. The shape is the answer: 2,000
+lines should cost about twice 1,000, where reading the note once per
+line costs four times; the hide that moves every line and the paste
+into a checklist cost more, for a reason in Loro that the page above
+gives. A read should cost at most one `newline_keys()` more than the
+read before a change to it (the page's carrier section). The suite
+holds the same claim by counting reads
+(`tests/hide_untick_paste_in_one_read.rs`). Release and
+`--test-threads=1` for the reasons the `editor_write_cost` row gives.
+The read arms move by up to half from run to run on a shared host, so
+compare several runs. Run it when one of these operations' writes, the
+line-attribute carrier, its read or the pinned CRDT version changes,
+and put the numbers on the page above.
 
 ```sh
 cd core && cargo test --release -p keepclone-document \

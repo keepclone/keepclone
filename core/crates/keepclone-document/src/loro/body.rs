@@ -15,21 +15,40 @@
 //! return typed at the start of the next line while this device ticks
 //! the line above came out ticked on both devices (F097, step 3). So a
 //! value is read per key over each maximal run of characters carrying
-//! it: a run holding one `\n` gives that `\n` the value, and a run
-//! holding several gives it only to the `\n` whose id the value names.
+//! it:
+//!
+//! ```text
+//! a run holding several \n   only the \n whose id the value names
+//!                            takes it
+//! a run holding one \n       that \n takes it when the value names it,
+//!                            or names a \n no longer in the body; when
+//!                            it names another \n still there, the \n
+//!                            reads the default
+//! ```
+//!
+//! The lone case is narrow because of what a later write leaves behind.
+//! After the race, a rewrite of the line's attribute marks its own `\n`
+//! alone, and what is left of the old range can hold the inserted `\n`
+//! by itself. Read for that `\n`, an untick would leave a tick on the
+//! line the other device made (B237). That `\n` is not the one named,
+//! and the named one is still in the body, so it reads the default.
 //!
 //! **Why a mark and not a map from the `\n`'s id.** Loro's undo
 //! re-inserts a deleted `\n` under a new id, and restores the marks it
 //! carried. A map keyed by id would lose the attributes of every line an
-//! undone join, delete or drag brings back; a mark keeps them, and the
-//! one-`\n` rule above reads the restored `\n` whatever its id now is.
+//! undone join, delete or drag brings back; a mark keeps them. The
+//! restored `\n` is alone in its run and its value names the old id,
+//! which is no longer in the body, so the one-`\n` rule above reads it.
+//! It misreads a `\n` inserted inside a mark whose own `\n` was deleted
+//! later: two anomalies at once, accepted
+//! (`core/doc/architecture/document.md`).
 //!
 //! A default is written as a value (`0`, `false`, `0` for no key, and a
 //! placement of parent `0` and rank `""`) and never as an unmark, so a range left over
 //! from an earlier value cannot speak for a `\n` that is not its own. Characters that are not `\n` are never read
 //! for a line attribute.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use loro::cursor::{PosType, Side};
 use loro::{
@@ -196,6 +215,64 @@ struct Reader {
     spans: Vec<Span>,
     runs: [Run; 4],
     position: usize,
+    ids: NewlineIds,
+}
+
+/// A character's id as Loro gives it: (peer, counter).
+type Identity = (u64, i32);
+
+/// The ids of the body's `\n`s, each looked up once however many keys
+/// ask for it.
+#[derive(Default)]
+struct NewlineIds {
+    /// By line index: the id of the `\n` that ends the line, once looked
+    /// up.
+    by_line: Vec<Option<Option<Identity>>>,
+    /// The id of every `\n` in the body, gathered only when a lone `\n`'s
+    /// value names another `\n`: after a race, or an undo.
+    in_body: Option<HashSet<Identity>>,
+}
+
+impl NewlineIds {
+    /// The id of the `\n` that ends line `line`, at Unicode position `at`.
+    fn of(
+        &mut self,
+        text: &LoroText,
+        line: usize,
+        at: usize,
+    ) -> Option<Identity> {
+        if self.by_line.len() <= line {
+            self.by_line.resize(line + 1, None);
+        }
+        *self.by_line[line].get_or_insert_with(|| character_identity(text, at))
+    }
+
+    /// Whether some `\n` of the body has the id `id`.
+    fn in_body(&mut self, text: &LoroText, id: Identity) -> bool {
+        if self.in_body.is_none() {
+            let ids = newline_positions(&text.to_string())
+                .enumerate()
+                .filter_map(|(line, at)| self.of(text, line, at))
+                .collect();
+            self.in_body = Some(ids);
+        }
+        self.in_body.as_ref().is_some_and(|ids| ids.contains(&id))
+    }
+}
+
+/// The id a mark value's `line` spells as `<counter>@<peer>`
+/// ([`character_id`]); none for a spelling no `\n` can have.
+fn parse_identity(line_id: &str) -> Option<Identity> {
+    let (counter, peer) = line_id.split_once('@')?;
+    Some((peer.parse().ok()?, counter.parse().ok()?))
+}
+
+/// The Unicode position of every `\n` in `body`.
+fn newline_positions(body: &str) -> impl Iterator<Item = usize> + '_ {
+    body.chars()
+        .enumerate()
+        .filter(|(_, character)| *character == '\n')
+        .map(|(at, _)| at)
 }
 
 impl Reader {
@@ -251,7 +328,15 @@ impl Reader {
             return;
         };
         let owners: Vec<usize> = match closed.newlines.as_slice() {
-            [(index, _)] => vec![*index],
+            // A value naming another `\n` still in the body is what a
+            // later write left of that line's old range (module doc).
+            [(index, at)] => {
+                let takes = parse_identity(line_id).is_none_or(|named| {
+                    self.ids.of(text, *index, *at) == Some(named)
+                        || !self.ids.in_body(text, named)
+                });
+                if takes { vec![*index] } else { Vec::new() }
+            }
             several => several
                 .iter()
                 .filter(|(_, at)| {
