@@ -217,11 +217,12 @@ each device rebuilds its own copy from it
 ([`architecture/history.md`](architecture/history.md)). Renaming a label,
 and renaming a device, cut the same way, and so do a label's trash, its
 restore and a create that brings it back, which remove no name. Removal
-is not instantaneous: a
-rename written on a device that had not seen the purge puts a *new* name
-on the server in its own delta, and that name leaves at the next sync in
-which some device sees both and writes the purge back — itself a write
-that removes a name, so itself a cut. One sync round, not forever. A host
+is not instantaneous: a rename written on a device that had not seen the
+purge puts a *new* name on the server — in that device's own cut, or in a
+delta when an exit flush sends it before any pull — and that name leaves
+at the next sync in which some device sees both and writes the purge
+back — itself a write that removes a name, so itself a cut. One sync
+round, not forever. A host
 logging requests sees a checkpoint push marked `cuts_history` — that some
 record dropped its history, never which record or what it said, nor
 whether a name left with it, since a trash or a restore cuts too; a dump
