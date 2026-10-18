@@ -662,6 +662,48 @@ void main() {
     });
   });
 
+  group('typing a core refuses again for the view it handed over, the '
+      'note unmoved, is said without saying the note changed', () {
+    testWidgets('only that it could not be placed is said, nothing is sent '
+        'a third time, and Copy puts what was typed on the clipboard', (
+      tester,
+    ) async {
+      final note = _Note(body: 'Buy milk');
+      await _pump(tester, note);
+      final copied = _clipboardOf(tester);
+      final edits = await _focusTheBody(tester, note);
+      _refusesItsOwnView(note);
+
+      await tester.enterText(find.byType(TextField).last, 'Buy milk an');
+      await tester.pumpAndSettle();
+
+      expect(find.text(_typingNotPlaced), findsOneWidget);
+      expect(find.textContaining('changed'), findsNothing);
+      check(_bodyField(tester).controller!.text).equals('Buy milk');
+      check(_editsSince(note, edits)).equals(2);
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+      check(copied).deepEquals([' an']);
+      expect(find.text(_typingNotPlaced), findsNothing);
+    });
+
+    testWidgets('a burst that only deleted is said without Copy', (
+      tester,
+    ) async {
+      final note = _Note(body: 'Buy milk');
+      await _pump(tester, note);
+      await _focusTheBody(tester, note);
+      _refusesItsOwnView(note);
+
+      await tester.enterText(find.byType(TextField).last, 'Buy mil');
+      await tester.pumpAndSettle();
+
+      expect(find.text(_typingNotPlaced), findsOneWidget);
+      expect(find.textContaining('changed'), findsNothing);
+      expect(find.text('Copy'), findsNothing);
+    });
+  });
+
   group('a core that stops under the drawn note locks it and says why', () {
     testWidgets('a character typed says so once, with the character lost, '
         'and lets go of the field', (tester) async {
@@ -2308,6 +2350,16 @@ const _couldNotBePlaced =
     'This note changed while you typed. What you typed last could not be '
     'placed.';
 
+const _typingNotPlaced = 'What you typed last could not be placed.';
+
+/// The burst the next keystroke starts, and its resend, are refused for
+/// the view the read hands over, which every read of [note] hands over
+/// at 0. A core refusing its own answer: a defect, as the real core
+/// gives no view out twice (ADR-0043 r4), and the only way to the
+/// resend's bound.
+void _refusesItsOwnView(_Note note) =>
+    note.refusesTheNextEdits(_viewRetired, count: 2);
+
 /// Types " an" into "Buy milk" while a fork reset moves the note under
 /// it, so the screen offers " an" to copy.
 Future<void> _offersWhatWasTyped(WidgetTester tester, _Note note) async {
@@ -2701,8 +2753,16 @@ final class _Note {
   Failure? refusesReads;
   var readRefusalsLeft = 0;
 
-  /// What the next edit is refused with, once.
+  /// What the next edit is refused with, once, or as many times as
+  /// [refusesTheNextEdits] says.
   Failure? refusesTheNextEdit;
+  var _editRefusalsAfterTheNext = 0;
+
+  /// Refuses the next [count] edits with [failure].
+  void refusesTheNextEdits(Failure failure, {required int count}) {
+    refusesTheNextEdit = failure;
+    _editRefusalsAfterTheNext = count - 1;
+  }
 
   void refusesEveryRead(Failure failure) {
     refusesReads = failure;
@@ -2863,7 +2923,11 @@ final class _Note {
 
   Reply _edited() {
     if (refusesTheNextEdit case final refusal?) {
-      refusesTheNextEdit = null;
+      if (_editRefusalsAfterTheNext > 0) {
+        _editRefusalsAfterTheNext -= 1;
+      } else {
+        refusesTheNextEdit = null;
+      }
       return Reply.refused(failure: refusal);
     }
     return Reply.edited(

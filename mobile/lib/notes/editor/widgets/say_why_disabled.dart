@@ -178,6 +178,11 @@ String _cannotBeReadSentence(Failure? refusal, {required bool notSaved}) =>
 /// reset, a pass while it was closed. The field shows the note, so the
 /// sentence holds the only copy of [typed].
 ///
+/// [noteMoved] is false where the core refused a resend for the very
+/// view it had just handed over, a defect, over a note that did not
+/// move: only that the typing could not be placed is said there, since
+/// saying the note changed would be untrue.
+///
 /// So [typed] is offered in a banner on the app's messenger, with Copy
 /// and Dismiss, and not in a snack bar: every other sentence in the app
 /// replaces the current snack bar, and nothing removes a messenger
@@ -185,28 +190,38 @@ String _cannotBeReadSentence(Failure? refusal, {required bool notSaved}) =>
 /// the editor closes, where the copy the core kept may be. A second
 /// offer waits behind the first. A burst that only deleted leaves
 /// nothing to copy, and is said in a snack bar without it.
-void sayTypingCouldNotBePlaced(BuildContext context, {required String typed}) {
+void sayTypingCouldNotBePlaced(
+  BuildContext context, {
+  required String typed,
+  required bool noteMoved,
+}) {
   final messenger = ScaffoldMessenger.of(context);
+  final sentence = noteMoved ? _noteChanged : _couldNotBePlaced;
   if (typed.isEmpty) {
     messenger
       ..removeCurrentSnackBar()
-      ..showSnackBar(const SnackBar(content: Text(_couldNotBePlaced)));
+      ..showSnackBar(SnackBar(content: Text(sentence)));
     return;
   }
-  _offer(messenger, typed);
+  _offer(messenger, typed, sentence: sentence);
 }
 
-const _couldNotBePlaced =
-    'This note changed while you typed. What you typed last could not be '
-    'placed.';
+const _couldNotBePlaced = 'What you typed last could not be placed.';
 
-/// Shows the banner offering [typed]. Taken as the messenger: Copy and
-/// Dismiss are pressed after the editor's context may be gone.
+const _noteChanged = 'This note changed while you typed. $_couldNotBePlaced';
+
+/// Shows the banner saying [sentence] and offering [typed]. Taken as
+/// the messenger: Copy and Dismiss are pressed after the editor's
+/// context may be gone.
 ///
 /// It closes once, whichever button closes it first. The messenger's
 /// `close` asserts its banner is the current one, and a second close
 /// after the first has gone would take the offer queued behind it.
-void _offer(ScaffoldMessengerState messenger, String typed) {
+void _offer(
+  ScaffoldMessengerState messenger,
+  String typed, {
+  required String sentence,
+}) {
   late final ScaffoldFeatureController<
     MaterialBanner,
     MaterialBannerClosedReason
@@ -223,7 +238,7 @@ void _offer(ScaffoldMessengerState messenger, String typed) {
 
   banner = messenger.showMaterialBanner(
     MaterialBanner(
-      content: const Text(_couldNotBePlaced),
+      content: Text(sentence),
       actions: [
         TextButton(
           onPressed: () => unawaited(_copy(typed, then: close)),

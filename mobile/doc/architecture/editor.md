@@ -373,9 +373,14 @@ it is not:
   the typo; how much a backspace took is the core's to say. A burst
   that only deleted is said in a snack bar, without Copy
 the read hands over the view the last resend named:
-  a core refusing the view it handed over. Said as moved, and nothing
-  is sent a third time: that is the whole bound, with no timer and no
-  count
+  a core refusing the view it handed over, which the real one never
+  does (it gives no view out twice, ADR-0043 r4). Nothing is sent a
+  third time: that is the whole bound, with no timer and no count.
+  The read is drawn. Where its text is the text the burst was counted
+  in, the note did not move, and the screen says only "What you typed
+  last could not be placed.", with Copy and Dismiss as above, or in a
+  snack bar without Copy for a burst that only deleted. Where the text
+  moved too, it is said as moved
 ```
 
 ```text

@@ -87,6 +87,10 @@ enum WayOutAnswer {
   notAnswered,
 }
 
+/// What the person typed last that could not be placed, and whether the
+/// note moved under it ([OpenNoteEditor.takeUnplacedTyping]).
+typedef UnplacedTyping = ({String typed, bool noteMoved});
+
 /// One note being written, as the screen's view state.
 ///
 /// **It holds no rule.** It never decides what a list marker is, what a
@@ -278,7 +282,7 @@ class OpenNoteEditor extends ChangeNotifier {
   int? _resentAgainst;
 
   /// What [takeUnplacedTyping] answers until it is taken.
-  String? _unplaced;
+  UnplacedTyping? _unplaced;
   var _canUndo = false;
   var _canRedo = false;
 
@@ -417,15 +421,19 @@ class OpenNoteEditor extends ChangeNotifier {
   /// What the person typed last that could not be placed, once: the
   /// core refused it for a view it no longer holds, and the read that
   /// followed showed the note moved under it — a fork reset, a pass
-  /// while the note was closed. The field shows the note by then; the
-  /// screen says so and offers this to copy, one line per place it was
-  /// typed at, the title's before the body's. Empty when the burst only
-  /// deleted, null when there is nothing to say, and null again on the
+  /// while the note was closed — or handed over the view the last
+  /// resend was refused for, which only a core refusing its own answer
+  /// does. `noteMoved` says which: false where that read's text is the
+  /// text the typing was counted in, so the note did not move. The
+  /// field shows the note by then; the screen says what happened and
+  /// offers `typed` to copy, one line per place it was typed at, the
+  /// title's before the body's. `typed` is empty when the burst only
+  /// deleted. Null when there is nothing to say, and null again on the
   /// next call: the screen's offer holds it from then on.
-  String? takeUnplacedTyping() {
-    final typed = _unplaced;
+  UnplacedTyping? takeUnplacedTyping() {
+    final unplaced = _unplaced;
     _unplaced = null;
-    return typed;
+    return unplaced;
   }
 
   // ---------------------------------------------------------------
@@ -1123,7 +1131,8 @@ class OpenNoteEditor extends ChangeNotifier {
   /// note was closed, a value whose delete was taken and its insert
   /// refused — nothing is sent: the read is drawn, and what was typed
   /// is kept for the screen to hand over ([takeUnplacedTyping]). So is
-  /// a burst refused again for the view the last resend named. A note
+  /// a burst refused again for the view the last resend named, kept as
+  /// typing over a note that did not move unless its text did. A note
   /// now in the trash says the trash, and a burst holding a value
   /// refused otherwise for a reason a read cures is repainted as such
   /// a refusal is.
@@ -1143,10 +1152,13 @@ class OpenNoteEditor extends ChangeNotifier {
         (body == null || body == bodyTextOf(note)) &&
         (title == null || title == note.title);
     if (!stands || note.view == _resentAgainst) {
-      _unplaced = [
-        _typedIn(titleTyped),
-        _typedIn(bodyTyped),
-      ].where((typed) => typed.isNotEmpty).join('\n');
+      _unplaced = (
+        typed: [
+          _typedIn(titleTyped),
+          _typedIn(bodyTyped),
+        ].where((typed) => typed.isNotEmpty).join('\n'),
+        noteMoved: !stands,
+      );
       return false;
     }
     // The view is taken without the text being written, which holds

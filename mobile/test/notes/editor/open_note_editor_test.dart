@@ -931,7 +931,7 @@ void main() {
       check(core.body).equals('t milk');
       check(editor.body.text).equals('t milk');
       check(core.operationsSent).length.equals(2);
-      check(editor.takeUnplacedTyping()).equals('he');
+      check(editor.takeUnplacedTyping()).equals(_moved('he'));
       await _leave(editor);
     });
 
@@ -951,7 +951,7 @@ void main() {
       check(core.body).equals('Call the plumber');
       check(editor.body.text).equals('Call the plumber');
       check(core.operationsSent).length.equals(2);
-      check(editor.takeUnplacedTyping()).equals(' an');
+      check(editor.takeUnplacedTyping()).equals(_moved(' an'));
       check(editor.takeUnplacedTyping()).isNull();
       await _leave(editor);
     });
@@ -967,7 +967,7 @@ void main() {
       _types(editor, 'Buy mil');
       await _settle();
 
-      check(editor.takeUnplacedTyping()).equals('');
+      check(editor.takeUnplacedTyping()).equals(_moved(''));
       await _leave(editor);
     });
 
@@ -1004,13 +1004,15 @@ void main() {
     });
 
     test('a resend refused again for the view the read handed over is not '
-        'sent a third time, and what was typed is handed over', () async {
+        'sent a third time, and what was typed is handed over as typing '
+        'over a note that did not move', () async {
       final core = _Core(body: 'Oat milk')..writes = true;
       final editor = await _opened(core);
       core.retiresTheViews();
 
       _types(editor, 'Oat milk!');
-      // A core that refuses the view it has just handed over.
+      // A core that refuses the view it has just handed over: a defect,
+      // as the real core gives no view out twice (ADR-0043 r4).
       core.refusesTheNextEdit(
         const Failure.viewOutOfDate(noteId: _noteId, view: 1, held: 1),
       );
@@ -1019,7 +1021,28 @@ void main() {
       check(core.operationsSent).length.equals(2);
       check(editor.body.text).equals('Oat milk');
       check(editor.pendingReconcile).isNull();
-      check(editor.takeUnplacedTyping()).equals('!');
+      check(editor.takeUnplacedTyping()).equals(_unmoved('!'));
+      check(editor.takeUnplacedTyping()).isNull();
+      await _leave(editor);
+    });
+
+    test('a resend refused again for the view the read handed over, the '
+        'text moved meanwhile, hands what was typed over as moved', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      core.retiresTheViews();
+
+      _types(editor, 'Oat milk!');
+      // The same defect, and the text moved while the resend was out.
+      core.refusesTheNextEdit(
+        const Failure.viewOutOfDate(noteId: _noteId, view: 1, held: 1),
+        movingTheBodyTo: 'Call the plumber',
+      );
+      await _settle();
+
+      check(core.operationsSent).length.equals(2);
+      check(editor.body.text).equals('Call the plumber');
+      check(editor.takeUnplacedTyping()).equals(_moved('!'));
       await _leave(editor);
     });
 
@@ -1066,7 +1089,7 @@ void main() {
       check(core.title).equals('Groceries');
       check(editor.title.text).equals('Groceries');
       check(core.operationsSent).length.equals(1);
-      check(editor.takeUnplacedTyping()).equals('!');
+      check(editor.takeUnplacedTyping()).equals(_moved('!'));
       await _leave(editor);
     });
 
@@ -1089,7 +1112,7 @@ void main() {
       check(editor.title.text).equals('Groceries');
       check(editor.body.text).equals('Oat milk');
       check(core.operationsSent).length.equals(2);
-      check(editor.takeUnplacedTyping()).equals('!\n?');
+      check(editor.takeUnplacedTyping()).equals(_moved('!\n?'));
       await _leave(editor);
     });
 
@@ -1107,7 +1130,7 @@ void main() {
       _typesInRow(editor.rows[2]!, 'eggs!');
       await _settle();
 
-      check(editor.takeUnplacedTyping()).equals('!\n!');
+      check(editor.takeUnplacedTyping()).equals(_moved('!\n!'));
       await _leave(editor);
     });
 
@@ -1123,7 +1146,7 @@ void main() {
       _types(editor, 'XOat milk!', caret: 1);
       await _settle();
 
-      check(editor.takeUnplacedTyping()).equals('!\nX');
+      check(editor.takeUnplacedTyping()).equals(_moved('!\nX'));
       await _leave(editor);
     });
 
@@ -1138,7 +1161,7 @@ void main() {
       _types(editor, 'Oat milk 😀!');
       await _settle();
 
-      check(editor.takeUnplacedTyping()).equals(' 😀!');
+      check(editor.takeUnplacedTyping()).equals(_moved(' 😀!'));
       await _leave(editor);
     });
 
@@ -1154,7 +1177,7 @@ void main() {
       _types(editor, 'Oat milk!\nx');
       await _settle();
 
-      check(editor.takeUnplacedTyping()).equals('!\nx');
+      check(editor.takeUnplacedTyping()).equals(_moved('!\nx'));
       await _leave(editor);
     });
 
@@ -3454,6 +3477,13 @@ Future<void> _settle() async {
   }
 }
 
+/// What [OpenNoteEditor.takeUnplacedTyping] hands over for [typed]
+/// over a note that moved under it.
+UnplacedTyping _moved(String typed) => (typed: typed, noteMoved: true);
+
+/// As [_moved], over a note that did not move: the resend's bound.
+UnplacedTyping _unmoved(String typed) => (typed: typed, noteMoved: false);
+
 /// The core a test writes, over the one shared fake.
 ///
 /// The shared [FakeCoreClient] answers what this closure says, and the
@@ -3576,7 +3606,15 @@ final class _Core {
     _held = false;
   }
 
-  void refusesTheNextEdit(Failure failure) => _refusal = failure;
+  /// Refuses the next edit with [failure]. With [movingTheBodyTo], the
+  /// body is that text from the refusal on, under the same view: text
+  /// that moved while the refused edit was out.
+  void refusesTheNextEdit(Failure failure, {String? movingTheBodyTo}) {
+    _refusal = failure;
+    _bodyOnRefusal = movingTheBodyTo;
+  }
+
+  String? _bodyOnRefusal;
 
   /// Refusals for the next commands [which] matches, one each, in the
   /// order they were set and ahead of everything else this answers: an
@@ -3829,6 +3867,10 @@ final class _Core {
         final refusal = _refusal;
         if (refusal != null) {
           _refusal = null;
+          if (_bodyOnRefusal case final moved?) {
+            body = moved;
+            _bodyOnRefusal = null;
+          }
           return Reply.refused(failure: refusal);
         }
         _pictures(operation);
