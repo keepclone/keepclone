@@ -6,8 +6,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use keepclone_document::{
-    AttachmentRef, Document, Heading, LineAttribute, LoroDocument, Mark,
-    MetaKey, MetaValue, Timestamp,
+    AttachmentRef, Document, FieldWrite, Heading, LineAttribute, LoroDocument,
+    Mark, Rank, Timestamp,
 };
 
 const PEER: u64 = 7;
@@ -31,7 +31,9 @@ struct Exports {
 
 /// A stored note of [`LINES`] plain lines, as a device keeps it.
 fn stored_note() -> Vec<u8> {
-    let mut document = LoroDocument::new(PEER, CREATED);
+    let mut document =
+        LoroDocument::new(PEER, CREATED, Rank::between(None, None).unwrap())
+            .unwrap();
     let text: Vec<String> =
         (0..LINES).map(|line| format!("item {line}")).collect();
     document.insert_text(0, &text.join("\n")).unwrap();
@@ -63,8 +65,7 @@ fn write_every_kind(document: &mut LoroDocument) {
     for line in 0..LINES {
         write_line_attributes(document, line);
     }
-    let pinned = MetaValue::Bool(true);
-    document.set_meta(MetaKey::Pinned, pinned).unwrap();
+    document.write_field(FieldWrite::Pinned(true)).unwrap();
     document.add_label("label-1").unwrap();
     for index in 0..PICTURES {
         let sized = picture(&format!("sized-{index}"), Some(640));
@@ -142,7 +143,7 @@ fn the_runs_compared_hold_every_write() {
     assert!(lines.iter().all(|line| line.checked && line.key.is_some()));
     assert_eq!(lines[1].parent, lines[0].key);
     assert_eq!(lines[1].rank.as_deref(), Some("n"));
-    assert_eq!(reopened.meta(MetaKey::Pinned), Some(MetaValue::Bool(true)));
+    assert_eq!(reopened.pinned(), Ok(true));
     assert_eq!(reopened.labels().len(), 1);
     let pictures = reopened.attachments();
     assert_eq!(pictures.len(), PICTURES + 1);

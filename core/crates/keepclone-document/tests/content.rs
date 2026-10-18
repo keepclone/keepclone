@@ -11,8 +11,8 @@ mod support;
 use std::collections::BTreeSet;
 
 use keepclone_document::{
-    AttachmentRef, Document as _, Heading, Line, LoroDocument, Marks, MetaKey,
-    MetaValue, Note, RichText, Span,
+    AttachmentRef, Document as _, FieldWrite, Heading, Line, LoroDocument,
+    Marks, Note, Rank, RichText, Span,
 };
 use support::*;
 
@@ -49,8 +49,12 @@ fn note_with(
     reopened(&document)
 }
 
-fn text(value: &str) -> MetaValue {
-    MetaValue::Text(value.to_owned())
+fn colour(value: &str) -> FieldWrite {
+    FieldWrite::Colour(Some(value.to_owned()))
+}
+
+fn rank(value: &str) -> FieldWrite {
+    FieldWrite::Rank(Rank::parse(value).unwrap())
 }
 
 /// The copy: a bold heading, a second line, a pin, a colour, a label and
@@ -62,28 +66,26 @@ fn the_copy() -> Note {
         ..Line::default()
     };
     let mut copy = note_with(&[heading, plain("cheese")], "Shopping", |d| {
-        d.set_meta(MetaKey::Pinned, MetaValue::Bool(true)).unwrap();
-        d.set_meta(MetaKey::Colour, text("#fff475")).unwrap();
-        d.set_meta(MetaKey::Rank, text("a")).unwrap();
+        d.write_field(FieldWrite::Pinned(true)).unwrap();
+        d.write_field(colour("#fff475")).unwrap();
+        d.write_field(rank("b")).unwrap();
         d.add_label("food").unwrap();
     });
     copy.add_attachment(&picture("zz")).unwrap();
     copy.commit();
     copy.add_attachment(&picture("aa")).unwrap();
     copy.commit();
-    copy.note()
+    copy.note().unwrap()
 }
 
 /// The note the copy was made of, differing from it in everything.
 fn the_note() -> LoroDocument {
     let lines = [plain("milk"), plain("eggs")];
     note_with(&lines, "List", |d| {
-        d.set_meta(MetaKey::Archived, MetaValue::Bool(true))
-            .unwrap();
-        d.set_meta(MetaKey::Colour, text("#aecbfa")).unwrap();
-        d.set_meta(MetaKey::Rank, text("m")).unwrap();
-        d.set_meta(MetaKey::CreatedAt, MetaValue::Integer(5))
-            .unwrap();
+        d.write_field(FieldWrite::Archived(true)).unwrap();
+        d.write_field(colour("#aecbfa")).unwrap();
+        d.write_field(rank("m")).unwrap();
+        d.write_field(FieldWrite::CreatedAt(5)).unwrap();
         d.add_label("old").unwrap();
         d.add_attachment(&picture("bb")).unwrap();
     })
@@ -96,23 +98,35 @@ fn the_note_reads_as_the_copy_but_for_its_rank_and_creation() {
 
     let wrote = session.write_content(&copy).unwrap();
 
-    let note = session.note();
+    let note = session.note().unwrap();
     assert!(wrote);
     assert_eq!(note.title, "Shopping");
     assert_eq!(note.lines, copy.lines);
     assert_eq!(note.labels, BTreeSet::from(["food".to_owned()]));
     assert_eq!(note.attachments, [picture("zz"), picture("aa")]);
-    assert_eq!(
-        note.meta.get(&MetaKey::Pinned),
-        Some(&MetaValue::Bool(true))
-    );
-    assert_eq!(note.meta.get(&MetaKey::Archived), None);
-    assert_eq!(note.meta.get(&MetaKey::Colour), Some(&text("#fff475")));
-    assert_eq!(note.meta.get(&MetaKey::Rank), Some(&text("m")));
-    assert_eq!(
-        note.meta.get(&MetaKey::CreatedAt),
-        Some(&MetaValue::Integer(5))
-    );
+    assert!(note.pinned);
+    assert!(!note.archived);
+    assert_eq!(note.colour.as_deref(), Some("#fff475"));
+    assert_eq!(note.rank.as_str(), "m");
+    assert_eq!(note.created_at, 5);
+}
+
+/// The colour is copied as the text it is, whatever a shell can paint:
+/// one no palette holds, and one longer than a shell may write.
+#[test]
+fn a_copys_colour_is_written_verbatim_whatever_it_says() {
+    let long = "x".repeat(100);
+    for written in ["not a colour", long.as_str()] {
+        let copy = note_with(&[plain("milk")], "", |d| {
+            d.write_field(colour(written)).unwrap();
+        });
+        let (mut session, _) = session_over(the_note());
+
+        session.write_content(&copy.note().unwrap()).unwrap();
+
+        let note = session.note().unwrap();
+        assert_eq!(note.colour.as_deref(), Some(written));
+    }
 }
 
 #[test]
@@ -123,11 +137,11 @@ fn a_line_both_versions_share_keeps_its_newline() {
         plain("eggs"),
         plain("bread"),
     ]));
-    let before = session.note().newline_keys;
+    let before = session.note().unwrap().newline_keys;
 
-    session.write_content(&copy.note()).unwrap();
+    session.write_content(&copy.note().unwrap()).unwrap();
 
-    let after = session.note().newline_keys;
+    let after = session.note().unwrap().newline_keys;
     assert_eq!(texts(&session), ["milk", "cheese", "bread"]);
     assert_eq!(after[0], before[0], "milk's \\n was written again");
     assert_eq!(after[2], before[2], "bread's \\n was written again");
@@ -143,12 +157,12 @@ fn a_shared_line_takes_the_copys_marks_and_attributes() {
     };
     let copy = session_with(std::slice::from_ref(&marked));
     let (mut session, _) = session_over(document_with(&[plain("milk")]));
-    let before = session.note().newline_keys;
+    let before = session.note().unwrap().newline_keys;
 
-    session.write_content(&copy.note()).unwrap();
+    session.write_content(&copy.note().unwrap()).unwrap();
 
-    assert_eq!(session.note().lines, [marked]);
-    assert_eq!(session.note().newline_keys, before);
+    assert_eq!(session.note().unwrap().lines, [marked]);
+    assert_eq!(session.note().unwrap().newline_keys, before);
 }
 
 #[test]
@@ -157,27 +171,27 @@ fn a_checklist_is_written_with_its_ticks_and_nesting() {
     let (mut session, _) =
         session_over(document_with(&[plain("a"), plain("z")]));
 
-    session.write_content(&copy.note()).unwrap();
+    session.write_content(&copy.note().unwrap()).unwrap();
 
-    assert!(session.shows_checkboxes());
-    assert_eq!(session.note().lines, copy.note().lines);
+    assert!(session.shows_checkboxes().unwrap());
+    assert_eq!(session.note().unwrap().lines, copy.note().unwrap().lines);
     assert_eq!(rows(&session), rows(&copy));
 }
 
 #[test]
 fn a_copy_with_an_empty_body_leaves_the_body_empty() {
-    let copy = session_over(empty_document(false)).0.note();
+    let copy = session_over(empty_document(false)).0.note().unwrap();
     let (mut session, _) = session_over(document_with(&[plain("milk")]));
 
     session.write_content(&copy).unwrap();
 
-    assert!(session.note().lines.is_empty());
+    assert!(session.note().unwrap().lines.is_empty());
 }
 
 #[test]
 fn a_copy_the_note_already_reads_as_writes_nothing() {
     let (mut session, _) = session_over(the_note());
-    let copy = session.note();
+    let copy = session.note().unwrap();
     let before = session.document().version();
 
     let wrote = session.write_content(&copy).unwrap();
@@ -209,7 +223,7 @@ fn the_steps_on_the_stack_stay_and_none_takes_the_write_back() {
     assert!(session.can_undo(), "the step made before was dropped");
     session.undo().unwrap();
 
-    let note = session.note();
+    let note = session.note().unwrap();
     assert_eq!(note.title, "Shopping");
     assert_eq!(note.lines, the_copy().lines);
     assert_eq!(note.attachments, the_copy().attachments);
@@ -231,7 +245,7 @@ fn merged(
     for (at, text) in edits {
         devices.laptop.insert_text(*at, text).unwrap();
     }
-    let copy = session_with(copy).note();
+    let copy = session_with(copy).note().unwrap();
     devices.phone.write_content(&copy).unwrap();
     line_texts(&devices.sync())
 }
@@ -298,7 +312,7 @@ fn a_tick_stays_on_a_kept_row_and_goes_by_peer_on_a_rewritten_one() {
         let note = checklist_document_with(&[plain("milk"), plain("eggs")]);
         let mut devices = devices_over(note, peer);
         devices.laptop.set_checked(1, true).unwrap();
-        let copy = checklist_with(copy).note();
+        let copy = checklist_with(copy).note().unwrap();
         devices.phone.write_content(&copy).unwrap();
         let note = devices.sync();
         let checked = note.lines.iter().filter(|line| line.checked);

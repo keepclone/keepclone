@@ -9,5 +9,5 @@ set_line_attribute 2 Key(None)
 set_line_attribute 2 Placement { parent: None, rank: None }
 set_line_attribute 3 Key(None)
 set_line_attribute 3 Placement { parent: None, rank: None }
-set_meta ShowCheckboxes Bool(false)
+write_field ShowCheckboxes(false)
 commit

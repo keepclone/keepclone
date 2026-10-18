@@ -10,11 +10,18 @@ use std::rc::Rc;
 
 use keepclone_document::DocumentError as Error;
 use keepclone_document::{
-    Clock, Document, Heading, Key, Line, LineAttribute, LoroDocument, MetaKey,
-    MetaValue, Note, RichText, Session,
+    BrokenNote, Clock, CopyOrigin, Document, FieldWrite, Heading, Key, Line,
+    LineAttribute, LoroDocument, Note, Rank, RichText, Session, Timestamp,
 };
 
 pub type Tested = Session<LoroDocument>;
+
+/// A new note on `peer`, created at `at`, ranked in the middle of the
+/// alphabet: [`LoroDocument::new`] with a rank no test here reads.
+pub fn new_note(peer: u64, at: Timestamp) -> LoroDocument {
+    let rank = Rank::between(None, None).unwrap();
+    LoroDocument::new(peer, at, rank).unwrap()
+}
 
 /// The peer a fixture's own history is written under.
 pub const AUTHOR: u64 = 7;
@@ -103,7 +110,7 @@ pub fn ranked(rank: &str, line: Line) -> Line {
 /// placed under the line [`nested`] or [`under`] names, which is given a
 /// key for it.
 pub fn document_with(lines: &[Line]) -> LoroDocument {
-    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    let mut document = new_note(AUTHOR, 1_700_000_000);
     write_lines(&mut document, lines);
     place_lines(&mut document, lines, false);
     document.commit();
@@ -185,7 +192,7 @@ fn write_lines(document: &mut LoroDocument, lines: &[Line]) {
 /// Then each nested line is placed under the line it names, keeping that
 /// rank among its siblings.
 pub fn checklist_document_with(lines: &[Line]) -> LoroDocument {
-    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    let mut document = new_note(AUTHOR, 1_700_000_000);
     write_lines(&mut document, lines);
     let flat: Vec<Line> = lines
         .iter()
@@ -204,11 +211,11 @@ pub fn checklist_document_with(lines: &[Line]) -> LoroDocument {
 
 /// A note whose body is empty, with checkboxes shown or not.
 pub fn empty_document(shows_checkboxes: bool) -> LoroDocument {
-    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    let mut document = new_note(AUTHOR, 1_700_000_000);
     document.delete_text(0..1).unwrap();
     if shows_checkboxes {
-        let shown = MetaValue::Bool(true);
-        document.set_meta(MetaKey::ShowCheckboxes, shown).unwrap();
+        let shown = FieldWrite::ShowCheckboxes(true);
+        document.write_field(shown).unwrap();
     }
     document.commit();
     reopened(&document)
@@ -245,7 +252,7 @@ pub fn checklist_with(lines: &[Line]) -> Tested {
 // ---- reading ----------------------------------------------------------
 
 pub fn texts(session: &Tested) -> Vec<String> {
-    line_texts(&session.note())
+    line_texts(&session.note().unwrap())
 }
 
 pub fn line_texts(note: &Note) -> Vec<String> {
@@ -255,7 +262,7 @@ pub fn line_texts(note: &Note) -> Vec<String> {
 /// The texts of the unchecked section, then of the checked one, context
 /// rows marked with a leading `^`: the checklist as a shell draws it.
 pub fn view(session: &Tested) -> (Vec<String>, Vec<String>) {
-    let lines = session.note().lines;
+    let lines = session.note().unwrap().lines;
     let checklist = session.checklist();
     let text = |item: &keepclone_document::ChecklistItem| {
         let text = lines[item.line].text.to_plain();
@@ -273,7 +280,7 @@ pub fn view(session: &Tested) -> (Vec<String>, Vec<String>) {
 
 /// The unchecked section's rows as (text, nested).
 pub fn rows(session: &Tested) -> Vec<(String, bool)> {
-    rows_of(&session.note())
+    rows_of(&session.note().unwrap())
 }
 
 /// The unchecked section of a note's checklist as (text, nested row).
@@ -291,7 +298,7 @@ pub fn rows_of(note: &Note) -> Vec<(String, bool)> {
 /// The id of the row drawing the line whose text is `text`, from either
 /// section; a context row is its line drawn again and is not looked at.
 pub fn row_id(session: &Tested, text: &str) -> Key {
-    let lines = session.note().lines;
+    let lines = session.note().unwrap().lines;
     let checklist = session.checklist();
     checklist
         .unchecked
@@ -312,6 +319,7 @@ pub type Placed = (String, Option<Key>, Option<Key>, Option<String>);
 pub fn placements(session: &Tested) -> Vec<Placed> {
     session
         .note()
+        .unwrap()
         .lines
         .iter()
         .map(|l| (l.text.to_plain(), l.key, l.parent, l.rank.clone()))
@@ -322,7 +330,7 @@ pub fn placements(session: &Tested) -> Vec<Placed> {
 pub type Shape = (String, Heading, bool, bool);
 
 pub fn shapes(session: &Tested) -> Vec<Shape> {
-    session.note().lines.iter().map(shape_of).collect()
+    session.note().unwrap().lines.iter().map(shape_of).collect()
 }
 
 pub fn shape_of(line: &Line) -> Shape {
@@ -336,7 +344,7 @@ pub fn shape(line: Line) -> Shape {
 
 /// Where line `line` starts in the body.
 pub fn start_of(session: &Tested, line: usize) -> usize {
-    session.note().lines[..line]
+    session.note().unwrap().lines[..line]
         .iter()
         .map(|l| l.text.len() + 1)
         .sum()
@@ -344,7 +352,7 @@ pub fn start_of(session: &Tested, line: usize) -> usize {
 
 /// Where line `line` ends, which is where its `\n` stands.
 pub fn end_of(session: &Tested, line: usize) -> usize {
-    start_of(session, line) + session.note().lines[line].text.len()
+    start_of(session, line) + session.note().unwrap().lines[line].text.len()
 }
 
 /// Nothing was written: no new version, and nothing to undo.
@@ -403,8 +411,8 @@ impl Devices {
         let from_laptop = delta_since(&self.laptop, &self.phone);
         self.phone.import(&from_laptop).unwrap();
         self.laptop.import(&from_phone).unwrap();
-        let note = self.phone.note();
-        assert_eq!(self.laptop.note(), note, "the two devices differ");
+        let note = self.phone.note().unwrap();
+        assert_eq!(self.laptop.note().unwrap(), note, "the two devices differ");
         let base_version = LoroDocument::from_checkpoint(OBSERVER, &self.base)
             .unwrap()
             .version();
@@ -417,7 +425,11 @@ impl Devices {
             for delta in order {
                 observer.import(delta).unwrap();
             }
-            assert_eq!(observer.note(), note, "the order of arrival mattered");
+            assert_eq!(
+                observer.note().unwrap(),
+                note,
+                "the order of arrival mattered"
+            );
         }
         note
     }
@@ -478,8 +490,29 @@ impl Document for Recording {
     fn lines(&self) -> Vec<Line> {
         self.inner.lines()
     }
-    fn meta(&self, key: MetaKey) -> Option<MetaValue> {
-        self.inner.meta(key)
+    fn pinned(&self) -> Result<bool, BrokenNote> {
+        self.inner.pinned()
+    }
+    fn archived(&self) -> Result<bool, BrokenNote> {
+        self.inner.archived()
+    }
+    fn show_checkboxes(&self) -> Result<bool, BrokenNote> {
+        self.inner.show_checkboxes()
+    }
+    fn colour(&self) -> Option<String> {
+        self.inner.colour()
+    }
+    fn rank(&self) -> Result<Rank, BrokenNote> {
+        self.inner.rank()
+    }
+    fn created_at(&self) -> Result<Timestamp, BrokenNote> {
+        self.inner.created_at()
+    }
+    fn trashed_at(&self) -> Result<Option<Timestamp>, BrokenNote> {
+        self.inner.trashed_at()
+    }
+    fn copy_origin(&self) -> Result<Option<CopyOrigin>, BrokenNote> {
+        self.inner.copy_origin()
     }
     fn labels(&self) -> std::collections::BTreeSet<String> {
         self.inner.labels()
@@ -496,15 +529,8 @@ impl Document for Recording {
     fn delete_title(&mut self, range: Range<usize>) -> Result<(), Error> {
         self.inner.delete_title(range)
     }
-    fn set_meta(
-        &mut self,
-        key: MetaKey,
-        value: MetaValue,
-    ) -> Result<(), Error> {
-        self.inner.set_meta(key, value)
-    }
-    fn remove_meta(&mut self, key: MetaKey) -> Result<(), Error> {
-        self.inner.remove_meta(key)
+    fn write_field(&mut self, write: FieldWrite) -> Result<(), Error> {
+        self.inner.write_field(write)
     }
     fn add_label(&mut self, id: &str) -> Result<(), Error> {
         self.inner.add_label(id)

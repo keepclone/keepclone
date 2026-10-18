@@ -13,15 +13,16 @@
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
+use keepclone_core::Application;
 use keepclone_core::application::{
     Card, Command, CoreEvent, Failure, Operation, Reply, ViewFilter, ViewSort,
 };
-use keepclone_core::{Application, MetaKey, MetaValue};
+use keepclone_core::document_api::FieldWrite;
 use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
     CADENCE, DAY, PNG_HEADER, Shell, TemporaryDatabase, TwoDevices,
     a_note_behind_the_horizon, block_on, cards, create_label, ended, open_view,
-    pass, send, send_as, set_meta, sync, sync_as, titled_note, type_body,
+    pass, send, send_as, sync, sync_as, titled_note, type_body, write_field,
 };
 
 /// A second, so two notes written one after the other carry two stamps.
@@ -459,8 +460,7 @@ fn a_pull_of_an_edit_a_new_note_and_a_delete_leaves_every_view_whole() {
     let mut watched = Watched::open(&mut shell, &label_id);
     devices.clock.advance(SECOND);
     type_body(&mut other, &notes[2], 0, "sourdough ");
-    let pinned = MetaValue::Bool(true);
-    set_meta(&mut other, &notes[0], MetaKey::Pinned, pinned);
+    write_field(&mut other, &notes[0], FieldWrite::Pinned(true));
     titled_note(&mut other, "from the other device");
     other.delete_record(&notes[1]).unwrap();
     devices.clock.advance(CADENCE * 2);

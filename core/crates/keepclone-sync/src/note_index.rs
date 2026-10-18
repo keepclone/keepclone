@@ -375,7 +375,7 @@ fn fill(
     note_id: &str,
 ) -> Result<Note, SyncError> {
     let row = store::record(db, note_id)?.ok_or(SyncError::RecordDeleted)?;
-    let note = walker.rows.note(walker.peer, &row.document)?.note();
+    let note = walker.rows.note(walker.peer, &row.document)?.note()?;
     if walker.fills {
         let entry = entry_of(&note)?;
         write_entry_if_it_fits(db, note_id, &note, &entry)?;
@@ -568,7 +568,7 @@ mod on_workers {
 
     impl Decoder<'_> {
         fn one(self, document: &[u8]) -> Result<Decoded, SyncError> {
-            let note = self.rows.note(self.peer, document)?.note();
+            let note = self.rows.note(self.peer, document)?.note()?;
             let entry = self.entries.then(|| entry_of(&note)).transpose()?;
             Ok(Decoded { note, entry })
         }
@@ -704,7 +704,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use keepclone_document::{
-        AttachmentRef, Heading, LineAttribute, Mark, MetaKey, MetaValue,
+        AttachmentRef, CopyCause, CopyOrigin, FieldWrite, Heading,
+        LineAttribute, Mark, Rank,
     };
     use keepclone_storage::Storage;
 
@@ -733,7 +734,12 @@ mod tests {
     }
 
     fn titled(title: &str) -> LoroDocument {
-        let mut note = LoroDocument::new(PEER, 1_700_000_000);
+        let mut note = LoroDocument::new(
+            PEER,
+            1_700_000_000,
+            Rank::between(None, None).unwrap(),
+        )
+        .unwrap();
         note.insert_title(0, title).unwrap();
         note.add_attachment(&picture(PICTURE)).unwrap();
         note.commit();
@@ -752,7 +758,10 @@ mod tests {
     /// The note as a reader decodes its stored row.
     fn decoded(note: &LoroDocument) -> Note {
         let stored = note.export_local().unwrap();
-        LoroDocument::from_local(PEER, &stored).unwrap().note()
+        LoroDocument::from_local(PEER, &stored)
+            .unwrap()
+            .note()
+            .unwrap()
     }
 
     /// Every note held, walked with nothing open: what fills the index.
@@ -845,7 +854,7 @@ mod tests {
         let mut storage = a_database();
         storage
             .transaction(|db| {
-                let stale = titled("stale").note();
+                let stale = titled("stale").note().unwrap();
                 write_entry(db, "a", &stale, &entry_of(&stale)?)?;
                 assert_eq!(entry_rows(db, "a"), (1, 1));
 
@@ -861,7 +870,12 @@ mod tests {
     /// decode, and its addresses in its order with a misshapen one left
     /// out.
     fn every_field() -> LoroDocument {
-        let mut note = LoroDocument::new(PEER, 1_700_000_000);
+        let mut note = LoroDocument::new(
+            PEER,
+            1_700_000_000,
+            Rank::between(None, None).unwrap(),
+        )
+        .unwrap();
         note.insert_title(0, "Shopping list").unwrap();
         note.insert_text(0, "Heading\nbold words\nticked\nnested\n")
             .unwrap();
@@ -884,19 +898,21 @@ mod tests {
         for (line, attribute) in placed {
             note.set_line_attribute(line, attribute).unwrap();
         }
-        let registers = [
-            (MetaKey::Pinned, MetaValue::Bool(true)),
-            (MetaKey::Archived, MetaValue::Bool(false)),
-            (MetaKey::Colour, MetaValue::Text("#fff475".to_owned())),
-            (MetaKey::Rank, MetaValue::Text("n".to_owned())),
-            (MetaKey::TrashedAt, MetaValue::Integer(1_700_000_100)),
-            (MetaKey::CreatedAt, MetaValue::Integer(1_700_000_000)),
-            (MetaKey::ShowCheckboxes, MetaValue::Bool(true)),
-            (MetaKey::ForkedFrom, MetaValue::Text("b".to_owned())),
-            (MetaKey::CopyCause, MetaValue::Text("horizon".to_owned())),
+        let fields = [
+            FieldWrite::Pinned(true),
+            FieldWrite::Archived(false),
+            FieldWrite::Colour(Some("#fff475".to_owned())),
+            FieldWrite::Rank(Rank::parse("p").unwrap()),
+            FieldWrite::TrashedAt(Some(1_700_000_100)),
+            FieldWrite::CreatedAt(1_700_000_000),
+            FieldWrite::ShowCheckboxes(true),
+            FieldWrite::Copy(CopyOrigin {
+                of: "b".to_owned(),
+                cause: CopyCause::Horizon,
+            }),
         ];
-        for (key, value) in registers {
-            note.set_meta(key, value).unwrap();
+        for write in fields {
+            note.write_field(write).unwrap();
         }
         note.add_label("food").unwrap();
         note.add_label("old").unwrap();
@@ -945,25 +961,32 @@ mod tests {
         assert_eq!(rows.count(), 1, "the second walk decoded again");
     }
 
+    /// An entry lacking a field every note has — one written before the
+    /// note had it — does not parse: it is a miss, decoded and written
+    /// again, never a note read with a default for the field.
     #[test]
-    fn a_note_never_edited_reads_from_its_entry_as_its_decode() {
+    fn an_entry_without_a_required_field_is_decoded_and_written_again() {
         let mut storage = a_database();
-        let note = LoroDocument::blank(PEER);
-        let decoded = decoded(&note);
-        assert_eq!(decoded.updated_at, None);
         let rows = NoteRowDecodes::default();
-        storage
-            .transaction(|db| {
-                store::save_record(db, &a_row("a", &note))?;
-                walk_all(db, &rows);
+        for field in ["$.rank", "$.created_at", "$.pinned"] {
+            storage
+                .transaction(|db| {
+                    indexed(db, "a", &titled("milk"));
+                    let before = rows.count();
+                    db.execute(
+                        "UPDATE note_index SET note = json_remove(note, ?1)",
+                        [field],
+                    )?;
 
-                let held = walk_all(db, &rows);
+                    let held = walk_all(db, &rows);
 
-                assert_eq!(held[0].note.as_ref(), Some(&decoded));
-                Ok::<_, SyncError>(())
-            })
-            .unwrap();
-        assert_eq!(rows.count(), 1);
+                    assert_eq!(rows.count(), before + 1, "{field}");
+                    let decoded = decoded(&titled("milk"));
+                    assert_eq!(held[0].note.as_ref(), Some(&decoded));
+                    Ok::<_, SyncError>(())
+                })
+                .unwrap();
+        }
     }
 
     #[test]
@@ -1222,7 +1245,12 @@ mod tests {
         let mut shelf = Vec::with_capacity(MANY);
         for index in 0..MANY {
             let note_id = format!("n{index:02}");
-            let mut note = LoroDocument::new(PEER, 1_700_000_000);
+            let mut note = LoroDocument::new(
+                PEER,
+                1_700_000_000,
+                Rank::between(None, None).unwrap(),
+            )
+            .unwrap();
             note.insert_title(0, &format!("note {index} {words}"))
                 .unwrap();
             if index % 3 == 0 {
@@ -1254,6 +1282,7 @@ mod tests {
         LoroDocument::from_local(PEER, &row.document)
             .unwrap()
             .note()
+            .unwrap()
     }
 
     /// Every row of the index's two tables, in key order.
@@ -1505,7 +1534,7 @@ mod tests {
         storage
             .transaction(|db| {
                 a_shelf(db, "");
-                let stale = titled("stale").note();
+                let stale = titled("stale").note().unwrap();
                 let json = entry_of(&stale)?;
                 write_entry(db, "n05", &stale, &json)?;
                 let walker = a_walker(&rows, &open);

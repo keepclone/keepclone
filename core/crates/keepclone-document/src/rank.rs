@@ -12,6 +12,13 @@
 //! than answered, since the answer would sort outside its bounds and
 //! reorder the list on every device. No rank this module returns ends in
 //! `a`, so the invariant holds for everything it minted.
+//!
+//! **A note's rank is a [`Rank`]**, which holds only a rank every other
+//! can be minted against: one [`rank_between`] answered, or a stored one
+//! that passes the same check. Every note has one (ADR-0015). A checklist
+//! line's rank stays a string, since a line may have none (D16).
+
+use serde::{Deserialize, Serialize};
 
 const START: u32 = 'a' as u32;
 const BEFORE: u32 = START - 1;
@@ -39,6 +46,100 @@ pub enum RankError {
          nothing sorts between them"
     )]
     NotAscending { previous: String, next: String },
+    /// An empty string offered as a note's rank, which is no rank: as a
+    /// bound of [`rank_between`] it means none.
+    #[error("an empty string is no rank")]
+    Empty,
+}
+
+/// A note's place in the manual order (ADR-0015): a rank every other can
+/// be minted against, so nothing written in it is refused as a bound.
+/// Made by [`Rank::between`] and [`Rank::before_all`], or by
+/// [`Rank::parse`] of a stored value, which is the same check a
+/// deserialised one goes through. Ranks order as their strings do.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(try_from = "String", into = "String")]
+pub struct Rank(String);
+
+impl Rank {
+    /// A rank sorting strictly between `previous` and `next`, `None` on
+    /// a side being no bound: [`rank_between`] over two ranks.
+    ///
+    /// ```
+    /// use keepclone_document::Rank;
+    /// let middle = Rank::between(None, None).unwrap();
+    /// assert_eq!(middle.as_str(), "n");
+    /// let above = Rank::between(None, Some(&middle)).unwrap();
+    /// assert_eq!(above.as_str(), "g");
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`RankError::NotAscending`] when `previous` does not sort strictly
+    /// before `next`; a `Rank` is never refused as a bound otherwise.
+    pub fn between(
+        previous: Option<&Rank>,
+        next: Option<&Rank>,
+    ) -> Result<Rank, RankError> {
+        let minted =
+            rank_between(previous.map(Rank::as_str), next.map(Rank::as_str))?;
+        Ok(Rank(minted))
+    }
+
+    /// A rank sorting before every one of `ranks`, and `"n"` for none:
+    /// what a new note and a copy are ranked at, first in the list.
+    ///
+    /// # Errors
+    ///
+    /// None in practice: with no lower bound nothing is out of order, and
+    /// no `Rank` is a bound nothing sorts before. The error is
+    /// [`rank_between`]'s, passed on rather than swallowed.
+    pub fn before_all<'a>(
+        ranks: impl IntoIterator<Item = &'a Rank>,
+    ) -> Result<Rank, RankError> {
+        Rank::between(None, ranks.into_iter().min())
+    }
+
+    /// `text` as a rank, if it is one every other can be minted against:
+    /// not empty, written in `a` to `z` alone, and not ending in `a`.
+    ///
+    /// # Errors
+    ///
+    /// [`RankError::Empty`], [`RankError::OutsideAlphabet`] or
+    /// [`RankError::EndsInLowest`], naming the text.
+    pub fn parse(text: &str) -> Result<Rank, RankError> {
+        if text.is_empty() {
+            return Err(RankError::Empty);
+        }
+        require_insertable(Some(text), "rank")?;
+        Ok(Rank(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for Rank {
+    type Error = RankError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        Rank::parse(&text)
+    }
+}
+
+impl From<Rank> for String {
+    fn from(rank: Rank) -> Self {
+        rank.0
+    }
+}
+
+impl std::fmt::Display for Rank {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
 }
 
 /// A rank sorting strictly between `previous` and `next`.
@@ -112,26 +213,6 @@ pub fn rank_between(
     }
     rank.push((p + n).div_ceil(2));
     Ok(rank.into_iter().filter_map(char::from_u32).collect())
-}
-
-/// A rank sorting before every one of `ranks`: [`rank_between`] with no
-/// lower bound and the lowest of them as the upper one, and `"n"` for
-/// none.
-///
-/// ```
-/// use keepclone_document::rank::rank_before_all;
-/// assert_eq!(rank_before_all(["u", "n"]).unwrap(), "g");
-/// assert_eq!(rank_before_all([]).unwrap(), "n");
-/// ```
-///
-/// # Errors
-///
-/// [`RankError`] when the lowest is a rank nothing sorts before: one
-/// written outside `a`-`z` or ending in `a`.
-pub fn rank_before_all<'a>(
-    ranks: impl IntoIterator<Item = &'a str>,
-) -> Result<String, RankError> {
-    rank_between(None, ranks.into_iter().min())
 }
 
 /// Whether `rank` may be handed to [`rank_between`] as a bound: empty,

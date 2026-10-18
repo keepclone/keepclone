@@ -12,18 +12,19 @@ use loro::{
 
 use super::horizon;
 
+use super::registers::{self, META};
 use super::{body, operations, sets};
 use crate::document::{
     Document, DocumentError, ImportOutcome, LineWrite, TextChange, TextEdit,
     TextField,
 };
 use crate::model::{
-    Anchor, AttachmentRef, Key, Line, LineAttribute, Mark, MetaKey, MetaValue,
-    Timestamp,
+    Anchor, AttachmentRef, BrokenNote, CopyOrigin, FieldWrite, Key, Line,
+    LineAttribute, Mark, Timestamp,
 };
+use crate::rank::Rank;
 
 const TITLE: &str = "title";
-const META: &str = "meta";
 const LABELS: &str = "labels";
 const ATTACHMENTS: &str = "attachments";
 const BODY: &str = "body";
@@ -54,15 +55,29 @@ pub struct LoroDocument {
 }
 
 impl LoroDocument {
-    /// A new note created at `at`, on `peer`: its body is the one `\n`
-    /// every body ends in, written before the undo stack exists, so there
-    /// is nothing to undo. That first change and every commit after it
+    /// A new note created at `at`, on `peer`, ranked `rank`: its body is
+    /// the one `\n` every body ends in, written before the undo stack
+    /// exists; then its creation date and its rank, in a commit that is
+    /// no undo step, so there is nothing to undo and no undo can take
+    /// either field away. That first change and every commit after it
     /// are stamped `at` until the caller says otherwise.
+    ///
+    /// No other constructor makes a note: a note without a rank or a
+    /// creation date is broken ([`BrokenNote`]), and [`Self::blank`] is
+    /// only what another device's note is imported into.
     ///
     /// `peer` is the peer id every change this device writes is stamped
     /// with — one per account per device, chosen by the caller. Loro
     /// refuses `u64::MAX` and no other value.
-    pub fn new(peer: u64, at: Timestamp) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::Refused`] if Loro refuses the two fields' writes.
+    pub fn new(
+        peer: u64,
+        at: Timestamp,
+        rank: Rank,
+    ) -> Result<Self, DocumentError> {
         let doc = open(peer);
         // An insert into an empty text has nothing to fail on; were it
         // ever refused, the first body write adds the final \n instead
@@ -72,7 +87,10 @@ impl LoroDocument {
         let mut document = Self::around(doc);
         document.stamp = Some(at);
         document.carry_stamp();
-        document
+        document.write_field(FieldWrite::CreatedAt(at))?;
+        document.write_field(FieldWrite::Rank(rank))?;
+        document.commit_outside_undo();
+        Ok(document)
     }
 
     /// A document holding nothing, not even the body's final `\n`: what
@@ -447,14 +465,6 @@ fn no_id(line: usize) -> DocumentError {
     DocumentError::Refused(format!("line {line} has no \\n id"))
 }
 
-fn meta_value(value: MetaValue) -> LoroValue {
-    match value {
-        MetaValue::Bool(value) => LoroValue::Bool(value),
-        MetaValue::Integer(value) => LoroValue::I64(value),
-        MetaValue::Text(value) => LoroValue::from(value),
-    }
-}
-
 /// A picture's value: its mime type, and each dimension it has. The
 /// entries go into Loro's map in this fixed order, for the reason
 /// `body::attribute_value`'s do.
@@ -501,18 +511,36 @@ impl Document for LoroDocument {
         body::read_lines(&self.body())
     }
 
-    fn meta(&self, key: MetaKey) -> Option<MetaValue> {
-        match self.meta_map().get(key.name()) {
-            Some(loro::ValueOrContainer::Value(value)) => match value {
-                LoroValue::Bool(value) => Some(MetaValue::Bool(value)),
-                LoroValue::I64(value) => Some(MetaValue::Integer(value)),
-                LoroValue::String(value) => {
-                    Some(MetaValue::Text(value.to_string()))
-                }
-                _ => None,
-            },
-            _ => None,
-        }
+    fn pinned(&self) -> Result<bool, BrokenNote> {
+        registers::pinned(&self.meta_map())
+    }
+
+    fn archived(&self) -> Result<bool, BrokenNote> {
+        registers::archived(&self.meta_map())
+    }
+
+    fn show_checkboxes(&self) -> Result<bool, BrokenNote> {
+        registers::show_checkboxes(&self.meta_map())
+    }
+
+    fn colour(&self) -> Option<String> {
+        registers::colour(&self.meta_map())
+    }
+
+    fn rank(&self) -> Result<Rank, BrokenNote> {
+        registers::rank(&self.meta_map())
+    }
+
+    fn created_at(&self) -> Result<Timestamp, BrokenNote> {
+        registers::created_at(&self.meta_map())
+    }
+
+    fn trashed_at(&self) -> Result<Option<Timestamp>, BrokenNote> {
+        registers::trashed_at(&self.meta_map())
+    }
+
+    fn copy_origin(&self) -> Result<Option<CopyOrigin>, BrokenNote> {
+        registers::copy_origin(&self.meta_map())
     }
 
     fn labels(&self) -> BTreeSet<String> {
@@ -565,18 +593,8 @@ impl Document for LoroDocument {
         title.delete(range.start, range.len()).map_err(refused)
     }
 
-    fn set_meta(
-        &mut self,
-        key: MetaKey,
-        value: MetaValue,
-    ) -> Result<(), DocumentError> {
-        self.meta_map()
-            .insert(key.name(), meta_value(value))
-            .map_err(refused)
-    }
-
-    fn remove_meta(&mut self, key: MetaKey) -> Result<(), DocumentError> {
-        self.meta_map().delete(key.name()).map_err(refused)
+    fn write_field(&mut self, write: FieldWrite) -> Result<(), DocumentError> {
+        registers::write(&self.meta_map(), write)
     }
 
     fn add_label(&mut self, id: &str) -> Result<(), DocumentError> {

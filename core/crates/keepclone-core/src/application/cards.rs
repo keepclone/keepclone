@@ -3,11 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use keepclone_document::{AttachmentRef, MetaKey, Note};
+use keepclone_document::{AttachmentRef, Note};
 
 use super::messages::{Card, CardAttachment, CardCopyNotice, Delivery, Notice};
 use super::preview::{PreviewBounds, preview_of};
-use super::views::{Standing, text};
+use super::views::Standing;
 use crate::account::{AttachmentStanding, UndeliveredAttachments};
 
 /// Every note a standing notice names, with the mark its card draws: the
@@ -39,9 +39,9 @@ pub(super) fn card_of(
         // flag back.
         pinned: standing.pinned,
         archived: standing.archived,
-        colour: text(note, MetaKey::Colour).map(str::to_owned),
+        colour: note.colour.clone(),
         labels,
-        shows_checkboxes: note.shows_checkboxes(),
+        shows_checkboxes: note.show_checkboxes,
         attachments: attachments_of(&note.attachments, pictures),
         copy_notice: copies.get(id).copied(),
     }

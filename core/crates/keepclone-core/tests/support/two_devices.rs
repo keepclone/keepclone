@@ -29,9 +29,10 @@ use keepclone_core::application::{
     PassEnded, Reply, Schedule, Settings, Status, Transfer, ViewFilter,
     ViewSort,
 };
+use keepclone_core::document_api::FieldWrite;
 use keepclone_core::{
-    Account, Application, AttachmentRef, Clock, MetaKey, MetaValue,
-    NoteOperation, ServerConfig, Storage,
+    Account, Application, AttachmentRef, Clock, NoteOperation, ServerConfig,
+    Storage,
 };
 use keepclone_crypto::keyring::Keyring;
 use keepclone_sync::SyncConfig;
@@ -527,15 +528,10 @@ pub fn type_body(device: &mut Device, note_id: &str, at: usize, text: &str) {
     });
 }
 
-/// Sets one of the note's registers, as the list's own commands will.
-pub fn set_meta(
-    device: &mut Device,
-    note_id: &str,
-    key: MetaKey,
-    value: MetaValue,
-) {
+/// Writes one of the note's fields, as the list's own commands will.
+pub fn write_field(device: &mut Device, note_id: &str, write: FieldWrite) {
     on_open(device, note_id, |device, id| {
-        edit(device, id, NoteOperation::SetMeta { key, value });
+        edit(device, id, NoteOperation::WriteField { write });
     });
 }
 

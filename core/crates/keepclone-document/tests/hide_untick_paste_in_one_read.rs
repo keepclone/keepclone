@@ -33,9 +33,9 @@ use std::path::PathBuf;
 
 use keepclone_document::DocumentError as Error;
 use keepclone_document::{
-    Document, Heading, Key, Line, LineAttribute, LineWrite, LoroDocument, Mark,
-    Marks, MetaKey, MetaValue, Note, RichText, Span, TextChange, TextEdit,
-    editor,
+    BrokenNote, CopyOrigin, Document, FieldWrite, Heading, Key, Line,
+    LineAttribute, LineWrite, LoroDocument, Mark, Marks, Note, Rank, RichText,
+    Span, TextChange, TextEdit, Timestamp, editor,
 };
 use support::*;
 
@@ -47,8 +47,29 @@ macro_rules! forwarded {
         fn title(&self) -> String {
             self.inner.title()
         }
-        fn meta(&self, key: MetaKey) -> Option<MetaValue> {
-            self.inner.meta(key)
+        fn pinned(&self) -> Result<bool, BrokenNote> {
+            self.inner.pinned()
+        }
+        fn archived(&self) -> Result<bool, BrokenNote> {
+            self.inner.archived()
+        }
+        fn show_checkboxes(&self) -> Result<bool, BrokenNote> {
+            self.inner.show_checkboxes()
+        }
+        fn colour(&self) -> Option<String> {
+            self.inner.colour()
+        }
+        fn rank(&self) -> Result<Rank, BrokenNote> {
+            self.inner.rank()
+        }
+        fn created_at(&self) -> Result<Timestamp, BrokenNote> {
+            self.inner.created_at()
+        }
+        fn trashed_at(&self) -> Result<Option<Timestamp>, BrokenNote> {
+            self.inner.trashed_at()
+        }
+        fn copy_origin(&self) -> Result<Option<CopyOrigin>, BrokenNote> {
+            self.inner.copy_origin()
         }
         fn labels(&self) -> std::collections::BTreeSet<String> {
             self.inner.labels()
@@ -187,17 +208,9 @@ impl Document for Tracing {
     fn newline_keys(&self) -> Vec<Key> {
         self.inner.newline_keys()
     }
-    fn set_meta(
-        &mut self,
-        key: MetaKey,
-        value: MetaValue,
-    ) -> Result<(), Error> {
-        self.trace.push(format!("set_meta {key:?} {value:?}"));
-        self.inner.set_meta(key, value)
-    }
-    fn remove_meta(&mut self, key: MetaKey) -> Result<(), Error> {
-        self.trace.push(format!("remove_meta {key:?}"));
-        self.inner.remove_meta(key)
+    fn write_field(&mut self, write: FieldWrite) -> Result<(), Error> {
+        self.trace.push(format!("write_field {write:?}"));
+        self.inner.write_field(write)
     }
     fn insert_text(&mut self, at: usize, text: &str) -> Result<(), Error> {
         self.trace.push(format!("insert_text {at} {text:?}"));
@@ -297,15 +310,8 @@ impl Document for Counting {
         self.count();
         self.inner.write_line_attributes(writes)
     }
-    fn set_meta(
-        &mut self,
-        key: MetaKey,
-        value: MetaValue,
-    ) -> Result<(), Error> {
-        self.inner.set_meta(key, value)
-    }
-    fn remove_meta(&mut self, key: MetaKey) -> Result<(), Error> {
-        self.inner.remove_meta(key)
+    fn write_field(&mut self, write: FieldWrite) -> Result<(), Error> {
+        self.inner.write_field(write)
     }
     fn insert_text(&mut self, at: usize, text: &str) -> Result<(), Error> {
         self.inner.insert_text(at, text)
@@ -496,12 +502,12 @@ fn shop() -> LoroDocument {
     ])
 }
 
-/// `document` with its checkboxes shown by the register alone, so its
-/// lines keep the keys and ranks they were built with: none, or ties.
+/// `document` with its checkboxes shown by the field alone, so its lines
+/// keep the keys and ranks they were built with: none, or ties.
 fn shown(document: LoroDocument) -> LoroDocument {
     let mut document = document;
-    let on = MetaValue::Bool(true);
-    document.set_meta(MetaKey::ShowCheckboxes, on).unwrap();
+    let on = FieldWrite::ShowCheckboxes(true);
+    document.write_field(on).unwrap();
     document.commit();
     reopened(&document)
 }
@@ -847,7 +853,7 @@ fn writing_another_notes_content_writes_the_reference() {
         plain("bread"),
         plain("jam"),
     ]);
-    let operation = Operation::WriteContent(Box::new(target.note()));
+    let operation = Operation::WriteContent(Box::new(target.note().unwrap()));
 
     assert_writes_the_reference("write_content", document, operation);
 }
@@ -911,7 +917,7 @@ fn long_checklist(
     ticked: impl Fn(usize) -> bool,
     reversed: bool,
 ) -> LoroDocument {
-    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    let mut document = new_note(AUTHOR, 1_700_000_000);
     document
         .insert_text(0, &long_texts(lines).join("\n"))
         .unwrap();
@@ -937,7 +943,7 @@ fn long_checklist(
 
 /// A note of one line, `item`, its checkboxes shown or not.
 fn one_item(shows_checkboxes: bool) -> LoroDocument {
-    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    let mut document = new_note(AUTHOR, 1_700_000_000);
     document.insert_text(0, "item").unwrap();
     document.commit();
     if shows_checkboxes {

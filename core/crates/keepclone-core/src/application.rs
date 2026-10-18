@@ -116,7 +116,7 @@ pub use session::Session;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-use keepclone_document::{LabelEntry, Labels, MetaKey, MetaValue};
+use keepclone_document::{FieldWrite, LabelEntry, Labels};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use keepclone_sync::{Clock, Http};
 
@@ -591,21 +591,15 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
         match command {
             Command::CreateNote => self.create_note(),
-            Command::SetPinned { note_id, pinned } => self.write_meta(
-                &note_id,
-                MetaKey::Pinned,
-                Some(MetaValue::Bool(pinned)),
-            ),
-            Command::SetArchived { note_id, archived } => self.write_meta(
-                &note_id,
-                MetaKey::Archived,
-                Some(MetaValue::Bool(archived)),
-            ),
-            Command::SetColour { note_id, colour } => self.write_meta(
-                &note_id,
-                MetaKey::Colour,
-                colour.map(MetaValue::Text),
-            ),
+            Command::SetPinned { note_id, pinned } => {
+                self.write_field(&note_id, FieldWrite::Pinned(pinned))
+            }
+            Command::SetArchived { note_id, archived } => {
+                self.write_field(&note_id, FieldWrite::Archived(archived))
+            }
+            Command::SetColour { note_id, colour } => {
+                self.set_colour(&note_id, colour)
+            }
             Command::AddLabel { note_id, label_id } => {
                 self.set_label(&note_id, &label_id, true)
             }
@@ -614,7 +608,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             }
             Command::Trash { note_id } => self.trash(&note_id),
             Command::Restore { note_id } => {
-                self.write_meta(&note_id, MetaKey::TrashedAt, None)
+                self.write_field(&note_id, FieldWrite::TrashedAt(None))
             }
             Command::DeleteForever { note_id } => self.delete_forever(&note_id),
             Command::ActOnNotes { note_ids, action } => {

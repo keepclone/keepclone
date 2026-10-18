@@ -49,7 +49,7 @@ impl PreviewBounds {
 }
 
 pub(super) fn preview_of(note: &Note, bounds: &PreviewBounds) -> CardPreview {
-    match note.shows_checkboxes() {
+    match note.show_checkboxes {
         true => checklist_preview(note, bounds),
         false => text_preview(&note.lines, bounds),
     }

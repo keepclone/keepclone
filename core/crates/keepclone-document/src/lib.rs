@@ -9,7 +9,8 @@
 //!           trait SyncSurface: the bytes a sync layer carries
 //! editor    the editing rules, written once over the trait
 //! marker    list markers after leading spaces, and their arithmetic
-//! rank      ADR-0015's rank strings: the checklist's order
+//! rank      ADR-0015's rank strings: a note's Rank, and the checklist's
+//!           order
 //! session   Session<D>: what a shell drives, and what lives only while
 //!           a note is open (a pending mark, an armed automatic edit,
 //!           the typing step)
@@ -45,9 +46,9 @@ pub use document::{
 };
 pub use editor::Edit;
 pub use model::{
-    Anchor, AttachmentRef, Checklist, ChecklistItem, Heading, Key, Line,
-    LineAttribute, Mark, Marks, MetaKey, MetaValue, Note, Order, RichText,
-    Span, Timestamp, order,
+    Anchor, AttachmentRef, BrokenNote, BrokenRule, Checklist, ChecklistItem,
+    CopyCause, CopyOrigin, FieldWrite, Heading, Key, Line, LineAttribute, Mark,
+    Marks, Note, NoteField, Order, RichText, Span, Timestamp, order,
 };
-pub use rank::{RankError, rank_before_all, rank_between};
+pub use rank::{Rank, RankError, rank_between};
 pub use session::{Clock, Session, TYPING_STEP_MILLISECONDS};

@@ -16,7 +16,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use keepclone_crypto::keyring::Keyring;
-use keepclone_document::{Clock, LoroDocument, Session, SyncSurface};
+use keepclone_document::{Clock, LoroDocument, Rank, Session, SyncSurface};
 use keepclone_storage::Storage;
 use keepclone_storage::rusqlite::{Connection, params};
 use keepclone_sync::{Clock as _, HORIZON_MILLIS, RecordType};
@@ -87,7 +87,12 @@ fn a_note_of(
     bytes: usize,
     chunk: usize,
 ) -> (Session<LoroDocument>, usize) {
-    let document = LoroDocument::new(peer, 1_700_000_000);
+    let document = LoroDocument::new(
+        peer,
+        1_700_000_000,
+        Rank::between(None, None).unwrap(),
+    )
+    .unwrap();
     let mut session = Session::new(document, Box::new(Ticking(Cell::new(0))));
     let body = body_of(bytes);
     let characters: Vec<char> = body.chars().collect();
@@ -877,7 +882,7 @@ fn typed_alone(
     let mut document = session.into_document();
     let now = STARTED * 1000;
     let before = sizes_of(&document, now, ring);
-    let mut length = document.note().plaintext().chars().count();
+    let mut length = document.note().unwrap().plaintext().chars().count();
     let mut typist = Typist::new(pattern, characters);
     let mut keystrokes = 0usize;
     while let Some(keystroke) = typist.keystroke_into(length) {

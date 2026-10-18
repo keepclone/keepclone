@@ -1700,7 +1700,7 @@ mod tests {
     // ---- reopened for editing takes its history in as updates") ------
 
     use crate::ports::{Request, Response, Unreachable};
-    use keepclone_document::Document;
+    use keepclone_document::{Document, Rank};
 
     struct Offline;
 
@@ -1740,7 +1740,12 @@ mod tests {
     /// A note written once while closed, then opened: what a shell's
     /// keystrokes find in the store.
     fn an_open_note(engine: &mut SyncEngine<Offline, Fixed>) -> LoroDocument {
-        let note = LoroDocument::new(engine.peer(), 1_700_000_000);
+        let note = LoroDocument::new(
+            engine.peer(),
+            1_700_000_000,
+            Rank::between(None, None).unwrap(),
+        )
+        .unwrap();
         engine.write_note(NOTE, &note).unwrap();
         engine.open(NOTE);
         note
@@ -1771,7 +1776,12 @@ mod tests {
     #[test]
     fn the_copy_of_a_note_opened_over_a_fragmented_row_holds_few_pieces() {
         let mut engine = an_engine();
-        let mut note = LoroDocument::new(engine.peer(), 1_700_000_000);
+        let mut note = LoroDocument::new(
+            engine.peer(),
+            1_700_000_000,
+            Rank::between(None, None).unwrap(),
+        )
+        .unwrap();
         engine.write_note(NOTE, &note).unwrap();
         typed(&mut engine, &mut note);
         engine.open(NOTE);
@@ -1807,7 +1817,12 @@ mod tests {
     #[test]
     fn a_write_that_applies_nothing_keeps_an_open_notes_copy_for_editing() {
         let mut engine = an_engine();
-        let mut note = LoroDocument::new(engine.peer(), 1_700_000_000);
+        let mut note = LoroDocument::new(
+            engine.peer(),
+            1_700_000_000,
+            Rank::between(None, None).unwrap(),
+        )
+        .unwrap();
         engine.write_note(NOTE, &note).unwrap();
         typed(&mut engine, &mut note);
         engine.open(NOTE);
@@ -1824,7 +1839,12 @@ mod tests {
     #[test]
     fn a_write_of_nothing_to_a_closed_note_builds_no_editing_form() {
         let mut engine = an_engine();
-        let note = LoroDocument::new(engine.peer(), 1_700_000_000);
+        let note = LoroDocument::new(
+            engine.peer(),
+            1_700_000_000,
+            Rank::between(None, None).unwrap(),
+        )
+        .unwrap();
         engine.write_note(NOTE, &note).unwrap();
 
         engine.write_note(NOTE, &note).unwrap();
@@ -1848,7 +1868,12 @@ mod tests {
     /// A note stored here and sealed since, so that it owes nothing: the
     /// document its row was written from.
     fn a_settled_note(engine: &mut SyncEngine<Offline, Fixed>) -> LoroDocument {
-        let note = LoroDocument::new(engine.peer(), WRITTEN_AT);
+        let note = LoroDocument::new(
+            engine.peer(),
+            WRITTEN_AT,
+            Rank::between(None, None).unwrap(),
+        )
+        .unwrap();
         engine.write_note(NOTE, &note).unwrap();
         engine
             .storage

@@ -26,8 +26,8 @@ use std::ops::Range;
 use crate::document::{Document, DocumentError, ImportOutcome, TextChange};
 use crate::editor::{self, Body, Edit};
 use crate::model::{
-    Anchor, AttachmentRef, Checklist, Heading, Mark, MetaKey, MetaValue, Note,
-    Timestamp,
+    Anchor, AttachmentRef, BrokenNote, Checklist, FieldWrite, Heading, Mark,
+    Note, Timestamp, is_empty_of, plaintext_of,
 };
 
 /// How long a run of typing stays one undo step, from its first edit.
@@ -79,7 +79,8 @@ impl<D: Document> Session<D> {
         self.document
     }
 
-    pub fn note(&self) -> Note {
+    /// The note as it reads now ([`Document::note`]).
+    pub fn note(&self) -> Result<Note, BrokenNote> {
         self.document.note()
     }
 
@@ -87,16 +88,20 @@ impl<D: Document> Session<D> {
         Checklist::of(&self.document.lines(), &self.document.newline_keys())
     }
 
-    pub fn shows_checkboxes(&self) -> bool {
-        Body::shows_checkboxes(&self.document)
+    pub fn shows_checkboxes(&self) -> Result<bool, BrokenNote> {
+        self.document.show_checkboxes()
     }
 
+    /// [`Note::plaintext`], read without the note's fields.
     pub fn plaintext(&self) -> String {
-        self.note().plaintext()
+        plaintext_of(&self.document.lines())
     }
 
+    /// [`Note::is_empty`], read without the note's fields.
     pub fn is_empty(&self) -> bool {
-        self.note().is_empty()
+        let document = &self.document;
+        let (title, attachments) = (document.title(), document.attachments());
+        is_empty_of(&title, &attachments, &document.lines())
     }
 
     /// Forgets the pending toggle, disarms the automatic edit and ends
@@ -197,7 +202,7 @@ impl<D: Document> Session<D> {
                 ..Edit::default()
             });
         }
-        let body = Body::read(&self.document);
+        let body = Body::read(&self.document)?;
         if body.is_empty() {
             return match caret {
                 0 => Ok(Edit::unchanged()),
@@ -224,7 +229,7 @@ impl<D: Document> Session<D> {
         &mut self,
         caret: usize,
     ) -> Result<Edit, DocumentError> {
-        let body = Body::read(&self.document);
+        let body = Body::read(&self.document)?;
         let inside = caret < body.editable_len()
             && caret < body.end(body.line_at(caret));
         if inside {
@@ -280,7 +285,7 @@ impl<D: Document> Session<D> {
         range: Range<usize>,
         mark: Mark,
     ) -> Result<bool, DocumentError> {
-        let body = Body::read(&self.document);
+        let body = Body::read(&self.document)?;
         let len = body.editable_len();
         if range.start > range.end || range.end > len {
             let (start, end) = (range.start, range.end);
@@ -369,7 +374,7 @@ impl<D: Document> Session<D> {
         self.run(|document| editor::delete_line(document, line))
     }
 
-    // ---- title, registers, sets --------------------------------------
+    // ---- title, fields, sets -----------------------------------------
 
     pub fn title_insert(
         &mut self,
@@ -395,16 +400,13 @@ impl<D: Document> Session<D> {
         self.run(|document| editor::title_delete_spans(document, &spans))
     }
 
-    pub fn set_meta(
+    /// Writes one of the note's fields as one undo step; a value the note
+    /// already reads as writes nothing ([`editor::write_field`]).
+    pub fn write_field(
         &mut self,
-        key: MetaKey,
-        value: MetaValue,
+        write: FieldWrite,
     ) -> Result<Edit, DocumentError> {
-        self.run(|document| editor::set_meta(document, key, value))
-    }
-
-    pub fn clear_meta(&mut self, key: MetaKey) -> Result<Edit, DocumentError> {
-        self.run(|document| editor::clear_meta(document, key))
+        self.run(|document| editor::write_field(document, write))
     }
 
     pub fn add_label(&mut self, id: &str) -> Result<Edit, DocumentError> {
@@ -462,7 +464,7 @@ impl<D: Document> Session<D> {
     /// at the commit the same way. Says whether it wrote.
     pub fn write_trash_stamp(
         &mut self,
-        stamp: Option<MetaValue>,
+        stamp: Option<Timestamp>,
     ) -> Result<bool, DocumentError> {
         let document = &mut self.document;
         document.commit();
@@ -665,12 +667,12 @@ impl<D: Document> Session<D> {
         can_step: fn(&D) -> bool,
     ) -> Result<bool, DocumentError> {
         self.caret_moved();
-        let before = self.drawn();
+        let before = self.drawn()?;
         loop {
             let stepped = step(&mut self.document)?;
             self.keep_ticked_items_whole()?;
             self.strip_labels(kept_off)?;
-            let changed = self.drawn() != before;
+            let changed = self.drawn()? != before;
             if changed || !stepped || !can_step(&self.document) {
                 return Ok(changed);
             }
@@ -679,11 +681,11 @@ impl<D: Document> Session<D> {
 
     /// The note as a screen can draw it: its edited time left out,
     /// since every step stamps one, a spent step's included.
-    fn drawn(&self) -> Note {
-        Note {
+    fn drawn(&self) -> Result<Note, BrokenNote> {
+        Ok(Note {
             updated_at: None,
-            ..self.note()
-        }
+            ..self.note()?
+        })
     }
 
     pub fn can_undo(&self) -> bool {

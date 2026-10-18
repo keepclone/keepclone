@@ -1,18 +1,23 @@
-//! The commands a list offers, mapped onto the facade: a register, a
+//! The commands a list offers, mapped onto the facade: a field, a
 //! label, a place in the manual order, the two ways a note leaves, and
 //! one action over a selection of notes.
 //!
 //! None of them needs the note open. What an editor does hold open is
-//! written through its session, which is [`Account::set_note_meta`]'s
+//! written through its session, which is [`Account::write_note_field`]'s
 //! rule rather than this file's.
 
-use keepclone_document::{MetaKey, MetaValue};
+use keepclone_document::FieldWrite;
 use keepclone_sync::{Clock, Http};
 
 use super::editor::note_id_of;
 use super::messages::{Command, Failure, NoteAction, NoteRefusal, Reply};
 use super::{Application, refusal};
 use crate::account::{AccountError, DeletedForever, NoteMove};
+
+/// The most a colour this device writes may hold, in UTF-8 bytes: ample
+/// for any colour a shell paints, and a bound on what a defect can
+/// store. ADR-0033 leaves the colour a string a shell reads or not.
+pub(super) const COLOUR_LIMIT_BYTES: usize = 64;
 
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// Creates a note and closes it.
@@ -43,14 +48,40 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
-    /// Sets or clears one of the note's registers.
-    pub(super) fn write_meta(
+    /// Writes one of the note's fields.
+    pub(super) fn write_field(
         &mut self,
         note_id: &str,
-        key: MetaKey,
-        value: Option<MetaValue>,
+        write: FieldWrite,
     ) -> Reply {
-        done(self.account.set_note_meta(note_id, key, value), note_id)
+        done(self.account.write_note_field(note_id, write), note_id)
+    }
+
+    /// Sets the note's colour, or takes it off for `None` (Default).
+    ///
+    /// **A colour longer than [`COLOUR_LIMIT_BYTES`] is refused**, as
+    /// [`Failure::Internal`], and nothing is written: a shell sends a
+    /// `#RRGGBB` or nothing (ADR-0033), so a longer one is a defect in
+    /// the shell. The message names the length and the limit, never the
+    /// text. The limit guards only what this device writes: a colour
+    /// another device wrote, or one a copy carries, is kept as it
+    /// arrived, whatever its length.
+    pub(super) fn set_colour(
+        &mut self,
+        note_id: &str,
+        colour: Option<String>,
+    ) -> Reply {
+        if let Some(length) = colour.as_ref().map(String::len)
+            && length > COLOUR_LIMIT_BYTES
+        {
+            let message = format!(
+                "a colour of {length} bytes is longer than the \
+                 {COLOUR_LIMIT_BYTES} a note's colour may hold"
+            );
+            let failure = Failure::Internal { message };
+            return Reply::Refused { failure };
+        }
+        self.write_field(note_id, FieldWrite::Colour(colour))
     }
 
     /// Puts the note in the trash, stamped with when (ADR-0013). The
@@ -74,8 +105,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         if self.stands_in_the_trash(note_id) {
             return Reply::Done;
         }
-        let now = MetaValue::Integer(self.account.seconds());
-        self.write_meta(note_id, MetaKey::TrashedAt, Some(now))
+        let now = Some(self.account.seconds());
+        self.write_field(note_id, FieldWrite::TrashedAt(now))
     }
 
     /// [`Failure::NoteInTrash`] for a command that would write into a
@@ -104,14 +135,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         Some(Reply::Refused { failure })
     }
 
-    /// Whether the note's trash stamp is set, read as `Standing::of`
-    /// reads it: an integer is a stamp. One register, not the whole
-    /// note, because this runs before every keystroke.
+    /// Whether the note holds a trash stamp, as `Standing::of` reads it.
+    /// One field, not the whole note, because this runs before every
+    /// keystroke.
     fn stands_in_the_trash(&mut self, note_id: &str) -> bool {
-        matches!(
-            self.account.note_meta(note_id, MetaKey::TrashedAt),
-            Ok(Some(MetaValue::Integer(_)))
-        )
+        matches!(self.account.note_trashed_at(note_id), Ok(Some(_)))
     }
 
     pub(super) fn set_label(

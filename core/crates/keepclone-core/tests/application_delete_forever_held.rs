@@ -12,10 +12,11 @@
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
+use keepclone_core::Application;
 use keepclone_core::application::{
     Command, Failure, Reply, ViewFilter, ViewSort,
 };
-use keepclone_core::{Application, MetaKey, MetaValue};
+use keepclone_core::document_api::FieldWrite;
 use keepclone_sync::Method;
 use two_devices::{
     CADENCE, Device, Shell, TwoDevices, create_note, ids, open_view, pass,
@@ -88,11 +89,7 @@ fn only_a_tombstone(devices: &TwoDevices, note_id: &str) -> bool {
 }
 
 fn not_in_the_trash(device: &mut Device, note_id: &str) -> bool {
-    let note = device.note(note_id).unwrap();
-    !matches!(
-        note.meta.get(&MetaKey::TrashedAt),
-        Some(MetaValue::Integer(_))
-    )
+    device.note(note_id).unwrap().trashed_at.is_none()
 }
 
 /// A note of the phone's, trashed and on the account, and a device with
@@ -117,10 +114,10 @@ fn written_under_the_newer_epoch(
     phone: &mut Shell,
     newer: &mut Device,
     note_id: &str,
-    value: Option<MetaValue>,
+    value: Option<i64>,
 ) {
     newer
-        .set_note_meta(note_id, MetaKey::TrashedAt, value)
+        .write_note_field(note_id, FieldWrite::TrashedAt(value))
         .unwrap();
     devices.clock.advance(CADENCE);
     pass(newer);
@@ -211,9 +208,9 @@ fn stamp_the_trash(
     note_id: &str,
     stamp: i64,
 ) -> i64 {
-    let value = Some(MetaValue::Integer(stamp));
+    let value = Some(stamp);
     writer
-        .set_note_meta(note_id, MetaKey::TrashedAt, value)
+        .write_note_field(note_id, FieldWrite::TrashedAt(value))
         .unwrap();
     devices.clock.advance(CADENCE);
     pass(writer);
@@ -270,7 +267,7 @@ fn a_held_note_outside_the_trash_answers_that_it_is_not_in_the_trash() {
     devices.clock.advance(CADENCE);
     sync(&mut phone);
     pass(&mut newer);
-    let stamp = Some(MetaValue::Integer(1_700_000_000));
+    let stamp = Some(1_700_000_000);
     written_under_the_newer_epoch(
         &devices, &mut phone, &mut newer, &note_id, stamp,
     );

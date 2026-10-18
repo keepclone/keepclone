@@ -14,8 +14,8 @@
 use std::collections::BTreeMap;
 
 use keepclone_document::{
-    Document, DocumentError, Labels, LoroDocument, MapRecord, MetaKey,
-    MetaValue, Note, Session, Settings, Timestamp,
+    Document, DocumentError, Labels, LoroDocument, MapRecord, Note, Session,
+    Settings, Timestamp,
 };
 use keepclone_sync::{CheckedWrite, Clock, Edited, Http};
 
@@ -160,7 +160,7 @@ fn trash_the_copy(
     copy_id: &str,
     now: Timestamp,
 ) -> Result<(), AccountError> {
-    let stamp = Some(MetaValue::Integer(now));
+    let stamp = Some(now);
     let copy = write_either(checked, open_notes, copy_id, now, |s| {
         s.write_trash_stamp(stamp).map(drop)
     })?;
@@ -212,12 +212,11 @@ fn unwritable(
     note_id: &str,
 ) -> Result<Option<Unwritable>, AccountError> {
     let note_id = note_id.to_owned();
-    Ok(match checked.note_meta(&note_id, MetaKey::TrashedAt)? {
+    let read = checked.read_note(&note_id, |note| note.trashed_at())?;
+    Ok(match read.transpose()? {
         None => Some(Unwritable::NoSuchNote { note_id }),
-        Some(Some(MetaValue::Integer(_))) => {
-            Some(Unwritable::InTrash { note_id })
-        }
-        Some(_) => None,
+        Some(Some(_)) => Some(Unwritable::InTrash { note_id }),
+        Some(None) => None,
     })
 }
 
@@ -354,10 +353,10 @@ fn give_up_pictures(
     session: &mut NoteSession,
     now: Timestamp,
 ) -> Result<(), DocumentError> {
-    for entry in session.note().attachments {
+    for entry in session.document().attachments() {
         session.remove_attachment(&entry.hash)?;
     }
-    session.write_trash_stamp(Some(MetaValue::Integer(now)))?;
+    session.write_trash_stamp(Some(now))?;
     Ok(())
 }
 

@@ -18,7 +18,7 @@ use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_envelope::{open_record, seal_record};
 use keepclone_crypto::record_ids::settings_id;
 use keepclone_document::{
-    Document, LoroDocument, MapRecord, MapValue, Note, SyncSurface,
+    Document, LoroDocument, MapRecord, MapValue, Note, Rank, SyncSurface,
 };
 use keepclone_storage::Storage;
 use keepclone_sync::{
@@ -275,7 +275,9 @@ impl<P: CheckpointPolicy> Device<P> {
     /// A new note holding `text`, created now, and its id.
     pub fn create_note(&mut self, text: &str) -> String {
         let id = new_random_id().unwrap_or_else(|e| panic!("{e}"));
-        let mut note = LoroDocument::new(self.peer(), self.seconds());
+        let rank = Rank::between(None, None).unwrap_or_else(|e| panic!("{e}"));
+        let mut note = LoroDocument::new(self.peer(), self.seconds(), rank)
+            .unwrap_or_else(|e| panic!("{e}"));
         note.insert_text(0, text).unwrap_or_else(|e| panic!("{e}"));
         note.commit();
         self.write_note(&id, &note);
@@ -285,7 +287,12 @@ impl<P: CheckpointPolicy> Device<P> {
     /// Types `text` at the end of the note's last line, now.
     pub fn type_into(&mut self, note_id: &str, text: &str) {
         let mut note = self.stored_note(note_id);
-        let end = note.note().plaintext().chars().count();
+        let end = note
+            .note()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .plaintext()
+            .chars()
+            .count();
         note.stamp_commits_at(self.seconds());
         note.insert_text(end, text)
             .unwrap_or_else(|e| panic!("{e}"));
@@ -319,7 +326,9 @@ impl<P: CheckpointPolicy> Device<P> {
     }
 
     pub fn note(&mut self, note_id: &str) -> Note {
-        self.stored_note(note_id).note()
+        self.stored_note(note_id)
+            .note()
+            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     pub fn note_text(&mut self, note_id: &str) -> String {

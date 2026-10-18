@@ -42,7 +42,7 @@ pub fn split_line<D: Document>(
     document: &mut D,
     at: usize,
 ) -> Result<Edit, DocumentError> {
-    check_range(&(at..at), Body::read(document).editable_len())?;
+    check_range(&(at..at), Body::read(document)?.editable_len())?;
     let body = writable(document)?;
     let line = body.line_at(at);
     let offset = at - body.start(line);
@@ -134,7 +134,7 @@ fn renumber_below<D: Document>(
     let mut below = line + 1;
     let mut above = number;
     loop {
-        let body = Body::read(document);
+        let body = Body::read(document)?;
         let Some(text) = body.lines.get(below).map(|l| l.text.to_plain())
         else {
             return Ok(());
@@ -185,7 +185,7 @@ pub fn join_with_previous<D: Document>(
     document: &mut D,
     line: usize,
 ) -> Result<Edit, DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     let current = body.line(line)?.clone();
     if !body.shows() {
         return match line.checked_sub(1) {
@@ -265,7 +265,7 @@ fn adopt<D: Document>(
     if orphans.is_empty() {
         return Ok(());
     }
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     let head = body.head_of(shift(survivor));
     let key = key_of(document, &body, head)?;
     let siblings: Vec<usize> = body
@@ -295,7 +295,7 @@ pub fn delete_forward<D: Document>(
     document: &mut D,
     caret: usize,
 ) -> Result<Edit, DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     check_range(&(caret..caret), body.editable_len())?;
     if body.is_empty() || caret == body.editable_len() {
         return Ok(Edit::unchanged());
@@ -318,7 +318,7 @@ pub fn set_heading<D: Document>(
     line: usize,
     heading: Heading,
 ) -> Result<Edit, DocumentError> {
-    let current = Body::read(document).line(line)?.heading;
+    let current = Body::read(document)?.line(line)?.heading;
     let target = if current == heading {
         Heading::None
     } else {

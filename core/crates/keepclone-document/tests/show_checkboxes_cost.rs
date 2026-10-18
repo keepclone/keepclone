@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use keepclone_document::{Document, LoroDocument, editor};
+use keepclone_document::{Document, LoroDocument, Rank, editor};
 
 const PEER: u64 = 7;
 const CHARACTERS: usize = 80;
@@ -24,7 +24,12 @@ fn keyless_note(lines: usize) -> Vec<u8> {
             label.chars().cycle().take(CHARACTERS).collect()
         })
         .collect();
-    let mut document = LoroDocument::new(PEER, 1_700_000_000);
+    let mut document = LoroDocument::new(
+        PEER,
+        1_700_000_000,
+        Rank::between(None, None).unwrap(),
+    )
+    .unwrap();
     document.insert_text(0, &text.join("\n")).unwrap();
     document.commit();
     document.export_local().unwrap()

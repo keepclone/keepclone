@@ -14,8 +14,8 @@ mod support;
 use std::collections::BTreeSet;
 
 use keepclone_document::{
-    AttachmentRef, Document, DocumentError, LoroDocument, Mark, MetaKey,
-    MetaValue, TYPING_STEP_MILLISECONDS, editor, same_version,
+    AttachmentRef, Document, DocumentError, FieldWrite, LoroDocument, Mark,
+    TYPING_STEP_MILLISECONDS, Timestamp, editor, same_version,
 };
 use support::*;
 
@@ -29,7 +29,7 @@ fn type_in(session: &mut Tested, at: usize, text: &str) {
 }
 
 fn bold_at(session: &Tested, offset: usize) -> bool {
-    session.note().lines[0]
+    session.note().unwrap().lines[0]
         .text
         .marks_at(offset)
         .is_some_and(|marks| marks.bold)
@@ -174,7 +174,7 @@ fn a_caret_move_forgets_the_pending_toggle() {
     session.caret_moved();
     type_in(&mut session, 2, "c");
 
-    let text = session.note().lines[0].text.clone();
+    let text = session.note().unwrap().lines[0].text.clone();
     assert!(!text.marks_at(2).unwrap().italic);
 }
 
@@ -454,7 +454,7 @@ fn stripping_ids_the_note_does_not_carry_answers_false_and_writes_nothing() {
     assert!(!stripped_here);
     assert!(!stripped);
     assert!(wrote_nothing(&session, &before));
-    assert_eq!(session.note().labels, ids(&["home"]));
+    assert_eq!(session.note().unwrap().labels, ids(&["home"]));
 }
 
 #[test]
@@ -464,14 +464,14 @@ fn a_strip_inside_a_typing_step_leaves_the_step_one_undo_and_no_id() {
 
     session.strip_labels(&ids(&["work"])).unwrap();
     session.undo().unwrap();
-    let after_undo = (texts(&session), session.note().labels);
+    let after_undo = (texts(&session), session.note().unwrap().labels);
     let another_step = session.can_undo();
     session.redo().unwrap();
 
     assert_eq!(after_undo, (vec!["".to_owned()], ids(&["home"])));
     assert!(!another_step, "one undo left another step");
     assert_eq!(texts(&session), ["tea"]);
-    assert_eq!(session.note().labels, ids(&["home"]));
+    assert_eq!(session.note().unwrap().labels, ids(&["home"]));
 }
 
 #[test]
@@ -488,7 +488,7 @@ fn typing_on_after_a_strip_is_a_step_of_its_own() {
     assert_eq!(after_one, ["tea"]);
     assert_eq!(texts(&session), [""]);
     assert!(!session.can_undo());
-    assert_eq!(session.note().labels, ids(&["home"]));
+    assert_eq!(session.note().unwrap().labels, ids(&["home"]));
 }
 
 #[test]
@@ -530,12 +530,12 @@ fn the_backspace_after_a_strip_still_takes_the_automatic_edit_back() {
 
 // ---- the trash stamp ------------------------------------------------------
 
-fn stamped(seconds: i64) -> Option<MetaValue> {
-    Some(MetaValue::Integer(seconds))
+fn stamped(seconds: i64) -> Option<Timestamp> {
+    Some(seconds)
 }
 
-fn trash_stamp(session: &Tested) -> Option<MetaValue> {
-    session.note().meta.get(&MetaKey::TrashedAt).cloned()
+fn trash_stamp(session: &Tested) -> Option<Timestamp> {
+    session.note().unwrap().trashed_at
 }
 
 #[test]
@@ -596,14 +596,12 @@ fn typing_before_a_trash_and_restore_is_still_the_next_undo() {
 #[test]
 fn a_pin_made_before_a_trash_undoes_without_touching_the_stamp() {
     let (mut session, _) = carrying(&[]);
-    session
-        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
-        .unwrap();
+    session.write_field(FieldWrite::Pinned(true)).unwrap();
 
     session.write_trash_stamp(stamped(60)).unwrap();
     session.undo().unwrap();
 
-    assert_eq!(session.note().meta.get(&MetaKey::Pinned), None);
+    assert!(!session.note().unwrap().pinned);
     assert_eq!(trash_stamp(&session), stamped(60));
 }
 
@@ -613,9 +611,7 @@ fn a_pin_made_before_a_trash_undoes_without_touching_the_stamp() {
 #[test]
 fn a_pending_write_before_the_stamp_stays_an_undo_step() {
     let mut document = empty_document(false);
-    document
-        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
-        .unwrap();
+    document.write_field(FieldWrite::Pinned(true)).unwrap();
     let (mut session, _) = session_over(document);
 
     session.write_trash_stamp(stamped(60)).unwrap();
@@ -623,7 +619,7 @@ fn a_pending_write_before_the_stamp_stays_an_undo_step() {
     session.undo().unwrap();
 
     assert!(pin_undoable, "the pending pin went out of undo");
-    assert_eq!(session.note().meta.get(&MetaKey::Pinned), None);
+    assert!(!session.note().unwrap().pinned);
     assert_eq!(trash_stamp(&session), stamped(60));
 }
 
@@ -652,7 +648,7 @@ fn a_picture_removal_leaves_nothing_to_undo() {
     let removed = session.remove_attachment(&picture().hash).unwrap();
 
     assert!(removed.changed);
-    assert!(session.note().attachments.is_empty());
+    assert!(session.note().unwrap().attachments.is_empty());
     assert!(!session.can_undo(), "the removal is an undo step");
 }
 
@@ -663,14 +659,15 @@ fn typing_before_a_picture_removal_is_still_the_next_undo() {
 
     session.remove_attachment(&picture().hash).unwrap();
     session.undo().unwrap();
-    let after_undo = (texts(&session), session.note().attachments.len());
+    let after_undo =
+        (texts(&session), session.note().unwrap().attachments.len());
     let another_step = session.can_undo();
     session.redo().unwrap();
 
     assert_eq!(after_undo, (vec!["".to_owned()], 0));
     assert!(!another_step, "one undo left another step");
     assert_eq!(texts(&session), ["tea"]);
-    assert!(session.note().attachments.is_empty());
+    assert!(session.note().unwrap().attachments.is_empty());
 }
 
 /// The removal is the person's own act, from the viewer: it forgets a
@@ -696,7 +693,7 @@ fn removing_a_picture_the_note_does_not_hold_writes_nothing() {
 
     assert!(!removed.changed);
     assert!(wrote_nothing(&session, &before));
-    assert_eq!(session.note().attachments, vec![picture()]);
+    assert_eq!(session.note().unwrap().attachments, vec![picture()]);
 }
 
 /// A write the session has not committed yet is the person's: the
@@ -704,9 +701,7 @@ fn removing_a_picture_the_note_does_not_hold_writes_nothing() {
 #[test]
 fn a_pending_write_before_a_picture_removal_stays_an_undo_step() {
     let mut document = holding_a_picture();
-    document
-        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
-        .unwrap();
+    document.write_field(FieldWrite::Pinned(true)).unwrap();
     let (mut session, _) = session_over(document);
 
     session.remove_attachment(&picture().hash).unwrap();
@@ -714,8 +709,8 @@ fn a_pending_write_before_a_picture_removal_stays_an_undo_step() {
     session.undo().unwrap();
 
     assert!(pin_undoable, "the pending pin went out of undo");
-    assert_eq!(session.note().meta.get(&MetaKey::Pinned), None);
-    assert!(session.note().attachments.is_empty());
+    assert!(!session.note().unwrap().pinned);
+    assert!(session.note().unwrap().attachments.is_empty());
 }
 
 // ---- a picture's attach ----------------------------------------------------
@@ -727,7 +722,7 @@ fn a_picture_attach_leaves_nothing_to_undo() {
     let attached = session.add_attachment(&picture()).unwrap();
 
     assert!(attached.changed);
-    assert_eq!(session.note().attachments, vec![picture()]);
+    assert_eq!(session.note().unwrap().attachments, vec![picture()]);
     assert!(!session.can_undo(), "the attach is an undo step");
 }
 
@@ -743,7 +738,7 @@ fn typing_before_a_picture_attach_is_still_the_next_undo() {
     let undone: Vec<_> = (0..2)
         .map(|_| {
             session.undo().unwrap();
-            (texts(&session), session.note().attachments.len())
+            (texts(&session), session.note().unwrap().attachments.len())
         })
         .collect();
     let another_step = session.can_undo();
@@ -754,7 +749,7 @@ fn typing_before_a_picture_attach_is_still_the_next_undo() {
     assert_eq!(undone, [tea, (vec!["".to_owned()], 1)]);
     assert!(!another_step, "the attach left a step of its own");
     assert_eq!(texts(&session), ["teas"]);
-    assert_eq!(session.note().attachments, vec![picture()]);
+    assert_eq!(session.note().unwrap().attachments, vec![picture()]);
 }
 
 /// The attach is the person's own act, as the removal is: it
@@ -776,9 +771,7 @@ fn a_toggle_pressed_before_a_picture_attach_is_forgotten() {
 #[test]
 fn a_pending_write_before_a_picture_attach_stays_an_undo_step() {
     let mut document = document_with(&[plain("")]);
-    document
-        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
-        .unwrap();
+    document.write_field(FieldWrite::Pinned(true)).unwrap();
     let (mut session, _) = session_over(document);
 
     session.add_attachment(&picture()).unwrap();
@@ -786,8 +779,8 @@ fn a_pending_write_before_a_picture_attach_stays_an_undo_step() {
     session.undo().unwrap();
 
     assert!(pin_undoable, "the pending pin went out of undo");
-    assert_eq!(session.note().meta.get(&MetaKey::Pinned), None);
-    assert_eq!(session.note().attachments, vec![picture()]);
+    assert!(!session.note().unwrap().pinned);
+    assert_eq!(session.note().unwrap().attachments, vec![picture()]);
 }
 
 #[test]
@@ -799,7 +792,7 @@ fn attaching_the_picture_the_note_holds_writes_nothing() {
 
     assert!(!attached.changed);
     assert!(wrote_nothing(&session, &before));
-    assert_eq!(session.note().attachments, vec![picture()]);
+    assert_eq!(session.note().unwrap().attachments, vec![picture()]);
 }
 
 // ---- a picture's change with the store's write ------------------------------
@@ -844,7 +837,7 @@ fn a_picture_attach_the_store_refused_leaves_the_note_as_it_was() {
     let refused = session.add_attachment_storing(&picture(), refusing);
 
     assert_eq!(refused, Err(Store::Refused));
-    assert_eq!(session.note().attachments, Vec::new());
+    assert_eq!(session.note().unwrap().attachments, Vec::new());
     assert_eq!(texts(&session), ["tea"]);
     assert!(same_version(&session.document().version(), &before).unwrap());
 }
@@ -856,7 +849,7 @@ fn a_picture_removal_the_store_refused_leaves_the_picture_on() {
     let refused = session.remove_attachment_storing(&picture().hash, refusing);
 
     assert_eq!(refused, Err(Store::Refused));
-    assert_eq!(session.note().attachments, vec![picture()]);
+    assert_eq!(session.note().unwrap().attachments, vec![picture()]);
     assert_eq!(texts(&session), ["tea"]);
     assert!(same_version(&session.document().version(), &before).unwrap());
 }
@@ -886,18 +879,15 @@ fn a_picture_change_the_store_refused_leaves_nothing_to_undo_or_redo() {
 #[test]
 fn a_pending_write_before_a_refused_picture_attach_stays_on_the_note() {
     let mut document = document_with(&[plain("")]);
-    document
-        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
-        .unwrap();
+    document.write_field(FieldWrite::Pinned(true)).unwrap();
     let (mut session, _) = session_over(document);
 
     session
         .add_attachment_storing(&picture(), refusing)
         .unwrap_err();
 
-    let pinned = session.note().meta.get(&MetaKey::Pinned).cloned();
-    assert_eq!(pinned, Some(MetaValue::Bool(true)));
-    assert_eq!(session.note().attachments, Vec::new());
+    assert!(session.note().unwrap().pinned);
+    assert_eq!(session.note().unwrap().attachments, Vec::new());
 }
 
 #[test]
@@ -933,7 +923,7 @@ fn typing_before_a_stored_picture_attach_is_still_the_next_undo() {
 
     assert!(attached.unwrap().changed);
     assert_eq!(texts(&session), [""]);
-    assert_eq!(session.note().attachments, vec![picture()]);
+    assert_eq!(session.note().unwrap().attachments, vec![picture()]);
     assert!(!session.can_undo(), "the attach left a step of its own");
 }
 
@@ -947,7 +937,7 @@ fn typing_before_a_stored_picture_removal_is_still_the_next_undo() {
 
     assert!(removed.unwrap().changed);
     assert_eq!(texts(&session), [""]);
-    assert_eq!(session.note().attachments, Vec::new());
+    assert_eq!(session.note().unwrap().attachments, Vec::new());
     assert!(!session.can_undo(), "the removal left a step of its own");
 }
 
@@ -963,7 +953,7 @@ fn a_refused_attach_of_a_picture_the_note_holds_keeps_the_undo_stack() {
         .unwrap_err();
 
     assert!(session.can_undo());
-    assert_eq!(session.note().attachments, vec![picture()]);
+    assert_eq!(session.note().unwrap().attachments, vec![picture()]);
 }
 
 /// What the session types after a put-back takes the dropped change's
@@ -991,9 +981,9 @@ fn typing_after_a_refused_picture_change_reaches_another_device_as_typed() {
     let delta = session.document().export_delta(&other.version()).unwrap();
     other.import(&delta).unwrap();
 
-    assert_eq!(other.note(), session.note());
+    assert_eq!(other.note().unwrap(), session.note().unwrap());
     assert_eq!(texts(&session), ["teas"]);
-    assert_eq!(session.note().attachments, vec![picture()]);
+    assert_eq!(session.note().unwrap().attachments, vec![picture()]);
 }
 
 fn other_picture() -> AttachmentRef {
@@ -1018,5 +1008,5 @@ fn a_picture_attach_leaves_the_redo_it_found() {
 
     assert!(redo_kept, "the attach dropped the redo");
     assert_eq!(texts(&session), ["tea"]);
-    assert_eq!(session.note().attachments, vec![picture()]);
+    assert_eq!(session.note().unwrap().attachments, vec![picture()]);
 }

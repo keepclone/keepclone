@@ -40,7 +40,7 @@ fn typed_through_the_store(note: &mut LoroDocument, at: Timestamp) -> Vec<u8> {
 
 /// A note typed on this device at `START`, its whole history kept.
 fn full_note() -> LoroDocument {
-    let mut note = LoroDocument::new(AUTHOR, START);
+    let mut note = new_note(AUTHOR, START);
     note.insert_text(0, "tea").unwrap();
     note.commit();
     note
@@ -101,7 +101,7 @@ fn a_note_opened_for_editing_holds_its_text_as_typing_left_it() {
         editing.body_pieces(),
         typed.body_pieces()
     );
-    assert_eq!(editing.note(), decoded.note());
+    assert_eq!(editing.note().unwrap(), decoded.note().unwrap());
     assert!(same_version(&editing.version(), &decoded.version()).unwrap());
 }
 
@@ -133,7 +133,7 @@ fn a_compacted_note_opened_for_editing_keeps_its_value_version_and_root() {
 
     let editing = opened_for_editing(&row);
 
-    assert_eq!(editing.note(), decoded.note());
+    assert_eq!(editing.note().unwrap(), decoded.note().unwrap());
     assert_eq!(editing.updated_at(), decoded.updated_at());
     assert!(same_version(&editing.version(), &decoded.version()).unwrap());
     let root = stored_root(&decoded);
@@ -164,8 +164,8 @@ fn a_compacted_note_opened_for_editing_merges_a_delta_from_inside_the_horizon()
 
     assert!(outcome.applied && !outcome.pending);
     decoded.import(&delta).unwrap();
-    assert_eq!(editing.note(), decoded.note());
-    let text = editing.note().lines[0].text.to_plain();
+    assert_eq!(editing.note().unwrap(), decoded.note().unwrap());
+    let text = editing.note().unwrap().lines[0].text.to_plain();
     assert!(text.starts_with("hot a tea with milk"), "{text}");
 }
 
@@ -184,12 +184,12 @@ fn a_compacted_note_opened_for_editing_refuses_a_delta_from_behind_its_root() {
     let row = typed_through_the_store(&mut note, START + 61 * DAY);
     let mut decoded = LoroDocument::from_local(AUTHOR, &row).unwrap();
     let mut editing = opened_for_editing(&row);
-    let before = editing.note();
+    let before = editing.note().unwrap();
 
     let refused = editing.import(&delta);
 
     assert_eq!(refused, Err(DocumentError::BehindCheckpoint));
-    assert_eq!(editing.note(), before);
+    assert_eq!(editing.note().unwrap(), before);
     assert_eq!(decoded.import(&delta), refused);
 }
 
@@ -217,7 +217,7 @@ fn a_watched_compacted_note_opened_for_editing_reports_only_what_follows() {
 /// day 60 is inside the horizon, so the row holds changes after its
 /// root and `for_editing` imports twice.
 fn checklist_row(compacted: bool) -> Vec<u8> {
-    let mut note = LoroDocument::new(AUTHOR, START);
+    let mut note = new_note(AUTHOR, START);
     note.insert_text(0, "food\nbread\nmap\npins").unwrap();
     note.commit();
     keepclone_document::editor::show_checkboxes(&mut note).unwrap();
@@ -236,14 +236,14 @@ fn checklist_row(compacted: bool) -> Vec<u8> {
 fn undoes_only_what_the_session_typed(compacted: bool) {
     let row = checklist_row(compacted);
     let (mut session, _) = session_over(opened_for_editing(&row));
-    let opened = session.note();
+    let opened = session.note().unwrap();
     session.stamp_commits_at(START + 61 * DAY);
     session.insert_text(4, "s").unwrap();
     session.set_checked(2, true).unwrap();
 
     while session.undo().unwrap() {}
 
-    assert_eq!(session.note().lines, opened.lines);
+    assert_eq!(session.note().unwrap().lines, opened.lines);
     assert!(!session.can_undo());
 }
 
@@ -283,7 +283,7 @@ fn a_compacted_checklist_put_back_takes_edits_undo_and_redo() {
     note.stamp_commits_at(START + 61 * DAY);
     editor::set_checked(&mut note, 2, true).unwrap();
     note.commit();
-    let before = (note.version(), note.note());
+    let before = (note.version(), note.note().unwrap());
     attached(&mut note);
 
     note.put_back_to(&before.0).unwrap();
@@ -291,26 +291,33 @@ fn a_compacted_checklist_put_back_takes_edits_undo_and_redo() {
     session.insert_text(4, "s").unwrap();
     session.set_checked(0, true).unwrap();
     while session.undo().unwrap() {}
-    let undone = session.note();
+    let undone = session.note().unwrap();
     while session.redo().unwrap() {}
 
     assert_eq!(undone.lines, before.1.lines);
     assert_eq!(undone.attachments, Vec::new());
-    assert!(session.note().lines.iter().all(|line| line.checked));
-    assert_eq!(session.note().lines[0].text.to_plain(), "foods");
+    assert!(
+        session
+            .note()
+            .unwrap()
+            .lines
+            .iter()
+            .all(|line| line.checked)
+    );
+    assert_eq!(session.note().unwrap().lines[0].text.to_plain(), "foods");
 }
 
 #[test]
 fn a_put_back_note_reads_and_stands_as_it_did_at_that_version() {
     let mut note = compacted_note();
-    let before = (note.version(), note.note());
+    let before = (note.version(), note.note().unwrap());
     attached(&mut note);
     note.insert_text(0, "hot ").unwrap();
     note.commit();
 
     note.put_back_to(&before.0).unwrap();
 
-    assert_eq!(note.note(), before.1);
+    assert_eq!(note.note().unwrap(), before.1);
     assert!(same_version(&note.version(), &before.0).unwrap());
     assert!(!note.can_undo() && !note.can_redo());
 }
@@ -370,7 +377,7 @@ fn a_put_back_to_a_version_the_note_does_not_hold_is_refused() {
     note.insert_text(0, "y").unwrap();
     note.commit();
     note.take_text_changes();
-    let before = note.note();
+    let before = note.note().unwrap();
 
     let refused = [
         note.put_back_to(&ahead.version()),
@@ -385,7 +392,7 @@ fn a_put_back_to_a_version_the_note_does_not_hold_is_refused() {
     };
     let answers: Vec<_> = refused.iter().map(refusal).collect();
     assert_eq!(answers, ["refused", "refused", "malformed"]);
-    assert_eq!(note.note(), before);
+    assert_eq!(note.note().unwrap(), before);
     assert!(note.can_undo());
     note.insert_text(0, "z").unwrap();
     note.commit();

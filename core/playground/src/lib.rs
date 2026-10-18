@@ -10,7 +10,7 @@
 
 use keepclone_document::{
     Anchor, Checklist, ChecklistItem, Clock, Document, DocumentError, Edit,
-    Heading, Line, LoroDocument, Mark, MetaValue, Note, Session, Timestamp,
+    Heading, Line, LoroDocument, Mark, Note, Rank, Session, Timestamp,
 };
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
@@ -97,19 +97,16 @@ fn checklist_json(view: &Checklist) -> Value {
     })
 }
 
-fn meta_json(note: &Note) -> Value {
-    note.meta
-        .iter()
-        .map(|(key, value)| {
-            let value = match value {
-                MetaValue::Bool(on) => json!(on),
-                MetaValue::Integer(number) => json!(number),
-                MetaValue::Text(text) => json!(text),
-            };
-            (key.name().to_string(), value)
-        })
-        .collect::<serde_json::Map<_, _>>()
-        .into()
+fn fields_json(note: &Note) -> Value {
+    json!({
+        "pinned": note.pinned,
+        "archived": note.archived,
+        "colour": note.colour,
+        "rank": note.rank.as_str(),
+        "created_at": note.created_at,
+        "trashed_at": note.trashed_at,
+        "copy_of": note.copy.as_ref().map(|origin| origin.of.as_str()),
+    })
 }
 
 fn mark(name: &str) -> Result<Mark, JsError> {
@@ -128,7 +125,10 @@ const SEED_PEER: u64 = 0;
 #[wasm_bindgen]
 pub fn seed(body: &str) -> Result<Vec<u8>, JsError> {
     let empty = LoroDocument::blank(SEED_PEER).version();
-    let mut document = LoroDocument::new(SEED_PEER, now_seconds());
+    let rank = Rank::between(None, None)
+        .map_err(|refused| JsError::new(&refused.to_string()))?;
+    let mut document =
+        LoroDocument::new(SEED_PEER, now_seconds(), rank).map_err(error)?;
     document.insert_text(0, body).map_err(error)?;
     document.commit();
     document.export_delta(&empty).map_err(error)
@@ -154,21 +154,22 @@ impl Pane {
         })
     }
 
-    pub fn note(&self) -> String {
-        let note = self.session.note();
-        json!({
+    pub fn note(&self) -> Result<String, JsError> {
+        let note = self.session.note().map_err(DocumentError::from);
+        let note = note.map_err(error)?;
+        Ok(json!({
             "title": note.title,
             "lines": note.lines.iter().map(line_json).collect::<Vec<_>>(),
-            "meta": meta_json(&note),
+            "fields": fields_json(&note),
             "labels": note.labels,
             "updated_at": note.updated_at,
-            "shows_checkboxes": self.session.shows_checkboxes(),
+            "shows_checkboxes": note.show_checkboxes,
             "checklist": checklist_json(&self.session.checklist()),
             "plaintext": note.plaintext(),
             "can_undo": self.session.can_undo(),
             "can_redo": self.session.can_redo(),
         })
-        .to_string()
+        .to_string())
     }
 
     pub fn caret_moved(&mut self) {

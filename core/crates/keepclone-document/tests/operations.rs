@@ -11,15 +11,14 @@ mod support;
 use std::collections::BTreeSet;
 
 use keepclone_document::{
-    AttachmentRef, DocumentError, Heading, Mark, MetaKey, MetaValue, editor,
-    marker,
+    AttachmentRef, DocumentError, FieldWrite, Heading, Mark, editor, marker,
 };
 use support::*;
 
 use keepclone_document::Document as _;
 
 fn bold_at(session: &Tested, line: usize, offset: usize) -> bool {
-    session.note().lines[line]
+    session.note().unwrap().lines[line]
         .text
         .marks_at(offset)
         .is_some_and(|marks| marks.bold)
@@ -131,6 +130,7 @@ fn a_return_inside_a_heading_item_keeps_both_halves_headings() {
 
     let headings: Vec<Heading> = session
         .note()
+        .unwrap()
         .lines
         .iter()
         .map(|line| line.heading)
@@ -536,7 +536,7 @@ fn a_mark_across_lines_marks_both_and_passes_over_the_newline() {
     session.toggle_mark(1..4, Mark::Underline).unwrap();
 
     assert!(session.mark_is_on(1..4, Mark::Underline).unwrap());
-    let note = session.note();
+    let note = session.note().unwrap();
     assert!(note.lines[0].text.range_carries(1..2, Mark::Underline));
     assert!(note.lines[1].text.range_carries(0..1, Mark::Underline));
     assert!(!note.lines[1].text.range_carries(1..2, Mark::Underline));
@@ -568,7 +568,7 @@ fn clearing_formatting_takes_every_mark_and_on_plain_text_writes_nothing() {
 
     assert!(!again.changed);
     assert_eq!(session.document().version(), before);
-    assert!(session.note().lines.iter().all(|line| {
+    assert!(session.note().unwrap().lines.iter().all(|line| {
         line.text.spans().iter().all(|span| span.marks.is_plain())
     }));
 }
@@ -580,10 +580,10 @@ fn pressing_the_level_a_line_has_returns_it_to_none() {
     let mut session = session_with(&[plain("Trip")]);
 
     session.set_heading(0, Heading::Two).unwrap();
-    assert_eq!(session.note().lines[0].heading, Heading::Two);
+    assert_eq!(session.note().unwrap().lines[0].heading, Heading::Two);
     session.set_heading(0, Heading::Two).unwrap();
 
-    assert_eq!(session.note().lines[0].heading, Heading::None);
+    assert_eq!(session.note().unwrap().lines[0].heading, Heading::None);
 }
 
 #[test]
@@ -602,10 +602,10 @@ fn a_heading_survives_showing_and_hiding_checkboxes() {
     let mut session = session_with(&[heading(Heading::One, "Trip")]);
 
     session.show_checkboxes().unwrap();
-    assert_eq!(session.note().lines[0].heading, Heading::One);
+    assert_eq!(session.note().unwrap().lines[0].heading, Heading::One);
     session.hide_checkboxes(false).unwrap();
 
-    assert_eq!(session.note().lines[0].heading, Heading::One);
+    assert_eq!(session.note().unwrap().lines[0].heading, Heading::One);
 }
 
 // ---- the title, the registers, the sets -------------------------------------
@@ -616,7 +616,7 @@ fn a_line_break_typed_or_pasted_into_the_title_becomes_a_space() {
 
     session.title_insert(0, "Shopping\nlist\r\nweek").unwrap();
 
-    assert_eq!(session.note().title, "Shopping list week");
+    assert_eq!(session.note().unwrap().title, "Shopping list week");
 }
 
 #[test]
@@ -626,7 +626,7 @@ fn the_title_can_be_cleared() {
 
     session.title_delete(0..4).unwrap();
 
-    assert_eq!(session.note().title, "");
+    assert_eq!(session.note().unwrap().title, "");
 }
 
 // ---- the title's length, as Keep bounds it (RFC018 d) ---------------------
@@ -646,8 +646,11 @@ fn a_paste_that_would_pass_the_limit_is_cut_to_fill_the_title_to_999() {
     let edit = session.title_insert(990, "0123456789abc").unwrap();
 
     assert!(edit.changed);
-    assert_eq!(session.note().title, a_title_of(990) + "012345678");
-    assert_eq!(session.note().title.chars().count(), editor::TITLE_LIMIT);
+    assert_eq!(session.note().unwrap().title, a_title_of(990) + "012345678");
+    assert_eq!(
+        session.note().unwrap().title.chars().count(),
+        editor::TITLE_LIMIT
+    );
 }
 
 #[test]
@@ -659,7 +662,7 @@ fn a_character_typed_into_a_title_of_999_writes_nothing() {
 
     assert!(!edit.changed);
     assert!(wrote_nothing(&session, &before));
-    assert_eq!(session.note().title, a_title_of(999));
+    assert_eq!(session.note().unwrap().title, a_title_of(999));
 }
 
 #[test]
@@ -668,7 +671,7 @@ fn a_line_break_is_folded_before_it_is_counted() {
 
     session.title_insert(997, "\r\nbc").unwrap();
 
-    assert_eq!(session.note().title, a_title_of(997) + " b");
+    assert_eq!(session.note().unwrap().title, a_title_of(997) + " b");
 }
 
 #[test]
@@ -677,7 +680,7 @@ fn the_cut_counts_scalars_not_bytes() {
 
     session.title_insert(997, "😀é😀").unwrap();
 
-    assert_eq!(session.note().title, a_title_of(997) + "😀é");
+    assert_eq!(session.note().unwrap().title, a_title_of(997) + "😀é");
 }
 
 /// Two devices each typing up to the limit merge past it. Nothing cuts
@@ -700,8 +703,11 @@ fn a_title_merged_past_the_limit_is_kept_whole_and_takes_no_insert() {
     assert!(deleted.changed);
     assert!(filled.changed);
     let expected = format!("{}{}", "012345678", &merged[508..]);
-    assert_eq!(phone.note().title, expected);
-    assert_eq!(phone.note().title.chars().count(), editor::TITLE_LIMIT);
+    assert_eq!(phone.note().unwrap().title, expected);
+    assert_eq!(
+        phone.note().unwrap().title.chars().count(),
+        editor::TITLE_LIMIT
+    );
 }
 
 /// What a shell asks before it draws is what the insert writes, near
@@ -726,7 +732,10 @@ fn what_a_title_insert_writes_is_what_the_shell_is_told() {
 
             let what = format!("{length} {text:?}");
             assert_eq!(edit.changed, !told.text.is_empty(), "{what}");
-            assert_eq!(session.note().title, a_title_of(length) + &told.text);
+            assert_eq!(
+                session.note().unwrap().title,
+                a_title_of(length) + &told.text
+            );
             let written = told.text.chars().count();
             let whole = text.replace("\r\n", " ").chars().count();
             assert_eq!(told.cut, written < whole, "{what}");
@@ -735,24 +744,49 @@ fn what_a_title_insert_writes_is_what_the_shell_is_told() {
 }
 
 #[test]
-fn pin_archive_colour_rank_and_trash_are_registers_and_a_repeat_writes_nothing()
-{
+fn a_field_write_the_note_already_reads_as_writes_nothing() {
     let mut session = session_with(&[]);
-    session
-        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
-        .unwrap();
+    session.write_field(FieldWrite::Pinned(true)).unwrap();
     let before = session.document().version();
 
-    let edit = session
-        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
-        .unwrap();
+    let edit = session.write_field(FieldWrite::Pinned(true)).unwrap();
 
     assert!(!edit.changed);
     assert_eq!(session.document().version(), before);
-    assert_eq!(
-        session.note().meta.get(&MetaKey::Pinned),
-        Some(&MetaValue::Bool(true))
-    );
+    assert!(session.note().unwrap().pinned);
+}
+
+/// A flag never written reads `false`, so unpinning or unarchiving a
+/// note that never was pinned or archived is no edit: nothing is
+/// stored, no undo step is made, and the note's edited time stays.
+#[test]
+fn an_unpin_or_unarchive_of_a_note_never_pinned_writes_nothing() {
+    for write in [FieldWrite::Pinned(false), FieldWrite::Archived(false)] {
+        let mut session = session_with(&[]);
+        let before = session.document().version();
+        session.stamp_commits_at(1_800_000_000);
+
+        let edit = session.write_field(write.clone()).unwrap();
+
+        assert!(!edit.changed, "{write:?}");
+        assert_eq!(session.document().version(), before, "{write:?}");
+        assert!(!session.can_undo(), "{write:?}");
+        let edited = session.note().unwrap().updated_at;
+        assert_eq!(edited, Some(1_700_000_000), "{write:?}");
+    }
+}
+
+#[test]
+fn a_pin_of_a_note_never_pinned_is_an_edit_at_its_time() {
+    let mut session = session_with(&[]);
+    session.stamp_commits_at(1_800_000_000);
+
+    let edit = session.write_field(FieldWrite::Pinned(true)).unwrap();
+
+    assert!(edit.changed);
+    assert!(session.can_undo());
+    let edited = session.note().unwrap().updated_at;
+    assert_eq!(edited, Some(1_800_000_000));
 }
 
 #[test]
@@ -763,7 +797,8 @@ fn labels_are_added_and_removed() {
     session.add_label("home").unwrap();
     session.remove_label("work").unwrap();
 
-    let labels: Vec<String> = session.note().labels.into_iter().collect();
+    let labels: Vec<String> =
+        session.note().unwrap().labels.into_iter().collect();
     assert_eq!(labels, ["home"]);
 }
 
@@ -794,10 +829,10 @@ fn attachments_are_added_and_removed_by_hash() {
     };
 
     session.add_attachment(&clip).unwrap();
-    assert_eq!(session.note().attachments, vec![clip.clone()]);
+    assert_eq!(session.note().unwrap().attachments, vec![clip.clone()]);
     session.remove_attachment(&clip.hash).unwrap();
 
-    assert!(session.note().attachments.is_empty());
+    assert!(session.note().unwrap().attachments.is_empty());
 }
 
 // ---- undo, and the card's reads -------------------------------------------
@@ -827,9 +862,7 @@ fn the_preview_reads_the_lines_markers_included() {
 fn a_note_with_no_title_words_or_attachment_is_empty_whatever_it_is_labelled() {
     let mut session = session_with(&[plain(""), plain("")]);
     session.add_label("work").unwrap();
-    session
-        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
-        .unwrap();
+    session.write_field(FieldWrite::Pinned(true)).unwrap();
     assert!(session.is_empty());
 
     session.title_insert(0, "t").unwrap();

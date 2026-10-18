@@ -12,6 +12,7 @@ use keepclone_core::application::{
     Card, Command, CoreEvent, Failure, NoteAction, NoteRefusal, Origin, Reply,
     ViewFilter, ViewSort,
 };
+use keepclone_core::document_api::FieldWrite;
 use two_devices::{
     Shell, TwoDevices, cards, create_label, create_note, open_view, send,
     send_as,
@@ -225,4 +226,113 @@ fn a_batch_that_applied_to_no_note_raises_nothing() {
 
     assert_eq!(reply, acted(&[], vec![in_the_trash(&trashed)]));
     assert_eq!(events, vec![]);
+}
+
+// ---- the colour a shell may write ---------------------------------------
+
+/// A colour of `bytes` UTF-8 bytes, two of them in each `ü`.
+fn colour_of(bytes: usize) -> String {
+    let mut colour = "ü".repeat(bytes / 2);
+    if bytes % 2 == 1 {
+        colour.push('x');
+    }
+    colour
+}
+
+/// What a colour over the limit is refused with: a defect in the shell,
+/// told by its length and the limit, never by its text.
+fn too_long(bytes: usize) -> Failure {
+    Failure::Internal {
+        message: format!(
+            "a colour of {bytes} bytes is longer than the 64 a note's \
+             colour may hold"
+        ),
+    }
+}
+
+#[test]
+fn a_colour_over_64_bytes_is_refused_and_writes_nothing() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let view = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let note_id = create_note(&mut shell);
+    let colour = colour_of(65);
+    let set = Command::SetColour {
+        note_id: note_id.clone(),
+        colour: Some(colour.clone()),
+    };
+
+    let (reply, events) = send_as(&mut shell, 4, set);
+
+    let failure = too_long(65);
+    assert_eq!(reply, Reply::Refused { failure });
+    assert_eq!(view_changes(&events), 0, "something was written");
+    assert_eq!(card(&cards(&mut shell, &view), &note_id).colour, None);
+}
+
+#[test]
+fn a_colour_over_64_bytes_in_a_batch_is_refused_for_each_note() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let view = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let first = create_note(&mut shell);
+    let second = create_note(&mut shell);
+    let colour = Some(colour_of(100));
+
+    let reply = act(
+        &mut shell,
+        &[&first, &second],
+        NoteAction::SetColour { colour },
+    );
+
+    let refused = vec![
+        refusal(&first, too_long(100)),
+        refusal(&second, too_long(100)),
+    ];
+    assert_eq!(reply, acted(&[], refused));
+    let cards = cards(&mut shell, &view);
+    assert_eq!(card(&cards, &first).colour, None);
+    assert_eq!(card(&cards, &second).colour, None);
+}
+
+#[test]
+fn a_colour_of_exactly_64_bytes_is_stored_as_written() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let view = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let note_id = create_note(&mut shell);
+    let colour = colour_of(64);
+    let set = Command::SetColour {
+        note_id: note_id.clone(),
+        colour: Some(colour.clone()),
+    };
+
+    let reply = send(&mut shell, set);
+
+    assert_eq!(reply, Reply::Done);
+    let cards = cards(&mut shell, &view);
+    assert_eq!(card(&cards, &note_id).colour, Some(colour));
+}
+
+/// The limit guards what this device writes, not what it keeps: a colour
+/// another device wrote is held as it arrived, whatever its length and
+/// whatever it says (ADR-0033).
+#[test]
+fn a_colour_another_device_wrote_is_kept_verbatim_whatever_its_length() {
+    let devices = TwoDevices::new();
+    let mut writer = devices.device();
+    let note_id = two_devices::titled_note(&mut writer, "milk");
+    let colour = format!("not a colour {}", colour_of(100));
+    let write = FieldWrite::Colour(Some(colour.clone()));
+    writer.write_note_field(&note_id, write).unwrap();
+    two_devices::pass(&mut writer);
+    devices.clock.advance(two_devices::CADENCE);
+    two_devices::pass(&mut writer);
+    let mut shell = devices.shell();
+    two_devices::sync(&mut shell);
+
+    let view = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    let cards = cards(&mut shell, &view);
+    assert_eq!(card(&cards, &note_id).colour, Some(colour));
 }

@@ -1,8 +1,8 @@
 insert_text 10 "x\ny"
 set_line_attribute 1 Heading(One)
 set_line_attribute 1 Checked(true)
-set_line_attribute 1 Key(Some(1459890336770244643))
-set_line_attribute 1 Placement { parent: Some(10701258750275250519), rank: Some("n") }
-set_line_attribute 2 Key(Some(8990757537925004271))
-set_line_attribute 2 Placement { parent: Some(10701258750275250519), rank: Some("u") }
+set_line_attribute 1 Key(Some(15297947788160780033))
+set_line_attribute 1 Placement { parent: Some(6092572127956234293), rank: Some("n") }
+set_line_attribute 2 Key(Some(6961496447960369675))
+set_line_attribute 2 Placement { parent: Some(6092572127956234293), rank: Some("u") }
 commit

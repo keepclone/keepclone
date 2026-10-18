@@ -1,9 +1,9 @@
 insert_text 17 "\nx\ny"
 set_line_attribute 3 Heading(Two)
 set_line_attribute 3 Placement { parent: None, rank: Some("t") }
-set_line_attribute 4 Key(Some(6056579374655774157))
+set_line_attribute 4 Key(Some(1531875843371164915))
 set_line_attribute 5 Heading(None)
-set_line_attribute 5 Key(Some(3115436551143751730))
+set_line_attribute 5 Key(Some(7495559486054436886))
 set_line_attribute 4 Placement { parent: None, rank: Some("v") }
 set_line_attribute 5 Placement { parent: None, rank: Some("x") }
 commit

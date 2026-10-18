@@ -15,7 +15,7 @@ use support::*;
 /// Types at the end of the first line, as a step of its own.
 fn typed(session: &mut Tested, text: &str) {
     session.caret_moved();
-    let end = session.note().lines[0].text.len();
+    let end = session.note().unwrap().lines[0].text.len();
     session.insert_text(end, text).unwrap();
 }
 
@@ -35,7 +35,7 @@ const EIGHT_PEERS: [u64; 8] = [
 /// Two documents that took the same eight devices' edits, one in the
 /// order they were typed and one in reverse.
 fn one_version_reached_two_ways() -> (Vec<u8>, Vec<u8>) {
-    let stored = LoroDocument::new(EIGHT_PEERS[0], 1_700_000_000)
+    let stored = new_note(EIGHT_PEERS[0], 1_700_000_000)
         .export_local()
         .unwrap();
     let devices: Vec<Tested> = EIGHT_PEERS
@@ -140,8 +140,11 @@ fn a_checkpoint_and_the_deltas_after_it_read_as_the_whole_history_does() {
     caught_up.import(&tail.unwrap()).unwrap();
     devices.laptop.import(&everything.unwrap()).unwrap();
 
-    assert_eq!(caught_up.note(), devices.phone.note());
-    assert_eq!(devices.laptop.note(), devices.phone.note());
+    assert_eq!(caught_up.note().unwrap(), devices.phone.note().unwrap());
+    assert_eq!(
+        devices.laptop.note().unwrap(),
+        devices.phone.note().unwrap()
+    );
 }
 
 #[test]
@@ -175,12 +178,12 @@ fn a_device_opened_from_a_newer_checkpoint_refuses_a_delta_from_before_it() {
     let stale = devices.laptop.document().export_delta(&base_version);
     let mut fresh =
         LoroDocument::from_checkpoint(OBSERVER, &checkpoint).unwrap();
-    let before = fresh.note();
+    let before = fresh.note().unwrap();
 
     let refused = fresh.import(&stale.unwrap());
 
     assert_eq!(refused, Err(DocumentError::BehindCheckpoint));
-    assert_eq!(fresh.note(), before);
+    assert_eq!(fresh.note().unwrap(), before);
     let phone_merges = delta_since(&devices.laptop, &devices.phone);
     devices.phone.import(&phone_merges).unwrap();
     let merged = &texts(&devices.phone)[0];
@@ -201,7 +204,7 @@ fn bytes_that_are_no_delta_are_refused_and_change_nothing() {
 
 #[test]
 fn a_version_that_is_no_version_is_refused() {
-    let document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    let document = new_note(AUTHOR, 1_700_000_000);
 
     let refused = document.export_delta(b"\xff\xff\xff not a version");
 
@@ -223,7 +226,7 @@ fn a_checkpoint_carries_the_state_and_what_it_was_last_written_at() {
 
     let opened = LoroDocument::from_checkpoint(OBSERVER, &checkpoint).unwrap();
 
-    assert_eq!(opened.note(), session.note());
+    assert_eq!(opened.note().unwrap(), session.note().unwrap());
     assert!(opened.updated_at().is_some());
 }
 
@@ -235,7 +238,7 @@ const START: Timestamp = 20_000 * DAY;
 /// A note typed on the laptop at `START`, and a phone holding its whole
 /// history on a peer of its own.
 fn stamped_devices(first: &str) -> (Tested, Tested) {
-    let mut laptop = session_over(LoroDocument::new(2, START)).0;
+    let mut laptop = session_over(new_note(2, START)).0;
     typed_at(&mut laptop, START, first);
     let local = laptop.document().export_local().unwrap();
     let phone = session_over(LoroDocument::from_local(1, &local).unwrap()).0;
@@ -325,7 +328,7 @@ fn a_horizon_checkpoint_merges_a_delta_written_inside_the_horizon() {
     let outcome = fresh.import(&delta.unwrap()).unwrap();
 
     assert!(outcome.applied && !outcome.pending);
-    let text = fresh.note().lines[0].text.to_plain();
+    let text = fresh.note().unwrap().lines[0].text.to_plain();
     assert_eq!(text, "tea with milk and cake at four for two");
 }
 
@@ -337,25 +340,25 @@ fn a_horizon_checkpoint_refuses_a_delta_written_before_the_horizon() {
     let mut fresh =
         LoroDocument::from_checkpoint(OBSERVER, &horizon_checkpoint(&aged))
             .unwrap();
-    let before = fresh.note();
+    let before = fresh.note().unwrap();
 
     let refused = fresh.import(&delta.unwrap());
 
     assert_eq!(refused, Err(DocumentError::BehindCheckpoint));
-    assert_eq!(fresh.note(), before);
+    assert_eq!(fresh.note().unwrap(), before);
 }
 
 #[test]
 fn a_device_behind_the_cut_is_refused_the_horizon_checkpoint() {
     let mut aged = aged_note();
     typed_at(&mut aged.tablet, START + 5 * DAY, " for two");
-    let before = aged.tablet.note();
+    let before = aged.tablet.note().unwrap();
     let version = aged.tablet.document().version();
 
     let refused = aged.tablet.import(&horizon_checkpoint(&aged));
 
     assert_eq!(refused, Err(DocumentError::BehindCut));
-    assert_eq!(aged.tablet.note(), before);
+    assert_eq!(aged.tablet.note().unwrap(), before);
     assert_eq!(aged.tablet.document().version(), version);
 }
 
@@ -367,12 +370,12 @@ fn compaction_keeps_the_note_and_refuses_what_the_checkpoint_would() {
     aged.phone.toggle_mark(0..3, Mark::Bold).unwrap();
     typed_at(&mut aged.tablet, START + 5 * DAY, " for two");
     let stale = aged.tablet.document().export_delta(&aged.tablet_saw);
-    let before = aged.phone.note();
+    let before = aged.phone.note().unwrap();
     let mut phone = aged.phone.into_document();
 
     phone.compact_to(HORIZON).unwrap();
 
-    assert_eq!(phone.note(), before);
+    assert_eq!(phone.note().unwrap(), before);
     assert_eq!(
         phone.import(&stale.unwrap()),
         Err(DocumentError::BehindCheckpoint)
@@ -395,7 +398,7 @@ fn a_compacted_document_keeps_writing_as_the_same_device() {
     assert_ne!(phone.document().version(), compacted);
     assert_eq!(texts(&laptop), texts(&phone));
     assert_eq!(texts(&laptop)[0], "tea with milk and cake at four sharp");
-    assert_eq!(phone.note().updated_at, Some(START + 101 * DAY));
+    assert_eq!(phone.note().unwrap().updated_at, Some(START + 101 * DAY));
 }
 
 #[test]
@@ -410,30 +413,35 @@ fn a_checkpoint_with_nothing_older_than_the_horizon_keeps_all_history() {
     let outcome = fresh.import(&delta.unwrap()).unwrap();
 
     assert!(outcome.applied && !outcome.pending);
-    assert!(fresh.note().lines[0].text.to_plain().ends_with(" for two"));
+    assert!(
+        fresh.note().unwrap().lines[0]
+            .text
+            .to_plain()
+            .ends_with(" for two")
+    );
 }
 
 #[test]
 fn every_commit_is_stamped_with_the_time_the_caller_gave() {
-    let mut session = session_over(LoroDocument::new(1, START)).0;
+    let mut session = session_over(new_note(1, START)).0;
 
     typed_at(&mut session, START + 3 * DAY, "late");
-    let after_typing = session.note().updated_at;
+    let after_typing = session.note().unwrap().updated_at;
     session.stamp_commits_at(START + 4 * DAY);
     session.undo().unwrap();
 
     assert_eq!(after_typing, Some(START + 3 * DAY));
-    assert_eq!(session.note().updated_at, Some(START + 4 * DAY));
+    assert_eq!(session.note().unwrap().updated_at, Some(START + 4 * DAY));
 }
 
 #[test]
 fn a_stamp_older_than_the_history_reads_as_its_newest() {
-    let mut session = session_over(LoroDocument::new(1, START)).0;
+    let mut session = session_over(new_note(1, START)).0;
     typed_at(&mut session, START + 3 * DAY, "late");
 
     typed_at(&mut session, START + DAY, " and later");
 
-    assert_eq!(session.note().updated_at, Some(START + 3 * DAY));
+    assert_eq!(session.note().unwrap().updated_at, Some(START + 3 * DAY));
 }
 
 // ---- what a blank document takes, and one holding history -------------
@@ -468,7 +476,7 @@ fn an_unreadable_row_leaves_a_blank_document_blank_to_open_a_good_one() {
         assert_eq!(document.version(), empty);
         assert_eq!(document.updated_at(), None);
         assert!(document.import(&good).unwrap().applied);
-        assert_eq!(document.note(), aged.phone.note());
+        assert_eq!(document.note().unwrap(), aged.phone.note().unwrap());
     }
 }
 
@@ -487,14 +495,14 @@ fn an_unreadable_row_opens_nothing_from_local() {
 #[test]
 fn a_compacted_row_opens_as_the_note_it_was_compacted_from() {
     let aged = aged_note();
-    let before = aged.phone.note();
+    let before = aged.phone.note().unwrap();
     let mut phone = aged.phone.into_document();
     phone.compact_to(HORIZON).unwrap();
     let row = phone.export_local().unwrap();
 
     let opened = LoroDocument::from_local(OBSERVER, &row).unwrap();
 
-    assert_eq!(opened.note(), before);
+    assert_eq!(opened.note().unwrap(), before);
     assert!(same_version(&opened.version(), &phone.version()).unwrap());
 }
 
@@ -508,7 +516,7 @@ fn a_delta_from_the_start_opens_into_a_blank_document() {
     let outcome = blank.import(&everything).unwrap();
 
     assert!(outcome.applied && !outcome.pending);
-    assert_eq!(blank.note(), aged.phone.note());
+    assert_eq!(blank.note().unwrap(), aged.phone.note().unwrap());
 }
 
 /// The version counts only what is applied, so the cut check reads this
@@ -536,7 +544,7 @@ fn a_checkpoint_after_a_waiting_delta_in_the_same_blank_document_parks() {
 
     assert!(!outcome.applied && outcome.pending);
     assert!(same_version(&blank.version(), &empty).unwrap());
-    assert!(blank.note().lines.is_empty());
+    assert!(blank.lines().is_empty());
 }
 
 /// A local export is Loro's snapshot of what applied, so an import still
@@ -561,10 +569,10 @@ fn a_local_export_leaves_out_an_import_still_waiting() {
     let in_memory = kept.import(&predecessor).unwrap();
 
     assert!(through_the_row.applied && !through_the_row.pending);
-    let text = reopened.note().lines[0].text.to_plain();
+    let text = reopened.note().unwrap().lines[0].text.to_plain();
     assert_eq!(text, "tea with milk and cake");
     assert!(in_memory.applied && !in_memory.pending);
-    let text = kept.note().lines[0].text.to_plain();
+    let text = kept.note().unwrap().lines[0].text.to_plain();
     assert_eq!(text, "tea with milk and cake at four");
 }
 
@@ -603,6 +611,6 @@ fn a_local_export_keeps_the_history_a_delta_is_exported_from() {
     let mut tablet = aged.tablet;
     tablet.import(&delta).unwrap();
 
-    assert_eq!(reopened.note(), aged.phone.note());
+    assert_eq!(reopened.note().unwrap(), aged.phone.note().unwrap());
     assert_eq!(texts(&tablet), texts(&aged.phone));
 }

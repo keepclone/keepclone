@@ -57,16 +57,30 @@ fn an_import_reports_what_it_moved_in_unicode_scalars() {
     carry(&other, &mut watching);
 
     let changes = watching.take_text_changes();
-    let fields: Vec<TextField> = changes.iter().map(|c| c.field).collect();
-    assert_eq!(fields, [TextField::Body, TextField::Title]);
+    assert_eq!(fields_of(&changes), [TextField::Body, TextField::Title]);
     // The astral character is one scalar and two UTF-16 units: a retain
     // of 1 is what says the unit is the one an offset counts in.
     assert_eq!(
-        changes[0].delta,
+        delta_of(&changes, TextField::Body),
         [Retain(1), Insert(4), Retain(3), Delete(2)]
     );
-    assert_eq!(changes[1].delta, [Insert(2)]);
+    assert_eq!(delta_of(&changes, TextField::Title), [Insert(2)]);
     assert_eq!(watching.lines()[0].text.to_plain(), "𝄞oat Oatilk");
+}
+
+/// The fields `changes` moved, body first. An import that moves both
+/// texts reports them in the order Loro emits its containers' events,
+/// which no reader depends on: each text's offsets move by its own
+/// change alone.
+fn fields_of(changes: &[TextChange]) -> Vec<TextField> {
+    let mut fields: Vec<TextField> = changes.iter().map(|c| c.field).collect();
+    fields.sort_by_key(|field| *field == TextField::Title);
+    fields
+}
+
+fn delta_of(changes: &[TextChange], field: TextField) -> Vec<TextEdit> {
+    let found = changes.iter().find(|change| change.field == field);
+    found.map(|change| change.delta.clone()).unwrap_or_default()
 }
 
 #[test]
@@ -138,8 +152,7 @@ fn an_import_of_many_commits_reports_one_change_per_text() {
     carry(&other, &mut watching);
 
     let changes = watching.take_text_changes();
-    let fields: Vec<TextField> = changes.iter().map(|c| c.field).collect();
-    assert_eq!(fields, [TextField::Body, TextField::Title]);
+    assert_eq!(fields_of(&changes), [TextField::Body, TextField::Title]);
     for change in &changes {
         assert_eq!(inserted(change), 70, "every commit's, in one change");
     }
@@ -184,7 +197,7 @@ fn an_operations_second_commit_is_a_change_of_its_own() {
     );
     assert_eq!(body(&changes[0]).unwrap(), [Retain(7), Insert(1)]);
     assert_eq!(
-        line_texts(&document.note()),
+        line_texts(&document.note().unwrap()),
         ["1. milk", "2. "],
         "the continuation the second commit wrote"
     );

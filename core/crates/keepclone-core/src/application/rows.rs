@@ -9,7 +9,6 @@
 //! `cfg` and imports nothing of the engine, so a browser build compiles
 //! it. The conversion is one hand-written function per row.
 
-use keepclone_document::MetaKey;
 use keepclone_sync::{Clock, DELETED_ELSEWHERE_CAUSE, HORIZON_CAUSE, Http};
 
 use super::cards::{KeptCopies, kept_copies};
@@ -98,7 +97,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// Writes the copy's content onto the note its notice names, trashes
     /// the copy and ends the notice ([`Command::KeepCopyContent`]).
     ///
-    /// **The ledger names the pair**, never the copy's `forked_from`: the
+    /// **The ledger names the pair**, never the copy's `copy_of`: the
     /// notice is what the review was drawn from, and a copy whose notice
     /// is gone has been answered. The checks run in the order the
     /// variant documents, in the transaction that writes
@@ -170,10 +169,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         else {
             return Ok(None);
         };
-        let note_id = match self
-            .account
-            .note_meta(&standing.note_id, MetaKey::TrashedAt)
-        {
+        let note_id = match self.account.note_trashed_at(&standing.note_id) {
             Ok(_) => Some(standing.note_id),
             Err(
                 account::AccountError::NoSuchNote

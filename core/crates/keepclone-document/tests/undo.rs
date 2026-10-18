@@ -9,8 +9,8 @@
 mod support;
 
 use keepclone_document::{
-    Document, Heading, Line, LoroDocument, Mark, MetaKey, MetaValue, Note,
-    Session, TYPING_STEP_MILLISECONDS,
+    Document, FieldWrite, Heading, Line, LoroDocument, Mark, Note, Session,
+    TYPING_STEP_MILLISECONDS,
 };
 use support::*;
 
@@ -82,13 +82,13 @@ fn undo_after_a_cut_paste_gives_back_the_title_before_the_paste() {
     let before = "a".repeat(990);
     let mut session = session_over(titled(&before)).0;
     session.title_insert(990, &"b".repeat(20)).unwrap();
-    assert_eq!(session.note().title.chars().count(), 999);
+    assert_eq!(session.note().unwrap().title.chars().count(), 999);
 
     assert!(session.undo().unwrap());
 
-    assert_eq!(session.note().title, before);
+    assert_eq!(session.note().unwrap().title, before);
     assert!(session.redo().unwrap());
-    assert_eq!(session.note().title, before + &"b".repeat(9));
+    assert_eq!(session.note().unwrap().title, before + &"b".repeat(9));
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn a_mark_a_tick_or_a_return_between_two_runs_of_typing_makes_three_steps() {
         let (mut session, clock) = session_over(document);
         type_in(&mut session, &clock, 0, "tea");
         operation(&mut session);
-        let end = session.note().lines[0].text.len();
+        let end = session.note().unwrap().lines[0].text.len();
         type_in(&mut session, &clock, end, "!");
 
         let presses = undo_all(&mut session);
@@ -267,10 +267,9 @@ fn a_remote_pin_between_two_keystrokes_leaves_them_one_step() {
     let mut devices = devices_with(&[plain("tea")]);
     let clock = devices.phone_clock.clone();
     type_in(&mut devices.phone, &clock, 3, " an");
-    let pinned = MetaValue::Bool(true);
     devices
         .laptop
-        .set_meta(MetaKey::Pinned, pinned.clone())
+        .write_field(FieldWrite::Pinned(true))
         .unwrap();
     deliver(&devices.laptop, &mut devices.phone);
     type_in(&mut devices.phone, &clock, 6, "d");
@@ -278,10 +277,7 @@ fn a_remote_pin_between_two_keystrokes_leaves_them_one_step() {
     let presses = undo_all(&mut devices.phone);
 
     assert_eq!(presses, [["tea"]]);
-    assert_eq!(
-        devices.phone.note().meta.get(&MetaKey::Pinned),
-        Some(&pinned)
-    );
+    assert!(devices.phone.note().unwrap().pinned);
 }
 
 #[test]
@@ -332,7 +328,8 @@ fn undo_and_redo_restore_the_lines_on_both(
     for phone_peer in [1, 2] {
         let document = checklist_document_with(lines);
         let mut devices = devices_over(document, phone_peer);
-        let read = |session: &Tested| (session.note().lines, view(session));
+        let read =
+            |session: &Tested| (session.note().unwrap().lines, view(session));
         let before = read(&devices.phone);
 
         operation(&mut devices.phone);
@@ -522,7 +519,13 @@ fn one_undo_of_unticking_a_nested_item_ticks_it_and_its_item_again() {
     session.caret_moved();
     session.set_checked(1, false).unwrap();
     let checks = |session: &Tested| -> Vec<bool> {
-        session.note().lines.iter().map(|l| l.checked).collect()
+        session
+            .note()
+            .unwrap()
+            .lines
+            .iter()
+            .map(|l| l.checked)
+            .collect()
     };
     let unticked = checks(&session);
 
@@ -537,7 +540,7 @@ fn one_undo_of_unticking_a_nested_item_ticks_it_and_its_item_again() {
 /// No ticked flat line holds an unticked row rendered under it.
 fn ticked_items_are_whole(session: &Tested) -> bool {
     let checklist = session.checklist();
-    let lines = session.note().lines;
+    let lines = session.note().unwrap().lines;
     checklist
         .unchecked
         .iter()
@@ -555,7 +558,7 @@ fn unticking_an_item_after_an_import_is_no_undo_step_of_this_device() {
     let bread = end_of(&devices.laptop, 1);
     devices.laptop.split_line(bread).unwrap();
     deliver(&devices.laptop, &mut devices.phone);
-    let repaired = devices.phone.note().lines[0].checked;
+    let repaired = devices.phone.note().unwrap().lines[0].checked;
 
     assert!(devices.phone.undo().unwrap());
 
@@ -589,6 +592,7 @@ fn undoing_an_untick_after_a_row_was_added_under_the_item_keeps_it_unticked() {
     let checked: Vec<bool> = devices
         .phone
         .note()
+        .unwrap()
         .lines
         .iter()
         .map(|l| l.checked)
@@ -612,7 +616,7 @@ const TRUNCATED_AT: keepclone_document::Timestamp = 1_790_000_000;
 /// A checklist body: the marks its checkboxes write are what sends an
 /// undo reading back past a cut.
 fn checklist_note(peer: u64) -> LoroDocument {
-    let mut note = LoroDocument::new(peer, TRUNCATED_AT);
+    let mut note = new_note(peer, TRUNCATED_AT);
     note.insert_text(0, "food\nbread\nmap\npins").unwrap();
     note.commit();
     keepclone_document::editor::show_checkboxes(&mut note).unwrap();
@@ -627,11 +631,14 @@ fn a_compacted_note_undoes_only_what_was_written_after_the_compaction() {
     Document::compact_to(&mut note, TRUNCATED_AT + 5).unwrap();
     note.delete_text(2..9).unwrap();
     note.commit();
-    assert_eq!(line_texts(&note.note()), ["fod", "map", "pins"]);
+    assert_eq!(line_texts(&note.note().unwrap()), ["fod", "map", "pins"]);
 
     assert!(note.undo().unwrap());
 
-    assert_eq!(line_texts(&note.note()), ["food", "bread", "map", "pins"]);
+    assert_eq!(
+        line_texts(&note.note().unwrap()),
+        ["food", "bread", "map", "pins"]
+    );
     assert!(!note.can_undo(), "the compacted history is not undoable");
 }
 
@@ -649,7 +656,7 @@ fn a_checkpoint_reopened_on_its_own_peer_undoes_only_what_came_after() {
     assert!(reopened.undo().unwrap());
 
     assert_eq!(
-        line_texts(&reopened.note()),
+        line_texts(&reopened.note().unwrap()),
         ["food", "bread", "map", "pins"]
     );
     assert!(!reopened.can_undo(), "the checkpoint is not undoable");
@@ -679,18 +686,24 @@ fn an_undo_skips_a_step_another_device_spent_and_takes_the_step_below() {
     let mut devices = devices_with(&[plain("tea")]);
     devices.phone.stamp_commits_at(STEPS_AT);
     devices.phone.title_insert(0, "shop").unwrap();
-    let pinned = MetaValue::Bool(true);
-    devices.phone.set_meta(MetaKey::Pinned, pinned).unwrap();
+    devices.phone.write_field(FieldWrite::Pinned(true)).unwrap();
     deliver(&devices.phone, &mut devices.laptop);
-    devices.laptop.clear_meta(MetaKey::Pinned).unwrap();
+    devices
+        .laptop
+        .write_field(FieldWrite::Pinned(false))
+        .unwrap();
     deliver(&devices.laptop, &mut devices.phone);
     devices.phone.stamp_commits_at(PRESSED_AT);
 
     let undone = devices.phone.undo().unwrap();
 
     assert!(undone);
-    assert_eq!(devices.phone.note().title, "", "the title edit stayed");
-    assert_eq!(devices.phone.note().meta.get(&MetaKey::Pinned), None);
+    assert_eq!(
+        devices.phone.note().unwrap().title,
+        "",
+        "the title edit stayed"
+    );
+    assert!(!devices.phone.note().unwrap().pinned);
     assert!(!devices.phone.can_undo());
 }
 
@@ -706,8 +719,8 @@ fn an_undo_skips_a_step_the_sessions_own_strip_spent() {
     let undone = session.undo().unwrap();
 
     assert!(undone);
-    assert_eq!(session.note().title, "", "the title edit stayed");
-    assert!(session.note().labels.is_empty());
+    assert_eq!(session.note().unwrap().title, "", "the title edit stayed");
+    assert!(session.note().unwrap().labels.is_empty());
     assert!(!session.can_undo());
 }
 
@@ -722,7 +735,7 @@ fn a_press_over_a_step_that_shows_takes_that_step_and_no_more() {
     let undone = session.undo().unwrap();
 
     assert!(undone);
-    assert_eq!(session.note().title, "shop");
+    assert_eq!(session.note().unwrap().title, "shop");
     assert!(session.can_undo(), "the steps below are still there");
 }
 
@@ -732,12 +745,12 @@ fn a_spent_step_with_nothing_below_answers_unchanged_though_it_wrote() {
     session.stamp_commits_at(STEPS_AT);
     session.add_label("work").unwrap();
     session.strip_labels(&work()).unwrap();
-    let before = session.note();
+    let before = session.note().unwrap();
     session.stamp_commits_at(PRESSED_AT);
 
     let undone = session.undo().unwrap();
 
-    let after = session.note();
+    let after = session.note().unwrap();
     assert!(!undone, "the press answered changed");
     assert!(!session.can_undo());
     assert_ne!(after.updated_at, before.updated_at, "nothing was written");
@@ -750,7 +763,7 @@ fn a_spent_step_with_nothing_below_answers_unchanged_though_it_wrote() {
 
 /// A note carrying the label "work", with nothing to undo.
 fn labelled() -> Tested {
-    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    let mut document = new_note(AUTHOR, 1_700_000_000);
     document.add_label("work").unwrap();
     document.commit();
     session_over(reopened(&document)).0
@@ -767,8 +780,11 @@ fn an_undo_keeping_ids_off_skips_the_step_that_only_put_them_back() {
     let undone = session.undo_keeping_off(&work()).unwrap();
 
     assert!(undone);
-    assert_eq!(session.note().title, "", "the title edit stayed");
-    assert!(session.note().labels.is_empty(), "the press put work back");
+    assert_eq!(session.note().unwrap().title, "", "the title edit stayed");
+    assert!(
+        session.note().unwrap().labels.is_empty(),
+        "the press put work back"
+    );
     assert!(!session.can_undo());
 }
 
@@ -783,7 +799,10 @@ fn a_redo_keeping_ids_off_that_only_put_them_back_answers_unchanged() {
     let redone = session.redo_keeping_off(&work()).unwrap();
 
     assert!(!redone, "the press answered changed");
-    assert!(session.note().labels.is_empty(), "the press put work back");
+    assert!(
+        session.note().unwrap().labels.is_empty(),
+        "the press put work back"
+    );
     assert!(!session.can_redo());
 }
 

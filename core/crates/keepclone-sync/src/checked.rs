@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 
 use keepclone_crypto::blob_envelope::is_address;
 use keepclone_document::{
-    Document, LoroDocument, MapRecord, MetaKey, MetaValue, Note, SyncSurface,
+    Document, LoroDocument, MapRecord, Note, SyncSurface,
 };
 use keepclone_storage::StorageError;
 use keepclone_storage::rusqlite::Connection;
@@ -165,21 +165,23 @@ impl CheckedWrite<'_> {
         }))
     }
 
-    /// One of the note's registers as its row reads, from the kept copy
-    /// while it describes the row: `None` for a note this device does
-    /// not hold, `Some(None)` for a register that holds nothing.
-    pub fn note_meta(
+    /// What `read` answers of the note's document as its row reads, from
+    /// the kept copy while it describes the row: `None` for a note this
+    /// device does not hold. What a check needs one field for — the trash
+    /// stamp — reads that field and builds no note.
+    pub fn read_note<T>(
         &self,
         note_id: &str,
-        key: MetaKey,
-    ) -> Result<Option<Option<MetaValue>>, SyncError> {
-        self.reading(note_id, |note| note.meta(key))
+        read: impl Fn(&LoroDocument) -> T,
+    ) -> Result<Option<T>, SyncError> {
+        self.reading(note_id, read)
     }
 
     /// The note as its row reads; `None` for one this device does not
     /// hold.
     pub fn note(&self, note_id: &str) -> Result<Option<Note>, SyncError> {
-        self.reading(note_id, |note| note.note())
+        let read = self.reading(note_id, |note| note.note())?;
+        Ok(read.transpose()?)
     }
 
     /// The note's document as its row holds it, decoded afresh for a

@@ -25,43 +25,53 @@
 //! would buy more only inside lines that differ, and a line is the unit
 //! a person edits and a checklist row is.
 //!
-//! The title is written again only if it differs. The registers that are
+//! The title is written again only if it differs. The fields that are
 //! the note's content — pinned, archived, the colour, whether checkboxes
-//! show — are set or cleared to the source's, and the ones that are its
-//! place — the rank, the creation, the trash stamp, the copy's marks —
-//! are not touched. The labels become the source's set, and the pictures
-//! the source's list.
+//! show — are written to the source's where the note reads otherwise,
+//! compared as typed values, and the ones that are its place — the rank,
+//! the creation, the trash stamp, the copy's origin — are not touched.
+//! The labels become the source's set, and the pictures the source's
+//! list.
 
 use std::ops::Range;
 
+use super::text::reads_as;
 use super::{Body, delete_lines, give_attributes, insert_lines};
 use crate::document::{Document, DocumentError};
-use crate::model::{Line, Mark, MetaKey, Note};
+use crate::model::{FieldWrite, Line, Mark, Note};
 
-/// The registers a note's content carries; the rest place the note.
-const CONTENT_REGISTERS: [MetaKey; 4] = [
-    MetaKey::Pinned,
-    MetaKey::Archived,
-    MetaKey::Colour,
-    MetaKey::ShowCheckboxes,
-];
+/// The writes that give a note `source`'s content fields; the rest place
+/// the note.
+fn content_fields(source: &Note) -> [FieldWrite; 4] {
+    [
+        FieldWrite::Pinned(source.pinned),
+        FieldWrite::Archived(source.archived),
+        FieldWrite::Colour(source.colour.clone()),
+        FieldWrite::ShowCheckboxes(source.show_checkboxes),
+    ]
+}
 
 /// Makes the note read as `source`, every commit outside undo
 /// ([`Document::commit_outside_undo`]). Says whether it wrote: a source
 /// the note already reads as writes nothing.
 ///
-/// The title, the body, the registers and the labels land in one commit,
-/// so an editor open on the note counts one change to each text. The
-/// pictures follow, each added in a commit of its own: a picture list
-/// draws in the order its entries were added (ADR-0034), and one commit
-/// for them all would draw them in the order of their tags.
+/// The title, the body, the content fields and the labels land in one
+/// commit, so an editor open on the note counts one change to each
+/// text. The pictures follow, each added in a commit of its own: a
+/// picture list draws in the order its entries were added (ADR-0034),
+/// and one commit for them all would draw them in the order of their
+/// tags.
+///
+/// **A field the source reads `false` is written `false`** where the
+/// note reads `true`: the typed source cannot tell a flag never set
+/// from one set to `false`, and either reads the same.
 pub fn write_content<D: Document>(
     document: &mut D,
     source: &Note,
 ) -> Result<bool, DocumentError> {
     let mut wrote = write_title(document, &source.title)?;
     wrote |= write_body(document, &source.lines)?;
-    wrote |= write_registers(document, source)?;
+    wrote |= write_fields(document, source)?;
     wrote |= write_labels(document, source)?;
     if wrote {
         document.commit_outside_undo();
@@ -175,7 +185,7 @@ fn give_line<D: Document>(
     line: usize,
     wanted: &Line,
 ) -> Result<(), DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     let current = body.line(line)?.text.clone();
     let start = body.start(line);
     for mark in Mark::ALL {
@@ -215,20 +225,16 @@ fn runs(len: usize, holds: impl Fn(usize) -> bool) -> Vec<Range<usize>> {
     found
 }
 
-fn write_registers<D: Document>(
+fn write_fields<D: Document>(
     document: &mut D,
     source: &Note,
 ) -> Result<bool, DocumentError> {
     let mut wrote = false;
-    for key in CONTENT_REGISTERS {
-        let wanted = source.meta.get(&key).cloned();
-        if document.meta(key) == wanted {
+    for write in content_fields(source) {
+        if reads_as(document, &write)? {
             continue;
         }
-        match wanted {
-            Some(value) => document.set_meta(key, value)?,
-            None => document.remove_meta(key)?,
-        }
+        document.write_field(write)?;
         wrote = true;
     }
     Ok(wrote)

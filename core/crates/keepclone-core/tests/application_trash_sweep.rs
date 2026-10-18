@@ -15,7 +15,8 @@ mod two_devices;
 use keepclone_core::application::{
     Command, Operation, PassOutcome, Reply, ViewFilter, ViewSort,
 };
-use keepclone_core::{Application, MetaKey, MetaValue, SettingValue};
+use keepclone_core::document_api::FieldWrite;
+use keepclone_core::{Application, SettingValue};
 use keepclone_sync::Method;
 use two_devices::{
     CADENCE, DAY, Shell, TwoDevices, a_database_file, attach, create_note, ids,
@@ -135,8 +136,8 @@ fn notices(shell: &mut Shell) -> usize {
 }
 
 /// The trash stamp of a note trashed `days` ago, by the shared clock.
-fn days_ago(devices: &TwoDevices, days: i64) -> MetaValue {
-    MetaValue::Integer((devices.clock.millis() - days * DAY) / 1_000)
+fn days_ago(devices: &TwoDevices, days: i64) -> i64 {
+    (devices.clock.millis() - days * DAY) / 1_000
 }
 
 // ---- inside and past the seven days -------------------------------------
@@ -422,7 +423,7 @@ fn a_note_pulled_past_its_days_is_named_after_the_instant_that_fired() {
     let pulled = titled_note(&mut laptop, "old");
     let stamp = days_ago(&devices, 8);
     laptop
-        .set_note_meta(&pulled, MetaKey::TrashedAt, Some(stamp))
+        .write_note_field(&pulled, FieldWrite::TrashedAt(Some(stamp)))
         .unwrap();
     devices.clock.advance(CADENCE);
     pass(&mut laptop);
@@ -639,7 +640,7 @@ fn a_restore_this_device_holds_in_the_quarantine_is_not_emptied() {
     pass(&mut newer);
     devices.clock.advance(3 * DAY);
     newer
-        .set_note_meta(&note_id, MetaKey::TrashedAt, None)
+        .write_note_field(&note_id, FieldWrite::TrashedAt(None))
         .unwrap();
     devices.clock.advance(CADENCE);
     pass(&mut newer);
@@ -706,7 +707,7 @@ fn a_keystroke_does_not_read_the_trash_and_another_write_does() {
     beside.close_note(&unseen).unwrap();
     let stamp = Some(days_ago(&devices, 8));
     beside
-        .set_note_meta(&unseen, MetaKey::TrashedAt, stamp)
+        .write_note_field(&unseen, FieldWrite::TrashedAt(stamp))
         .unwrap();
 
     let typed = send(&mut shell, keystroke(&note_id));

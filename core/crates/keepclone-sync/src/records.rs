@@ -89,6 +89,19 @@ impl RecordDocument {
         self.surface_mut().import(bytes)
     }
 
+    /// Whether the record keeps its type's rules: a note's fields their
+    /// types ([`keepclone_document::Document::check`], ADR-0039); an
+    /// account record's map has no such rule here, since every reader of
+    /// it judges each entry on its own.
+    pub fn breaks_its_types(&self) -> bool {
+        match self {
+            Self::Note(note) => {
+                keepclone_document::Document::check(note).is_err()
+            }
+            Self::Map(_) => false,
+        }
+    }
+
     /// Cuts an account record's history: the checkpoint bytes carrying
     /// its state with nothing behind it, and this document replaced by
     /// those same bytes, so the caller stores what it pushes. A note

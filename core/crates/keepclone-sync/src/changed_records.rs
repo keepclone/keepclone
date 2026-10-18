@@ -176,7 +176,7 @@ pub(crate) fn misses(
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use keepclone_document::{Document, LoroDocument};
+    use keepclone_document::{Document, LoroDocument, Rank};
     use keepclone_storage::Storage;
 
     use super::*;
@@ -192,7 +192,12 @@ mod tests {
     }
 
     fn titled(title: &str) -> LoroDocument {
-        let mut note = LoroDocument::new(PEER, 1_700_000_000);
+        let mut note = LoroDocument::new(
+            PEER,
+            1_700_000_000,
+            Rank::between(None, None).unwrap(),
+        )
+        .unwrap();
         note.insert_title(0, title).unwrap();
         note.commit();
         note

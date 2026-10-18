@@ -16,8 +16,8 @@ mod support;
 
 use keepclone_document::editor;
 use keepclone_document::{
-    Checklist, ChecklistItem, Document, DocumentError, Edit, Heading, Key,
-    Line, LineAttribute, LoroDocument, Mark, MetaKey, MetaValue, Note,
+    Checklist, ChecklistItem, Document, DocumentError, Edit, FieldWrite,
+    Heading, Key, Line, LineAttribute, LoroDocument, Mark, Note,
 };
 use support::*;
 
@@ -45,15 +45,21 @@ fn strings(texts: &[&str]) -> Vec<String> {
 }
 
 fn ranks(session: &Tested) -> Vec<Option<String>> {
-    session.note().lines.into_iter().map(|l| l.rank).collect()
+    session
+        .note()
+        .unwrap()
+        .lines
+        .into_iter()
+        .map(|l| l.rank)
+        .collect()
 }
 
 /// A checklist whose lines keep exactly the ranks given, none minted:
 /// the register is set as a remote device would have set it.
 fn checklist_as_written(lines: &[Line]) -> Tested {
     let mut document = document_with(lines);
-    let shown = MetaValue::Bool(true);
-    document.set_meta(MetaKey::ShowCheckboxes, shown).unwrap();
+    let shown = FieldWrite::ShowCheckboxes(true);
+    document.write_field(shown).unwrap();
     document.commit();
     session_over(reopened(&document)).0
 }
@@ -114,7 +120,7 @@ fn showing_checkboxes_ranks_every_line_in_text_order_and_moves_nothing() {
     let version = session.document().version();
     let again = session.show_checkboxes().unwrap();
 
-    assert!(session.shows_checkboxes());
+    assert!(session.shows_checkboxes().unwrap());
     assert_eq!(shapes(&session), before);
     let ranks: Vec<String> = ranks(&session).into_iter().flatten().collect();
     assert_eq!(ranks.len(), 2);
@@ -213,11 +219,11 @@ fn showing_checkboxes_makes_a_last_line_with_no_newline_an_item_below_ranked_one
     );
     let (mut session, _) = session_over(without_final_newline(ranked_lines));
     let before = placements(&session);
-    assert!(!every_line_has_its_newline(&session.note()));
+    assert!(!every_line_has_its_newline(&session.note().unwrap()));
 
     session.show_checkboxes().unwrap();
 
-    let note = session.note();
+    let note = session.note().unwrap();
     assert!(every_line_has_its_newline(&note));
     assert_eq!(placements(&session)[..2], before[..2]);
     let jam = &note.lines[2];
@@ -235,8 +241,13 @@ fn ticks_and_the_cross_take_the_family_the_order_gives() {
     ticked.set_checked(2, true).unwrap();
     crossed.delete_line(2).unwrap();
 
-    let checked: Vec<bool> =
-        ticked.note().lines.iter().map(|l| l.checked).collect();
+    let checked: Vec<bool> = ticked
+        .note()
+        .unwrap()
+        .lines
+        .iter()
+        .map(|l| l.checked)
+        .collect();
     assert_eq!(checked, [false, true, true, true, false]);
     assert_eq!(texts(&crossed), ["map", "tent"]);
 }
@@ -259,7 +270,7 @@ fn deleting_a_ticked_item_keeps_an_unticked_row_under_it_flat_in_its_place() {
     assert_eq!(rows(&session), [row("bread", false), row("map", false)]);
     session.undo().unwrap();
     assert_eq!(texts(&session), ["map", "bread", "food"]);
-    assert!(session.note().lines[1].is_nested());
+    assert!(session.note().unwrap().lines[1].is_nested());
 }
 
 // ---- the checked section (D6, 4.4) --------------------------------------
@@ -268,7 +279,7 @@ fn deleting_a_ticked_item_keeps_an_unticked_row_under_it_flat_in_its_place() {
 fn a_tick_moves_nothing_and_an_untick_finds_the_line_where_it_was() {
     let mut session =
         checklist_with(&[plain("eggs"), plain("milk"), plain("tea")]);
-    let before = session.note().lines;
+    let before = session.note().unwrap().lines;
 
     session.set_checked(0, true).unwrap();
     assert_eq!(
@@ -277,7 +288,7 @@ fn a_tick_moves_nothing_and_an_untick_finds_the_line_where_it_was() {
     );
     session.set_checked(0, false).unwrap();
 
-    assert_eq!(session.note().lines, before);
+    assert_eq!(session.note().unwrap().lines, before);
 }
 
 #[test]
@@ -290,12 +301,24 @@ fn ticking_a_flat_line_ticks_its_run_and_unticking_it_unticks_them() {
     ]);
 
     session.set_checked(0, true).unwrap();
-    let ticked: Vec<bool> =
-        session.note().lines.iter().map(|l| l.checked).collect();
+    let ticked: Vec<bool> = session
+        .note()
+        .unwrap()
+        .lines
+        .iter()
+        .map(|l| l.checked)
+        .collect();
     session.set_checked(0, false).unwrap();
 
     assert_eq!(ticked, [true, true, true, false]);
-    assert!(session.note().lines.iter().all(|line| !line.checked));
+    assert!(
+        session
+            .note()
+            .unwrap()
+            .lines
+            .iter()
+            .all(|line| !line.checked)
+    );
 }
 
 /// The maintainer, as Keep: a ticked item holds only ticked nested items,
@@ -314,8 +337,13 @@ fn unticking_a_nested_item_of_a_ticked_item_unticks_that_item_alone() {
 
     session.set_checked(1, false).unwrap();
 
-    let checked: Vec<bool> =
-        session.note().lines.iter().map(|l| l.checked).collect();
+    let checked: Vec<bool> = session
+        .note()
+        .unwrap()
+        .lines
+        .iter()
+        .map(|l| l.checked)
+        .collect();
     assert_eq!(checked, [false, false, true, false]);
     assert_eq!(
         view(&session),
@@ -338,8 +366,13 @@ fn an_item_stays_unticked_when_its_last_nested_item_is_ticked() {
 
     session.set_checked(2, true).unwrap();
 
-    let checked: Vec<bool> =
-        session.note().lines.iter().map(|l| l.checked).collect();
+    let checked: Vec<bool> = session
+        .note()
+        .unwrap()
+        .lines
+        .iter()
+        .map(|l| l.checked)
+        .collect();
     assert_eq!(checked, [false, true, true]);
 }
 
@@ -357,8 +390,13 @@ fn unticking_a_nested_item_unticks_the_item_it_renders_under_after_a_family_nest
 
     session.set_checked(3, false).unwrap();
 
-    let checked: Vec<bool> =
-        session.note().lines.iter().map(|l| l.checked).collect();
+    let checked: Vec<bool> = session
+        .note()
+        .unwrap()
+        .lines
+        .iter()
+        .map(|l| l.checked)
+        .collect();
     assert_eq!(checked, [false, true, true, false, true, false]);
 }
 
@@ -493,7 +531,7 @@ fn return_on_a_ticked_item_starts_a_ticked_one_after_it_in_the_order() {
 
 /// No ticked flat line holds an unticked row rendered under it.
 fn ticked_items_are_whole(session: &Tested) -> bool {
-    let lines = session.note().lines;
+    let lines = session.note().unwrap().lines;
     session
         .checklist()
         .unchecked
@@ -502,7 +540,7 @@ fn ticked_items_are_whole(session: &Tested) -> bool {
 }
 
 fn checks(session: &Tested) -> Vec<(String, bool)> {
-    let lines = session.note().lines;
+    let lines = session.note().unwrap().lines;
     lines
         .iter()
         .map(|l| (l.text.to_plain(), l.checked))
@@ -634,7 +672,7 @@ fn a_selection_deleted_across_items_leaves_no_ticked_item_holding_an_unticked_ro
     assert!(ticked_items_are_whole(&session));
     session.undo().unwrap();
     assert_eq!(texts(&session), ["food", "bread", "map", "pins"]);
-    assert!(session.note().lines[0].checked, "one undo step");
+    assert!(session.note().unwrap().lines[0].checked, "one undo step");
 }
 
 #[test]
@@ -739,7 +777,7 @@ fn add_item_keeps_the_ticked_children_of_the_last_family_under_it() {
         (strings(&["food", ""]), strings(&["^food", "bread"]))
     );
     assert_eq!(texts(&session), ["food", "", "bread"]);
-    assert!(!session.note().lines[1].is_nested());
+    assert!(!session.note().unwrap().lines[1].is_nested());
 }
 
 // ---- indent and outdent (4.3) -------------------------------------------
@@ -822,7 +860,7 @@ fn outdenting_makes_a_nested_line_flat() {
 
     session.outdent(1).unwrap();
 
-    assert!(!session.note().lines[1].is_nested());
+    assert!(!session.note().unwrap().lines[1].is_nested());
 }
 
 #[test]
@@ -838,7 +876,7 @@ fn outdenting_a_nested_row_whose_line_has_no_newline_makes_it_flat_with_a_key()
         rows(&session),
         [row("food", false), row("bread", true), row("salt", true)]
     );
-    assert!(!every_line_has_its_newline(&session.note()));
+    assert!(!every_line_has_its_newline(&session.note().unwrap()));
 
     session.outdent(2).unwrap();
 
@@ -846,7 +884,7 @@ fn outdenting_a_nested_row_whose_line_has_no_newline_makes_it_flat_with_a_key()
         rows(&session),
         [row("food", false), row("bread", true), row("salt", false)]
     );
-    let note = session.note();
+    let note = session.note().unwrap();
     assert!(every_line_has_its_newline(&note));
     assert_eq!(note.lines[2].key, Some(note.newline_keys[2]));
 }
@@ -864,7 +902,7 @@ fn indenting_a_row_under_a_line_with_no_newline_places_it_under_that_lines_key()
         rows(&session),
         [row("food", false), row("milk", false), row("tent", false)]
     );
-    assert!(!every_line_has_its_newline(&session.note()));
+    assert!(!every_line_has_its_newline(&session.note().unwrap()));
 
     session.indent(0).unwrap();
 
@@ -872,7 +910,7 @@ fn indenting_a_row_under_a_line_with_no_newline_places_it_under_that_lines_key()
         rows(&session),
         [row("food", false), row("milk", false), row("tent", true)]
     );
-    let note = session.note();
+    let note = session.note().unwrap();
     assert!(every_line_has_its_newline(&note));
     assert_eq!(note.lines[2].key, Some(note.newline_keys[2]));
     assert_eq!(note.lines[0].parent, note.lines[2].key);
@@ -969,11 +1007,11 @@ fn a_drag_writes_no_character_and_the_family_lands_whole() {
         plain("map"),
     ]);
     session.toggle_mark(5..7, Mark::Bold).unwrap();
-    let before = session.note().lines;
+    let before = session.note().unwrap().lines;
 
     session.drag(1, 4).unwrap();
 
-    let after = session.note().lines;
+    let after = session.note().unwrap().lines;
     let text = |lines: &[Line]| -> Vec<_> {
         lines.iter().map(|l| l.text.clone()).collect()
     };
@@ -1189,13 +1227,13 @@ fn one_undo_puts_a_dragged_family_back_with_every_key_and_placement() {
         nested_checked("bread"),
         plain("map"),
     ]);
-    let before = session.note().lines;
+    let before = session.note().unwrap().lines;
 
     session.drag(2, 1).unwrap();
-    assert!(session.note().lines[2].is_nested());
+    assert!(session.note().unwrap().lines[2].is_nested());
     session.undo().unwrap();
 
-    assert_eq!(session.note().lines, before);
+    assert_eq!(session.note().unwrap().lines, before);
     assert!(!session.can_undo());
 }
 
@@ -1333,12 +1371,12 @@ fn the_cross_changes_no_other_line_the_last_one_included() {
     ];
     for last in [false, true] {
         let mut session = checklist_with(&lines);
-        let before = session.note().lines;
+        let before = session.note().unwrap().lines;
         let (gone, kept) = if last { (1, 0..1) } else { (0, 1..3) };
 
         session.delete_line(gone).unwrap();
 
-        assert_eq!(session.note().lines, before[kept], "last {last}");
+        assert_eq!(session.note().unwrap().lines, before[kept], "last {last}");
     }
 }
 
@@ -1348,7 +1386,7 @@ fn removing_the_last_item_leaves_an_empty_body_and_no_items() {
 
     session.delete_line(0).unwrap();
 
-    let note = session.note();
+    let note = session.note().unwrap();
     assert!(note.lines.is_empty());
     assert_eq!(note.plaintext(), "");
     assert!(session.checklist().is_empty());
@@ -1375,7 +1413,7 @@ fn deleting_ticked_items_may_empty_the_body_and_without_one_writes_nothing() {
     let before = session.document().version();
     let again = session.delete_checked_items().unwrap();
 
-    assert!(session.note().lines.is_empty());
+    assert!(session.note().unwrap().lines.is_empty());
     assert!(!again.changed);
     assert_eq!(session.document().version(), before);
 }
@@ -1390,7 +1428,7 @@ fn add_item_on_an_empty_checklist_creates_one_empty_item() {
 
     assert_eq!(edit.caret, Some(0));
     assert_eq!(view(&session).0, strings(&[""]));
-    assert_eq!(session.note().lines.len(), 1);
+    assert_eq!(session.note().unwrap().lines.len(), 1);
     session.insert_text(0, "milk").unwrap();
     assert_eq!(view(&session).0, strings(&["milk"]));
 }
@@ -1414,11 +1452,11 @@ fn showing_and_hiding_checkboxes_on_an_empty_body_write_only_the_register() {
     let (mut session, _) = session_over(empty_document(false));
 
     session.show_checkboxes().unwrap();
-    assert!(session.note().lines.is_empty());
+    assert!(session.note().unwrap().lines.is_empty());
     session.hide_checkboxes(true).unwrap();
 
-    assert!(session.note().lines.is_empty());
-    assert!(!session.shows_checkboxes());
+    assert!(session.note().unwrap().lines.is_empty());
+    assert!(!session.shows_checkboxes().unwrap());
     session.undo().unwrap();
     session.undo().unwrap();
     assert!(!session.can_undo());
@@ -1470,7 +1508,7 @@ fn every_operation_on_an_empty_body_writes_nothing_or_its_first_line() {
 
             let outcome = operation(&mut session);
 
-            let note: Note = session.note();
+            let note: Note = session.note().unwrap();
             match outcome {
                 Ok(false) | Err(DocumentError::NoSuchLine { .. }) => {
                     assert_eq!(
@@ -1508,7 +1546,7 @@ fn hiding_checkboxes_after_a_drag_keeps_the_dragged_order_in_text_mode() {
 
     session.hide_checkboxes(false).unwrap();
 
-    assert!(!session.shows_checkboxes());
+    assert!(!session.shows_checkboxes().unwrap());
     assert_eq!(
         shapes(&session),
         [
@@ -1521,7 +1559,7 @@ fn hiding_checkboxes_after_a_drag_keeps_the_dragged_order_in_text_mode() {
     );
     assert!(ranks(&session).iter().all(Option::is_none));
     let unkeyed = |line: &Line| line.key.is_none() && line.parent.is_none();
-    assert!(session.note().lines.iter().all(unkeyed));
+    assert!(session.note().unwrap().lines.iter().all(unkeyed));
     session.undo().unwrap();
     assert_eq!(view(&session).0, strings(&["food", "rope", "camp"]));
     assert_eq!(texts(&session), ["camp", "tent", "food", "pegs", "rope"]);
@@ -1551,23 +1589,23 @@ fn hiding_checkboxes_on_a_note_already_in_order_moves_no_line() {
 fn hiding_checkboxes_and_deleting_the_ticked_lines_is_one_undo_step() {
     let mut session =
         checklist_with(&[checked("tent"), plain("map"), checked("rope")]);
-    let before = session.note().lines;
+    let before = session.note().unwrap().lines;
 
     session.hide_checkboxes(true).unwrap();
     assert_eq!(shapes(&session), [shape(plain("map"))]);
     session.undo().unwrap();
 
-    assert_eq!(session.note().lines, before);
-    assert!(session.shows_checkboxes());
+    assert_eq!(session.note().unwrap().lines, before);
+    assert!(session.shows_checkboxes().unwrap());
     assert!(!session.can_undo());
 }
 
 #[test]
 fn a_checklist_read_off_lines_without_the_register_is_the_same_view() {
-    let lines = camping_out_of_order().note().lines;
-    let document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    let lines = camping_out_of_order().note().unwrap().lines;
+    let document = new_note(AUTHOR, 1_700_000_000);
 
-    let keys = camping_out_of_order().note().newline_keys;
+    let keys = camping_out_of_order().note().unwrap().newline_keys;
     let empty = Checklist::of(&document.lines(), &document.newline_keys());
 
     assert_eq!(
@@ -1592,7 +1630,7 @@ fn raw(text: &str, key: Option<Key>, parent: Option<Key>, rank: &str) -> Line {
 /// A checklist holding exactly the lines given, keys and placements as
 /// written, nothing minted.
 fn checklist_raw(lines: &[Line]) -> Tested {
-    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    let mut document = new_note(AUTHOR, 1_700_000_000);
     let text: Vec<String> = lines.iter().map(|l| l.text.to_plain()).collect();
     document.insert_text(0, &text.join("\n")).unwrap();
     for (index, line) in lines.iter().enumerate() {
@@ -1604,14 +1642,14 @@ fn checklist_raw(lines: &[Line]) -> Tested {
             .set_line_attribute(index, line.placement())
             .unwrap();
     }
-    let shown = MetaValue::Bool(true);
-    document.set_meta(MetaKey::ShowCheckboxes, shown).unwrap();
+    let shown = FieldWrite::ShowCheckboxes(true);
+    document.write_field(shown).unwrap();
     document.commit();
     session_over(reopened(&document)).0
 }
 
 fn assert_every_line_once(session: &Tested) {
-    let mut seen = session.note().checklist().unchecked;
+    let mut seen = session.note().unwrap().checklist().unchecked;
     seen.extend(
         session
             .checklist()
@@ -1621,7 +1659,7 @@ fn assert_every_line_once(session: &Tested) {
     );
     let mut lines: Vec<usize> = seen.iter().map(|item| item.line).collect();
     lines.sort_unstable();
-    let all: Vec<usize> = (0..session.note().lines.len()).collect();
+    let all: Vec<usize> = (0..session.note().unwrap().lines.len()).collect();
     assert_eq!(lines, all, "every line exactly once");
 }
 
@@ -1745,7 +1783,7 @@ fn a_return_at_the_end_of_an_item_with_nested_lines_nests_the_new_item_first() {
         nested("cheese"),
         plain("map"),
     ]);
-    let food = session.note().lines[0].clone();
+    let food = session.note().unwrap().lines[0].clone();
     let own_newline = session.document().newline_key(0).unwrap();
 
     let edit = session.split_line(4).unwrap();
@@ -1761,7 +1799,7 @@ fn a_return_at_the_end_of_an_item_with_nested_lines_nests_the_new_item_first() {
         ]
     );
     assert_eq!(view(&session).1, strings(&["^food", "bread"]));
-    let lines = session.note().lines;
+    let lines = session.note().unwrap().lines;
     assert_eq!(lines[0], food);
     let ends_food = session.document().newline_key(0).unwrap();
     assert_eq!(ends_food, own_newline, "food still ends in its own \\n");
@@ -1906,7 +1944,7 @@ fn a_family_nested_on_a_drop_keeps_its_lines_under_it() {
             row("map", false),
         ]
     );
-    let lines = session.note().lines;
+    let lines = session.note().unwrap().lines;
     assert_eq!(lines[3].parent, lines[2].key, "bread still names food");
     assert_eq!(view(&session).1, strings(&["^tent", "cheese"]));
 }
@@ -2082,7 +2120,7 @@ fn dragging_a_nested_row_with_lines_under_it_moves_it_alone() {
         ]
     );
     assert_eq!(view(&session).1, strings(&["^tent", "cheese"]));
-    let lines = session.note().lines;
+    let lines = session.note().unwrap().lines;
     assert_eq!(lines[3].parent, lines[0].key, "bread now names tent");
     assert_eq!(lines[4].parent, lines[0].key, "cheese now names tent");
 }
@@ -2103,7 +2141,7 @@ fn ticking_a_nested_row_with_lines_under_it_ticks_it_alone() {
         )
     );
     assert_eq!(placed(&session.checklist().checked)[1], item(2, Some(0)));
-    let lines = session.note().lines;
+    let lines = session.note().unwrap().lines;
     assert_eq!(lines[3].parent, lines[0].key, "bread now names tent");
 }
 
@@ -2129,7 +2167,11 @@ fn unticking_a_nested_row_with_lines_under_it_unticks_it_alone() {
         view(&session),
         (strings(&["A", "B", "a1"]), strings(&["^A", "b1"]))
     );
-    assert_eq!(session.note().lines[2].parent, Some(1), "b1 names A");
+    assert_eq!(
+        session.note().unwrap().lines[2].parent,
+        Some(1),
+        "b1 names A"
+    );
     assert_every_line_once(&session);
 }
 
@@ -2206,7 +2248,7 @@ fn hiding_checkboxes_after_drags_keeps_the_visible_order_and_clears_placements()
     let cleared = |line: &Line| {
         line.key.is_none() && line.parent.is_none() && line.rank.is_none()
     };
-    assert!(session.note().lines.iter().all(cleared));
+    assert!(session.note().unwrap().lines.iter().all(cleared));
 }
 
 #[test]
@@ -2318,8 +2360,8 @@ fn no_section_names_two_rows_alike_keyless_and_shared_key_lines_included() {
     document
         .set_line_attribute(4, LineAttribute::Key(Some(tea)))
         .unwrap();
-    let shown = MetaValue::Bool(true);
-    document.set_meta(MetaKey::ShowCheckboxes, shown).unwrap();
+    let shown = FieldWrite::ShowCheckboxes(true);
+    document.write_field(shown).unwrap();
     document.commit();
     let session = session_over(reopened(&document)).0;
 

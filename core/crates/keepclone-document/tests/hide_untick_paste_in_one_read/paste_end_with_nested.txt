@@ -1,8 +1,8 @@
 insert_text 4 "\nx\ny"
-set_line_attribute 0 Key(Some(10701258750275250519))
+set_line_attribute 0 Key(Some(6092572127956234293))
 set_line_attribute 0 Placement { parent: None, rank: Some("g") }
-set_line_attribute 1 Key(Some(8450904569066432610))
-set_line_attribute 2 Key(Some(16341165820639510729))
-set_line_attribute 1 Placement { parent: Some(10701258750275250519), rank: Some("d") }
-set_line_attribute 2 Placement { parent: Some(10701258750275250519), rank: Some("g") }
+set_line_attribute 1 Key(Some(3842217946747416384))
+set_line_attribute 2 Key(Some(1017233637797243076))
+set_line_attribute 1 Placement { parent: Some(6092572127956234293), rank: Some("d") }
+set_line_attribute 2 Placement { parent: Some(6092572127956234293), rank: Some("g") }
 commit

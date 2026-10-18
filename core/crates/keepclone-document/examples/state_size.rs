@@ -35,7 +35,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 
 use keepclone_document::{
-    Clock, Document, DocumentError, Heading, LoroDocument, Mark, Session,
+    Clock, Document, DocumentError, Heading, LoroDocument, Mark, Rank, Session,
 };
 
 const SESSIONS: usize = 5;
@@ -150,12 +150,12 @@ impl Device {
     }
 
     fn text_len(&self, line: usize) -> usize {
-        self.session.note().lines[line].text.len()
+        self.session.document().lines()[line].text.len()
     }
 
     /// Where line `line` starts in the body.
     fn start(&self, line: usize) -> usize {
-        let lines = self.session.note().lines;
+        let lines = self.session.document().lines();
         lines[..line].iter().map(|l| l.text.len() + 1).sum()
     }
 
@@ -241,7 +241,9 @@ fn open_device(
 ) -> Result<LoroDocument, DocumentError> {
     let peer = device_peer(session);
     if session == 0 {
-        return Ok(LoroDocument::new(peer, 1_700_000_000));
+        let rank = Rank::between(None, None)
+            .map_err(|error| DocumentError::Refused(error.to_string()))?;
+        return LoroDocument::new(peer, 1_700_000_000, rank);
     }
     if !session.is_multiple_of(2) {
         return replayed(peer, server);
@@ -311,7 +313,7 @@ fn next_line(
     server: &mut Server,
     number: usize,
 ) -> Result<usize, DocumentError> {
-    let lines = device.session.note().lines;
+    let lines = device.session.document().lines();
     let last = lines.iter().rposition(|line| !line.checked);
     let (Some(last), false) = (last, number == 0) else {
         return Ok(0);
@@ -358,8 +360,8 @@ fn untick_and_drag(
 ) -> Result<(), DocumentError> {
     while let Some(line) = device
         .session
-        .note()
-        .lines
+        .document()
+        .lines()
         .iter()
         .position(|line| line.checked)
     {
@@ -382,7 +384,7 @@ fn edit_earlier_lines(
 ) -> Result<(), DocumentError> {
     for _ in 0..EARLIER_EDITS_PER_SESSION {
         device.session.caret_moved();
-        let count = device.session.note().lines.len();
+        let count = device.session.document().lines().len();
         let line = dice.below(count);
         let len = device.text_len(line);
         let at = dice.below(len + 1);
@@ -395,12 +397,12 @@ fn edit_earlier_lines(
 fn measure(server: &Server) -> Result<ExitCode, DocumentError> {
     let from_deltas = replayed(READER, server)?;
     let mut last = LoroDocument::from_checkpoint(READER, &server.checkpoint)?;
-    if from_deltas.note() != last.note() {
+    if from_deltas.note()? != last.note()? {
         return Err(DocumentError::Refused(
             "the delta stream and the checkpoint read differently".into(),
         ));
     }
-    let note = last.note();
+    let note = last.note()?;
     let body = note.plaintext().len();
     let snapshot = from_deltas.export_snapshot()?.len();
     let checkpoint = last.export_checkpoint()?.len();
@@ -462,7 +464,11 @@ fn tick_delta(document: LoroDocument) -> Result<usize, DocumentError> {
     let clock = Box::new(Keystrokes::default());
     let mut session = Session::new(document, clock);
     let before = session.document().version();
-    let line = session.note().lines.iter().position(|line| !line.checked);
+    let line = session
+        .document()
+        .lines()
+        .iter()
+        .position(|line| !line.checked);
     let Some(line) = line else {
         return Err(DocumentError::Refused("no unticked line to tick".into()));
     };

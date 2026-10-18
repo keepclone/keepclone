@@ -10,10 +10,12 @@
 //! no lines, or ends in `\n`. A [`Line`] is that line read out: its
 //! characters without the `\n`, and the attributes.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
+
+use crate::rank::Rank;
 
 /// A line's heading level: Keep's two, or none.
 #[derive(
@@ -626,73 +628,130 @@ impl Checklist {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Anchor(pub(crate) Vec<u8>);
 
-/// The note's last-writer-wins registers (ADR-0039's `meta`).
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-)]
-pub enum MetaKey {
-    Pinned,
-    Archived,
-    Colour,
-    Rank,
-    TrashedAt,
-    CreatedAt,
-    ShowCheckboxes,
-    /// Text: the id of the note this one is a copy of (ADR-0027).
-    ForkedFrom,
-    /// Text: why the copy was made; `horizon` for a device that came back
-    /// further behind than a checkpoint keeps (ADR-0040), and
-    /// `deleted_elsewhere` for one that owed an edit of a note deleted
-    /// for good on another device (ADR-0013).
-    CopyCause,
+/// Why a copy of a note was made (ADR-0027).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CopyCause {
+    /// This device came back further behind than a checkpoint keeps
+    /// (ADR-0040).
+    Horizon,
+    /// This device owed an edit of a note deleted for good on another
+    /// device (ADR-0013).
+    DeletedElsewhere,
 }
 
-impl MetaKey {
-    pub const ALL: [MetaKey; 9] = [
-        MetaKey::Pinned,
-        MetaKey::Archived,
-        MetaKey::Colour,
-        MetaKey::Rank,
-        MetaKey::TrashedAt,
-        MetaKey::CreatedAt,
-        MetaKey::ShowCheckboxes,
-        MetaKey::ForkedFrom,
-        MetaKey::CopyCause,
-    ];
+impl CopyCause {
+    /// The name a copy stores its cause under, and the notice row's: the
+    /// old client's names, so one spelling serves both.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Horizon => "horizon",
+            Self::DeletedElsewhere => "deleted_elsewhere",
+        }
+    }
 
-    /// The name the document stores the register under.
-    pub fn name(self) -> &'static str {
+    /// The cause `name` spells; `None` for a name no cause has.
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Horizon, Self::DeletedElsewhere]
+            .into_iter()
+            .find(|cause| cause.name() == name)
+    }
+}
+
+/// What a copy is a copy of, and why (ADR-0027). `of` is the note's
+/// record id, as the copy's maker wrote it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyOrigin {
+    pub of: String,
+    pub cause: CopyCause,
+}
+
+/// One write of a note's field: the field named, with a value of its
+/// type. A write of a value the field already holds is the caller's to
+/// skip ([`crate::editor::write_field`] does); the document stores every
+/// write it is given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FieldWrite {
+    Pinned(bool),
+    Archived(bool),
+    ShowCheckboxes(bool),
+    /// `None` takes the colour off: the palette's "Default".
+    Colour(Option<String>),
+    Rank(Rank),
+    CreatedAt(Timestamp),
+    /// `None` takes the stamp off: a restore from the trash (ADR-0013).
+    TrashedAt(Option<Timestamp>),
+    /// The copy's two marks, written together, once, by the copy's
+    /// maker.
+    Copy(CopyOrigin),
+}
+
+/// A field of a note that a stored note can break; the colour cannot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteField {
+    Pinned,
+    Archived,
+    ShowCheckboxes,
+    Rank,
+    CreatedAt,
+    TrashedAt,
+    CopyOrigin,
+}
+
+impl NoteField {
+    fn name(self) -> &'static str {
         match self {
             Self::Pinned => "pinned",
             Self::Archived => "archived",
-            Self::Colour => "colour",
-            Self::Rank => "rank",
-            Self::TrashedAt => "trashed_at",
-            Self::CreatedAt => "created_at",
             Self::ShowCheckboxes => "show_checkboxes",
-            Self::ForkedFrom => "forked_from",
-            Self::CopyCause => "copy_cause",
+            Self::Rank => "rank",
+            Self::CreatedAt => "created_at",
+            Self::TrashedAt => "trashed_at",
+            Self::CopyOrigin => "copy origin",
         }
     }
 }
 
-/// A register's value. Which variant a key takes is the caller's
-/// contract (`pinned` a bool, `rank` text, `trashed_at` an integer); the
-/// document stores what it is given.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MetaValue {
-    Bool(bool),
-    Integer(i64),
-    Text(String),
+impl std::fmt::Display for NoteField {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// The rule a broken field breaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrokenRule {
+    /// A field every note has is not there.
+    Absent,
+    /// The field holds a value of another type.
+    NotItsType,
+    /// The rank is empty, written outside `a`-`z`, or ends in `a`.
+    NotARank,
+    /// One of the copy's two marks without the other.
+    HalfACopyOrigin,
+    /// A copy cause no build names.
+    UnknownCopyCause,
+}
+
+impl std::fmt::Display for BrokenRule {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Absent => "is absent",
+            Self::NotItsType => "holds a value of another type",
+            Self::NotARank => "is not a rank",
+            Self::HalfACopyOrigin => "has one of its two marks only",
+            Self::UnknownCopyCause => "names an unknown cause",
+        })
+    }
+}
+
+/// A stored note whose field breaks its type: a bug, held and never read
+/// as a guess (ADR-0039). It names the field and the rule and never the
+/// value, which is the note's content (ADR-0024 §9).
+#[derive(Clone, Copy, Debug, thiserror::Error, PartialEq, Eq)]
+#[error("the note's {field} {rule}")]
+pub struct BrokenNote {
+    pub field: NoteField,
+    pub rule: BrokenRule,
 }
 
 /// A blob reference (ADR-0034's entry): the sealed blob's address and
@@ -709,7 +768,9 @@ pub struct AttachmentRef {
 /// Unix seconds, which is the resolution the document records at.
 pub type Timestamp = i64;
 
-/// The whole note, read at once.
+/// The whole note, read at once: every field typed, as the rules in
+/// [`crate::Document`]'s field reads give them. A stored note that
+/// breaks one of those rules reads as [`BrokenNote`], never as a `Note`.
 ///
 /// Serialisable because the sync crate keeps it, as read, in a
 /// device-local index beside the note's row. A change to its shape needs
@@ -720,7 +781,21 @@ pub type Timestamp = i64;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
     pub title: String,
-    pub meta: BTreeMap<MetaKey, MetaValue>,
+    pub pinned: bool,
+    pub archived: bool,
+    pub show_checkboxes: bool,
+    /// Any text a device wrote, kept verbatim: which of them a shell can
+    /// paint is the shell's to read (ADR-0033). `None` is Default.
+    pub colour: Option<String>,
+    /// The note's place in the manual order (ADR-0015).
+    pub rank: Rank,
+    pub created_at: Timestamp,
+    /// When the note went into the trash; `None` while it is not there
+    /// (ADR-0013).
+    pub trashed_at: Option<Timestamp>,
+    /// What the note is a copy of, and why; `None` for a note that is no
+    /// copy (ADR-0027).
+    pub copy: Option<CopyOrigin>,
     pub labels: BTreeSet<String>,
     pub attachments: Vec<AttachmentRef>,
     /// The body's lines, in text order; empty for an empty body.
@@ -732,26 +807,35 @@ pub struct Note {
     pub updated_at: Option<Timestamp>,
 }
 
+/// [`Note::plaintext`], of the lines alone.
+pub(crate) fn plaintext_of(lines: &[Line]) -> String {
+    let lines: Vec<String> = lines.iter().map(|l| l.text.to_plain()).collect();
+    lines.join("\n")
+}
+
+/// [`Note::is_empty`], of what it reads alone.
+pub(crate) fn is_empty_of(
+    title: &str,
+    attachments: &[AttachmentRef],
+    lines: &[Line],
+) -> bool {
+    title.is_empty()
+        && attachments.is_empty()
+        && lines.iter().all(|l| l.text.is_empty())
+}
+
 impl Note {
     /// The body's characters, lines joined by `\n` and the final `\n`
     /// left off; list markers are part of it. What the card preview and
     /// search get, and all they get (D10).
     pub fn plaintext(&self) -> String {
-        let lines: Vec<String> =
-            self.lines.iter().map(|l| l.text.to_plain()).collect();
-        lines.join("\n")
+        plaintext_of(&self.lines)
     }
 
     /// Keep's rule for discarding a new note: no title, no words and no
     /// attachment. Labels, pins, colour and empty lines are not content.
     pub fn is_empty(&self) -> bool {
-        self.title.is_empty()
-            && self.attachments.is_empty()
-            && self.lines.iter().all(|l| l.text.is_empty())
-    }
-
-    pub fn shows_checkboxes(&self) -> bool {
-        self.meta.get(&MetaKey::ShowCheckboxes) == Some(&MetaValue::Bool(true))
+        is_empty_of(&self.title, &self.attachments, &self.lines)
     }
 
     pub fn checklist(&self) -> Checklist {
@@ -765,14 +849,5 @@ impl Note {
             .iter()
             .map(|entry| entry.hash.clone())
             .collect()
-    }
-
-    /// The note's rank (ADR-0015), `None` when its register holds no
-    /// text; [`crate::Document::rank`] read off the value.
-    pub fn rank(&self) -> Option<String> {
-        match self.meta.get(&MetaKey::Rank) {
-            Some(MetaValue::Text(rank)) => Some(rank.clone()),
-            _ => None,
-        }
     }
 }

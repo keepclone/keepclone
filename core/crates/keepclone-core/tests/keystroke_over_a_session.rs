@@ -40,7 +40,7 @@ use keepclone_core::application::{
 use keepclone_core::{
     NoteOperation, SecretString, SecureStore, SecureStoreError,
 };
-use keepclone_document::{Clock, Document, LoroDocument, Session};
+use keepclone_document::{Clock, Document, LoroDocument, Rank, Session};
 use keepclone_storage::rusqlite::{Connection, params};
 use keepclone_sync::wire::{PULL_PATH, PUSH_PATH};
 use two_devices::{
@@ -157,7 +157,12 @@ fn row_is_shallow(location: &str, note_id: &str) -> (bool, usize) {
 }
 
 fn is_shallow(bytes: &[u8]) -> bool {
-    let mut other = LoroDocument::new(99, 1_600_000_000);
+    let mut other = LoroDocument::new(
+        99,
+        1_600_000_000,
+        Rank::between(None, None).unwrap(),
+    )
+    .unwrap();
     other.insert_text(0, "unrelated").unwrap();
     matches!(
         Document::import(&mut other, bytes),
@@ -1789,7 +1794,12 @@ fn loro_note(start: Start) -> (Session<LoroDocument>, LoroDocument, usize) {
 /// The 200-line note's stored row, and the caret in the middle of line
 /// 100; a shallow start compacts it past every change.
 fn loro_row(start: Start) -> (Vec<u8>, usize) {
-    let document = LoroDocument::new(11, START_SECONDS);
+    let document = LoroDocument::new(
+        11,
+        START_SECONDS,
+        Rank::between(None, None).unwrap(),
+    )
+    .unwrap();
     let mut session = Session::new(document, Box::new(Ticking(Cell::new(0))));
     session.stamp_commits_at(START_SECONDS);
     let mut at = 0usize;
@@ -2177,16 +2187,15 @@ fn timed_step<T>(samples: &mut Vec<Duration>, step: impl FnOnce() -> T) -> T {
 }
 
 /// The reads a `Note` makes, timed apart: the lines, the newline keys,
-/// `updated_at`, and the title with the registers and the sets.
+/// `updated_at`, and the title with the fields and the sets.
 fn timed_reads(document: &LoroDocument, split: &mut Split) {
     timed_step(&mut split.lines, || document.lines());
     timed_step(&mut split.keys, || document.newline_keys());
     timed_step(&mut split.updated_at, || document.updated_at());
     timed_step(&mut split.rest, || {
         let _ = document.title();
-        for key in keepclone_document::MetaKey::ALL.iter() {
-            let _ = document.meta(*key);
-        }
+        let _ = document.check();
+        let _ = document.colour();
         let _ = document.labels();
         document.attachments()
     });

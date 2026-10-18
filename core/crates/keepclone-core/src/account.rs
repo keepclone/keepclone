@@ -26,8 +26,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use keepclone_crypto::keyring::Keyring;
 use keepclone_document::{
-    DocumentError, LoroDocument, MapRecord, MapValue, Session, Settings,
-    Timestamp,
+    BrokenNote, DocumentError, LoroDocument, MapRecord, MapValue, Session,
+    Settings, Timestamp,
 };
 use keepclone_sync::{
     Answer, Clock, Http, NativeHttp, RecordPass, RecordType, Request,
@@ -921,6 +921,14 @@ impl From<SyncError> for AccountError {
             | SyncError::UnreadableResponse => Self::Server(error.to_string()),
             other => Self::Record(other.to_string()),
         }
+    }
+}
+
+/// A stored note whose field breaks its type: a local record that does
+/// not read, as [`SyncError::LocalDocument`] says of it.
+impl From<BrokenNote> for AccountError {
+    fn from(broken: BrokenNote) -> Self {
+        Self::from(DocumentError::from(broken))
     }
 }
 

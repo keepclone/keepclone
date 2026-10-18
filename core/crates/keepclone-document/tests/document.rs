@@ -7,8 +7,8 @@
 mod support;
 
 use keepclone_document::{
-    AttachmentRef, Document, Heading, Line, LineAttribute, LoroDocument, Mark,
-    Marks, MetaKey, MetaValue, RichText, Span,
+    AttachmentRef, CopyCause, CopyOrigin, Document, FieldWrite, Heading, Line,
+    LineAttribute, LoroDocument, Mark, Marks, Rank, RichText, Span,
 };
 use support::*;
 
@@ -27,7 +27,11 @@ fn exchange(one: &mut LoroDocument, other: &mut LoroDocument) {
     let to_one = other.export_delta(&one.version()).unwrap();
     other.import(&to_other).unwrap();
     one.import(&to_one).unwrap();
-    assert_eq!(one.note(), other.note(), "the two documents differ");
+    assert_eq!(
+        one.note().unwrap(),
+        other.note().unwrap(),
+        "the two documents differ"
+    );
 }
 
 fn headings(document: &LoroDocument) -> Vec<(String, Heading)> {
@@ -46,7 +50,7 @@ fn owned(pairs: &[(&str, Heading)]) -> Vec<(String, Heading)> {
 
 #[test]
 fn a_new_note_is_one_empty_line_with_nothing_to_undo() {
-    let document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    let document = new_note(AUTHOR, 1_700_000_000);
 
     assert_eq!(document.lines(), vec![plain("")]);
     assert!(!document.can_undo());
@@ -413,54 +417,96 @@ fn two_devices_minting_a_key_for_one_line_mint_the_same_key() {
 // ---- the rest of the model ----------------------------------------------
 
 #[test]
-fn the_registers_read_back_what_was_written() {
-    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+fn the_fields_read_back_what_was_written() {
+    let mut document = new_note(AUTHOR, 1_700_000_000);
+    let origin = CopyOrigin {
+        of: "note-7".to_owned(),
+        cause: CopyCause::Horizon,
+    };
     let written = [
-        (MetaKey::Pinned, MetaValue::Bool(true)),
-        (MetaKey::Archived, MetaValue::Bool(false)),
-        (MetaKey::Colour, MetaValue::Text("sage".into())),
-        (MetaKey::Rank, MetaValue::Text("n".into())),
-        (MetaKey::TrashedAt, MetaValue::Integer(1_790_000_000)),
-        (MetaKey::CreatedAt, MetaValue::Integer(1_780_000_000)),
-        (MetaKey::ShowCheckboxes, MetaValue::Bool(true)),
-        (MetaKey::ForkedFrom, MetaValue::Text("note-7".into())),
-        (MetaKey::CopyCause, MetaValue::Text("horizon".into())),
+        FieldWrite::Pinned(true),
+        FieldWrite::Archived(false),
+        FieldWrite::Colour(Some("sage".to_owned())),
+        FieldWrite::Rank(Rank::parse("p").unwrap()),
+        FieldWrite::TrashedAt(Some(1_790_000_000)),
+        FieldWrite::CreatedAt(1_780_000_000),
+        FieldWrite::ShowCheckboxes(true),
+        FieldWrite::Copy(origin.clone()),
     ];
-    for (key, value) in &written {
-        document.set_meta(*key, value.clone()).unwrap();
+    for write in written {
+        document.write_field(write).unwrap();
     }
     document.commit();
 
-    let reopened = reopened(&document);
+    let note = reopened(&document).note().unwrap();
 
-    for (key, value) in written {
-        assert_eq!(reopened.meta(key), Some(value), "{key:?}");
-    }
+    assert!(note.pinned);
+    assert!(!note.archived);
+    assert_eq!(note.colour.as_deref(), Some("sage"));
+    assert_eq!(note.rank.as_str(), "p");
+    assert_eq!(note.trashed_at, Some(1_790_000_000));
+    assert_eq!(note.created_at, 1_780_000_000);
+    assert!(note.show_checkboxes);
+    assert_eq!(note.copy, Some(origin));
 }
 
 #[test]
-fn a_register_cleared_reads_as_absent() {
-    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+fn a_new_note_reads_unflagged_uncoloured_out_of_the_trash_and_no_copy() {
+    let note = new_note(AUTHOR, 1_700_000_000).note().unwrap();
+
+    assert!(!note.pinned && !note.archived && !note.show_checkboxes);
+    assert_eq!(note.colour, None);
+    assert_eq!(note.rank.as_str(), "n");
+    assert_eq!(note.created_at, 1_700_000_000);
+    assert_eq!(note.trashed_at, None);
+    assert_eq!(note.copy, None);
+}
+
+#[test]
+fn a_stamp_or_a_colour_taken_off_reads_as_none() {
+    let mut document = new_note(AUTHOR, 1_700_000_000);
     document
-        .set_meta(MetaKey::TrashedAt, MetaValue::Integer(1_790_000_000))
+        .write_field(FieldWrite::TrashedAt(Some(1_790_000_000)))
         .unwrap();
+    let colour = Some("sage".to_owned());
+    document.write_field(FieldWrite::Colour(colour)).unwrap();
     document.commit();
 
-    document.remove_meta(MetaKey::TrashedAt).unwrap();
+    document.write_field(FieldWrite::TrashedAt(None)).unwrap();
+    document.write_field(FieldWrite::Colour(None)).unwrap();
     document.commit();
 
     let reopened = reopened(&document);
-    assert_eq!(reopened.meta(MetaKey::TrashedAt), None);
-    assert!(!reopened.note().meta.contains_key(&MetaKey::TrashedAt));
+    assert_eq!(reopened.trashed_at(), Ok(None));
+    assert_eq!(reopened.colour(), None);
+}
+
+/// A note made by `new` holds its creation date and its rank outside
+/// undo: nothing a session undoes can leave it without either.
+#[test]
+fn a_new_note_has_nothing_to_undo() {
+    let mut document = new_note(AUTHOR, 1_700_000_000);
+
+    assert!(!document.can_undo());
+    assert!(!document.undo().unwrap());
+    assert_eq!(document.check(), Ok(()));
+}
+
+/// What another device's note is imported into holds no rank and no
+/// creation date until the import brings them: read alone, it is broken.
+#[test]
+fn a_blank_document_is_no_note() {
+    let blank = LoroDocument::blank(AUTHOR);
+
+    assert!(blank.check().is_err());
+    assert!(blank.note().is_err());
 }
 
 #[test]
 fn the_note_renders_every_field_of_the_model() {
-    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    let mut document = new_note(AUTHOR, 1_700_000_000);
     document.insert_title(0, "Groceries").unwrap();
-    document
-        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
-        .unwrap();
+    document.write_field(FieldWrite::Pinned(true)).unwrap();
     document.add_label("label-1").unwrap();
     let picture = AttachmentRef {
         hash: "ab".repeat(32),
@@ -476,13 +522,10 @@ fn the_note_renders_every_field_of_the_model() {
         .unwrap();
     document.commit();
 
-    let note = reopened(&document).note();
+    let note = reopened(&document).note().unwrap();
 
     assert_eq!(note.title, "Groceries");
-    assert_eq!(
-        note.meta.get(&MetaKey::Pinned),
-        Some(&MetaValue::Bool(true))
-    );
+    assert!(note.pinned);
     assert!(note.labels.contains("label-1"));
     assert_eq!(note.attachments, vec![picture]);
     let bold = Marks::default().with(Mark::Bold, true);
@@ -512,7 +555,7 @@ fn a_blank_document_never_written_has_no_updated_at_and_no_lines() {
 
 #[test]
 fn a_removed_label_is_gone_and_a_re_added_one_is_back() {
-    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    let mut document = new_note(AUTHOR, 1_700_000_000);
     document.add_label("a").unwrap();
     document.add_label("a/b").unwrap();
     document.remove_label("a").unwrap();
@@ -525,7 +568,7 @@ fn a_removed_label_is_gone_and_a_re_added_one_is_back() {
 
 #[test]
 fn an_attachment_added_twice_reads_its_newest_reference() {
-    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    let mut document = new_note(AUTHOR, 1_700_000_000);
     let first = AttachmentRef {
         hash: "cd".repeat(32),
         mime: "image/png".into(),

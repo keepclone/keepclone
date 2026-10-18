@@ -1,5 +1,5 @@
 use keepclone_crypto::record_envelope::RecordSealError;
-use keepclone_document::DocumentError;
+use keepclone_document::{BrokenNote, DocumentError};
 use keepclone_storage::StorageError;
 
 /// What stops the engine, as opposed to what it expects.
@@ -61,6 +61,15 @@ pub enum SyncError {
     /// pass it had cancelled or ended, or stepped one out of turn.
     #[error("no record pass is waiting on that step")]
     NoRecordPassInFlight,
+}
+
+/// A stored note whose field breaks its type is a local record that does
+/// not read: every note this device stores was checked as it arrived
+/// (`apply.rs`, `fork.rs`), so one broken here is a fault, not a row.
+impl From<BrokenNote> for SyncError {
+    fn from(broken: BrokenNote) -> Self {
+        Self::LocalDocument(DocumentError::from(broken))
+    }
 }
 
 impl From<keepclone_storage::rusqlite::Error> for SyncError {

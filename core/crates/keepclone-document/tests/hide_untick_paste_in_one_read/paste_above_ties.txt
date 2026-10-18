@@ -1,7 +1,7 @@
 insert_text 5 "a\nb\n"
-set_line_attribute 1 Key(Some(12975608100351041852))
+set_line_attribute 1 Key(Some(8450904569066432610))
 set_line_attribute 1 Checked(true)
-set_line_attribute 2 Key(Some(8450904569066432610))
+set_line_attribute 2 Key(Some(3842217946747416384))
 set_line_attribute 2 Checked(true)
 set_line_attribute 1 Placement { parent: None, rank: Some("e") }
 set_line_attribute 2 Placement { parent: None, rank: Some("j") }

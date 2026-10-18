@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use keepclone_document::{
     Anchor, Checklist, ChecklistItem, DocumentError, Edit as DocumentEdit,
-    Heading as LineHeading, Line as StoredLine, Mark as StoredMark, MetaKey,
+    Heading as LineHeading, Line as StoredLine, Mark as StoredMark,
     Note as StoredNote, Order, Span as StoredSpan, TextChange, TextEdit,
     TextField,
 };
@@ -45,7 +45,7 @@ use super::preview::heading_of;
 use super::view_log::{
     Anchoring, ViewLog, normalised, over, rebase_operation, written_by,
 };
-use super::views::{Standing, text};
+use super::views::Standing;
 use super::{Application, refusal};
 use crate::account::{
     AccountError, AttachmentStanding, NoteHistory, NoteOperation,
@@ -1022,13 +1022,13 @@ fn note_of(note: &StoredNote, labels: Vec<String>, read: Read<'_>) -> Note {
         lines: lines_of(&note.lines),
         labels,
         attachments: attachments_of(&note.attachments, pictures),
-        shows_checkboxes: note.shows_checkboxes(),
+        shows_checkboxes: note.show_checkboxes,
         unchecked_rows: rows_of(&checklist.unchecked),
         checked_rows: rows_of(&checklist.checked),
         pinned: standing.pinned,
         archived: standing.archived,
         trashed_at: standing.trashed_at,
-        colour: text(note, MetaKey::Colour).map(str::to_owned),
+        colour: note.colour.clone(),
         updated_at: note.updated_at,
         can_undo: history.can_undo,
         can_redo: history.can_redo,
@@ -1062,7 +1062,7 @@ fn lines_of(lines: &[StoredLine]) -> Vec<Line> {
 /// without them reads every line as an unchecked row, which is a section
 /// no screen draws and every shell would have to learn to ignore.
 fn checklist_of(note: &StoredNote) -> Checklist {
-    if note.shows_checkboxes() {
+    if note.show_checkboxes {
         note.checklist()
     } else {
         Checklist::default()

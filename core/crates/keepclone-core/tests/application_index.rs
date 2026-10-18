@@ -11,18 +11,19 @@
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
+use keepclone_core::Application;
 use keepclone_core::application::{
     Card, Command, Operation, PassEnded, Reply, ViewFilter, ViewSort,
 };
-use keepclone_core::{Application, MetaKey, MetaValue};
+use keepclone_core::document_api::FieldWrite;
 use keepclone_crypto::blob_envelope::is_address;
 use keepclone_document::{Document, LoroDocument, Note};
 use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
     CADENCE, DAY, Device, PNG_HEADER, Shell, TemporaryDatabase, TwoDevices,
     a_note_behind_the_horizon, attach, block_on, cards, create_label,
-    create_note, open_view, pass, pass_ended, send, set_meta, status, sync,
-    sync_as, titled_note, transfer, type_body,
+    create_note, open_view, pass, pass_ended, send, status, sync, sync_as,
+    titled_note, transfer, type_body, write_field,
 };
 
 /// The loop the schedule runs on.
@@ -195,7 +196,10 @@ fn row_decode(db: &Connection, note_id: &str) -> Note {
         )
         .unwrap();
     assert!(!tombstoned, "an entry of the deleted {note_id}");
-    LoroDocument::from_local(1, &document).unwrap().note()
+    LoroDocument::from_local(1, &document)
+        .unwrap()
+        .note()
+        .unwrap()
 }
 
 fn addresses(db: &Connection, note_id: &str) -> Vec<String> {
@@ -454,8 +458,8 @@ fn a_pulled_edit_of_a_closed_note_shows_in_the_next_window_and_count() {
     let view_id = manual_view(&mut shell);
     assert_eq!(status(&mut shell).attachments_not_on_device, 0);
     type_title(&mut other, &note_id, "oat ");
-    let yellow = MetaValue::Text("#fff475".to_owned());
-    set_meta(&mut other, &note_id, MetaKey::Colour, yellow);
+    let yellow = FieldWrite::Colour(Some("#fff475".to_owned()));
+    write_field(&mut other, &note_id, yellow);
     attach(&mut other, &note_id, 4, 3);
     devices.clock.advance(CADENCE * 2);
     pass(&mut other);

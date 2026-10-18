@@ -1,18 +1,29 @@
 //! What the sync layer reads of a note and writes on a copy of one,
-//! through this crate rather than through the registers and the
+//! through this crate's types rather than the note's fields and its
 //! attachment list: the hashes, the trash stamp and the rank a note
-//! holds, a rank above every other, and a copy's marks and rewritten
+//! holds, a rank above every other, and a copy's origin and rewritten
 //! pictures, each written with exactly the commits the copy's history
 //! is made of.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use keepclone_document::{
-    AttachmentRef, Document, DocumentError, LoroDocument, MetaKey, MetaValue,
-    RankError, mark_as_copy, rank_before_all, rewrite_attachments,
+    AttachmentRef, CopyCause, CopyOrigin, Document, DocumentError, FieldWrite,
+    LoroDocument, Rank, RankError, mark_as_copy, rewrite_attachments,
 };
 
 const PEER: u64 = 7;
+
+fn rank(text: &str) -> Rank {
+    Rank::parse(text).unwrap()
+}
+
+fn origin(cause: CopyCause) -> CopyOrigin {
+    CopyOrigin {
+        of: "the-note".to_owned(),
+        cause,
+    }
+}
 
 fn picture(hash: &str) -> AttachmentRef {
     AttachmentRef {
@@ -26,16 +37,12 @@ fn picture(hash: &str) -> AttachmentRef {
 /// A note showing `hashes`, in that order, each added in a commit of
 /// its own.
 fn a_note_showing(hashes: &[&str]) -> LoroDocument {
-    let mut note = LoroDocument::blank(PEER);
+    let mut note = LoroDocument::new(PEER, 1_700_000_000, rank("n")).unwrap();
     for hash in hashes {
         note.add_attachment(&picture(hash)).unwrap();
         note.commit();
     }
     note
-}
-
-fn text(value: &str) -> MetaValue {
-    MetaValue::Text(value.to_owned())
 }
 
 #[test]
@@ -44,89 +51,83 @@ fn a_notes_attachment_hashes_are_its_entries_in_order_unjudged() {
 
     assert_eq!(note.attachment_hashes(), ["c", "a", "not an address"]);
     assert_eq!(
-        note.note().attachment_hashes(),
+        note.note().unwrap().attachment_hashes(),
         ["c", "a", "not an address"]
     );
 }
 
 #[test]
-fn a_note_is_trashed_only_while_its_stamp_holds_an_integer() {
-    let mut note = LoroDocument::blank(PEER);
-    assert!(!note.is_trashed());
+fn a_note_is_trashed_while_it_holds_a_stamp() {
+    let mut note = a_note_showing(&[]);
+    assert_eq!(note.is_trashed(), Ok(false));
 
-    note.set_meta(MetaKey::TrashedAt, text("yesterday"))
+    note.write_field(FieldWrite::TrashedAt(Some(1_700_000_000)))
         .unwrap();
-    assert!(!note.is_trashed());
+    assert_eq!(note.is_trashed(), Ok(true));
 
-    note.set_meta(MetaKey::TrashedAt, MetaValue::Integer(1_700_000_000))
-        .unwrap();
-    assert!(note.is_trashed());
+    note.write_field(FieldWrite::TrashedAt(None)).unwrap();
+    assert_eq!(note.is_trashed(), Ok(false));
 }
 
 #[test]
-fn a_notes_rank_is_the_text_its_register_holds() {
-    let mut note = LoroDocument::blank(PEER);
-    assert_eq!(note.rank(), None);
-    assert_eq!(note.note().rank(), None);
+fn a_notes_rank_is_the_one_last_written() {
+    let mut note = a_note_showing(&[]);
+    assert_eq!(note.rank(), Ok(rank("n")));
 
-    note.set_meta(MetaKey::Rank, MetaValue::Integer(3)).unwrap();
-    assert_eq!(note.rank(), None);
-    assert_eq!(note.note().rank(), None);
+    note.write_field(FieldWrite::Rank(rank("m"))).unwrap();
 
-    note.set_meta(MetaKey::Rank, text("m")).unwrap();
-    assert_eq!(note.rank().as_deref(), Some("m"));
-    assert_eq!(note.note().rank().as_deref(), Some("m"));
+    assert_eq!(note.rank(), Ok(rank("m")));
+    assert_eq!(note.note().unwrap().rank, rank("m"));
 }
 
 #[test]
 fn a_rank_before_all_sorts_before_the_lowest_and_is_the_middle_for_none() {
-    let before = rank_before_all(["u", "n", "x"]).unwrap();
+    let ranks = [rank("u"), rank("n"), rank("x")];
 
-    assert!(before.as_str() < "n");
-    assert_eq!(before, "g");
-    assert_eq!(rank_before_all([]).unwrap(), "n");
+    let before = Rank::before_all(&ranks).unwrap();
+
+    assert!(before < rank("n"));
+    assert_eq!(before, rank("g"));
+    assert_eq!(Rank::before_all([]).unwrap(), rank("n"));
 }
 
+/// Nothing sorts before a rank ending in `a`, or one written outside
+/// `a`-`z`, so neither is a rank a note can hold.
 #[test]
-fn a_rank_before_all_refuses_a_lowest_nothing_sorts_before() {
-    let refused = rank_before_all(["n", "a"]);
+fn a_rank_a_note_can_hold_is_one_every_other_can_be_minted_against() {
+    let ends_in_a = Rank::parse("na");
+    let outside = Rank::parse("N");
+    let empty = Rank::parse("");
 
-    assert!(matches!(refused, Err(RankError::EndsInLowest { .. })));
+    assert!(matches!(ends_in_a, Err(RankError::EndsInLowest { .. })));
+    assert!(matches!(outside, Err(RankError::OutsideAlphabet { .. })));
+    assert_eq!(empty, Err(RankError::Empty));
 }
 
 #[test]
 fn a_copy_is_marked_and_ranked_in_one_commit() {
     let mut copy = a_note_showing(&[]);
-    copy.set_meta(MetaKey::Pinned, MetaValue::Bool(true))
-        .unwrap();
+    copy.write_field(FieldWrite::Pinned(true)).unwrap();
     copy.commit();
 
-    mark_as_copy(&mut copy, "the-note", "horizon", Some("g".to_owned()))
-        .unwrap();
+    mark_as_copy(&mut copy, origin(CopyCause::Horizon), rank("g")).unwrap();
 
-    assert_eq!(copy.meta(MetaKey::ForkedFrom), Some(text("the-note")));
-    assert_eq!(copy.meta(MetaKey::CopyCause), Some(text("horizon")));
-    assert_eq!(copy.meta(MetaKey::Rank), Some(text("g")));
+    assert_eq!(copy.copy_origin(), Ok(Some(origin(CopyCause::Horizon))));
+    assert_eq!(copy.rank(), Ok(rank("g")));
     assert!(copy.undo().unwrap());
-    assert_eq!(copy.meta(MetaKey::ForkedFrom), None);
-    assert_eq!(copy.meta(MetaKey::CopyCause), None);
-    assert_eq!(copy.meta(MetaKey::Rank), None);
-    assert_eq!(copy.meta(MetaKey::Pinned), Some(MetaValue::Bool(true)));
+    assert_eq!(copy.copy_origin(), Ok(None));
+    assert_eq!(copy.rank(), Ok(rank("n")));
+    assert_eq!(copy.pinned(), Ok(true));
 }
 
 #[test]
-fn a_copy_without_a_rank_keeps_the_one_it_had() {
-    let mut copy = LoroDocument::blank(PEER);
-    copy.set_meta(MetaKey::Rank, text("p")).unwrap();
-    copy.commit();
+fn a_copy_of_a_note_deleted_elsewhere_names_that_cause() {
+    let mut copy = a_note_showing(&[]);
+    let deleted_elsewhere = origin(CopyCause::DeletedElsewhere);
 
-    mark_as_copy(&mut copy, "the-note", "deleted_elsewhere", None).unwrap();
+    mark_as_copy(&mut copy, deleted_elsewhere.clone(), rank("g")).unwrap();
 
-    assert_eq!(copy.meta(MetaKey::Rank), Some(text("p")));
-    assert_eq!(
-        copy.meta(MetaKey::CopyCause),
-        Some(text("deleted_elsewhere"))
-    );
+    assert_eq!(copy.copy_origin(), Ok(Some(deleted_elsewhere)));
 }
 
 #[test]

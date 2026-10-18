@@ -1,8 +1,8 @@
 insert_text 31 "ß\n🍞\n"
-set_line_attribute 5 Key(Some(17668277813704465062))
+set_line_attribute 5 Key(Some(13059591191385448836))
 set_line_attribute 5 Placement { parent: None, rank: Some("u") }
-set_line_attribute 6 Key(Some(10773244256876170791))
-set_line_attribute 7 Key(Some(14342341077047824940))
+set_line_attribute 6 Key(Some(6164557634557154565))
+set_line_attribute 7 Key(Some(16251247675827642894))
 set_line_attribute 6 Placement { parent: None, rank: Some("v") }
 set_line_attribute 7 Placement { parent: None, rank: Some("w") }
 commit

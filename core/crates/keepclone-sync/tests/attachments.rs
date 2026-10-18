@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use keepclone_crypto::blob_envelope::{OVERHEAD_BYTES, open_blob, seal_blob};
 use keepclone_crypto::keyring::Keyring;
 use keepclone_document::{
-    AttachmentRef, Document, LoroDocument, MetaKey, MetaValue, editor,
+    AttachmentRef, Document, FieldWrite, LoroDocument, editor,
 };
 use keepclone_sync::wire::DEFAULT_MAX_BLOB_BYTES;
 use keepclone_sync::{
@@ -2896,13 +2896,12 @@ fn the_copy_kept_onto_its_note() -> Kept {
     let mut copy = laptop.stored_note(&copy_id);
     let mut note = laptop.stored_note(&stale.note_id);
     note.stamp_commits_at(now);
-    editor::write_content(&mut note, &copy.note()).unwrap();
+    editor::write_content(&mut note, &copy.note().unwrap()).unwrap();
     copy.stamp_commits_at(now);
     for entry in copy.attachments() {
         copy.remove_attachment(&entry.hash).unwrap();
     }
-    copy.set_meta(MetaKey::TrashedAt, MetaValue::Integer(now))
-        .unwrap();
+    copy.write_field(FieldWrite::TrashedAt(Some(now))).unwrap();
     copy.commit_outside_undo();
     Kept {
         stale,

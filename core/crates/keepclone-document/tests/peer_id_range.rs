@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used)]
 
 use keepclone_document::{
-    Document, LoroDocument, MapRecord, MapValue, SyncSurface, Timestamp,
+    Document, LoroDocument, MapRecord, MapValue, Rank, SyncSurface, Timestamp,
     peers_in_version,
 };
 use loro::LoroDoc;
@@ -58,7 +58,9 @@ fn loro_accepts_the_values_between_the_mint_range_and_the_refused_one() {
 
 #[test]
 fn a_note_writes_under_the_peer_it_was_constructed_with() {
-    let mut note = LoroDocument::new(MINTABLE[5], AT);
+    let mut note =
+        LoroDocument::new(MINTABLE[5], AT, Rank::between(None, None).unwrap())
+            .unwrap();
 
     note.insert_text(0, "tea").unwrap();
     note.commit();
@@ -68,7 +70,8 @@ fn a_note_writes_under_the_peer_it_was_constructed_with() {
 
 #[test]
 fn a_note_opened_from_a_checkpoint_writes_under_the_peer_it_is_given() {
-    let mut author = LoroDocument::new(1, AT);
+    let mut author =
+        LoroDocument::new(1, AT, Rank::between(None, None).unwrap()).unwrap();
     author.insert_text(0, "tea").unwrap();
     author.commit();
     let checkpoint = Document::export_checkpoint(&author).unwrap();
@@ -125,7 +128,9 @@ fn a_record_that_cuts_its_history_keeps_writing_under_its_own_peer() {
 
 #[test]
 fn a_note_compacted_to_a_horizon_keeps_writing_under_its_own_peer() {
-    let mut note = LoroDocument::new(MINTABLE[3], AT);
+    let mut note =
+        LoroDocument::new(MINTABLE[3], AT, Rank::between(None, None).unwrap())
+            .unwrap();
     note.insert_text(0, "tea").unwrap();
     note.commit();
 

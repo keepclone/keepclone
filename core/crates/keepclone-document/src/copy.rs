@@ -2,7 +2,7 @@
 //! what it is a copy of and why (ADR-0027), and its pictures written
 //! again under the addresses its maker gives them (ADR-0014 §4).
 //!
-//! **Raw trait calls, not the editor's.** The editor's functions are a
+//! **Plain trait calls, not the editor's.** The editor's functions are a
 //! shell's edits: they skip a value already held and close an [`Edit`].
 //! A copy is written by the sync layer from a fork's state, and its
 //! change history is part of what it is: the order the attachment
@@ -14,22 +14,19 @@
 //! [`Edit`]: crate::Edit
 
 use crate::document::{Document, DocumentError};
-use crate::model::{AttachmentRef, MetaKey, MetaValue};
+use crate::model::{AttachmentRef, CopyOrigin, FieldWrite};
+use crate::rank::Rank;
 
-/// Marks `document` as a copy of the note `of`, made for `cause`, and
-/// ranks it at `rank` when there is one: `forked_from`, `copy_cause`,
-/// then `rank` set, and one commit closing them.
+/// Marks `document` as a copy, of the note and for the cause `origin`
+/// names, and ranks it at `rank`: the origin (its note, then its cause),
+/// then the rank, and one commit closing them.
 pub fn mark_as_copy<D: Document>(
     document: &mut D,
-    of: &str,
-    cause: &str,
-    rank: Option<String>,
+    origin: CopyOrigin,
+    rank: Rank,
 ) -> Result<(), DocumentError> {
-    document.set_meta(MetaKey::ForkedFrom, MetaValue::Text(of.to_owned()))?;
-    document.set_meta(MetaKey::CopyCause, MetaValue::Text(cause.to_owned()))?;
-    if let Some(rank) = rank {
-        document.set_meta(MetaKey::Rank, MetaValue::Text(rank))?;
-    }
+    document.write_field(FieldWrite::Copy(origin))?;
+    document.write_field(FieldWrite::Rank(rank))?;
     document.commit();
     Ok(())
 }

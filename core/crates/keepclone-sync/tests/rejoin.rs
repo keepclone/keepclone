@@ -8,7 +8,7 @@
 mod support;
 
 use keepclone_crypto::keyring::Keyring;
-use keepclone_document::{Document, MetaKey, MetaValue};
+use keepclone_document::{CopyCause, Document, FieldWrite, Rank};
 use keepclone_storage::{Storage, StorageError};
 use keepclone_sync::{
     CheckpointPolicy, Clock, DELETED_ELSEWHERE_CAUSE, Http, PassOutcome,
@@ -139,24 +139,21 @@ impl Away {
 
 fn rank(device: &mut Device, id: &str, rank: &str) {
     let mut note = device.stored_note(id);
-    let value = MetaValue::Text(rank.to_owned());
-    note.set_meta(MetaKey::Rank, value).unwrap();
+    let rank = Rank::parse(rank).unwrap();
+    note.write_field(FieldWrite::Rank(rank)).unwrap();
     note.commit();
     device.write_note(id, &note);
 }
 
-fn rank_of(device: &mut Device, id: &str) -> String {
-    match device.note(id).meta.get(&MetaKey::Rank) {
-        Some(MetaValue::Text(rank)) => rank.clone(),
-        other => panic!("no rank on {id}: {other:?}"),
-    }
+fn rank_of(device: &mut Device, id: &str) -> Rank {
+    device.note(id).rank
 }
 
 fn trash_here(device: &mut Device, id: &str) {
     let mut note = device.stored_note(id);
     note.stamp_commits_at(device.seconds());
-    let at = MetaValue::Integer(device.seconds());
-    note.set_meta(MetaKey::TrashedAt, at).unwrap();
+    let at = Some(device.seconds());
+    note.write_field(FieldWrite::TrashedAt(at)).unwrap();
     note.commit();
     device.write_note(id, &note);
 }
@@ -178,10 +175,8 @@ fn the_copy_of(laptop: &mut Device, away: &Away, note_id: &str) -> String {
         (note_id, DELETED_ELSEWHERE_CAUSE)
     );
     let copy = laptop.note(&copy_id);
-    assert_eq!(
-        copy.meta.get(&MetaKey::CopyCause),
-        Some(&MetaValue::Text(DELETED_ELSEWHERE_CAUSE.to_owned()))
-    );
+    let cause = copy.copy.map(|origin| origin.cause);
+    assert_eq!(cause, Some(CopyCause::DeletedElsewhere));
     assert!(rank_of(laptop, &copy_id) < rank_of(laptop, &away.kept));
     copy_id
 }

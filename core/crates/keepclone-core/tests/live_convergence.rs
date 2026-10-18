@@ -24,9 +24,8 @@
 mod live_support;
 
 use keepclone_core::account_api::PassOutcome;
-use keepclone_core::{
-    Account, LabelEntry, LabelPurge, MetaKey, MetaValue, NoteOperation,
-};
+use keepclone_core::document_api::FieldWrite;
+use keepclone_core::{Account, LabelEntry, LabelPurge, NoteOperation};
 use keepclone_sync::NativeHttp;
 use live_support::{LiveAccount, LiveDevice, TestClock, UNREACHABLE_URL};
 use serde_json::Value;
@@ -164,9 +163,8 @@ async fn a_pin_on_one_device_while_typing_on_the_other_keeps_both() {
     let id = shared_note(&mut pair, &["milk"]).await;
 
     in_note(&mut pair.phone, &id, |phone| {
-        let pin = NoteOperation::SetMeta {
-            key: MetaKey::Pinned,
-            value: MetaValue::Bool(true),
+        let pin = NoteOperation::WriteField {
+            write: FieldWrite::Pinned(true),
         };
         edit(phone, &id, pin);
     });
@@ -178,8 +176,7 @@ async fn a_pin_on_one_device_while_typing_on_the_other_keeps_both() {
     for device in [&mut pair.laptop, &mut pair.phone] {
         let note = device.note(&id).unwrap();
         assert_eq!(note.plaintext(), "milk and eggs");
-        let pinned = note.meta.get(&MetaKey::Pinned);
-        assert_eq!(pinned, Some(&MetaValue::Bool(true)));
+        assert!(note.pinned);
     }
     assert_eq!(pair.laptop.notes().unwrap().len(), 1);
 }
@@ -648,8 +645,8 @@ async fn a_device_back_after_the_horizon_keeps_its_edit_as_a_copy() {
     for device in [&mut laptop, &mut phone] {
         let copy = device.note(&copy_id).unwrap();
         assert_eq!(copy.plaintext(), "list bread");
-        let forked_from = copy.meta.get(&MetaKey::ForkedFrom);
-        assert_eq!(forked_from, Some(&MetaValue::Text(id.clone())));
+        let copy_of = copy.copy.map(|origin| origin.of);
+        assert_eq!(copy_of, Some(id.clone()));
     }
     assert_eq!(laptop.status().unwrap().queued, 0);
     assert!(laptop.status().unwrap().quarantined.is_empty());

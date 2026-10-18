@@ -9,8 +9,8 @@ mod support;
 
 use keepclone_crypto::keyring::Keyring;
 use keepclone_document::{
-    Document, DocumentError, LoroDocument, MapValue, MetaKey, MetaValue,
-    SyncSurface,
+    CopyCause, CopyOrigin, Document, DocumentError, FieldWrite, LoroDocument,
+    MapValue, Rank, SyncSurface,
 };
 use keepclone_sync::{
     CheckpointPolicy, DELETED_ELSEWHERE_CAUSE, HORIZON_CAUSE, RecordType,
@@ -165,7 +165,7 @@ fn a_note_checkpoint_keeps_history_back_to_the_horizon_and_no_further() {
 
     let checkpoint = account.newest_checkpoint(&id);
     let mut opened = note_from(ANOTHER_DEVICE, &checkpoint);
-    assert_eq!(opened.note().plaintext(), "milk fresh and eggs");
+    assert_eq!(opened.note().unwrap().plaintext(), "milk fresh and eggs");
     early.insert_text(0, "oat ").unwrap();
     early.commit();
     let before_horizon =
@@ -274,15 +274,12 @@ fn a_note_behind_the_horizon_forks_once_into_a_copy_and_a_notice() {
     assert_eq!(phone.note_text(&id), "list milk eggs");
     let copy = phone.note(&copy_id);
     assert_eq!(copy.plaintext(), "list bread");
-    assert_eq!(
-        copy.meta.get(&MetaKey::ForkedFrom),
-        Some(&MetaValue::Text(id.clone()))
-    );
-    assert_eq!(
-        copy.meta.get(&MetaKey::CopyCause),
-        Some(&MetaValue::Text(HORIZON_CAUSE.to_owned()))
-    );
-    assert!(copy.meta.contains_key(&MetaKey::Rank));
+    let origin = CopyOrigin {
+        of: id.clone(),
+        cause: CopyCause::Horizon,
+    };
+    assert_eq!(copy.copy, Some(origin));
+    assert!(copy.rank < phone.note(&id).rank, "ranked above the note");
     let copy_rows = account.server.rows_of(&copy_id);
     assert_eq!(copy_rows[0].kind.as_deref(), Some("checkpoint"));
     assert_eq!(laptop.note_ids().len(), 2);
@@ -291,7 +288,7 @@ fn a_note_behind_the_horizon_forks_once_into_a_copy_and_a_notice() {
 }
 
 /// The copy is made from this device's whole document of the note, so
-/// it owns its text and its history: `forked_from` is a mark, and a
+/// it owns its text and its history: `copy_of` is a mark, and a
 /// purge of the note it names reaches nothing the copy holds.
 #[test]
 fn a_note_deleted_for_good_takes_nothing_from_the_copy_that_forked_off_it() {
@@ -1092,10 +1089,20 @@ fn a_row_applied_in_part_on_a_blank_document_waits_for_its_checkpoint() {
     let mut fresh = account.device().with_policy(AlwaysCheckpoint);
     let id = new_random_id().unwrap();
     let seconds = fresh.seconds();
-    let mut writer = LoroDocument::new(ANOTHER_DEVICE, seconds);
+    let mut writer = LoroDocument::new(
+        ANOTHER_DEVICE,
+        seconds,
+        Rank::between(None, None).unwrap(),
+    )
+    .unwrap();
     writer.insert_text(0, "list").unwrap();
     writer.commit();
-    let mut other = LoroDocument::new(A_THIRD_DEVICE, seconds);
+    let mut other = LoroDocument::new(
+        A_THIRD_DEVICE,
+        seconds,
+        Rank::between(None, None).unwrap(),
+    )
+    .unwrap();
     other.insert_text(0, "milk").unwrap();
     other.commit();
     let nothing = SyncSurface::version(&LoroDocument::blank(A_THIRD_DEVICE));
@@ -1104,7 +1111,7 @@ fn a_row_applied_in_part_on_a_blank_document_waits_for_its_checkpoint() {
     let horizon = seconds - 90 * DAY / 1000;
     let checkpoint =
         SyncSurface::export_checkpoint_at(&writer, horizon).unwrap();
-    let end = writer.note().plaintext().chars().count();
+    let end = writer.note().unwrap().plaintext().chars().count();
     writer.insert_text(end, " jam").unwrap();
     writer.commit();
     let since_milk = SyncSurface::version(&other);
@@ -1158,8 +1165,8 @@ fn a_note_on_both_devices() -> Shared {
     let mut phone = account.device();
     let other = laptop.create_note("another");
     let mut ranked = laptop.stored_note(&other);
-    let rank = MetaValue::Text("n".to_owned());
-    ranked.set_meta(MetaKey::Rank, rank).unwrap();
+    let rank = Rank::parse("n").unwrap();
+    ranked.write_field(FieldWrite::Rank(rank)).unwrap();
     ranked.commit();
     laptop.write_note(&other, &ranked);
     let id = laptop.create_note("list");
@@ -1192,17 +1199,14 @@ fn sealed_and_unsent(account: &Account, laptop: &mut Device, id: &str) {
 fn trash_here(device: &mut Device, id: &str) {
     let mut note = device.stored_note(id);
     note.stamp_commits_at(device.seconds());
-    let at = MetaValue::Integer(device.seconds());
-    note.set_meta(MetaKey::TrashedAt, at).unwrap();
+    let at = Some(device.seconds());
+    note.write_field(FieldWrite::TrashedAt(at)).unwrap();
     note.commit();
     device.write_note(id, &note);
 }
 
-fn rank_of(device: &mut Device, id: &str) -> String {
-    match device.note(id).meta.get(&MetaKey::Rank) {
-        Some(MetaValue::Text(rank)) => rank.clone(),
-        other => panic!("no rank on {id}: {other:?}"),
-    }
+fn rank_of(device: &mut Device, id: &str) -> Rank {
+    device.note(id).rank
 }
 
 /// The copy the notice names, checked against everything the notice and
@@ -1217,14 +1221,11 @@ fn the_copy_of(laptop: &mut Device, id: &str, other: &str) -> String {
         (id, DELETED_ELSEWHERE_CAUSE)
     );
     let copy = laptop.note(&copy_id);
-    assert_eq!(
-        copy.meta.get(&MetaKey::ForkedFrom),
-        Some(&MetaValue::Text(id.to_owned()))
-    );
-    assert_eq!(
-        copy.meta.get(&MetaKey::CopyCause),
-        Some(&MetaValue::Text(DELETED_ELSEWHERE_CAUSE.to_owned()))
-    );
+    let origin = CopyOrigin {
+        of: id.to_owned(),
+        cause: CopyCause::DeletedElsewhere,
+    };
+    assert_eq!(copy.copy, Some(origin));
     assert!(rank_of(laptop, &copy_id) < rank_of(laptop, other));
     copy_id
 }
@@ -1405,10 +1406,8 @@ fn a_copy_of_a_note_purged_elsewhere_reaches_another_device() {
     assert_eq!(rows[0].kind.as_deref(), Some("checkpoint"));
     assert_eq!(stranger.note_text(&copy_id), "list bread");
     let copy = stranger.note(&copy_id);
-    assert_eq!(
-        copy.meta.get(&MetaKey::CopyCause),
-        Some(&MetaValue::Text(DELETED_ELSEWHERE_CAUSE.to_owned()))
-    );
+    let cause = copy.copy.map(|origin| origin.cause);
+    assert_eq!(cause, Some(CopyCause::DeletedElsewhere));
 }
 
 const RECORD_DELETED: &str = "record_deleted";

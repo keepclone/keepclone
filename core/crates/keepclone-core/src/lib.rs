@@ -75,20 +75,25 @@ pub mod account_api {
 /// which restates the note as the editor's view a shell renders. The
 /// rule [`account_api`] states keeps them off the root: the shells'
 /// four keep their names, and the document's are reached through here.
+///
+/// The note's typed fields come through here too: the write of one
+/// ([`FieldWrite`](keepclone_document::FieldWrite)), the rank, the copy's
+/// origin and why it was made.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub mod document_api {
-    pub use keepclone_document::{Heading, Line, Mark, Note};
+    pub use keepclone_document::{
+        CopyCause, CopyOrigin, FieldWrite, Heading, Line, Mark, Note, Rank,
+    };
 }
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use application::{Application, NoAccountCause, Phase, Session};
 /// What an [`Account`] caller passes and gets back beside a note, as the
-/// document crate defines them: the meta keys and values, the label
-/// entry, an attachment, a checklist, an edit and its anchor; and the
-/// clock a shell may hand the account.
+/// document crate defines them: the label entry, an attachment, a
+/// checklist, an edit and its anchor; and the clock a shell may hand the
+/// account.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use keepclone_document::{
-    Anchor, AttachmentRef, Checklist, ChecklistItem, Edit, LabelEntry, MetaKey,
-    MetaValue,
+    Anchor, AttachmentRef, Checklist, ChecklistItem, Edit, LabelEntry,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use keepclone_sync::Clock;

@@ -13,12 +13,13 @@ use keepclone_core::application::{
     Command, CoreEvent, Failure, Note, Notice, NoticeCause, Operation, Origin,
     Reply, ViewFilter, ViewSort,
 };
-use keepclone_core::{Application, MetaKey, MetaValue, NoteOperation};
+use keepclone_core::document_api::FieldWrite;
+use keepclone_core::{Application, NoteOperation};
 use keepclone_sync::Method;
 use two_devices::{
     CADENCE, Device, Shell, TwoDevices, a_note_behind_the_horizon, attach, ids,
-    open_view, operate, pass, send, send_as, set_meta, sync, titled_note,
-    transfer, type_body,
+    open_view, operate, pass, send, send_as, sync, titled_note, transfer,
+    type_body, write_field,
 };
 
 /// A note forked on the device behind, the copy it kept, and the device
@@ -48,27 +49,17 @@ fn a_note_and_its_copy() -> Pair {
     let food = behind.create_label("food").unwrap().unwrap();
     let old = behind.create_label("old").unwrap().unwrap();
     operate(&mut behind, &copy_id, copy_edits());
-    set_meta(
-        &mut behind,
-        &copy_id,
-        MetaKey::Pinned,
-        MetaValue::Bool(true),
-    );
-    let yellow = MetaValue::Text("#fff475".to_owned());
-    set_meta(&mut behind, &copy_id, MetaKey::Colour, yellow);
+    write_field(&mut behind, &copy_id, FieldWrite::Pinned(true));
+    let yellow = FieldWrite::Colour(Some("#fff475".to_owned()));
+    write_field(&mut behind, &copy_id, yellow);
     behind.set_note_label(&copy_id, &food, true).unwrap();
     let copy_pictures = vec![
         attach(&mut behind, &copy_id, 4, 3).hash,
         attach(&mut behind, &copy_id, 8, 6).hash,
     ];
-    set_meta(
-        &mut behind,
-        &note_id,
-        MetaKey::Archived,
-        MetaValue::Bool(true),
-    );
-    let blue = MetaValue::Text("#aecbfa".to_owned());
-    set_meta(&mut behind, &note_id, MetaKey::Colour, blue);
+    write_field(&mut behind, &note_id, FieldWrite::Archived(true));
+    let blue = FieldWrite::Colour(Some("#aecbfa".to_owned()));
+    write_field(&mut behind, &note_id, blue);
     behind.set_note_label(&note_id, &old, true).unwrap();
     let note_picture = attach(&mut behind, &note_id, 2, 2).hash;
     let mut shell = Application::new(behind);
@@ -252,15 +243,15 @@ fn the_note_keeps_its_own_rank_creation_and_marks() {
         ..
     } = a_note_and_its_copy();
     let mut account = shell.into_account();
-    let before = account.note(&note_id).unwrap().meta;
+    let before = account.note(&note_id).unwrap();
     shell = Application::new(account);
 
     keep(&mut shell, &copy_id);
 
-    let after = shell.into_account().note(&note_id).unwrap().meta;
-    for key in [MetaKey::Rank, MetaKey::CreatedAt, MetaKey::ForkedFrom] {
-        assert_eq!(after.get(&key), before.get(&key), "{key:?}");
-    }
+    let after = shell.into_account().note(&note_id).unwrap();
+    assert_eq!(after.rank, before.rank);
+    assert_eq!(after.created_at, before.created_at);
+    assert_eq!(after.copy, before.copy);
 }
 
 #[test]

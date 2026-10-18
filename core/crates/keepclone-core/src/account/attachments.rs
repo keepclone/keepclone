@@ -20,9 +20,7 @@
 use std::collections::BTreeSet;
 
 use keepclone_crypto::blob_envelope::{open_blob, seal_blob};
-use keepclone_document::{
-    AttachmentRef, Document, Edit, MetaKey, MetaValue, Note,
-};
+use keepclone_document::{AttachmentRef, Document, Edit, Note};
 use keepclone_sync::{
     Answer, BlobState, BlobsNotOnDevice, Clock, DownloadStart, Downloaded,
     Drawings, Http, Mover, Order, OrderAnswered, Reported, Request, SyncError,
@@ -853,8 +851,5 @@ fn names_one_of(note: &Note, addresses: &BTreeSet<String>) -> bool {
 /// Whether the note stands in the trash, read from its stamp as the
 /// views read it (ADR-0013).
 fn is_trashed(note: &Note) -> bool {
-    matches!(
-        note.meta.get(&MetaKey::TrashedAt),
-        Some(MetaValue::Integer(_))
-    )
+    note.trashed_at.is_some()
 }

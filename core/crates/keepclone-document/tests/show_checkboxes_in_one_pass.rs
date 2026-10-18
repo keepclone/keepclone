@@ -17,8 +17,7 @@ mod support;
 
 use keepclone_document::editor;
 use keepclone_document::{
-    Document, Key, Line, LineAttribute, LoroDocument, MetaKey, MetaValue,
-    same_version,
+    Document, FieldWrite, Key, Line, LineAttribute, LoroDocument, same_version,
 };
 use support::*;
 
@@ -55,8 +54,8 @@ fn per_line(document: &LoroDocument) -> Shown {
 /// The operations of writing the register alone on a copy of `document`.
 fn register_alone(document: &LoroDocument) -> Vec<String> {
     let mut copy = copy_of(document);
-    let shown = MetaValue::Bool(true);
-    copy.set_meta(MetaKey::ShowCheckboxes, shown).unwrap();
+    let shown = FieldWrite::ShowCheckboxes(true);
+    copy.write_field(shown).unwrap();
     copy.commit();
     copy.operations_since(&document.version()).unwrap()
 }
@@ -220,11 +219,11 @@ fn a_show_writes_each_flat_line_key_then_placement_then_nested_lines() {
 fn showing_checkboxes_on_keyless_lines_is_one_undo_step() {
     let lines = [plain("milk"), plain("eggs"), plain("jam")];
     let mut session = session_with(&lines);
-    let before = session.note().lines;
+    let before = session.note().unwrap().lines;
     session.show_checkboxes().unwrap();
 
     assert!(session.undo().unwrap());
 
-    assert_eq!(session.note().lines, before);
+    assert_eq!(session.note().unwrap().lines, before);
     assert!(!session.can_undo(), "the show took more than one step");
 }

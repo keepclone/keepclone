@@ -13,9 +13,9 @@ use super::{
     insert_lines, key_of, mint_key, place_line,
 };
 use crate::document::{Document, DocumentError, LineWrite};
-use crate::model::{Key, Line, LineAttribute, MetaKey, MetaValue};
+use crate::model::{FieldWrite, Key, Line, LineAttribute};
 
-/// Sets the register and, in the same commit, gives every line the order
+/// Sets `show_checkboxes` and, in the same commit, gives every line the order
 /// reads no rank for a key, no parent and a rank between its neighbours,
 /// so the order it shows is the one it had: the text's, for a note that
 /// never showed them. Lines tied on one rank are re-ranked apart the same
@@ -28,11 +28,11 @@ use crate::model::{Key, Line, LineAttribute, MetaKey, MetaValue};
 pub fn show_checkboxes<D: Document>(
     document: &mut D,
 ) -> Result<Edit, DocumentError> {
-    if Body::shows_checkboxes(document) {
+    if document.show_checkboxes()? {
         return Ok(Edit::unchanged());
     }
-    document.set_meta(MetaKey::ShowCheckboxes, MetaValue::Bool(true))?;
-    let body = Body::read(document);
+    document.write_field(FieldWrite::ShowCheckboxes(true))?;
+    let body = Body::read(document)?;
     let mut writes = heads_to_place(&body)?;
     writes.extend(children_to_place(&body)?);
     document.write_line_attributes(&writes)?;
@@ -106,7 +106,7 @@ fn unranked_runs(body: &Body, siblings: &[usize]) -> Vec<Run> {
     runs
 }
 
-/// Clears the register and every tick, key, parent and rank, in one
+/// Clears `show_checkboxes` and every tick, key, parent and rank, in one
 /// commit,
 /// after putting the text into the order the checklist showed; with
 /// `delete_checked`, the checked lines go first. Headings stay ("nothing
@@ -121,8 +121,8 @@ pub fn hide_checkboxes<D: Document>(
     }
     changed |= move_into_order(document)?;
     changed |= clear_the_mode(document)?;
-    if Body::shows_checkboxes(document) {
-        document.set_meta(MetaKey::ShowCheckboxes, MetaValue::Bool(false))?;
+    if document.show_checkboxes()? {
+        document.write_field(FieldWrite::ShowCheckboxes(false))?;
         changed = true;
     }
     Ok(finish(document, changed))
@@ -151,7 +151,7 @@ fn clear_the_mode<D: Document>(
     let mut changed = false;
     let mut passes = 0;
     loop {
-        let body = Body::read(document);
+        let body = Body::read(document)?;
         let writes = mode_writes(&body);
         if writes.is_empty() {
             return Ok(changed);
@@ -201,7 +201,7 @@ fn text_mode(line: Line) -> Line {
 fn move_into_order<D: Document>(
     document: &mut D,
 ) -> Result<bool, DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     let order = body.order().to_vec();
     let stays = longest_ascending(&order);
     let lengths: Vec<usize> =
@@ -287,7 +287,7 @@ pub fn set_checked<D: Document>(
     line: usize,
     checked: bool,
 ) -> Result<Edit, DocumentError> {
-    let read = Body::read(document);
+    let read = Body::read(document)?;
     if read.line(line)?.checked == checked || !read.shows() {
         return Ok(Edit::unchanged());
     }
@@ -316,7 +316,7 @@ pub fn set_checked<D: Document>(
 pub fn untick_items_holding_unticked_rows<D: Document>(
     document: &mut D,
 ) -> Result<bool, DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     if !body.shows() {
         return Ok(false);
     }
@@ -355,9 +355,9 @@ pub fn uncheck_all<D: Document>(
 pub fn delete_checked_items<D: Document>(
     document: &mut D,
 ) -> Result<Edit, DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     for (gone, orphans) in orphans_of_ticked(&body) {
-        let now = Body::read(document);
+        let now = Body::read(document)?;
         let parent = now.parent(gone).and_then(|parent| now.key(parent));
         let siblings = now.siblings(gone);
         let gap = siblings.iter().position(|s| *s == gone).unwrap_or(0);
@@ -398,7 +398,7 @@ fn orphans_of_ticked(body: &Body) -> Vec<(usize, Vec<usize>)> {
 pub fn append_item<D: Document>(
     document: &mut D,
 ) -> Result<Edit, DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     if !body.shows() {
         return Ok(Edit::unchanged());
     }
@@ -421,7 +421,7 @@ pub fn append_item<D: Document>(
     placement.write_placed(document, &[before])?;
     let shift = |line: usize| if line >= before { line + 1 } else { line };
     placement.write_reranked_shifted(document, shift)?;
-    let caret = Body::read(document).start(before);
+    let caret = Body::read(document)?.start(before);
     Ok(finish(document, true).with_caret(caret))
 }
 
@@ -434,7 +434,7 @@ pub fn indent<D: Document>(
     document: &mut D,
     line: usize,
 ) -> Result<Edit, DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     let current = body.line(line)?;
     if !body.shows() || body.is_nested(line) || current.checked {
         return Ok(Edit::unchanged());
@@ -464,7 +464,7 @@ pub fn outdent<D: Document>(
     document: &mut D,
     line: usize,
 ) -> Result<Edit, DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     let current = body.line(line)?;
     if !body.shows() || !body.is_nested(line) || current.checked {
         return Ok(Edit::unchanged());
@@ -523,7 +523,7 @@ pub fn delete_line<D: Document>(
     document: &mut D,
     line: usize,
 ) -> Result<Edit, DocumentError> {
-    let read = Body::read(document);
+    let read = Body::read(document)?;
     read.line(line)?;
     let fresh = if read.shows() {
         as_one_item(document, &read, line)?
@@ -566,7 +566,7 @@ pub(super) fn as_one_item<D: Document>(
     let placement = place(body, siblings, gap, children.len(), Some(key))?;
     placement.write_placed(document, &children)?;
     placement.write_reranked(document)?;
-    Ok(Some(Body::read(document)))
+    Ok(Some(Body::read(document)?))
 }
 
 /// Drops unticked line `line` into gap `gap` of the unchecked view: gap 0
@@ -602,7 +602,7 @@ pub fn drag<D: Document>(
     line: usize,
     gap: usize,
 ) -> Result<Edit, DocumentError> {
-    let read = Body::read(document);
+    let read = Body::read(document)?;
     let current = read.line(line)?.clone();
     if current.checked || !read.shows() {
         return Ok(Edit::unchanged());

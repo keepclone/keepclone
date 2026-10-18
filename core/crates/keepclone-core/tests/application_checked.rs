@@ -23,9 +23,9 @@
 mod two_devices;
 
 use keepclone_core::application::{Command, CoreEvent, Failure, Note, Reply};
+use keepclone_core::document_api::{FieldWrite, Rank};
 use keepclone_core::{
-    Application, DeletedForever, KeptCopy, KeptNote, LabelPurge, MetaKey,
-    MetaValue, NoteMove,
+    Application, DeletedForever, KeptCopy, KeptNote, LabelPurge, NoteMove,
 };
 use two_devices::{
     CADENCE, Device, Shell, TwoDevices, a_note_behind_the_horizon, add_label,
@@ -82,7 +82,7 @@ fn a_trashed_note_restored_elsewhere(devices: &TwoDevices) -> (Shell, String) {
     let mut there = devices.device();
     pass(&mut there);
     there
-        .set_note_meta(&note_id, MetaKey::TrashedAt, None)
+        .write_note_field(&note_id, FieldWrite::TrashedAt(None))
         .unwrap();
     devices.clock.advance(CADENCE);
     pass(&mut there);
@@ -357,9 +357,9 @@ fn a_copys_note_trashed_elsewhere(
         open_and_read(&mut shell, read);
     }
     pass(&mut ahead);
-    let stamp = Some(MetaValue::Integer(1_700_000_000));
+    let stamp = Some(1_700_000_000);
     ahead
-        .set_note_meta(&note_id, MetaKey::TrashedAt, stamp)
+        .write_note_field(&note_id, FieldWrite::TrashedAt(stamp))
         .unwrap();
     devices.clock.advance(CADENCE);
     pass(&mut ahead);
@@ -487,37 +487,20 @@ fn a_move_between_two_ranked_notes_begins_one_transaction() {
     assert_eq!(begun, 1, "{ONE}");
 }
 
-#[test]
-fn a_move_beside_a_note_nobody_placed_begins_one_transaction() {
-    let devices = TwoDevices::new();
-    let mut device = devices.device();
-    let [first, _, unplaced] = three_ranked_notes(&mut device);
-    device
-        .set_note_meta(&unplaced, MetaKey::Rank, None)
-        .unwrap();
-
-    let (moved, begun) = counted(&mut device, |device| {
-        device.move_note(&first, Some(&unplaced), None)
-    });
-
-    assert_eq!(moved.unwrap(), NoteMove::Done);
-    assert_eq!(begun, 1, "{ONE}");
-}
-
 /// Two closed notes carrying one rank, as two devices dropping between
 /// the same pair leave them, in the order a view shows twins: by id.
 fn two_twins(device: &mut Device) -> [String; 2] {
     let mut tied = ["one twin", "other twin"].map(|title| {
         let note_id = titled_note(device, title);
-        let rank = Some(MetaValue::Text("n".to_owned()));
-        device.set_note_meta(&note_id, MetaKey::Rank, rank).unwrap();
+        let rank = FieldWrite::Rank(Rank::parse("n").unwrap());
+        device.write_note_field(&note_id, rank).unwrap();
         note_id
     });
     tied.sort();
     tied
 }
 
-/// The third writing path: neighbours that do not ascend, here twins,
+/// The second writing path: neighbours that do not ascend, here twins,
 /// read every note's rank and re-rank the tie.
 #[test]
 fn a_move_between_twins_begins_one_transaction() {
@@ -539,9 +522,9 @@ fn a_delete_forever_begins_one_transaction() {
     let devices = TwoDevices::new();
     let mut device = devices.device();
     let note_id = titled_note(&mut device, "old");
-    let stamp = Some(MetaValue::Integer(1_700_000_000));
+    let stamp = Some(1_700_000_000);
     device
-        .set_note_meta(&note_id, MetaKey::TrashedAt, stamp)
+        .write_note_field(&note_id, FieldWrite::TrashedAt(stamp))
         .unwrap();
 
     let (deleted, begun) =

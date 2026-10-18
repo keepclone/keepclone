@@ -7,5 +7,5 @@ set_line_attribute 0 Placement { parent: None, rank: None }
 set_line_attribute 1 Checked(false)
 set_line_attribute 1 Placement { parent: None, rank: None }
 set_line_attribute 3 Placement { parent: None, rank: None }
-set_meta ShowCheckboxes Bool(false)
+write_field ShowCheckboxes(false)
 commit

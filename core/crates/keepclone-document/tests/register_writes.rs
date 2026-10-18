@@ -1,15 +1,16 @@
-//! What each write of a note's registers stores, spelled operation by
+//! What each write of a note's fields stores, spelled operation by
 //! operation (`LoroDocument::operations_since`), against the lines each
-//! stored at `b7fe18d6`, captured there before the registers became
-//! fields of their own. A line that differs from that capture is named
-//! by the test that holds it.
+//! stored at `b7fe18d6`, captured there before the fields were typed,
+//! when they were written as registers by key. A line that differs from
+//! that capture is named by the test that holds it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod support;
 
 use keepclone_document::{
-    Document, LoroDocument, MetaKey, MetaValue, editor, mark_as_copy,
+    CopyCause, CopyOrigin, Document, FieldWrite, LoroDocument, Rank, editor,
+    mark_as_copy,
 };
 use support::*;
 
@@ -18,13 +19,18 @@ const AT: i64 = 1_700_000_000;
 /// A note as `create_note` makes one: the body's `\n`, then its creation
 /// and its rank.
 fn a_note() -> LoroDocument {
-    let mut note = LoroDocument::new(AUTHOR, AT);
-    note.set_meta(MetaKey::CreatedAt, MetaValue::Integer(AT))
-        .unwrap();
-    note.set_meta(MetaKey::Rank, MetaValue::Text("n".to_owned()))
-        .unwrap();
-    note.commit();
-    note
+    LoroDocument::new(AUTHOR, AT, rank("n")).unwrap()
+}
+
+fn rank(text: &str) -> Rank {
+    Rank::parse(text).unwrap()
+}
+
+fn copy_of_the_note(cause: CopyCause) -> CopyOrigin {
+    CopyOrigin {
+        of: "the-note".to_owned(),
+        cause,
+    }
 }
 
 /// The operations `write` stores, without the line naming the peers.
@@ -156,13 +162,17 @@ fn showing_and_hiding_checkboxes_store_what_they_stored_before() {
     );
 }
 
+/// The one difference from the capture: the register naming the note
+/// the copy was made of is `copy_of` (RFC025), where the capture spelled
+/// it otherwise. The order, the one change and every other line are as
+/// captured.
 #[test]
 fn a_copy_behind_the_horizon_stores_its_marks_then_its_rank() {
     let mut copy = a_note();
 
     let stored = stored_by(&mut copy, |copy| {
-        mark_as_copy(copy, "the-note", "horizon", Some("g".to_owned()))
-            .unwrap();
+        let origin = copy_of_the_note(CopyCause::Horizon);
+        mark_as_copy(copy, origin, rank("g")).unwrap();
     });
 
     assert_eq!(stored, marks("horizon"));
@@ -176,7 +186,7 @@ fn marks(cause: &str) -> Vec<String> {
         3,
         &[
             &format!(
-                "cid:root-meta:Map #3 insert forked_from {}",
+                "cid:root-meta:Map #3 insert copy_of {}",
                 text("the-note")
             ),
             &format!("cid:root-meta:Map #4 insert copy_cause {}", text(cause)),
@@ -185,13 +195,15 @@ fn marks(cause: &str) -> Vec<String> {
     )
 }
 
+/// As the copy behind the horizon, `copy_of` its one difference from the
+/// capture.
 #[test]
 fn a_copy_of_a_note_deleted_elsewhere_stores_its_marks_then_its_rank() {
     let mut copy = a_note();
 
     let stored = stored_by(&mut copy, |copy| {
-        let cause = "deleted_elsewhere";
-        mark_as_copy(copy, "the-note", cause, Some("g".to_owned())).unwrap();
+        let origin = copy_of_the_note(CopyCause::DeletedElsewhere);
+        mark_as_copy(copy, origin, rank("g")).unwrap();
     });
 
     assert_eq!(stored, marks("deleted_elsewhere"));
@@ -200,20 +212,15 @@ fn a_copy_of_a_note_deleted_elsewhere_stores_its_marks_then_its_rank() {
 #[test]
 fn keeping_a_copys_content_sets_the_registers_the_copy_holds() {
     let mut source = a_note();
-    source
-        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
-        .unwrap();
-    source
-        .set_meta(MetaKey::Archived, MetaValue::Bool(true))
-        .unwrap();
-    source
-        .set_meta(MetaKey::Colour, MetaValue::Text("#fff475".into()))
-        .unwrap();
+    source.write_field(FieldWrite::Pinned(true)).unwrap();
+    source.write_field(FieldWrite::Archived(true)).unwrap();
+    let colour = Some("#fff475".to_owned());
+    source.write_field(FieldWrite::Colour(colour)).unwrap();
     source.commit();
     let mut note = a_note();
 
     let stored = stored_by(&mut note, |note| {
-        editor::write_content(note, &source.note()).unwrap();
+        editor::write_content(note, &source.note().unwrap()).unwrap();
     });
 
     assert_eq!(
@@ -230,18 +237,22 @@ fn keeping_a_copys_content_sets_the_registers_the_copy_holds() {
     );
 }
 
+/// The one difference from the capture: at `b7fe18d6` the pin the copy
+/// lacks was taken off (`Map(Delete { key: "pinned" })`); the typed copy
+/// reads `pinned: false` and cannot tell a pin never set from one set to
+/// `false`, so the pin is written `false`. The colour is taken off, as
+/// captured.
 #[test]
 fn keeping_a_copys_content_clears_the_registers_the_copy_lacks() {
     let source = a_note();
     let mut note = a_note();
-    note.set_meta(MetaKey::Pinned, MetaValue::Bool(true))
-        .unwrap();
-    note.set_meta(MetaKey::Colour, MetaValue::Text("#fff475".into()))
-        .unwrap();
+    note.write_field(FieldWrite::Pinned(true)).unwrap();
+    let colour = Some("#fff475".to_owned());
+    note.write_field(FieldWrite::Colour(colour)).unwrap();
     note.commit();
 
     let stored = stored_by(&mut note, |note| {
-        editor::write_content(note, &source.note()).unwrap();
+        editor::write_content(note, &source.note().unwrap()).unwrap();
     });
 
     assert_eq!(
@@ -249,7 +260,7 @@ fn keeping_a_copys_content_clears_the_registers_the_copy_lacks() {
         change(
             5,
             &[
-                "cid:root-meta:Map #5 Map(Delete { key: \"pinned\" })",
+                "cid:root-meta:Map #5 insert pinned Bool(false)",
                 "cid:root-meta:Map #6 Map(Delete { key: \"colour\" })",
             ]
         )

@@ -15,8 +15,7 @@ mod support;
 
 use keepclone_document::Line;
 use keepclone_document::{
-    AttachmentRef, Document, Heading, LoroDocument, Mark, MetaKey, MetaValue,
-    Note,
+    AttachmentRef, Document, FieldWrite, Heading, LoroDocument, Mark, Note,
 };
 use support::*;
 
@@ -25,18 +24,12 @@ use support::*;
 #[test]
 fn a_pin_on_the_phone_and_typing_on_the_laptop_both_survive() {
     let mut devices = devices_with(&[plain("call")]);
-    devices
-        .phone
-        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
-        .unwrap();
+    devices.phone.write_field(FieldWrite::Pinned(true)).unwrap();
     devices.laptop.insert_text(4, " mum").unwrap();
 
     let note = devices.sync();
 
-    assert_eq!(
-        note.meta.get(&MetaKey::Pinned),
-        Some(&MetaValue::Bool(true))
-    );
+    assert!(note.pinned);
     assert_eq!(line_texts(&note), ["call mum"]);
 }
 
@@ -579,7 +572,7 @@ fn hiding_checkboxes_after_a_drag_elsewhere_orders_the_text_by_rank() {
         let shapes: Vec<Shape> = note.lines.iter().map(shape_of).collect();
         assert_eq!(shapes, expected, "phone peer {phone_peer}");
         assert!(note.lines.iter().all(|line| line.rank.is_none()));
-        assert!(!note.shows_checkboxes());
+        assert!(!note.show_checkboxes);
     }
 }
 
@@ -631,7 +624,7 @@ fn the_only_item_removed_on_one_while_typed_into_on_the_other_keeps_the_typing()
         let document = checklist_document_with(&[plain("milk")]);
         let mut devices = devices_over(document, phone_peer);
         devices.phone.delete_line(0).unwrap();
-        assert!(devices.phone.note().lines.is_empty());
+        assert!(devices.phone.note().unwrap().lines.is_empty());
         type_in(&mut devices.laptop, 4, " oat");
 
         let note = devices.sync();
@@ -1014,8 +1007,8 @@ fn an_item_ticked_while_the_other_device_unticks_under_it_ends_unticked() {
 #[test]
 fn two_synced_devices_answer_the_same_row_ids_keyless_rows_included() {
     let mut document = document_with(&[plain("milk"), plain("eggs")]);
-    let shown = MetaValue::Bool(true);
-    document.set_meta(MetaKey::ShowCheckboxes, shown).unwrap();
+    let shown = FieldWrite::ShowCheckboxes(true);
+    document.write_field(shown).unwrap();
     document.commit();
     let mut devices = devices_over(reopened(&document), 1);
     let phone_end = end_of(&devices.phone, 0);
@@ -1029,6 +1022,6 @@ fn two_synced_devices_answer_the_same_row_ids_keyless_rows_included() {
     assert_eq!(devices.phone.checklist(), devices.laptop.checklist());
     let checkpoint = devices.phone.document().export_checkpoint().unwrap();
     let observer = LoroDocument::from_checkpoint(OBSERVER, &checkpoint);
-    let observed = observer.unwrap().note().checklist();
+    let observed = observer.unwrap().note().unwrap().checklist();
     assert_eq!(observed, devices.phone.checklist());
 }

@@ -401,7 +401,7 @@ pub(super) fn written_by(
         Op::ToggleMark { .. }
         | Op::ClearMarks { .. }
         | Op::CaretMoved
-        | Op::SetMeta { .. }
+        | Op::WriteField { .. }
         | Op::AddLabel { .. }
         | Op::RemoveLabel { .. } => body(Vec::new()),
         _ => None,

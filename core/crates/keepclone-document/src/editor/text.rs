@@ -1,4 +1,4 @@
-//! Characters, marks, the title, the registers and the two sets.
+//! Characters, marks, the title, the fields and the two sets.
 
 use std::collections::BTreeSet;
 use std::ops::{Range, RangeInclusive};
@@ -12,8 +12,8 @@ use super::{
 use crate::document::{Document, DocumentError, LineWrite};
 use crate::marker::{self, BULLET};
 use crate::model::{
-    AttachmentRef, Heading, Key, Line, LineAttribute, Mark, Marks, MetaKey,
-    MetaValue, derived_key,
+    AttachmentRef, BrokenNote, FieldWrite, Heading, Key, Line, LineAttribute,
+    Mark, Marks, Timestamp, derived_key,
 };
 
 /// Types `text` at body position `at`. `pending` is the session's toggle
@@ -34,7 +34,7 @@ pub fn insert_text<D: Document>(
     text: &str,
     pending: &[(Mark, bool)],
 ) -> Result<Edit, DocumentError> {
-    check_range(&(at..at), Body::read(document).editable_len())?;
+    check_range(&(at..at), Body::read(document)?.editable_len())?;
     if text.is_empty() {
         return Ok(Edit::unchanged());
     }
@@ -153,7 +153,7 @@ fn hidden_writes<D: Document>(
     item: &Line,
     heading: Heading,
 ) -> Result<Vec<LineWrite>, DocumentError> {
-    let now = Body::read(document);
+    let now = Body::read(document)?;
     let fresh = Line {
         heading,
         ..Line::default()
@@ -177,7 +177,7 @@ fn writes_after<D: Document>(
     item: &Line,
     heading: Heading,
 ) -> Result<Vec<LineWrite>, DocumentError> {
-    let now = Body::read(document);
+    let now = Body::read(document)?;
     let keys = document.newline_keys();
     let key_of = |made: usize| {
         keys.get(made).copied().ok_or(DocumentError::NoSuchLine {
@@ -304,7 +304,7 @@ pub fn delete_spans<D: Document>(
     document: &mut D,
     spans: &[Range<usize>],
 ) -> Result<Edit, DocumentError> {
-    let length = Body::read(document).editable_len();
+    let length = Body::read(document)?.editable_len();
     for span in spans {
         check_range(span, length)?;
     }
@@ -330,7 +330,7 @@ fn delete_one<D: Document>(
     document: &mut D,
     range: Range<usize>,
 ) -> Result<bool, DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     let first = body.line_at(range.start);
     let joins = body.line_at(range.end) != first;
     let attributes = body.lines[first].clone();
@@ -350,7 +350,7 @@ pub fn toggle_mark<D: Document>(
     range: Range<usize>,
     mark: Mark,
 ) -> Result<Edit, DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     check_range(&range, body.editable_len())?;
     let runs = body.character_runs(range);
     if runs.is_empty() {
@@ -371,7 +371,7 @@ pub fn clear_marks<D: Document>(
     document: &mut D,
     range: Range<usize>,
 ) -> Result<Edit, DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     check_range(&range, body.editable_len())?;
     let mut changed = false;
     for run in body.character_runs(range) {
@@ -475,29 +475,38 @@ pub fn title_delete_spans<D: Document>(
     Ok(finish(document, true))
 }
 
-pub fn set_meta<D: Document>(
+/// Writes the field, one commit and one undo step. A value the note
+/// already reads as writes nothing, compared as the field's typed value:
+/// a flag never set reads `false`, so unpinning a note never pinned is
+/// no edit, and clearing a colour twice is one edit.
+pub fn write_field<D: Document>(
     document: &mut D,
-    key: MetaKey,
-    value: MetaValue,
+    write: FieldWrite,
 ) -> Result<Edit, DocumentError> {
-    if document.meta(key).as_ref() == Some(&value) {
+    if reads_as(document, &write)? {
         return Ok(Edit::unchanged());
     }
-    document.set_meta(key, value)?;
+    document.write_field(write)?;
     Ok(finish(document, true))
 }
 
-/// Takes the register off the note. A register that is already absent
-/// writes nothing, so clearing twice is one edit and one undo step.
-pub fn clear_meta<D: Document>(
-    document: &mut D,
-    key: MetaKey,
-) -> Result<Edit, DocumentError> {
-    if document.meta(key).is_none() {
-        return Ok(Edit::unchanged());
-    }
-    document.remove_meta(key)?;
-    Ok(finish(document, true))
+/// Whether the note's field already reads as `write` would leave it.
+pub(crate) fn reads_as<D: Document>(
+    document: &D,
+    write: &FieldWrite,
+) -> Result<bool, BrokenNote> {
+    Ok(match write {
+        FieldWrite::Pinned(on) => document.pinned()? == *on,
+        FieldWrite::Archived(on) => document.archived()? == *on,
+        FieldWrite::ShowCheckboxes(on) => document.show_checkboxes()? == *on,
+        FieldWrite::Colour(colour) => document.colour() == *colour,
+        FieldWrite::Rank(rank) => document.rank()? == *rank,
+        FieldWrite::CreatedAt(at) => document.created_at()? == *at,
+        FieldWrite::TrashedAt(at) => document.trashed_at()? == *at,
+        FieldWrite::Copy(origin) => {
+            document.copy_origin()?.as_ref() == Some(origin)
+        }
+    })
 }
 
 pub fn add_label<D: Document>(
@@ -561,16 +570,12 @@ pub fn strip_labels<D: Document>(
 /// step it is, if anyone's.
 pub fn write_trash_stamp<D: Document>(
     document: &mut D,
-    stamp: Option<MetaValue>,
+    stamp: Option<Timestamp>,
 ) -> Result<bool, DocumentError> {
-    let key = MetaKey::TrashedAt;
-    if document.meta(key) == stamp {
+    if document.trashed_at()? == stamp {
         return Ok(false);
     }
-    match stamp {
-        Some(value) => document.set_meta(key, value)?,
-        None => document.remove_meta(key)?,
-    }
+    document.write_field(FieldWrite::TrashedAt(stamp))?;
     Ok(true)
 }
 

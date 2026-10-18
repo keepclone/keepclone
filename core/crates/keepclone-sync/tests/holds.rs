@@ -5,8 +5,12 @@ mod support;
 
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_envelope::seal_record;
-use keepclone_document::{MapRecord, MapValue, SyncSurface};
-use keepclone_sync::{HoldReason, RecordType, RowKind, error_types};
+use keepclone_document::{
+    Document as _, LoroDocument, MapRecord, MapValue, SyncSurface,
+};
+use keepclone_sync::{
+    HoldReason, RecordType, RowKind, error_types, new_random_id,
+};
 use support::*;
 
 struct Account {
@@ -320,4 +324,89 @@ fn no_report_carries_a_byte_of_a_row() {
         assert!(!report.contains(&data[..16]));
     }
     assert!(!report.contains("\"enc\""));
+}
+
+// ---- a note that breaks its types (ADR-0039) ----------------------------
+
+const DAY_SECONDS: i64 = 24 * 60 * 60;
+
+/// A note's history written as no note of this build writes one: a
+/// blank document typed into, so it holds no rank and no creation date.
+/// No API here writes a field of the wrong type, so a missing one is the
+/// break a row can carry.
+fn a_note_without_its_fields(peer: u64) -> LoroDocument {
+    let mut broken = LoroDocument::blank(peer);
+    broken.insert_text(0, "milk").unwrap();
+    broken.commit();
+    broken
+}
+
+#[test]
+fn a_pulled_note_that_breaks_its_types_is_held_and_never_stored() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let id = new_random_id().unwrap();
+    let mut broken = a_note_without_its_fields(ANOTHER_DEVICE);
+    let nothing = SyncSurface::version(&LoroDocument::blank(ANOTHER_DEVICE));
+    let first = SyncSurface::export_delta(&broken, &nothing).unwrap();
+    let seen = SyncSurface::version(&broken);
+    broken.insert_text(4, " eggs").unwrap();
+    broken.commit();
+    let second = SyncSurface::export_delta(&broken, &seen).unwrap();
+    for row in [first, second] {
+        let sealed = sealed_row(&account.keyring, &id, RecordType::Note, &row);
+        account.server.inject(&id, "delta", &sealed);
+    }
+
+    laptop.pass();
+
+    let held = laptop.status().quarantined;
+    let reasons: Vec<&str> =
+        held.iter().map(|row| row.error_type.as_str()).collect();
+    assert_eq!(
+        reasons,
+        [
+            error_types::MALFORMED_PAYLOAD,
+            error_types::BEHIND_A_HELD_VERSION
+        ]
+    );
+    assert!(held.iter().all(|row| row.record_id == id));
+    assert_eq!(held[0].record_type, Some(RecordType::Note));
+    assert!(laptop.note_ids().is_empty(), "no note was stored");
+}
+
+/// A checkpoint cut after the history the laptop holds, of a note that
+/// breaks its types: the laptop is behind the horizon, owes an edit, and
+/// would fork. The checkpoint is held instead, before any copy is made,
+/// and the note stays as the laptop holds it.
+#[test]
+fn a_broken_checkpoint_of_a_note_behind_the_horizon_is_held_and_forks_nothing()
+{
+    let account = Account::new();
+    let mut laptop = account.device();
+    let id = laptop.create_note("list");
+    laptop.settle();
+    laptop.type_into(&id, " bread");
+    account.server.answer_pushes_with(Some(503));
+    laptop.settle();
+    account.server.answer_pushes_with(None);
+    let mut broken = a_note_without_its_fields(ANOTHER_DEVICE);
+    broken.stamp_commits_at(laptop.seconds() + 100 * DAY_SECONDS);
+    broken.insert_text(0, "new ").unwrap();
+    broken.commit();
+    let horizon = laptop.seconds() + 50 * DAY_SECONDS;
+    let checkpoint =
+        SyncSurface::export_checkpoint_at(&broken, horizon).unwrap();
+    let sealed =
+        sealed_row(&account.keyring, &id, RecordType::Note, &checkpoint);
+    account.server.inject(&id, "checkpoint", &sealed);
+
+    laptop.pass();
+
+    let held = laptop.status().quarantined;
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].error_type, error_types::MALFORMED_PAYLOAD);
+    assert!(laptop.engine.fork_notices().unwrap().is_empty());
+    assert_eq!(laptop.note_ids(), std::slice::from_ref(&id));
+    assert_eq!(laptop.note_text(&id), "list bread");
 }

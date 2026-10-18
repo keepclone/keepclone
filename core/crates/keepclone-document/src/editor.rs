@@ -49,17 +49,16 @@ pub use content::write_content;
 pub use lines::{delete_forward, join_with_previous, set_heading, split_line};
 pub use text::{
     TITLE_LIMIT, TitleInsertion, add_attachment, add_label, clear_marks,
-    clear_meta, delete_spans, delete_text, insert_text, remove_attachment,
-    remove_label, remove_labels, set_meta, strip_labels, title_delete,
-    title_delete_spans, title_insert, title_insertion, toggle_mark,
-    write_trash_stamp,
+    delete_spans, delete_text, insert_text, remove_attachment, remove_label,
+    remove_labels, strip_labels, title_delete, title_delete_spans,
+    title_insert, title_insertion, toggle_mark, write_field, write_trash_stamp,
 };
 
 use std::ops::Range;
 
 use crate::document::{Document, DocumentError, LineWrite};
 use crate::model::{
-    Key, Line, LineAttribute, Mark, Marks, MetaKey, MetaValue, Order, RichText,
+    BrokenNote, Key, Line, LineAttribute, Mark, Marks, Order, RichText,
 };
 
 /// What an operation did, for the session and the shell.
@@ -113,7 +112,10 @@ pub(crate) struct Body {
 }
 
 impl Body {
-    pub fn read<D: Document>(document: &D) -> Self {
+    /// # Errors
+    ///
+    /// [`BrokenNote`] when the note's `show_checkboxes` breaks its type.
+    pub fn read<D: Document>(document: &D) -> Result<Self, BrokenNote> {
         let lines = document.lines();
         let mut starts = Vec::with_capacity(lines.len());
         let mut at = 0;
@@ -121,20 +123,20 @@ impl Body {
             starts.push(at);
             at += line.text.len() + 1;
         }
-        let shows = Self::shows_checkboxes(document);
+        let shows = document.show_checkboxes()?;
         let order = if shows {
             Order::of(&lines)
         } else {
             Order::default()
         };
         let text_order = (0..lines.len()).collect();
-        Self {
+        Ok(Self {
             lines,
             starts,
             shows,
             order,
             text_order,
-        }
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -221,10 +223,6 @@ impl Body {
             start = end + 1;
         }
         runs
-    }
-
-    pub fn shows_checkboxes<D: Document>(document: &D) -> bool {
-        document.meta(MetaKey::ShowCheckboxes) == Some(MetaValue::Bool(true))
     }
 
     /// Every line's text index, in the order the checklist reads them;
@@ -336,7 +334,7 @@ fn check_range(range: &Range<usize>, len: usize) -> Result<(), DocumentError> {
 /// line, which while checkboxes show also takes a key, a parent and a
 /// rank. Validate first.
 fn writable<D: Document>(document: &mut D) -> Result<Body, DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     if !body.is_empty() {
         return Ok(body);
     }
@@ -346,7 +344,7 @@ fn writable<D: Document>(document: &mut D) -> Result<Body, DocumentError> {
         mint_key(document, 0)?;
         place_line(document, 0, None, &rank)?;
     }
-    Ok(Body::read(document))
+    Ok(Body::read(document)?)
 }
 
 /// Gives `line` the key minted from its `\n`, and says which key.
@@ -399,7 +397,7 @@ fn give_attributes<D: Document>(
     line: usize,
     wanted: &Line,
 ) -> Result<bool, DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     let writes = attribute_writes(line, body.line(line)?, wanted);
     document.write_line_attributes(&writes)?;
     Ok(!writes.is_empty())
@@ -428,7 +426,7 @@ fn insert_pieces<D: Document>(
     at: usize,
     pieces: &[(String, Marks)],
 ) -> Result<(), DocumentError> {
-    let inherited = Body::read(document).marks_before(at);
+    let inherited = Body::read(document)?.marks_before(at);
     write_pieces(document, at, pieces, inherited)
 }
 
@@ -471,7 +469,7 @@ fn insert_lines<D: Document>(
     before: usize,
     lines: &[Line],
 ) -> Result<(), DocumentError> {
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     let at = if before < body.lines.len() {
         body.start(before)
     } else {
@@ -529,7 +527,7 @@ fn delete_lines<D: Document>(
     if sorted.is_empty() {
         return Ok(());
     }
-    let body = Body::read(document);
+    let body = Body::read(document)?;
     for line in sorted.into_iter().rev() {
         body.line(line)?;
         document.delete_text(body.start(line)..body.end(line) + 1)?;

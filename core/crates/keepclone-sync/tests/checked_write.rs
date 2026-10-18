@@ -6,7 +6,7 @@
 mod support;
 
 use keepclone_crypto::keyring::Keyring;
-use keepclone_document::{Document, LoroDocument, MetaKey, MetaValue};
+use keepclone_document::{Document, FieldWrite, LoroDocument, Rank};
 use keepclone_sync::{Edited, SyncError};
 use support::*;
 
@@ -28,12 +28,12 @@ fn a_check_reads_the_row_the_transaction_writes() {
         .checked_write(|checked| {
             let held = checked.holds_note(&id)?;
             let note = checked.note(&id)?.unwrap();
-            let stamp = checked.note_meta(&id, MetaKey::TrashedAt)?;
+            let stamp = checked.read_note(&id, |note| note.trashed_at())?;
             Ok::<_, SyncError>((held, note.plaintext(), stamp))
         })
         .unwrap();
 
-    assert_eq!(read, (true, "milk".to_owned(), Some(None)));
+    assert_eq!(read, (true, "milk".to_owned(), Some(Ok(None))));
 }
 
 #[test]
@@ -41,9 +41,10 @@ fn a_write_the_closure_refuses_after_is_rolled_back() {
     let mut device = a_device();
     let first = device.create_note("one");
     let second = device.create_note("two");
+    let before = device.note(&first).rank;
     let ranked = |note: &mut LoroDocument, rank: &str| {
-        note.set_meta(MetaKey::Rank, MetaValue::Text(rank.to_owned()))
-            .unwrap();
+        let rank = Rank::parse(rank).unwrap();
+        note.write_field(FieldWrite::Rank(rank)).unwrap();
         note.commit();
     };
 
@@ -56,7 +57,7 @@ fn a_write_the_closure_refuses_after_is_rolled_back() {
     });
 
     assert!(matches!(refused, Err(SyncError::UnreadableResponse)));
-    assert_eq!(device.note(&first).meta.get(&MetaKey::Rank), None);
+    assert_eq!(device.note(&first).rank, before);
 }
 
 #[test]
@@ -71,7 +72,7 @@ fn a_deleted_note_is_one_the_check_does_not_hold() {
             Ok::<_, SyncError>((
                 checked.holds_note(&id)?,
                 checked.note(&id)?,
-                checked.note_meta(&id, MetaKey::TrashedAt)?,
+                checked.read_note(&id, |note| note.trashed_at())?,
             ))
         })
         .unwrap();

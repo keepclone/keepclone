@@ -618,6 +618,12 @@ fn import(
     if outcome.pending && !outcome.applied {
         return Ok(Imported::Waiting { applied: false });
     }
+    // A note whose fields the row leaves breaking their types is a bug
+    // on the device that wrote it, and is held as a row that does not
+    // read: the stored note stays as it was (ADR-0039, ADR-0024).
+    if document.breaks_its_types() {
+        return held(error_types::MALFORMED_PAYLOAD, record_type);
+    }
     let mut record = existing.unwrap_or_else(|| {
         RecordRow::new(arriving.record_id, record_type.wire_name())
     });

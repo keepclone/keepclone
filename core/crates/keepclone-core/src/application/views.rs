@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use keepclone_document::{MetaKey, MetaValue, Note};
+use keepclone_document::{Note, Rank};
 
 use super::cards::KeptCopies;
 use super::messages::{Card, ViewFilter, ViewSort};
@@ -225,25 +225,25 @@ fn narrow(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
 }
 
-/// Where a note's registers say it stands, read once so an order
-/// compares values rather than re-reading the note per comparison.
+/// Where a note's fields say it stands, read once so an order compares
+/// values rather than re-reading the note per comparison.
 pub(super) struct Standing {
     pub pinned: bool,
     pub archived: bool,
     /// When the note was trashed, in Unix seconds (ADR-0013); `None` on
     /// a note that is not in the trash.
     pub trashed_at: Option<i64>,
-    /// ADR-0015's rank string, the manual order's axis.
-    pub rank: Option<String>,
+    /// ADR-0015's rank, the manual order's axis.
+    pub rank: Rank,
 }
 
 impl Standing {
     pub fn of(note: &Note) -> Self {
         Self {
-            pinned: flag(note, MetaKey::Pinned),
-            archived: flag(note, MetaKey::Archived),
-            trashed_at: integer(note, MetaKey::TrashedAt),
-            rank: text(note, MetaKey::Rank).map(str::to_owned),
+            pinned: note.pinned,
+            archived: note.archived,
+            trashed_at: note.trashed_at,
+            rank: note.rank.clone(),
         }
     }
 }
@@ -317,9 +317,8 @@ pub(super) struct OrderKey {
 /// Every note in one view carries the same variant.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Axis {
-    /// ADR-0015's rank string. A note carrying none stands before one
-    /// that does, which is where a note nobody has placed belongs.
-    Rank(Option<String>),
+    /// ADR-0015's rank.
+    Rank(Rank),
     Time(i64),
     TimeDescending(std::cmp::Reverse<i64>),
     Folded(String),
@@ -335,7 +334,7 @@ pub(super) fn order_key(
     filter: &ViewFilter,
 ) -> OrderKey {
     let updated_at = note.updated_at.unwrap_or(0);
-    let created_at = integer(note, MetaKey::CreatedAt).unwrap_or(0);
+    let created_at = note.created_at;
     // The untitled bucket and the newest-first tail are the title
     // order's alone; the other three compare their axis and then the id.
     let (axis, untitled, newest_first) = match sort {
@@ -394,22 +393,4 @@ fn leads(pinned: bool, archived: bool, filter: &ViewFilter) -> bool {
 /// notes and draws no such heading.
 fn in_the_archive_section(archived: bool, filter: &ViewFilter) -> bool {
     archived && matches!(filter, ViewFilter::Label { .. })
-}
-
-fn flag(note: &Note, key: MetaKey) -> bool {
-    matches!(note.meta.get(&key), Some(MetaValue::Bool(true)))
-}
-
-fn integer(note: &Note, key: MetaKey) -> Option<i64> {
-    match note.meta.get(&key) {
-        Some(MetaValue::Integer(number)) => Some(*number),
-        _ => None,
-    }
-}
-
-pub(super) fn text(note: &Note, key: MetaKey) -> Option<&str> {
-    match note.meta.get(&key) {
-        Some(MetaValue::Text(text)) => Some(text),
-        _ => None,
-    }
 }

@@ -28,7 +28,11 @@ fn exchange(one: &mut LoroDocument, other: &mut LoroDocument) {
     let to_one = other.export_delta(&one.version()).unwrap();
     other.import(&to_other).unwrap();
     one.import(&to_one).unwrap();
-    assert_eq!(one.note(), other.note(), "the two documents differ");
+    assert_eq!(
+        one.note().unwrap(),
+        other.note().unwrap(),
+        "the two documents differ"
+    );
 }
 
 // ---- through the document: every attribute -----------------------------
@@ -251,7 +255,7 @@ fn untick_all_after_a_return_beside_a_ticked_line_leaves_no_tick() {
 #[test]
 fn unticking_the_ticked_line_after_a_return_beside_it_leaves_no_tick() {
     assert_unticking_leaves_no_tick(|device| {
-        let lines = device.note().lines;
+        let lines = device.note().unwrap().lines;
         let ticked = the_line_reading(&lines, &LineAttribute::Checked(true));
         device.set_checked(ticked, false).unwrap();
     });

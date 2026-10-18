@@ -59,7 +59,7 @@ impl OpenNote {
         device: &mut Device<P>,
         text: &str,
     ) {
-        let end = self.live.note().plaintext().chars().count();
+        let end = self.live.note().unwrap().plaintext().chars().count();
         self.live.stamp_commits_at(device.seconds());
         self.live.insert_text(end, text).unwrap();
         self.live.commit();

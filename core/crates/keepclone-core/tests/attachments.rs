@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 
 use keepclone_crypto::blob_envelope::is_address;
 use keepclone_crypto::keyring::Keyring;
-use keepclone_document::{Document, LoroDocument, MetaKey, MetaValue};
+use keepclone_document::{Document, FieldWrite, LoroDocument, Rank};
 use keepclone_storage::rusqlite::{Connection, params};
 use keepclone_sync::wire::DEFAULT_MAX_BLOB_BYTES;
 use keepclone_sync::{Method, RecordType};
@@ -475,7 +475,9 @@ fn an_address(fill: char) -> String {
 /// no command here can make, since a picture reaches a note only with its
 /// bytes.
 fn a_note_naming(hashes: &[&str], trashed: bool) -> Vec<u8> {
-    let mut note = LoroDocument::new(9, 1_700_000_000);
+    let mut note =
+        LoroDocument::new(9, 1_700_000_000, Rank::between(None, None).unwrap())
+            .unwrap();
     note.insert_title(0, "named").unwrap();
     for hash in hashes {
         let entry = keepclone_document::AttachmentRef {
@@ -487,8 +489,8 @@ fn a_note_naming(hashes: &[&str], trashed: bool) -> Vec<u8> {
         note.add_attachment(&entry).unwrap();
     }
     if trashed {
-        let stamp = MetaValue::Integer(1_700_000_000);
-        note.set_meta(MetaKey::TrashedAt, stamp).unwrap();
+        let stamp = FieldWrite::TrashedAt(Some(1_700_000_000));
+        note.write_field(stamp).unwrap();
     }
     note.commit();
     note.export_local().unwrap()
@@ -553,7 +555,7 @@ fn walked_answers(
         .collect();
     let refused = notes
         .iter()
-        .filter(|listing| !listing.note.meta.contains_key(&MetaKey::TrashedAt))
+        .filter(|listing| listing.note.trashed_at.is_none())
         .map(|listing| {
             let count = hashes(&listing.note)
                 .iter()

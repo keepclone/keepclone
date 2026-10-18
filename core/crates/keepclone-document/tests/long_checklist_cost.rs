@@ -24,7 +24,7 @@
 use std::time::{Duration, Instant};
 
 use keepclone_document::{
-    Document, LineAttribute, LineWrite, LoroDocument, editor,
+    Document, LineAttribute, LineWrite, LoroDocument, Rank, editor,
 };
 
 const PEER: u64 = 7;
@@ -50,7 +50,12 @@ fn checklist(
     ticked: impl Fn(usize) -> bool,
     reversed: bool,
 ) -> Vec<u8> {
-    let mut document = LoroDocument::new(PEER, 1_700_000_000);
+    let mut document = LoroDocument::new(
+        PEER,
+        1_700_000_000,
+        Rank::between(None, None).unwrap(),
+    )
+    .unwrap();
     document.insert_text(0, &texts(lines).join("\n")).unwrap();
     document.commit();
     editor::show_checkboxes(&mut document).unwrap();
@@ -74,7 +79,12 @@ fn checklist(
 
 /// A note of one line, `item`, with checkboxes shown or not.
 fn one_line(shows_checkboxes: bool) -> Vec<u8> {
-    let mut document = LoroDocument::new(PEER, 1_700_000_000);
+    let mut document = LoroDocument::new(
+        PEER,
+        1_700_000_000,
+        Rank::between(None, None).unwrap(),
+    )
+    .unwrap();
     document.insert_text(0, "item").unwrap();
     document.commit();
     if shows_checkboxes {

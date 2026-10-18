@@ -28,7 +28,8 @@ use keepclone_crypto::blob_envelope::{open_blob, seal_blob};
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_envelope::RecordSealError;
 use keepclone_document::{
-    Document, LoroDocument, mark_as_copy, rank_before_all, rewrite_attachments,
+    CopyCause, CopyOrigin, Document, LoroDocument, Rank, mark_as_copy,
+    rewrite_attachments,
 };
 use keepclone_storage::rusqlite::Connection;
 
@@ -42,19 +43,25 @@ use crate::note_index::{self, Walker};
 use crate::status::error_types;
 use crate::store::{self, NoticeRow, RecordRow};
 
-/// The cause a copy made behind the horizon carries in `copy_cause`.
-pub const HORIZON_CAUSE: &str = "horizon";
+/// The cause a notice of a copy made behind the horizon names: the one
+/// the copy itself stores.
+pub const HORIZON_CAUSE: &str = CopyCause::Horizon.name();
 
-/// The cause a copy of a note deleted for good elsewhere carries in
-/// `copy_cause`: the old client's name for it (ADR-0013).
-pub const DELETED_ELSEWHERE_CAUSE: &str = "deleted_elsewhere";
+/// The cause a notice of a copy of a note deleted for good elsewhere
+/// names: the old client's name for it (ADR-0013), the one the copy
+/// itself stores.
+pub const DELETED_ELSEWHERE_CAUSE: &str = CopyCause::DeletedElsewhere.name();
 
 /// Forks `note` on its checkpoint `arriving`, all in the caller's
 /// transaction: a copy of what this device owes, the note's rows dropped,
 /// the note reset to the checkpoint and its rows fetched again, the copy
 /// queued, a notice. A note owing nothing loses nothing to the reset, so
-/// it gets no copy. `None` once forked; a checkpoint that does not open
-/// even into a blank note is held instead.
+/// it gets no copy. `None` once forked.
+///
+/// **A checkpoint the note cannot be reset to is held**, before any copy
+/// is made: one that does not open even into a blank note, and one that
+/// opens into a note whose fields break their types (ADR-0039). The
+/// note stays as this device holds it.
 pub(crate) fn behind_horizon(
     db: &Connection,
     device: Device<'_>,
@@ -63,7 +70,7 @@ pub(crate) fn behind_horizon(
     now_millis: i64,
 ) -> Result<Option<Unapplied>, SyncError> {
     let mut reset = LoroDocument::blank(device.peer);
-    if reset.import(arriving.document).is_err() {
+    if reset.import(arriving.document).is_err() || reset.check().is_err() {
         let reason = error_types::MALFORMED_PAYLOAD;
         return unapplied(reason, Some(arriving.record_type));
     }
@@ -72,7 +79,7 @@ pub(crate) fn behind_horizon(
             document: device.note_rows.note(device.peer, &note.document)?,
             note_id: &note.record_id,
             record_type: &note.record_type,
-            cause: HORIZON_CAUSE,
+            cause: CopyCause::Horizon,
             sealed_again: reset.attachment_hashes(),
         };
         keep_as_copy(db, device, kept, now_millis)?;
@@ -123,7 +130,7 @@ pub(crate) fn deleted_elsewhere(
         return Ok(());
     }
     let held = device.note_rows.note(device.peer, &note.document)?;
-    if held.is_trashed() {
+    if held.is_trashed()? {
         return Ok(());
     }
     let state = held.export_checkpoint()?;
@@ -133,7 +140,7 @@ pub(crate) fn deleted_elsewhere(
         document,
         note_id: &note.record_id,
         record_type: &note.record_type,
-        cause: DELETED_ELSEWHERE_CAUSE,
+        cause: CopyCause::DeletedElsewhere,
     };
     keep_as_copy(db, device, kept, now_millis)
 }
@@ -163,7 +170,7 @@ struct Kept<'a> {
     document: LoroDocument,
     note_id: &'a str,
     record_type: &'a str,
-    cause: &'static str,
+    cause: CopyCause,
     sealed_again: Vec<String>,
 }
 
@@ -184,7 +191,11 @@ fn keep_as_copy(
     let keyring = device.keyring;
     reseal_shared_pictures(db, keyring, &mut copy, sealed_again, now_millis)?;
     let rank = rank_above_every_note(db, device)?;
-    mark_as_copy(&mut copy, kept.note_id, kept.cause, rank)?;
+    let origin = CopyOrigin {
+        of: kept.note_id.to_owned(),
+        cause: kept.cause,
+    };
+    mark_as_copy(&mut copy, origin, rank)?;
     let copy_id = new_random_id().map_err(RecordSealError::Random)?;
     let row = RecordRow {
         document: copy.export_local()?,
@@ -198,7 +209,7 @@ fn keep_as_copy(
         &NoticeRow {
             copy_id,
             note_id: kept.note_id.to_owned(),
-            cause: kept.cause.to_owned(),
+            cause: kept.cause.name().to_owned(),
         },
     )
 }
@@ -276,9 +287,9 @@ fn resealed(
     Ok(seal_blob(keyring, &plaintext).ok())
 }
 
-/// A rank sorting before every note's (ADR-0015). `None` when the lowest
-/// is a rank this build cannot insert before: the copy then keeps the
-/// note's own rank and stands beside it.
+/// A rank sorting before every note's (ADR-0015). Every note holds a
+/// rank one can be minted against, so this never fails on a rank; the
+/// error, were it reached, is passed on.
 ///
 /// Every closed note's rank is read from the device's index; a note a
 /// shell holds open is decoded from its row, and no kept copy is read
@@ -286,7 +297,7 @@ fn resealed(
 fn rank_above_every_note(
     db: &Connection,
     device: Device<'_>,
-) -> Result<Option<String>, SyncError> {
+) -> Result<Rank, SyncError> {
     let walker = Walker {
         peer: device.peer,
         rows: device.note_rows,
@@ -297,12 +308,12 @@ fn rank_above_every_note(
     let mut ranks = Vec::new();
     for held in note_index::notes(db, walker)? {
         let rank = match held.note {
-            Some(note) => note.rank(),
+            Some(note) => Some(note.rank),
             None => open_rank(db, device, &held.note_id)?,
         };
         ranks.extend(rank);
     }
-    Ok(rank_before_all(ranks.iter().map(String::as_str)).ok())
+    Rank::before_all(&ranks).map_err(unreadable_rank)
 }
 
 /// The rank of a note a shell holds open, decoded from its row.
@@ -310,10 +321,18 @@ fn open_rank(
     db: &Connection,
     device: Device<'_>,
     note_id: &str,
-) -> Result<Option<String>, SyncError> {
+) -> Result<Option<Rank>, SyncError> {
     let Some(row) = store::record(db, note_id)? else {
         return Ok(None);
     };
     let note = device.note_rows.note(device.peer, &row.document)?;
-    Ok(note.rank())
+    Ok(Some(note.rank()?))
+}
+
+/// A rank nothing can be minted before, which no stored note holds: a
+/// local record that does not read.
+fn unreadable_rank(error: keepclone_document::RankError) -> SyncError {
+    SyncError::LocalDocument(keepclone_document::DocumentError::Refused(
+        error.to_string(),
+    ))
 }

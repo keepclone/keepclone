@@ -11,10 +11,11 @@ mod support;
 mod unreadable_note;
 
 use keepclone_core::account_api::PassOutcome;
+use keepclone_core::document_api::FieldWrite;
 use keepclone_core::document_api::Heading;
 use keepclone_core::{
-    Account, AccountError, LabelEntry, LabelPurge, MetaKey, MetaValue,
-    NoteOperation, ServerConfig, Storage,
+    Account, AccountError, LabelEntry, LabelPurge, NoteOperation, ServerConfig,
+    Storage,
 };
 use keepclone_crypto::keyring::Keyring;
 use support::{
@@ -328,13 +329,11 @@ fn a_new_note_is_first_in_rank_and_created_now() {
     let older = laptop.create_note().unwrap();
     let newer = laptop.create_note().unwrap();
 
-    let rank = |shell: &mut Shell, id: &str| {
-        shell.note(id).unwrap().meta[&keepclone_core::MetaKey::Rank].clone()
-    };
+    let rank = |shell: &mut Shell, id: &str| shell.note(id).unwrap().rank;
     let (older_rank, newer_rank) =
         (rank(&mut laptop, &older), rank(&mut laptop, &newer));
 
-    assert!(format!("{newer_rank:?}") < format!("{older_rank:?}"));
+    assert!(newer_rank < older_rank);
     let heading = NoteOperation::SetHeading {
         line: 0,
         heading: Heading::One,
@@ -516,20 +515,14 @@ fn a_pin_after_a_reset_that_would_not_reopen_lands_on_the_reset_note() {
     let _ = scene.pass();
     scene.rows.heal_note(&failing);
 
-    let pinned = Some(MetaValue::Bool(true));
-    scene
-        .laptop
-        .set_note_meta(&failing, MetaKey::Pinned, pinned)
-        .unwrap();
+    let pinned = FieldWrite::Pinned(true);
+    scene.laptop.write_note_field(&failing, pinned).unwrap();
 
     pass(&mut scene.laptop);
     scene.phone.pass();
     let there = scene.phone.note(&failing);
     assert_eq!(there.plaintext(), "list milk eggs");
-    assert_eq!(
-        there.meta.get(&MetaKey::Pinned),
-        Some(&MetaValue::Bool(true))
-    );
+    assert!(there.pinned);
 }
 
 /// Opening the note while its row still does not read is refused, and
@@ -682,12 +675,10 @@ fn a_missed_pull_reaches_the_session_after_a_write_of_nothing() {
     let mut laptop = fixture.shell_over(database.path());
     let rows = StoredRows::open(database.path());
     let mut phone = fixture.shell();
-    let yellow = || Some(MetaValue::Text("#FFD54F".to_owned()));
+    let yellow = || FieldWrite::Colour(Some("#FFD54F".to_owned()));
     let id = laptop.create_note().unwrap();
     type_text(&mut laptop, &id, 0, "milk");
-    laptop
-        .set_note_meta(&id, MetaKey::Colour, yellow())
-        .unwrap();
+    laptop.write_note_field(&id, yellow()).unwrap();
     laptop.close_note(&id).unwrap();
     pass(&mut laptop);
     pass(&mut phone);
@@ -700,9 +691,7 @@ fn a_missed_pull_reaches_the_session_after_a_write_of_nothing() {
         "{refused:?}"
     );
     rows.heal_note(&id);
-    laptop
-        .set_note_meta(&id, MetaKey::Colour, yellow())
-        .unwrap();
+    laptop.write_note_field(&id, yellow()).unwrap();
 
     pass(&mut laptop);
 

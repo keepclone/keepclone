@@ -10,11 +10,12 @@
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
+use keepclone_core::Application;
 use keepclone_core::application::{
     Command, CoreEvent, Failure, NoteRefusal, Origin, Reply, ViewFilter,
     ViewSort,
 };
-use keepclone_core::{Application, MetaKey};
+use keepclone_core::document_api::FieldWrite;
 use keepclone_storage::rusqlite::Connection;
 use two_devices::{
     CADENCE, DAY, Shell, TwoDevices, create_note, ids, open_view, pass, send,
@@ -116,7 +117,7 @@ fn a_note_with_an_unread_change_stays_and_is_named_and_the_others_go() {
     sync(&mut phone);
     pass(&mut newer);
     newer
-        .set_note_meta(&unread, MetaKey::TrashedAt, None)
+        .write_note_field(&unread, FieldWrite::TrashedAt(None))
         .unwrap();
     devices.clock.advance(CADENCE);
     pass(&mut newer);

@@ -7,5 +7,5 @@ delete_text 0..5
 insert_text 15 "milk\n"
 set_mark 15..19 Bold true
 set_line_attribute 0 Placement { parent: None, rank: None }
-set_meta ShowCheckboxes Bool(false)
+write_field ShowCheckboxes(false)
 commit

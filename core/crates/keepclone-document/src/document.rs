@@ -14,13 +14,14 @@
 //! unless an undo group is open, which is what lets an operation made of
 //! several primitives, or a run of typing, come back as one.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::model::{
-    Anchor, AttachmentRef, Key, Line, LineAttribute, Mark, MetaKey, MetaValue,
-    Note, Timestamp,
+    Anchor, AttachmentRef, BrokenNote, CopyOrigin, FieldWrite, Key, Line,
+    LineAttribute, Mark, Note, Timestamp,
 };
+use crate::rank::Rank;
 
 /// What can go wrong between an operation and the document.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -61,6 +62,11 @@ pub enum DocumentError {
     /// message is for a person; a caller has nothing to branch on.
     #[error("the document refused the write: {0}")]
     Refused(String),
+    /// A field of the note breaks its type: a bug wherever the note
+    /// came from, since every note this core writes keeps them and a
+    /// pulled one that breaks them is held before it is stored.
+    #[error(transparent)]
+    Broken(#[from] BrokenNote),
 }
 
 /// What an import did with the bytes it was given.
@@ -138,8 +144,6 @@ pub trait Document {
     /// other body ends in the `\n` of its last line.
     fn lines(&self) -> Vec<Line>;
 
-    fn meta(&self, key: MetaKey) -> Option<MetaValue>;
-
     fn labels(&self) -> BTreeSet<String>;
 
     fn attachments(&self) -> Vec<AttachmentRef>;
@@ -147,21 +151,77 @@ pub trait Document {
     /// The newest change's timestamp, `None` on a note never written.
     fn updated_at(&self) -> Option<Timestamp>;
 
+    // ---- the fields, one read each -----------------------------------
+    //
+    // A field read alone costs that field, so a hot path — the trash
+    // stamp before a keystroke, a neighbour's rank — builds no note. Each
+    // answers [`BrokenNote`] for a stored value that breaks the field's
+    // rule (ADR-0039): it is never read as a default.
+
+    /// `false` when the note was never pinned.
+    fn pinned(&self) -> Result<bool, BrokenNote>;
+
+    /// `false` when the note was never archived.
+    fn archived(&self) -> Result<bool, BrokenNote>;
+
+    /// `false` when checkboxes were never shown.
+    fn show_checkboxes(&self) -> Result<bool, BrokenNote>;
+
+    /// Any text a device wrote, verbatim; `None` for Default, and for a
+    /// stored value that is not text. Never broken (ADR-0033 r5).
+    fn colour(&self) -> Option<String>;
+
+    /// Every note has one (ADR-0015); a note without is broken.
+    fn rank(&self) -> Result<Rank, BrokenNote>;
+
+    /// Every note has one; a note without is broken.
+    fn created_at(&self) -> Result<Timestamp, BrokenNote>;
+
+    /// `None` while the note is not in the trash.
+    fn trashed_at(&self) -> Result<Option<Timestamp>, BrokenNote>;
+
+    /// `None` for a note that is no copy.
+    fn copy_origin(&self) -> Result<Option<CopyOrigin>, BrokenNote>;
+
     /// The whole note at once, assembled from the reads above.
-    fn note(&self) -> Note {
-        let meta: BTreeMap<MetaKey, MetaValue> = MetaKey::ALL
-            .iter()
-            .filter_map(|key| self.meta(*key).map(|value| (*key, value)))
-            .collect();
-        Note {
+    ///
+    /// # Errors
+    ///
+    /// The first [`BrokenNote`] a field read answers.
+    fn note(&self) -> Result<Note, BrokenNote> {
+        Ok(Note {
             title: self.title(),
-            meta,
+            pinned: self.pinned()?,
+            archived: self.archived()?,
+            show_checkboxes: self.show_checkboxes()?,
+            colour: self.colour(),
+            rank: self.rank()?,
+            created_at: self.created_at()?,
+            trashed_at: self.trashed_at()?,
+            copy: self.copy_origin()?,
             labels: self.labels(),
             attachments: self.attachments(),
             lines: self.lines(),
             newline_keys: self.newline_keys(),
             updated_at: self.updated_at(),
-        }
+        })
+    }
+
+    /// Whether every field keeps its rule, reading no text and no set:
+    /// what a sync layer asks of a pulled note before it stores it.
+    ///
+    /// # Errors
+    ///
+    /// The first [`BrokenNote`] a field read answers.
+    fn check(&self) -> Result<(), BrokenNote> {
+        self.pinned()?;
+        self.archived()?;
+        self.show_checkboxes()?;
+        self.rank()?;
+        self.created_at()?;
+        self.trashed_at()?;
+        self.copy_origin()?;
+        Ok(())
     }
 
     /// Every attachment's hash, in the note's attachment order, as the
@@ -174,22 +234,12 @@ pub trait Document {
             .collect()
     }
 
-    /// Whether the note is in the trash: its `trashed_at` register holds
-    /// a stamp.
-    fn is_trashed(&self) -> bool {
-        matches!(self.meta(MetaKey::TrashedAt), Some(MetaValue::Integer(_)))
+    /// Whether the note is in the trash: it holds a trash stamp.
+    fn is_trashed(&self) -> Result<bool, BrokenNote> {
+        Ok(self.trashed_at()?.is_some())
     }
 
-    /// The note's rank (ADR-0015), `None` when its register holds no
-    /// text.
-    fn rank(&self) -> Option<String> {
-        match self.meta(MetaKey::Rank) {
-            Some(MetaValue::Text(rank)) => Some(rank),
-            _ => None,
-        }
-    }
-
-    // ---- title and registers -----------------------------------------
+    // ---- title and fields ---------------------------------------------
 
     /// Inserts `text` verbatim; the one-line rule is the editor's.
     fn insert_title(
@@ -203,20 +253,16 @@ pub trait Document {
         range: Range<usize>,
     ) -> Result<(), DocumentError>;
 
-    fn set_meta(
-        &mut self,
-        key: MetaKey,
-        value: MetaValue,
-    ) -> Result<(), DocumentError>;
-
-    /// Takes the register off the note, so it reads as absent again.
+    /// Writes the field, whatever it holds: a write of the value already
+    /// there is written again, so a caller that wants a repeat to write
+    /// nothing compares first ([`crate::editor::write_field`]).
     ///
-    /// A register is last-writer-wins, and clearing it is a write like
-    /// any other: a device that clears while another sets lands on one of
-    /// the two, whole. Restoring a note from the trash clears its stamp
-    /// rather than dating it (ADR-0013), and the palette's "Default"
-    /// clears the colour rather than writing one.
-    fn remove_meta(&mut self, key: MetaKey) -> Result<(), DocumentError>;
+    /// Every field is last-writer-wins, and taking one off is a write
+    /// like any other: a device that clears while another sets lands on
+    /// one of the two, whole. Restoring a note from the trash takes its
+    /// stamp off rather than dating it (ADR-0013), and the palette's
+    /// "Default" takes the colour off rather than writing one.
+    fn write_field(&mut self, write: FieldWrite) -> Result<(), DocumentError>;
 
     // ---- the two sets, add-wins (D2) ---------------------------------
 

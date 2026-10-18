@@ -7,9 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use keepclone_document::{
-    Anchor, Document, DocumentError, Edit, Heading, LoroDocument, Mark,
-    MetaKey, MetaValue, Note, RankError, Session, TextChange, Timestamp,
-    editor, rank_between,
+    Anchor, Document, DocumentError, Edit, FieldWrite, Heading, LoroDocument,
+    Mark, Note, Rank, RankError, Session, TextChange, Timestamp, editor,
 };
 use keepclone_sync::{
     CheckedWrite, Clock, Edited, HeldNote, Http, new_random_id,
@@ -122,10 +121,10 @@ pub enum NoteOperation {
     TitleDelete {
         spans: Vec<Range<usize>>,
     },
-    /// Pinned, archived, colour, rank, trashed-at: the note's registers.
-    SetMeta {
-        key: MetaKey,
-        value: MetaValue,
+    /// One of the note's fields: pinned, archived, the colour, the rank,
+    /// the trash stamp.
+    WriteField {
+        write: FieldWrite,
     },
     AddLabel {
         id: String,
@@ -195,7 +194,7 @@ impl NoteOperation {
         match self {
             Op::TitleInsert { at, text } => session.title_insert(at, &text),
             Op::TitleDelete { spans } => session.title_delete_spans(&spans),
-            Op::SetMeta { key, value } => session.set_meta(key, value),
+            Op::WriteField { write } => session.write_field(write),
             Op::AddLabel { id } => session.add_label(&id),
             Op::RemoveLabel { id } => session.remove_label(&id),
             // What the matches above ran, and Undo and Redo, which
@@ -211,15 +210,15 @@ impl NoteOperation {
 /// holds is written through its session, so undo and the anchors stay
 /// consistent, and everything else on the stored record.
 enum NoteWrite {
-    Meta {
-        key: MetaKey,
-        /// `None` clears the register.
-        value: Option<MetaValue>,
-    },
+    Field(FieldWrite),
     /// The one id given, as given: an alias stays an alias (ADR-0018).
-    AddLabel { id: String },
+    AddLabel {
+        id: String,
+    },
     /// Every id of one label, so none of them resolves it back.
-    RemoveLabels { ids: BTreeSet<String> },
+    RemoveLabels {
+        ids: BTreeSet<String>,
+    },
 }
 
 impl NoteWrite {
@@ -228,18 +227,13 @@ impl NoteWrite {
         session: &mut Session<LoroDocument>,
     ) -> Result<Edit, DocumentError> {
         match self {
-            Self::Meta {
-                key: MetaKey::TrashedAt,
-                value,
-            } => session.write_trash_stamp(value).map(|wrote| Edit {
-                changed: wrote,
-                ..Edit::default()
-            }),
-            Self::Meta {
-                key,
-                value: Some(value),
-            } => session.set_meta(key, value),
-            Self::Meta { key, value: None } => session.clear_meta(key),
+            Self::Field(FieldWrite::TrashedAt(stamp)) => {
+                session.write_trash_stamp(stamp).map(|wrote| Edit {
+                    changed: wrote,
+                    ..Edit::default()
+                })
+            }
+            Self::Field(write) => session.write_field(write),
             Self::AddLabel { id } => session.add_label(&id),
             Self::RemoveLabels { ids } => session.remove_labels(&ids),
         }
@@ -247,11 +241,7 @@ impl NoteWrite {
 
     fn on_stored(self, note: &mut LoroDocument) -> Result<Edit, DocumentError> {
         match self {
-            Self::Meta {
-                key,
-                value: Some(value),
-            } => editor::set_meta(note, key, value),
-            Self::Meta { key, value: None } => editor::clear_meta(note, key),
+            Self::Field(write) => editor::write_field(note, write),
             Self::AddLabel { id } => editor::add_label(note, &id),
             Self::RemoveLabels { ids } => editor::remove_labels(note, &ids),
         }
@@ -273,12 +263,8 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     pub fn create_note(&mut self) -> Result<String, AccountError> {
         let now = self.seconds();
         let id = new_random_id().map_err(|_| AccountError::Random)?;
-        let mut note = LoroDocument::new(self.engine.peer(), now);
-        note.set_meta(MetaKey::CreatedAt, MetaValue::Integer(now))?;
-        if let Some(rank) = self.rank_above_every_note()? {
-            note.set_meta(MetaKey::Rank, MetaValue::Text(rank))?;
-        }
-        note.commit();
+        let rank = self.rank_above_every_note()?;
+        let note = LoroDocument::new(self.engine.peer(), now, rank)?;
         self.engine.write_note(&id, &note)?;
         self.hold_session(&id, note);
         Ok(id)
@@ -358,34 +344,34 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// The note as it reads now: the open session's, or the stored one.
     pub fn note(&mut self, note_id: &str) -> Result<Note, AccountError> {
         if let Some(session) = self.open_notes.get(note_id) {
-            return Ok(session.note());
+            return Ok(session.note()?);
         }
-        Ok(self.stored_note(note_id)?.note())
+        Ok(self.stored_note(note_id)?.note()?)
     }
 
-    /// One of the note's registers as it reads now, from where
-    /// [`Self::note`] reads: the open session's document, or the stored
-    /// row. `None` when the register holds nothing.
+    /// The note's trash stamp as it reads now, from where [`Self::note`]
+    /// reads: the open session's document, or the stored row. `None`
+    /// while the note is not in the trash.
     ///
-    /// **One register, without building the note**: a read that needs a
-    /// single key — the trash stamp before every keystroke — would
-    /// otherwise pay for the title, every line and every label. A closed
-    /// note is read from its row and not opened, which would hold an
-    /// undo stack no screen asked for.
+    /// **One field, without building the note**: the trash stamp is read
+    /// before every keystroke, and the whole note would cost the title,
+    /// every line and every label. A closed note is read from its row
+    /// and not opened, which would hold an undo stack no screen asked
+    /// for.
     ///
     /// # Errors
     ///
     /// [`AccountError::NoSuchNote`] for a note this device does not hold,
-    /// or the store's error when its row cannot be read.
-    pub fn note_meta(
+    /// the store's error when its row cannot be read, and
+    /// [`AccountError::Record`] for a stamp that is not one.
+    pub fn note_trashed_at(
         &mut self,
         note_id: &str,
-        key: MetaKey,
-    ) -> Result<Option<MetaValue>, AccountError> {
+    ) -> Result<Option<Timestamp>, AccountError> {
         if let Some(session) = self.open_notes.get(note_id) {
-            return Ok(session.document().meta(key));
+            return Ok(session.document().trashed_at()?);
         }
-        Ok(self.stored_note(note_id)?.meta(key))
+        Ok(self.stored_note(note_id)?.trashed_at()?)
     }
 
     /// Opens a session over the note; opening an open note does nothing.
@@ -762,21 +748,21 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             .ok_or(AccountError::NoSuchNote)
     }
 
-    /// Sets or clears one of the note's registers — pinned, archived, the
-    /// colour, the trash stamp — on a note no editor need hold open.
+    /// Writes one of the note's fields — pinned, archived, the colour,
+    /// the trash stamp — on a note no editor need hold open. A value the
+    /// note already reads as writes nothing ([`editor::write_field`]).
     ///
-    /// `None` clears it, which is what restoring from the trash does to
-    /// the stamp (ADR-0013) and what the palette's "Default" does to the
-    /// colour. On an open note every register is an undo step of its
-    /// session but the trash stamp, which is written outside undo
-    /// (`apply_to_note` says why).
-    pub fn set_note_meta(
+    /// A colour or a stamp of `None` takes it off, which is what
+    /// restoring from the trash does to the stamp (ADR-0013) and what the
+    /// palette's "Default" does to the colour. On an open note every field
+    /// is an undo step of its session but the trash stamp, which is
+    /// written outside undo (`apply_to_note` says why).
+    pub fn write_note_field(
         &mut self,
         note_id: &str,
-        key: MetaKey,
-        value: Option<MetaValue>,
+        write: FieldWrite,
     ) -> Result<(), AccountError> {
-        self.apply_to_note(note_id, NoteWrite::Meta { key, value })
+        self.apply_to_note(note_id, NoteWrite::Field(write))
     }
 
     /// Puts a label on the note or takes it off, `carried` saying which.
@@ -838,25 +824,11 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// equal ranks; otherwise, `previous` the last of its twins included,
     /// only the moved note is written.
     ///
-    /// **A neighbour nobody has placed**, a note carrying no rank, which
-    /// the manual order stands before every ranked one, is no bound to
-    /// mint against. The move then ranks every such note in the account,
-    /// archived and trashed ones included, in the id order the views show
-    /// them, below the lowest rank the account holds, with the moved note
-    /// directly after `previous` when nobody placed it, else directly
-    /// before `next`: the checklist's way with a line that has no rank.
-    /// In the manual order each keeps its place against every other note,
-    /// so only the moved one moves, and the next drop there is an
-    /// ordinary one; a rank write is an edit, so the Last edited sort
-    /// reads every note ranked as edited at the drop. A ranked `previous`
-    /// before such a `next` does not ascend, and the note lands after
-    /// `previous` as above.
-    ///
     /// **The three notes, their ranks, the order and every row the move
     /// writes are one transaction** ([`SyncEngine::checked_write`]): what
     /// the move reads is what it writes against, and a fault midway
     /// stores no row. A note it ranks that is open in an editor, a twin
-    /// or one nobody placed, is ranked in its session inside the closure;
+    /// or the moved one, is ranked in its session inside the closure;
     /// a rollback does not undo that, so the rank lands with the note's
     /// next write, as after any failed write to an open note. A note
     /// named here that this device does not hold is the answer — the
@@ -919,11 +891,11 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         note_id: &str,
     ) -> Result<DeletedForever, AccountError> {
         self.engine.checked_write(|checked| {
-            let Some(stamp) = checked.note_meta(note_id, MetaKey::TrashedAt)?
-            else {
+            let read = checked.read_note(note_id, |note| note.trashed_at())?;
+            let Some(stamp) = read else {
                 return Ok(DeletedForever::NoSuchNote);
             };
-            if !matches!(stamp, Some(MetaValue::Integer(_))) {
+            if stamp?.is_none() {
                 return Ok(DeletedForever::NotInTrash);
             }
             if checked.is_quarantined(note_id)? {
@@ -1053,12 +1025,9 @@ pub(crate) fn trash_due_at(trashed_at: Timestamp) -> i64 {
         .saturating_mul(1_000)
 }
 
-/// The note's trash stamp, read as the views read it: an integer is one.
+/// The note's trash stamp, as the views read it.
 fn trash_stamp(note: &Note) -> Option<Timestamp> {
-    match note.meta.get(&MetaKey::TrashedAt) {
-        Some(MetaValue::Integer(at)) => Some(*at),
-        _ => None,
-    }
+    note.trashed_at
 }
 
 /// Whether the note stands in the trash with a stamp older than `cutoff`.
@@ -1137,70 +1106,15 @@ impl Placing<'_, '_> {
         let lower = self.rank_of(previous)?;
         let upper = self.rank_of(next)?;
         match (previous, &lower, &upper) {
-            (Some(previous), Neighbour::Ranked(lower), upper)
-                if !upper.ranked_above(lower) =>
+            (Some(previous), Some(lower), upper)
+                if upper.as_ref().is_some_and(|upper| upper <= lower) =>
             {
                 self.move_after(note_id, previous, lower)
             }
-            (_, Neighbour::Unplaced, _)
-            | (_, Neighbour::End, Neighbour::Unplaced) => {
-                self.place_among_unplaced(note_id, previous, next)
-            }
-            _ => self.write_rank_between(note_id, lower.rank(), upper.rank()),
-        }
-    }
-
-    /// Ranks every note nobody has placed, the moved one among them,
-    /// below every rank in the account: directly after `previous` when
-    /// nobody placed it, else directly before `next`. The checklist's
-    /// way with a line that has no rank (D16): such a note has nothing to
-    /// place against, so it is ranked with the note placed beside it.
-    ///
-    /// **The run is the whole account's**, archived and trashed notes
-    /// included, in id order, the order every manual view shows it in:
-    /// in the manual order each note keeps its place against every
-    /// other, and one the view hides does not come back ahead of the run.
-    fn place_among_unplaced(
-        &mut self,
-        note_id: &str,
-        previous: Option<&str>,
-        next: Option<&str>,
-    ) -> Result<(), AccountError> {
-        let (mut run, lowest) = self.unplaced_run(note_id)?;
-        let at = |id: Option<&str>| {
-            id.and_then(|id| run.iter().position(|placed| placed == id))
-        };
-        let slot = at(previous)
-            .map(|found| found + 1)
-            .or_else(|| at(next))
-            .unwrap_or(0);
-        run.insert(slot, note_id.to_owned());
-        let ranks = spread(None, lowest.as_deref(), run.len())?;
-        for (id, rank) in run.iter().zip(ranks) {
-            self.write_rank(id, rank)?;
-        }
-        Ok(())
-    }
-
-    /// Every note but the moved one that nobody has placed, in id order,
-    /// and the lowest rank any other note carries.
-    fn unplaced_run(
-        &mut self,
-        moved_id: &str,
-    ) -> Result<(Vec<String>, Option<String>), AccountError> {
-        let mut run = Vec::new();
-        let mut ranks = Vec::new();
-        for (id, note) in self.checked.notes()? {
-            if id == moved_id {
-                continue;
-            }
-            match rank_in(&note) {
-                Some(rank) => ranks.push(rank),
-                None => run.push(id),
+            _ => {
+                self.write_rank_between(note_id, lower.as_ref(), upper.as_ref())
             }
         }
-        run.sort();
-        Ok((run, ranks.into_iter().min()))
     }
 
     /// Lands the note directly after `previous`, which carries `rank`,
@@ -1210,12 +1124,12 @@ impl Placing<'_, '_> {
         &mut self,
         note_id: &str,
         previous: &str,
-        rank: &str,
+        rank: &Rank,
     ) -> Result<(), AccountError> {
         let order = self.manual_order(note_id)?;
-        let following = order.iter().find(|(placed, id)| {
-            (placed.as_str(), id.as_str()) > (rank, previous)
-        });
+        let following = order
+            .iter()
+            .find(|(placed, id)| (placed, id.as_str()) > (rank, previous));
         match following {
             Some((tied, _)) if tied == rank => {
                 self.spread_tie(note_id, previous, rank, &order)
@@ -1223,25 +1137,22 @@ impl Placing<'_, '_> {
             following => self.write_rank_between(
                 note_id,
                 Some(rank),
-                following.map(|(placed, _)| placed.as_str()),
+                following.map(|(placed, _)| placed),
             ),
         }
     }
 
-    /// Every note but the moved one that carries a rank, as `(rank, id)`
-    /// in the manual order the views sort by. Reads every note, so only
-    /// a move whose neighbours do not ascend asks for it.
+    /// Every note but the moved one, as `(rank, id)` in the manual order
+    /// the views sort by. Reads every note, so only a move whose
+    /// neighbours do not ascend asks for it.
     fn manual_order(
         &mut self,
         moved_id: &str,
-    ) -> Result<Vec<(String, String)>, AccountError> {
+    ) -> Result<Vec<(Rank, String)>, AccountError> {
         let mut order = Vec::new();
         for (id, note) in self.checked.notes()? {
-            if id == moved_id {
-                continue;
-            }
-            if let Some(rank) = rank_in(&note) {
-                order.push((rank, id));
+            if id != moved_id {
+                order.push((note.rank, id));
             }
         }
         order.sort();
@@ -1260,11 +1171,11 @@ impl Placing<'_, '_> {
         &mut self,
         note_id: &str,
         previous: &str,
-        tie: &str,
-        order: &[(String, String)],
+        tie: &Rank,
+        order: &[(Rank, String)],
     ) -> Result<(), AccountError> {
-        let lower = order.iter().rev().find(|(rank, _)| rank.as_str() < tie);
-        let upper = order.iter().find(|(rank, _)| rank.as_str() > tie);
+        let lower = order.iter().rev().find(|(rank, _)| rank < tie);
+        let upper = order.iter().find(|(rank, _)| rank > tie);
         let mut placed: Vec<&str> = order
             .iter()
             .filter(|(rank, _)| rank == tie)
@@ -1273,8 +1184,8 @@ impl Placing<'_, '_> {
         let after = placed.iter().position(|id| *id == previous);
         placed.insert(after.map_or(0, |at| at + 1), note_id);
         let ranks = spread(
-            lower.map(|(rank, _)| rank.as_str()),
-            upper.map(|(rank, _)| rank.as_str()),
+            lower.map(|(rank, _)| rank),
+            upper.map(|(rank, _)| rank),
             placed.len(),
         )?;
         self.write_spread(note_id, tie, placed.into_iter().zip(ranks))
@@ -1286,11 +1197,11 @@ impl Placing<'_, '_> {
     fn write_spread<'a>(
         &mut self,
         note_id: &str,
-        tie: &str,
-        spread: impl Iterator<Item = (&'a str, String)>,
+        tie: &Rank,
+        spread: impl Iterator<Item = (&'a str, Rank)>,
     ) -> Result<(), AccountError> {
         for (id, rank) in spread {
-            if id == note_id || rank != tie {
+            if id == note_id || rank != *tie {
                 self.write_rank(id, rank)?;
             }
         }
@@ -1300,25 +1211,22 @@ impl Placing<'_, '_> {
     fn write_rank_between(
         &mut self,
         note_id: &str,
-        previous: Option<&str>,
-        next: Option<&str>,
+        previous: Option<&Rank>,
+        next: Option<&Rank>,
     ) -> Result<(), AccountError> {
-        let rank = rank_between(previous, next).map_err(unwritable_rank)?;
+        let rank = Rank::between(previous, next).map_err(unwritable_rank)?;
         self.write_rank(note_id, rank)
     }
 
     /// The rank written through the note's open session when it has one,
-    /// as [`Account::set_note_meta`] writes a register, and on the row
+    /// as [`Account::write_note_field`] writes a field, and on the row
     /// read in this transaction otherwise.
     fn write_rank(
         &mut self,
         note_id: &str,
-        rank: String,
+        rank: Rank,
     ) -> Result<(), AccountError> {
-        let write = NoteWrite::Meta {
-            key: MetaKey::Rank,
-            value: Some(MetaValue::Text(rank)),
-        };
+        let write = NoteWrite::Field(FieldWrite::Rank(rank));
         if let Some(session) = self.open_notes.get_mut(note_id) {
             session.stamp_commits_at(self.now);
             write.on_session(session)?;
@@ -1337,52 +1245,21 @@ impl Placing<'_, '_> {
         Ok(())
     }
 
-    /// What the named neighbour gives a rank to be minted against, as its
-    /// row reads: the end of the order when no note is named, and
-    /// [`Neighbour::Unplaced`] for a note nobody has placed, which is no
-    /// bound at all, so the move ranks it ([`Self::place_among_unplaced`]).
+    /// The rank the named neighbour gives a rank to be minted against, as
+    /// its row reads; `None`, the end of the order, when no note is
+    /// named. Read alone, without building the note.
     fn rank_of(
         &mut self,
         note_id: Option<&str>,
-    ) -> Result<Neighbour, AccountError> {
+    ) -> Result<Option<Rank>, AccountError> {
         let Some(note_id) = note_id else {
-            return Ok(Neighbour::End);
+            return Ok(None);
         };
-        let note = self
+        let rank = self
             .checked
-            .note(note_id)?
+            .read_note(note_id, |note| note.rank())?
             .ok_or(AccountError::NoSuchNote)?;
-        Ok(rank_in(&note).map_or(Neighbour::Unplaced, Neighbour::Ranked))
-    }
-}
-
-/// One side of a move's gap.
-enum Neighbour {
-    /// No note: the end of the order.
-    End,
-    /// A note carrying no rank, which the manual order stands before
-    /// every ranked note.
-    Unplaced,
-    Ranked(String),
-}
-
-impl Neighbour {
-    /// The bound a rank is minted against, `None` for none.
-    fn rank(&self) -> Option<&str> {
-        match self {
-            Self::Ranked(rank) => Some(rank),
-            Self::End | Self::Unplaced => None,
-        }
-    }
-
-    /// Whether this neighbour stands after a note ranked `lower` in the
-    /// manual order: the end does, a note nobody placed never does.
-    fn ranked_above(&self, lower: &str) -> bool {
-        match self {
-            Self::End => true,
-            Self::Unplaced => false,
-            Self::Ranked(upper) => upper.as_str() > lower,
-        }
+        Ok(Some(rank?))
     }
 }
 
@@ -1423,43 +1300,28 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(())
     }
 
-    /// A rank sorting before every note's. `None` when the lowest is a
-    /// rank this build cannot insert before: the note then has none, and
-    /// the shell's order places it.
-    fn rank_above_every_note(
-        &mut self,
-    ) -> Result<Option<String>, AccountError> {
-        let mut lowest: Option<String> = None;
-        for listing in self.notes()? {
-            if let Some(rank) = rank_in(&listing.note)
-                && lowest.as_ref().is_none_or(|current| rank < *current)
-            {
-                lowest = Some(rank);
-            }
-        }
-        Ok(rank_between(None, lowest.as_deref()).ok())
-    }
-}
-
-/// The rank the note carries, `None` for one nobody has placed yet.
-fn rank_in(note: &Note) -> Option<String> {
-    match note.meta.get(&MetaKey::Rank) {
-        Some(MetaValue::Text(rank)) => Some(rank.clone()),
-        _ => None,
+    /// A rank sorting before every note's (ADR-0015). Every note holds a
+    /// rank one can be minted against, so nothing here refuses one; were
+    /// a refusal reached, it is answered rather than leaving the new note
+    /// without a place.
+    fn rank_above_every_note(&mut self) -> Result<Rank, AccountError> {
+        let listings = self.notes()?;
+        let ranks = listings.iter().map(|listing| &listing.note.rank);
+        Rank::before_all(ranks).map_err(unwritable_rank)
     }
 }
 
 /// `count` ranks in ascending order strictly between `lower` and
 /// `upper`, spread by halving so that none grows longer than it has to.
 fn spread(
-    lower: Option<&str>,
-    upper: Option<&str>,
+    lower: Option<&Rank>,
+    upper: Option<&Rank>,
     count: usize,
-) -> Result<Vec<String>, AccountError> {
+) -> Result<Vec<Rank>, AccountError> {
     if count == 0 {
         return Ok(Vec::new());
     }
-    let middle = rank_between(lower, upper).map_err(unwritable_rank)?;
+    let middle = Rank::between(lower, upper).map_err(unwritable_rank)?;
     let half = count / 2;
     let mut ranks = spread(lower, Some(&middle), half)?;
     let above = spread(Some(&middle), upper, count - half - 1)?;
@@ -1468,8 +1330,8 @@ fn spread(
     Ok(ranks)
 }
 
-/// A bound no rank can be minted against: a rank this build did not
-/// write, which is a record it cannot use.
+/// Two bounds nothing sorts between, which a move never hands over: it
+/// re-ranks a tie rather than minting inside it.
 fn unwritable_rank(error: RankError) -> AccountError {
     AccountError::Record(error.to_string())
 }
@@ -1536,9 +1398,9 @@ mod tests {
     ) -> String {
         let id = account.create_note().unwrap();
         account.close_note(&id).unwrap();
-        let stamp = MetaValue::Integer(account.seconds() - 8 * SECONDS_A_DAY);
+        let stamp = Some(account.seconds() - 8 * SECONDS_A_DAY);
         account
-            .set_note_meta(&id, MetaKey::TrashedAt, Some(stamp))
+            .write_note_field(&id, FieldWrite::TrashedAt(stamp))
             .unwrap();
         id
     }
@@ -1598,10 +1460,8 @@ mod tests {
         let newer = account.create_note().unwrap();
         account.close_note(&newer).unwrap();
         let stamp = account.seconds() - SECONDS_A_DAY;
-        let trashed = Some(MetaValue::Integer(stamp));
-        account
-            .set_note_meta(&newer, MetaKey::TrashedAt, trashed)
-            .unwrap();
+        let trashed = FieldWrite::TrashedAt(Some(stamp));
+        account.write_note_field(&newer, trashed).unwrap();
         account.open_note(&older).unwrap();
 
         let while_open = account.oldest_trash_stamp().unwrap();
@@ -1644,10 +1504,11 @@ mod tests {
 
         account.open_note(&id).unwrap();
 
+        let stored = account.stored_note(&id).unwrap().note().unwrap();
         let session = &account.open_notes[&id];
         let pieces = session.document().body_pieces();
         assert!(pieces <= 20, "the session holds {pieces} pieces");
-        assert_eq!(session.note(), account.stored_note(&id).unwrap().note());
+        assert_eq!(session.note().unwrap(), stored);
     }
 
     /// What each register write stores, spelled operation by operation
@@ -1664,13 +1525,8 @@ mod tests {
         after.operations_since(&before).unwrap().split_off(1)
     }
 
-    fn set(
-        account: &mut Account<Offline, Fixed>,
-        id: &str,
-        key: MetaKey,
-        value: Option<MetaValue>,
-    ) {
-        account.set_note_meta(id, key, value).unwrap();
+    fn set(account: &mut Account<Offline, Fixed>, id: &str, write: FieldWrite) {
+        account.write_note_field(id, write).unwrap();
     }
 
     fn closed_note(account: &mut Account<Offline, Fixed>) -> String {
@@ -1696,8 +1552,9 @@ mod tests {
     }
 
     /// What each write path stored at `b7fe18d6`, captured there before
-    /// the registers became typed fields: the claims below compare
-    /// against these lines.
+    /// the fields were typed, when they were written as registers by key:
+    /// the claims below compare against these lines, and a test that
+    /// differs from the capture says how.
     #[test]
     fn a_new_note_stores_its_body_then_its_creation_and_rank() {
         let mut account = an_account();
@@ -1732,23 +1589,23 @@ mod tests {
         let mut account = an_account();
         let mut stored = Vec::new();
         let writes = [
-            (MetaKey::Pinned, Some(MetaValue::Bool(true))),
-            (MetaKey::Pinned, Some(MetaValue::Bool(false))),
-            (MetaKey::Archived, Some(MetaValue::Bool(true))),
-            (MetaKey::Archived, Some(MetaValue::Bool(false))),
-            (MetaKey::Colour, Some(MetaValue::Text("#fff475".into()))),
-            (MetaKey::Colour, None),
-            (MetaKey::Colour, None),
+            FieldWrite::Pinned(true),
+            FieldWrite::Pinned(false),
+            FieldWrite::Archived(true),
+            FieldWrite::Archived(false),
+            FieldWrite::Colour(Some("#fff475".to_owned())),
+            FieldWrite::Colour(None),
+            FieldWrite::Colour(None),
         ];
         for open in [false, true] {
             let id = closed_note(&mut account);
             if open {
                 account.open_note(&id).unwrap();
             }
-            for (key, value) in writes.clone() {
+            for write in writes.clone() {
                 let id_now = id.clone();
                 stored.push(stored_by(&mut account, &id, |account| {
-                    set(account, &id_now, key, value);
+                    set(account, &id_now, write);
                 }));
             }
         }
@@ -1768,45 +1625,47 @@ mod tests {
         assert_eq!(stored, [one_note.clone(), one_note].concat());
     }
 
+    /// The one write path that differs from the capture (V1 of the plan):
+    /// at `b7fe18d6` an unpin or an unarchive of a note never pinned or
+    /// archived stored `insert pinned Bool(false)` (`archived` alike), on
+    /// a closed note and on an open one. A flag never set reads `false`,
+    /// so the typed write already holds and stores nothing.
     #[test]
     fn an_unpin_or_unarchive_of_a_note_never_pinned_or_archived() {
         let mut account = an_account();
         let mut stored = Vec::new();
         for open in [false, true] {
-            for key in [MetaKey::Pinned, MetaKey::Archived] {
+            for write in
+                [FieldWrite::Pinned(false), FieldWrite::Archived(false)]
+            {
                 let id = closed_note(&mut account);
                 if open {
                     account.open_note(&id).unwrap();
                 }
                 let id_now = id.clone();
                 stored.push(stored_by(&mut account, &id, |account| {
-                    set(account, &id_now, key, Some(MetaValue::Bool(false)));
+                    set(account, &id_now, write);
                 }));
             }
         }
 
-        let unpin = vec![register(3, "insert pinned Bool(false)")];
-        let unarchive = vec![register(3, "insert archived Bool(false)")];
-        assert_eq!(
-            stored,
-            [unpin.clone(), unarchive.clone(), unpin, unarchive]
-        );
+        assert_eq!(stored, vec![Vec::<String>::new(); 4]);
     }
 
     #[test]
     fn a_trash_and_a_restore_store_what_they_stored_before() {
         let mut account = an_account();
         let id = closed_note(&mut account);
-        let stamp = Some(MetaValue::Integer(account.seconds()));
+        let stamp = Some(account.seconds());
         let mut stored = Vec::new();
         for open in [false, true] {
             if open {
                 account.open_note(&id).unwrap();
             }
-            for value in [stamp.clone(), stamp.clone(), None, None] {
+            for value in [stamp, stamp, None, None] {
                 let id_now = id.clone();
                 stored.push(stored_by(&mut account, &id, |account| {
-                    set(account, &id_now, MetaKey::TrashedAt, value);
+                    set(account, &id_now, FieldWrite::TrashedAt(value));
                 }));
             }
         }
@@ -1856,8 +1715,8 @@ mod tests {
         let other = closed_note(&mut account);
         let moved = closed_note(&mut account);
         for twin in [&one, &other] {
-            let rank = Some(MetaValue::Text("p".to_owned()));
-            set(&mut account, twin, MetaKey::Rank, rank);
+            let rank = Rank::parse("p").unwrap();
+            set(&mut account, twin, FieldWrite::Rank(rank));
         }
         let first = one.clone().min(other.clone());
         let second = one.max(other);
