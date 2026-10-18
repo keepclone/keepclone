@@ -19,8 +19,9 @@ use keepclone_sync::{Clock, Http, NativeHttp};
 use super::calls::parks;
 use super::messages::{
     Command, CoreEvent, Failure, NoAccountCause, PassEnded, PassOutcome, Phase,
-    Reply, ServerDescription,
+    Reply, ServerDescription, UploadMover,
 };
+use super::orders::dropped_with_no_account;
 use super::{Answering, Application, Arrival, Call};
 use crate::account::SystemClock;
 use crate::device::account_settings_id;
@@ -58,6 +59,10 @@ pub struct Session<
     /// The replies of parked commands not yet taken: those whose calls
     /// came back, and those an account closing under them refused.
     answers: Vec<(u64, Reply)>,
+    /// Who sends a picture's upload, for every account this session
+    /// opens; the core's own unless [`Session::moving_uploads`] says
+    /// otherwise.
+    mover: UploadMover,
 }
 
 /// What the session is holding: the lifecycle, or the open account.
@@ -107,7 +112,16 @@ where
             secrets,
             clock,
             answers: Vec::new(),
+            mover: UploadMover::Core,
         })
+    }
+
+    /// The same session with `mover` sending the picture uploads of every
+    /// account it opens. Chosen when the core is started, as the
+    /// database is: one process holds one session.
+    pub fn moving_uploads(mut self, mover: UploadMover) -> Self {
+        self.mover = mover;
+        self
     }
 
     /// One command, answered now or parked on its call, and every event
@@ -284,7 +298,9 @@ where
                 }
                 events
             }
-            _ => Vec::new(),
+            // A shell restarting with no account open drops every order
+            // it still holds: none can be out.
+            _ => dropped_with_no_account(&self.mover),
         };
         let mut events = self.moved_to(settled);
         events.extend(announced);
@@ -431,7 +447,8 @@ where
             enrolment.open_account_or_back(app_version, self.clock.clone());
         match opening.await {
             Ok(opened) => {
-                let application = Application::new(opened.account);
+                let application = Application::new(opened.account)
+                    .moving_uploads(&self.mover);
                 self.held = Held::Open(Box::new(application));
                 let bootstrap = super::outcome_of(opened.bootstrap);
                 let events = match bootstrap {
@@ -493,11 +510,19 @@ where
     /// On a device with no account it succeeds and changes nothing:
     /// removing an entry that is not there is not an error, so a
     /// sign-out run twice is a sign-out.
+    ///
+    /// Every picture order is cancelled and its file gone before the
+    /// tables are emptied: by the account let go of when one is open,
+    /// and here when none is.
     async fn sign_out(&mut self) -> (Reply, Vec<CoreEvent>) {
+        let was_open = matches!(self.held, Held::Open(_));
         let (mut enrolment, mut events) = match self.closing() {
             Ok(closed) => closed,
             Err(failure) => return (refused(failure), Vec::new()),
         };
+        if !was_open {
+            events.extend(dropped_with_no_account(&self.mover));
+        }
         let done = enrolment.sign_out().await;
         self.held = Held::Closed(enrolment);
         match done {
@@ -510,7 +535,9 @@ where
     }
 
     /// The application's own commands, unchanged — and the one thing the
-    /// session watches for in the answer.
+    /// session watches for in the answer: a refusal or a pass saying the
+    /// server stopped accepting this device, or an upload order answered
+    /// 401 by the shell's mover.
     async fn delegate(
         &mut self,
         command_id: u32,
@@ -521,7 +548,11 @@ where
         };
         let (reply, mut events) =
             application.dispatch(command_id, command).await;
-        if says_signed_out(&reply) || ended_signed_out(&events) {
+        let answered_signed_out = application.take_signed_out_by_an_answer();
+        if says_signed_out(&reply)
+            || ended_signed_out(&events)
+            || answered_signed_out
+        {
             events.extend(self.the_server_signed_this_device_out().await);
         }
         (reply, events)
@@ -693,8 +724,9 @@ where
     }
 
     /// The account let go of, its editors already closed: its passes
-    /// cancelled, its parked commands refused, and its database handed
-    /// to a lifecycle over the same ports.
+    /// and its picture orders cancelled, the orders' files removed, its
+    /// parked commands refused, and its database handed to a lifecycle
+    /// over the same ports.
     ///
     /// The cancel comes before the account is let go of, so it is ahead
     /// of any clearing (`B033`) and a call that outlives the account
@@ -708,6 +740,7 @@ where
     ) -> (Enrolment<H, S>, Vec<CoreEvent>) {
         let mut cancelled = application.cancel_transfer();
         cancelled.extend(application.cancel_record());
+        cancelled.extend(application.let_go_of_orders());
         application.refuse_parked(&Failure::NoAccount);
         self.answers.extend(application.take_answers());
         let storage = application.into_account().close();

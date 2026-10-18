@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1284716753;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1800284907;
 
 // Section: executor
 
@@ -364,6 +364,21 @@ let api_aad = <Vec<u8>>::sse_decode(&mut deserializer);deserializer.end(); move 
                     })())
                 } })
 }
+fn wire__keepclone_core__application__messages__order_bounds_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "order_bounds_default", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end(); move |context|  {
+                    transform_result_sse::<_, ()>((move ||  {
+                         let output_ok = Ok::<_, ()>(keepclone_core::application::messages::OrderBounds::default())?;   std::result::Result::Ok(output_ok)
+                    })())
+                } })
+}
 fn wire__keepclone_core__application__messages__preview_line_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -552,11 +567,12 @@ fn wire__crate__api__start_impl(
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_sink = <StreamSink<keepclone_core::application::messages::CoreEvent,flutter_rust_bridge::for_generated::SseCodec>>::sse_decode(&mut deserializer);
 let api_database_path = <String>::sse_decode(&mut deserializer);
+let api_mover = <keepclone_core::application::messages::UploadMover>::sse_decode(&mut deserializer);
 let api_read = decode_DartFn_Inputs_String_Output_store_entry_AnyhowException(<flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer));
 let api_write = decode_DartFn_Inputs_String_String_Output_store_write_AnyhowException(<flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer));
 let api_remove = decode_DartFn_Inputs_String_Output_store_write_AnyhowException(<flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer));deserializer.end(); move |context|  {
                     transform_result_sse::<_, crate::api::CoreUnavailable>((move ||  {
-                         let output_ok = crate::api::start(api_sink, api_database_path, api_read, api_write, api_remove)?;   std::result::Result::Ok(output_ok)
+                         let output_ok = crate::api::start(api_sink, api_database_path, api_mover, api_read, api_write, api_remove)?;   std::result::Result::Ok(output_ok)
                     })())
                 } })
 }
@@ -660,6 +676,16 @@ const _: fn() = || {
         let _: String = ApiKey.id;
         let _: String = ApiKey.created_at;
         let _: Option<String> = ApiKey.last_used_at;
+    }
+    match None::<keepclone_core::application::messages::CancelledUploads>
+        .unwrap()
+    {
+        keepclone_core::application::messages::CancelledUploads::Listed {
+            addresses,
+        } => {
+            let _: Vec<String> = addresses;
+        }
+        keepclone_core::application::messages::CancelledUploads::Every => {}
     }
     {
         let Card = None::<keepclone_core::application::messages::Card>.unwrap();
@@ -776,7 +802,10 @@ let _: SecretString = passphrase;
  },keepclone_core::application::messages::Command::RemovePassphrase { current } => { let _: Option<SecretString> = current;
  },keepclone_core::application::messages::Command::RestoreKeys => {},keepclone_core::application::messages::Command::RecoveryKit => {},keepclone_core::application::messages::Command::ApiKeys => {},keepclone_core::application::messages::Command::MintApiKey => {},keepclone_core::application::messages::Command::RevokeApiKey { key_id } => { let _: String = key_id;
  },keepclone_core::application::messages::Command::Status => {},keepclone_core::application::messages::Command::Schedule => {},keepclone_core::application::messages::Command::Lifecycle { event } => { let _: keepclone_core::application::messages::LifecycleEvent = event;
- },keepclone_core::application::messages::Command::TransferPass => {},keepclone_core::application::messages::Command::HeldRows => {},keepclone_core::application::messages::Command::RetryHeld { record_id } => { let _: String = record_id;
+ },keepclone_core::application::messages::Command::TransferPass => {},keepclone_core::application::messages::Command::UploadsHeld { held } => { let _: Vec<keepclone_core::application::messages::HeldUpload> = held;
+ },keepclone_core::application::messages::Command::UploadAnswered { address,answer } => { let _: String = address;
+let _: keepclone_core::application::messages::UploadAnswer = answer;
+ },keepclone_core::application::messages::Command::HeldRows => {},keepclone_core::application::messages::Command::RetryHeld { record_id } => { let _: String = record_id;
  },keepclone_core::application::messages::Command::Notices => {},keepclone_core::application::messages::Command::AcknowledgeNotice { copy_id } => { let _: String = copy_id;
  },keepclone_core::application::messages::Command::KeepCopyContent { copy_id } => { let _: String = copy_id;
  },keepclone_core::application::messages::Command::KeepNote { copy_id } => { let _: String = copy_id;
@@ -812,6 +841,8 @@ let _: keepclone_core::application::messages::Origin = origin;
  },keepclone_core::application::messages::CoreEvent::NoticeRaised { notice } => { let _: keepclone_core::application::messages::Notice = notice;
  },keepclone_core::application::messages::CoreEvent::DeletedNotesReturned { note_ids } => { let _: Vec<String> = note_ids;
  },keepclone_core::application::messages::CoreEvent::AttachmentsArrived { hashes } => { let _: Vec<String> = hashes;
+ },keepclone_core::application::messages::CoreEvent::UploadsOrdered { orders } => { let _: Vec<keepclone_core::application::messages::UploadOrder> = orders;
+ },keepclone_core::application::messages::CoreEvent::UploadsCancelled { cancelled } => { let _: keepclone_core::application::messages::CancelledUploads = cancelled;
  },keepclone_core::application::messages::CoreEvent::PassFinished { command_id,ended } => { let _: u32 = command_id;
 let _: keepclone_core::application::messages::PassEnded = ended;
  },keepclone_core::application::messages::CoreEvent::LabelsChanged => {},keepclone_core::application::messages::CoreEvent::Logged { level,line } => { let _: keepclone_core::application::messages::LogLevel = level;
@@ -893,6 +924,13 @@ let _: i64 = most;
             HeldRow.reason;
         let _: Option<String> = HeldRow.error_type;
         let _: bool = HeldRow.can_retry;
+    }
+    {
+        let HeldUpload =
+            None::<keepclone_core::application::messages::HeldUpload>.unwrap();
+        let _: String = HeldUpload.address;
+        let _: Option<keepclone_core::application::messages::UploadAnswer> =
+            HeldUpload.answer;
     }
     {
         let Label =
@@ -1017,6 +1055,19 @@ let _: u32 = height;
 let _: String = mime;
  },keepclone_core::application::messages::Operation::RemoveAttachment { hash } => { let _: String = hash;
  } }
+    {
+        let OrderBounds =
+            None::<keepclone_core::application::messages::OrderBounds>.unwrap();
+        let _: u32 = OrderBounds.connect_millis;
+        let _: u32 = OrderBounds.headers_millis;
+        let _: u32 = OrderBounds.body_millis;
+    }
+    {
+        let OrderHeader =
+            None::<keepclone_core::application::messages::OrderHeader>.unwrap();
+        let _: String = OrderHeader.name;
+        let _: String = OrderHeader.value;
+    }
     match None::<keepclone_core::application::messages::Origin>.unwrap() {
         keepclone_core::application::messages::Origin::Local { command_id } => {
             let _: u32 = command_id;
@@ -1349,6 +1400,39 @@ let _: String = mime;
         let _: u32 = Transfer.freed;
         let _: keepclone_core::application::messages::PassOutcome =
             Transfer.outcome;
+    }
+    match None::<keepclone_core::application::messages::UploadAnswer>.unwrap() {
+        keepclone_core::application::messages::UploadAnswer::Response {
+            status,
+            body,
+        } => {
+            let _: u16 = status;
+            let _: Vec<u8> = body;
+        }
+        keepclone_core::application::messages::UploadAnswer::NotConnected => {}
+        keepclone_core::application::messages::UploadAnswer::BeforeHeaders => {}
+        keepclone_core::application::messages::UploadAnswer::AfterHeaders => {}
+    }
+    match None::<keepclone_core::application::messages::UploadMover>.unwrap() {
+        keepclone_core::application::messages::UploadMover::Core => {}
+        keepclone_core::application::messages::UploadMover::Shell {
+            directory,
+        } => {
+            let _: String = directory;
+        }
+    }
+    {
+        let UploadOrder =
+            None::<keepclone_core::application::messages::UploadOrder>.unwrap();
+        let _: String = UploadOrder.address;
+        let _: String = UploadOrder.url;
+        let _: Vec<keepclone_core::application::messages::OrderHeader> =
+            UploadOrder.headers;
+        let _: SecretString = UploadOrder.authorization;
+        let _: String = UploadOrder.file_path;
+        let _: u32 = UploadOrder.length;
+        let _: keepclone_core::application::messages::OrderBounds =
+            UploadOrder.bounds;
     }
     match None::<keepclone_core::application::messages::ViewFilter>.unwrap() {
         keepclone_core::application::messages::ViewFilter::Notes => {}
@@ -1750,6 +1834,27 @@ impl SseDecode for bool {
     }
 }
 
+impl SseDecode for keepclone_core::application::messages::CancelledUploads {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_addresses = <Vec<String>>::sse_decode(deserializer);
+                return keepclone_core::application::messages::CancelledUploads::Listed{addresses: var_addresses};
+            }
+            1 => {
+                return keepclone_core::application::messages::CancelledUploads::Every;
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
 impl SseDecode for keepclone_core::application::messages::Card {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -2134,86 +2239,97 @@ impl SseDecode for keepclone_core::application::messages::Command {
                 return keepclone_core::application::messages::Command::TransferPass;
             }
             52 => {
-                return keepclone_core::application::messages::Command::HeldRows;
+                let mut var_held = <Vec<
+                    keepclone_core::application::messages::HeldUpload,
+                >>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Command::UploadsHeld{held: var_held};
             }
             53 => {
+                let mut var_address = <String>::sse_decode(deserializer);
+                let mut var_answer = <keepclone_core::application::messages::UploadAnswer>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Command::UploadAnswered{address: var_address, answer: var_answer};
+            }
+            54 => {
+                return keepclone_core::application::messages::Command::HeldRows;
+            }
+            55 => {
                 let mut var_recordId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RetryHeld{record_id: var_recordId};
             }
-            54 => {
-                return keepclone_core::application::messages::Command::Notices;
-            }
-            55 => {
-                let mut var_copyId = <String>::sse_decode(deserializer);
-                return keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id: var_copyId};
-            }
             56 => {
-                let mut var_copyId = <String>::sse_decode(deserializer);
-                return keepclone_core::application::messages::Command::KeepCopyContent{copy_id: var_copyId};
+                return keepclone_core::application::messages::Command::Notices;
             }
             57 => {
                 let mut var_copyId = <String>::sse_decode(deserializer);
-                return keepclone_core::application::messages::Command::KeepNote{copy_id: var_copyId};
+                return keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id: var_copyId};
             }
             58 => {
-                return keepclone_core::application::messages::Command::Settings;
+                let mut var_copyId = <String>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Command::KeepCopyContent{copy_id: var_copyId};
             }
             59 => {
+                let mut var_copyId = <String>::sse_decode(deserializer);
+                return keepclone_core::application::messages::Command::KeepNote{copy_id: var_copyId};
+            }
+            60 => {
+                return keepclone_core::application::messages::Command::Settings;
+            }
+            61 => {
                 let mut var_seconds = <u32>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds: var_seconds};
             }
-            60 => {
+            62 => {
                 return keepclone_core::application::messages::Command::MarkRecoveryKitSaved;
             }
-            61 => {
+            63 => {
                 let mut var_sort = <keepclone_core::application::messages::ViewSort>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::SetNoteSort{sort: var_sort};
             }
-            62 => {
+            64 => {
                 let mut var_layout = <keepclone_core::application::messages::NoteLayout>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::SetNoteLayout{layout: var_layout};
             }
-            63 => {
+            65 => {
                 return keepclone_core::application::messages::Command::Labels;
             }
-            64 => {
+            66 => {
                 let mut var_noteIds = <Vec<String>>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::LabelsCarried{note_ids: var_noteIds};
             }
-            65 => {
+            67 => {
                 let mut var_query = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::LabelsMatching{query: var_query};
             }
-            66 => {
+            68 => {
                 let mut var_name = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::CreateLabel{name: var_name};
             }
-            67 => {
+            69 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 let mut var_name = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RenameLabel{label_id: var_labelId, name: var_name};
             }
-            68 => {
+            70 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::TrashLabel{label_id: var_labelId};
             }
-            69 => {
+            71 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RestoreLabel{label_id: var_labelId};
             }
-            70 => {
+            72 => {
                 let mut var_labelId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::PurgeLabel{label_id: var_labelId};
             }
-            71 => {
+            73 => {
                 return keepclone_core::application::messages::Command::Devices;
             }
-            72 => {
+            74 => {
                 let mut var_deviceId = <String>::sse_decode(deserializer);
                 let mut var_name = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RenameDevice{device_id: var_deviceId, name: var_name};
             }
-            73 => {
+            75 => {
                 let mut var_deviceRowId = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::Command::RevokeDevice{device_row_id: var_deviceRowId};
             }
@@ -2327,14 +2443,26 @@ impl SseDecode for keepclone_core::application::messages::CoreEvent {
                 return keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes: var_hashes};
             }
             7 => {
+                let mut var_orders = <Vec<
+                    keepclone_core::application::messages::UploadOrder,
+                >>::sse_decode(
+                    deserializer
+                );
+                return keepclone_core::application::messages::CoreEvent::UploadsOrdered{orders: var_orders};
+            }
+            8 => {
+                let mut var_cancelled = <keepclone_core::application::messages::CancelledUploads>::sse_decode(deserializer);
+                return keepclone_core::application::messages::CoreEvent::UploadsCancelled{cancelled: var_cancelled};
+            }
+            9 => {
                 let mut var_commandId = <u32>::sse_decode(deserializer);
                 let mut var_ended = <keepclone_core::application::messages::PassEnded>::sse_decode(deserializer);
                 return keepclone_core::application::messages::CoreEvent::PassFinished{command_id: var_commandId, ended: var_ended};
             }
-            8 => {
+            10 => {
                 return keepclone_core::application::messages::CoreEvent::LabelsChanged;
             }
-            9 => {
+            11 => {
                 let mut var_level = <keepclone_core::application::messages::LogLevel>::sse_decode(deserializer);
                 let mut var_line = <String>::sse_decode(deserializer);
                 return keepclone_core::application::messages::CoreEvent::Logged{level: var_level, line: var_line};
@@ -2847,6 +2975,22 @@ impl SseDecode for keepclone_core::application::messages::HeldRow {
     }
 }
 
+impl SseDecode for keepclone_core::application::messages::HeldUpload {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut var_address = <String>::sse_decode(deserializer);
+        let mut var_answer = <Option<
+            keepclone_core::application::messages::UploadAnswer,
+        >>::sse_decode(deserializer);
+        return keepclone_core::application::messages::HeldUpload {
+            address: var_address,
+            answer: var_answer,
+        };
+    }
+}
+
 impl SseDecode for keepclone_core::application::messages::HoldReason {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -3089,6 +3233,24 @@ impl SseDecode for Vec<keepclone_core::application::messages::HeldRow> {
     }
 }
 
+impl SseDecode for Vec<keepclone_core::application::messages::HeldUpload> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(
+                <keepclone_core::application::messages::HeldUpload>::sse_decode(
+                    deserializer,
+                ),
+            );
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<keepclone_core::application::messages::Label> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -3173,6 +3335,20 @@ impl SseDecode for Vec<keepclone_core::application::messages::Notice> {
     }
 }
 
+impl SseDecode for Vec<keepclone_core::application::messages::OrderHeader> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<keepclone_core::application::messages::OrderHeader>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<keepclone_core::application::messages::PreviewLine> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -3246,6 +3422,20 @@ impl SseDecode for Vec<keepclone_core::application::messages::Span> {
                     deserializer,
                 ),
             );
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<keepclone_core::application::messages::UploadOrder> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<keepclone_core::application::messages::UploadOrder>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -3753,6 +3943,19 @@ impl SseDecode for Option<u32> {
     }
 }
 
+impl SseDecode for Option<keepclone_core::application::messages::UploadAnswer> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<keepclone_core::application::messages::UploadAnswer>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<Vec<u8>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -3763,6 +3966,36 @@ impl SseDecode for Option<Vec<u8>> {
         } else {
             return None;
         }
+    }
+}
+
+impl SseDecode for keepclone_core::application::messages::OrderBounds {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut var_connectMillis = <u32>::sse_decode(deserializer);
+        let mut var_headersMillis = <u32>::sse_decode(deserializer);
+        let mut var_bodyMillis = <u32>::sse_decode(deserializer);
+        return keepclone_core::application::messages::OrderBounds {
+            connect_millis: var_connectMillis,
+            headers_millis: var_headersMillis,
+            body_millis: var_bodyMillis,
+        };
+    }
+}
+
+impl SseDecode for keepclone_core::application::messages::OrderHeader {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_value = <String>::sse_decode(deserializer);
+        return keepclone_core::application::messages::OrderHeader {
+            name: var_name,
+            value: var_value,
+        };
     }
 }
 
@@ -4570,6 +4803,84 @@ impl SseDecode for () {
     }
 }
 
+impl SseDecode for keepclone_core::application::messages::UploadAnswer {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_status = <u16>::sse_decode(deserializer);
+                let mut var_body = <Vec<u8>>::sse_decode(deserializer);
+                return keepclone_core::application::messages::UploadAnswer::Response{status: var_status, body: var_body};
+            }
+            1 => {
+                return keepclone_core::application::messages::UploadAnswer::NotConnected;
+            }
+            2 => {
+                return keepclone_core::application::messages::UploadAnswer::BeforeHeaders;
+            }
+            3 => {
+                return keepclone_core::application::messages::UploadAnswer::AfterHeaders;
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseDecode for keepclone_core::application::messages::UploadMover {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                return keepclone_core::application::messages::UploadMover::Core;
+            }
+            1 => {
+                let mut var_directory = <String>::sse_decode(deserializer);
+                return keepclone_core::application::messages::UploadMover::Shell{directory: var_directory};
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseDecode for keepclone_core::application::messages::UploadOrder {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut var_address = <String>::sse_decode(deserializer);
+        let mut var_url = <String>::sse_decode(deserializer);
+        let mut var_headers = <Vec<
+            keepclone_core::application::messages::OrderHeader,
+        >>::sse_decode(deserializer);
+        let mut var_authorization = <SecretString>::sse_decode(deserializer);
+        let mut var_filePath = <String>::sse_decode(deserializer);
+        let mut var_length = <u32>::sse_decode(deserializer);
+        let mut var_bounds =
+            <keepclone_core::application::messages::OrderBounds>::sse_decode(
+                deserializer,
+            );
+        return keepclone_core::application::messages::UploadOrder {
+            address: var_address,
+            url: var_url,
+            headers: var_headers,
+            authorization: var_authorization,
+            file_path: var_filePath,
+            length: var_length,
+            bounds: var_bounds,
+        };
+    }
+}
+
 impl SseDecode for usize {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -4661,21 +4972,22 @@ fn pde_ffi_dispatcher_primary_impl(
 15 => wire__crate__api__new_identity_key_pair_impl(port, ptr, rust_vec_len, data_len),
 16 => wire__keepclone_core__application__messages__note_default_impl(port, ptr, rust_vec_len, data_len),
 17 => wire__crate__api__open_impl(port, ptr, rust_vec_len, data_len),
-18 => wire__keepclone_core__application__messages__preview_line_default_impl(port, ptr, rust_vec_len, data_len),
-19 => wire__keepclone_core__application__messages__preview_run_default_impl(port, ptr, rust_vec_len, data_len),
-20 => wire__crate__api__public_key_of_impl(port, ptr, rust_vec_len, data_len),
-22 => wire__crate__api__reveal_secret_impl(port, ptr, rust_vec_len, data_len),
-23 => wire__keepclone_core__application__messages__schedule_default_impl(port, ptr, rust_vec_len, data_len),
-24 => wire__crate__api__seal_impl(port, ptr, rust_vec_len, data_len),
-25 => wire__crate__api__seal_with_nonce_impl(port, ptr, rust_vec_len, data_len),
-26 => wire__crate__api__secret_from_text_impl(port, ptr, rust_vec_len, data_len),
-27 => wire__crate__api__settings_id_impl(port, ptr, rust_vec_len, data_len),
-28 => wire__keepclone_core__application__messages__span_default_impl(port, ptr, rust_vec_len, data_len),
-29 => wire__crate__api__start_impl(port, ptr, rust_vec_len, data_len),
-30 => wire__crate__api__start_over_impl(port, ptr, rust_vec_len, data_len),
-31 => wire__crate__api__stretch_passphrase_impl(port, ptr, rust_vec_len, data_len),
-33 => wire__crate__api__unlock_impl(port, ptr, rust_vec_len, data_len),
-34 => wire__crate__api__version_impl(port, ptr, rust_vec_len, data_len),
+18 => wire__keepclone_core__application__messages__order_bounds_default_impl(port, ptr, rust_vec_len, data_len),
+19 => wire__keepclone_core__application__messages__preview_line_default_impl(port, ptr, rust_vec_len, data_len),
+20 => wire__keepclone_core__application__messages__preview_run_default_impl(port, ptr, rust_vec_len, data_len),
+21 => wire__crate__api__public_key_of_impl(port, ptr, rust_vec_len, data_len),
+23 => wire__crate__api__reveal_secret_impl(port, ptr, rust_vec_len, data_len),
+24 => wire__keepclone_core__application__messages__schedule_default_impl(port, ptr, rust_vec_len, data_len),
+25 => wire__crate__api__seal_impl(port, ptr, rust_vec_len, data_len),
+26 => wire__crate__api__seal_with_nonce_impl(port, ptr, rust_vec_len, data_len),
+27 => wire__crate__api__secret_from_text_impl(port, ptr, rust_vec_len, data_len),
+28 => wire__crate__api__settings_id_impl(port, ptr, rust_vec_len, data_len),
+29 => wire__keepclone_core__application__messages__span_default_impl(port, ptr, rust_vec_len, data_len),
+30 => wire__crate__api__start_impl(port, ptr, rust_vec_len, data_len),
+31 => wire__crate__api__start_over_impl(port, ptr, rust_vec_len, data_len),
+32 => wire__crate__api__stretch_passphrase_impl(port, ptr, rust_vec_len, data_len),
+34 => wire__crate__api__unlock_impl(port, ptr, rust_vec_len, data_len),
+35 => wire__crate__api__version_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -4688,12 +5000,12 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        21 => wire__crate__api__removed_by_return_impl(
+        22 => wire__crate__api__removed_by_return_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => {
+        33 => {
             wire__crate__api__title_insertion_impl(ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -4935,6 +5247,33 @@ impl
     fn into_into_dart(
         self,
     ) -> FrbWrapper<keepclone_core::application::messages::AtRisk> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::CancelledUploads>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self.0 {keepclone_core::application::messages::CancelledUploads::Listed{addresses} => { [0.into_dart(),
+addresses.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::CancelledUploads::Every => { [1.into_dart()].into_dart() }
+ _ => { unimplemented!(""); }}
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::CancelledUploads>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::CancelledUploads>,
+    > for keepclone_core::application::messages::CancelledUploads
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::CancelledUploads>
+    {
         self.into()
     }
 }
@@ -5234,45 +5573,50 @@ keepclone_core::application::messages::Command::Schedule => { [49.into_dart()].i
 keepclone_core::application::messages::Command::Lifecycle{event} => { [50.into_dart(),
 event.into_into_dart().into_dart()].into_dart() }
 keepclone_core::application::messages::Command::TransferPass => { [51.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::HeldRows => { [52.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RetryHeld{record_id} => { [53.into_dart(),
+keepclone_core::application::messages::Command::UploadsHeld{held} => { [52.into_dart(),
+held.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::Command::UploadAnswered{address,answer} => { [53.into_dart(),
+address.into_into_dart().into_dart(),
+answer.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::Command::HeldRows => { [54.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::RetryHeld{record_id} => { [55.into_dart(),
 record_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Notices => { [54.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id} => { [55.into_dart(),
+keepclone_core::application::messages::Command::Notices => { [56.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id} => { [57.into_dart(),
 copy_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::KeepCopyContent{copy_id} => { [56.into_dart(),
+keepclone_core::application::messages::Command::KeepCopyContent{copy_id} => { [58.into_dart(),
 copy_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::KeepNote{copy_id} => { [57.into_dart(),
+keepclone_core::application::messages::Command::KeepNote{copy_id} => { [59.into_dart(),
 copy_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Settings => { [58.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds} => { [59.into_dart(),
+keepclone_core::application::messages::Command::Settings => { [60.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds} => { [61.into_dart(),
 seconds.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::MarkRecoveryKitSaved => { [60.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::SetNoteSort{sort} => { [61.into_dart(),
+keepclone_core::application::messages::Command::MarkRecoveryKitSaved => { [62.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::SetNoteSort{sort} => { [63.into_dart(),
 sort.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::SetNoteLayout{layout} => { [62.into_dart(),
+keepclone_core::application::messages::Command::SetNoteLayout{layout} => { [64.into_dart(),
 layout.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Labels => { [63.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::LabelsCarried{note_ids} => { [64.into_dart(),
+keepclone_core::application::messages::Command::Labels => { [65.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::LabelsCarried{note_ids} => { [66.into_dart(),
 note_ids.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::LabelsMatching{query} => { [65.into_dart(),
+keepclone_core::application::messages::Command::LabelsMatching{query} => { [67.into_dart(),
 query.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::CreateLabel{name} => { [66.into_dart(),
+keepclone_core::application::messages::Command::CreateLabel{name} => { [68.into_dart(),
 name.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RenameLabel{label_id,name} => { [67.into_dart(),
+keepclone_core::application::messages::Command::RenameLabel{label_id,name} => { [69.into_dart(),
 label_id.into_into_dart().into_dart(),
 name.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::TrashLabel{label_id} => { [68.into_dart(),
+keepclone_core::application::messages::Command::TrashLabel{label_id} => { [70.into_dart(),
 label_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RestoreLabel{label_id} => { [69.into_dart(),
+keepclone_core::application::messages::Command::RestoreLabel{label_id} => { [71.into_dart(),
 label_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::PurgeLabel{label_id} => { [70.into_dart(),
+keepclone_core::application::messages::Command::PurgeLabel{label_id} => { [72.into_dart(),
 label_id.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::Devices => { [71.into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RenameDevice{device_id,name} => { [72.into_dart(),
+keepclone_core::application::messages::Command::Devices => { [73.into_dart()].into_dart() }
+keepclone_core::application::messages::Command::RenameDevice{device_id,name} => { [74.into_dart(),
 device_id.into_into_dart().into_dart(),
 name.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::Command::RevokeDevice{device_row_id} => { [73.into_dart(),
+keepclone_core::application::messages::Command::RevokeDevice{device_row_id} => { [75.into_dart(),
 device_row_id.into_into_dart().into_dart()].into_dart() }
  _ => { unimplemented!(""); }}
     }
@@ -5386,11 +5730,15 @@ keepclone_core::application::messages::CoreEvent::DeletedNotesReturned{note_ids}
 note_ids.into_into_dart().into_dart()].into_dart() }
 keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes} => { [6.into_dart(),
 hashes.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::CoreEvent::PassFinished{command_id,ended} => { [7.into_dart(),
+keepclone_core::application::messages::CoreEvent::UploadsOrdered{orders} => { [7.into_dart(),
+orders.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::CoreEvent::UploadsCancelled{cancelled} => { [8.into_dart(),
+cancelled.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::CoreEvent::PassFinished{command_id,ended} => { [9.into_dart(),
 command_id.into_into_dart().into_dart(),
 ended.into_into_dart().into_dart()].into_dart() }
-keepclone_core::application::messages::CoreEvent::LabelsChanged => { [8.into_dart()].into_dart() }
-keepclone_core::application::messages::CoreEvent::Logged{level,line} => { [9.into_dart(),
+keepclone_core::application::messages::CoreEvent::LabelsChanged => { [10.into_dart()].into_dart() }
+keepclone_core::application::messages::CoreEvent::Logged{level,line} => { [11.into_dart(),
 level.into_into_dart().into_dart(),
 line.into_into_dart().into_dart()].into_dart() }
  _ => { unimplemented!(""); }}
@@ -5951,6 +6299,33 @@ impl
     fn into_into_dart(
         self,
     ) -> FrbWrapper<keepclone_core::application::messages::HeldRow> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::HeldUpload>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.address.into_into_dart().into_dart(),
+            self.0.answer.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::HeldUpload>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::HeldUpload>,
+    > for keepclone_core::application::messages::HeldUpload
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::HeldUpload> {
         self.into()
     }
 }
@@ -6531,6 +6906,61 @@ impl
     fn into_into_dart(
         self,
     ) -> FrbWrapper<keepclone_core::application::messages::Operation> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::OrderBounds>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.connect_millis.into_into_dart().into_dart(),
+            self.0.headers_millis.into_into_dart().into_dart(),
+            self.0.body_millis.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::OrderBounds>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::OrderBounds>,
+    > for keepclone_core::application::messages::OrderBounds
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::OrderBounds> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::OrderHeader>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.name.into_into_dart().into_dart(),
+            self.0.value.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::OrderHeader>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::OrderHeader>,
+    > for keepclone_core::application::messages::OrderHeader
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::OrderHeader> {
         self.into()
     }
 }
@@ -7444,6 +7874,101 @@ impl
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::UploadAnswer>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self.0 {keepclone_core::application::messages::UploadAnswer::Response{status,body} => { [0.into_dart(),
+status.into_into_dart().into_dart(),
+body.into_into_dart().into_dart()].into_dart() }
+keepclone_core::application::messages::UploadAnswer::NotConnected => { [1.into_dart()].into_dart() }
+keepclone_core::application::messages::UploadAnswer::BeforeHeaders => { [2.into_dart()].into_dart() }
+keepclone_core::application::messages::UploadAnswer::AfterHeaders => { [3.into_dart()].into_dart() }
+ _ => { unimplemented!(""); }}
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::UploadAnswer>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::UploadAnswer>,
+    > for keepclone_core::application::messages::UploadAnswer
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::UploadAnswer> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::UploadMover>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self.0 {
+            keepclone_core::application::messages::UploadMover::Core => {
+                [0.into_dart()].into_dart()
+            }
+            keepclone_core::application::messages::UploadMover::Shell {
+                directory,
+            } => [1.into_dart(), directory.into_into_dart().into_dart()]
+                .into_dart(),
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::UploadMover>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::UploadMover>,
+    > for keepclone_core::application::messages::UploadMover
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::UploadMover> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::UploadOrder>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.address.into_into_dart().into_dart(),
+            self.0.url.into_into_dart().into_dart(),
+            self.0.headers.into_into_dart().into_dart(),
+            self.0.authorization.into_into_dart().into_dart(),
+            self.0.file_path.into_into_dart().into_dart(),
+            self.0.length.into_into_dart().into_dart(),
+            self.0.bounds.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::UploadOrder>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::UploadOrder>,
+    > for keepclone_core::application::messages::UploadOrder
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::UploadOrder> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
     for FrbWrapper<keepclone_core::application::messages::ViewFilter>
 {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
@@ -7737,6 +8262,19 @@ impl SseEncode for bool {
     }
 }
 
+impl SseEncode for keepclone_core::application::messages::CancelledUploads {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        match self {keepclone_core::application::messages::CancelledUploads::Listed{addresses} => { <i32>::sse_encode(0, serializer); <Vec<String>>::sse_encode(addresses, serializer);
+ }
+keepclone_core::application::messages::CancelledUploads::Every => { <i32>::sse_encode(1, serializer);  }
+ _ => { unimplemented!(""); }}
+    }
+}
+
 impl SseEncode for keepclone_core::application::messages::Card {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -7950,45 +8488,50 @@ keepclone_core::application::messages::Command::Schedule => { <i32>::sse_encode(
 keepclone_core::application::messages::Command::Lifecycle{event} => { <i32>::sse_encode(50, serializer); <keepclone_core::application::messages::LifecycleEvent>::sse_encode(event, serializer);
  }
 keepclone_core::application::messages::Command::TransferPass => { <i32>::sse_encode(51, serializer);  }
-keepclone_core::application::messages::Command::HeldRows => { <i32>::sse_encode(52, serializer);  }
-keepclone_core::application::messages::Command::RetryHeld{record_id} => { <i32>::sse_encode(53, serializer); <String>::sse_encode(record_id, serializer);
+keepclone_core::application::messages::Command::UploadsHeld{held} => { <i32>::sse_encode(52, serializer); <Vec<keepclone_core::application::messages::HeldUpload>>::sse_encode(held, serializer);
  }
-keepclone_core::application::messages::Command::Notices => { <i32>::sse_encode(54, serializer);  }
-keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id} => { <i32>::sse_encode(55, serializer); <String>::sse_encode(copy_id, serializer);
+keepclone_core::application::messages::Command::UploadAnswered{address,answer} => { <i32>::sse_encode(53, serializer); <String>::sse_encode(address, serializer);
+<keepclone_core::application::messages::UploadAnswer>::sse_encode(answer, serializer);
  }
-keepclone_core::application::messages::Command::KeepCopyContent{copy_id} => { <i32>::sse_encode(56, serializer); <String>::sse_encode(copy_id, serializer);
+keepclone_core::application::messages::Command::HeldRows => { <i32>::sse_encode(54, serializer);  }
+keepclone_core::application::messages::Command::RetryHeld{record_id} => { <i32>::sse_encode(55, serializer); <String>::sse_encode(record_id, serializer);
  }
-keepclone_core::application::messages::Command::KeepNote{copy_id} => { <i32>::sse_encode(57, serializer); <String>::sse_encode(copy_id, serializer);
+keepclone_core::application::messages::Command::Notices => { <i32>::sse_encode(56, serializer);  }
+keepclone_core::application::messages::Command::AcknowledgeNotice{copy_id} => { <i32>::sse_encode(57, serializer); <String>::sse_encode(copy_id, serializer);
  }
-keepclone_core::application::messages::Command::Settings => { <i32>::sse_encode(58, serializer);  }
-keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds} => { <i32>::sse_encode(59, serializer); <u32>::sse_encode(seconds, serializer);
+keepclone_core::application::messages::Command::KeepCopyContent{copy_id} => { <i32>::sse_encode(58, serializer); <String>::sse_encode(copy_id, serializer);
  }
-keepclone_core::application::messages::Command::MarkRecoveryKitSaved => { <i32>::sse_encode(60, serializer);  }
-keepclone_core::application::messages::Command::SetNoteSort{sort} => { <i32>::sse_encode(61, serializer); <keepclone_core::application::messages::ViewSort>::sse_encode(sort, serializer);
+keepclone_core::application::messages::Command::KeepNote{copy_id} => { <i32>::sse_encode(59, serializer); <String>::sse_encode(copy_id, serializer);
  }
-keepclone_core::application::messages::Command::SetNoteLayout{layout} => { <i32>::sse_encode(62, serializer); <keepclone_core::application::messages::NoteLayout>::sse_encode(layout, serializer);
+keepclone_core::application::messages::Command::Settings => { <i32>::sse_encode(60, serializer);  }
+keepclone_core::application::messages::Command::SetSnapshotCadenceSeconds{seconds} => { <i32>::sse_encode(61, serializer); <u32>::sse_encode(seconds, serializer);
  }
-keepclone_core::application::messages::Command::Labels => { <i32>::sse_encode(63, serializer);  }
-keepclone_core::application::messages::Command::LabelsCarried{note_ids} => { <i32>::sse_encode(64, serializer); <Vec<String>>::sse_encode(note_ids, serializer);
+keepclone_core::application::messages::Command::MarkRecoveryKitSaved => { <i32>::sse_encode(62, serializer);  }
+keepclone_core::application::messages::Command::SetNoteSort{sort} => { <i32>::sse_encode(63, serializer); <keepclone_core::application::messages::ViewSort>::sse_encode(sort, serializer);
  }
-keepclone_core::application::messages::Command::LabelsMatching{query} => { <i32>::sse_encode(65, serializer); <String>::sse_encode(query, serializer);
+keepclone_core::application::messages::Command::SetNoteLayout{layout} => { <i32>::sse_encode(64, serializer); <keepclone_core::application::messages::NoteLayout>::sse_encode(layout, serializer);
  }
-keepclone_core::application::messages::Command::CreateLabel{name} => { <i32>::sse_encode(66, serializer); <String>::sse_encode(name, serializer);
+keepclone_core::application::messages::Command::Labels => { <i32>::sse_encode(65, serializer);  }
+keepclone_core::application::messages::Command::LabelsCarried{note_ids} => { <i32>::sse_encode(66, serializer); <Vec<String>>::sse_encode(note_ids, serializer);
  }
-keepclone_core::application::messages::Command::RenameLabel{label_id,name} => { <i32>::sse_encode(67, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Command::LabelsMatching{query} => { <i32>::sse_encode(67, serializer); <String>::sse_encode(query, serializer);
+ }
+keepclone_core::application::messages::Command::CreateLabel{name} => { <i32>::sse_encode(68, serializer); <String>::sse_encode(name, serializer);
+ }
+keepclone_core::application::messages::Command::RenameLabel{label_id,name} => { <i32>::sse_encode(69, serializer); <String>::sse_encode(label_id, serializer);
 <String>::sse_encode(name, serializer);
  }
-keepclone_core::application::messages::Command::TrashLabel{label_id} => { <i32>::sse_encode(68, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Command::TrashLabel{label_id} => { <i32>::sse_encode(70, serializer); <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Command::RestoreLabel{label_id} => { <i32>::sse_encode(69, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Command::RestoreLabel{label_id} => { <i32>::sse_encode(71, serializer); <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Command::PurgeLabel{label_id} => { <i32>::sse_encode(70, serializer); <String>::sse_encode(label_id, serializer);
+keepclone_core::application::messages::Command::PurgeLabel{label_id} => { <i32>::sse_encode(72, serializer); <String>::sse_encode(label_id, serializer);
  }
-keepclone_core::application::messages::Command::Devices => { <i32>::sse_encode(71, serializer);  }
-keepclone_core::application::messages::Command::RenameDevice{device_id,name} => { <i32>::sse_encode(72, serializer); <String>::sse_encode(device_id, serializer);
+keepclone_core::application::messages::Command::Devices => { <i32>::sse_encode(73, serializer);  }
+keepclone_core::application::messages::Command::RenameDevice{device_id,name} => { <i32>::sse_encode(74, serializer); <String>::sse_encode(device_id, serializer);
 <String>::sse_encode(name, serializer);
  }
-keepclone_core::application::messages::Command::RevokeDevice{device_row_id} => { <i32>::sse_encode(73, serializer); <String>::sse_encode(device_row_id, serializer);
+keepclone_core::application::messages::Command::RevokeDevice{device_row_id} => { <i32>::sse_encode(75, serializer); <String>::sse_encode(device_row_id, serializer);
  }
  _ => { unimplemented!(""); }}
     }
@@ -8063,11 +8606,15 @@ keepclone_core::application::messages::CoreEvent::DeletedNotesReturned{note_ids}
  }
 keepclone_core::application::messages::CoreEvent::AttachmentsArrived{hashes} => { <i32>::sse_encode(6, serializer); <Vec<String>>::sse_encode(hashes, serializer);
  }
-keepclone_core::application::messages::CoreEvent::PassFinished{command_id,ended} => { <i32>::sse_encode(7, serializer); <u32>::sse_encode(command_id, serializer);
+keepclone_core::application::messages::CoreEvent::UploadsOrdered{orders} => { <i32>::sse_encode(7, serializer); <Vec<keepclone_core::application::messages::UploadOrder>>::sse_encode(orders, serializer);
+ }
+keepclone_core::application::messages::CoreEvent::UploadsCancelled{cancelled} => { <i32>::sse_encode(8, serializer); <keepclone_core::application::messages::CancelledUploads>::sse_encode(cancelled, serializer);
+ }
+keepclone_core::application::messages::CoreEvent::PassFinished{command_id,ended} => { <i32>::sse_encode(9, serializer); <u32>::sse_encode(command_id, serializer);
 <keepclone_core::application::messages::PassEnded>::sse_encode(ended, serializer);
  }
-keepclone_core::application::messages::CoreEvent::LabelsChanged => { <i32>::sse_encode(8, serializer);  }
-keepclone_core::application::messages::CoreEvent::Logged{level,line} => { <i32>::sse_encode(9, serializer); <keepclone_core::application::messages::LogLevel>::sse_encode(level, serializer);
+keepclone_core::application::messages::CoreEvent::LabelsChanged => { <i32>::sse_encode(10, serializer);  }
+keepclone_core::application::messages::CoreEvent::Logged{level,line} => { <i32>::sse_encode(11, serializer); <keepclone_core::application::messages::LogLevel>::sse_encode(level, serializer);
 <String>::sse_encode(line, serializer);
  }
  _ => { unimplemented!(""); }}
@@ -8454,6 +9001,17 @@ impl SseEncode for keepclone_core::application::messages::HeldRow {
     }
 }
 
+impl SseEncode for keepclone_core::application::messages::HeldUpload {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <String>::sse_encode(self.address, serializer);
+        <Option<keepclone_core::application::messages::UploadAnswer>>::sse_encode(self.answer, serializer);
+    }
+}
+
 impl SseEncode for keepclone_core::application::messages::HoldReason {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -8682,6 +9240,21 @@ impl SseEncode for Vec<keepclone_core::application::messages::HeldRow> {
     }
 }
 
+impl SseEncode for Vec<keepclone_core::application::messages::HeldUpload> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <keepclone_core::application::messages::HeldUpload>::sse_encode(
+                item, serializer,
+            );
+        }
+    }
+}
+
 impl SseEncode for Vec<keepclone_core::application::messages::Label> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -8757,6 +9330,21 @@ impl SseEncode for Vec<keepclone_core::application::messages::Notice> {
     }
 }
 
+impl SseEncode for Vec<keepclone_core::application::messages::OrderHeader> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <keepclone_core::application::messages::OrderHeader>::sse_encode(
+                item, serializer,
+            );
+        }
+    }
+}
+
 impl SseEncode for Vec<keepclone_core::application::messages::PreviewLine> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -8824,6 +9412,21 @@ impl SseEncode for Vec<keepclone_core::application::messages::Span> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <keepclone_core::application::messages::Span>::sse_encode(
+                item, serializer,
+            );
+        }
+    }
+}
+
+impl SseEncode for Vec<keepclone_core::application::messages::UploadOrder> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <keepclone_core::application::messages::UploadOrder>::sse_encode(
                 item, serializer,
             );
         }
@@ -9244,6 +9847,21 @@ impl SseEncode for Option<u32> {
     }
 }
 
+impl SseEncode for Option<keepclone_core::application::messages::UploadAnswer> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <keepclone_core::application::messages::UploadAnswer>::sse_encode(
+                value, serializer,
+            );
+        }
+    }
+}
+
 impl SseEncode for Option<Vec<u8>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -9254,6 +9872,29 @@ impl SseEncode for Option<Vec<u8>> {
         if let Some(value) = self {
             <Vec<u8>>::sse_encode(value, serializer);
         }
+    }
+}
+
+impl SseEncode for keepclone_core::application::messages::OrderBounds {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <u32>::sse_encode(self.connect_millis, serializer);
+        <u32>::sse_encode(self.headers_millis, serializer);
+        <u32>::sse_encode(self.body_millis, serializer);
+    }
+}
+
+impl SseEncode for keepclone_core::application::messages::OrderHeader {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.value, serializer);
     }
 }
 
@@ -9999,6 +10640,67 @@ impl SseEncode for () {
         self,
         serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
     ) {
+    }
+}
+
+impl SseEncode for keepclone_core::application::messages::UploadAnswer {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        match self {keepclone_core::application::messages::UploadAnswer::Response{status,body} => { <i32>::sse_encode(0, serializer); <u16>::sse_encode(status, serializer);
+<Vec<u8>>::sse_encode(body, serializer);
+ }
+keepclone_core::application::messages::UploadAnswer::NotConnected => { <i32>::sse_encode(1, serializer);  }
+keepclone_core::application::messages::UploadAnswer::BeforeHeaders => { <i32>::sse_encode(2, serializer);  }
+keepclone_core::application::messages::UploadAnswer::AfterHeaders => { <i32>::sse_encode(3, serializer);  }
+ _ => { unimplemented!(""); }}
+    }
+}
+
+impl SseEncode for keepclone_core::application::messages::UploadMover {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        match self {
+            keepclone_core::application::messages::UploadMover::Core => {
+                <i32>::sse_encode(0, serializer);
+            }
+            keepclone_core::application::messages::UploadMover::Shell {
+                directory,
+            } => {
+                <i32>::sse_encode(1, serializer);
+                <String>::sse_encode(directory, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseEncode for keepclone_core::application::messages::UploadOrder {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <String>::sse_encode(self.address, serializer);
+        <String>::sse_encode(self.url, serializer);
+        <Vec<keepclone_core::application::messages::OrderHeader>>::sse_encode(
+            self.headers,
+            serializer,
+        );
+        <SecretString>::sse_encode(self.authorization, serializer);
+        <String>::sse_encode(self.file_path, serializer);
+        <u32>::sse_encode(self.length, serializer);
+        <keepclone_core::application::messages::OrderBounds>::sse_encode(
+            self.bounds,
+            serializer,
+        );
     }
 }
 

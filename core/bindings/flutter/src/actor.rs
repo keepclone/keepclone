@@ -49,7 +49,9 @@ use std::sync::{Mutex, MutexGuard};
 use std::task::Poll;
 use std::thread;
 
-use keepclone_core::application::messages::{Command, CoreEvent, Reply};
+use keepclone_core::application::messages::{
+    Command, CoreEvent, Reply, UploadMover,
+};
 use keepclone_core::application::{Answering, Arrival, Call};
 use keepclone_core::{Session, Storage};
 use tokio::runtime::Runtime;
@@ -116,6 +118,7 @@ impl Actor {
     /// opened, so a shell learns here rather than on its first command.
     pub(crate) fn spawn(
         database_path: String,
+        mover: UploadMover,
         sink: Box<dyn EventSink>,
         store: Box<dyn ShellStore>,
     ) -> Result<Self, CoreUnavailable> {
@@ -125,7 +128,8 @@ impl Actor {
         thread::Builder::new()
             .name("keepclone-core".to_owned())
             .spawn(move || {
-                run(inbox, poster, database_path, sink, store, &opened);
+                let opens = (database_path, mover);
+                run(inbox, poster, opens, sink, store, &opened);
             })
             .map_err(CoreUnavailable::cannot_open)?;
         match opening.recv() {
@@ -202,23 +206,24 @@ static ACTOR: Mutex<Option<Actor>> = Mutex::new(None);
 /// A call over a live thread re-subscribes rather than refusing: a
 /// Dart-only hot restart re-runs `main` in a process whose Rust side is
 /// still running, and a refusal would end every such iteration in an
-/// exception. The database path is then the one the call that started
-/// the thread gave — one process, one session — and the previous sink is
-/// dropped, which is how a stream is closed in `flutter_rust_bridge`
-/// 2.13.
+/// exception. The database path and the upload mover are then the ones
+/// the call that started the thread gave — one process, one session —
+/// and the previous sink is dropped, which is how a stream is closed in
+/// `flutter_rust_bridge` 2.13.
 ///
 /// A call over a thread that died starts a fresh one over this call's
-/// path, sink and store, as a first call does. The new session is not
-/// a silent one: the shell asked for it, and every command it sent
+/// path, mover, sink and store, as a first call does. The new session is
+/// not a silent one: the shell asked for it, and every command it sent
 /// since the death answered `Stopped`. If the thread dies after this
 /// call has posted the re-subscribe, the call answers `Stopped` and
 /// leaves the slot empty, and the next one starts a fresh thread.
 pub(crate) fn start(
     database_path: String,
+    mover: UploadMover,
     sink: Box<dyn EventSink>,
     store: Box<dyn ShellStore>,
 ) -> Result<(), CoreUnavailable> {
-    start_in(&ACTOR, database_path, sink, store)
+    start_in(&ACTOR, (database_path, mover), sink, store)
 }
 
 /// One command, its answer, and its events already on the sink.
@@ -231,9 +236,11 @@ pub(crate) async fn dispatch(
 
 /// [`start`] over `slot`. The guard is held for the whole call, a fresh
 /// thread's opening included, so the slot cannot change under it.
+/// `opens` is what a fresh thread opens: the database's path and who
+/// sends a picture's upload. A re-subscribe reads neither.
 fn start_in(
     slot: &Mutex<Option<Actor>>,
-    database_path: String,
+    opens: (String, UploadMover),
     sink: Box<dyn EventSink>,
     store: Box<dyn ShellStore>,
 ) -> Result<(), CoreUnavailable> {
@@ -243,7 +250,10 @@ fn start_in(
             actor.resubscribe(sink, store)?;
             *held = Some(actor);
         }
-        _ => *held = Some(Actor::spawn(database_path, sink, store)?),
+        _ => {
+            let (database_path, mover) = opens;
+            *held = Some(Actor::spawn(database_path, mover, sink, store)?);
+        }
     }
     Ok(())
 }
@@ -338,7 +348,7 @@ fn locked(slot: &Mutex<Option<Actor>>) -> MutexGuard<'_, Option<Actor>> {
 fn run(
     inbox: UnboundedReceiver<Envelope>,
     poster: WeakUnboundedSender<Envelope>,
-    database_path: String,
+    opens: (String, UploadMover),
     sink: Box<dyn EventSink>,
     store: Box<dyn ShellStore>,
     opened: &Sender<Result<(), CoreUnavailable>>,
@@ -351,7 +361,7 @@ fn run(
         }
     };
     let secrets = ShellSecrets::new(store);
-    let session = match open(&runtime, &database_path, secrets.clone()) {
+    let session = match open(&runtime, opens, secrets.clone()) {
         Ok(session) => session,
         Err(refusal) => {
             let _ = opened.send(Err(refusal));
@@ -368,21 +378,22 @@ fn run(
     );
 }
 
-/// The database, and the session over it. `Session::new` defaults the
-/// other two ports to the platform's, so this crate names
-/// `keepclone-core` and nothing behind it.
+/// The database, and the session over it, its uploads sent by `mover`.
+/// `Session::new` defaults the other two ports to the platform's, so
+/// this crate names `keepclone-core` and nothing behind it.
 fn open(
     runtime: &Runtime,
-    database_path: &str,
+    (database_path, mover): (String, UploadMover),
     secrets: ShellSecrets,
 ) -> Result<Session<ShellSecrets>, CoreUnavailable> {
-    let storage = Storage::open(database_path)
+    let storage = Storage::open(&database_path)
         .map_err(CoreUnavailable::storage_refused)?;
     // Inside the runtime, because the HTTP client the session defaults
     // to is built here and drives its connections on tokio's reactor.
-    runtime
+    let session = runtime
         .block_on(async { Session::new(storage, secrets) })
-        .map_err(CoreUnavailable::session_refused)
+        .map_err(CoreUnavailable::session_refused)?;
+    Ok(session.moving_uploads(mover))
 }
 
 /// The loop, on a `LocalSet` over the thread's runtime: every await it
@@ -1363,6 +1374,7 @@ mod tests {
         let (sink, holding) = HeldSink::new();
         let actor = Actor::spawn(
             database.path().to_owned(),
+            UploadMover::Core,
             Box::new(sink),
             Box::new(FakeStore::holding_both()),
         )
@@ -1420,6 +1432,7 @@ mod tests {
         let database = Database::bound();
         let actor = Actor::spawn(
             database.path().to_owned(),
+            UploadMover::Core,
             Box::new(GoneSink),
             Box::new(FakeStore::holding_both()),
         )
@@ -1508,7 +1521,7 @@ mod tests {
 
         let started = start_in(
             &slot,
-            database.path().to_owned(),
+            (database.path().to_owned(), UploadMover::Core),
             Box::new(sink.clone()),
             Box::new(FakeStore::holding_both()),
         );
@@ -1541,7 +1554,7 @@ mod tests {
 
         let started = start_in(
             &slot,
-            elsewhere.path().to_owned(),
+            (elsewhere.path().to_owned(), UploadMover::Core),
             Box::new(second.clone()),
             Box::new(FakeStore::holding_nothing()),
         );
@@ -1572,7 +1585,7 @@ mod tests {
 
         let started = start_in(
             &slot,
-            String::new(),
+            (String::new(), UploadMover::Core),
             Box::new(Recorder::default()),
             Box::new(FakeStore::holding_nothing()),
         );
@@ -1625,7 +1638,7 @@ mod tests {
         let store = FakeStore::holding_an_account();
         let refused = start_in(
             &slot,
-            database.path().to_owned(),
+            (database.path().to_owned(), UploadMover::Core),
             Box::new(Recorder::default()),
             Box::new(store.sharing()),
         );
@@ -1643,7 +1656,7 @@ mod tests {
         let sink = Recorder::default();
         start_in(
             &slot,
-            database.path().to_owned(),
+            (database.path().to_owned(), UploadMover::Core),
             Box::new(sink.clone()),
             Box::new(store.sharing()),
         )
@@ -1701,7 +1714,7 @@ mod tests {
                 let store = FakeStore::holding_an_account();
                 let started = start_in(
                     &slot,
-                    path,
+                    (path, UploadMover::Core),
                     Box::new(Recorder::default()),
                     Box::new(store),
                 );
@@ -1846,6 +1859,7 @@ mod tests {
     fn refusal_of_start(database_path: String) -> CoreUnavailable {
         let started = super::start(
             database_path,
+            UploadMover::Core,
             Box::new(Recorder::default()),
             Box::new(FakeStore::holding_nothing()),
         );
@@ -1858,6 +1872,7 @@ mod tests {
     fn spawn(database: &Database, sink: &Recorder, store: FakeStore) -> Actor {
         Actor::spawn(
             database.path().to_owned(),
+            UploadMover::Core,
             Box::new(sink.clone()),
             Box::new(store),
         )

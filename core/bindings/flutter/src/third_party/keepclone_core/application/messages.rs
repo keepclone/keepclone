@@ -8,6 +8,10 @@
 //! `tests/vocabulary_stubs.rs` exact. Without a line here a foreign enum
 //! with a data-carrying variant becomes an opaque handle and nothing
 //! fails (`core/doc/architecture/bindings.md`).
+//!
+//! A struct needs one only when it carries a field the generator binds
+//! as a handle, which a [`keepclone_core::SecretString`] is: the one at
+//! the end of this file, which the same guard requires.
 
 use flutter_rust_bridge::frb;
 
@@ -63,6 +67,15 @@ pub enum CardCopyNotice {}
 pub enum LifecycleEvent {}
 
 #[frb(non_opaque)]
+pub enum UploadMover {}
+
+#[frb(non_opaque)]
+pub enum UploadAnswer {}
+
+#[frb(non_opaque)]
+pub enum CancelledUploads {}
+
+#[frb(non_opaque)]
 pub enum Activity {}
 
 #[frb(non_opaque)]
@@ -109,3 +122,8 @@ pub enum AddressVerdict {}
 
 #[frb(non_opaque)]
 pub enum LabelCoverage {}
+
+// Its `authorization` is a `SecretString`, a handle, and a struct with a
+// handle among its fields crosses as a handle itself unless told not to.
+#[frb(non_opaque)]
+pub struct UploadOrder {}

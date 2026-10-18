@@ -25,7 +25,8 @@ use keepclone_document::{
 };
 use keepclone_sync::{
     Answer, BlobState, BlobsNotOnDevice, Clock, DownloadStart, Downloaded,
-    Drawings, Http, Request, SyncError, TransferStep, Undelivered,
+    Drawings, Http, Mover, Order, OrderAnswered, Reported, Request, SyncError,
+    TransferStep, Undelivered,
 };
 
 use super::{
@@ -455,6 +456,90 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         &mut self,
     ) -> Result<bool, AccountError> {
         Ok(self.engine.uploading_a_removed_blob()?)
+    }
+
+    /// Who sends a picture's upload: the engine in a transfer pass, or
+    /// the shell, from orders (`keepclone_sync`'s `orders.rs`). Set once,
+    /// before anything is handed out.
+    pub fn set_upload_mover(&mut self, mover: Mover) {
+        self.engine.set_mover(mover);
+    }
+
+    /// The pictures an order may be made of now, oldest first: owed, a
+    /// note naming them, not out. None while the account is full or
+    /// stopped, and none under the engine's own mover.
+    pub fn orders_owed(&mut self) -> Result<Vec<String>, AccountError> {
+        Ok(self.engine.orders_owed()?)
+    }
+
+    /// Those of `among` an order may still be made of, out or not.
+    pub fn owed_among(
+        &mut self,
+        among: &BTreeSet<String>,
+    ) -> Result<BTreeSet<String>, AccountError> {
+        Ok(self.engine.owed_among(among)?)
+    }
+
+    /// The order for `address`, its sealed bytes in the request's body;
+    /// `None` once its bytes are gone or a delete is owed. It is out only
+    /// once [`Account::order_out`] says so.
+    pub fn order_of(
+        &mut self,
+        address: &str,
+    ) -> Result<Option<Order>, AccountError> {
+        Ok(self.engine.order_of(address)?)
+    }
+
+    pub fn order_out(&mut self, address: &str) {
+        self.engine.order_out(address);
+    }
+
+    pub fn orders_out(&self) -> BTreeSet<String> {
+        self.engine.orders_out()
+    }
+
+    pub fn has_orders_out(&self) -> bool {
+        self.engine.has_orders_out()
+    }
+
+    /// Takes `address` off the orders out; whether it was out.
+    pub fn cancel_order(&mut self, address: &str) -> bool {
+        self.engine.cancel_order(address)
+    }
+
+    /// Takes every order out, and answers what was.
+    pub fn cancel_every_order(&mut self) -> Vec<String> {
+        self.engine.cancel_every_order()
+    }
+
+    /// The orders out whose pictures a removal, a delete forever or a
+    /// pulled delete has left owing a delete. No read while none is out.
+    pub fn orders_owing_delete(&mut self) -> Result<Vec<String>, AccountError> {
+        Ok(self.engine.orders_owing_delete()?)
+    }
+
+    /// The shell's start report: which of the orders it holds stay out,
+    /// and which are for a picture no longer owed.
+    pub fn take_report(
+        &mut self,
+        held: &[String],
+    ) -> Result<Reported, AccountError> {
+        Ok(self.engine.take_report(held)?)
+    }
+
+    /// The answer an order got, read as a pass reads its own upload's;
+    /// `None` for an address not out. The open notes naming what it
+    /// moved are marked, as a transfer step marks them.
+    pub fn order_answer(
+        &mut self,
+        address: &str,
+        answer: Answer,
+    ) -> Result<Option<OrderAnswered>, AccountError> {
+        let answered = self.engine.order_answer(address, answer)?;
+        if let Some(answered) = &answered {
+            self.mark_open_notes_moved(&answered.moved);
+        }
+        Ok(answered)
     }
 
     /// Ends every picture's wait, keeping its length: what a person's

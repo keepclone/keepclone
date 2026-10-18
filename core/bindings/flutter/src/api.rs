@@ -20,7 +20,9 @@ use std::sync::{Mutex, MutexGuard};
 use anyhow::Result;
 use flutter_rust_bridge::{DartFnFuture, frb};
 use keepclone_core::SecretString;
-use keepclone_core::application::messages::{Command, CoreEvent, Reply};
+use keepclone_core::application::messages::{
+    Command, CoreEvent, Reply, UploadMover,
+};
 
 use crate::actor::{self, EventSink};
 use crate::frb_generated::StreamSink;
@@ -82,10 +84,14 @@ pub struct TitleInsertion {
 /// because a Dart-only hot restart makes one every time: the isolate
 /// that held the previous sink and the previous three closures is gone,
 /// and the session, its thread and the database are not. Such a call
-/// does not read `database_path` — one process holds one session. A
-/// call over a thread that died starts a fresh one over this call's
-/// path, sink and store, as the first call does
+/// reads neither `database_path` nor `mover` — one process holds one
+/// session. A call over a thread that died starts a fresh one over this
+/// call's path, mover, sink and store, as the first call does
 /// (`core/doc/architecture/bindings.md`).
+///
+/// `mover` says who sends a picture's upload for every account the
+/// session opens: the core itself, or the shell, from the orders the
+/// core hands out ([`UploadMover`]).
 ///
 /// **It returns once the new sink is installed, or once the slot holds
 /// the actor**, and `stream_dart_await` makes the Dart side a
@@ -104,6 +110,7 @@ pub struct TitleInsertion {
 pub fn start(
     sink: StreamSink<CoreEvent>,
     database_path: String,
+    mover: UploadMover,
     read: impl Fn(String) -> DartFnFuture<Result<StoreEntry>>
     + Send
     + Sync
@@ -119,7 +126,7 @@ pub fn start(
 ) -> Result<(), CoreUnavailable> {
     let store =
         DartStore::new(Box::new(read), Box::new(write), Box::new(remove));
-    actor::start(database_path, Box::new(sink), Box::new(store))
+    actor::start(database_path, mover, Box::new(sink), Box::new(store))
 }
 
 /// Replaces a database the core could not open with a new one bound to

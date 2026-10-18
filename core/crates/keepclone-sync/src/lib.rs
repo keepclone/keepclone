@@ -24,6 +24,8 @@
 //!          numbered by the database: what a view re-reads
 //! transfer the free, the uploads and the downloads, beside the flush,
 //!          as steps with the network between them
+//! orders   an upload handed to the shell as an order, and its answer
+//!          read as a pass reads its own
 //! limits   the server's limit on one blob, read once a session and
 //!          kept on the device
 //! header   what is sealed: a header, then the document's bytes
@@ -53,6 +55,7 @@ pub mod header;
 mod http;
 mod limits;
 mod note_index;
+mod orders;
 mod pass;
 mod peer;
 pub mod ports;
@@ -82,6 +85,7 @@ pub use http::Answer;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use http::native::NativeHttp;
 pub use note_index::HeldNote;
+pub use orders::{Mover, Order, OrderAnswered, OrderEnded, Reported};
 pub use pass::{
     EXIT_WITHOUT_PULL_MARGIN_MILLIS, HORIZON_MILLIS, RECORDS_PER_STEP,
     RecordPass, RecordStep, STEP_BUDGET_MILLIS,

@@ -889,6 +889,12 @@ pub enum AccountError {
     /// address, which no reply and no log line carries.
     #[error("a call to the server ended without an answer")]
     CallLost,
+    /// The file a picture's order points the shell at could not be
+    /// written, for a reason other than a full disk, which is
+    /// [`StorageError::DeviceFull`]. The picture stays owed, and goes
+    /// out at a later hand-out.
+    #[error("a picture's file for the shell could not be written: {0}")]
+    FileCopy(String),
 }
 
 impl From<crate::api::Wire> for AccountError {

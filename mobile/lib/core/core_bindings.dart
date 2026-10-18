@@ -92,6 +92,8 @@ final class GeneratedCoreBindings implements CoreBindings {
     required Future<generated.StoreWrite> Function(String name) remove,
   }) => generated.start(
     databasePath: databasePath,
+    // The core sends this shell's picture uploads itself.
+    mover: const generated.UploadMover.core(),
     read: read,
     write: write,
     remove: remove,

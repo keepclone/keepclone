@@ -127,6 +127,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AtRisk dco_decode_box_autoadd_at_risk(dynamic raw);
 
   @protected
+  CancelledUploads dco_decode_box_autoadd_cancelled_uploads(dynamic raw);
+
+  @protected
   CardCopyNotice dco_decode_box_autoadd_card_copy_notice(dynamic raw);
 
   @protected
@@ -196,10 +199,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
+  UploadAnswer dco_decode_box_autoadd_upload_answer(dynamic raw);
+
+  @protected
+  UploadMover dco_decode_box_autoadd_upload_mover(dynamic raw);
+
+  @protected
   ViewFilter dco_decode_box_autoadd_view_filter(dynamic raw);
 
   @protected
   ViewSort dco_decode_box_autoadd_view_sort(dynamic raw);
+
+  @protected
+  CancelledUploads dco_decode_cancelled_uploads(dynamic raw);
 
   @protected
   Card dco_decode_card(dynamic raw);
@@ -289,6 +301,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HeldRow dco_decode_held_row(dynamic raw);
 
   @protected
+  HeldUpload dco_decode_held_upload(dynamic raw);
+
+  @protected
   HoldReason dco_decode_hold_reason(dynamic raw);
 
   @protected
@@ -337,6 +352,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<HeldRow> dco_decode_list_held_row(dynamic raw);
 
   @protected
+  List<HeldUpload> dco_decode_list_held_upload(dynamic raw);
+
+  @protected
   List<Label> dco_decode_list_label(dynamic raw);
 
   @protected
@@ -352,6 +370,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Notice> dco_decode_list_notice(dynamic raw);
+
+  @protected
+  List<OrderHeader> dco_decode_list_order_header(dynamic raw);
 
   @protected
   List<PreviewLine> dco_decode_list_preview_line(dynamic raw);
@@ -370,6 +391,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Span> dco_decode_list_span(dynamic raw);
+
+  @protected
+  List<UploadOrder> dco_decode_list_upload_order(dynamic raw);
 
   @protected
   LogLevel dco_decode_log_level(dynamic raw);
@@ -441,7 +465,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
+  UploadAnswer? dco_decode_opt_box_autoadd_upload_answer(dynamic raw);
+
+  @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  OrderBounds dco_decode_order_bounds(dynamic raw);
+
+  @protected
+  OrderHeader dco_decode_order_header(dynamic raw);
 
   @protected
   Origin dco_decode_origin(dynamic raw);
@@ -520,6 +553,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void dco_decode_unit(dynamic raw);
+
+  @protected
+  UploadAnswer dco_decode_upload_answer(dynamic raw);
+
+  @protected
+  UploadMover dco_decode_upload_mover(dynamic raw);
+
+  @protected
+  UploadOrder dco_decode_upload_order(dynamic raw);
 
   @protected
   BigInt dco_decode_usize(dynamic raw);
@@ -611,6 +653,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AtRisk sse_decode_box_autoadd_at_risk(SseDeserializer deserializer);
 
   @protected
+  CancelledUploads sse_decode_box_autoadd_cancelled_uploads(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CardCopyNotice sse_decode_box_autoadd_card_copy_notice(
     SseDeserializer deserializer,
   );
@@ -688,10 +735,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  UploadAnswer sse_decode_box_autoadd_upload_answer(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UploadMover sse_decode_box_autoadd_upload_mover(SseDeserializer deserializer);
+
+  @protected
   ViewFilter sse_decode_box_autoadd_view_filter(SseDeserializer deserializer);
 
   @protected
   ViewSort sse_decode_box_autoadd_view_sort(SseDeserializer deserializer);
+
+  @protected
+  CancelledUploads sse_decode_cancelled_uploads(SseDeserializer deserializer);
 
   @protected
   Card sse_decode_card(SseDeserializer deserializer);
@@ -795,6 +853,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HeldRow sse_decode_held_row(SseDeserializer deserializer);
 
   @protected
+  HeldUpload sse_decode_held_upload(SseDeserializer deserializer);
+
+  @protected
   HoldReason sse_decode_hold_reason(SseDeserializer deserializer);
 
   @protected
@@ -849,6 +910,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<HeldRow> sse_decode_list_held_row(SseDeserializer deserializer);
 
   @protected
+  List<HeldUpload> sse_decode_list_held_upload(SseDeserializer deserializer);
+
+  @protected
   List<Label> sse_decode_list_label(SseDeserializer deserializer);
 
   @protected
@@ -864,6 +928,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Notice> sse_decode_list_notice(SseDeserializer deserializer);
+
+  @protected
+  List<OrderHeader> sse_decode_list_order_header(SseDeserializer deserializer);
 
   @protected
   List<PreviewLine> sse_decode_list_preview_line(SseDeserializer deserializer);
@@ -884,6 +951,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Span> sse_decode_list_span(SseDeserializer deserializer);
+
+  @protected
+  List<UploadOrder> sse_decode_list_upload_order(SseDeserializer deserializer);
 
   @protected
   LogLevel sse_decode_log_level(SseDeserializer deserializer);
@@ -965,7 +1035,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  UploadAnswer? sse_decode_opt_box_autoadd_upload_answer(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  OrderBounds sse_decode_order_bounds(SseDeserializer deserializer);
+
+  @protected
+  OrderHeader sse_decode_order_header(SseDeserializer deserializer);
 
   @protected
   Origin sse_decode_origin(SseDeserializer deserializer);
@@ -1044,6 +1125,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  UploadAnswer sse_decode_upload_answer(SseDeserializer deserializer);
+
+  @protected
+  UploadMover sse_decode_upload_mover(SseDeserializer deserializer);
+
+  @protected
+  UploadOrder sse_decode_upload_order(SseDeserializer deserializer);
 
   @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
@@ -1171,6 +1261,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_at_risk(AtRisk self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_cancelled_uploads(
+    CancelledUploads self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_card_copy_notice(
     CardCopyNotice self,
     SseSerializer serializer,
@@ -1273,6 +1369,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_upload_answer(
+    UploadAnswer self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_upload_mover(
+    UploadMover self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_view_filter(
     ViewFilter self,
     SseSerializer serializer,
@@ -1281,6 +1389,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_view_sort(
     ViewSort self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_cancelled_uploads(
+    CancelledUploads self,
     SseSerializer serializer,
   );
 
@@ -1417,6 +1531,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_held_row(HeldRow self, SseSerializer serializer);
 
   @protected
+  void sse_encode_held_upload(HeldUpload self, SseSerializer serializer);
+
+  @protected
   void sse_encode_hold_reason(HoldReason self, SseSerializer serializer);
 
   @protected
@@ -1477,6 +1594,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_held_row(List<HeldRow> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_held_upload(
+    List<HeldUpload> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_label(List<Label> self, SseSerializer serializer);
 
   @protected
@@ -1496,6 +1619,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_notice(List<Notice> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_order_header(
+    List<OrderHeader> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_preview_line(
@@ -1526,6 +1655,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_span(List<Span> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_upload_order(
+    List<UploadOrder> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_log_level(LogLevel self, SseSerializer serializer);
@@ -1625,10 +1760,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_upload_answer(
+    UploadAnswer? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_prim_u_8_strict(
     Uint8List? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_order_bounds(OrderBounds self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_order_header(OrderHeader self, SseSerializer serializer);
 
   @protected
   void sse_encode_origin(Origin self, SseSerializer serializer);
@@ -1719,6 +1866,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_upload_answer(UploadAnswer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_upload_mover(UploadMover self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_upload_order(UploadOrder self, SseSerializer serializer);
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);

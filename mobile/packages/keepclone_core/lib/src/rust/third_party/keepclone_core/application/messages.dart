@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'messages.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What every device on the account reads.
 class AccountSettings {
@@ -117,6 +117,18 @@ enum AtRisk {
 
   /// Nothing is owed, and a fault on this device ends the sync.
   thisDevice,
+}
+
+@freezed
+sealed class CancelledUploads with _$CancelledUploads {
+  const CancelledUploads._();
+
+  /// These, by address.
+  const factory CancelledUploads.listed({required List<String> addresses}) =
+      CancelledUploads_Listed;
+
+  /// Every order the shell holds.
+  const factory CancelledUploads.every() = CancelledUploads_Every;
 }
 
 /// A note as a list draws it — and as a list *sizes* it, before it is
@@ -820,7 +832,46 @@ sealed class Command with _$Command {
   /// [`CoreEvent::PassFinished`] naming this command. One pass is in
   /// flight at a time; a second sent meanwhile is answered `Accepted`
   /// and does nothing more.
+  ///
+  /// Under [`UploadMover::Shell`] the pass sends no upload: it hands
+  /// every owed picture not already out to the shell, as one
+  /// [`CoreEvent::UploadsOrdered`] among this command's events, and
+  /// then frees and downloads as under the core's own mover.
   const factory Command.transferPass() = Command_TransferPass;
+
+  /// The shell's start report under [`UploadMover::Shell`]: every
+  /// order it still holds, each with its answer if one came and was
+  /// not taken. Sent once per [`Command::Start`] while an account is
+  /// open, and after the [`Command::Open`] that opens one, before any
+  /// [`Command::UploadAnswered`]. Until it comes no order is handed
+  /// out.
+  ///
+  /// An order held for a picture still owed stays out and its answer
+  /// is taken; one for a picture no longer owed is cancelled
+  /// ([`CoreEvent::UploadsCancelled`]); every owed picture the shell
+  /// does not hold is handed out ([`CoreEvent::UploadsOrdered`]),
+  /// whether the app is in front or not. Those events come before the
+  /// reply, so a shell that sees no order by then holds nothing to
+  /// send. Answers `Done`. Refused while no account is open, as every
+  /// account command is, and for a fault in this device's storage, and
+  /// then the shell sends it again at the next start.
+  const factory Command.uploadsHeld({required List<HeldUpload> held}) =
+      Command_UploadsHeld;
+
+  /// The answer one order got, unread: what the server said, or which
+  /// kind of no answer. The core reads it as it reads an upload it
+  /// sent itself.
+  ///
+  /// Answers `Done` once what it means is written, and also when it
+  /// writes nothing: an order cancelled or not out, or an answer sent
+  /// before the start report. On `Done` the shell forgets it. Refused
+  /// while no account is open, as every account command is, and for a
+  /// fault in this device's storage, and then the shell keeps it for
+  /// its next [`Command::UploadsHeld`].
+  const factory Command.uploadAnswered({
+    required String address,
+    required UploadAnswer answer,
+  }) = Command_UploadAnswered;
 
   /// What is not being sent and what could not be applied, as rows a
   /// screen lists (ADR-0028, ADR-0024).
@@ -1064,6 +1115,28 @@ sealed class CoreEvent with _$CoreEvent {
   /// so nothing else is raised for it.
   const factory CoreEvent.attachmentsArrived({required List<String> hashes}) =
       CoreEvent_AttachmentsArrived;
+
+  /// Picture uploads the core hands to the shell to send, under
+  /// [`UploadMover::Shell`], oldest first. Each order is out until the
+  /// shell answers it ([`Command::UploadAnswered`]) or the core
+  /// cancels it ([`CoreEvent::UploadsCancelled`]).
+  ///
+  /// Raised by the [`Command::UploadsHeld`] report, by a
+  /// [`Command::TransferPass`], and by the [`Command::Edit`] that
+  /// attaches a picture, among that command's events and before its
+  /// status; never before the report, and never while the account is
+  /// full or stopped.
+  const factory CoreEvent.uploadsOrdered({required List<UploadOrder> orders}) =
+      CoreEvent_UploadsOrdered;
+
+  /// Orders the shell is to drop without sending, or stop sending:
+  /// the picture is no longer owed, the account filled up or stopped,
+  /// or the account was let go of. Their file copies are already
+  /// gone. An answer that still comes for one is answered `Done` and
+  /// changes nothing.
+  const factory CoreEvent.uploadsCancelled({
+    required CancelledUploads cancelled,
+  }) = CoreEvent_UploadsCancelled;
 
   /// The pass [`Command::SyncPass`], [`Command::SyncNow`] or
   /// [`Command::TransferPass`] `command_id` started is over, and how.
@@ -1528,6 +1601,27 @@ class HeldRow {
           reason == other.reason &&
           errorType == other.errorType &&
           canRetry == other.canRetry;
+}
+
+/// An order the shell still holds, in its start report.
+class HeldUpload {
+  final String address;
+
+  /// The answer that came for it and was not taken, if one did.
+  final UploadAnswer? answer;
+
+  const HeldUpload({required this.address, this.answer});
+
+  @override
+  int get hashCode => address.hashCode ^ answer.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HeldUpload &&
+          runtimeType == other.runtimeType &&
+          address == other.address &&
+          answer == other.answer;
 }
 
 /// Why an outbox row is not being sent. All three are faults: the hold
@@ -2006,6 +2100,64 @@ sealed class Operation with _$Operation {
   }) = Operation_AttachPicture;
   const factory Operation.removeAttachment({required String hash}) =
       Operation_RemoveAttachment;
+}
+
+/// How long each phase of an order's request may take before it is
+/// answered as no answer, in milliseconds: the core's own bounds for the
+/// same upload.
+class OrderBounds {
+  /// Reaching the server: past it, [`UploadAnswer::NotConnected`].
+  final int connectMillis;
+
+  /// From sending to the status, every byte of the body included,
+  /// which is why it grows with the length: past it,
+  /// [`UploadAnswer::BeforeHeaders`].
+  final int headersMillis;
+
+  /// Reading the answer's body once the status is in: past it,
+  /// [`UploadAnswer::AfterHeaders`].
+  final int bodyMillis;
+
+  const OrderBounds({
+    required this.connectMillis,
+    required this.headersMillis,
+    required this.bodyMillis,
+  });
+
+  static Future<OrderBounds> default_() =>
+      RustLib.instance.api.keepcloneCoreApplicationMessagesOrderBoundsDefault();
+
+  @override
+  int get hashCode =>
+      connectMillis.hashCode ^ headersMillis.hashCode ^ bodyMillis.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OrderBounds &&
+          runtimeType == other.runtimeType &&
+          connectMillis == other.connectMillis &&
+          headersMillis == other.headersMillis &&
+          bodyMillis == other.bodyMillis;
+}
+
+/// One header of an order's request.
+class OrderHeader {
+  final String name;
+  final String value;
+
+  const OrderHeader({required this.name, required this.value});
+
+  @override
+  int get hashCode => name.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OrderHeader &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          value == other.value;
 }
 
 @freezed
@@ -2848,6 +3000,111 @@ class Transfer {
           downloaded == other.downloaded &&
           freed == other.freed &&
           outcome == other.outcome;
+}
+
+@freezed
+sealed class UploadAnswer with _$UploadAnswer {
+  const UploadAnswer._();
+
+  /// Any status the server, or anything in front of it, answered — a
+  /// redirect included, which the shell does not follow — and at most
+  /// 64 KiB of its body.
+  const factory UploadAnswer.response({
+    required int status,
+    required Uint8List body,
+  }) = UploadAnswer_Response;
+
+  /// No connection was made: no route, a refused connection, a TLS
+  /// handshake that failed, the connect bound passed, or the platform
+  /// would not start the send. Nothing reached the server.
+  const factory UploadAnswer.notConnected() = UploadAnswer_NotConnected;
+
+  /// No status came back from a connection that was made: the server
+  /// may have read the request.
+  const factory UploadAnswer.beforeHeaders() = UploadAnswer_BeforeHeaders;
+
+  /// The status came and the body did not, whole.
+  const factory UploadAnswer.afterHeaders() = UploadAnswer_AfterHeaders;
+}
+
+@freezed
+sealed class UploadMover with _$UploadMover {
+  const UploadMover._();
+
+  /// The core sends each upload itself, in a [`Command::TransferPass`].
+  const factory UploadMover.core() = UploadMover_Core;
+
+  /// The shell sends each upload the core hands out as an order
+  /// ([`CoreEvent::UploadsOrdered`]) and brings the answer back
+  /// ([`Command::UploadAnswered`]). `directory` is where the core
+  /// writes each order's file copy; the core empties it whenever no
+  /// order can be out.
+  const factory UploadMover.shell({required String directory}) =
+      UploadMover_Shell;
+}
+
+/// One picture upload for the shell to send: the request exactly as the
+/// core would send it, its body in a file.
+///
+/// **The mover's contract.** Send a `PUT` to `url` with `headers`, the
+/// `Authorization` header set to `authorization`, and the bytes of
+/// `file_path` as the body; hold each phase to `bounds`; follow no
+/// redirect; retry nothing; write neither a header nor the token
+/// anywhere; answer every order once, with at most 64 KiB of the
+/// answer's body.
+class UploadOrder {
+  /// The picture's content address: what the answer and a cancel name.
+  final String address;
+  final String url;
+
+  /// Every header the core sends but `Authorization`, in its order.
+  final List<OrderHeader> headers;
+
+  /// The whole `Authorization` value, the device token in it. A secret,
+  /// so no string the core prints carries it; the shell reveals it only
+  /// where the request is made.
+  final SecretString authorization;
+
+  /// The file holding the body: the picture's sealed bytes, written by
+  /// the core into [`UploadMover::Shell`]'s directory.
+  final String filePath;
+
+  /// The body's length in bytes.
+  final int length;
+  final OrderBounds bounds;
+
+  const UploadOrder({
+    required this.address,
+    required this.url,
+    required this.headers,
+    required this.authorization,
+    required this.filePath,
+    required this.length,
+    required this.bounds,
+  });
+
+  @override
+  int get hashCode =>
+      address.hashCode ^
+      url.hashCode ^
+      headers.hashCode ^
+      authorization.hashCode ^
+      filePath.hashCode ^
+      length.hashCode ^
+      bounds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UploadOrder &&
+          runtimeType == other.runtimeType &&
+          address == other.address &&
+          url == other.url &&
+          headers == other.headers &&
+          authorization == other.authorization &&
+          filePath == other.filePath &&
+          length == other.length &&
+          bounds == other.bounds;
 }
 
 @freezed

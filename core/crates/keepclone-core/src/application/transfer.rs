@@ -65,7 +65,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ///
     /// Stamped as it is dispatched, as a record pass is. A pass that
     /// ends in its first step has already raised its `PassFinished`,
-    /// before the answer, as every command's events go.
+    /// before the answer, as every command's events go. Under the
+    /// shell's mover the owed pictures not out are handed out first
+    /// (`orders.rs`), and the pass sends no upload.
     pub(super) fn transfer(
         &mut self,
         command_id: u32,
@@ -77,12 +79,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         self.sync.last_transfer_at = Some(now);
         self.sync.last_tried_at = Some(now);
         let before = self.account.attachment_standing().ok();
+        let mut events = self.hand_out();
         let drawings = self.drawings();
         let stepped = self.account.transfer_start(drawings);
-        (
-            Reply::Accepted,
-            self.after_step(command_id, before, stepped, false),
-        )
+        events.extend(self.after_step(command_id, before, stepped, false));
+        (Reply::Accepted, events)
     }
 
     /// The answer to the transfer's call: the pass's next step and the
@@ -190,16 +191,21 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// the read is of this device's own database, the command's other
     /// reads meet the same fault and say so, and the upload ends on its
     /// own without losing anything.
+    ///
+    /// Under the shell's mover the same holds for every order out: one
+    /// whose picture now owes a delete is cancelled and its file removed
+    /// ([`Application::cancel_removed_orders`]).
     pub(super) fn stop_upload_of_removed_picture(&mut self) -> Vec<CoreEvent> {
+        let mut events = self.cancel_removed_orders();
         let uploading =
             self.sync.transfer.as_ref().is_some_and(InFlight::uploading);
         if !uploading {
-            return Vec::new();
+            return events;
         }
-        match self.account.uploading_a_removed_picture() {
-            Ok(true) => self.cancel_transfer(),
-            Ok(false) | Err(_) => Vec::new(),
+        if let Ok(true) = self.account.uploading_a_removed_picture() {
+            events.extend(self.cancel_transfer());
         }
+        events
     }
 
     /// What a step leaves behind: the activity it earned, the pass
@@ -265,6 +271,12 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// attempt the status reads. It never moves the last successful
     /// sync: a transfer with nothing to send asks the server nothing,
     /// and the next record pass, which does ask, stamps it.
+    ///
+    /// **A pass that completes does not clear a failure an upload still
+    /// owed met** (`orders.rs`, `write_transfer_beside_uploads`): under
+    /// the shell's mover the uploads are the orders, and a completed pass
+    /// says nothing of the picture whose answer, or whose file copy,
+    /// failed. Any other ending is the pass's own news, and is written.
     fn ended(&mut self, outcome: &TransferOutcome) -> PassEnded {
         let transfer = Transfer {
             uploaded: count(outcome.uploaded.len()),
@@ -272,8 +284,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             freed: count(outcome.freed),
             outcome: outcome_of(outcome.ended),
         };
-        self.sync
-            .record_transfer(transfer.outcome, outcome.rejected.len());
+        let rejected = outcome.rejected.len();
+        self.write_transfer_beside_uploads(transfer.outcome, rejected);
         PassEnded::Transfer { transfer }
     }
 
@@ -283,7 +295,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// account deleted that it holds no bytes for. A read that failed
     /// either time answers yes, so the views are rebuilt rather than left
     /// drawing a picture that may have moved.
-    fn pictures_moved(&mut self, before: Option<AttachmentStanding>) -> bool {
+    pub(super) fn pictures_moved(
+        &mut self,
+        before: Option<AttachmentStanding>,
+    ) -> bool {
         let after = self.account.attachment_standing().ok();
         before.is_none() || after.is_none() || before != after
     }
@@ -303,7 +318,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// no note and no label. A rebuild decodes every note the views list,
     /// so one per step that moved nothing would be a walk of the account
     /// for no event.
-    fn transferred(
+    pub(super) fn transferred(
         &mut self,
         arrived: Vec<String>,
         pictures_moved: bool,

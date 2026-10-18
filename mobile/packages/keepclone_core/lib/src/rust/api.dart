@@ -57,10 +57,14 @@ TitleInsertion titleInsertion({
 /// because a Dart-only hot restart makes one every time: the isolate
 /// that held the previous sink and the previous three closures is gone,
 /// and the session, its thread and the database are not. Such a call
-/// does not read `database_path` — one process holds one session. A
-/// call over a thread that died starts a fresh one over this call's
-/// path, sink and store, as the first call does
+/// reads neither `database_path` nor `mover` — one process holds one
+/// session. A call over a thread that died starts a fresh one over this
+/// call's path, mover, sink and store, as the first call does
 /// (`core/doc/architecture/bindings.md`).
+///
+/// `mover` says who sends a picture's upload for every account the
+/// session opens: the core itself, or the shell, from the orders the
+/// core hands out ([`UploadMover`]).
 ///
 /// **It returns once the new sink is installed, or once the slot holds
 /// the actor**, and `stream_dart_await` makes the Dart side a
@@ -77,11 +81,13 @@ TitleInsertion titleInsertion({
 /// that never answers.
 Future<Stream<CoreEvent>> start({
   required String databasePath,
+  required UploadMover mover,
   required FutureOr<StoreEntry> Function(String) read,
   required FutureOr<StoreWrite> Function(String, String) write,
   required FutureOr<StoreWrite> Function(String) remove,
 }) => RustLib.instance.api.crateApiStart(
   databasePath: databasePath,
+  mover: mover,
   read: read,
   write: write,
   remove: remove,

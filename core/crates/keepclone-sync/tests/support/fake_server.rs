@@ -153,6 +153,8 @@ struct State {
     next_pull_stays: bool,
     refused_records: HashMap<String, String>,
     requests: Vec<(Method, String)>,
+    /// Every blob upload received, whole: headers and body as sent.
+    uploads: Vec<Request>,
     refusals: Vec<String>,
     account: Account,
     blobs: BTreeMap<String, Blob>,
@@ -207,6 +209,11 @@ pub struct Backup {
 pub enum UploadFault {
     /// Answered with this status: a 5xx, a 429, a 401, a 426.
     Status(u16),
+    /// Answered with this status and exactly this body: a redirect, a
+    /// 410, the server's own 413 or a proxy's, a 200 for bytes it holds.
+    Answered { status: u16, body: &'static [u8] },
+    /// No connection made: nothing reached the server.
+    NotConnected,
     /// No route: unreachable before the headers.
     Unreachable,
     /// The status came and the body did not.
@@ -679,6 +686,12 @@ impl FakeServer {
         self.0.borrow_mut().requests.clear();
     }
 
+    /// Every blob upload received, in order, as it was sent: what tells
+    /// one sender's request from another's.
+    pub fn uploads(&self) -> Vec<Request> {
+        self.0.borrow().uploads.clone()
+    }
+
     pub fn pushes(&self) -> usize {
         self.count(Method::Post, "/sync/push")
     }
@@ -706,6 +719,9 @@ impl Http for FakeServer {
             .unwrap_or_default();
         let mut state = self.0.borrow_mut();
         state.requests.push((request.method, path.clone()));
+        if request.method == Method::Put && path.starts_with(BLOBS) {
+            state.uploads.push(request.clone());
+        }
         if path == "/sync/pull"
             && let Some(left) = state.pulls_left
         {
@@ -723,6 +739,11 @@ impl Http for FakeServer {
                 UploadFault::Status(status) => {
                     Ok(answer(status, json!({"error": "injected"})))
                 }
+                UploadFault::Answered { status, body } => Ok(Response {
+                    status,
+                    body: body.to_vec(),
+                }),
+                UploadFault::NotConnected => Err(Unreachable::NotConnected),
                 UploadFault::Unreachable => Err(Unreachable::BeforeHeaders),
                 UploadFault::BodyLost => Err(Unreachable::AfterHeaders),
             };

@@ -10,15 +10,19 @@
 
 // The engine's fake server, shared rather than copied: the lifecycle is
 // tested against the same wire the engine is.
+#[path = "support/fake_mover.rs"]
+mod fake_mover;
 #[path = "../../keepclone-sync/tests/support/fake_server.rs"]
 #[allow(dead_code)]
 mod fake_server;
 mod support;
 
+use fake_mover::{CopyDirectory, FakeMover};
 use fake_server::FakeServer;
 use keepclone_core::application::{
-    Answering, Command, CoreEvent, Failure, LifecycleEvent, NoteLayout,
-    Operation, PassEnded, PassOutcome, Reply, Transfer, ViewFilter, ViewSort,
+    Answering, CancelledUploads, Command, CoreEvent, Failure, LifecycleEvent,
+    NoteLayout, Operation, PassEnded, PassOutcome, Reply, Transfer, ViewFilter,
+    ViewSort,
 };
 use keepclone_core::{
     Application, DEVICE_TOKEN_ENTRY, Enrolment, KEYRING_ENTRY, NoAccountCause,
@@ -2975,4 +2979,153 @@ fn read_note(shell: &mut Shell, note_id: &str) -> Reply {
             note_id: note_id.to_owned(),
         },
     )
+}
+
+// ------------------------------------------------- picture upload orders
+
+/// The bytes a PNG opens with: enough for the attach's sniff.
+const A_PICTURE: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/// A session whose uploads the shell sends, open on an account of its
+/// own, its report made, and one picture handed out; the session, the
+/// mover holding the order, and the order's address.
+fn an_open_session_holding_an_order(
+    device: &Device,
+    copies: &CopyDirectory,
+) -> (Shell, FakeMover<FakeServer>, String) {
+    let mut shell = device.session().moving_uploads(copies.mover());
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let report = Command::UploadsHeld { held: Vec::new() };
+    assert_eq!(send(&mut shell, report), Reply::Done);
+    let Reply::NoteCreated { note_id } = send(&mut shell, Command::CreateNote)
+    else {
+        panic!("the note was not created");
+    };
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    assert_eq!(send(&mut shell, open), Reply::Done);
+    let attach = Command::Edit {
+        note_id,
+        operation: Operation::AttachPicture {
+            bytes: A_PICTURE.to_vec(),
+            width: 10,
+            height: 10,
+            mime: "image/png".to_owned(),
+        },
+        view: 0,
+    };
+    let (_, events) = send_watched(&mut shell, attach);
+    let mut mover = FakeMover::new(device.server.clone());
+    mover.hear(&events);
+    let address = mover.holds().pop().unwrap();
+    (shell, mover, address)
+}
+
+fn every_order_cancelled() -> CoreEvent {
+    CoreEvent::UploadsCancelled {
+        cancelled: CancelledUploads::Every,
+    }
+}
+
+/// A file in the copies' directory that no order names.
+fn a_stray_copy(copies: &CopyDirectory) {
+    std::fs::create_dir_all(copies.path()).unwrap();
+    std::fs::write(copies.path().join("stray"), A_PICTURE).unwrap();
+}
+
+#[test]
+fn a_sign_out_cancels_every_order_and_removes_every_copy() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let copies = CopyDirectory::new();
+    let (mut shell, _, _) = an_open_session_holding_an_order(&device, &copies);
+    assert_eq!(copies.files().len(), 1);
+
+    let (reply, events) = send_watched(&mut shell, Command::SignOut);
+
+    assert_eq!(reply, Reply::Done);
+    assert!(events.contains(&every_order_cancelled()), "{events:?}");
+    assert_eq!(copies.files(), Vec::<String>::new());
+}
+
+/// The orders go before the tables do: a sign-out the store refuses has
+/// cancelled them and removed their copies, and left every table.
+#[test]
+fn a_refused_sign_out_has_cancelled_the_orders_before_the_tables_go() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let copies = CopyDirectory::new();
+    let (mut shell, _, _) = an_open_session_holding_an_order(&device, &copies);
+    device
+        .secrets
+        .refuse_with(SecureStoreError::Unavailable("locked".to_owned()));
+
+    let (reply, events) = send_watched(&mut shell, Command::SignOut);
+
+    assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
+    assert!(events.contains(&every_order_cancelled()), "{events:?}");
+    assert_eq!(copies.files(), Vec::<String>::new());
+    drop(shell);
+    assert!(device.still_bound(), "the tables were not emptied");
+}
+
+/// A 401 to an order is the server's drop, as a pass's 401 is.
+#[test]
+fn an_order_answered_401_runs_the_servers_drop() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let copies = CopyDirectory::new();
+    let (mut shell, mover, address) =
+        an_open_session_holding_an_order(&device, &copies);
+    server.fail_blob_uploads(Some(fake_server::UploadFault::Status(401)));
+    let answer = block_on(mover.send(&address));
+
+    let answered = Command::UploadAnswered { address, answer };
+    let (reply, events) = send_watched(&mut shell, answered);
+
+    assert_eq!(reply, Reply::Done);
+    assert!(
+        events.contains(&CoreEvent::PhaseChanged { phase: SIGNED_OUT }),
+        "{events:?}"
+    );
+    assert!(events.contains(&every_order_cancelled()), "{events:?}");
+    assert_eq!(phase_of(&mut shell), SIGNED_OUT);
+    assert_eq!(copies.files(), Vec::<String>::new());
+}
+
+#[test]
+fn a_sign_out_with_no_account_open_drops_every_order() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let copies = CopyDirectory::new();
+    let mut shell = device.session().moving_uploads(copies.mover());
+    a_stray_copy(&copies);
+
+    let (reply, events) = send_watched(&mut shell, Command::SignOut);
+
+    assert_eq!(reply, Reply::Done);
+    assert_eq!(events, vec![every_order_cancelled()]);
+    assert_eq!(copies.files(), Vec::<String>::new());
+}
+
+/// A shell restarting where no account is open is told to drop what it
+/// holds, and its report has no account to go to.
+#[test]
+fn a_start_with_no_account_open_drops_every_order() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let copies = CopyDirectory::new();
+    let mut shell = device.session().moving_uploads(copies.mover());
+    a_stray_copy(&copies);
+
+    let (reply, events) = send_watched(&mut shell, Command::Start);
+    let report = Command::UploadsHeld { held: Vec::new() };
+    let refused = send(&mut shell, report);
+
+    assert_eq!(reply, Reply::Started);
+    assert!(events.contains(&every_order_cancelled()), "{events:?}");
+    assert_eq!(copies.files(), Vec::<String>::new());
+    assert_eq!(failure_of(refused), Failure::NoAccount);
 }

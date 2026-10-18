@@ -12,6 +12,270 @@ part of 'messages.dart';
 // dart format off
 T _$identity<T>(T value) => value;
 /// @nodoc
+mixin _$CancelledUploads {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CancelledUploads);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'CancelledUploads()';
+}
+
+
+}
+
+/// @nodoc
+class $CancelledUploadsCopyWith<$Res>  {
+$CancelledUploadsCopyWith(CancelledUploads _, $Res Function(CancelledUploads) __);
+}
+
+
+/// Adds pattern-matching-related methods to [CancelledUploads].
+extension CancelledUploadsPatterns on CancelledUploads {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CancelledUploads_Listed value)?  listed,TResult Function( CancelledUploads_Every value)?  every,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case CancelledUploads_Listed() when listed != null:
+return listed(_that);case CancelledUploads_Every() when every != null:
+return every(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CancelledUploads_Listed value)  listed,required TResult Function( CancelledUploads_Every value)  every,}){
+final _that = this;
+switch (_that) {
+case CancelledUploads_Listed():
+return listed(_that);case CancelledUploads_Every():
+return every(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CancelledUploads_Listed value)?  listed,TResult? Function( CancelledUploads_Every value)?  every,}){
+final _that = this;
+switch (_that) {
+case CancelledUploads_Listed() when listed != null:
+return listed(_that);case CancelledUploads_Every() when every != null:
+return every(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<String> addresses)?  listed,TResult Function()?  every,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case CancelledUploads_Listed() when listed != null:
+return listed(_that.addresses);case CancelledUploads_Every() when every != null:
+return every();case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<String> addresses)  listed,required TResult Function()  every,}) {final _that = this;
+switch (_that) {
+case CancelledUploads_Listed():
+return listed(_that.addresses);case CancelledUploads_Every():
+return every();}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<String> addresses)?  listed,TResult? Function()?  every,}) {final _that = this;
+switch (_that) {
+case CancelledUploads_Listed() when listed != null:
+return listed(_that.addresses);case CancelledUploads_Every() when every != null:
+return every();case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class CancelledUploads_Listed extends CancelledUploads {
+  const CancelledUploads_Listed({required final  List<String> addresses}): _addresses = addresses,super._();
+  
+
+ final  List<String> _addresses;
+ List<String> get addresses {
+  if (_addresses is EqualUnmodifiableListView) return _addresses;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_addresses);
+}
+
+
+/// Create a copy of CancelledUploads
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CancelledUploads_ListedCopyWith<CancelledUploads_Listed> get copyWith => _$CancelledUploads_ListedCopyWithImpl<CancelledUploads_Listed>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CancelledUploads_Listed&&const DeepCollectionEquality().equals(other._addresses, _addresses));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_addresses));
+
+@override
+String toString() {
+  return 'CancelledUploads.listed(addresses: $addresses)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CancelledUploads_ListedCopyWith<$Res> implements $CancelledUploadsCopyWith<$Res> {
+  factory $CancelledUploads_ListedCopyWith(CancelledUploads_Listed value, $Res Function(CancelledUploads_Listed) _then) = _$CancelledUploads_ListedCopyWithImpl;
+@useResult
+$Res call({
+ List<String> addresses
+});
+
+
+
+
+}
+/// @nodoc
+class _$CancelledUploads_ListedCopyWithImpl<$Res>
+    implements $CancelledUploads_ListedCopyWith<$Res> {
+  _$CancelledUploads_ListedCopyWithImpl(this._self, this._then);
+
+  final CancelledUploads_Listed _self;
+  final $Res Function(CancelledUploads_Listed) _then;
+
+/// Create a copy of CancelledUploads
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? addresses = null,}) {
+  return _then(CancelledUploads_Listed(
+addresses: null == addresses ? _self._addresses : addresses // ignore: cast_nullable_to_non_nullable
+as List<String>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CancelledUploads_Every extends CancelledUploads {
+  const CancelledUploads_Every(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CancelledUploads_Every);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'CancelledUploads.every()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
 mixin _$Command {
 
 
@@ -55,7 +319,7 @@ extension CommandPatterns on Command {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Command_Start value)?  start,TResult Function( Command_OpenView value)?  openView,TResult Function( Command_CloseView value)?  closeView,TResult Function( Command_ViewCount value)?  viewCount,TResult Function( Command_ViewWindow value)?  viewWindow,TResult Function( Command_CreateNote value)?  createNote,TResult Function( Command_SetPinned value)?  setPinned,TResult Function( Command_SetArchived value)?  setArchived,TResult Function( Command_SetColour value)?  setColour,TResult Function( Command_AddLabel value)?  addLabel,TResult Function( Command_RemoveLabel value)?  removeLabel,TResult Function( Command_Trash value)?  trash,TResult Function( Command_Restore value)?  restore,TResult Function( Command_DeleteForever value)?  deleteForever,TResult Function( Command_ActOnNotes value)?  actOnNotes,TResult Function( Command_EmptyTrash value)?  emptyTrash,TResult Function( Command_MoveNote value)?  moveNote,TResult Function( Command_SyncPass value)?  syncPass,TResult Function( Command_SyncNow value)?  syncNow,TResult Function( Command_TrashWindow value)?  trashWindow,TResult Function( Command_EmptyDueTrash value)?  emptyDueTrash,TResult Function( Command_OpenNote value)?  openNote,TResult Function( Command_CloseNote value)?  closeNote,TResult Function( Command_Note value)?  note,TResult Function( Command_Edit value)?  edit,TResult Function( Command_Undo value)?  undo,TResult Function( Command_Redo value)?  redo,TResult Function( Command_HoldCaret value)?  holdCaret,TResult Function( Command_ResolveCaret value)?  resolveCaret,TResult Function( Command_MarksOn value)?  marksOn,TResult Function( Command_AttachmentBytes value)?  attachmentBytes,TResult Function( Command_TryPictureAgain value)?  tryPictureAgain,TResult Function( Command_Phase value)?  phase,TResult Function( Command_ServerInfo value)?  serverInfo,TResult Function( Command_AddressVerdict value)?  addressVerdict,TResult Function( Command_CreateAccount value)?  createAccount,TResult Function( Command_Enrol value)?  enrol,TResult Function( Command_RestoreKeysAndEnrol value)?  restoreKeysAndEnrol,TResult Function( Command_Open value)?  open,TResult Function( Command_SignOut value)?  signOut,TResult Function( Command_Passphrase value)?  passphrase,TResult Function( Command_SetPassphrase value)?  setPassphrase,TResult Function( Command_RemovePassphrase value)?  removePassphrase,TResult Function( Command_RestoreKeys value)?  restoreKeys,TResult Function( Command_RecoveryKit value)?  recoveryKit,TResult Function( Command_ApiKeys value)?  apiKeys,TResult Function( Command_MintApiKey value)?  mintApiKey,TResult Function( Command_RevokeApiKey value)?  revokeApiKey,TResult Function( Command_Status value)?  status,TResult Function( Command_Schedule value)?  schedule,TResult Function( Command_Lifecycle value)?  lifecycle,TResult Function( Command_TransferPass value)?  transferPass,TResult Function( Command_HeldRows value)?  heldRows,TResult Function( Command_RetryHeld value)?  retryHeld,TResult Function( Command_Notices value)?  notices,TResult Function( Command_AcknowledgeNotice value)?  acknowledgeNotice,TResult Function( Command_KeepCopyContent value)?  keepCopyContent,TResult Function( Command_KeepNote value)?  keepNote,TResult Function( Command_Settings value)?  settings,TResult Function( Command_SetSnapshotCadenceSeconds value)?  setSnapshotCadenceSeconds,TResult Function( Command_MarkRecoveryKitSaved value)?  markRecoveryKitSaved,TResult Function( Command_SetNoteSort value)?  setNoteSort,TResult Function( Command_SetNoteLayout value)?  setNoteLayout,TResult Function( Command_Labels value)?  labels,TResult Function( Command_LabelsCarried value)?  labelsCarried,TResult Function( Command_LabelsMatching value)?  labelsMatching,TResult Function( Command_CreateLabel value)?  createLabel,TResult Function( Command_RenameLabel value)?  renameLabel,TResult Function( Command_TrashLabel value)?  trashLabel,TResult Function( Command_RestoreLabel value)?  restoreLabel,TResult Function( Command_PurgeLabel value)?  purgeLabel,TResult Function( Command_Devices value)?  devices,TResult Function( Command_RenameDevice value)?  renameDevice,TResult Function( Command_RevokeDevice value)?  revokeDevice,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Command_Start value)?  start,TResult Function( Command_OpenView value)?  openView,TResult Function( Command_CloseView value)?  closeView,TResult Function( Command_ViewCount value)?  viewCount,TResult Function( Command_ViewWindow value)?  viewWindow,TResult Function( Command_CreateNote value)?  createNote,TResult Function( Command_SetPinned value)?  setPinned,TResult Function( Command_SetArchived value)?  setArchived,TResult Function( Command_SetColour value)?  setColour,TResult Function( Command_AddLabel value)?  addLabel,TResult Function( Command_RemoveLabel value)?  removeLabel,TResult Function( Command_Trash value)?  trash,TResult Function( Command_Restore value)?  restore,TResult Function( Command_DeleteForever value)?  deleteForever,TResult Function( Command_ActOnNotes value)?  actOnNotes,TResult Function( Command_EmptyTrash value)?  emptyTrash,TResult Function( Command_MoveNote value)?  moveNote,TResult Function( Command_SyncPass value)?  syncPass,TResult Function( Command_SyncNow value)?  syncNow,TResult Function( Command_TrashWindow value)?  trashWindow,TResult Function( Command_EmptyDueTrash value)?  emptyDueTrash,TResult Function( Command_OpenNote value)?  openNote,TResult Function( Command_CloseNote value)?  closeNote,TResult Function( Command_Note value)?  note,TResult Function( Command_Edit value)?  edit,TResult Function( Command_Undo value)?  undo,TResult Function( Command_Redo value)?  redo,TResult Function( Command_HoldCaret value)?  holdCaret,TResult Function( Command_ResolveCaret value)?  resolveCaret,TResult Function( Command_MarksOn value)?  marksOn,TResult Function( Command_AttachmentBytes value)?  attachmentBytes,TResult Function( Command_TryPictureAgain value)?  tryPictureAgain,TResult Function( Command_Phase value)?  phase,TResult Function( Command_ServerInfo value)?  serverInfo,TResult Function( Command_AddressVerdict value)?  addressVerdict,TResult Function( Command_CreateAccount value)?  createAccount,TResult Function( Command_Enrol value)?  enrol,TResult Function( Command_RestoreKeysAndEnrol value)?  restoreKeysAndEnrol,TResult Function( Command_Open value)?  open,TResult Function( Command_SignOut value)?  signOut,TResult Function( Command_Passphrase value)?  passphrase,TResult Function( Command_SetPassphrase value)?  setPassphrase,TResult Function( Command_RemovePassphrase value)?  removePassphrase,TResult Function( Command_RestoreKeys value)?  restoreKeys,TResult Function( Command_RecoveryKit value)?  recoveryKit,TResult Function( Command_ApiKeys value)?  apiKeys,TResult Function( Command_MintApiKey value)?  mintApiKey,TResult Function( Command_RevokeApiKey value)?  revokeApiKey,TResult Function( Command_Status value)?  status,TResult Function( Command_Schedule value)?  schedule,TResult Function( Command_Lifecycle value)?  lifecycle,TResult Function( Command_TransferPass value)?  transferPass,TResult Function( Command_UploadsHeld value)?  uploadsHeld,TResult Function( Command_UploadAnswered value)?  uploadAnswered,TResult Function( Command_HeldRows value)?  heldRows,TResult Function( Command_RetryHeld value)?  retryHeld,TResult Function( Command_Notices value)?  notices,TResult Function( Command_AcknowledgeNotice value)?  acknowledgeNotice,TResult Function( Command_KeepCopyContent value)?  keepCopyContent,TResult Function( Command_KeepNote value)?  keepNote,TResult Function( Command_Settings value)?  settings,TResult Function( Command_SetSnapshotCadenceSeconds value)?  setSnapshotCadenceSeconds,TResult Function( Command_MarkRecoveryKitSaved value)?  markRecoveryKitSaved,TResult Function( Command_SetNoteSort value)?  setNoteSort,TResult Function( Command_SetNoteLayout value)?  setNoteLayout,TResult Function( Command_Labels value)?  labels,TResult Function( Command_LabelsCarried value)?  labelsCarried,TResult Function( Command_LabelsMatching value)?  labelsMatching,TResult Function( Command_CreateLabel value)?  createLabel,TResult Function( Command_RenameLabel value)?  renameLabel,TResult Function( Command_TrashLabel value)?  trashLabel,TResult Function( Command_RestoreLabel value)?  restoreLabel,TResult Function( Command_PurgeLabel value)?  purgeLabel,TResult Function( Command_Devices value)?  devices,TResult Function( Command_RenameDevice value)?  renameDevice,TResult Function( Command_RevokeDevice value)?  revokeDevice,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case Command_Start() when start != null:
@@ -110,7 +374,9 @@ return revokeApiKey(_that);case Command_Status() when status != null:
 return status(_that);case Command_Schedule() when schedule != null:
 return schedule(_that);case Command_Lifecycle() when lifecycle != null:
 return lifecycle(_that);case Command_TransferPass() when transferPass != null:
-return transferPass(_that);case Command_HeldRows() when heldRows != null:
+return transferPass(_that);case Command_UploadsHeld() when uploadsHeld != null:
+return uploadsHeld(_that);case Command_UploadAnswered() when uploadAnswered != null:
+return uploadAnswered(_that);case Command_HeldRows() when heldRows != null:
 return heldRows(_that);case Command_RetryHeld() when retryHeld != null:
 return retryHeld(_that);case Command_Notices() when notices != null:
 return notices(_that);case Command_AcknowledgeNotice() when acknowledgeNotice != null:
@@ -150,7 +416,7 @@ return revokeDevice(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Command_Start value)  start,required TResult Function( Command_OpenView value)  openView,required TResult Function( Command_CloseView value)  closeView,required TResult Function( Command_ViewCount value)  viewCount,required TResult Function( Command_ViewWindow value)  viewWindow,required TResult Function( Command_CreateNote value)  createNote,required TResult Function( Command_SetPinned value)  setPinned,required TResult Function( Command_SetArchived value)  setArchived,required TResult Function( Command_SetColour value)  setColour,required TResult Function( Command_AddLabel value)  addLabel,required TResult Function( Command_RemoveLabel value)  removeLabel,required TResult Function( Command_Trash value)  trash,required TResult Function( Command_Restore value)  restore,required TResult Function( Command_DeleteForever value)  deleteForever,required TResult Function( Command_ActOnNotes value)  actOnNotes,required TResult Function( Command_EmptyTrash value)  emptyTrash,required TResult Function( Command_MoveNote value)  moveNote,required TResult Function( Command_SyncPass value)  syncPass,required TResult Function( Command_SyncNow value)  syncNow,required TResult Function( Command_TrashWindow value)  trashWindow,required TResult Function( Command_EmptyDueTrash value)  emptyDueTrash,required TResult Function( Command_OpenNote value)  openNote,required TResult Function( Command_CloseNote value)  closeNote,required TResult Function( Command_Note value)  note,required TResult Function( Command_Edit value)  edit,required TResult Function( Command_Undo value)  undo,required TResult Function( Command_Redo value)  redo,required TResult Function( Command_HoldCaret value)  holdCaret,required TResult Function( Command_ResolveCaret value)  resolveCaret,required TResult Function( Command_MarksOn value)  marksOn,required TResult Function( Command_AttachmentBytes value)  attachmentBytes,required TResult Function( Command_TryPictureAgain value)  tryPictureAgain,required TResult Function( Command_Phase value)  phase,required TResult Function( Command_ServerInfo value)  serverInfo,required TResult Function( Command_AddressVerdict value)  addressVerdict,required TResult Function( Command_CreateAccount value)  createAccount,required TResult Function( Command_Enrol value)  enrol,required TResult Function( Command_RestoreKeysAndEnrol value)  restoreKeysAndEnrol,required TResult Function( Command_Open value)  open,required TResult Function( Command_SignOut value)  signOut,required TResult Function( Command_Passphrase value)  passphrase,required TResult Function( Command_SetPassphrase value)  setPassphrase,required TResult Function( Command_RemovePassphrase value)  removePassphrase,required TResult Function( Command_RestoreKeys value)  restoreKeys,required TResult Function( Command_RecoveryKit value)  recoveryKit,required TResult Function( Command_ApiKeys value)  apiKeys,required TResult Function( Command_MintApiKey value)  mintApiKey,required TResult Function( Command_RevokeApiKey value)  revokeApiKey,required TResult Function( Command_Status value)  status,required TResult Function( Command_Schedule value)  schedule,required TResult Function( Command_Lifecycle value)  lifecycle,required TResult Function( Command_TransferPass value)  transferPass,required TResult Function( Command_HeldRows value)  heldRows,required TResult Function( Command_RetryHeld value)  retryHeld,required TResult Function( Command_Notices value)  notices,required TResult Function( Command_AcknowledgeNotice value)  acknowledgeNotice,required TResult Function( Command_KeepCopyContent value)  keepCopyContent,required TResult Function( Command_KeepNote value)  keepNote,required TResult Function( Command_Settings value)  settings,required TResult Function( Command_SetSnapshotCadenceSeconds value)  setSnapshotCadenceSeconds,required TResult Function( Command_MarkRecoveryKitSaved value)  markRecoveryKitSaved,required TResult Function( Command_SetNoteSort value)  setNoteSort,required TResult Function( Command_SetNoteLayout value)  setNoteLayout,required TResult Function( Command_Labels value)  labels,required TResult Function( Command_LabelsCarried value)  labelsCarried,required TResult Function( Command_LabelsMatching value)  labelsMatching,required TResult Function( Command_CreateLabel value)  createLabel,required TResult Function( Command_RenameLabel value)  renameLabel,required TResult Function( Command_TrashLabel value)  trashLabel,required TResult Function( Command_RestoreLabel value)  restoreLabel,required TResult Function( Command_PurgeLabel value)  purgeLabel,required TResult Function( Command_Devices value)  devices,required TResult Function( Command_RenameDevice value)  renameDevice,required TResult Function( Command_RevokeDevice value)  revokeDevice,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Command_Start value)  start,required TResult Function( Command_OpenView value)  openView,required TResult Function( Command_CloseView value)  closeView,required TResult Function( Command_ViewCount value)  viewCount,required TResult Function( Command_ViewWindow value)  viewWindow,required TResult Function( Command_CreateNote value)  createNote,required TResult Function( Command_SetPinned value)  setPinned,required TResult Function( Command_SetArchived value)  setArchived,required TResult Function( Command_SetColour value)  setColour,required TResult Function( Command_AddLabel value)  addLabel,required TResult Function( Command_RemoveLabel value)  removeLabel,required TResult Function( Command_Trash value)  trash,required TResult Function( Command_Restore value)  restore,required TResult Function( Command_DeleteForever value)  deleteForever,required TResult Function( Command_ActOnNotes value)  actOnNotes,required TResult Function( Command_EmptyTrash value)  emptyTrash,required TResult Function( Command_MoveNote value)  moveNote,required TResult Function( Command_SyncPass value)  syncPass,required TResult Function( Command_SyncNow value)  syncNow,required TResult Function( Command_TrashWindow value)  trashWindow,required TResult Function( Command_EmptyDueTrash value)  emptyDueTrash,required TResult Function( Command_OpenNote value)  openNote,required TResult Function( Command_CloseNote value)  closeNote,required TResult Function( Command_Note value)  note,required TResult Function( Command_Edit value)  edit,required TResult Function( Command_Undo value)  undo,required TResult Function( Command_Redo value)  redo,required TResult Function( Command_HoldCaret value)  holdCaret,required TResult Function( Command_ResolveCaret value)  resolveCaret,required TResult Function( Command_MarksOn value)  marksOn,required TResult Function( Command_AttachmentBytes value)  attachmentBytes,required TResult Function( Command_TryPictureAgain value)  tryPictureAgain,required TResult Function( Command_Phase value)  phase,required TResult Function( Command_ServerInfo value)  serverInfo,required TResult Function( Command_AddressVerdict value)  addressVerdict,required TResult Function( Command_CreateAccount value)  createAccount,required TResult Function( Command_Enrol value)  enrol,required TResult Function( Command_RestoreKeysAndEnrol value)  restoreKeysAndEnrol,required TResult Function( Command_Open value)  open,required TResult Function( Command_SignOut value)  signOut,required TResult Function( Command_Passphrase value)  passphrase,required TResult Function( Command_SetPassphrase value)  setPassphrase,required TResult Function( Command_RemovePassphrase value)  removePassphrase,required TResult Function( Command_RestoreKeys value)  restoreKeys,required TResult Function( Command_RecoveryKit value)  recoveryKit,required TResult Function( Command_ApiKeys value)  apiKeys,required TResult Function( Command_MintApiKey value)  mintApiKey,required TResult Function( Command_RevokeApiKey value)  revokeApiKey,required TResult Function( Command_Status value)  status,required TResult Function( Command_Schedule value)  schedule,required TResult Function( Command_Lifecycle value)  lifecycle,required TResult Function( Command_TransferPass value)  transferPass,required TResult Function( Command_UploadsHeld value)  uploadsHeld,required TResult Function( Command_UploadAnswered value)  uploadAnswered,required TResult Function( Command_HeldRows value)  heldRows,required TResult Function( Command_RetryHeld value)  retryHeld,required TResult Function( Command_Notices value)  notices,required TResult Function( Command_AcknowledgeNotice value)  acknowledgeNotice,required TResult Function( Command_KeepCopyContent value)  keepCopyContent,required TResult Function( Command_KeepNote value)  keepNote,required TResult Function( Command_Settings value)  settings,required TResult Function( Command_SetSnapshotCadenceSeconds value)  setSnapshotCadenceSeconds,required TResult Function( Command_MarkRecoveryKitSaved value)  markRecoveryKitSaved,required TResult Function( Command_SetNoteSort value)  setNoteSort,required TResult Function( Command_SetNoteLayout value)  setNoteLayout,required TResult Function( Command_Labels value)  labels,required TResult Function( Command_LabelsCarried value)  labelsCarried,required TResult Function( Command_LabelsMatching value)  labelsMatching,required TResult Function( Command_CreateLabel value)  createLabel,required TResult Function( Command_RenameLabel value)  renameLabel,required TResult Function( Command_TrashLabel value)  trashLabel,required TResult Function( Command_RestoreLabel value)  restoreLabel,required TResult Function( Command_PurgeLabel value)  purgeLabel,required TResult Function( Command_Devices value)  devices,required TResult Function( Command_RenameDevice value)  renameDevice,required TResult Function( Command_RevokeDevice value)  revokeDevice,}){
 final _that = this;
 switch (_that) {
 case Command_Start():
@@ -205,7 +471,9 @@ return revokeApiKey(_that);case Command_Status():
 return status(_that);case Command_Schedule():
 return schedule(_that);case Command_Lifecycle():
 return lifecycle(_that);case Command_TransferPass():
-return transferPass(_that);case Command_HeldRows():
+return transferPass(_that);case Command_UploadsHeld():
+return uploadsHeld(_that);case Command_UploadAnswered():
+return uploadAnswered(_that);case Command_HeldRows():
 return heldRows(_that);case Command_RetryHeld():
 return retryHeld(_that);case Command_Notices():
 return notices(_that);case Command_AcknowledgeNotice():
@@ -241,7 +509,7 @@ return revokeDevice(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Command_Start value)?  start,TResult? Function( Command_OpenView value)?  openView,TResult? Function( Command_CloseView value)?  closeView,TResult? Function( Command_ViewCount value)?  viewCount,TResult? Function( Command_ViewWindow value)?  viewWindow,TResult? Function( Command_CreateNote value)?  createNote,TResult? Function( Command_SetPinned value)?  setPinned,TResult? Function( Command_SetArchived value)?  setArchived,TResult? Function( Command_SetColour value)?  setColour,TResult? Function( Command_AddLabel value)?  addLabel,TResult? Function( Command_RemoveLabel value)?  removeLabel,TResult? Function( Command_Trash value)?  trash,TResult? Function( Command_Restore value)?  restore,TResult? Function( Command_DeleteForever value)?  deleteForever,TResult? Function( Command_ActOnNotes value)?  actOnNotes,TResult? Function( Command_EmptyTrash value)?  emptyTrash,TResult? Function( Command_MoveNote value)?  moveNote,TResult? Function( Command_SyncPass value)?  syncPass,TResult? Function( Command_SyncNow value)?  syncNow,TResult? Function( Command_TrashWindow value)?  trashWindow,TResult? Function( Command_EmptyDueTrash value)?  emptyDueTrash,TResult? Function( Command_OpenNote value)?  openNote,TResult? Function( Command_CloseNote value)?  closeNote,TResult? Function( Command_Note value)?  note,TResult? Function( Command_Edit value)?  edit,TResult? Function( Command_Undo value)?  undo,TResult? Function( Command_Redo value)?  redo,TResult? Function( Command_HoldCaret value)?  holdCaret,TResult? Function( Command_ResolveCaret value)?  resolveCaret,TResult? Function( Command_MarksOn value)?  marksOn,TResult? Function( Command_AttachmentBytes value)?  attachmentBytes,TResult? Function( Command_TryPictureAgain value)?  tryPictureAgain,TResult? Function( Command_Phase value)?  phase,TResult? Function( Command_ServerInfo value)?  serverInfo,TResult? Function( Command_AddressVerdict value)?  addressVerdict,TResult? Function( Command_CreateAccount value)?  createAccount,TResult? Function( Command_Enrol value)?  enrol,TResult? Function( Command_RestoreKeysAndEnrol value)?  restoreKeysAndEnrol,TResult? Function( Command_Open value)?  open,TResult? Function( Command_SignOut value)?  signOut,TResult? Function( Command_Passphrase value)?  passphrase,TResult? Function( Command_SetPassphrase value)?  setPassphrase,TResult? Function( Command_RemovePassphrase value)?  removePassphrase,TResult? Function( Command_RestoreKeys value)?  restoreKeys,TResult? Function( Command_RecoveryKit value)?  recoveryKit,TResult? Function( Command_ApiKeys value)?  apiKeys,TResult? Function( Command_MintApiKey value)?  mintApiKey,TResult? Function( Command_RevokeApiKey value)?  revokeApiKey,TResult? Function( Command_Status value)?  status,TResult? Function( Command_Schedule value)?  schedule,TResult? Function( Command_Lifecycle value)?  lifecycle,TResult? Function( Command_TransferPass value)?  transferPass,TResult? Function( Command_HeldRows value)?  heldRows,TResult? Function( Command_RetryHeld value)?  retryHeld,TResult? Function( Command_Notices value)?  notices,TResult? Function( Command_AcknowledgeNotice value)?  acknowledgeNotice,TResult? Function( Command_KeepCopyContent value)?  keepCopyContent,TResult? Function( Command_KeepNote value)?  keepNote,TResult? Function( Command_Settings value)?  settings,TResult? Function( Command_SetSnapshotCadenceSeconds value)?  setSnapshotCadenceSeconds,TResult? Function( Command_MarkRecoveryKitSaved value)?  markRecoveryKitSaved,TResult? Function( Command_SetNoteSort value)?  setNoteSort,TResult? Function( Command_SetNoteLayout value)?  setNoteLayout,TResult? Function( Command_Labels value)?  labels,TResult? Function( Command_LabelsCarried value)?  labelsCarried,TResult? Function( Command_LabelsMatching value)?  labelsMatching,TResult? Function( Command_CreateLabel value)?  createLabel,TResult? Function( Command_RenameLabel value)?  renameLabel,TResult? Function( Command_TrashLabel value)?  trashLabel,TResult? Function( Command_RestoreLabel value)?  restoreLabel,TResult? Function( Command_PurgeLabel value)?  purgeLabel,TResult? Function( Command_Devices value)?  devices,TResult? Function( Command_RenameDevice value)?  renameDevice,TResult? Function( Command_RevokeDevice value)?  revokeDevice,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Command_Start value)?  start,TResult? Function( Command_OpenView value)?  openView,TResult? Function( Command_CloseView value)?  closeView,TResult? Function( Command_ViewCount value)?  viewCount,TResult? Function( Command_ViewWindow value)?  viewWindow,TResult? Function( Command_CreateNote value)?  createNote,TResult? Function( Command_SetPinned value)?  setPinned,TResult? Function( Command_SetArchived value)?  setArchived,TResult? Function( Command_SetColour value)?  setColour,TResult? Function( Command_AddLabel value)?  addLabel,TResult? Function( Command_RemoveLabel value)?  removeLabel,TResult? Function( Command_Trash value)?  trash,TResult? Function( Command_Restore value)?  restore,TResult? Function( Command_DeleteForever value)?  deleteForever,TResult? Function( Command_ActOnNotes value)?  actOnNotes,TResult? Function( Command_EmptyTrash value)?  emptyTrash,TResult? Function( Command_MoveNote value)?  moveNote,TResult? Function( Command_SyncPass value)?  syncPass,TResult? Function( Command_SyncNow value)?  syncNow,TResult? Function( Command_TrashWindow value)?  trashWindow,TResult? Function( Command_EmptyDueTrash value)?  emptyDueTrash,TResult? Function( Command_OpenNote value)?  openNote,TResult? Function( Command_CloseNote value)?  closeNote,TResult? Function( Command_Note value)?  note,TResult? Function( Command_Edit value)?  edit,TResult? Function( Command_Undo value)?  undo,TResult? Function( Command_Redo value)?  redo,TResult? Function( Command_HoldCaret value)?  holdCaret,TResult? Function( Command_ResolveCaret value)?  resolveCaret,TResult? Function( Command_MarksOn value)?  marksOn,TResult? Function( Command_AttachmentBytes value)?  attachmentBytes,TResult? Function( Command_TryPictureAgain value)?  tryPictureAgain,TResult? Function( Command_Phase value)?  phase,TResult? Function( Command_ServerInfo value)?  serverInfo,TResult? Function( Command_AddressVerdict value)?  addressVerdict,TResult? Function( Command_CreateAccount value)?  createAccount,TResult? Function( Command_Enrol value)?  enrol,TResult? Function( Command_RestoreKeysAndEnrol value)?  restoreKeysAndEnrol,TResult? Function( Command_Open value)?  open,TResult? Function( Command_SignOut value)?  signOut,TResult? Function( Command_Passphrase value)?  passphrase,TResult? Function( Command_SetPassphrase value)?  setPassphrase,TResult? Function( Command_RemovePassphrase value)?  removePassphrase,TResult? Function( Command_RestoreKeys value)?  restoreKeys,TResult? Function( Command_RecoveryKit value)?  recoveryKit,TResult? Function( Command_ApiKeys value)?  apiKeys,TResult? Function( Command_MintApiKey value)?  mintApiKey,TResult? Function( Command_RevokeApiKey value)?  revokeApiKey,TResult? Function( Command_Status value)?  status,TResult? Function( Command_Schedule value)?  schedule,TResult? Function( Command_Lifecycle value)?  lifecycle,TResult? Function( Command_TransferPass value)?  transferPass,TResult? Function( Command_UploadsHeld value)?  uploadsHeld,TResult? Function( Command_UploadAnswered value)?  uploadAnswered,TResult? Function( Command_HeldRows value)?  heldRows,TResult? Function( Command_RetryHeld value)?  retryHeld,TResult? Function( Command_Notices value)?  notices,TResult? Function( Command_AcknowledgeNotice value)?  acknowledgeNotice,TResult? Function( Command_KeepCopyContent value)?  keepCopyContent,TResult? Function( Command_KeepNote value)?  keepNote,TResult? Function( Command_Settings value)?  settings,TResult? Function( Command_SetSnapshotCadenceSeconds value)?  setSnapshotCadenceSeconds,TResult? Function( Command_MarkRecoveryKitSaved value)?  markRecoveryKitSaved,TResult? Function( Command_SetNoteSort value)?  setNoteSort,TResult? Function( Command_SetNoteLayout value)?  setNoteLayout,TResult? Function( Command_Labels value)?  labels,TResult? Function( Command_LabelsCarried value)?  labelsCarried,TResult? Function( Command_LabelsMatching value)?  labelsMatching,TResult? Function( Command_CreateLabel value)?  createLabel,TResult? Function( Command_RenameLabel value)?  renameLabel,TResult? Function( Command_TrashLabel value)?  trashLabel,TResult? Function( Command_RestoreLabel value)?  restoreLabel,TResult? Function( Command_PurgeLabel value)?  purgeLabel,TResult? Function( Command_Devices value)?  devices,TResult? Function( Command_RenameDevice value)?  renameDevice,TResult? Function( Command_RevokeDevice value)?  revokeDevice,}){
 final _that = this;
 switch (_that) {
 case Command_Start() when start != null:
@@ -296,7 +564,9 @@ return revokeApiKey(_that);case Command_Status() when status != null:
 return status(_that);case Command_Schedule() when schedule != null:
 return schedule(_that);case Command_Lifecycle() when lifecycle != null:
 return lifecycle(_that);case Command_TransferPass() when transferPass != null:
-return transferPass(_that);case Command_HeldRows() when heldRows != null:
+return transferPass(_that);case Command_UploadsHeld() when uploadsHeld != null:
+return uploadsHeld(_that);case Command_UploadAnswered() when uploadAnswered != null:
+return uploadAnswered(_that);case Command_HeldRows() when heldRows != null:
 return heldRows(_that);case Command_RetryHeld() when retryHeld != null:
 return retryHeld(_that);case Command_Notices() when notices != null:
 return notices(_that);case Command_AcknowledgeNotice() when acknowledgeNotice != null:
@@ -335,7 +605,7 @@ return revokeDevice(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  start,TResult Function( ViewSort sort,  ViewFilter filter)?  openView,TResult Function( String viewId)?  closeView,TResult Function( String viewId)?  viewCount,TResult Function( String viewId,  int offset,  int count)?  viewWindow,TResult Function()?  createNote,TResult Function( String noteId,  bool pinned)?  setPinned,TResult Function( String noteId,  bool archived)?  setArchived,TResult Function( String noteId,  String? colour)?  setColour,TResult Function( String noteId,  String labelId)?  addLabel,TResult Function( String noteId,  String labelId)?  removeLabel,TResult Function( String noteId)?  trash,TResult Function( String noteId)?  restore,TResult Function( String noteId)?  deleteForever,TResult Function( List<String> noteIds,  NoteAction action)?  actOnNotes,TResult Function()?  emptyTrash,TResult Function( String noteId,  String? previousNoteId,  String? nextNoteId)?  moveNote,TResult Function()?  syncPass,TResult Function()?  syncNow,TResult Function()?  trashWindow,TResult Function()?  emptyDueTrash,TResult Function( String noteId)?  openNote,TResult Function( String noteId)?  closeNote,TResult Function( String noteId)?  note,TResult Function( String noteId,  Operation operation,  int view)?  edit,TResult Function( String noteId)?  undo,TResult Function( String noteId)?  redo,TResult Function( String noteId,  int at,  int view)?  holdCaret,TResult Function( String noteId,  int anchorId)?  resolveCaret,TResult Function( String noteId,  int at,  int end,  int view)?  marksOn,TResult Function( String hash)?  attachmentBytes,TResult Function( String hash)?  tryPictureAgain,TResult Function()?  phase,TResult Function( String baseUrl)?  serverInfo,TResult Function( String typed)?  addressVerdict,TResult Function( String baseUrl,  bool plainHttpConfirmed)?  createAccount,TResult Function( String baseUrl,  SecretString apiKey,  SecretString? secret,  bool plainHttpConfirmed)?  enrol,TResult Function( String baseUrl,  SecretString apiKey,  bool plainHttpConfirmed)?  restoreKeysAndEnrol,TResult Function( String appVersion)?  open,TResult Function()?  signOut,TResult Function()?  passphrase,TResult Function( SecretString? current,  SecretString passphrase)?  setPassphrase,TResult Function( SecretString? current)?  removePassphrase,TResult Function()?  restoreKeys,TResult Function()?  recoveryKit,TResult Function()?  apiKeys,TResult Function()?  mintApiKey,TResult Function( String keyId)?  revokeApiKey,TResult Function()?  status,TResult Function()?  schedule,TResult Function( LifecycleEvent event)?  lifecycle,TResult Function()?  transferPass,TResult Function()?  heldRows,TResult Function( String recordId)?  retryHeld,TResult Function()?  notices,TResult Function( String copyId)?  acknowledgeNotice,TResult Function( String copyId)?  keepCopyContent,TResult Function( String copyId)?  keepNote,TResult Function()?  settings,TResult Function( int seconds)?  setSnapshotCadenceSeconds,TResult Function()?  markRecoveryKitSaved,TResult Function( ViewSort sort)?  setNoteSort,TResult Function( NoteLayout layout)?  setNoteLayout,TResult Function()?  labels,TResult Function( List<String> noteIds)?  labelsCarried,TResult Function( String query)?  labelsMatching,TResult Function( String name)?  createLabel,TResult Function( String labelId,  String name)?  renameLabel,TResult Function( String labelId)?  trashLabel,TResult Function( String labelId)?  restoreLabel,TResult Function( String labelId)?  purgeLabel,TResult Function()?  devices,TResult Function( String deviceId,  String name)?  renameDevice,TResult Function( String deviceRowId)?  revokeDevice,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  start,TResult Function( ViewSort sort,  ViewFilter filter)?  openView,TResult Function( String viewId)?  closeView,TResult Function( String viewId)?  viewCount,TResult Function( String viewId,  int offset,  int count)?  viewWindow,TResult Function()?  createNote,TResult Function( String noteId,  bool pinned)?  setPinned,TResult Function( String noteId,  bool archived)?  setArchived,TResult Function( String noteId,  String? colour)?  setColour,TResult Function( String noteId,  String labelId)?  addLabel,TResult Function( String noteId,  String labelId)?  removeLabel,TResult Function( String noteId)?  trash,TResult Function( String noteId)?  restore,TResult Function( String noteId)?  deleteForever,TResult Function( List<String> noteIds,  NoteAction action)?  actOnNotes,TResult Function()?  emptyTrash,TResult Function( String noteId,  String? previousNoteId,  String? nextNoteId)?  moveNote,TResult Function()?  syncPass,TResult Function()?  syncNow,TResult Function()?  trashWindow,TResult Function()?  emptyDueTrash,TResult Function( String noteId)?  openNote,TResult Function( String noteId)?  closeNote,TResult Function( String noteId)?  note,TResult Function( String noteId,  Operation operation,  int view)?  edit,TResult Function( String noteId)?  undo,TResult Function( String noteId)?  redo,TResult Function( String noteId,  int at,  int view)?  holdCaret,TResult Function( String noteId,  int anchorId)?  resolveCaret,TResult Function( String noteId,  int at,  int end,  int view)?  marksOn,TResult Function( String hash)?  attachmentBytes,TResult Function( String hash)?  tryPictureAgain,TResult Function()?  phase,TResult Function( String baseUrl)?  serverInfo,TResult Function( String typed)?  addressVerdict,TResult Function( String baseUrl,  bool plainHttpConfirmed)?  createAccount,TResult Function( String baseUrl,  SecretString apiKey,  SecretString? secret,  bool plainHttpConfirmed)?  enrol,TResult Function( String baseUrl,  SecretString apiKey,  bool plainHttpConfirmed)?  restoreKeysAndEnrol,TResult Function( String appVersion)?  open,TResult Function()?  signOut,TResult Function()?  passphrase,TResult Function( SecretString? current,  SecretString passphrase)?  setPassphrase,TResult Function( SecretString? current)?  removePassphrase,TResult Function()?  restoreKeys,TResult Function()?  recoveryKit,TResult Function()?  apiKeys,TResult Function()?  mintApiKey,TResult Function( String keyId)?  revokeApiKey,TResult Function()?  status,TResult Function()?  schedule,TResult Function( LifecycleEvent event)?  lifecycle,TResult Function()?  transferPass,TResult Function( List<HeldUpload> held)?  uploadsHeld,TResult Function( String address,  UploadAnswer answer)?  uploadAnswered,TResult Function()?  heldRows,TResult Function( String recordId)?  retryHeld,TResult Function()?  notices,TResult Function( String copyId)?  acknowledgeNotice,TResult Function( String copyId)?  keepCopyContent,TResult Function( String copyId)?  keepNote,TResult Function()?  settings,TResult Function( int seconds)?  setSnapshotCadenceSeconds,TResult Function()?  markRecoveryKitSaved,TResult Function( ViewSort sort)?  setNoteSort,TResult Function( NoteLayout layout)?  setNoteLayout,TResult Function()?  labels,TResult Function( List<String> noteIds)?  labelsCarried,TResult Function( String query)?  labelsMatching,TResult Function( String name)?  createLabel,TResult Function( String labelId,  String name)?  renameLabel,TResult Function( String labelId)?  trashLabel,TResult Function( String labelId)?  restoreLabel,TResult Function( String labelId)?  purgeLabel,TResult Function()?  devices,TResult Function( String deviceId,  String name)?  renameDevice,TResult Function( String deviceRowId)?  revokeDevice,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case Command_Start() when start != null:
 return start();case Command_OpenView() when openView != null:
@@ -389,7 +659,9 @@ return revokeApiKey(_that.keyId);case Command_Status() when status != null:
 return status();case Command_Schedule() when schedule != null:
 return schedule();case Command_Lifecycle() when lifecycle != null:
 return lifecycle(_that.event);case Command_TransferPass() when transferPass != null:
-return transferPass();case Command_HeldRows() when heldRows != null:
+return transferPass();case Command_UploadsHeld() when uploadsHeld != null:
+return uploadsHeld(_that.held);case Command_UploadAnswered() when uploadAnswered != null:
+return uploadAnswered(_that.address,_that.answer);case Command_HeldRows() when heldRows != null:
 return heldRows();case Command_RetryHeld() when retryHeld != null:
 return retryHeld(_that.recordId);case Command_Notices() when notices != null:
 return notices();case Command_AcknowledgeNotice() when acknowledgeNotice != null:
@@ -429,7 +701,7 @@ return revokeDevice(_that.deviceRowId);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  start,required TResult Function( ViewSort sort,  ViewFilter filter)  openView,required TResult Function( String viewId)  closeView,required TResult Function( String viewId)  viewCount,required TResult Function( String viewId,  int offset,  int count)  viewWindow,required TResult Function()  createNote,required TResult Function( String noteId,  bool pinned)  setPinned,required TResult Function( String noteId,  bool archived)  setArchived,required TResult Function( String noteId,  String? colour)  setColour,required TResult Function( String noteId,  String labelId)  addLabel,required TResult Function( String noteId,  String labelId)  removeLabel,required TResult Function( String noteId)  trash,required TResult Function( String noteId)  restore,required TResult Function( String noteId)  deleteForever,required TResult Function( List<String> noteIds,  NoteAction action)  actOnNotes,required TResult Function()  emptyTrash,required TResult Function( String noteId,  String? previousNoteId,  String? nextNoteId)  moveNote,required TResult Function()  syncPass,required TResult Function()  syncNow,required TResult Function()  trashWindow,required TResult Function()  emptyDueTrash,required TResult Function( String noteId)  openNote,required TResult Function( String noteId)  closeNote,required TResult Function( String noteId)  note,required TResult Function( String noteId,  Operation operation,  int view)  edit,required TResult Function( String noteId)  undo,required TResult Function( String noteId)  redo,required TResult Function( String noteId,  int at,  int view)  holdCaret,required TResult Function( String noteId,  int anchorId)  resolveCaret,required TResult Function( String noteId,  int at,  int end,  int view)  marksOn,required TResult Function( String hash)  attachmentBytes,required TResult Function( String hash)  tryPictureAgain,required TResult Function()  phase,required TResult Function( String baseUrl)  serverInfo,required TResult Function( String typed)  addressVerdict,required TResult Function( String baseUrl,  bool plainHttpConfirmed)  createAccount,required TResult Function( String baseUrl,  SecretString apiKey,  SecretString? secret,  bool plainHttpConfirmed)  enrol,required TResult Function( String baseUrl,  SecretString apiKey,  bool plainHttpConfirmed)  restoreKeysAndEnrol,required TResult Function( String appVersion)  open,required TResult Function()  signOut,required TResult Function()  passphrase,required TResult Function( SecretString? current,  SecretString passphrase)  setPassphrase,required TResult Function( SecretString? current)  removePassphrase,required TResult Function()  restoreKeys,required TResult Function()  recoveryKit,required TResult Function()  apiKeys,required TResult Function()  mintApiKey,required TResult Function( String keyId)  revokeApiKey,required TResult Function()  status,required TResult Function()  schedule,required TResult Function( LifecycleEvent event)  lifecycle,required TResult Function()  transferPass,required TResult Function()  heldRows,required TResult Function( String recordId)  retryHeld,required TResult Function()  notices,required TResult Function( String copyId)  acknowledgeNotice,required TResult Function( String copyId)  keepCopyContent,required TResult Function( String copyId)  keepNote,required TResult Function()  settings,required TResult Function( int seconds)  setSnapshotCadenceSeconds,required TResult Function()  markRecoveryKitSaved,required TResult Function( ViewSort sort)  setNoteSort,required TResult Function( NoteLayout layout)  setNoteLayout,required TResult Function()  labels,required TResult Function( List<String> noteIds)  labelsCarried,required TResult Function( String query)  labelsMatching,required TResult Function( String name)  createLabel,required TResult Function( String labelId,  String name)  renameLabel,required TResult Function( String labelId)  trashLabel,required TResult Function( String labelId)  restoreLabel,required TResult Function( String labelId)  purgeLabel,required TResult Function()  devices,required TResult Function( String deviceId,  String name)  renameDevice,required TResult Function( String deviceRowId)  revokeDevice,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  start,required TResult Function( ViewSort sort,  ViewFilter filter)  openView,required TResult Function( String viewId)  closeView,required TResult Function( String viewId)  viewCount,required TResult Function( String viewId,  int offset,  int count)  viewWindow,required TResult Function()  createNote,required TResult Function( String noteId,  bool pinned)  setPinned,required TResult Function( String noteId,  bool archived)  setArchived,required TResult Function( String noteId,  String? colour)  setColour,required TResult Function( String noteId,  String labelId)  addLabel,required TResult Function( String noteId,  String labelId)  removeLabel,required TResult Function( String noteId)  trash,required TResult Function( String noteId)  restore,required TResult Function( String noteId)  deleteForever,required TResult Function( List<String> noteIds,  NoteAction action)  actOnNotes,required TResult Function()  emptyTrash,required TResult Function( String noteId,  String? previousNoteId,  String? nextNoteId)  moveNote,required TResult Function()  syncPass,required TResult Function()  syncNow,required TResult Function()  trashWindow,required TResult Function()  emptyDueTrash,required TResult Function( String noteId)  openNote,required TResult Function( String noteId)  closeNote,required TResult Function( String noteId)  note,required TResult Function( String noteId,  Operation operation,  int view)  edit,required TResult Function( String noteId)  undo,required TResult Function( String noteId)  redo,required TResult Function( String noteId,  int at,  int view)  holdCaret,required TResult Function( String noteId,  int anchorId)  resolveCaret,required TResult Function( String noteId,  int at,  int end,  int view)  marksOn,required TResult Function( String hash)  attachmentBytes,required TResult Function( String hash)  tryPictureAgain,required TResult Function()  phase,required TResult Function( String baseUrl)  serverInfo,required TResult Function( String typed)  addressVerdict,required TResult Function( String baseUrl,  bool plainHttpConfirmed)  createAccount,required TResult Function( String baseUrl,  SecretString apiKey,  SecretString? secret,  bool plainHttpConfirmed)  enrol,required TResult Function( String baseUrl,  SecretString apiKey,  bool plainHttpConfirmed)  restoreKeysAndEnrol,required TResult Function( String appVersion)  open,required TResult Function()  signOut,required TResult Function()  passphrase,required TResult Function( SecretString? current,  SecretString passphrase)  setPassphrase,required TResult Function( SecretString? current)  removePassphrase,required TResult Function()  restoreKeys,required TResult Function()  recoveryKit,required TResult Function()  apiKeys,required TResult Function()  mintApiKey,required TResult Function( String keyId)  revokeApiKey,required TResult Function()  status,required TResult Function()  schedule,required TResult Function( LifecycleEvent event)  lifecycle,required TResult Function()  transferPass,required TResult Function( List<HeldUpload> held)  uploadsHeld,required TResult Function( String address,  UploadAnswer answer)  uploadAnswered,required TResult Function()  heldRows,required TResult Function( String recordId)  retryHeld,required TResult Function()  notices,required TResult Function( String copyId)  acknowledgeNotice,required TResult Function( String copyId)  keepCopyContent,required TResult Function( String copyId)  keepNote,required TResult Function()  settings,required TResult Function( int seconds)  setSnapshotCadenceSeconds,required TResult Function()  markRecoveryKitSaved,required TResult Function( ViewSort sort)  setNoteSort,required TResult Function( NoteLayout layout)  setNoteLayout,required TResult Function()  labels,required TResult Function( List<String> noteIds)  labelsCarried,required TResult Function( String query)  labelsMatching,required TResult Function( String name)  createLabel,required TResult Function( String labelId,  String name)  renameLabel,required TResult Function( String labelId)  trashLabel,required TResult Function( String labelId)  restoreLabel,required TResult Function( String labelId)  purgeLabel,required TResult Function()  devices,required TResult Function( String deviceId,  String name)  renameDevice,required TResult Function( String deviceRowId)  revokeDevice,}) {final _that = this;
 switch (_that) {
 case Command_Start():
 return start();case Command_OpenView():
@@ -483,7 +755,9 @@ return revokeApiKey(_that.keyId);case Command_Status():
 return status();case Command_Schedule():
 return schedule();case Command_Lifecycle():
 return lifecycle(_that.event);case Command_TransferPass():
-return transferPass();case Command_HeldRows():
+return transferPass();case Command_UploadsHeld():
+return uploadsHeld(_that.held);case Command_UploadAnswered():
+return uploadAnswered(_that.address,_that.answer);case Command_HeldRows():
 return heldRows();case Command_RetryHeld():
 return retryHeld(_that.recordId);case Command_Notices():
 return notices();case Command_AcknowledgeNotice():
@@ -519,7 +793,7 @@ return revokeDevice(_that.deviceRowId);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  start,TResult? Function( ViewSort sort,  ViewFilter filter)?  openView,TResult? Function( String viewId)?  closeView,TResult? Function( String viewId)?  viewCount,TResult? Function( String viewId,  int offset,  int count)?  viewWindow,TResult? Function()?  createNote,TResult? Function( String noteId,  bool pinned)?  setPinned,TResult? Function( String noteId,  bool archived)?  setArchived,TResult? Function( String noteId,  String? colour)?  setColour,TResult? Function( String noteId,  String labelId)?  addLabel,TResult? Function( String noteId,  String labelId)?  removeLabel,TResult? Function( String noteId)?  trash,TResult? Function( String noteId)?  restore,TResult? Function( String noteId)?  deleteForever,TResult? Function( List<String> noteIds,  NoteAction action)?  actOnNotes,TResult? Function()?  emptyTrash,TResult? Function( String noteId,  String? previousNoteId,  String? nextNoteId)?  moveNote,TResult? Function()?  syncPass,TResult? Function()?  syncNow,TResult? Function()?  trashWindow,TResult? Function()?  emptyDueTrash,TResult? Function( String noteId)?  openNote,TResult? Function( String noteId)?  closeNote,TResult? Function( String noteId)?  note,TResult? Function( String noteId,  Operation operation,  int view)?  edit,TResult? Function( String noteId)?  undo,TResult? Function( String noteId)?  redo,TResult? Function( String noteId,  int at,  int view)?  holdCaret,TResult? Function( String noteId,  int anchorId)?  resolveCaret,TResult? Function( String noteId,  int at,  int end,  int view)?  marksOn,TResult? Function( String hash)?  attachmentBytes,TResult? Function( String hash)?  tryPictureAgain,TResult? Function()?  phase,TResult? Function( String baseUrl)?  serverInfo,TResult? Function( String typed)?  addressVerdict,TResult? Function( String baseUrl,  bool plainHttpConfirmed)?  createAccount,TResult? Function( String baseUrl,  SecretString apiKey,  SecretString? secret,  bool plainHttpConfirmed)?  enrol,TResult? Function( String baseUrl,  SecretString apiKey,  bool plainHttpConfirmed)?  restoreKeysAndEnrol,TResult? Function( String appVersion)?  open,TResult? Function()?  signOut,TResult? Function()?  passphrase,TResult? Function( SecretString? current,  SecretString passphrase)?  setPassphrase,TResult? Function( SecretString? current)?  removePassphrase,TResult? Function()?  restoreKeys,TResult? Function()?  recoveryKit,TResult? Function()?  apiKeys,TResult? Function()?  mintApiKey,TResult? Function( String keyId)?  revokeApiKey,TResult? Function()?  status,TResult? Function()?  schedule,TResult? Function( LifecycleEvent event)?  lifecycle,TResult? Function()?  transferPass,TResult? Function()?  heldRows,TResult? Function( String recordId)?  retryHeld,TResult? Function()?  notices,TResult? Function( String copyId)?  acknowledgeNotice,TResult? Function( String copyId)?  keepCopyContent,TResult? Function( String copyId)?  keepNote,TResult? Function()?  settings,TResult? Function( int seconds)?  setSnapshotCadenceSeconds,TResult? Function()?  markRecoveryKitSaved,TResult? Function( ViewSort sort)?  setNoteSort,TResult? Function( NoteLayout layout)?  setNoteLayout,TResult? Function()?  labels,TResult? Function( List<String> noteIds)?  labelsCarried,TResult? Function( String query)?  labelsMatching,TResult? Function( String name)?  createLabel,TResult? Function( String labelId,  String name)?  renameLabel,TResult? Function( String labelId)?  trashLabel,TResult? Function( String labelId)?  restoreLabel,TResult? Function( String labelId)?  purgeLabel,TResult? Function()?  devices,TResult? Function( String deviceId,  String name)?  renameDevice,TResult? Function( String deviceRowId)?  revokeDevice,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  start,TResult? Function( ViewSort sort,  ViewFilter filter)?  openView,TResult? Function( String viewId)?  closeView,TResult? Function( String viewId)?  viewCount,TResult? Function( String viewId,  int offset,  int count)?  viewWindow,TResult? Function()?  createNote,TResult? Function( String noteId,  bool pinned)?  setPinned,TResult? Function( String noteId,  bool archived)?  setArchived,TResult? Function( String noteId,  String? colour)?  setColour,TResult? Function( String noteId,  String labelId)?  addLabel,TResult? Function( String noteId,  String labelId)?  removeLabel,TResult? Function( String noteId)?  trash,TResult? Function( String noteId)?  restore,TResult? Function( String noteId)?  deleteForever,TResult? Function( List<String> noteIds,  NoteAction action)?  actOnNotes,TResult? Function()?  emptyTrash,TResult? Function( String noteId,  String? previousNoteId,  String? nextNoteId)?  moveNote,TResult? Function()?  syncPass,TResult? Function()?  syncNow,TResult? Function()?  trashWindow,TResult? Function()?  emptyDueTrash,TResult? Function( String noteId)?  openNote,TResult? Function( String noteId)?  closeNote,TResult? Function( String noteId)?  note,TResult? Function( String noteId,  Operation operation,  int view)?  edit,TResult? Function( String noteId)?  undo,TResult? Function( String noteId)?  redo,TResult? Function( String noteId,  int at,  int view)?  holdCaret,TResult? Function( String noteId,  int anchorId)?  resolveCaret,TResult? Function( String noteId,  int at,  int end,  int view)?  marksOn,TResult? Function( String hash)?  attachmentBytes,TResult? Function( String hash)?  tryPictureAgain,TResult? Function()?  phase,TResult? Function( String baseUrl)?  serverInfo,TResult? Function( String typed)?  addressVerdict,TResult? Function( String baseUrl,  bool plainHttpConfirmed)?  createAccount,TResult? Function( String baseUrl,  SecretString apiKey,  SecretString? secret,  bool plainHttpConfirmed)?  enrol,TResult? Function( String baseUrl,  SecretString apiKey,  bool plainHttpConfirmed)?  restoreKeysAndEnrol,TResult? Function( String appVersion)?  open,TResult? Function()?  signOut,TResult? Function()?  passphrase,TResult? Function( SecretString? current,  SecretString passphrase)?  setPassphrase,TResult? Function( SecretString? current)?  removePassphrase,TResult? Function()?  restoreKeys,TResult? Function()?  recoveryKit,TResult? Function()?  apiKeys,TResult? Function()?  mintApiKey,TResult? Function( String keyId)?  revokeApiKey,TResult? Function()?  status,TResult? Function()?  schedule,TResult? Function( LifecycleEvent event)?  lifecycle,TResult? Function()?  transferPass,TResult? Function( List<HeldUpload> held)?  uploadsHeld,TResult? Function( String address,  UploadAnswer answer)?  uploadAnswered,TResult? Function()?  heldRows,TResult? Function( String recordId)?  retryHeld,TResult? Function()?  notices,TResult? Function( String copyId)?  acknowledgeNotice,TResult? Function( String copyId)?  keepCopyContent,TResult? Function( String copyId)?  keepNote,TResult? Function()?  settings,TResult? Function( int seconds)?  setSnapshotCadenceSeconds,TResult? Function()?  markRecoveryKitSaved,TResult? Function( ViewSort sort)?  setNoteSort,TResult? Function( NoteLayout layout)?  setNoteLayout,TResult? Function()?  labels,TResult? Function( List<String> noteIds)?  labelsCarried,TResult? Function( String query)?  labelsMatching,TResult? Function( String name)?  createLabel,TResult? Function( String labelId,  String name)?  renameLabel,TResult? Function( String labelId)?  trashLabel,TResult? Function( String labelId)?  restoreLabel,TResult? Function( String labelId)?  purgeLabel,TResult? Function()?  devices,TResult? Function( String deviceId,  String name)?  renameDevice,TResult? Function( String deviceRowId)?  revokeDevice,}) {final _that = this;
 switch (_that) {
 case Command_Start() when start != null:
 return start();case Command_OpenView() when openView != null:
@@ -573,7 +847,9 @@ return revokeApiKey(_that.keyId);case Command_Status() when status != null:
 return status();case Command_Schedule() when schedule != null:
 return schedule();case Command_Lifecycle() when lifecycle != null:
 return lifecycle(_that.event);case Command_TransferPass() when transferPass != null:
-return transferPass();case Command_HeldRows() when heldRows != null:
+return transferPass();case Command_UploadsHeld() when uploadsHeld != null:
+return uploadsHeld(_that.held);case Command_UploadAnswered() when uploadAnswered != null:
+return uploadAnswered(_that.address,_that.answer);case Command_HeldRows() when heldRows != null:
 return heldRows();case Command_RetryHeld() when retryHeld != null:
 return retryHeld(_that.recordId);case Command_Notices() when notices != null:
 return notices();case Command_AcknowledgeNotice() when acknowledgeNotice != null:
@@ -3557,6 +3833,155 @@ String toString() {
 /// @nodoc
 
 
+class Command_UploadsHeld extends Command {
+  const Command_UploadsHeld({required final  List<HeldUpload> held}): _held = held,super._();
+  
+
+ final  List<HeldUpload> _held;
+ List<HeldUpload> get held {
+  if (_held is EqualUnmodifiableListView) return _held;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_held);
+}
+
+
+/// Create a copy of Command
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$Command_UploadsHeldCopyWith<Command_UploadsHeld> get copyWith => _$Command_UploadsHeldCopyWithImpl<Command_UploadsHeld>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Command_UploadsHeld&&const DeepCollectionEquality().equals(other._held, _held));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_held));
+
+@override
+String toString() {
+  return 'Command.uploadsHeld(held: $held)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $Command_UploadsHeldCopyWith<$Res> implements $CommandCopyWith<$Res> {
+  factory $Command_UploadsHeldCopyWith(Command_UploadsHeld value, $Res Function(Command_UploadsHeld) _then) = _$Command_UploadsHeldCopyWithImpl;
+@useResult
+$Res call({
+ List<HeldUpload> held
+});
+
+
+
+
+}
+/// @nodoc
+class _$Command_UploadsHeldCopyWithImpl<$Res>
+    implements $Command_UploadsHeldCopyWith<$Res> {
+  _$Command_UploadsHeldCopyWithImpl(this._self, this._then);
+
+  final Command_UploadsHeld _self;
+  final $Res Function(Command_UploadsHeld) _then;
+
+/// Create a copy of Command
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? held = null,}) {
+  return _then(Command_UploadsHeld(
+held: null == held ? _self._held : held // ignore: cast_nullable_to_non_nullable
+as List<HeldUpload>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class Command_UploadAnswered extends Command {
+  const Command_UploadAnswered({required this.address, required this.answer}): super._();
+  
+
+ final  String address;
+ final  UploadAnswer answer;
+
+/// Create a copy of Command
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$Command_UploadAnsweredCopyWith<Command_UploadAnswered> get copyWith => _$Command_UploadAnsweredCopyWithImpl<Command_UploadAnswered>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Command_UploadAnswered&&(identical(other.address, address) || other.address == address)&&(identical(other.answer, answer) || other.answer == answer));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,address,answer);
+
+@override
+String toString() {
+  return 'Command.uploadAnswered(address: $address, answer: $answer)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $Command_UploadAnsweredCopyWith<$Res> implements $CommandCopyWith<$Res> {
+  factory $Command_UploadAnsweredCopyWith(Command_UploadAnswered value, $Res Function(Command_UploadAnswered) _then) = _$Command_UploadAnsweredCopyWithImpl;
+@useResult
+$Res call({
+ String address, UploadAnswer answer
+});
+
+
+$UploadAnswerCopyWith<$Res> get answer;
+
+}
+/// @nodoc
+class _$Command_UploadAnsweredCopyWithImpl<$Res>
+    implements $Command_UploadAnsweredCopyWith<$Res> {
+  _$Command_UploadAnsweredCopyWithImpl(this._self, this._then);
+
+  final Command_UploadAnswered _self;
+  final $Res Function(Command_UploadAnswered) _then;
+
+/// Create a copy of Command
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? address = null,Object? answer = null,}) {
+  return _then(Command_UploadAnswered(
+address: null == address ? _self.address : address // ignore: cast_nullable_to_non_nullable
+as String,answer: null == answer ? _self.answer : answer // ignore: cast_nullable_to_non_nullable
+as UploadAnswer,
+  ));
+}
+
+/// Create a copy of Command
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$UploadAnswerCopyWith<$Res> get answer {
+  
+  return $UploadAnswerCopyWith<$Res>(_self.answer, (value) {
+    return _then(_self.copyWith(answer: value));
+  });
+}
+}
+
+/// @nodoc
+
+
 class Command_HeldRows extends Command {
   const Command_HeldRows(): super._();
   
@@ -4865,7 +5290,7 @@ extension CoreEventPatterns on CoreEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_ViewChanged value)?  viewChanged,TResult Function( CoreEvent_NoteChanged value)?  noteChanged,TResult Function( CoreEvent_StatusChanged value)?  statusChanged,TResult Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult Function( CoreEvent_DeletedNotesReturned value)?  deletedNotesReturned,TResult Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,TResult Function( CoreEvent_PassFinished value)?  passFinished,TResult Function( CoreEvent_LabelsChanged value)?  labelsChanged,TResult Function( CoreEvent_Logged value)?  logged,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_ViewChanged value)?  viewChanged,TResult Function( CoreEvent_NoteChanged value)?  noteChanged,TResult Function( CoreEvent_StatusChanged value)?  statusChanged,TResult Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult Function( CoreEvent_DeletedNotesReturned value)?  deletedNotesReturned,TResult Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,TResult Function( CoreEvent_UploadsOrdered value)?  uploadsOrdered,TResult Function( CoreEvent_UploadsCancelled value)?  uploadsCancelled,TResult Function( CoreEvent_PassFinished value)?  passFinished,TResult Function( CoreEvent_LabelsChanged value)?  labelsChanged,TResult Function( CoreEvent_Logged value)?  logged,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
@@ -4875,7 +5300,9 @@ return statusChanged(_that);case CoreEvent_PhaseChanged() when phaseChanged != n
 return phaseChanged(_that);case CoreEvent_NoticeRaised() when noticeRaised != null:
 return noticeRaised(_that);case CoreEvent_DeletedNotesReturned() when deletedNotesReturned != null:
 return deletedNotesReturned(_that);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
-return attachmentsArrived(_that);case CoreEvent_PassFinished() when passFinished != null:
+return attachmentsArrived(_that);case CoreEvent_UploadsOrdered() when uploadsOrdered != null:
+return uploadsOrdered(_that);case CoreEvent_UploadsCancelled() when uploadsCancelled != null:
+return uploadsCancelled(_that);case CoreEvent_PassFinished() when passFinished != null:
 return passFinished(_that);case CoreEvent_LabelsChanged() when labelsChanged != null:
 return labelsChanged(_that);case CoreEvent_Logged() when logged != null:
 return logged(_that);case _:
@@ -4896,7 +5323,7 @@ return logged(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_ViewChanged value)  viewChanged,required TResult Function( CoreEvent_NoteChanged value)  noteChanged,required TResult Function( CoreEvent_StatusChanged value)  statusChanged,required TResult Function( CoreEvent_PhaseChanged value)  phaseChanged,required TResult Function( CoreEvent_NoticeRaised value)  noticeRaised,required TResult Function( CoreEvent_DeletedNotesReturned value)  deletedNotesReturned,required TResult Function( CoreEvent_AttachmentsArrived value)  attachmentsArrived,required TResult Function( CoreEvent_PassFinished value)  passFinished,required TResult Function( CoreEvent_LabelsChanged value)  labelsChanged,required TResult Function( CoreEvent_Logged value)  logged,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_ViewChanged value)  viewChanged,required TResult Function( CoreEvent_NoteChanged value)  noteChanged,required TResult Function( CoreEvent_StatusChanged value)  statusChanged,required TResult Function( CoreEvent_PhaseChanged value)  phaseChanged,required TResult Function( CoreEvent_NoticeRaised value)  noticeRaised,required TResult Function( CoreEvent_DeletedNotesReturned value)  deletedNotesReturned,required TResult Function( CoreEvent_AttachmentsArrived value)  attachmentsArrived,required TResult Function( CoreEvent_UploadsOrdered value)  uploadsOrdered,required TResult Function( CoreEvent_UploadsCancelled value)  uploadsCancelled,required TResult Function( CoreEvent_PassFinished value)  passFinished,required TResult Function( CoreEvent_LabelsChanged value)  labelsChanged,required TResult Function( CoreEvent_Logged value)  logged,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged():
@@ -4906,7 +5333,9 @@ return statusChanged(_that);case CoreEvent_PhaseChanged():
 return phaseChanged(_that);case CoreEvent_NoticeRaised():
 return noticeRaised(_that);case CoreEvent_DeletedNotesReturned():
 return deletedNotesReturned(_that);case CoreEvent_AttachmentsArrived():
-return attachmentsArrived(_that);case CoreEvent_PassFinished():
+return attachmentsArrived(_that);case CoreEvent_UploadsOrdered():
+return uploadsOrdered(_that);case CoreEvent_UploadsCancelled():
+return uploadsCancelled(_that);case CoreEvent_PassFinished():
 return passFinished(_that);case CoreEvent_LabelsChanged():
 return labelsChanged(_that);case CoreEvent_Logged():
 return logged(_that);}
@@ -4923,7 +5352,7 @@ return logged(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_ViewChanged value)?  viewChanged,TResult? Function( CoreEvent_NoteChanged value)?  noteChanged,TResult? Function( CoreEvent_StatusChanged value)?  statusChanged,TResult? Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult? Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult? Function( CoreEvent_DeletedNotesReturned value)?  deletedNotesReturned,TResult? Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,TResult? Function( CoreEvent_PassFinished value)?  passFinished,TResult? Function( CoreEvent_LabelsChanged value)?  labelsChanged,TResult? Function( CoreEvent_Logged value)?  logged,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_ViewChanged value)?  viewChanged,TResult? Function( CoreEvent_NoteChanged value)?  noteChanged,TResult? Function( CoreEvent_StatusChanged value)?  statusChanged,TResult? Function( CoreEvent_PhaseChanged value)?  phaseChanged,TResult? Function( CoreEvent_NoticeRaised value)?  noticeRaised,TResult? Function( CoreEvent_DeletedNotesReturned value)?  deletedNotesReturned,TResult? Function( CoreEvent_AttachmentsArrived value)?  attachmentsArrived,TResult? Function( CoreEvent_UploadsOrdered value)?  uploadsOrdered,TResult? Function( CoreEvent_UploadsCancelled value)?  uploadsCancelled,TResult? Function( CoreEvent_PassFinished value)?  passFinished,TResult? Function( CoreEvent_LabelsChanged value)?  labelsChanged,TResult? Function( CoreEvent_Logged value)?  logged,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
@@ -4933,7 +5362,9 @@ return statusChanged(_that);case CoreEvent_PhaseChanged() when phaseChanged != n
 return phaseChanged(_that);case CoreEvent_NoticeRaised() when noticeRaised != null:
 return noticeRaised(_that);case CoreEvent_DeletedNotesReturned() when deletedNotesReturned != null:
 return deletedNotesReturned(_that);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
-return attachmentsArrived(_that);case CoreEvent_PassFinished() when passFinished != null:
+return attachmentsArrived(_that);case CoreEvent_UploadsOrdered() when uploadsOrdered != null:
+return uploadsOrdered(_that);case CoreEvent_UploadsCancelled() when uploadsCancelled != null:
+return uploadsCancelled(_that);case CoreEvent_PassFinished() when passFinished != null:
 return passFinished(_that);case CoreEvent_LabelsChanged() when labelsChanged != null:
 return labelsChanged(_that);case CoreEvent_Logged() when logged != null:
 return logged(_that);case _:
@@ -4953,7 +5384,7 @@ return logged(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult Function( String noteId,  Origin origin)?  noteChanged,TResult Function()?  statusChanged,TResult Function( Phase phase)?  phaseChanged,TResult Function( Notice notice)?  noticeRaised,TResult Function( List<String> noteIds)?  deletedNotesReturned,TResult Function( List<String> hashes)?  attachmentsArrived,TResult Function( int commandId,  PassEnded ended)?  passFinished,TResult Function()?  labelsChanged,TResult Function( LogLevel level,  String line)?  logged,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult Function( String noteId,  Origin origin)?  noteChanged,TResult Function()?  statusChanged,TResult Function( Phase phase)?  phaseChanged,TResult Function( Notice notice)?  noticeRaised,TResult Function( List<String> noteIds)?  deletedNotesReturned,TResult Function( List<String> hashes)?  attachmentsArrived,TResult Function( List<UploadOrder> orders)?  uploadsOrdered,TResult Function( CancelledUploads cancelled)?  uploadsCancelled,TResult Function( int commandId,  PassEnded ended)?  passFinished,TResult Function()?  labelsChanged,TResult Function( LogLevel level,  String line)?  logged,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
 return viewChanged(_that.viewId,_that.from,_that.to,_that.origin);case CoreEvent_NoteChanged() when noteChanged != null:
@@ -4962,7 +5393,9 @@ return statusChanged();case CoreEvent_PhaseChanged() when phaseChanged != null:
 return phaseChanged(_that.phase);case CoreEvent_NoticeRaised() when noticeRaised != null:
 return noticeRaised(_that.notice);case CoreEvent_DeletedNotesReturned() when deletedNotesReturned != null:
 return deletedNotesReturned(_that.noteIds);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
-return attachmentsArrived(_that.hashes);case CoreEvent_PassFinished() when passFinished != null:
+return attachmentsArrived(_that.hashes);case CoreEvent_UploadsOrdered() when uploadsOrdered != null:
+return uploadsOrdered(_that.orders);case CoreEvent_UploadsCancelled() when uploadsCancelled != null:
+return uploadsCancelled(_that.cancelled);case CoreEvent_PassFinished() when passFinished != null:
 return passFinished(_that.commandId,_that.ended);case CoreEvent_LabelsChanged() when labelsChanged != null:
 return labelsChanged();case CoreEvent_Logged() when logged != null:
 return logged(_that.level,_that.line);case _:
@@ -4983,7 +5416,7 @@ return logged(_that.level,_that.line);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String viewId,  int from,  int to,  Origin origin)  viewChanged,required TResult Function( String noteId,  Origin origin)  noteChanged,required TResult Function()  statusChanged,required TResult Function( Phase phase)  phaseChanged,required TResult Function( Notice notice)  noticeRaised,required TResult Function( List<String> noteIds)  deletedNotesReturned,required TResult Function( List<String> hashes)  attachmentsArrived,required TResult Function( int commandId,  PassEnded ended)  passFinished,required TResult Function()  labelsChanged,required TResult Function( LogLevel level,  String line)  logged,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String viewId,  int from,  int to,  Origin origin)  viewChanged,required TResult Function( String noteId,  Origin origin)  noteChanged,required TResult Function()  statusChanged,required TResult Function( Phase phase)  phaseChanged,required TResult Function( Notice notice)  noticeRaised,required TResult Function( List<String> noteIds)  deletedNotesReturned,required TResult Function( List<String> hashes)  attachmentsArrived,required TResult Function( List<UploadOrder> orders)  uploadsOrdered,required TResult Function( CancelledUploads cancelled)  uploadsCancelled,required TResult Function( int commandId,  PassEnded ended)  passFinished,required TResult Function()  labelsChanged,required TResult Function( LogLevel level,  String line)  logged,}) {final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged():
 return viewChanged(_that.viewId,_that.from,_that.to,_that.origin);case CoreEvent_NoteChanged():
@@ -4992,7 +5425,9 @@ return statusChanged();case CoreEvent_PhaseChanged():
 return phaseChanged(_that.phase);case CoreEvent_NoticeRaised():
 return noticeRaised(_that.notice);case CoreEvent_DeletedNotesReturned():
 return deletedNotesReturned(_that.noteIds);case CoreEvent_AttachmentsArrived():
-return attachmentsArrived(_that.hashes);case CoreEvent_PassFinished():
+return attachmentsArrived(_that.hashes);case CoreEvent_UploadsOrdered():
+return uploadsOrdered(_that.orders);case CoreEvent_UploadsCancelled():
+return uploadsCancelled(_that.cancelled);case CoreEvent_PassFinished():
 return passFinished(_that.commandId,_that.ended);case CoreEvent_LabelsChanged():
 return labelsChanged();case CoreEvent_Logged():
 return logged(_that.level,_that.line);}
@@ -5009,7 +5444,7 @@ return logged(_that.level,_that.line);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult? Function( String noteId,  Origin origin)?  noteChanged,TResult? Function()?  statusChanged,TResult? Function( Phase phase)?  phaseChanged,TResult? Function( Notice notice)?  noticeRaised,TResult? Function( List<String> noteIds)?  deletedNotesReturned,TResult? Function( List<String> hashes)?  attachmentsArrived,TResult? Function( int commandId,  PassEnded ended)?  passFinished,TResult? Function()?  labelsChanged,TResult? Function( LogLevel level,  String line)?  logged,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String viewId,  int from,  int to,  Origin origin)?  viewChanged,TResult? Function( String noteId,  Origin origin)?  noteChanged,TResult? Function()?  statusChanged,TResult? Function( Phase phase)?  phaseChanged,TResult? Function( Notice notice)?  noticeRaised,TResult? Function( List<String> noteIds)?  deletedNotesReturned,TResult? Function( List<String> hashes)?  attachmentsArrived,TResult? Function( List<UploadOrder> orders)?  uploadsOrdered,TResult? Function( CancelledUploads cancelled)?  uploadsCancelled,TResult? Function( int commandId,  PassEnded ended)?  passFinished,TResult? Function()?  labelsChanged,TResult? Function( LogLevel level,  String line)?  logged,}) {final _that = this;
 switch (_that) {
 case CoreEvent_ViewChanged() when viewChanged != null:
 return viewChanged(_that.viewId,_that.from,_that.to,_that.origin);case CoreEvent_NoteChanged() when noteChanged != null:
@@ -5018,7 +5453,9 @@ return statusChanged();case CoreEvent_PhaseChanged() when phaseChanged != null:
 return phaseChanged(_that.phase);case CoreEvent_NoticeRaised() when noticeRaised != null:
 return noticeRaised(_that.notice);case CoreEvent_DeletedNotesReturned() when deletedNotesReturned != null:
 return deletedNotesReturned(_that.noteIds);case CoreEvent_AttachmentsArrived() when attachmentsArrived != null:
-return attachmentsArrived(_that.hashes);case CoreEvent_PassFinished() when passFinished != null:
+return attachmentsArrived(_that.hashes);case CoreEvent_UploadsOrdered() when uploadsOrdered != null:
+return uploadsOrdered(_that.orders);case CoreEvent_UploadsCancelled() when uploadsCancelled != null:
+return uploadsCancelled(_that.cancelled);case CoreEvent_PassFinished() when passFinished != null:
 return passFinished(_that.commandId,_that.ended);case CoreEvent_LabelsChanged() when labelsChanged != null:
 return labelsChanged();case CoreEvent_Logged() when logged != null:
 return logged(_that.level,_that.line);case _:
@@ -5502,6 +5939,153 @@ as List<String>,
 }
 
 
+}
+
+/// @nodoc
+
+
+class CoreEvent_UploadsOrdered extends CoreEvent {
+  const CoreEvent_UploadsOrdered({required final  List<UploadOrder> orders}): _orders = orders,super._();
+  
+
+ final  List<UploadOrder> _orders;
+ List<UploadOrder> get orders {
+  if (_orders is EqualUnmodifiableListView) return _orders;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_orders);
+}
+
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_UploadsOrderedCopyWith<CoreEvent_UploadsOrdered> get copyWith => _$CoreEvent_UploadsOrderedCopyWithImpl<CoreEvent_UploadsOrdered>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_UploadsOrdered&&const DeepCollectionEquality().equals(other._orders, _orders));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_orders));
+
+@override
+String toString() {
+  return 'CoreEvent.uploadsOrdered(orders: $orders)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_UploadsOrderedCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_UploadsOrderedCopyWith(CoreEvent_UploadsOrdered value, $Res Function(CoreEvent_UploadsOrdered) _then) = _$CoreEvent_UploadsOrderedCopyWithImpl;
+@useResult
+$Res call({
+ List<UploadOrder> orders
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_UploadsOrderedCopyWithImpl<$Res>
+    implements $CoreEvent_UploadsOrderedCopyWith<$Res> {
+  _$CoreEvent_UploadsOrderedCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_UploadsOrdered _self;
+  final $Res Function(CoreEvent_UploadsOrdered) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? orders = null,}) {
+  return _then(CoreEvent_UploadsOrdered(
+orders: null == orders ? _self._orders : orders // ignore: cast_nullable_to_non_nullable
+as List<UploadOrder>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_UploadsCancelled extends CoreEvent {
+  const CoreEvent_UploadsCancelled({required this.cancelled}): super._();
+  
+
+ final  CancelledUploads cancelled;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_UploadsCancelledCopyWith<CoreEvent_UploadsCancelled> get copyWith => _$CoreEvent_UploadsCancelledCopyWithImpl<CoreEvent_UploadsCancelled>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_UploadsCancelled&&(identical(other.cancelled, cancelled) || other.cancelled == cancelled));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,cancelled);
+
+@override
+String toString() {
+  return 'CoreEvent.uploadsCancelled(cancelled: $cancelled)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_UploadsCancelledCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_UploadsCancelledCopyWith(CoreEvent_UploadsCancelled value, $Res Function(CoreEvent_UploadsCancelled) _then) = _$CoreEvent_UploadsCancelledCopyWithImpl;
+@useResult
+$Res call({
+ CancelledUploads cancelled
+});
+
+
+$CancelledUploadsCopyWith<$Res> get cancelled;
+
+}
+/// @nodoc
+class _$CoreEvent_UploadsCancelledCopyWithImpl<$Res>
+    implements $CoreEvent_UploadsCancelledCopyWith<$Res> {
+  _$CoreEvent_UploadsCancelledCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_UploadsCancelled _self;
+  final $Res Function(CoreEvent_UploadsCancelled) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? cancelled = null,}) {
+  return _then(CoreEvent_UploadsCancelled(
+cancelled: null == cancelled ? _self.cancelled : cancelled // ignore: cast_nullable_to_non_nullable
+as CancelledUploads,
+  ));
+}
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$CancelledUploadsCopyWith<$Res> get cancelled {
+  
+  return $CancelledUploadsCopyWith<$Res>(_self.cancelled, (value) {
+    return _then(_self.copyWith(cancelled: value));
+  });
+}
 }
 
 /// @nodoc
@@ -15360,6 +15944,600 @@ class _$Reply_DevicesCopyWithImpl<$Res>
   return _then(Reply_Devices(
 devices: null == devices ? _self._devices : devices // ignore: cast_nullable_to_non_nullable
 as List<Device>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$UploadAnswer {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is UploadAnswer);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'UploadAnswer()';
+}
+
+
+}
+
+/// @nodoc
+class $UploadAnswerCopyWith<$Res>  {
+$UploadAnswerCopyWith(UploadAnswer _, $Res Function(UploadAnswer) __);
+}
+
+
+/// Adds pattern-matching-related methods to [UploadAnswer].
+extension UploadAnswerPatterns on UploadAnswer {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( UploadAnswer_Response value)?  response,TResult Function( UploadAnswer_NotConnected value)?  notConnected,TResult Function( UploadAnswer_BeforeHeaders value)?  beforeHeaders,TResult Function( UploadAnswer_AfterHeaders value)?  afterHeaders,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case UploadAnswer_Response() when response != null:
+return response(_that);case UploadAnswer_NotConnected() when notConnected != null:
+return notConnected(_that);case UploadAnswer_BeforeHeaders() when beforeHeaders != null:
+return beforeHeaders(_that);case UploadAnswer_AfterHeaders() when afterHeaders != null:
+return afterHeaders(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( UploadAnswer_Response value)  response,required TResult Function( UploadAnswer_NotConnected value)  notConnected,required TResult Function( UploadAnswer_BeforeHeaders value)  beforeHeaders,required TResult Function( UploadAnswer_AfterHeaders value)  afterHeaders,}){
+final _that = this;
+switch (_that) {
+case UploadAnswer_Response():
+return response(_that);case UploadAnswer_NotConnected():
+return notConnected(_that);case UploadAnswer_BeforeHeaders():
+return beforeHeaders(_that);case UploadAnswer_AfterHeaders():
+return afterHeaders(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( UploadAnswer_Response value)?  response,TResult? Function( UploadAnswer_NotConnected value)?  notConnected,TResult? Function( UploadAnswer_BeforeHeaders value)?  beforeHeaders,TResult? Function( UploadAnswer_AfterHeaders value)?  afterHeaders,}){
+final _that = this;
+switch (_that) {
+case UploadAnswer_Response() when response != null:
+return response(_that);case UploadAnswer_NotConnected() when notConnected != null:
+return notConnected(_that);case UploadAnswer_BeforeHeaders() when beforeHeaders != null:
+return beforeHeaders(_that);case UploadAnswer_AfterHeaders() when afterHeaders != null:
+return afterHeaders(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( int status,  Uint8List body)?  response,TResult Function()?  notConnected,TResult Function()?  beforeHeaders,TResult Function()?  afterHeaders,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case UploadAnswer_Response() when response != null:
+return response(_that.status,_that.body);case UploadAnswer_NotConnected() when notConnected != null:
+return notConnected();case UploadAnswer_BeforeHeaders() when beforeHeaders != null:
+return beforeHeaders();case UploadAnswer_AfterHeaders() when afterHeaders != null:
+return afterHeaders();case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( int status,  Uint8List body)  response,required TResult Function()  notConnected,required TResult Function()  beforeHeaders,required TResult Function()  afterHeaders,}) {final _that = this;
+switch (_that) {
+case UploadAnswer_Response():
+return response(_that.status,_that.body);case UploadAnswer_NotConnected():
+return notConnected();case UploadAnswer_BeforeHeaders():
+return beforeHeaders();case UploadAnswer_AfterHeaders():
+return afterHeaders();}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( int status,  Uint8List body)?  response,TResult? Function()?  notConnected,TResult? Function()?  beforeHeaders,TResult? Function()?  afterHeaders,}) {final _that = this;
+switch (_that) {
+case UploadAnswer_Response() when response != null:
+return response(_that.status,_that.body);case UploadAnswer_NotConnected() when notConnected != null:
+return notConnected();case UploadAnswer_BeforeHeaders() when beforeHeaders != null:
+return beforeHeaders();case UploadAnswer_AfterHeaders() when afterHeaders != null:
+return afterHeaders();case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class UploadAnswer_Response extends UploadAnswer {
+  const UploadAnswer_Response({required this.status, required this.body}): super._();
+  
+
+ final  int status;
+ final  Uint8List body;
+
+/// Create a copy of UploadAnswer
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$UploadAnswer_ResponseCopyWith<UploadAnswer_Response> get copyWith => _$UploadAnswer_ResponseCopyWithImpl<UploadAnswer_Response>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is UploadAnswer_Response&&(identical(other.status, status) || other.status == status)&&const DeepCollectionEquality().equals(other.body, body));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,status,const DeepCollectionEquality().hash(body));
+
+@override
+String toString() {
+  return 'UploadAnswer.response(status: $status, body: $body)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $UploadAnswer_ResponseCopyWith<$Res> implements $UploadAnswerCopyWith<$Res> {
+  factory $UploadAnswer_ResponseCopyWith(UploadAnswer_Response value, $Res Function(UploadAnswer_Response) _then) = _$UploadAnswer_ResponseCopyWithImpl;
+@useResult
+$Res call({
+ int status, Uint8List body
+});
+
+
+
+
+}
+/// @nodoc
+class _$UploadAnswer_ResponseCopyWithImpl<$Res>
+    implements $UploadAnswer_ResponseCopyWith<$Res> {
+  _$UploadAnswer_ResponseCopyWithImpl(this._self, this._then);
+
+  final UploadAnswer_Response _self;
+  final $Res Function(UploadAnswer_Response) _then;
+
+/// Create a copy of UploadAnswer
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? status = null,Object? body = null,}) {
+  return _then(UploadAnswer_Response(
+status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
+as int,body: null == body ? _self.body : body // ignore: cast_nullable_to_non_nullable
+as Uint8List,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class UploadAnswer_NotConnected extends UploadAnswer {
+  const UploadAnswer_NotConnected(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is UploadAnswer_NotConnected);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'UploadAnswer.notConnected()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class UploadAnswer_BeforeHeaders extends UploadAnswer {
+  const UploadAnswer_BeforeHeaders(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is UploadAnswer_BeforeHeaders);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'UploadAnswer.beforeHeaders()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class UploadAnswer_AfterHeaders extends UploadAnswer {
+  const UploadAnswer_AfterHeaders(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is UploadAnswer_AfterHeaders);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'UploadAnswer.afterHeaders()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+mixin _$UploadMover {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is UploadMover);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'UploadMover()';
+}
+
+
+}
+
+/// @nodoc
+class $UploadMoverCopyWith<$Res>  {
+$UploadMoverCopyWith(UploadMover _, $Res Function(UploadMover) __);
+}
+
+
+/// Adds pattern-matching-related methods to [UploadMover].
+extension UploadMoverPatterns on UploadMover {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( UploadMover_Core value)?  core,TResult Function( UploadMover_Shell value)?  shell,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case UploadMover_Core() when core != null:
+return core(_that);case UploadMover_Shell() when shell != null:
+return shell(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( UploadMover_Core value)  core,required TResult Function( UploadMover_Shell value)  shell,}){
+final _that = this;
+switch (_that) {
+case UploadMover_Core():
+return core(_that);case UploadMover_Shell():
+return shell(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( UploadMover_Core value)?  core,TResult? Function( UploadMover_Shell value)?  shell,}){
+final _that = this;
+switch (_that) {
+case UploadMover_Core() when core != null:
+return core(_that);case UploadMover_Shell() when shell != null:
+return shell(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  core,TResult Function( String directory)?  shell,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case UploadMover_Core() when core != null:
+return core();case UploadMover_Shell() when shell != null:
+return shell(_that.directory);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  core,required TResult Function( String directory)  shell,}) {final _that = this;
+switch (_that) {
+case UploadMover_Core():
+return core();case UploadMover_Shell():
+return shell(_that.directory);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  core,TResult? Function( String directory)?  shell,}) {final _that = this;
+switch (_that) {
+case UploadMover_Core() when core != null:
+return core();case UploadMover_Shell() when shell != null:
+return shell(_that.directory);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class UploadMover_Core extends UploadMover {
+  const UploadMover_Core(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is UploadMover_Core);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'UploadMover.core()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class UploadMover_Shell extends UploadMover {
+  const UploadMover_Shell({required this.directory}): super._();
+  
+
+ final  String directory;
+
+/// Create a copy of UploadMover
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$UploadMover_ShellCopyWith<UploadMover_Shell> get copyWith => _$UploadMover_ShellCopyWithImpl<UploadMover_Shell>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is UploadMover_Shell&&(identical(other.directory, directory) || other.directory == directory));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,directory);
+
+@override
+String toString() {
+  return 'UploadMover.shell(directory: $directory)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $UploadMover_ShellCopyWith<$Res> implements $UploadMoverCopyWith<$Res> {
+  factory $UploadMover_ShellCopyWith(UploadMover_Shell value, $Res Function(UploadMover_Shell) _then) = _$UploadMover_ShellCopyWithImpl;
+@useResult
+$Res call({
+ String directory
+});
+
+
+
+
+}
+/// @nodoc
+class _$UploadMover_ShellCopyWithImpl<$Res>
+    implements $UploadMover_ShellCopyWith<$Res> {
+  _$UploadMover_ShellCopyWithImpl(this._self, this._then);
+
+  final UploadMover_Shell _self;
+  final $Res Function(UploadMover_Shell) _then;
+
+/// Create a copy of UploadMover
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? directory = null,}) {
+  return _then(UploadMover_Shell(
+directory: null == directory ? _self.directory : directory // ignore: cast_nullable_to_non_nullable
+as String,
   ));
 }
 

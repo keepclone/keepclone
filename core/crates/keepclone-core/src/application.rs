@@ -26,6 +26,8 @@
 //!            open notes refreshed in each, one pass in flight, a cancel
 //! transfer   the transfer pass parked at the network: its steps, one
 //!            pass in flight, and a cancel
+//! orders     the uploads handed to the shell under its mover: the file
+//!            copies, the start report, each answer, the cancels
 //! status     the two axes of ADR-0032, its ladder and its remedies
 //! rows       what is held, what is quarantined, and the copies a fork
 //!            kept
@@ -66,6 +68,8 @@ mod name_order;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod notes;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod orders;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod pass_log;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod preview;
@@ -94,15 +98,16 @@ mod views;
 pub use calls::{Answering, Arrival, Call};
 pub use messages::{
     AccountSettings, AccountState, Activity, AddressVerdict, ApiKey, AtRisk,
-    Card, CardAttachment, CardCopyNotice, CardPreview, CarriedLabel,
-    ChecklistRow, Command, CopyNotice, CoreEvent, Delivery, Device,
-    DeviceSettings, Failure, Heading, Health, HeldRow, HoldReason, Label,
-    LabelCoverage, LifecycleEvent, Line, LogLevel, Loudness, Mark,
-    NoAccountCause, Note, NoteAction, NoteLayout, NoteRefusal,
-    NoteWithPicturesTooLarge, Notice, NoticeCause, Operation, Origin,
-    PassEnded, PassOutcome, Phase, PreviewLine, PreviewRun, QuarantinedRow,
-    RecordKind, Remedy, Reply, RowKind, Schedule, ServerDescription, Settings,
-    Severity, Span, Status, Transfer, ViewFilter, ViewSort,
+    CancelledUploads, Card, CardAttachment, CardCopyNotice, CardPreview,
+    CarriedLabel, ChecklistRow, Command, CopyNotice, CoreEvent, Delivery,
+    Device, DeviceSettings, Failure, Heading, Health, HeldRow, HeldUpload,
+    HoldReason, Label, LabelCoverage, LifecycleEvent, Line, LogLevel, Loudness,
+    Mark, NoAccountCause, Note, NoteAction, NoteLayout, NoteRefusal,
+    NoteWithPicturesTooLarge, Notice, NoticeCause, Operation, OrderBounds,
+    OrderHeader, Origin, PassEnded, PassOutcome, Phase, PreviewLine,
+    PreviewRun, QuarantinedRow, RecordKind, Remedy, Reply, RowKind, Schedule,
+    ServerDescription, Settings, Severity, Span, Status, Transfer,
+    UploadAnswer, UploadMover, UploadOrder, ViewFilter, ViewSort,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use session::Session;
@@ -155,13 +160,17 @@ pub struct Application<H: Http, C: Clock + Clone + 'static> {
     /// The replies of parked commands whose calls came back, not yet
     /// taken.
     answers: Vec<(u64, Reply)>,
+    /// The uploads handed to the shell, under its mover; `None` under
+    /// the core's own (`orders.rs`).
+    uploads: Option<orders::ShellUploads>,
 }
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// The application over `account`, which takes the labels it holds
     /// now as already said: a shell reads them at start, so only what
-    /// moves after that is news.
+    /// moves after that is news. It sends picture uploads itself until
+    /// [`Application::moving_uploads`] says otherwise.
     pub fn new(mut account: Account<H, C>) -> Self {
         let announced_labels = account.labels().ok();
         Self {
@@ -174,7 +183,17 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             announced_labels,
             parked: BTreeMap::new(),
             answers: Vec::new(),
+            uploads: None,
         }
+    }
+
+    /// The same application with `mover` sending its picture uploads.
+    /// Under [`UploadMover::Shell`] no order is handed out until the
+    /// shell's start report ([`Command::UploadsHeld`]).
+    pub fn moving_uploads(mut self, mover: &UploadMover) -> Self {
+        self.uploads = orders::ShellUploads::under(mover);
+        self.account.set_upload_mover(orders::engine_mover(mover));
+        self
     }
 
     /// One command that is answered as it is served, its answer and
@@ -198,6 +217,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Command::SyncPass => return self.sync_pass(command_id),
             Command::SyncNow => return self.sync_now(command_id),
             Command::TransferPass => return self.transfer(command_id),
+            Command::UploadsHeld { held } => return self.uploads_held(held),
+            Command::UploadAnswered { address, answer } => {
+                return self.upload_answered(&address, answer);
+            }
             Command::Lifecycle { event } => {
                 return self.shell_lifecycle(event).await;
             }
@@ -268,7 +291,12 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ///
     /// A write that let go of the picture the transfer is uploading
     /// cancels that pass, and its end is the last event
-    /// ([`Application::stop_upload_of_removed_picture`]).
+    /// ([`Application::stop_upload_of_removed_picture`]); one that let go
+    /// of a picture out as an order cancels the order with it.
+    ///
+    /// A picture attached goes now: under the shell's mover its order is
+    /// among this command's events, before the status; under the core's
+    /// own a transfer is due at once ([`Application::picture_attached`]).
     fn write_and_follow(
         &mut self,
         command_id: u32,
@@ -277,6 +305,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let named = self.notes_written(&command);
         let labelling = labels::moves_the_labels(&command);
         let moves_the_trash = trash::may_move_the_trash(&command);
+        let attaching = orders::attaches_a_picture(&command);
         let reply = self.write(command);
         let written = match &reply {
             Reply::Refused { .. } => return (reply, Vec::new()),
@@ -305,6 +334,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         // through here too.
         if labelling {
             events.extend(self.announce_labels());
+        }
+        if attaching {
+            events.extend(self.picture_attached());
         }
         events.extend(self.restate());
         events.extend(stopped);
@@ -689,7 +721,13 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// [`Command::EmptyDueTrash`] does, once every editor is closed, so
     /// none is left for being open. An emptying that fails does not fail
     /// the start: the schedule names the next try.
+    ///
+    /// **Under the shell's mover it forgets what is out**, refused or
+    /// not, and hands nothing out until the shell's next report: the
+    /// shell that restarted is the one holding the orders, and one core
+    /// outlives a Dart engine in the same process.
     fn start_and_announce(&mut self) -> (Reply, Vec<CoreEvent>) {
+        self.restart_uploads();
         let reply = self.start();
         if matches!(reply, Reply::Refused { .. }) {
             return (reply, Vec::new());

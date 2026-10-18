@@ -436,7 +436,45 @@ pub enum Command {
     /// [`CoreEvent::PassFinished`] naming this command. One pass is in
     /// flight at a time; a second sent meanwhile is answered `Accepted`
     /// and does nothing more.
+    ///
+    /// Under [`UploadMover::Shell`] the pass sends no upload: it hands
+    /// every owed picture not already out to the shell, as one
+    /// [`CoreEvent::UploadsOrdered`] among this command's events, and
+    /// then frees and downloads as under the core's own mover.
     TransferPass,
+    /// The shell's start report under [`UploadMover::Shell`]: every
+    /// order it still holds, each with its answer if one came and was
+    /// not taken. Sent once per [`Command::Start`] while an account is
+    /// open, and after the [`Command::Open`] that opens one, before any
+    /// [`Command::UploadAnswered`]. Until it comes no order is handed
+    /// out.
+    ///
+    /// An order held for a picture still owed stays out and its answer
+    /// is taken; one for a picture no longer owed is cancelled
+    /// ([`CoreEvent::UploadsCancelled`]); every owed picture the shell
+    /// does not hold is handed out ([`CoreEvent::UploadsOrdered`]),
+    /// whether the app is in front or not. Those events come before the
+    /// reply, so a shell that sees no order by then holds nothing to
+    /// send. Answers `Done`. Refused while no account is open, as every
+    /// account command is, and for a fault in this device's storage, and
+    /// then the shell sends it again at the next start.
+    UploadsHeld {
+        held: Vec<HeldUpload>,
+    },
+    /// The answer one order got, unread: what the server said, or which
+    /// kind of no answer. The core reads it as it reads an upload it
+    /// sent itself.
+    ///
+    /// Answers `Done` once what it means is written, and also when it
+    /// writes nothing: an order cancelled or not out, or an answer sent
+    /// before the start report. On `Done` the shell forgets it. Refused
+    /// while no account is open, as every account command is, and for a
+    /// fault in this device's storage, and then the shell keeps it for
+    /// its next [`Command::UploadsHeld`].
+    UploadAnswered {
+        address: String,
+        answer: UploadAnswer,
+    },
     /// What is not being sent and what could not be applied, as rows a
     /// screen lists (ADR-0028, ADR-0024).
     HeldRows,
@@ -1240,6 +1278,27 @@ pub enum CoreEvent {
     AttachmentsArrived {
         hashes: Vec<String>,
     },
+    /// Picture uploads the core hands to the shell to send, under
+    /// [`UploadMover::Shell`], oldest first. Each order is out until the
+    /// shell answers it ([`Command::UploadAnswered`]) or the core
+    /// cancels it ([`CoreEvent::UploadsCancelled`]).
+    ///
+    /// Raised by the [`Command::UploadsHeld`] report, by a
+    /// [`Command::TransferPass`], and by the [`Command::Edit`] that
+    /// attaches a picture, among that command's events and before its
+    /// status; never before the report, and never while the account is
+    /// full or stopped.
+    UploadsOrdered {
+        orders: Vec<UploadOrder>,
+    },
+    /// Orders the shell is to drop without sending, or stop sending:
+    /// the picture is no longer owed, the account filled up or stopped,
+    /// or the account was let go of. Their file copies are already
+    /// gone. An answer that still comes for one is answered `Done` and
+    /// changes nothing.
+    UploadsCancelled {
+        cancelled: CancelledUploads,
+    },
     /// The pass [`Command::SyncPass`], [`Command::SyncNow`] or
     /// [`Command::TransferPass`] `command_id` started is over, and how.
     /// Exactly one per accepted pass, a cancelled one included, raised
@@ -1541,6 +1600,122 @@ pub enum LifecycleEvent {
     /// The process is ending. What is owed is sealed and sent; how long
     /// a close button waits for that is the shell's question.
     GoingAway,
+}
+
+/// Who sends a picture's upload. Chosen once, when the shell starts the
+/// core, beside the database's path: one process holds one core.
+///
+/// Either way the core decides every retry, mark and cancel; only who
+/// carries the bytes differs (ADR-0014 §7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(rename_all_fields = "camelCase")]
+pub enum UploadMover {
+    /// The core sends each upload itself, in a [`Command::TransferPass`].
+    Core,
+    /// The shell sends each upload the core hands out as an order
+    /// ([`CoreEvent::UploadsOrdered`]) and brings the answer back
+    /// ([`Command::UploadAnswered`]). `directory` is where the core
+    /// writes each order's file copy; the core empties it whenever no
+    /// order can be out.
+    Shell { directory: String },
+}
+
+/// One picture upload for the shell to send: the request exactly as the
+/// core would send it, its body in a file.
+///
+/// **The mover's contract.** Send a `PUT` to `url` with `headers`, the
+/// `Authorization` header set to `authorization`, and the bytes of
+/// `file_path` as the body; hold each phase to `bounds`; follow no
+/// redirect; retry nothing; write neither a header nor the token
+/// anywhere; answer every order once, with at most 64 KiB of the
+/// answer's body.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadOrder {
+    /// The picture's content address: what the answer and a cancel name.
+    pub address: String,
+    pub url: String,
+    /// Every header the core sends but `Authorization`, in its order.
+    pub headers: Vec<OrderHeader>,
+    /// The whole `Authorization` value, the device token in it. A secret,
+    /// so no string the core prints carries it; the shell reveals it only
+    /// where the request is made.
+    pub authorization: SecretString,
+    /// The file holding the body: the picture's sealed bytes, written by
+    /// the core into [`UploadMover::Shell`]'s directory.
+    pub file_path: String,
+    /// The body's length in bytes.
+    pub length: u32,
+    pub bounds: OrderBounds,
+}
+
+/// One header of an order's request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderHeader {
+    pub name: String,
+    pub value: String,
+}
+
+/// How long each phase of an order's request may take before it is
+/// answered as no answer, in milliseconds: the core's own bounds for the
+/// same upload.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderBounds {
+    /// Reaching the server: past it, [`UploadAnswer::NotConnected`].
+    pub connect_millis: u32,
+    /// From sending to the status, every byte of the body included,
+    /// which is why it grows with the length: past it,
+    /// [`UploadAnswer::BeforeHeaders`].
+    pub headers_millis: u32,
+    /// Reading the answer's body once the status is in: past it,
+    /// [`UploadAnswer::AfterHeaders`].
+    pub body_millis: u32,
+}
+
+/// An order the shell still holds, in its start report.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldUpload {
+    pub address: String,
+    /// The answer that came for it and was not taken, if one did.
+    pub answer: Option<UploadAnswer>,
+}
+
+/// What came back for an order, unread: the shell decides nothing from
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(rename_all_fields = "camelCase")]
+pub enum UploadAnswer {
+    /// Any status the server, or anything in front of it, answered — a
+    /// redirect included, which the shell does not follow — and at most
+    /// 64 KiB of its body.
+    Response { status: u16, body: Vec<u8> },
+    /// No connection was made: no route, a refused connection, a TLS
+    /// handshake that failed, the connect bound passed, or the platform
+    /// would not start the send. Nothing reached the server.
+    NotConnected,
+    /// No status came back from a connection that was made: the server
+    /// may have read the request.
+    BeforeHeaders,
+    /// The status came and the body did not, whole.
+    AfterHeaders,
+}
+
+/// Which orders [`CoreEvent::UploadsCancelled`] cancels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(rename_all_fields = "camelCase")]
+pub enum CancelledUploads {
+    /// These, by address.
+    Listed { addresses: Vec<String> },
+    /// Every order the shell holds.
+    Every,
 }
 
 /// When the core wants each of its two passes sent, whether a record

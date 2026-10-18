@@ -8,7 +8,7 @@
 //! A Web Worker and a phone have different timer facilities, and the rule
 //! is the half that must not be written twice (`P001`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keepclone_sync::{Clock, Http};
 
@@ -80,6 +80,13 @@ pub(super) struct SyncState {
     /// The lines the endings recorded since the last step or flush
     /// raised its events ([`SyncState::take_lines`]).
     lines: Vec<CoreEvent>,
+    /// Under the shell's mover, the failure each picture's last upload
+    /// met, by address: what a clean ending writes in place of
+    /// `Completed` while that picture is still owed, as a pass of the
+    /// core's own would send it again and fail again.
+    upload_failures: BTreeMap<String, UploadFailure>,
+    /// How many upload failures were noted, for the latest's order.
+    upload_failures_noted: u64,
 }
 
 impl SyncState {
@@ -100,6 +107,8 @@ impl SyncState {
             notes_run: Run::default(),
             pictures_run: Run::default(),
             lines: Vec::new(),
+            upload_failures: BTreeMap::new(),
+            upload_failures_noted: 0,
         }
     }
 
@@ -197,9 +206,96 @@ impl SyncState {
     /// Records a transfer that ended in an error as a failed attempt, in
     /// the transfer's own slot.
     pub(super) fn record_transfer_refusal(&mut self, error: &AccountError) {
-        self.last_transfer_ending =
-            Some(refused(error, self.last_transfer_ending));
-        self.log(Pass::Pictures, Said::refused(error));
+        let ending = refused(error, self.last_transfer_ending);
+        self.write_transfer(ending, Said::refused(error));
+    }
+
+    /// Writes the transfer's slot, and hands the ending to its run.
+    fn write_transfer(&mut self, ending: Ending, said: Said) {
+        self.last_transfer_ending = Some(ending);
+        self.log(Pass::Pictures, said);
+    }
+
+    /// One of the shell's uploads was answered (`orders.rs`): a failure
+    /// is written to the slot and kept against its picture, and an answer
+    /// that did not fail forgets that picture's failure and writes
+    /// nothing, which the caller then writes beside what still fails.
+    /// Whether it failed.
+    pub(super) fn note_upload_answer(
+        &mut self,
+        address: &str,
+        ended: PassOutcome,
+        rejected: usize,
+    ) -> bool {
+        let (ending, said) = transferred(ended, rejected);
+        if !failed(Some(ending)) {
+            self.upload_failures.remove(address);
+            return false;
+        }
+        self.keep_upload_failure(address, ending, said.clone());
+        self.write_transfer(ending, said);
+        true
+    }
+
+    /// One of the shell's uploads could not be handed out, for `error` on
+    /// this device: kept against its picture, and written by whatever
+    /// ends next ([`SyncState::rewrite_latest_upload_failure`]).
+    pub(super) fn note_upload_refusal(
+        &mut self,
+        address: &str,
+        error: &AccountError,
+    ) {
+        let ending = refused(error, self.last_transfer_ending);
+        self.keep_upload_failure(address, ending, Said::refused(error));
+    }
+
+    fn keep_upload_failure(
+        &mut self,
+        address: &str,
+        ending: Ending,
+        said: Said,
+    ) {
+        self.upload_failures_noted += 1;
+        let failure = UploadFailure {
+            ending,
+            said,
+            noted: self.upload_failures_noted,
+        };
+        self.upload_failures.insert(address.to_owned(), failure);
+    }
+
+    /// How many upload failures were ever noted: what tells a caller one
+    /// was noted since it last asked.
+    pub(super) fn upload_failures_noted(&self) -> u64 {
+        self.upload_failures_noted
+    }
+
+    /// The pictures whose last upload failed.
+    pub(super) fn failing_uploads(&self) -> BTreeSet<String> {
+        self.upload_failures.keys().cloned().collect()
+    }
+
+    /// Forgets the failure of every picture not in `owed`: one stored,
+    /// taken off its note or deleted, or past an account that takes no
+    /// upload, which no further answer will come for.
+    pub(super) fn keep_upload_failures(&mut self, owed: &BTreeSet<String>) {
+        self.upload_failures
+            .retain(|address, _| owed.contains(address));
+    }
+
+    /// Writes the latest failure an upload still owed met, as its answer
+    /// wrote it; whether there was one.
+    pub(super) fn rewrite_latest_upload_failure(&mut self) -> bool {
+        let latest = self
+            .upload_failures
+            .values()
+            .max_by_key(|failure| failure.noted)
+            .cloned();
+        let Some(failure) = latest else {
+            return false;
+        };
+        self.write_transfer(failure.ending, failure.said);
+        true
     }
 
     /// Records how a transfer that answered ended.
@@ -215,14 +311,8 @@ impl SyncState {
         ended: PassOutcome,
         rejected: usize,
     ) {
-        self.last_transfer_ending = Some(match ended {
-            PassOutcome::Completed if rejected > 0 => Ending::Refused {
-                is_offline: false,
-                cause: Cause::Server,
-            },
-            _ => Ending::Finished(ended),
-        });
-        self.log(Pass::Pictures, Said::transferred(ended, rejected));
+        let (ending, said) = transferred(ended, rejected);
+        self.write_transfer(ending, said);
     }
 
     /// What is showing now. Health is never latched — only this is — so
@@ -230,9 +320,11 @@ impl SyncState {
     ///
     /// An upload out — a picture, or a record pass's push — is
     /// `Uploading` for as long as it is out, before any floor: ADR-0032
-    /// §4's activity while a non-empty batch goes out.
-    pub(super) fn activity(&self, now: i64) -> Activity {
-        let uploading = self.transfer.as_ref().is_some_and(InFlight::uploading)
+    /// §4's activity while a non-empty batch goes out. A picture out as
+    /// an order with the shell (`orders_out`) is one.
+    pub(super) fn activity(&self, now: i64, orders_out: bool) -> Activity {
+        let uploading = orders_out
+            || self.transfer.as_ref().is_some_and(InFlight::uploading)
             || self.record.as_ref().is_some_and(RecordInFlight::pushing);
         if uploading {
             return Activity::Uploading;
@@ -266,6 +358,28 @@ impl SyncState {
             entered_at,
         });
     }
+}
+
+/// The ending a transfer that answered leaves in its slot, and what the
+/// log says of it.
+fn transferred(ended: PassOutcome, rejected: usize) -> (Ending, Said) {
+    let ending = match ended {
+        PassOutcome::Completed if rejected > 0 => Ending::Refused {
+            is_offline: false,
+            cause: Cause::Server,
+        },
+        _ => Ending::Finished(ended),
+    };
+    (ending, Said::transferred(ended, rejected))
+}
+
+/// A failure one of the shell's uploads met, as the transfer's slot held
+/// it and the log said it, and when it was noted among the others.
+#[derive(Clone)]
+pub(super) struct UploadFailure {
+    ending: Ending,
+    said: Said,
+    noted: u64,
 }
 
 /// Whether an ending is a failed attempt. No ending has not failed.

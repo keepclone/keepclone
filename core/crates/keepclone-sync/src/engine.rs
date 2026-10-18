@@ -21,6 +21,7 @@ use crate::checked::Writing;
 use crate::fetch::{readable_settings, stored_settings};
 use crate::header::RecordType;
 use crate::note_index::{self, HeldNote, Walker};
+use crate::orders::Mover;
 use crate::pass::RecordPlan;
 use crate::peer;
 use crate::ports::{Clock, Http};
@@ -422,8 +423,8 @@ impl<'a> Kept<'a> {
 /// settings record aside since then, whether the log has
 /// been read to its end in this session, the addresses a drawing is
 /// waiting on, the addresses whose bytes
-/// arrived and did not hash, and a transfer pass and a record pass each
-/// waiting on a call.
+/// arrived and did not hash, a transfer pass and a record pass each
+/// waiting on a call, and the picture uploads out with the shell.
 pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     pub(crate) storage: Storage,
     pub(crate) keyring: Keyring,
@@ -478,6 +479,12 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     pub(crate) record: Option<RecordPlan>,
     /// Whether the last record step applied rows a reader may see.
     pub(crate) record_applied: bool,
+    /// Who sends a picture's upload (`orders.rs`).
+    pub(crate) mover: Mover,
+    /// The orders out with the shell, by address, each with the instant
+    /// it was handed out: what a 410 is remembered at. In memory, since
+    /// what is out is a fact about this process and its shell.
+    pub(crate) orders_out: BTreeMap<String, i64>,
 }
 
 impl<H: Http, C: Clock> SyncEngine<H, C> {
@@ -548,6 +555,8 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             transfer: None,
             record: None,
             record_applied: false,
+            mover: Mover::Engine,
+            orders_out: BTreeMap::new(),
         };
         match engine.forget_stale_upgrade() {
             Ok(()) => Ok(engine),
@@ -615,6 +624,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             transfer: self.transfer,
             record: self.record,
             record_applied: self.record_applied,
+            mover: self.mover,
+            orders_out: self.orders_out,
         }
     }
 

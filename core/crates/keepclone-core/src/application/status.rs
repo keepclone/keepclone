@@ -116,7 +116,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         let trashed_not_stored =
             self.trashed_among(&missing.notes_not_stored)?;
         Ok(Status {
-            activity: self.sync.activity(now),
+            activity: self.sync.activity(now, self.account.has_orders_out()),
             health,
             loudness,
             severity,

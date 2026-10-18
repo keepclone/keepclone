@@ -9,7 +9,9 @@
 //! free      every row the account has answered for and no note names
 //!           any more loses its row and its bytes
 //! upload    what a note names and the account has not stored yet,
-//!           oldest first; nothing while the account is full
+//!           oldest first; nothing while the account is full, and
+//!           nothing under the shell's mover, which sends each upload
+//!           as an order (`orders.rs`)
 //! download  what the notes name and this device holds no bytes for,
 //!           once this session's pull has reached the end of the log:
 //!           what a drawing is waiting on first, the most recently
@@ -48,6 +50,7 @@ use crate::blobs::{self, BlobState};
 use crate::engine::{CheckpointPolicy, SyncEngine};
 use crate::http::{Answer, BlobExchange};
 use crate::note_index::{self, Walker};
+use crate::orders::Mover;
 use crate::pass::{
     AfterBlobDeletes, Out as RecordOut, Pulling, RecordPlan, RecordStep,
 };
@@ -307,7 +310,7 @@ enum Out {
 }
 
 /// What an upload's answer asks for next.
-enum AfterUpload {
+pub(crate) enum AfterUpload {
     Continue,
     /// A 507: the account's storage is read before anything else.
     ReadStorage,
@@ -383,7 +386,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         };
         let freed =
             note_index::walked(&mut self.storage, walker, blobs::free_unnamed)?;
-        let uploads = self.owed_uploads(&freed.notes.named())?;
+        // Under the shell's mover the uploads are orders (`orders.rs`),
+        // and the pass sends none of its own.
+        let uploads = match self.mover {
+            Mover::Engine => self.owed_uploads(&freed.notes.named())?,
+            Mover::Shell => VecDeque::new(),
+        };
         let mut plan = TransferPlan {
             started,
             freed: freed.count,
@@ -840,7 +848,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         answer: Answer,
     ) -> Result<TransferStep, SyncError> {
         let exchange = self.blob_answer(answer)?;
-        match self.record_upload(address, sent_at, exchange)? {
+        let mut moved = mem::take(&mut self.transfer_moved);
+        let recorded =
+            self.record_upload(address, sent_at, exchange, &mut moved);
+        self.transfer_moved = moved;
+        match recorded? {
             AfterUpload::Ended(ended) => {
                 Ok(self.transfer_ended(plan.freed, ended))
             }
@@ -878,19 +890,23 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.next_call(plan)
     }
 
-    /// What a `PUT`'s answer does to the row.
-    fn record_upload(
+    /// What a `PUT`'s answer does to the row, and what it moved, written
+    /// into `moved`: the pass's own list for an upload it sent, and an
+    /// order's for an upload the shell sent (`orders.rs`). The one
+    /// meaning of an upload's answer, whoever sent it.
+    pub(crate) fn record_upload(
         &mut self,
         address: &str,
         sent_at: i64,
         exchange: BlobExchange,
+        moved: &mut TransferMoved,
     ) -> Result<AfterUpload, SyncError> {
         match exchange {
             // 200 and 201 alike: the account holds these bytes, whether
             // or not this call is what put them there.
             BlobExchange::Answered(_) => {
                 self.storage.transaction(|db| blobs::confirm(db, address))?;
-                self.transfer_moved.uploaded.push(address.to_owned());
+                moved.uploaded.push(address.to_owned());
             }
             // No route, or a server that failed this call: the row stays
             // pending. A `GET` can work where a `PUT` does not — a link
@@ -920,7 +936,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             BlobExchange::TooLarge => {
                 self.storage
                     .transaction(|db| blobs::mark_too_large(db, address))?;
-                self.transfer_moved.refused.push(address.to_owned());
+                moved.refused.push(address.to_owned());
             }
             // The debt goes and the address is remembered deleted. The
             // bytes stay until the edit that removed the picture
@@ -929,7 +945,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 self.storage.transaction(|db| {
                     blobs::remember_deleted(db, address, sent_at)
                 })?;
-                self.transfer_moved.deleted.push(address.to_owned());
+                moved.deleted.push(address.to_owned());
             }
             // The bytes this build sealed do not hash to the address it
             // computed, or the account answered something an upload has
@@ -938,7 +954,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             // there is. Named, because it is refused again on every pass
             // and nothing else would say so.
             BlobExchange::Refused => {
-                self.transfer_moved.rejected.push(address.to_owned());
+                moved.rejected.push(address.to_owned());
             }
             BlobExchange::NotYetStored => {}
         }
