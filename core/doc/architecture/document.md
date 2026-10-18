@@ -1633,12 +1633,15 @@ picture is taken off from the viewer, which owes the delete. Unlike
 the three above both end the typing step and forget the pending
 toggle, as any operation does, and commit pending writes first. The
 steps on both stacks stay, so neither costs the person an earlier
-undo or a redo they had. Loro transforms an undo over an excluded
-commit with the undo's side prior (`left_prior` in loro-internal
-1.16's `undo.rs`), so an older step on a map key the excluded commit
-also wrote keeps that commit's value: its undo writes the value again
-and shows nothing. Such a step is spent, and the press skips it
-(*Loro's undo answers done for a step that changes nothing*, below).
+undo or a redo they had, unless the store refuses the write of one
+that changed the note: the session is then put back, with both stacks
+empty (*A put-back reuses the ids of the changes it drops*, below).
+Loro transforms an undo over an excluded commit with the undo's side
+prior (`left_prior` in loro-internal 1.16's `undo.rs`), so an older
+step on a map key the excluded commit also wrote keeps that commit's
+value: its undo writes the value again and shows nothing. Such a step
+is spent, and the press skips it (*Loro's undo answers done for a
+step that changes nothing*, below).
 
 The copy review's keep is the fifth. `Session::write_content` makes an
 open note read as the copy it was forked into (`editor::write_content`,
@@ -2186,6 +2189,61 @@ the row holds, linear in the changes kept; with the rows the editing
 copy writes, the reopen at 1,200 keystrokes held takes 1.5 ms where the
 fragmented row took 2.3 ms (`keystroke_over_a_session.rs`,
 `where_a_reopened_session_spends_a_keystroke`).
+
+### A put-back reuses the ids of the changes it drops
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/document.rs
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-document/src/session.rs
+    - core/crates/keepclone-core/src/account/attachments.rs
+```
+
+**`Document::put_back_to` is only for changes no store took.** It
+rebuilds the document at an earlier version it holds, the way
+`for_editing` reopens a note (above): a compacted note's state at its
+root, then its changes up to that version as updates, sliced where the
+version ends inside a change (`ExportMode::updates_in_range`), then a
+new undo stack. The changes past the version are gone, and this
+device's peer counts on from where the version stands, so the next
+change takes the dropped changes' ids with other content. Loro names a
+change by its peer and counter alone: a document that already holds a
+dropped change keeps it, the new change under the same ids does not
+replace it, and the two documents read differently for good.
+
+So the one caller is a picture's attach or removal whose store write
+was refused (`Session::add_attachment_storing` and
+`remove_attachment_storing`; [`application-api.md`](application-api.md),
+"A refused write leaves the open note ahead of its row"). Nothing
+outside the session held that change: the write that carried it rolled
+back whole, in one storage transaction; the engine's kept copy is used
+only where the row is byte for byte what it was decoded from, and the
+row is as it was; and a picture's change moves no text, so no view
+counted it. A put-back after a write that stored part of a change, or
+after a delta of it went out, is the divergence above.
+
+```yaml
+the undo and redo stacks:  empty. A stack belongs to the document it
+                           was made over, and is installed after the
+                           imports, never before ("An undo stack may
+                           not outlive the history it stands on")
+a watch:                   taken off before the checkout to a compacted
+                           note's root, and put on the new document, so
+                           it reports nothing of the put-back
+the stamp, the counter:    carried over (handed_to)
+a refused put-back:        a version the document does not hold whole
+                           (ahead of it, or behind a compacted note's
+                           root) is refused before anything moves; a
+                           rebuild that fails checks the document back
+                           out to its latest version and puts the watch
+                           back
+an import still waiting:   dropped, as by for_editing. A session holds
+                           none: its imports are deltas from the stored
+                           row against the session's own version, which
+                           carry what they build on
+```
 
 ### A document opened from a checkpoint refuses a delta from before it
 

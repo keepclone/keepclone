@@ -1258,6 +1258,7 @@ trap:
     - core/crates/keepclone-core/src/account/labels.rs
     - core/crates/keepclone-core/src/account/copies.rs
     - core/crates/keepclone-core/src/application/editor.rs
+    - core/crates/keepclone-document/src/session.rs
     - mobile/lib/notes/editor/open_note_editor.dart
 ```
 
@@ -1267,9 +1268,9 @@ full disk, a database that will not write, a row deleted under the
 note, `B050`'s refusal of an import that would wait
 ([`sync.md`](sync.md), "A local edit's import never waits, and is
 refused if it does") — the transaction rolls back and the row stays as
-it was. Nothing puts the session back. The command answers `Refused`,
-or the pass's step fails, and the session holds a change its row does
-not.
+it was. Nothing puts the session back, except for a picture's attach
+or removal (below). The command answers `Refused`, or the pass's step
+fails, and the session holds a change its row does not.
 
 ```yaml
 the writes that change the session first:
@@ -1280,7 +1281,8 @@ the writes that change the session first:
     the trash stamp): on_session, then write_note
   attach_picture, remove_attachment (account/attachments.rs):
     the entry put on or taken off the session, then write_note_with_blob
-    or write_note_removing_blob
+    or write_note_removing_blob. The one exception: a refusal puts the
+    session back to what it held before the picture's change (below)
   move_note (account/notes.rs):
     the rank of each note it places that is open, written through
     on_session inside the transaction that writes the move (write_rank)
@@ -1316,31 +1318,53 @@ the undo stack:
   trash stamp, and move_note's rank put a step on the session's stack
   before the write, so a refused one leaves a step for a change the row
   never got. A refused Undo or Redo has already moved the stack. An
-  attach, a remove, a kept copy's writes and the strip are no undo step
+  attach, a remove, a kept copy's writes and the strip are no undo step.
+  A refused attach or remove that changed the note leaves both stacks
+  empty: the session's document is put back as a new one. One that
+  wrote nothing (the picture already on, or already off) puts nothing
+  back, and the stacks stay
 ```
 
-**The picture case is a defect, `B240`, and not intended.**
+**A refused picture write puts the session back.**
 `write_note_with_blob` stores the entry and its bytes in one
 transaction so that an address never reaches a note without bytes
-behind it. A refused attach rolls both back, but the session keeps the
-entry, and the next write the store takes — an edit, or a pass's
-refresh — stores it through `write_note`, without the bytes: a picture
-on the note that no device can load, after the editor said it did not
-go on. A refused remove is the milder case: the next write takes the
-entry off with no delete of the blob queued, so its bytes stay on this
-device and the server. A refused `KeepCopyContent` is the same for the
-pictures it takes off an open note or copy: the deletes roll back, and
-the next write stores the entries off.
+behind it. Left ahead after a refusal, the session would hand the
+entry to the next write the store takes — an edit, or a pass's refresh
+— and `write_note` would store it without the bytes: a picture on the
+note that no device can load, after the editor said it did not go on.
+A refused remove left ahead would have its next write take the entry
+off with no delete of the blob queued, its bytes kept on this device
+and the server for good. So `Session::add_attachment_storing` and
+`Session::remove_attachment_storing` take the store's write with the
+change, and when it fails put the document back to the version it held
+just before (`Document::put_back_to`;
+[`document.md`](document.md), "A put-back reuses the ids of the changes
+it drops"): the entry is off again, or still on, and nothing of the
+change is in the note's history, so no later write stores it. A write
+still pending before the change was committed first and stays in the
+note, with no undo step behind it.
 
-**A shell cannot read a refused act as one that changed nothing.** A
-read would show the refused change as kept, and closing the note would
-drop it. The mobile editor locks on such a refusal and reads nothing
+A refused `KeepCopyContent` is a defect, `B241`, and not intended: the
+deletes of the pictures it takes off an open note or copy roll back,
+the session keeps the entries off, and the next write stores them off.
+
+**A shell cannot read a refused act as one that changed nothing**,
+except a picture's attach or removal. A read would show the refused
+change as kept, and closing the note would drop it. The mobile editor
+locks on such a refusal and reads nothing
 ([`editor.md`](../../../mobile/doc/architecture/editor.md), "A read no
 second read cures, a write the core will not store, or a core that
-does not answer, locks the editor"). A new write path through an open
-session behaves the same unless it puts the session back itself. A
-change that makes the core roll the session back on a refusal rewrites
-this trap, and that lock's reason with it.
+does not answer, locks the editor"). It locks on a refused picture as
+well, which loses nothing: after the put-back no part of the picture's
+change is on the session unstored, so the lock keeps no text a close
+would drop, and leaving and opening the note again is the retry. A
+fault that refused only the picture's write may let the next
+keystroke's through, so the lock is stricter than the picture needs,
+never wrong. A new write path through an open
+session behaves as the edits do unless it puts the session back
+itself, as the picture writes do. A change that makes the core put the
+session back on every refused write rewrites this trap, and that
+lock's reason with it.
 
 ### Offsets are Unicode scalar values, and the shell converts
 

@@ -2,9 +2,10 @@
 //! takes back, the mark toggled under a caret, the typing step, a caret
 //! held across an import (`frontend/doc/architecture/
 //! editor-screen.md`, "A list marker is text on the line" and
-//! "Formatting belongs to the body"; D4, D13, D14), and the four writes
+//! "Formatting belongs to the body"; D4, D13, D14), the four writes
 //! kept outside undo: the ids a purge strips, the trash stamp, and a
-//! picture's attach and removal.
+//! picture's attach and removal, and what a picture's change whose store
+//! write was refused leaves behind.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -13,8 +14,8 @@ mod support;
 use std::collections::BTreeSet;
 
 use keepclone_document::{
-    AttachmentRef, Document, LoroDocument, Mark, MetaKey, MetaValue,
-    TYPING_STEP_MILLISECONDS, editor,
+    AttachmentRef, Document, DocumentError, LoroDocument, Mark, MetaKey,
+    MetaValue, TYPING_STEP_MILLISECONDS, editor, same_version,
 };
 use support::*;
 
@@ -799,6 +800,207 @@ fn attaching_the_picture_the_note_holds_writes_nothing() {
     assert!(!attached.changed);
     assert!(wrote_nothing(&session, &before));
     assert_eq!(session.note().attachments, vec![picture()]);
+}
+
+// ---- a picture's change with the store's write ------------------------------
+
+/// What a store's write answers in these tests: refused, or a document
+/// error the session met on its way.
+#[derive(Debug, PartialEq)]
+enum Store {
+    Refused,
+    Document(DocumentError),
+}
+
+impl From<DocumentError> for Store {
+    fn from(error: DocumentError) -> Self {
+        Self::Document(error)
+    }
+}
+
+fn refusing(_: &LoroDocument) -> Result<(), Store> {
+    Err(Store::Refused)
+}
+
+fn taking(_: &LoroDocument) -> Result<(), Store> {
+    Ok(())
+}
+
+/// Typed text, then the typing step ended, so what the session holds is
+/// committed and `version` is where it stands.
+fn typed_and_left(document: LoroDocument, text: &str) -> (Tested, Vec<u8>) {
+    let (mut session, _) = session_over(document);
+    type_in(&mut session, 0, text);
+    session.caret_moved();
+    let version = session.document().version();
+    (session, version)
+}
+
+#[test]
+fn a_picture_attach_the_store_refused_leaves_the_note_as_it_was() {
+    let (mut session, before) =
+        typed_and_left(document_with(&[plain("")]), "tea");
+
+    let refused = session.add_attachment_storing(&picture(), refusing);
+
+    assert_eq!(refused, Err(Store::Refused));
+    assert_eq!(session.note().attachments, Vec::new());
+    assert_eq!(texts(&session), ["tea"]);
+    assert!(same_version(&session.document().version(), &before).unwrap());
+}
+
+#[test]
+fn a_picture_removal_the_store_refused_leaves_the_picture_on() {
+    let (mut session, before) = typed_and_left(holding_a_picture(), "tea");
+
+    let refused = session.remove_attachment_storing(&picture().hash, refusing);
+
+    assert_eq!(refused, Err(Store::Refused));
+    assert_eq!(session.note().attachments, vec![picture()]);
+    assert_eq!(texts(&session), ["tea"]);
+    assert!(same_version(&session.document().version(), &before).unwrap());
+}
+
+/// The put-back is a new document: neither stack survives it, and the
+/// typing before the refusal stays in the note as no step.
+#[test]
+fn a_picture_change_the_store_refused_leaves_nothing_to_undo_or_redo() {
+    let (mut session, _) = session_over(document_with(&[plain("")]));
+    type_in(&mut session, 0, "tea");
+    session.caret_moved();
+    type_in(&mut session, 3, "s");
+    session.undo().unwrap();
+
+    session
+        .add_attachment_storing(&picture(), refusing)
+        .unwrap_err();
+
+    assert!(!session.can_undo());
+    assert!(!session.can_redo());
+    assert_eq!(texts(&session), ["tea"]);
+}
+
+/// A write the session has not committed yet is the person's, and stays
+/// whatever the store answers: it is committed before the put-back's
+/// version is read.
+#[test]
+fn a_pending_write_before_a_refused_picture_attach_stays_on_the_note() {
+    let mut document = document_with(&[plain("")]);
+    document
+        .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
+        .unwrap();
+    let (mut session, _) = session_over(document);
+
+    session
+        .add_attachment_storing(&picture(), refusing)
+        .unwrap_err();
+
+    let pinned = session.note().meta.get(&MetaKey::Pinned).cloned();
+    assert_eq!(pinned, Some(MetaValue::Bool(true)));
+    assert_eq!(session.note().attachments, Vec::new());
+}
+
+#[test]
+fn the_store_is_handed_the_note_with_the_picture_on_or_off() {
+    let (mut session, _) = session_over(document_with(&[plain("")]));
+    let mut handed = Vec::new();
+
+    session
+        .add_attachment_storing(&picture(), |document| {
+            handed.push(document.attachments().len());
+            taking(document)
+        })
+        .unwrap();
+    session
+        .remove_attachment_storing(&picture().hash, |document| {
+            handed.push(document.attachments().len());
+            taking(document)
+        })
+        .unwrap();
+
+    assert_eq!(handed, [1, 0]);
+}
+
+/// A taken attach is the plain attach: no step of its own, and the typing
+/// before it is still the next undo.
+#[test]
+fn typing_before_a_stored_picture_attach_is_still_the_next_undo() {
+    let (mut session, _) = session_over(document_with(&[plain("")]));
+    type_in(&mut session, 0, "tea");
+
+    let attached = session.add_attachment_storing(&picture(), taking);
+    session.undo().unwrap();
+
+    assert!(attached.unwrap().changed);
+    assert_eq!(texts(&session), [""]);
+    assert_eq!(session.note().attachments, vec![picture()]);
+    assert!(!session.can_undo(), "the attach left a step of its own");
+}
+
+#[test]
+fn typing_before_a_stored_picture_removal_is_still_the_next_undo() {
+    let (mut session, _) = session_over(holding_a_picture());
+    type_in(&mut session, 0, "tea");
+
+    let removed = session.remove_attachment_storing(&picture().hash, taking);
+    session.undo().unwrap();
+
+    assert!(removed.unwrap().changed);
+    assert_eq!(texts(&session), [""]);
+    assert_eq!(session.note().attachments, Vec::new());
+    assert!(!session.can_undo(), "the removal left a step of its own");
+}
+
+/// A refused attach that wrote nothing has nothing to put back, so the
+/// steps the person had stay.
+#[test]
+fn a_refused_attach_of_a_picture_the_note_holds_keeps_the_undo_stack() {
+    let (mut session, _) = session_over(holding_a_picture());
+    type_in(&mut session, 0, "tea");
+
+    session
+        .add_attachment_storing(&picture(), refusing)
+        .unwrap_err();
+
+    assert!(session.can_undo());
+    assert_eq!(session.note().attachments, vec![picture()]);
+}
+
+/// What the session types after a put-back takes the dropped change's
+/// ids, and reaches a device that never saw the dropped change as it
+/// reads here.
+#[test]
+fn typing_after_a_refused_picture_change_reaches_another_device_as_typed() {
+    let (mut session, _) = session_over(holding_a_picture());
+    let mut other = LoroDocument::from_local(
+        OBSERVER,
+        &session.document().export_local().unwrap(),
+    )
+    .unwrap();
+    let hash = picture().hash;
+
+    session
+        .add_attachment_storing(&other_picture(), refusing)
+        .unwrap_err();
+    type_in(&mut session, 0, "tea");
+    session
+        .remove_attachment_storing(&hash, refusing)
+        .unwrap_err();
+    type_in(&mut session, 3, "s");
+    session.caret_moved();
+    let delta = session.document().export_delta(&other.version()).unwrap();
+    other.import(&delta).unwrap();
+
+    assert_eq!(other.note(), session.note());
+    assert_eq!(texts(&session), ["teas"]);
+    assert_eq!(session.note().attachments, vec![picture()]);
+}
+
+fn other_picture() -> AttachmentRef {
+    AttachmentRef {
+        hash: "cd".repeat(32),
+        ..picture()
+    }
 }
 
 /// The attach is no step of its own, so a redo the person already had

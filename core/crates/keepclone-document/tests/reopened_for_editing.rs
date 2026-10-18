@@ -8,7 +8,8 @@
 mod support;
 
 use keepclone_document::{
-    Document, DocumentError, LoroDocument, Timestamp, same_version,
+    AttachmentRef, Document, DocumentError, LoroDocument, Timestamp, editor,
+    same_version,
 };
 use loro::{Frontiers, LoroDoc};
 use support::*;
@@ -254,4 +255,139 @@ fn a_checklist_opened_for_editing_undoes_only_what_its_session_wrote() {
 #[test]
 fn a_compacted_checklist_opened_for_editing_undoes_only_its_session() {
     undoes_only_what_the_session_typed(true);
+}
+
+// ---- put back to an earlier version (Document::put_back_to) -----------------
+
+fn picture() -> AttachmentRef {
+    AttachmentRef {
+        hash: "ab".repeat(32),
+        mime: "image/png".into(),
+        width: Some(4),
+        height: Some(4),
+    }
+}
+
+/// A picture put on outside undo, as a session's attach writes it.
+fn attached(document: &mut LoroDocument) {
+    editor::add_attachment(document, &picture()).unwrap();
+    document.commit_outside_undo();
+}
+
+/// The put-back goes the reopen's way: over a compacted checklist its
+/// undo stack is installed after both imports, so the edits after it
+/// undo and redo without reading history the note does not hold.
+#[test]
+fn a_compacted_checklist_put_back_takes_edits_undo_and_redo() {
+    let mut note = opened_for_editing(&checklist_row(true));
+    note.stamp_commits_at(START + 61 * DAY);
+    editor::set_checked(&mut note, 2, true).unwrap();
+    note.commit();
+    let before = (note.version(), note.note());
+    attached(&mut note);
+
+    note.put_back_to(&before.0).unwrap();
+    let (mut session, _) = session_over(note);
+    session.insert_text(4, "s").unwrap();
+    session.set_checked(0, true).unwrap();
+    while session.undo().unwrap() {}
+    let undone = session.note();
+    while session.redo().unwrap() {}
+
+    assert_eq!(undone.lines, before.1.lines);
+    assert_eq!(undone.attachments, Vec::new());
+    assert!(session.note().lines.iter().all(|line| line.checked));
+    assert_eq!(session.note().lines[0].text.to_plain(), "foods");
+}
+
+#[test]
+fn a_put_back_note_reads_and_stands_as_it_did_at_that_version() {
+    let mut note = compacted_note();
+    let before = (note.version(), note.note());
+    attached(&mut note);
+    note.insert_text(0, "hot ").unwrap();
+    note.commit();
+
+    note.put_back_to(&before.0).unwrap();
+
+    assert_eq!(note.note(), before.1);
+    assert!(same_version(&note.version(), &before.0).unwrap());
+    assert!(!note.can_undo() && !note.can_redo());
+}
+
+/// The note's text is what it was at that version, so a watch reports
+/// nothing of the put-back, and goes on reporting what follows.
+#[test]
+fn a_watched_note_put_back_reports_only_what_follows() {
+    let mut note = compacted_note();
+    note.watch_text_changes();
+    let before = note.version();
+    note.insert_text(0, "hot ").unwrap();
+    note.commit();
+    note.take_text_changes();
+
+    note.put_back_to(&before).unwrap();
+
+    assert_eq!(note.take_text_changes(), []);
+    note.insert_text(0, "y").unwrap();
+    note.commit();
+    assert_eq!(note.take_text_changes().len(), 1);
+}
+
+/// The put-back hands the new document what the old one carried: the
+/// text changes recorded and not yet taken, which a shell still has to
+/// rebase over, and the stamp every commit takes.
+#[test]
+fn a_put_back_note_keeps_its_untaken_text_changes_and_its_stamp() {
+    let mut note = compacted_note();
+    note.watch_text_changes();
+    note.stamp_commits_at(START + 61 * DAY);
+    note.insert_text(0, "hot ").unwrap();
+    note.commit();
+    let before = note.version();
+    note.stamp_commits_at(START + 62 * DAY);
+    attached(&mut note);
+
+    note.put_back_to(&before).unwrap();
+    note.insert_text(0, "y").unwrap();
+    note.commit();
+
+    assert_eq!(note.take_text_changes().len(), 2);
+    assert_eq!(note.updated_at(), Some(START + 62 * DAY));
+}
+
+/// A version the note does not hold whole is refused, and the note is
+/// left as it was, its watch and its undo stack included.
+#[test]
+fn a_put_back_to_a_version_the_note_does_not_hold_is_refused() {
+    let behind_the_root = full_note().version();
+    let mut note = compacted_note();
+    let mut ahead =
+        LoroDocument::from_local(2, &note.export_local().unwrap()).unwrap();
+    ahead.insert_text(0, "hot ").unwrap();
+    ahead.commit();
+    note.watch_text_changes();
+    note.insert_text(0, "y").unwrap();
+    note.commit();
+    note.take_text_changes();
+    let before = note.note();
+
+    let refused = [
+        note.put_back_to(&ahead.version()),
+        note.put_back_to(&behind_the_root),
+        note.put_back_to(b"not a version"),
+    ];
+
+    let refusal = |result: &Result<(), DocumentError>| match result {
+        Err(DocumentError::Refused(_)) => "refused",
+        Err(DocumentError::MalformedVersion) => "malformed",
+        _ => "other",
+    };
+    let answers: Vec<_> = refused.iter().map(refusal).collect();
+    assert_eq!(answers, ["refused", "refused", "malformed"]);
+    assert_eq!(note.note(), before);
+    assert!(note.can_undo());
+    note.insert_text(0, "z").unwrap();
+    note.commit();
+    assert_eq!(note.take_text_changes().len(), 1);
 }

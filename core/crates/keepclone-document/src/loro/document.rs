@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use loro::cursor::{Cursor, PosType, Side};
 use loro::event::Diff;
 use loro::{
-    CommitOptions, ContainerID, ContainerTrait, ExportMode, LoroDoc, LoroError,
-    LoroMap, LoroMapValue, LoroText, LoroValue, Subscription, TextDelta,
-    UndoManager, VersionVector,
+    CommitOptions, ContainerID, ContainerTrait, ExportMode, IdSpan, LoroDoc,
+    LoroError, LoroMap, LoroMapValue, LoroText, LoroValue, Subscription,
+    TextDelta, UndoManager, VersionVector,
 };
 
 use super::horizon;
@@ -175,25 +175,7 @@ impl LoroDocument {
     /// for editing lacks; what [`Document::import`] answers otherwise.
     pub fn for_editing(mut self) -> Result<Self, DocumentError> {
         let watched = self.watch.take().is_some();
-        let mut editing = Self::blank(self.doc.peer_id());
-        let since = if self.doc.is_shallow() {
-            editing.import(&self.state_at_shallow_root()?)?;
-            self.doc.shallow_since_vv().to_vv()
-        } else {
-            VersionVector::new()
-        };
-        if self.doc.oplog_vv() != since {
-            let updates = self
-                .doc
-                .export(ExportMode::updates(&since))
-                .map_err(refused)?;
-            if editing.import(&updates)?.pending {
-                return Err(refused(
-                    "the changes do not reach the note's root",
-                ));
-            }
-        }
-        editing.undo = undo_manager(&editing.doc);
+        let editing = self.rebuilt_until(&self.doc.oplog_vv())?;
         let mut editing = self.handed_to(editing);
         if watched {
             editing.watch_text_changes();
@@ -201,9 +183,78 @@ impl LoroDocument {
         Ok(editing)
     }
 
+    /// A blank document on this document's peer holding this document's
+    /// changes up to `until`, taken in as updates in one import, with a
+    /// new undo stack installed after the last import: what
+    /// [`LoroDocument::for_editing`] and [`Document::put_back_to`] open.
+    /// A compacted note first takes its state at its shallow root.
+    ///
+    /// Leaves this document checked out at its shallow root when it has
+    /// one; a caller that goes on using it checks it out to the latest
+    /// version again. No stamp, counter or watch is carried over.
+    fn rebuilt_until(
+        &self,
+        until: &VersionVector,
+    ) -> Result<Self, DocumentError> {
+        let mut rebuilt = Self::blank(self.doc.peer_id());
+        let since = if self.doc.is_shallow() {
+            rebuilt.import(&self.state_at_shallow_root()?)?;
+            self.doc.shallow_since_vv().to_vv()
+        } else {
+            VersionVector::new()
+        };
+        if *until != since {
+            let updates = self.updates_between(&since, until)?;
+            if rebuilt.import(&updates)?.pending {
+                return Err(refused(
+                    "the changes do not reach the note's root",
+                ));
+            }
+        }
+        rebuilt.undo = undo_manager(&rebuilt.doc);
+        Ok(rebuilt)
+    }
+
+    /// The changes this document holds after `since` and up to `until`,
+    /// as updates. Up to everything it holds is Loro's export from a
+    /// version, which reuses the encoded blocks; anything short of that
+    /// is the export of a range, which slices the change it ends in.
+    fn updates_between(
+        &self,
+        since: &VersionVector,
+        until: &VersionVector,
+    ) -> Result<Vec<u8>, DocumentError> {
+        if *until == self.doc.oplog_vv() {
+            return self
+                .doc
+                .export(ExportMode::updates(since))
+                .map_err(refused);
+        }
+        let spans: Vec<IdSpan> = until
+            .iter()
+            .filter_map(|(peer, end)| {
+                let start = since.get(peer).copied().unwrap_or(0);
+                (*end > start).then(|| IdSpan::new(*peer, start, *end))
+            })
+            .collect();
+        self.doc
+            .export(ExportMode::updates_in_range(spans))
+            .map_err(refused)
+    }
+
+    /// Whether `version` is one this document holds whole: no change
+    /// past what it holds, and none behind a compacted note's root.
+    fn holds_whole(&self, version: &VersionVector) -> bool {
+        let root = self.doc.shallow_since_vv().to_vv();
+        self.doc.oplog_vv().includes_vv(version) && version.includes_vv(&root)
+    }
+
     /// The note's state at its shallow root, carrying the root's change
     /// and none after it. This document is left checked out at its root,
-    /// which only [`LoroDocument::for_editing`], throwing it away, may do.
+    /// so only a caller that replaces it may ask:
+    /// [`LoroDocument::for_editing`] throws it away, and
+    /// [`Document::put_back_to`] does too, or, when the rebuild fails,
+    /// checks it out to its latest version again before going on.
     ///
     /// The checkout comes first because Loro's state-only export checks
     /// out to the root and back again itself, and each way walks every
@@ -750,6 +801,38 @@ impl Document for LoroDocument {
 
     fn can_redo(&self) -> bool {
         self.undo.can_redo()
+    }
+
+    /// [`LoroDocument::for_editing`]'s rebuild, stopped at `version`. The
+    /// watch comes off first, as there, because the checkout to a
+    /// compacted note's root moves this document's text. A rebuild that
+    /// fails checks this document out to its latest version again and
+    /// puts the watch back on, so nothing it did is reported.
+    fn put_back_to(&mut self, version: &[u8]) -> Result<(), DocumentError> {
+        let until = VersionVector::decode(version)
+            .map_err(|_| DocumentError::MalformedVersion)?;
+        if !self.holds_whole(&until) {
+            return Err(refused("the note does not hold that version whole"));
+        }
+        let watched = self.watch.take().is_some();
+        let rebuilt = self.rebuilt_until(&until);
+        let mut document = match rebuilt {
+            Ok(rebuilt) => self.handed_to(rebuilt),
+            Err(error) => {
+                if self.doc.is_detached() {
+                    self.doc.checkout_to_latest();
+                }
+                if watched {
+                    self.watch_text_changes();
+                }
+                return Err(error);
+            }
+        };
+        if watched {
+            document.watch_text_changes();
+        }
+        *self = document;
+        Ok(())
     }
 
     fn version(&self) -> Vec<u8> {

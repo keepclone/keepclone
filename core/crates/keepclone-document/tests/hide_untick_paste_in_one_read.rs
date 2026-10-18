@@ -110,6 +110,9 @@ macro_rules! forwarded {
         fn can_redo(&self) -> bool {
             self.inner.can_redo()
         }
+        fn put_back_to(&mut self, version: &[u8]) -> Result<(), Error> {
+            self.inner.put_back_to(version)
+        }
         fn watch_text_changes(&mut self) {
             self.inner.watch_text_changes()
         }

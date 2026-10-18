@@ -174,6 +174,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// either cap and [`AccountError::PictureUnreadable`] for something
     /// no shell here can draw — before anything is sealed or written, so
     /// a refusal costs the note nothing.
+    ///
+    /// **A write the store refuses leaves the open note without the
+    /// entry** ([`keepclone_document::Session::add_attachment_storing`]),
+    /// unlike every other refused write to an open note: a later write
+    /// would store the entry without its bytes. The note's undo stack is
+    /// then empty (`core/doc/architecture/application-api.md`, "A
+    /// refused write leaves the open note ahead of its row").
     pub fn attach_picture(
         &mut self,
         note_id: &str,
@@ -197,13 +204,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             .get_mut(note_id)
             .ok_or(AccountError::NoteNotOpen)?;
         session.stamp_commits_at(now);
-        session.add_attachment(&reference)?;
-        self.engine.write_note_with_blob(
-            note_id,
-            session.document(),
-            &sealed.address,
-            &sealed.bytes,
-        )?;
+        let engine = &mut self.engine;
+        session.add_attachment_storing(&reference, |document| {
+            let address = &sealed.address;
+            engine
+                .write_note_with_blob(note_id, document, address, &sealed.bytes)
+                .map_err(AccountError::from)
+        })?;
         Ok(reference)
     }
 
@@ -213,6 +220,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// ([`keepclone_document::Session::remove_attachment`]): the bytes go
     /// with it, so an undo putting the entry back would name a picture
     /// the account deletes.
+    ///
+    /// A write the store refuses leaves the entry on the open note, as
+    /// [`Account::attach_picture`] leaves a refused one off: a later
+    /// write would take it off with no delete queued.
     pub fn remove_attachment(
         &mut self,
         note_id: &str,
@@ -224,13 +235,12 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             .get_mut(note_id)
             .ok_or(AccountError::NoteNotOpen)?;
         session.stamp_commits_at(now);
-        let edit = session.remove_attachment(address)?;
-        self.engine.write_note_removing_blob(
-            note_id,
-            session.document(),
-            address,
-        )?;
-        Ok(edit)
+        let engine = &mut self.engine;
+        session.remove_attachment_storing(address, |document| {
+            engine
+                .write_note_removing_blob(note_id, document, address)
+                .map_err(AccountError::from)
+        })
     }
 
     /// The picture at `address`, opened: this device's bytes, or one

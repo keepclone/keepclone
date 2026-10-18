@@ -528,6 +528,67 @@ impl<D: Document> Session<D> {
         Ok(Edit::changed())
     }
 
+    /// [`Session::add_attachment`], with the store's write of it: `store`
+    /// is handed the document with the entry on, and stores it. When
+    /// `store` fails, the document is put back to what it held before
+    /// the attach ([`Document::put_back_to`]) and the failure is
+    /// answered: the entry is on no later write of the note, which would
+    /// store it without the picture's bytes, the one thing content
+    /// addressing cannot recover from. The undo and redo stacks are then
+    /// empty. A success is [`Session::add_attachment`]'s, stacks and
+    /// all.
+    ///
+    /// `store` has to be one write that, failing, stored nothing — one
+    /// storage transaction — since the put-back gives the dropped
+    /// change's ids to the next change. It is called whether or not the
+    /// attach wrote anything, and a refused one that wrote nothing has
+    /// nothing to put back.
+    ///
+    /// Answers `store`'s error, or the put-back's when that fails too:
+    /// the document then still holds the entry, as on a refused write of
+    /// any other change.
+    pub fn add_attachment_storing<E: From<DocumentError>>(
+        &mut self,
+        reference: &AttachmentRef,
+        store: impl FnOnce(&D) -> Result<(), E>,
+    ) -> Result<Edit, E> {
+        self.change_storing(|session| session.add_attachment(reference), store)
+    }
+
+    /// [`Session::remove_attachment`], with the store's write of it, as
+    /// [`Session::add_attachment_storing`] says: when `store` fails, the
+    /// picture is back on the note, so no later write takes it off
+    /// without the delete of its bytes.
+    pub fn remove_attachment_storing<E: From<DocumentError>>(
+        &mut self,
+        hash: &str,
+        store: impl FnOnce(&D) -> Result<(), E>,
+    ) -> Result<Edit, E> {
+        self.change_storing(|session| session.remove_attachment(hash), store)
+    }
+
+    /// Runs `change`, then `store`, and puts the document back to the
+    /// version before `change` when `store` fails. Pending writes are
+    /// committed, and the typing step ended, before the version is
+    /// read, so they stay whatever `store` answers.
+    fn change_storing<E: From<DocumentError>>(
+        &mut self,
+        change: impl FnOnce(&mut Self) -> Result<Edit, DocumentError>,
+        store: impl FnOnce(&D) -> Result<(), E>,
+    ) -> Result<Edit, E> {
+        self.caret_moved();
+        self.document.commit();
+        let before = self.document.version();
+        let edit = change(self)?;
+        if let Err(refused) = store(&self.document) {
+            if edit.changed {
+                self.document.put_back_to(&before)?;
+            }
+            return Err(refused);
+        }
+        Ok(edit)
+    }
+
     /// Makes the note read as `source` ([`editor::write_content`]), in
     /// commits that are no undo step of this device: the write is made
     /// on the copy review, not in this note's editor, and it moves

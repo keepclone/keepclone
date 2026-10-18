@@ -373,6 +373,27 @@ pub trait Document {
 
     fn can_redo(&self) -> bool;
 
+    /// Puts the document back to `version`, a version it returned from
+    /// [`Document::version`] earlier: every change made since is dropped,
+    /// on the same peer, and nothing is left to undo or redo. A watch
+    /// stays on and reports nothing of the put-back.
+    ///
+    /// **Only for changes no store took.** The next change takes the
+    /// dropped changes' ids with other content, so a dropped change that
+    /// a row, a delta or another document already holds would make two
+    /// different changes under one id, and the note would differ between
+    /// devices for good (`core/doc/architecture/document.md`, "A put-back
+    /// reuses the ids of the changes it drops"). The one caller is a
+    /// picture's change whose write one storage transaction refused
+    /// ([`crate::Session::add_attachment_storing`]).
+    ///
+    /// Fails with [`DocumentError::MalformedVersion`] for bytes that are
+    /// not a version, and [`DocumentError::Refused`] for a version this
+    /// document does not hold whole: one ahead of it, or behind the
+    /// history a compacted note keeps. On any failure the document is
+    /// left as it was.
+    fn put_back_to(&mut self, version: &[u8]) -> Result<(), DocumentError>;
+
     // ---- what the texts did -------------------------------------------
 
     /// Starts recording what every commit and every import does to the

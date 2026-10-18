@@ -595,6 +595,9 @@ impl Document for Recording {
     fn can_redo(&self) -> bool {
         self.inner.can_redo()
     }
+    fn put_back_to(&mut self, version: &[u8]) -> Result<(), Error> {
+        self.inner.put_back_to(version)
+    }
     fn version(&self) -> Vec<u8> {
         self.inner.version()
     }
