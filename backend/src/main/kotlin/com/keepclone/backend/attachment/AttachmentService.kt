@@ -53,6 +53,15 @@ class AttachmentService(
 ) {
 
     private val maxBlobBytes = properties.maxBlobSize.toBytes()
+
+    /**
+     * How many bytes [readCapped] asks for: one past the cap.
+     *
+     * Exact, so a cap that did not fit an `Int` would stop the server
+     * starting rather than wrap into a count that reads the wrong number of
+     * bytes. [AttachmentProperties] bounds the cap well under that already.
+     */
+    private val readLimit = Math.toIntExact(maxBlobBytes + 1)
     private val hashShape = Regex(CIPHERTEXT_HASH_PATTERN)
 
     /**
@@ -212,7 +221,7 @@ class AttachmentService(
      * `Content-Length` a client chose to send.
      */
     private fun readCapped(body: InputStream): ByteArray {
-        val bytes = body.readNBytes((maxBlobBytes + 1).toInt())
+        val bytes = body.readNBytes(readLimit)
         if (bytes.size > maxBlobBytes) throw BlobTooLargeException()
         return bytes
     }

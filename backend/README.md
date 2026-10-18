@@ -114,6 +114,14 @@ the same way:
 KEEPCLONE_ATTACHMENT_MAX_BLOB_SIZE=500KB docker compose up -d   # at the root
 ```
 
+**500 MB is the highest cap.** Postgres stores a blob as one `bytea`
+value, which holds at most 1 GB and is read back at two characters per
+byte, so a larger blob could not be handed back to a device. Set above
+500 MB, or negative, the backend does not start: its log
+(`docker compose logs backend`) names
+`keepclone.attachment.max-blob-size` and the 500 MB limit, and Compose
+restarts it, again and again.
+
 The server publishes the number on `/server/info` as `max_blob_bytes`, and
 a device reads it once per launch and refuses a picture over it before
 sealing it. A picture sealed before the number was lowered is refused with

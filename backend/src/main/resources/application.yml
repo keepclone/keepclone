@@ -107,7 +107,9 @@ keepclone:
     # (doc/adr/0014-attachments-as-content-addressed-blobs.md). One blob and
     # not an account: what an account may hold in total is
     # keepclone.account.storage.default-bytes, a different refusal with a
-    # status of its own.
+    # status of its own. At most 500MB: Postgres stores one blob as one
+    # bytea value and could not hand back a larger one. Above that, or
+    # negative, the server does not start and its log says why.
     max-blob-size: 10MB
   auth:
     device:

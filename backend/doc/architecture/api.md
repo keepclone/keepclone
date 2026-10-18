@@ -219,7 +219,8 @@ imports them, so there is one definition rather than two that can drift.
 **Every opaque blob is capped, and each cap is checked where its refusal
 has somewhere to go.** `content_json` may be at most **1 MiB** per snapshot,
 `material_json` at most **16 KiB**, and an attachment at most
-`keepclone.attachment.max-blob-size` (**10 MiB** unless configured) —
+`keepclone.attachment.max-blob-size` (**10 MiB** unless configured, and
+never above **500 MiB**, which a `bytea` value can still hand back) —
 the first in `SyncService.push` and named in `rejected`, the second by
 `jakarta.validation` on its request DTO, which still answers 400 because key
 material has no per-record answer to give, and the third by the bounded read
