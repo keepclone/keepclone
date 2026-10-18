@@ -35,6 +35,8 @@ pub use rusqlite;
 /// An open database.
 pub struct Storage {
     connection: Connection,
+    /// How many times [`Storage::transaction`] has begun one.
+    transactions_begun: u64,
 }
 
 impl Storage {
@@ -51,7 +53,10 @@ impl Storage {
         // file, so every `open` sets it rather than a migration once.
         connection.pragma_update(None, "secure_delete", "ON")?;
         choose_the_journal(&connection)?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            transactions_begun: 0,
+        })
     }
 
     /// The name of the SQLite VFS this build opens on.
@@ -149,6 +154,7 @@ impl Storage {
     where
         E: From<StorageError>,
     {
+        self.transactions_begun += 1;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -156,6 +162,20 @@ impl Storage {
         let value = work(&transaction)?;
         transaction.commit().map_err(StorageError::from)?;
         Ok(value)
+    }
+
+    /// How many times [`Storage::transaction`] has begun a transaction
+    /// since this storage was opened, one that rolled back included.
+    ///
+    /// A test reads it, and no shell does: it is how a test holds a
+    /// command to the one transaction its check and its write share
+    /// (ADR-0038, "Every guarantee stands on one transaction"). A second
+    /// transaction inside one command shows here whatever opened it.
+    /// What runs outside `transaction` — [`Storage::get`] and
+    /// [`Storage::set`] in autocommit, a migration, a clear — is not
+    /// counted.
+    pub fn transactions_begun(&self) -> u64 {
+        self.transactions_begun
     }
 
     /// Copies the write-ahead log into the database and empties the log

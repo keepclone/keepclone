@@ -905,6 +905,16 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.note_rows.count()
     }
 
+    /// How many transactions this engine's storage has begun since it was
+    /// opened ([`Storage::transactions_begun`]). Every read and write the
+    /// engine makes runs in one of its own, and
+    /// [`SyncEngine::checked_write`] in exactly one, so it is how a test
+    /// holds a command to the single transaction its check and its write
+    /// share. A test reads it; no shell does.
+    pub fn transactions_begun(&self) -> u64 {
+        self.storage.transactions_begun()
+    }
+
     /// The record is closed: an edit it owes is due now rather than after
     /// the cadence, and the document kept for its keystrokes is dropped.
     pub fn close(&mut self, record_id: &str) -> Result<(), SyncError> {

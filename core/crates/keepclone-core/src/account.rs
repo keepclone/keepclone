@@ -471,6 +471,15 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         self.engine.note_rows_decoded()
     }
 
+    /// How many transactions the account's database has begun since the
+    /// account opened ([`SyncEngine::transactions_begun`]): what a test
+    /// reads to hold a command whose check runs in a `checked_write` to
+    /// that one transaction, so a check read apart from its write fails
+    /// a test (ADR-0038 r8). No shell reads it; it is not a message.
+    pub fn transactions_begun(&self) -> u64 {
+        self.engine.transactions_begun()
+    }
+
     /// Hands the database back, for a shell to close. An open note's
     /// edits are already stored.
     pub fn close(self) -> Storage {

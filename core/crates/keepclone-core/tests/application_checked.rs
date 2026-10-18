@@ -6,17 +6,31 @@
 //!
 //! A call here is held by not polling it: the fake server answers the
 //! moment a call is polled.
+//!
+//! **A page landed beside a command cannot see a command split in two.**
+//! The owner runs a command to its end before it applies a page, so
+//! nothing lands between two transactions of one command, and a check
+//! read in one transaction and acted on in a second passes every test
+//! above. The last section is what sees it: each command whose check
+//! runs in a `checked_write`, driven at the account on the path that
+//! writes, begins exactly one transaction
+//! (`Account::transactions_begun`). The trash's two walks, `EmptyTrash`
+//! and the due-trash sweep, are the crate's own and are held the same
+//! way in `src/account/notes.rs`.
 #![allow(clippy::unwrap_used)]
 
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
 use keepclone_core::application::{Command, CoreEvent, Failure, Note, Reply};
-use keepclone_core::{Application, MetaKey, MetaValue};
+use keepclone_core::{
+    Application, DeletedForever, KeptCopy, KeptNote, LabelPurge, MetaKey,
+    MetaValue, NoteMove,
+};
 use two_devices::{
-    CADENCE, Device, Shell, TwoDevices, a_note_behind_the_horizon,
+    CADENCE, Device, Shell, TwoDevices, a_note_behind_the_horizon, add_label,
     create_label, create_note, ended, labels, pass, send, send_as, status,
-    sync,
+    sync, titled_note,
 };
 
 /// Which lands first: the command, or the page the pass has out.
@@ -433,4 +447,128 @@ fn keeping_the_note_after_it_is_trashed_elsewhere_names_it_and_writes_nothing()
     assert_eq!(copy.trashed_at, None, "both notes are in the trash");
     let note = open_and_read(&mut shell, &note_id);
     assert!(note.trashed_at.is_some(), "the other device's trash landed");
+}
+
+// ---- One transaction inside each checked command ---------------------------
+
+/// Why a second transaction fails these tests: what a command reads in
+/// one transaction may have changed before it writes in the next.
+const ONE: &str = "a checked command reads and writes in one transaction \
+                   (ADR-0038, \"Every guarantee stands on one transaction\")";
+
+/// What `act` answered, and how many transactions it began on the
+/// device's database.
+fn counted<T>(
+    device: &mut Device,
+    act: impl FnOnce(&mut Device) -> T,
+) -> (T, u64) {
+    let before = device.transactions_begun();
+    let answer = act(device);
+    (answer, device.transactions_begun() - before)
+}
+
+/// Three closed notes, each ranked above every note when it was made, so
+/// the manual order is the third, the second, the first.
+fn three_ranked_notes(device: &mut Device) -> [String; 3] {
+    ["first", "second", "third"].map(|title| titled_note(device, title))
+}
+
+#[test]
+fn a_move_between_two_ranked_notes_begins_one_transaction() {
+    let devices = TwoDevices::new();
+    let mut device = devices.device();
+    let [first, second, third] = three_ranked_notes(&mut device);
+
+    let (moved, begun) = counted(&mut device, |device| {
+        device.move_note(&first, Some(&third), Some(&second))
+    });
+
+    assert_eq!(moved.unwrap(), NoteMove::Done);
+    assert_eq!(begun, 1, "{ONE}");
+}
+
+#[test]
+fn a_move_beside_a_note_nobody_placed_begins_one_transaction() {
+    let devices = TwoDevices::new();
+    let mut device = devices.device();
+    let [first, _, unplaced] = three_ranked_notes(&mut device);
+    device
+        .set_note_meta(&unplaced, MetaKey::Rank, None)
+        .unwrap();
+
+    let (moved, begun) = counted(&mut device, |device| {
+        device.move_note(&first, Some(&unplaced), None)
+    });
+
+    assert_eq!(moved.unwrap(), NoteMove::Done);
+    assert_eq!(begun, 1, "{ONE}");
+}
+
+#[test]
+fn a_delete_forever_begins_one_transaction() {
+    let devices = TwoDevices::new();
+    let mut device = devices.device();
+    let note_id = titled_note(&mut device, "old");
+    let stamp = Some(MetaValue::Integer(1_700_000_000));
+    device
+        .set_note_meta(&note_id, MetaKey::TrashedAt, stamp)
+        .unwrap();
+
+    let (deleted, begun) =
+        counted(&mut device, |device| device.delete_forever(&note_id));
+
+    assert_eq!(deleted.unwrap(), DeletedForever::Deleted);
+    assert_eq!(begun, 1, "{ONE}");
+}
+
+#[test]
+fn a_purge_of_a_trashed_label_begins_one_transaction() {
+    let devices = TwoDevices::new();
+    let mut device = devices.device();
+    let label_id = device.create_label("errands").unwrap().unwrap();
+    let note_id = titled_note(&mut device, "milk");
+    add_label(&mut device, &note_id, &label_id);
+    device.trash_label(&label_id).unwrap();
+
+    let (purged, begun) =
+        counted(&mut device, |device| device.purge_label(&label_id));
+
+    assert_eq!(purged.unwrap(), LabelPurge::Done);
+    assert_eq!(begun, 1, "{ONE}");
+}
+
+/// The device behind the horizon once its pass has kept a copy, and that
+/// copy's id.
+fn a_device_holding_a_copy(devices: &TwoDevices) -> (Device, String) {
+    let mut behind = devices.device();
+    let mut ahead = devices.device();
+    a_note_behind_the_horizon(devices, &mut behind, &mut ahead);
+    pass(&mut behind);
+    let notices = behind.fork_notices().unwrap();
+    let copy_id = notices.first().unwrap().copy_id.clone();
+    (behind, copy_id)
+}
+
+#[test]
+fn keeping_a_copys_content_begins_one_transaction() {
+    let devices = TwoDevices::new();
+    let (mut device, copy_id) = a_device_holding_a_copy(&devices);
+
+    let (kept, begun) =
+        counted(&mut device, |device| device.keep_copy_content(&copy_id));
+
+    assert!(matches!(kept.unwrap(), KeptCopy::Kept { .. }));
+    assert_eq!(begun, 1, "{ONE}");
+}
+
+#[test]
+fn keeping_the_note_over_its_copy_begins_one_transaction() {
+    let devices = TwoDevices::new();
+    let (mut device, copy_id) = a_device_holding_a_copy(&devices);
+
+    let (kept, begun) =
+        counted(&mut device, |device| device.keep_note(&copy_id));
+
+    assert_eq!(kept.unwrap(), KeptNote::Kept);
+    assert_eq!(begun, 1, "{ONE}");
 }

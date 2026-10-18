@@ -2093,7 +2093,10 @@ note already had; `application_index.rs` does the same with closed
 notes beside it, and `account_sync.rs` at the account for a note
 several devices wrote. A tick that moves nothing, in each of the three
 files, fails when the seal, the refresh or the transfer's walk decodes
-the open note; all of them run in every `cargo test`.
+the open note; all of them run in every `cargo test`. Its sibling,
+`Account::transactions_begun`, counts the transactions the database
+begins, and holds each checked command to one ("A page landed beside a
+command cannot see a command split in two", below).
 `keystroke_over_a_session.rs` holds the guard (a tick after 1,500
 keystrokes costs at most twice one at the start, at the account, in
 memory, the one note alone), which compares two timings and so asserts
@@ -3215,7 +3218,8 @@ tests/application_log.rs      the log's lines: which endings are said,
                               holds
 tests/application_checked.rs  a command's check read in the transaction
                               that writes it, with a page landing
-                              between two commands
+                              between two commands, and each such
+                              command held to one transaction
 tests/application_rows.rs     the held rows, the quarantine, the retry
                               and the copies a fork kept
 tests/application_account.rs  the settings, the labels, the devices,
@@ -3251,6 +3255,47 @@ belonging to no test task (`doc/toolbox.md`):
 cd core && KEEPCLONE_SERVER_URL=<url> \
     cargo test -p keepclone-core --test live_convergence -- --ignored
 ```
+
+### A page landed beside a command cannot see a command split in two
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/account/notes.rs
+    - core/crates/keepclone-core/src/account/labels.rs
+    - core/crates/keepclone-core/src/account/copies.rs
+    - core/crates/keepclone-core/tests/application_checked.rs
+    - core/crates/keepclone-sync/src/checked.rs
+```
+
+A command whose check runs in a `checked_write` — `MoveNote`,
+`DeleteForever`, `PurgeLabel`, `KeepCopyContent`, `KeepNote`,
+`EmptyTrash` and the due-trash sweep — promises that its check and its
+write are one transaction (ADR-0038, "Every guarantee stands on one
+transaction"). The tests that land a page beside such a command
+(`beside_the_page` in `application_checked.rs`) cannot break that
+promise: the owner runs a command to its end before it applies a page,
+so the page lands before the command or after it, never between two of
+its transactions. Moving the check into one `checked_write` and the
+write into a second, the easy way to add a read before a write, leaves
+every one of those tests green.
+
+What sees it is a count. `Account::transactions_begun` passes up a
+counter `Storage::transaction` keeps, and every read and write the
+engine makes runs in a transaction of its own, so a second one shows
+whatever opened it. Each of the seven commands has a test that drives
+its writing path at the account and asserts the count moved by exactly
+one: the last section of `application_checked.rs`, and for the trash's
+two walks, which are the crate's own, the test module of
+`src/account/notes.rs`. No test counts a refusal: it returns from the
+first transaction whether the command is split or not, so a count of
+it cannot fail.
+
+The count does not see a check read from memory: an open note's
+session, or the engine's kept copy, read before the `checked_write`
+begins no transaction. `checked.rs`'s module rule forbids that read;
+no test catches it. Nor does it see `Storage::get` and `Storage::set`,
+which run outside a transaction, on the `meta` table only.
 
 ## The session in front of the application
 

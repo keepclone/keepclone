@@ -788,6 +788,17 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// a label sheet drawn before the pull that purged it can still send
     /// one, and a key written here is on no note a pull here brings, so
     /// nothing on this device would take it off again (ADR-0018).
+    ///
+    /// **The purge is read in a transaction of its own**, and the label
+    /// written in the next, which is safe only because nothing lands
+    /// between the two: the owner runs a command to its end before it
+    /// applies a page (ADR-0038, "One writer, and what it serialises"),
+    /// and a purge pulled after the write is stripped by that pull. A
+    /// change that lets this command wait between its read and its write
+    /// would leave a purged id on the note, and moves both into one
+    /// [`SyncEngine::checked_write`].
+    ///
+    /// [`SyncEngine::checked_write`]: keepclone_sync::SyncEngine::checked_write
     pub fn set_note_label(
         &mut self,
         note_id: &str,
@@ -1544,6 +1555,37 @@ mod tests {
 
         assert_eq!(swept, vec![id.clone()]);
         assert!(!holds(&mut account, &id));
+    }
+
+    /// Why a second transaction fails the two below: a stamp read in one
+    /// may be a restore's by the time the next deletes
+    /// (`tests/application_checked.rs` holds the other checked commands).
+    const ONE: &str = "a trash walk reads and deletes in one transaction \
+                       (ADR-0038, \"Every guarantee stands on one \
+                       transaction\")";
+
+    #[test]
+    fn a_sweep_that_deletes_a_due_note_begins_one_transaction() {
+        let mut account = an_account();
+        let id = a_note_trashed_eight_days_ago(&mut account);
+        let before = account.transactions_begun();
+
+        let swept = account.sweep_trash().unwrap();
+
+        assert_eq!(swept, vec![id]);
+        assert_eq!(account.transactions_begun() - before, 1, "{ONE}");
+    }
+
+    #[test]
+    fn an_empty_trash_that_deletes_a_note_begins_one_transaction() {
+        let mut account = an_account();
+        let id = a_note_trashed_eight_days_ago(&mut account);
+        let before = account.transactions_begun();
+
+        let emptied = account.empty_trash().unwrap();
+
+        assert_eq!(emptied.deleted, vec![id]);
+        assert_eq!(account.transactions_begun() - before, 1, "{ONE}");
     }
 
     /// The oldest stamp is the one that comes due first; an open note

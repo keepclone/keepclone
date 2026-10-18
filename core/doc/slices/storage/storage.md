@@ -1,9 +1,11 @@
 # storage — the database, on a phone and in a browser worker
 
 ```text
-src/lib.rs          Storage: open, migrate, schema_version, get, set,
-                    transaction, close, vfs_name; StorageError; the
-                    rusqlite it links, re-exported
+src/lib.rs          Storage: open, remove, migrate, schema_version, get,
+                    set, clear_account_data, transaction,
+                    transactions_begun (a count tests read), checkpoint,
+                    close, vfs_name; StorageError; the rusqlite it
+                    links, re-exported
 src/migrations.rs   the ordered steps; PRAGMA user_version is the cursor
 src/native.rs       rusqlite with SQLite compiled in; the platform's VFS
 src/web.rs          rusqlite over sqlite-wasm-rs; the OPFS pool VFS,

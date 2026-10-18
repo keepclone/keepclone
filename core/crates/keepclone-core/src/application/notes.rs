@@ -62,6 +62,14 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// trash and the next pass has nothing to push. What was asked for
     /// already holds, and a refusal would tell the person a note that is
     /// in the trash could not be put there.
+    ///
+    /// **The stamp is read apart from the write**, and that is safe: the
+    /// owner runs a command to its end before it applies a page
+    /// (ADR-0038, "One writer, and what it serialises"), so no pulled
+    /// trash lands between the two. One that did would make this a second
+    /// stamp, as a Trash on another device not pulled yet already does,
+    /// and the register merges the two as any concurrent writes of it
+    /// (ADR-0013).
     pub(super) fn trash(&mut self, note_id: &str) -> Reply {
         if self.stands_in_the_trash(note_id) {
             return Reply::Done;
