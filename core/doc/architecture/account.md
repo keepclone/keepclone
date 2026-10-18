@@ -6,7 +6,7 @@ itself would have to speak HTTP and hold key material, which are the two
 things the architecture keeps out of a shell (ADR-0038).
 
 ```text
-src/ports.rs        SecureStore: two named entries a shell fills
+src/ports.rs        SecureStore: three named entries a shell fills
 src/device.rs       what this device knows about itself, in `meta`
 src/secret.rs       SecretString: a credential or key material as a
                     string nothing prints
@@ -23,7 +23,7 @@ endpoints are
 This page says how the core implements them and what a reader has to
 know to change it.
 
-## Where the four things a device holds live
+## Where the things a device holds live
 
 ```yaml
 SecureStore, device_token:   the session. Revoked by the server, cleared
@@ -31,6 +31,11 @@ SecureStore, device_token:   the session. Revoked by the server, cleared
 SecureStore, keyring:        every key the account has, as the JSON
                              document `unlock` returns. It opens records
                              and authorizes nothing.
+SecureStore, server_base_url: a copy of the `meta` row below, written by
+                             an enrolment and cleared by a sign-out. It
+                             opens and authorizes nothing; it is here to
+                             outlive the database, for a start over, and
+                             nothing else reads it.
 meta, device_id:             a v4 UUID minted once for the account this
                              database holds, and dropped with the rest of
                              it — so no server finds one id on two
@@ -51,7 +56,17 @@ pair would make the first take the second with it.
 **Nothing in `meta` opens anything.** Every row describes this device on
 one account, which is why a sign-out can empty the database whole, and
 why the rows are not in the secret store: a keychain read may need the
-user present, and none of these facts is worth waking them for.
+user present, and none of these facts is worth waking them for. The
+server's address has a copy there all the same, read by a start over
+alone: it is the one row a database bound again from the kept keyring
+cannot be given otherwise, and the person may not know it.
+
+```text
+src/ports.rs  SERVER_BASE_URL_ENTRY   the copy; bind writes it before
+                                      the token, sign_out removes it
+                                      after the token, the server's
+                                      drop leaves it with the keyring
+```
 
 ## A secret is a type here, and a plain field across the binding
 
@@ -330,11 +345,57 @@ have, an owed edit kept as a copy; and nothing is pushed until then
 ([`sync.md`](sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains)).
 `bind` makes one call and knows none of it.
 
+## A start over replaces the database and keeps every entry
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/enrolment.rs
+    - core/crates/keepclone-core/src/storage.rs
+```
+
+`start_over(location, secrets)` is for a device whose database will not
+open, so it runs where no session exists and is not a command. It is
+the third way a database is replaced, beside the rejoin and the move,
+and the only one that keeps no row of the old one:
+
+```yaml
+reads first:   the keyring and the kept address. A store that refuses
+               or is not there yet answers SecureStore, and nothing is
+               removed: a keystore slow after boot must not cost the
+               file while nothing could be bound to a new one
+removes:       the database and its -wal, -shm and -journal, without
+               opening it (Storage::remove)
+binds:         a new database, migrated, with the address and then the
+               settings id the kept keyring derives — the address first,
+               so a write cut off between the two leaves a database
+               bound to nothing rather than one Open cannot reach
+keeps:         every secret-store entry, the token included
+writes no:     device id. One minted here is one the account does not
+               list; with none held, which row is this device's is the
+               server's `current` flag (application/devices.rs)
+```
+
+The next `Start` reads the three things `phase_holding` reads: with the
+token there it settles `Enrolled`, and `Open`'s bootstrap reads the log
+from the start into an empty database, as a new device does; with the
+token gone — the server's drop before the file broke — it settles
+`NoAccount { cause: SignedOut }`, which is that drop's state. A keyring
+that does not decode or no kept address binds nothing; the files go all
+the same and the next `Start` settles `NoAccount` with no cause, the
+connect screen. What is lost is what never reached the server.
+
+**It is why `clear_account_data` can stay the crate's own.** The rule
+that no shell may empty the database while the keyring stays is kept:
+the database leaves while the keyring stays only here, and only to be
+bound to that keyring's account again (`storage.rs`).
+
 ## A sign-out is not a revocation
 
 ```yaml
-sign-out:     this device's own act. Both entries cleared and every
-              table emptied, `device_id` with them. The server is not
+sign-out:     this device's own act. Every entry cleared, the kept
+              address with the two keys, and every table emptied,
+              `device_id` with them. The server is not
               told, so the row stays on the account's list until someone
               revokes it, and enrolling again adds a second one beside
               it.

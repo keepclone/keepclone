@@ -66,7 +66,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 353217711;
+  int get rustContentHash => -1284716753;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -167,6 +167,13 @@ abstract class RustLibApi extends BaseApi {
   Future<Span> keepcloneCoreApplicationMessagesSpanDefault();
 
   Future<Stream<CoreEvent>> crateApiStart({
+    required String databasePath,
+    required FutureOr<StoreEntry> Function(String) read,
+    required FutureOr<StoreWrite> Function(String, String) write,
+    required FutureOr<StoreWrite> Function(String) remove,
+  });
+
+  Future<void> crateApiStartOver({
     required String databasePath,
     required FutureOr<StoreEntry> Function(String) read,
     required FutureOr<StoreWrite> Function(String, String) write,
@@ -1132,6 +1139,53 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiStartOver({
+    required String databasePath,
+    required FutureOr<StoreEntry> Function(String) read,
+    required FutureOr<StoreWrite> Function(String, String) write,
+    required FutureOr<StoreWrite> Function(String) remove,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(databasePath, serializer);
+          sse_encode_DartFn_Inputs_String_Output_store_entry_AnyhowException(
+            read,
+            serializer,
+          );
+          sse_encode_DartFn_Inputs_String_String_Output_store_write_AnyhowException(
+            write,
+            serializer,
+          );
+          sse_encode_DartFn_Inputs_String_Output_store_write_AnyhowException(
+            remove,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 30,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_core_start_over_error,
+        ),
+        constMeta: kCrateApiStartOverConstMeta,
+        argValues: [databasePath, read, write, remove],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiStartOverConstMeta => const TaskConstMeta(
+    debugName: "start_over",
+    argNames: ["databasePath", "read", "write", "remove"],
+  );
+
+  @override
   Future<Uint8List> crateApiStretchPassphrase({
     required String passphrase,
     required List<int> salt,
@@ -1151,7 +1205,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1182,7 +1236,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_32(titleLength, serializer);
           sse_encode_String(text, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 31)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 32)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_title_insertion,
@@ -1214,7 +1268,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1243,7 +1297,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 34,
             port: port_,
           );
         },
@@ -2142,6 +2196,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       nonce: dco_decode_list_prim_u_8_strict(arr[0]),
       ciphertext: dco_decode_list_prim_u_8_strict(arr[1]),
     );
+  }
+
+  @protected
+  CoreStartOverError dco_decode_core_start_over_error(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return CoreStartOverError(
+      kind: dco_decode_core_start_over_error_kind(arr[0]),
+      message: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  CoreStartOverErrorKind dco_decode_core_start_over_error_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return CoreStartOverErrorKind.values[raw as int];
   }
 
   @protected
@@ -4213,6 +4285,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_nonce = sse_decode_list_prim_u_8_strict(deserializer);
     var var_ciphertext = sse_decode_list_prim_u_8_strict(deserializer);
     return CoreSealed(nonce: var_nonce, ciphertext: var_ciphertext);
+  }
+
+  @protected
+  CoreStartOverError sse_decode_core_start_over_error(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_core_start_over_error_kind(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    return CoreStartOverError(kind: var_kind, message: var_message);
+  }
+
+  @protected
+  CoreStartOverErrorKind sse_decode_core_start_over_error_kind(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return CoreStartOverErrorKind.values[inner];
   }
 
   @protected
@@ -6657,6 +6748,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(self.nonce, serializer);
     sse_encode_list_prim_u_8_strict(self.ciphertext, serializer);
+  }
+
+  @protected
+  void sse_encode_core_start_over_error(
+    CoreStartOverError self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_core_start_over_error_kind(self.kind, serializer);
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_core_start_over_error_kind(
+    CoreStartOverErrorKind self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected

@@ -93,13 +93,13 @@ pub use keepclone_document::{
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use keepclone_sync::Clock;
 
-/// The lifecycle: what a device knows about itself, the port a shell
-/// fills with its secret store, and the way onto an account.
-#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-pub use enrolment::OpenedAccount;
 pub use enrolment::{
     CreatedAccount, Enrolled, Enrolment, EnrolmentError, ServerInfo,
 };
+/// The lifecycle: what a device knows about itself, the port a shell
+/// fills with its secret store, and the way onto an account.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub use enrolment::{OpenedAccount, StartOverError, start_over};
 
 /// What a device may be asked about itself. Only the readers: which
 /// account these tables hold and where they sync is the lifecycle's to
@@ -110,7 +110,8 @@ pub use device::{
     account_settings_id, device_id, server_base_url,
 };
 pub use ports::{
-    DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SecureStore, SecureStoreError,
+    DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SERVER_BASE_URL_ENTRY, SecureStore,
+    SecureStoreError,
 };
 
 /// The rules a picture is held to, which stay in Rust wherever the

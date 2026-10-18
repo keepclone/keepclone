@@ -8,7 +8,8 @@ lib/main.dart          builds the log on the phone, opens the core's
                        lines, and routes on the phase; it owns the
                        starts, and the ones sent again on their own
 lib/start_screen.dart  what the route draws before there is a phase:
-                       the start running, and a stopped start's sentence
+                       the start running, a stopped start's sentence,
+                       and the start over question
 lib/app_theme.dart     the app's light and dark, decided in one place
 lib/app_logging.dart   the root logger's level and the one listener
                        every Logger writes through, to logcat and to
@@ -166,8 +167,8 @@ the thrown value (`lib/start_screen.dart` is the table):
 ```yaml
 SecureStoreUnavailable: sent again twice, then Try again
 SecureStoreRefused:     Try again — cheap, and it rarely cures it
-CoreUnavailable:        no button. There is no core to send a start to,
-                        and Command.start cannot bring one back. The
+CoreUnavailable:        no Try again. There is no core to send a start
+                        to, and Command.start cannot bring one back. The
                         sentence names the cause where it has a cure
                         of its own:
   schemaAhead:          a newer version saved the notes; install it
@@ -175,7 +176,9 @@ CoreUnavailable:        no button. There is no core to send a start to,
   deviceFull:           the phone is full; free space, close keepclone
                         and open it again
   journalModeRefused:   the storage cannot keep the notes safely
-  any other kind:       keepclone could not open its notes
+  any other kind:       keepclone could not open its notes; Start over
+a start over that failed: keepclone could not remove the notes; Start
+                        over again
 anything else:          a defect; Try again
 ```
 
@@ -191,6 +194,51 @@ own, by its kind and message. Never a stored value. A refused start is
 the start or the phase read that follows it, and nothing after: once
 both have answered, an error while the route settles that phase is not
 a refused start, so it is not logged, retried or told as one.
+
+## Notes that will not open are started over, in the same process
+
+"keepclone could not open its notes on this phone" covers a file an
+earlier build or a broken disk left, a core thread that died while it
+opened, and any open or migration error but the three with a cure of
+their own. Each of the three has a cure that loses nothing, which
+starting over would not give, so only this sentence offers Start over.
+
+```yaml
+asks first:   "Start over?" — every note on this device is removed, the
+              person stays signed in, the notes that reached the server
+              download again, and changes that never did are lost
+              (`confirmStartOver`, over the one `confirmStep`)
+what goes:    keepclone.sqlite and its -wal, -shm and -journal
+what stays:   the keyring, the device token and the kept server address
+              (RFC020 b, ADR-0008), the theme mode and the log's level,
+              and the log on the phone, which says why the notes would
+              not open
+then:         the core binds the new database to the account from what
+              stayed; the next start settles Enrolled and the opening
+              screen downloads the notes
+```
+
+**Nothing is sent on the client that has no core.** The start over is
+`CoreBindings.startOver`, a call beside the seam and not a `Command`:
+there is no session to serve one. `main()` hands `KeepcloneApp` a
+function that runs it and answers a new `BridgeCoreClient` started over
+the same path and store (`BridgeCoreClient.startingOver`).
+
+**The root swaps the client, and the route is keyed by it.**
+`KeepcloneApp` holds the current client; a new one draws a new
+`PhaseRoute` — a new listener and a first start — while the theme
+choice above it stays. Restarting in the process is what works: a
+refused start leaves the core's slot empty, so the next start spawns a
+core over the new file, and Android may resume the same activity, so
+`main()` would not run again on its own.
+
+While it runs the screen shows "Starting…", then the opening screen. A
+start over that fails says "keepclone could not remove the notes on
+this phone." with the button again: each step of it is safe to repeat.
+It logs one line under `PhaseRoute` either way — `INFO` once the
+database was replaced, `WARNING` with the error's kind and message on a
+failure — and neither names a path, an entry's value or the server's
+address.
 
 ### The theme read Dart gave up on still holds the keystore
 

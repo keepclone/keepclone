@@ -59,7 +59,7 @@ use tokio::sync::mpsc::{
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, LocalSet};
 
-use crate::api::CoreUnavailable;
+use crate::api::{CoreStartOverError, CoreUnavailable};
 use crate::secrets::{ShellSecrets, ShellStore};
 
 /// Where a command's events go, as a trait rather than as the generated
@@ -246,6 +246,72 @@ fn start_in(
         _ => *held = Some(Actor::spawn(database_path, sink, store)?),
     }
     Ok(())
+}
+
+/// Replaces the database at `database_path` and binds the new one from
+/// `store`'s entries, while no live core holds it
+/// ([`keepclone_core::start_over`]).
+pub(crate) fn start_over(
+    database_path: String,
+    store: Box<dyn ShellStore>,
+) -> Result<(), CoreStartOverError> {
+    start_over_in(&ACTOR, database_path, store)
+}
+
+/// [`start_over`] over `slot`.
+///
+/// **The guard is held for the whole call**, as [`start_in`] holds it:
+/// a live actor answers `CoreRunning` and nothing is removed, and no
+/// start can spawn a session over the files while they go. A dead actor
+/// is left where it is, for the next start to replace.
+fn start_over_in(
+    slot: &Mutex<Option<Actor>>,
+    database_path: String,
+    store: Box<dyn ShellStore>,
+) -> Result<(), CoreStartOverError> {
+    let held = locked(slot);
+    if held.as_ref().is_some_and(Actor::is_alive) {
+        return Err(CoreStartOverError::core_running());
+    }
+    let answered = started_over(database_path, store);
+    drop(held);
+    answered
+}
+
+/// The facade's start over, on a thread of its own over a runtime of its
+/// own, waited for here.
+///
+/// A thread and not the calling one: the store's reads are Dart
+/// callbacks, and their answers have to reach a runtime that is polling
+/// them, which is the shape the actor thread already has. A thread that
+/// panics answers `Database` rather than leaving the caller waiting.
+fn started_over(
+    database_path: String,
+    store: Box<dyn ShellStore>,
+) -> Result<(), CoreStartOverError> {
+    let (answer, answered) = mpsc::channel();
+    thread::Builder::new()
+        .name("keepclone-start-over".to_owned())
+        .spawn(move || {
+            let _ = answer.send(start_over_here(&database_path, store));
+        })
+        .map_err(CoreStartOverError::database)?;
+    answered.recv().unwrap_or_else(|_| {
+        Err(CoreStartOverError::database("the start over stopped"))
+    })
+}
+
+fn start_over_here(
+    database_path: &str,
+    store: Box<dyn ShellStore>,
+) -> Result<(), CoreStartOverError> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .map_err(CoreStartOverError::database)?;
+    let secrets = ShellSecrets::new(store);
+    runtime
+        .block_on(keepclone_core::start_over(database_path, &secrets))
+        .map_err(CoreStartOverError::from)
 }
 
 /// [`dispatch`] over `slot`.
@@ -608,7 +674,7 @@ mod tests {
     use std::pin::Pin;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc::Receiver;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, OnceLock};
     use std::task::Context;
     use std::time::{Duration, Instant};
 
@@ -618,12 +684,14 @@ mod tests {
     };
     use keepclone_core::{
         ACCOUNT_SETTINGS_ID_KEY, DEVICE_TOKEN_ENTRY, EnrolmentError,
-        KEYRING_ENTRY, StorageError,
+        KEYRING_ENTRY, SERVER_BASE_URL_ENTRY, StorageError,
     };
+    use keepclone_crypto::keyring::Keyring;
 
     use super::*;
     use crate::api::{
-        CoreUnavailableKind, ShellStoreError, StoreEntry, StoreWrite,
+        CoreStartOverErrorKind, CoreUnavailableKind, ShellStoreError,
+        StoreEntry, StoreWrite,
     };
     use crate::secrets::StoreCall;
     use crate::temporary_database::TemporaryDatabase;
@@ -1517,6 +1585,151 @@ mod tests {
         assert_eq!(kind_of(next), CoreUnavailableKind::NotStarted);
     }
 
+    // ---- start over ------------------------------------------------------
+
+    /// Deleting a database a session holds open is the one way a start
+    /// over could break a working account.
+    #[test]
+    fn a_start_over_while_a_core_runs_is_refused_and_removes_nothing() {
+        let database = Database::bound();
+        let slot = Mutex::new(Some(spawn(
+            &database,
+            &Recorder::default(),
+            FakeStore::holding_both(),
+        )));
+
+        let refused = start_over_in(
+            &slot,
+            database.path().to_owned(),
+            Box::new(FakeStore::holding_an_account()),
+        );
+        let still_served = dispatched_through(&slot, 1, Command::Start);
+
+        let Err(refusal) = refused else {
+            panic!("expected the start over to be refused");
+        };
+        assert_eq!(refusal.kind, CoreStartOverErrorKind::CoreRunning);
+        assert_eq!(still_served.unwrap(), Reply::Started);
+        assert!(std::path::Path::new(database.path()).exists());
+    }
+
+    /// **The way off a file that will not open**, end to end with no
+    /// Dart: the start is refused and leaves the slot empty, the start
+    /// over replaces the file and binds the new one from the kept
+    /// entries, and the next start spawns a session that settles
+    /// `Enrolled`.
+    #[test]
+    fn a_start_refused_over_a_broken_file_starts_after_a_start_over() {
+        let database = Database::broken();
+        let slot = Mutex::new(None);
+        let store = FakeStore::holding_an_account();
+        let refused = start_in(
+            &slot,
+            database.path().to_owned(),
+            Box::new(Recorder::default()),
+            Box::new(store.sharing()),
+        );
+        assert_eq!(
+            refused.map_err(|refusal| refusal.kind),
+            Err(CoreUnavailableKind::CannotOpen)
+        );
+
+        start_over_in(
+            &slot,
+            database.path().to_owned(),
+            Box::new(store.sharing()),
+        )
+        .unwrap();
+        let sink = Recorder::default();
+        start_in(
+            &slot,
+            database.path().to_owned(),
+            Box::new(sink.clone()),
+            Box::new(store.sharing()),
+        )
+        .unwrap();
+        let reply = dispatched_through(&slot, 1, Command::Start);
+
+        assert_eq!(reply.unwrap(), Reply::Started);
+        assert_eq!(
+            sink.events(),
+            vec![CoreEvent::PhaseChanged {
+                phase: Phase::Enrolled
+            }]
+        );
+    }
+
+    #[test]
+    fn a_start_over_after_the_core_died_runs() {
+        let database = Database::bound();
+        let slot = a_slot_holding_a_dead_actor(&database);
+
+        let started_over = start_over_in(
+            &slot,
+            database.path().to_owned(),
+            Box::new(FakeStore::holding_an_account()),
+        );
+
+        started_over.unwrap();
+        let storage = Storage::open(database.path()).unwrap();
+        assert_eq!(
+            storage.meta_get(ACCOUNT_SETTINGS_ID_KEY).unwrap(),
+            Some(the_kept_accounts_settings_id()),
+            "the bound row is the kept keyring's, not the arrangement's"
+        );
+    }
+
+    /// The start over holds the slot to its end: a start sent while the
+    /// store's first read is out waits, rather than spawning a session
+    /// over the files as they go, and then opens the new database.
+    #[test]
+    fn no_start_spawns_while_a_start_over_holds_the_slot() {
+        let database = Database::broken();
+        let slot = Arc::new(Mutex::new(None));
+        let (store, hold) = FakeStore::holding_an_account().held();
+        let starting_over = {
+            let slot = slot.clone();
+            let path = database.path().to_owned();
+            thread::spawn(move || start_over_in(&slot, path, Box::new(store)))
+        };
+        hold.wait_until_asked();
+        let (told, start_answered) = mpsc::channel();
+        {
+            let slot = slot.clone();
+            let path = database.path().to_owned();
+            thread::spawn(move || {
+                let store = FakeStore::holding_an_account();
+                let started = start_in(
+                    &slot,
+                    path,
+                    Box::new(Recorder::default()),
+                    Box::new(store),
+                );
+                let _ = told.send(started.map_err(|refusal| refusal.kind));
+            });
+        }
+
+        let answered_meanwhile = start_answered.recv_timeout(A_MOMENT).is_ok();
+        hold.answer();
+
+        assert!(!answered_meanwhile, "a start ran beside the start over");
+        starting_over.join().unwrap().unwrap();
+        let started = start_answered.recv_timeout(A_WHILE).unwrap();
+        assert_eq!(started, Ok(()), "the start opened the new database");
+    }
+
+    /// The settings id the kept keyring derives, which a start over
+    /// binds the new database to.
+    fn the_kept_accounts_settings_id() -> String {
+        keepclone_core::settings_id(&a_kept_keyring().id_key).unwrap()
+    }
+
+    /// One account's keyring, the same for every test in the process.
+    fn a_kept_keyring() -> &'static Keyring {
+        static KEYRING: OnceLock<Keyring> = OnceLock::new();
+        KEYRING.get_or_init(|| keepclone_crypto::vault::create().unwrap().0)
+    }
+
     /// A slot whose actor panicked on its first command and has since
     /// dropped its inbox, as a thread that died leaves the process's.
     fn a_slot_holding_a_dead_actor(
@@ -1678,6 +1891,15 @@ mod tests {
             database
         }
 
+        /// A file SQLite will not read: what an earlier build or a broken
+        /// disk leaves, and what a start over is for.
+        fn broken() -> Self {
+            let database = Self::unopened();
+            std::fs::write(database.path(), b"not a SQLite database, at all")
+                .unwrap();
+            database
+        }
+
         /// A path of this test's with no file at it yet.
         fn unopened() -> Self {
             Self {
@@ -1828,6 +2050,35 @@ mod tests {
     struct FakeStore {
         entries: Arc<Mutex<BTreeMap<String, String>>>,
         answer: Answer,
+        /// Where every call waits for the test before it answers.
+        gate: Option<Gate>,
+    }
+
+    /// The store's side of a [`StoreHold`].
+    #[derive(Clone)]
+    struct Gate {
+        asked: Sender<()>,
+        release: Arc<Mutex<Receiver<()>>>,
+    }
+
+    /// The test's side: when the store was first asked, and when it may
+    /// answer.
+    struct StoreHold {
+        asked: Receiver<()>,
+        release: Sender<()>,
+    }
+
+    impl StoreHold {
+        fn wait_until_asked(&self) {
+            self.asked
+                .recv_timeout(A_WHILE)
+                .expect("the store was asked");
+        }
+
+        /// Lets every call answer from now on.
+        fn answer(self) {
+            drop(self.release);
+        }
     }
 
     impl FakeStore {
@@ -1839,6 +2090,29 @@ mod tests {
             Self {
                 entries: Arc::new(Mutex::new(entries)),
                 answer: Answer::Entries,
+                gate: None,
+            }
+        }
+
+        /// What an enrolment leaves: a keyring that decodes, the token,
+        /// and the kept server address.
+        fn holding_an_account() -> Self {
+            let document = a_kept_keyring().encode().unwrap();
+            let entries = BTreeMap::from([
+                (
+                    KEYRING_ENTRY.to_owned(),
+                    String::from_utf8(document).unwrap(),
+                ),
+                (DEVICE_TOKEN_ENTRY.to_owned(), "a-token".to_owned()),
+                (
+                    SERVER_BASE_URL_ENTRY.to_owned(),
+                    "https://notes.example.org".to_owned(),
+                ),
+            ]);
+            Self {
+                entries: Arc::new(Mutex::new(entries)),
+                answer: Answer::Entries,
+                gate: None,
             }
         }
 
@@ -1846,7 +2120,37 @@ mod tests {
             Self {
                 entries: Arc::new(Mutex::new(BTreeMap::new())),
                 answer: Answer::Entries,
+                gate: None,
             }
+        }
+
+        /// Another store over the same entries, as the next `start` of
+        /// the same process installs the keychain again.
+        fn sharing(&self) -> Self {
+            Self {
+                entries: self.entries.clone(),
+                answer: self.answer,
+                gate: self.gate.clone(),
+            }
+        }
+
+        /// This store, each of whose calls waits for the test.
+        fn held(self) -> (Self, StoreHold) {
+            let (asked, asking) = mpsc::channel();
+            let (release, releasing) = mpsc::channel();
+            let gate = Gate {
+                asked,
+                release: Arc::new(Mutex::new(releasing)),
+            };
+            let held = Self {
+                gate: Some(gate),
+                ..self
+            };
+            let hold = StoreHold {
+                asked: asking,
+                release,
+            };
+            (held, hold)
         }
 
         fn unreachable() -> Self {
@@ -1877,7 +2181,14 @@ mod tests {
         ) -> StoreCall<T> {
             let entries = self.entries.clone();
             let outcome = self.answer;
+            let gate = self.gate.clone();
             Box::pin(async move {
+                if let Some(gate) = gate {
+                    let _ = gate.asked.send(());
+                    // Blocking, on a thread of the caller's that serves
+                    // nothing else: released, or dropped, or out of time.
+                    let _ = gate.release.lock().unwrap().recv_timeout(A_WHILE);
+                }
                 match outcome {
                     Answer::Unreachable => Ok(failed(ShellStoreError {
                         unavailable: true,

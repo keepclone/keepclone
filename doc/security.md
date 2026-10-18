@@ -294,6 +294,14 @@ database, and in separate entries: a revocation drops the session and keeps
 the keyring, because the unsynced notes on the device can only be read with
 it.
 
+A third entry holds the server's address, a copy of what the local database
+holds. It is no secret and opens nothing — anyone who can read the database
+reads the same address — and it is there to outlive the database: a phone
+whose notes will not open starts over with a new one, bound to the account
+from the kept keyring and this address, so nothing has to be typed
+([`recovery.md`](recovery.md#keepclone-could-not-open-its-notes-on-this-phone)).
+A sign-out removes it with the two keys.
+
 Separate entries are also what a **locked app that goes on syncing** needs,
 since storing ciphertext needs no keyring. That gate is not built. What used
 to stand in its way is gone, though: a device that skipped what it could not

@@ -10,8 +10,8 @@ import 'third_party/keepclone_core.dart';
 import 'third_party/keepclone_core/application/messages.dart';
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cannot_open`, `closed`, `lock`, `not_started`, `session_refused`, `stopped`, `storage_refused`, `with_open`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `cannot_open`, `closed`, `core_running`, `database`, `lock`, `not_started`, `session_refused`, `stopped`, `storage_refused`, `with_open`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`
 // These functions are ignored (category: IgnoreBecauseNotAllowedOwner): `push`
 
 /// The core's own version, for a shell to show and a log to name.
@@ -81,6 +81,37 @@ Future<Stream<CoreEvent>> start({
   required FutureOr<StoreWrite> Function(String, String) write,
   required FutureOr<StoreWrite> Function(String) remove,
 }) => RustLib.instance.api.crateApiStart(
+  databasePath: databasePath,
+  read: read,
+  write: write,
+  remove: remove,
+);
+
+/// Replaces a database the core could not open with a new one bound to
+/// the same account, from the secret store's entries
+/// ([`keepclone_core::start_over`]): what a shell offers after a
+/// [`start`] refused `CannotOpen`, `Stopped` or `NotStarted`. It sends
+/// no command; the next [`start`] opens the new database and settles
+/// where the kept keys say.
+///
+/// **Refused `CoreRunning`, with nothing removed, while a live core
+/// holds the database**, and no [`start`] runs while this does: both
+/// take the process's one slot, and this holds it to the end. A core
+/// whose thread died does not count as live; the next [`start`]
+/// replaces it.
+///
+/// A plain function, so frb runs it as a job on its thread pool and
+/// Dart gets a `Future<void>`. The work runs on a short-lived thread of
+/// its own, over a runtime of its own, because the secret store's reads
+/// are Dart callbacks that answer into it; the job waits for that
+/// thread's answer (`core/doc/architecture/bindings.md`). The callbacks
+/// are [`start`]'s three, with the same contract.
+Future<void> startOver({
+  required String databasePath,
+  required FutureOr<StoreEntry> Function(String) read,
+  required FutureOr<StoreWrite> Function(String, String) write,
+  required FutureOr<StoreWrite> Function(String) remove,
+}) => RustLib.instance.api.crateApiStartOver(
   databasePath: databasePath,
   read: read,
   write: write,
@@ -293,6 +324,39 @@ class CoreSealed {
           ciphertext == other.ciphertext;
 }
 
+/// Why [`start_over`] stopped. A struct with a plain enum, in
+/// [`CoreUnlockError`]'s shape; `message` is for the log, never for a
+/// screen, and names no entry's value.
+class CoreStartOverError implements FrbException {
+  final CoreStartOverErrorKind kind;
+  final String message;
+
+  const CoreStartOverError({required this.kind, required this.message});
+
+  @override
+  int get hashCode => kind.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CoreStartOverError &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          message == other.message;
+}
+
+enum CoreStartOverErrorKind {
+  /// A live core holds the database; nothing was removed.
+  coreRunning,
+
+  /// The secret store would not answer its reads; nothing was removed.
+  keystore,
+
+  /// A file would not go, the new database would not be written, or
+  /// the thread doing it was lost. Calling again finishes it.
+  database,
+}
+
 /// Why the database refused. The browser-only variants of the facade's
 /// enum cannot occur on this side of the bridge and fold into `Database`,
 /// as a full device does: the shell offers nothing different for it on
@@ -352,7 +416,8 @@ class CoreStretchError implements FrbException {
 /// It is not a refusal the account can have: every one of those is a
 /// [`keepclone_core::application::messages::Failure`] on
 /// `Reply::Refused`. This is the binding's own, and it says the actor is
-/// not there — which a shell answers by calling [`start`] again.
+/// not there — which a shell answers by calling [`start`] again, or,
+/// where the database would not open, by offering [`start_over`].
 class CoreUnavailable implements FrbException {
   final CoreUnavailableKind kind;
   final String message;

@@ -35,8 +35,8 @@ test/support/                     the shared fake, the harness, the
 test/core/                        what this slice claims, with no core
                                   library present
 tool/measure/                     the same seam against the real one:
-                                  the version, and the whole slice
-                                  against a running backend
+                                  the version, a start over, and the
+                                  whole slice against a running backend
 ```
 
 ## The fake answers the walks the core's own test replays
@@ -178,6 +178,15 @@ knows no marker, no title limit and no fold: it answers what the test
 wrote into `returnRemoves` and `titleInsertions`, 0 for any other line
 and any other insert as asked.
 
+**Starting over is not a member, and not a command.** It runs where no
+session exists — after a start that could not open the notes — so there
+is nothing to `send` it to and no client for it to be a member of. It
+is `CoreBindings.startOver`, beside `start`, and
+`BridgeCoreClient.startingOver` runs it and then answers a client
+started as `BridgeCoreClient.starting` starts one, over the same path
+and store; a refused removal is thrown and nothing is started. The
+`app` slice holds the client and swaps it (`../app/app.md`).
+
 **`Sent` answers the command id before the reply.** The core puts a
 command's events on the stream and answers afterwards, so a screen that
 waited for the reply to learn its id would already have missed its own
@@ -305,7 +314,8 @@ timeout and every failure is answered as a value. A throw would reach
 Rust as a panic instead (`core/doc/architecture/bindings.md`).
 
 It parses nothing it holds: the keyring is a document only the core
-reads, and the token a string only the core sends.
+reads, the token a string only the core sends, and the kept server
+address one only the core binds a database to.
 
 ## Why `test/support/` is owned here and not by `app`
 

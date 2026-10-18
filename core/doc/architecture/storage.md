@@ -2,7 +2,7 @@
 
 `keepclone-storage` is one `Storage` over SQLite: `open`, `migrate`,
 `schema_version`, `get`/`set` on the `meta` table, `transaction`,
-`close`, `vfs_name`.
+`close`, `vfs_name`, and natively `remove`.
 The same type on a phone and in a browser worker; what differs is where
 the file lives, and that is settled before `open` is called.
 
@@ -74,6 +74,32 @@ second mechanism would buy one pass interval on a file only that
 device's owner can read.
 `a_value_overwritten_is_in_neither_file_once_the_log_is_checkpointed`
 is what holds this true.
+
+## Removing a database removes the files beside it, the log first
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-storage/src/native.rs
+```
+
+A database here is up to four files: `<name>`, the write-ahead log
+`<name>-wal` and its index `<name>-shm`, and a `<name>-journal` where
+SQLite last ran in rollback mode. `Storage::remove` takes all four and
+opens none of them, so a file SQLite cannot read goes as surely as one
+it can; a file that is not there is not an error. It is native only,
+and its one caller is the core's start over
+([`account.md`](account.md#a-start-over-replaces-the-database-and-keeps-every-entry)),
+which makes sure no connection holds the file.
+
+**The side files go first and the database last.** SQLite pairs a
+database with its log and journal by name alone, so a log left beside
+no database can be read into the next database opened at that path,
+its pages with it ("How To Corrupt An SQLite Database File",
+mispairing a database and its journal). A removal cut off half way
+therefore leaves the database and not the log, and the next removal
+takes both
+(`a_side_file_that_cannot_be_removed_is_an_error_and_keeps_the_database`).
 
 ## What a keystroke waits for
 

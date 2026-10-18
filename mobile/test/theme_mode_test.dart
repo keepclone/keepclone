@@ -45,6 +45,7 @@ void main() {
         core: _core(phase: Phase.noAccount()),
         themeChoice: choice!,
         onAppLog: _noLog,
+        startOver: _noStartOver,
       ),
     );
 
@@ -99,13 +100,22 @@ Future<void> _pumpApp(
 ) async {
   addTearDown(core.close);
   await tester.pumpWidget(
-    KeepcloneApp(core: core, themeChoice: choice, onAppLog: _noLog),
+    KeepcloneApp(
+      core: core,
+      themeChoice: choice,
+      onAppLog: _noLog,
+      startOver: _noStartOver,
+    ),
   );
   await tester.pumpAndSettle();
 }
 
 /// The log's screen, where the log is not what is tested.
 Future<void> _noLog(BuildContext context) async {}
+
+/// Start over, which no test here reaches.
+Future<Never> _noStartOver() async =>
+    throw StateError('this test does not start over');
 
 Future<void> _openSettings(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Open navigation menu'));
@@ -163,7 +173,11 @@ final class _Keystore implements ShellSecureStore {
 
   final entries = <String, String>{};
 
-  static const _namesTheCoreNames = ['keyring', 'device_token'];
+  static const _namesTheCoreNames = [
+    'keyring',
+    'device_token',
+    'server_base_url',
+  ];
 
   void signOut() => _namesTheCoreNames.forEach(entries.remove);
 

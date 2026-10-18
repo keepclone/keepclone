@@ -122,6 +122,45 @@ pub fn start(
     actor::start(database_path, Box::new(sink), Box::new(store))
 }
 
+/// Replaces a database the core could not open with a new one bound to
+/// the same account, from the secret store's entries
+/// ([`keepclone_core::start_over`]): what a shell offers after a
+/// [`start`] refused `CannotOpen`, `Stopped` or `NotStarted`. It sends
+/// no command; the next [`start`] opens the new database and settles
+/// where the kept keys say.
+///
+/// **Refused `CoreRunning`, with nothing removed, while a live core
+/// holds the database**, and no [`start`] runs while this does: both
+/// take the process's one slot, and this holds it to the end. A core
+/// whose thread died does not count as live; the next [`start`]
+/// replaces it.
+///
+/// A plain function, so frb runs it as a job on its thread pool and
+/// Dart gets a `Future<void>`. The work runs on a short-lived thread of
+/// its own, over a runtime of its own, because the secret store's reads
+/// are Dart callbacks that answer into it; the job waits for that
+/// thread's answer (`core/doc/architecture/bindings.md`). The callbacks
+/// are [`start`]'s three, with the same contract.
+pub fn start_over(
+    database_path: String,
+    read: impl Fn(String) -> DartFnFuture<Result<StoreEntry>>
+    + Send
+    + Sync
+    + 'static,
+    write: impl Fn(String, String) -> DartFnFuture<Result<StoreWrite>>
+    + Send
+    + Sync
+    + 'static,
+    remove: impl Fn(String) -> DartFnFuture<Result<StoreWrite>>
+    + Send
+    + Sync
+    + 'static,
+) -> Result<(), CoreStartOverError> {
+    let store =
+        DartStore::new(Box::new(read), Box::new(write), Box::new(remove));
+    actor::start_over(database_path, Box::new(store))
+}
+
 /// One command, answered — with every event it raised already on the
 /// stream, in the order the core returned them.
 ///
@@ -190,7 +229,8 @@ pub struct ShellStoreError {
 /// It is not a refusal the account can have: every one of those is a
 /// [`keepclone_core::application::messages::Failure`] on
 /// `Reply::Refused`. This is the binding's own, and it says the actor is
-/// not there — which a shell answers by calling [`start`] again.
+/// not there — which a shell answers by calling [`start`] again, or,
+/// where the database would not open, by offering [`start_over`].
 #[derive(Debug)]
 pub struct CoreUnavailable {
     pub kind: CoreUnavailableKind,
@@ -273,6 +313,55 @@ impl CoreUnavailable {
                 Self::storage_refused(storage)
             }
             other => Self::cannot_open(other),
+        }
+    }
+}
+
+/// Why [`start_over`] stopped. A struct with a plain enum, in
+/// [`CoreUnlockError`]'s shape; `message` is for the log, never for a
+/// screen, and names no entry's value.
+#[derive(Debug)]
+pub struct CoreStartOverError {
+    pub kind: CoreStartOverErrorKind,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreStartOverErrorKind {
+    /// A live core holds the database; nothing was removed.
+    CoreRunning,
+    /// The secret store would not answer its reads; nothing was removed.
+    Keystore,
+    /// A file would not go, the new database would not be written, or
+    /// the thread doing it was lost. Calling again finishes it.
+    Database,
+}
+
+impl CoreStartOverError {
+    pub(crate) fn core_running() -> Self {
+        Self {
+            kind: CoreStartOverErrorKind::CoreRunning,
+            message: "a running core holds the database".to_owned(),
+        }
+    }
+
+    pub(crate) fn database(reason: impl Display) -> Self {
+        Self {
+            kind: CoreStartOverErrorKind::Database,
+            message: reason.to_string(),
+        }
+    }
+}
+
+impl From<keepclone_core::StartOverError> for CoreStartOverError {
+    fn from(error: keepclone_core::StartOverError) -> Self {
+        use keepclone_core::StartOverError as Inner;
+        match error {
+            Inner::SecureStore(_) => Self {
+                kind: CoreStartOverErrorKind::Keystore,
+                message: error.to_string(),
+            },
+            Inner::Storage(_) => Self::database(error),
         }
     }
 }

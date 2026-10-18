@@ -33,8 +33,12 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
 
     expect(find.text('Opening your account…'), findsOneWidget);
@@ -54,8 +58,12 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
 
     expect(find.text('Server address'), findsOneWidget);
@@ -75,8 +83,12 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
 
     expect(find.text(_signedOutSentence), findsOneWidget);
@@ -98,8 +110,12 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
 
     expect(find.text(_signedOutSentence), findsNothing);
@@ -112,8 +128,12 @@ void main() {
     final harness = CoreHarness(core: _openAccount());
     await harness.pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
     expect(find.text('No notes yet'), findsOneWidget);
 
@@ -221,7 +241,12 @@ void main() {
       );
       final choice = _systemTheme();
       await tester.pumpWidget(
-        KeepcloneApp(core: held, themeChoice: choice, onAppLog: _noLog),
+        KeepcloneApp(
+          core: held,
+          themeChoice: choice,
+          onAppLog: _noLog,
+          startOver: _noStartOver,
+        ),
       );
       await _frames(tester);
 
@@ -302,6 +327,7 @@ void main() {
             core: held,
             themeChoice: _systemTheme(),
             onAppLog: _noLog,
+            onStartOver: _noStartOver,
           ),
         ),
       );
@@ -330,7 +356,12 @@ void main() {
         withholds: (command) => command is Command_Settings,
       );
       await tester.pumpWidget(
-        KeepcloneApp(core: held, themeChoice: _systemTheme(), onAppLog: _noLog),
+        KeepcloneApp(
+          core: held,
+          themeChoice: _systemTheme(),
+          onAppLog: _noLog,
+          startOver: _noStartOver,
+        ),
       );
       await _frames(tester);
       held.withholds = WithholdingCore.nothing;
@@ -384,6 +415,7 @@ void main() {
           core: core,
           themeChoice: _systemTheme(),
           onAppLog: _noLog,
+          onStartOver: _noStartOver,
         ),
       );
       expect(find.text(_signedOutSentence), findsOneWidget);
@@ -412,8 +444,12 @@ void main() {
     );
     await harness.pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
 
     harness.core.raise(const CoreEvent.phaseChanged(phase: Phase.open()));
@@ -453,8 +489,12 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
 
     expect(find.text('No notes yet'), findsOneWidget);
@@ -504,8 +544,12 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
 
     check(
@@ -553,8 +597,12 @@ void main() {
 
     await harness.pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
 
     expect(find.text('Save your recovery kit?'), findsOneWidget);
@@ -589,8 +637,12 @@ void main() {
     );
     await harness.pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
 
     await tester.tap(find.byTooltip('Open navigation menu'));
@@ -622,6 +674,7 @@ void main() {
             core: core,
             themeChoice: _systemTheme(),
             onAppLog: _noLog,
+            onStartOver: _noStartOver,
           ),
         );
 
@@ -642,6 +695,7 @@ void main() {
           core: core,
           themeChoice: _systemTheme(),
           onAppLog: _noLog,
+          onStartOver: _noStartOver,
         ),
       );
 
@@ -658,6 +712,7 @@ void main() {
           core: core,
           themeChoice: _systemTheme(),
           onAppLog: _noLog,
+          onStartOver: _noStartOver,
         ),
       );
       expect(find.text(_keystoreSilent), findsOneWidget);
@@ -682,6 +737,7 @@ void main() {
             core: core,
             themeChoice: _systemTheme(),
             onAppLog: _noLog,
+            onStartOver: _noStartOver,
           ),
         ),
       );
@@ -709,6 +765,7 @@ void main() {
           core: core,
           themeChoice: _systemTheme(),
           onAppLog: _noLog,
+          onStartOver: _noStartOver,
         ),
       );
       await tester.pump(const Duration(seconds: 5));
@@ -718,16 +775,19 @@ void main() {
       check(_starts(harness.core)).equals(1);
     });
 
-    for (final (kind, sentence) in [
-      (CoreUnavailableKind.schemaAhead, _schemaAhead),
-      (CoreUnavailableKind.deviceFull, _deviceFull),
-      (CoreUnavailableKind.journalModeRefused, _journalModeRefused),
-      (CoreUnavailableKind.cannotOpen, _noCore),
-      (CoreUnavailableKind.stopped, _noCore),
-      (CoreUnavailableKind.notStarted, _noCore),
+    for (final (kind, sentence, startsOver) in [
+      (CoreUnavailableKind.schemaAhead, _schemaAhead, false),
+      (CoreUnavailableKind.deviceFull, _deviceFull, false),
+      (CoreUnavailableKind.journalModeRefused, _journalModeRefused, false),
+      (CoreUnavailableKind.cannotOpen, _noCore, true),
+      (CoreUnavailableKind.stopped, _noCore, true),
+      (CoreUnavailableKind.notStarted, _noCore, true),
     ]) {
       testWidgets('a core that is not there because of ${kind.name} says '
-          'its own sentence and offers nothing to press', (tester) async {
+          'its own sentence, offers no Try again and '
+          '${startsOver ? 'offers' : 'does not offer'} Start over', (
+        tester,
+      ) async {
         final harness = CoreHarness(core: _refusingTheStart(kind));
 
         await harness.pump(
@@ -736,15 +796,45 @@ void main() {
             core: core,
             themeChoice: _systemTheme(),
             onAppLog: _noLog,
+            onStartOver: _noStartOver,
           ),
         );
         await tester.pump(const Duration(seconds: 5));
 
         expect(find.text(sentence), findsOneWidget);
         expect(find.text('Try again'), findsNothing);
+        expect(
+          find.text(_startOverButton),
+          startsOver ? findsOneWidget : findsNothing,
+        );
         check(_starts(harness.core)).equals(1);
       });
     }
+
+    testWidgets('a stop that offers Try again does not offer Start over', (
+      tester,
+    ) async {
+      for (final core in [
+        _startingAfter(refusals: 99),
+        _startingAfter(refusals: 99, failure: _keystoreRefusal),
+        FakeCoreClient(answering: (_) => const Reply.done()),
+      ]) {
+        await CoreHarness(core: core).pump(
+          tester,
+          (core) => PhaseRoute(
+            core: core,
+            themeChoice: _systemTheme(),
+            onAppLog: _noLog,
+            onStartOver: _noStartOver,
+          ),
+        );
+        await tester.pump(const Duration(seconds: 5));
+
+        expect(find.text('Try again'), findsOneWidget);
+        expect(find.text(_startOverButton), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
 
     testWidgets('a start answered otherwise says keepclone did not start', (
       tester,
@@ -759,6 +849,7 @@ void main() {
           core: core,
           themeChoice: _systemTheme(),
           onAppLog: _noLog,
+          onStartOver: _noStartOver,
         ),
       );
 
@@ -779,6 +870,7 @@ void main() {
             core: core,
             themeChoice: _systemTheme(),
             onAppLog: _noLog,
+            onStartOver: _noStartOver,
           ),
         );
 
@@ -809,6 +901,7 @@ void main() {
           core: core,
           themeChoice: _systemTheme(),
           onAppLog: _noLog,
+          onStartOver: _noStartOver,
         ),
       );
 
@@ -828,6 +921,7 @@ void main() {
             core: core,
             themeChoice: _systemTheme(),
             onAppLog: _noLog,
+            onStartOver: _noStartOver,
           ),
         ),
       );
@@ -851,6 +945,7 @@ void main() {
           core: core,
           themeChoice: _systemTheme(),
           onAppLog: _noLog,
+          onStartOver: _noStartOver,
         ),
       );
 
@@ -880,6 +975,7 @@ void main() {
             core: core,
             themeChoice: _systemTheme(),
             onAppLog: _noLog,
+            onStartOver: _noStartOver,
           ),
         ),
       );
@@ -920,6 +1016,7 @@ void main() {
           core: core,
           themeChoice: _systemTheme(),
           onAppLog: _noLog,
+          onStartOver: _noStartOver,
         ),
       );
       await tester.pump(const Duration(seconds: 5));
@@ -1008,6 +1105,168 @@ void main() {
       check(_stopPositions(tester)).deepEquals(drawn);
     });
   });
+
+  group('starting over on a phone whose notes will not open', () {
+    testWidgets('asks first, saying what goes and that the person stays '
+        'signed in', (tester) async {
+      final run = _StartOverRun();
+      await run.pump(tester);
+
+      await tester.tap(find.text(_startOverButton));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Start over?'), findsOneWidget);
+      expect(find.text(_startOverQuestion), findsOneWidget);
+      expect(find.text('Start over and delete'), findsOneWidget);
+      expect(find.text('Cancel'), findsOneWidget);
+      check(run.calls).equals(0);
+    });
+
+    for (final (how, leave) in _waysOutOfTheQuestion) {
+      testWidgets('left by $how, removes nothing and stays on the sentence', (
+        tester,
+      ) async {
+        final run = _StartOverRun();
+        await run.pump(tester);
+        await tester.tap(find.text(_startOverButton));
+        await tester.pumpAndSettle();
+
+        await leave(tester);
+
+        expect(find.text('Start over?'), findsNothing);
+        check(run.calls).equals(0);
+        expect(find.text(_noCore), findsOneWidget);
+        expect(find.text(_startOverButton), findsOneWidget);
+      });
+    }
+
+    testWidgets('confirmed, starts over once and draws the phase the new '
+        "core's start settles", (tester) async {
+      final run = _StartOverRun();
+      await run.pump(tester);
+
+      await run.confirm(tester);
+
+      check(run.calls).equals(1);
+      expect(find.text('Opening your account…'), findsOneWidget);
+      expect(find.text(_noCore), findsNothing);
+      check(run.next.commands.first).equals(const Command.start());
+    });
+
+    testWidgets('sends no command on the client that has no core', (
+      tester,
+    ) async {
+      final run = _StartOverRun();
+      await run.pump(tester);
+      final sentBefore = run.stuck.commands.length;
+
+      await run.confirm(tester);
+
+      check(run.stuck.commands.length).equals(sentBefore);
+    });
+
+    testWidgets('while the removal runs, the screen says it is starting', (
+      tester,
+    ) async {
+      final removal = Completer<CoreClient>();
+      final run = _StartOverRun(answer: () => removal.future);
+      await run.pump(tester);
+      await tester.tap(find.text(_startOverButton));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Start over and delete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('Starting…'), findsOneWidget);
+      expect(find.text(_noCore), findsNothing);
+      removal.complete(run.next);
+      await tester.pumpAndSettle();
+      expect(find.text('Opening your account…'), findsOneWidget);
+    });
+
+    testWidgets('keeps the theme mode chosen before it', (tester) async {
+      final choice = _systemTheme();
+      await choice.choose(ThemeMode.dark);
+      final run = _StartOverRun();
+      await run.pump(tester, choice: choice);
+
+      await run.confirm(tester);
+
+      expect(find.text('Opening your account…'), findsOneWidget);
+      check(
+        tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+      ).equals(ThemeMode.dark);
+    });
+
+    testWidgets('is logged once, as information, naming nothing stored', (
+      tester,
+    ) async {
+      final records = _phaseRouteRecords();
+      final run = _StartOverRun();
+      await run.pump(tester);
+      records.clear();
+
+      await run.confirm(tester);
+
+      check(records.map((record) => record.level)).deepEquals([Level.INFO]);
+      check(
+        records.single.message,
+      ).equals('the person started over on this phone');
+    });
+
+    testWidgets('a removal that fails says so, offers Start over again and '
+        'renders nothing it threw', (tester) async {
+      final run = _StartOverRun(answer: () => throw _removalRefused);
+      await run.pump(tester);
+
+      await run.confirm(tester);
+
+      expect(find.text(_startOverFailed), findsOneWidget);
+      expect(find.text(_startOverButton), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+      expect(find.textContaining('the platform said this'), findsNothing);
+      expect(find.textContaining('CoreStartOverError'), findsNothing);
+      for (final kind in CoreStartOverErrorKind.values) {
+        expect(find.textContaining(kind.name), findsNothing);
+      }
+    });
+
+    testWidgets('a removal that fails is logged once, as a warning', (
+      tester,
+    ) async {
+      final records = _phaseRouteRecords();
+      final run = _StartOverRun(answer: () => throw _removalRefused);
+      await run.pump(tester);
+      records.clear();
+
+      await run.confirm(tester);
+
+      check(records.map((record) => record.level)).deepEquals([Level.WARNING]);
+      check(records.single.message).startsWith('starting over failed: ');
+    });
+
+    testWidgets('after a removal that failed, Start over runs again', (
+      tester,
+    ) async {
+      var refusing = true;
+      late final _StartOverRun run;
+      run = _StartOverRun(
+        answer: () async {
+          if (refusing) throw _removalRefused;
+          return run.next;
+        },
+      );
+      await run.pump(tester);
+      await run.confirm(tester);
+      refusing = false;
+
+      await run.confirm(tester);
+
+      check(run.calls).equals(2);
+      expect(find.text('Opening your account…'), findsOneWidget);
+    });
+  });
 }
 
 /// The emulator the device checks run on: 1080 by 2400 pixels at 2.625.
@@ -1026,6 +1285,7 @@ Future<void> _pumpStarting(WidgetTester tester, CoreClient core) =>
           core: core,
           themeChoice: _systemTheme(),
           onAppLog: _noLog,
+          onStartOver: _noStartOver,
         ),
       ),
     );
@@ -1241,8 +1501,12 @@ const _notesBody = 'what the note says';
 Future<void> _pumpRoute(WidgetTester tester, CoreHarness harness) =>
     harness.pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
 
 /// The sync screen, from the indicator in the list's bar. A few frames
@@ -1346,7 +1610,12 @@ Future<void> _pumpApp(
 ) async {
   addTearDown(core.close);
   await tester.pumpWidget(
-    KeepcloneApp(core: core, themeChoice: choice, onAppLog: _noLog),
+    KeepcloneApp(
+      core: core,
+      themeChoice: choice,
+      onAppLog: _noLog,
+      startOver: _noStartOver,
+    ),
   );
   await tester.pumpAndSettle();
 }
@@ -1375,6 +1644,108 @@ ThemeChoice _systemTheme() =>
 
 /// The log's screen, where the log is not what is tested.
 Future<void> _noLog(BuildContext context) async {}
+
+/// Start over, where it is not what is tested: no test reaches it.
+Future<Never> _noStartOver() async =>
+    throw StateError('this test does not start over');
+
+const _startOverButton = 'Start over';
+
+const _startOverQuestion =
+    'Every note on this device is removed. You stay signed in, and the '
+    'notes that reached the server download again.\n\n'
+    'Changes that have not reached the server yet are lost.';
+
+const _startOverFailed = 'keepclone could not remove the notes on this phone.';
+
+/// A refused removal, carrying a platform's words no screen may show.
+const _removalRefused = CoreStartOverError(
+  kind: CoreStartOverErrorKind.database,
+  message: 'the platform said this',
+);
+
+/// Every record `PhaseRoute` logs from here to the end of the test.
+List<LogRecord> _phaseRouteRecords() {
+  final records = <LogRecord>[];
+  final listening = Logger.root.onRecord
+      .where((record) => record.loggerName == 'PhaseRoute')
+      .listen(records.add);
+  addTearDown(listening.cancel);
+  return records;
+}
+
+/// The ways the start over question ends with no answer.
+final _waysOutOfTheQuestion =
+    <(String, Future<void> Function(WidgetTester tester))>[
+      (
+        'Cancel',
+        (tester) async {
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+        },
+      ),
+      ('a tap outside it', _dismiss),
+      (
+        'the back gesture',
+        (tester) async {
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+        },
+      ),
+    ];
+
+/// The whole app over a core that could not open its notes, and the
+/// start over its root is handed: by default it answers [next], a core
+/// whose start settles an enrolled device.
+final class _StartOverRun {
+  _StartOverRun({Future<CoreClient> Function()? answer}) : _answer = answer;
+
+  final Future<CoreClient> Function()? _answer;
+
+  /// The client the app starts with: every command throws the start's
+  /// refusal, as `BridgeCoreClient` throws it after a refused start.
+  final stuck = _refusingTheStart(CoreUnavailableKind.cannotOpen);
+
+  /// The client on the core started after the start over.
+  final next = FakeCoreClient(
+    answering: (command) => switch (command) {
+      Command_Start() => const Reply.started(),
+      Command_Phase() => const Reply.phase(phase: Phase.enrolled()),
+      Command_Open() => const Reply.opened(bootstrap: PassOutcome.completed()),
+      _ => const Reply.done(),
+    },
+  );
+
+  /// How many times the root's start over was called.
+  var calls = 0;
+
+  Future<CoreClient> _startOver() {
+    calls++;
+    return _answer?.call() ?? Future.value(next);
+  }
+
+  Future<void> pump(WidgetTester tester, {ThemeChoice? choice}) async {
+    addTearDown(stuck.close);
+    addTearDown(next.close);
+    await tester.pumpWidget(
+      KeepcloneApp(
+        core: stuck,
+        themeChoice: choice ?? _systemTheme(),
+        onAppLog: _noLog,
+        startOver: _startOver,
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// Start over, and yes to the question.
+  Future<void> confirm(WidgetTester tester) async {
+    await tester.tap(find.text(_startOverButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start over and delete'));
+    await tester.pumpAndSettle();
+  }
+}
 
 final class _NoKeystore implements ShellSecureStore {
   const _NoKeystore();

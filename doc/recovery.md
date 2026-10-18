@@ -207,6 +207,33 @@ If your device is signed out *remotely* — because you revoked it — the local
 data is left alone, since deleting it would destroy any changes that never
 reached the server. Sign in again on that device and it picks up where it was.
 
+## keepclone could not open its notes on this phone
+
+The notes file on the phone cannot be read: one an earlier version wrote, a
+damaged one, or a crash while it was being opened. The screen offers **Start
+over**, and asks first.
+
+**Starting over deletes the notes on this phone and keeps you signed in.** The
+app keeps its keys and the server's address, so it binds a new, empty notes
+file to your account and downloads every note that reached the server. You
+type nothing, and you need neither the recovery kit nor another device.
+
+**What is lost is what the server does not hold**: changes made on this
+phone since its last sync, and — if the server was restored from an older
+backup and this phone never synced since — the notes only this phone could
+have sent back. The file holding them cannot be read, so nothing could
+bring them back.
+
+Your theme, the log's level and the log on the phone stay. If the server no
+longer accepts this phone — a restore from a backup older than this phone's
+sign-in signs it out, as above — you land where a signed-out phone lands:
+join the account again. Should starting over itself fail, the screen says so
+and offers it again.
+
+Three other messages are not this one, and starting over would not help:
+notes saved by a newer version (install it again), a phone with no room left
+(free some space), and storage that cannot keep the notes safely.
+
 ## Is my data safe if my device is stolen?
 
 **Partly, and it depends on the machine.** Your notes are stored on the device

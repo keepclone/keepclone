@@ -908,7 +908,12 @@ the default suite's reach.
 It is what a `linux/` desktop runner would otherwise have been for, and
 it costs nineteen generated files fewer.
 
-`core_version_test.dart` needs the library and nothing else.
+`core_version_test.dart` needs the library and nothing else, and so does
+`start_over_test.dart`: a start refused over a file SQLite cannot read,
+the start over, and a start that settles where the kept entries say —
+the one check that the secret store's Dart callbacks answer while the
+start over's pool job waits. It leaves its core running, so it is a file
+of its own (`fvm flutter test tool/measure/start_over_test.dart`).
 `core_bridge_test.dart` needs **a running backend and the second device's
 binary** as well, and is the only check that drives the whole slice:
 enrol, a windowed list, a note opened, two hundred keystrokes, a burst
@@ -928,7 +933,7 @@ from the debug line is visibly a debug number.
 
 ```sh
 cd core && cargo build -p keepclone-flutter
-cd mobile && fvm flutter test tool/measure                  # the version only
+cd mobile && fvm flutter test tool/measure                  # the version, and start over
 
 cd core && cargo build --release -p keepclone-flutter --lib --examples
 cd mobile && KEEPCLONE_CORE_LIB=../core/target/release/libkeepclone_flutter.so \
@@ -1450,9 +1455,9 @@ does not move with every change to the binding, so an older library
 whose hash still matches runs unnoticed (the debug row has the case).
 
 `run-as` refuses a release build, so reading the store's own file needs
-`adb root` (and `adb unroot` afterwards); what it shows is two entries
-named `keyring` and `device_token` under flutter_secure_storage's
-prefix, each holding ciphertext.
+`adb root` (and `adb unroot` afterwards); what it shows is three
+entries named `keyring`, `device_token` and `server_base_url` under
+flutter_secure_storage's prefix, each holding ciphertext.
 
 ```sh
 cd core && cargo ndk -t arm64-v8a -t x86_64 \

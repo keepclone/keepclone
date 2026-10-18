@@ -382,7 +382,8 @@ saved state in the settings record so one device satisfies it for all of them.
 2. `POST /auth/enrol` with the API key → device token.
 3. `GET /account/key-material` → the wraps.
 4. The user supplies the passphrase or the recovery code → unwrap the keyring.
-5. Keyring and token into the keychain.
+5. Keyring, the server's address and token into the keychain, the token
+   last.
 6. Derive the settings id, fetch it, follow its pointers, bootstrap.
 
 A `404` at step 3 means the account has no keys, which is either an account
@@ -396,6 +397,14 @@ optionally behind a biometric gate. **The token and the keyring are stored
 independently** — separate keychain entries, and losing one does not clear the
 other: a revocation drops the session but keeps the keyring, because the
 unsynced notes on the device can only be read with it.
+
+The keychain holds one entry beside them that is not key material: the
+server's address, a copy of the local database's own row. It wraps nothing
+and authorizes nothing. It is what lets a device whose database will not
+open start over with a new one: the settings id is derived from the kept
+keyring, the address comes from this entry, and the notes download as on a
+new device, with nothing typed
+([`recovery.md`](recovery.md#keepclone-could-not-open-its-notes-on-this-phone)).
 
 Today the app treats a session with no keyring as *not enrolled* and sends the
 user back to the gate, which is recoverable — the recovery kit re-derives

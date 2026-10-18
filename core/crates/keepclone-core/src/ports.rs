@@ -1,5 +1,6 @@
 //! What the core asks of the shell around it, beyond the database: a
-//! place to keep the two secrets a device holds.
+//! place to keep the two secrets a device holds, and the one fact that
+//! has to outlive the database.
 //!
 //! The engine's own ports — HTTP and the clock — are
 //! `keepclone-sync`'s; this one belongs to the account's lifecycle,
@@ -46,6 +47,18 @@ pub const DEVICE_TOKEN_ENTRY: &str = "device_token";
 /// entries because they are lost, kept and cleared on different
 /// occasions, and one entry holding both would tie them together.
 pub const KEYRING_ENTRY: &str = "keyring";
+
+/// The entry the server this device enrolled against is kept under, as
+/// the `server_base_url` row of the database holds it.
+///
+/// It opens nothing and authorizes nothing. It is here because it has to
+/// outlive the database: a phone whose notes will not open starts over
+/// with a new database, and binds it to the account again from the kept
+/// keyring and this address ([`crate::start_over`]), so nothing has to be
+/// typed. The database's own row is what everything else reads. Written
+/// by an enrolment, removed by a sign-out, and kept by the server's
+/// drop, as the keyring is.
+pub const SERVER_BASE_URL_ENTRY: &str = "server_base_url";
 
 /// What can go wrong between the core and the platform's secret store.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

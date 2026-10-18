@@ -15,8 +15,9 @@ use fake_server::FakeServer;
 use keepclone_core::account_api::PassOutcome;
 use keepclone_core::{
     Account, DEVICE_ID_KEY, DEVICE_TOKEN_ENTRY, Enrolment, EnrolmentError,
-    KEYRING_ENTRY, NoteOperation, SecretString, SecureStoreError, Storage,
-    account_settings_id, device_id, server_base_url, unlock,
+    KEYRING_ENTRY, NoteOperation, SERVER_BASE_URL_ENTRY, SecretString,
+    SecureStoreError, Storage, account_settings_id, device_id, server_base_url,
+    unlock,
 };
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_ids::settings_id;
@@ -650,6 +651,46 @@ fn a_sign_out_leaves_nothing_a_later_launch_could_unlock() {
         device.storage().meta_get(DEVICE_ID_KEY).unwrap(),
         None,
         "the name this device answered to on the account goes with it"
+    );
+}
+
+/// The copy that outlives the database: a start over binds a new one
+/// from it and the kept keyring.
+#[test]
+fn an_enrolment_keeps_the_servers_address_in_the_secret_store_too() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let key = server.mint_api_key();
+
+    block_on(device.enrolment().enrol(SERVER, &key, None, false)).unwrap();
+
+    let in_the_database = server_base_url(&device.storage()).unwrap();
+    assert_eq!(in_the_database.as_deref(), Some(SERVER));
+    assert_eq!(device.secrets.peek(SERVER_BASE_URL_ENTRY), in_the_database);
+}
+
+/// The token is what makes a device look enrolled, so everything it
+/// stands beside is written before it, the kept address included.
+#[test]
+fn the_servers_address_is_kept_before_the_token_is_written() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    device
+        .secrets
+        .refuse_writing(DEVICE_TOKEN_ENTRY, locked_keychain());
+
+    let refused = block_on(device.enrolment().enrol(
+        SERVER,
+        &server.mint_api_key(),
+        None,
+        false,
+    ));
+
+    assert!(matches!(refused, Err(EnrolmentError::SecureStore(_))));
+    assert_eq!(device.secrets.peek(DEVICE_TOKEN_ENTRY), None);
+    assert_eq!(
+        device.secrets.peek(SERVER_BASE_URL_ENTRY).as_deref(),
+        Some(SERVER)
     );
 }
 

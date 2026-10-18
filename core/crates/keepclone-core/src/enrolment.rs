@@ -30,7 +30,8 @@ use crate::device::{
     set_device_id, set_server_base_url,
 };
 use crate::ports::{
-    DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SecureStore, SecureStoreError,
+    DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SERVER_BASE_URL_ENTRY, SecureStore,
+    SecureStoreError,
 };
 use crate::secret::SecretString;
 use crate::server_address::may_carry_a_credential;
@@ -193,9 +194,9 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         })
     }
 
-    /// Signs this device out: both secret-store entries gone and every
-    /// table emptied, so nothing a later launch reads can open the
-    /// account.
+    /// Signs this device out: every secret-store entry gone — the two
+    /// keys and the kept server address — and every table emptied, so
+    /// nothing a later launch reads can open the account.
     ///
     /// This is not a revocation. The server is not told and the row it
     /// listed stays on the account. The device id goes with the tables,
@@ -205,6 +206,7 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
     pub async fn sign_out(&mut self) -> Result<(), EnrolmentError> {
         self.secrets.remove(KEYRING_ENTRY).await?;
         self.secrets.remove(DEVICE_TOKEN_ENTRY).await?;
+        self.secrets.remove(SERVER_BASE_URL_ENTRY).await?;
         self.storage.clear_account_data()?;
         Ok(())
     }
@@ -396,7 +398,9 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
     /// **The token is written last**, after the keyring it belongs
     /// beside and after the database says which account these tables
     /// are: a token is what makes the device look enrolled, so it is the
-    /// last thing to appear and the first to go.
+    /// last thing to appear and the first to go. The server's address
+    /// goes into the secret store just before it, as the copy that
+    /// outlives the database ([`start_over`]).
     async fn bind(
         &mut self,
         base_url: &str,
@@ -420,6 +424,7 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         }
         set_account_settings_id(&mut self.storage, &account)?;
         set_server_base_url(&mut self.storage, base_url)?;
+        self.secrets.write(SERVER_BASE_URL_ENTRY, base_url).await?;
         self.secrets
             .write(DEVICE_TOKEN_ENTRY, session.token.reveal())
             .await?;
@@ -606,6 +611,77 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
             secrets,
         }
     }
+}
+
+/// Replaces a database this device cannot open with a new one bound to
+/// the same account, before any session exists: what a shell offers a
+/// person whose notes will not open (`doc/recovery.md`).
+///
+/// **Only the database goes.** The database at `location` and its side
+/// files are removed, and every secret-store entry stays. The new
+/// database is bound from what stayed — the account the kept keyring
+/// opens and the address [`SERVER_BASE_URL_ENTRY`] kept — so the next
+/// `Start` settles where the keys say, `Enrolled` where the token is
+/// there too, and the `Open` after it downloads everything that reached
+/// the server. What is lost is what never did.
+///
+/// **The entries are read before anything is removed**: a secret store
+/// that refuses or is not there yet answers
+/// [`StartOverError::SecureStore`] with the database where it was. A
+/// keyring that does not decode or an address that was never kept binds
+/// nothing: the files go all the same, and the next `Start` settles
+/// `NoAccount` with no cause. Each step is safe to repeat, so a call
+/// that failed part way is answered by calling it again.
+///
+/// The caller holds no connection to the database while this runs.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub async fn start_over<S: SecureStore>(
+    location: &str,
+    secrets: &S,
+) -> Result<(), StartOverError> {
+    let kept = kept_binding(secrets).await?;
+    Storage::remove(location)?;
+    let Some((account, base_url)) = kept else {
+        return Ok(());
+    };
+    let mut storage = Storage::open(location)?;
+    storage.migrate()?;
+    // The address first: the settings id is what makes a database bound,
+    // so a write cut off between the two leaves one bound to nothing.
+    set_server_base_url(&mut storage, &base_url)?;
+    set_account_settings_id(&mut storage, &account)?;
+    storage.close()?;
+    Ok(())
+}
+
+/// The account's settings id, from the kept keyring, and the kept
+/// address; `None` where either is missing or the keyring does not
+/// decode.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+async fn kept_binding<S: SecureStore>(
+    secrets: &S,
+) -> Result<Option<(String, String)>, SecureStoreError> {
+    let keyring = secrets.read(KEYRING_ENTRY).await?.map(Zeroizing::new);
+    let base_url = secrets.read(SERVER_BASE_URL_ENTRY).await?;
+    let account = keyring
+        .as_deref()
+        .and_then(|document| decode(document).ok())
+        .and_then(|keyring| settings_id(&keyring.id_key).ok());
+    Ok(account.zip(base_url))
+}
+
+/// Why [`start_over`] stopped.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+#[derive(Debug, thiserror::Error)]
+pub enum StartOverError {
+    /// The secret store would not answer its reads, so nothing was
+    /// removed.
+    #[error(transparent)]
+    SecureStore(#[from] SecureStoreError),
+    /// A file would not go, or the new database would not be written.
+    /// What was done stays done; calling again finishes it.
+    #[error(transparent)]
+    Storage(#[from] StorageError),
 }
 
 /// What the server at `base_url` says about itself, over the port

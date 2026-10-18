@@ -59,6 +59,20 @@ impl Storage {
         backend::VFS_NAME
     }
 
+    /// Removes the database at `location` with every file SQLite keeps
+    /// beside it — the write-ahead log, its index and a rollback
+    /// journal — without opening it, so a file SQLite cannot read goes
+    /// as surely as one it can. A file that is not there is not an
+    /// error, so a removal run twice is a removal.
+    ///
+    /// Nothing may hold the database open while this runs; making sure
+    /// of that is the caller's. Native only: nothing in a browser has a
+    /// use for it yet.
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    pub fn remove(location: &str) -> Result<(), StorageError> {
+        native::remove(location)
+    }
+
     /// Brings the schema up to [`LATEST_VERSION`] and returns it. A
     /// database already ahead of this build is refused, not rewritten.
     pub fn migrate(&mut self) -> Result<u32, StorageError> {
@@ -270,6 +284,9 @@ pub enum StorageError {
     /// happens outside a dedicated worker or without OPFS.
     #[error("the OPFS VFS could not be installed: {0}")]
     Vfs(String),
+    /// A file of the database could not be removed ([`Storage::remove`]).
+    #[error("a file of the database could not be removed: {0}")]
+    FileSystem(std::io::Error),
 }
 
 /// `journal_mode` is readable from any connection to the file, but

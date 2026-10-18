@@ -260,6 +260,45 @@ void main() {
     });
   });
 
+  group('starting over', () {
+    test('the database is replaced before a core is started, at the same '
+        'path and over the same store', () async {
+      final bindings = _RecordingBindings(answering: (_) => Completer<Reply>());
+      final store = _NoStore();
+
+      await BridgeCoreClient.startingOver(
+        bindings: bindings,
+        databasePath: 'the-notes.sqlite',
+        store: store,
+      );
+
+      check(
+        bindings.calls,
+      ).deepEquals(['startOver the-notes.sqlite', 'start the-notes.sqlite']);
+      check(bindings.stores).deepEquals([store.read, store.read]);
+    });
+
+    test('a refused removal is thrown and no core is started', () async {
+      const refused = CoreStartOverError(
+        kind: CoreStartOverErrorKind.keystore,
+        message: 'the keystore did not answer',
+      );
+      final bindings = _RecordingBindings(
+        answering: (_) => Completer<Reply>(),
+        startingOver: () => Future.error(refused),
+      );
+
+      final starting = BridgeCoreClient.startingOver(
+        bindings: bindings,
+        databasePath: 'the-notes.sqlite',
+        store: _NoStore(),
+      );
+
+      await check(starting).throws<CoreStartOverError>();
+      check(bindings.calls).deepEquals(['startOver the-notes.sqlite']);
+    });
+  });
+
   group('what a return removes is answered at once', () {
     test('before start() has answered and with a command out', () {
       final bindings = _HeldBindings(holdingStarts: true);
@@ -667,6 +706,7 @@ final class _RecordingBindings implements CoreBindings {
   _RecordingBindings({
     required this.answering,
     this.starting = _startedQuietly,
+    this.startingOver = _replacedQuietly,
   });
 
   final Completer<Reply> Function(Command command) answering;
@@ -675,7 +715,18 @@ final class _RecordingBindings implements CoreBindings {
   /// earlier and failed would be an unhandled error before the client
   /// could listen to it.
   final Future<Stream<CoreEvent>> Function() starting;
+
+  /// What `startOver()` answers, made when it is called, for the same
+  /// reason.
+  final Future<void> Function() startingOver;
   final List<int> commandIds = [];
+
+  /// Each `start` and `startOver`, in the order called, by name and the
+  /// path it was given.
+  final List<String> calls = [];
+
+  /// The store's read function each of those was handed.
+  final List<Object> stores = [];
 
   @override
   Future<Stream<CoreEvent>> start({
@@ -683,7 +734,23 @@ final class _RecordingBindings implements CoreBindings {
     required Future<StoreEntry> Function(String name) read,
     required Future<StoreWrite> Function(String name, String value) write,
     required Future<StoreWrite> Function(String name) remove,
-  }) => starting();
+  }) {
+    calls.add('start $databasePath');
+    stores.add(read);
+    return starting();
+  }
+
+  @override
+  Future<void> startOver({
+    required String databasePath,
+    required Future<StoreEntry> Function(String name) read,
+    required Future<StoreWrite> Function(String name, String value) write,
+    required Future<StoreWrite> Function(String name) remove,
+  }) {
+    calls.add('startOver $databasePath');
+    stores.add(read);
+    return startingOver();
+  }
 
   @override
   Future<Reply> dispatch({required int commandId, required Command command}) {
@@ -707,6 +774,9 @@ const _refusal = Reply.refused(failure: Failure.noSuchView(viewId: 'v1'));
 /// A `start()` that has answered, over a core that raises nothing.
 Future<Stream<CoreEvent>> _startedQuietly() =>
     Future.value(const Stream.empty());
+
+/// A `startOver()` that replaced the database.
+Future<void> _replacedQuietly() => Future.value();
 
 /// The client as the app makes it, over [bindings].
 BridgeCoreClient _starting(CoreBindings bindings) => BridgeCoreClient.starting(
@@ -776,6 +846,14 @@ final class _HeldBindings implements CoreBindings {
     starts.add(started);
     return started.future;
   }
+
+  @override
+  Future<void> startOver({
+    required String databasePath,
+    required Future<StoreEntry> Function(String name) read,
+    required Future<StoreWrite> Function(String name, String value) write,
+    required Future<StoreWrite> Function(String name) remove,
+  }) => _replacedQuietly();
 
   @override
   Future<Reply> dispatch({required int commandId, required Command command}) {

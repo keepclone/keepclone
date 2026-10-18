@@ -93,9 +93,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
 
     /// The id this device enrolled on the account under, as its database
     /// holds it. `None` on a database that moved here from another
-    /// account without a sign-out: the move's clear took the id and put
-    /// none back. Read and never minted, since a minted id is one the
-    /// account does not list.
+    /// account without a sign-out — the move's clear took the id and put
+    /// none back — and on one a start over bound from the kept keys,
+    /// which bring no id with them ([`crate::start_over`]). Read and
+    /// never minted, since a minted id is one the account does not list.
     pub(crate) fn own_device_id(&self) -> Result<Option<String>, AccountError> {
         Ok(self.engine.meta(DEVICE_ID_KEY)?)
     }

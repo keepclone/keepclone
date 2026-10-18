@@ -72,6 +72,33 @@ final class BridgeCoreClient implements CoreClient {
     );
   }
 
+  /// Starts over on a phone whose notes would not open, and answers the
+  /// client on the core that starts after it: the database at
+  /// [databasePath] is removed and bound again from [store]'s kept
+  /// entries (`CoreBindings.startOver`), and only once that has
+  /// answered is the core started, as [BridgeCoreClient.starting]
+  /// starts it — over the same path and the same store.
+  ///
+  /// A refused removal is thrown, as `CoreStartOverError`, and nothing
+  /// is started. No command goes to any client on the way.
+  static Future<BridgeCoreClient> startingOver({
+    required CoreBindings bindings,
+    required String databasePath,
+    required ShellSecureStore store,
+  }) async {
+    await bindings.startOver(
+      databasePath: databasePath,
+      read: store.read,
+      write: store.write,
+      remove: store.remove,
+    );
+    return BridgeCoreClient.starting(
+      bindings: bindings,
+      databasePath: databasePath,
+      store: store,
+    );
+  }
+
   /// A core that did not start raises nothing, so [events] closes
   /// rather than carrying the refusal: a stream that can carry an error
   /// is one every screen has to remember an `onError` for.

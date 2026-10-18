@@ -5,7 +5,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'core_bindings.dart';
 
-/// The two entries the device holds, as the core asks for them.
+/// The entries the core keeps on the device — the two keys and the kept
+/// server address — as the core asks for them.
 ///
 /// An interface, because the core calls out through it in the middle of
 /// a command and every test — and every run with no keystore — fills it
@@ -27,7 +28,8 @@ abstract interface class ShellSecureStore {
 /// every call is raced against [timeout] and every failure is answered.
 ///
 /// It parses nothing it holds. The keyring is a document only the core
-/// reads, and the token a string only the core sends.
+/// reads, the token a string only the core sends, and the address one
+/// only the core binds a database to.
 final class SecureStoreAdapter implements ShellSecureStore {
   const SecureStoreAdapter({
     FlutterSecureStorage storage = const FlutterSecureStorage(),

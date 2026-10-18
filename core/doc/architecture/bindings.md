@@ -1005,6 +1005,48 @@ failed start throws the start's own refusal and is not handed to
 `dispatch`, which would answer only `NotStarted`, since the slot stayed
 empty.
 
+## `start_over()` holds the slot, and waits on Dart from a thread of its own
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/actor.rs
+    - core/bindings/flutter/src/api.rs
+    - mobile/lib/core/bridge_core_client.dart
+```
+
+`start_over(database_path, read, write, remove)` is what a shell calls
+after a `start()` refused with the database: it removes the file and its
+side files and binds a new one to the account from the secret store's
+kept entries ([`account.md`](account.md#a-start-over-replaces-the-database-and-keeps-every-entry)).
+It is not a command, because there is no session to serve one.
+
+**It holds the slot's guard for the whole call**, as `start()` does.
+Over a live actor it answers `CoreStartOverError { CoreRunning }` and
+removes nothing: deleting a database a session holds open is the one
+way it could break a working account. While it runs, no `start()` can
+spawn a session over files that are going. A dead actor is not live; it
+stays in the slot for the next `start()` to replace.
+
+**The work runs on a short-lived thread with a current-thread runtime of
+its own, and the pool job waits for its answer.** The secret store's
+reads are Dart callbacks, and their answers have to reach a runtime
+that is polling them — the shape the actor thread already has. An
+`async fn` on frb's runtime cannot do it: a `std` guard cannot be held
+across an await, and dropping it would let a `start()` in. A thread
+that panics answers `Database` rather than leaving the job waiting.
+
+`CoreStartOverError` is a `kind` and a `message`, in `CoreUnlockError`'s
+shape: `CoreRunning`, `Keystore` (the store would not answer; nothing
+removed) and `Database` (a file would not go, the new one would not be
+written, or the thread was lost; calling again finishes it). `actor.rs`
+proves the guard and the order with no Dart
+(`a_start_over_while_a_core_runs_is_refused_and_removes_nothing`,
+`no_start_spawns_while_a_start_over_holds_the_slot`,
+`a_start_refused_over_a_broken_file_starts_after_a_start_over`);
+`mobile/tool/measure/start_over_test.dart` proves the callbacks answer
+over the real bridge.
+
 ## `api.rs` and the two generated halves are a serial merge point
 
 ```yaml

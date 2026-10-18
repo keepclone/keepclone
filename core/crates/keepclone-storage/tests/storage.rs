@@ -1000,3 +1000,73 @@ fn clearing_the_account_data_keeps_no_meta_row() {
     assert_eq!(storage.get("device_id").unwrap(), None);
     assert_eq!(storage.get("peer_id").unwrap(), None);
 }
+
+/// The database and every file SQLite keeps beside it, written by hand
+/// with bytes no SQLite reads: a removal must not open what it removes.
+fn a_database_and_every_side_file(
+    database: &TemporaryDatabase,
+) -> Vec<PathBuf> {
+    let mut files = written(database);
+    let journal = PathBuf::from(format!("{}-journal", database.path()));
+    std::fs::write(&journal, b"not a journal").unwrap();
+    files.push(journal);
+    files
+}
+
+#[test]
+fn removing_a_database_removes_it_and_every_side_file_present() {
+    let database = temporary_database();
+    let files = a_database_and_every_side_file(&database);
+
+    Storage::remove(database.path()).unwrap();
+
+    assert_eq!(present(&files), Vec::<&Path>::new());
+}
+
+#[test]
+fn removing_a_database_that_is_not_there_is_a_removal() {
+    let database = temporary_database();
+
+    let removed = Storage::remove(database.path());
+
+    assert!(removed.is_ok(), "{removed:?}");
+}
+
+#[test]
+fn a_database_opened_where_one_was_removed_is_empty() {
+    let database = temporary_database();
+    let mut storage = Storage::open(database.path()).unwrap();
+    storage.migrate().unwrap();
+    storage.set("account_settings_id", "an-account").unwrap();
+    storage.close().unwrap();
+
+    Storage::remove(database.path()).unwrap();
+    let mut reopened = Storage::open(database.path()).unwrap();
+
+    assert_eq!(reopened.schema_version().unwrap(), 0);
+    reopened.migrate().unwrap();
+    assert_eq!(reopened.get("account_settings_id").unwrap(), None);
+}
+
+/// A log left beside no database would be read into the next one
+/// opened there, so the side files go first: one that will not go
+/// stops the removal with the database still in place.
+#[test]
+fn a_side_file_that_cannot_be_removed_is_an_error_and_keeps_the_database() {
+    let database = temporary_database();
+    std::fs::write(database.path(), b"a page").unwrap();
+    let log = PathBuf::from(format!("{}-wal", database.path()));
+    std::fs::create_dir(&log).unwrap();
+
+    let removed = Storage::remove(database.path());
+
+    std::fs::remove_dir(&log).unwrap();
+    assert!(
+        matches!(removed, Err(StorageError::FileSystem(_))),
+        "{removed:?}"
+    );
+    assert!(
+        Path::new(database.path()).exists(),
+        "the database went first"
+    );
+}

@@ -241,6 +241,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CoreSealed dco_decode_core_sealed(dynamic raw);
 
   @protected
+  CoreStartOverError dco_decode_core_start_over_error(dynamic raw);
+
+  @protected
+  CoreStartOverErrorKind dco_decode_core_start_over_error_kind(dynamic raw);
+
+  @protected
   CoreStorageError dco_decode_core_storage_error(dynamic raw);
 
   @protected
@@ -729,6 +735,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CoreSealed sse_decode_core_sealed(SseDeserializer deserializer);
+
+  @protected
+  CoreStartOverError sse_decode_core_start_over_error(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CoreStartOverErrorKind sse_decode_core_start_over_error_kind(
+    SseDeserializer deserializer,
+  );
 
   @protected
   CoreStorageError sse_decode_core_storage_error(SseDeserializer deserializer);
@@ -1321,6 +1337,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_core_sealed(CoreSealed self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_core_start_over_error(
+    CoreStartOverError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_core_start_over_error_kind(
+    CoreStartOverErrorKind self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_core_storage_error(

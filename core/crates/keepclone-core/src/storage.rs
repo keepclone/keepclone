@@ -18,6 +18,15 @@ impl Storage {
         keepclone_storage::Storage::vfs_name()
     }
 
+    /// Removes the database at `location` with its side files, without
+    /// opening it; a file that is not there is not an error. The
+    /// crate's own: [`crate::start_over`] is the one caller, and the one
+    /// that binds the database it leaves room for.
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    pub(crate) fn remove(location: &str) -> Result<(), StorageError> {
+        Ok(keepclone_storage::Storage::remove(location)?)
+    }
+
     /// Brings the schema to the version this build knows and returns it.
     pub fn migrate(&mut self) -> Result<u32, StorageError> {
         Ok(self.0.migrate()?)
@@ -45,7 +54,10 @@ impl Storage {
     ///
     /// The crate's own, and deliberately: a shell that could empty the
     /// database while the secret store went on holding the keyring would
-    /// have a way to strand an account no command of its own offers.
+    /// have a way to strand an account no command of its own offers. The
+    /// database leaves while the keyring stays only through
+    /// [`crate::start_over`], which binds the new one to that keyring's
+    /// account, so no account is stranded there either.
     pub(crate) fn clear_account_data(&mut self) -> Result<(), StorageError> {
         Ok(self.0.clear_account_data()?)
     }
@@ -131,6 +143,9 @@ impl From<keepclone_storage::StorageError> for StorageError {
             }
             Inner::VfsNotInstalled => Self::VfsNotInstalled,
             Inner::Vfs(message) => Self::Vfs(message),
+            removal @ Inner::FileSystem(_) => {
+                Self::Database(removal.to_string())
+            }
         }
     }
 }

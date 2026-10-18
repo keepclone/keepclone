@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'core/core_bindings.dart';
 import 'core/core_client.dart';
+import 'shared/confirm_step.dart';
 
 /// Why a start stopped, as the start screen says it.
 ///
@@ -16,6 +17,7 @@ enum StartStop {
     sentence: "The phone's keystore did not answer. Try again.",
     offersTryAgain: true,
     triesAgainAlone: true,
+    offersStartOver: false,
   ),
 
   /// The keystore answered with an error. A second start is cheap and
@@ -26,6 +28,7 @@ enum StartStop {
         'Try again.',
     offersTryAgain: true,
     triesAgainAlone: false,
+    offersStartOver: false,
   ),
 
   /// A newer build of keepclone wrote the notes database, and this
@@ -38,6 +41,7 @@ enum StartStop {
         'keepclone. Install that version again to open them.',
     offersTryAgain: false,
     triesAgainAlone: false,
+    offersStartOver: false,
   ),
 
   /// The phone has no room for the database. Freeing space cures it,
@@ -49,6 +53,7 @@ enum StartStop {
         'space, then close keepclone and open it again.',
     offersTryAgain: false,
     triesAgainAlone: false,
+    offersStartOver: false,
   ),
 
   /// The phone's storage would not carry the write-ahead log. Clearing
@@ -58,14 +63,26 @@ enum StartStop {
     sentence: "This phone's storage cannot keep keepclone's notes safely.",
     offersTryAgain: false,
     triesAgainAlone: false,
+    offersStartOver: false,
   ),
 
   /// There is no core to send a start to: its database or runtime would
-  /// not open, or its thread is gone. `Command.start` cannot cure that.
+  /// not open, or its thread is gone. `Command.start` cannot cure that;
+  /// starting over, which replaces the database, can.
   noCore(
     sentence: 'keepclone could not open its notes on this phone.',
     offersTryAgain: false,
     triesAgainAlone: false,
+    offersStartOver: true,
+  ),
+
+  /// Starting over did not finish. Each step of it is safe to repeat,
+  /// so the same button is offered again.
+  startOverFailed(
+    sentence: 'keepclone could not remove the notes on this phone.',
+    offersTryAgain: false,
+    triesAgainAlone: false,
+    offersStartOver: true,
   ),
 
   /// Any other refusal or throw: a defect, said plainly.
@@ -73,12 +90,14 @@ enum StartStop {
     sentence: 'keepclone did not start. Try again.',
     offersTryAgain: true,
     triesAgainAlone: false,
+    offersStartOver: false,
   );
 
   const StartStop({
     required this.sentence,
     required this.offersTryAgain,
     required this.triesAgainAlone,
+    required this.offersStartOver,
   });
 
   /// What the screen says.
@@ -89,6 +108,10 @@ enum StartStop {
 
   /// Whether the route sends the start again before stopping.
   final bool triesAgainAlone;
+
+  /// Whether the screen offers Start over, which replaces the notes
+  /// database and keeps the account ([confirmStartOver]).
+  final bool offersStartOver;
 
   /// The case a start that threw [refusal] stopped on.
   static StartStop of(Object refusal) => switch (refusal) {
@@ -117,6 +140,7 @@ class StartScreen extends StatelessWidget {
     required this.stopped,
     required this.slow,
     required this.onTryAgain,
+    required this.onStartOver,
     super.key,
   });
 
@@ -128,6 +152,9 @@ class StartScreen extends StatelessWidget {
 
   /// Sends one more start.
   final VoidCallback onTryAgain;
+
+  /// Asks [confirmStartOver], and starts over on a yes.
+  final VoidCallback onStartOver;
 
   @override
   Widget build(BuildContext context) {
@@ -142,7 +169,11 @@ class StartScreen extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 420),
               child: stopped == null
                   ? _Starting(slow: slow)
-                  : _Stopped(stopped: stopped, onTryAgain: onTryAgain),
+                  : _Stopped(
+                      stopped: stopped,
+                      onTryAgain: onTryAgain,
+                      onStartOver: onStartOver,
+                    ),
             ),
           ),
         ),
@@ -178,10 +209,15 @@ class _Starting extends StatelessWidget {
 }
 
 class _Stopped extends StatelessWidget {
-  const _Stopped({required this.stopped, required this.onTryAgain});
+  const _Stopped({
+    required this.stopped,
+    required this.onTryAgain,
+    required this.onStartOver,
+  });
 
   final StartStop stopped;
   final VoidCallback onTryAgain;
+  final VoidCallback onStartOver;
 
   @override
   Widget build(BuildContext context) {
@@ -200,7 +236,31 @@ class _Stopped extends StatelessWidget {
           const SizedBox(height: 24),
           FilledButton(onPressed: onTryAgain, child: const Text('Try again')),
         ],
+        if (stopped.offersStartOver) ...[
+          const SizedBox(height: 24),
+          FilledButton(onPressed: onStartOver, child: const Text('Start over')),
+        ],
       ],
     );
   }
+}
+
+/// Whether the person confirmed starting over on a phone whose notes
+/// would not open.
+///
+/// Built on the sign-out question: the notes on this device are removed
+/// and the ones on the server come back, and changes that never reached
+/// the server are lost. What sets it apart is that the person stays
+/// signed in — both keys stay — so the recovery kit has nothing to do
+/// with it and is not named.
+Future<bool> confirmStartOver(BuildContext context) {
+  return confirmStep(
+    context,
+    title: 'Start over?',
+    message:
+        'Every note on this device is removed. You stay signed in, and '
+        'the notes that reached the server download again.\n\n'
+        'Changes that have not reached the server yet are lost.',
+    action: 'Start over and delete',
+  );
 }

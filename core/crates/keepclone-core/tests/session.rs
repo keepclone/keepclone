@@ -22,7 +22,8 @@ use keepclone_core::application::{
 };
 use keepclone_core::{
     Application, DEVICE_TOKEN_ENTRY, Enrolment, KEYRING_ENTRY, NoAccountCause,
-    Phase, SecretString, SecureStore, SecureStoreError, Session, Storage,
+    Phase, SERVER_BASE_URL_ENTRY, SecretString, SecureStore, SecureStoreError,
+    Session, Storage,
 };
 use keepclone_crypto::vault;
 use keepclone_storage::rusqlite::Connection;
@@ -152,6 +153,12 @@ fn phase_events(events: &[CoreEvent]) -> Vec<CoreEvent> {
         .filter(|event| matches!(event, CoreEvent::PhaseChanged { .. }))
         .cloned()
         .collect()
+}
+
+/// The entries the server's drop leaves, by name: the keyring and the
+/// kept address, which the token does not take with it.
+fn kept_by_the_drop() -> Vec<String> {
+    vec![KEYRING_ENTRY.to_owned(), SERVER_BASE_URL_ENTRY.to_owned()]
 }
 
 fn phase_of(shell: &mut Shell) -> Phase {
@@ -318,7 +325,7 @@ fn a_device_whose_keychain_lost_the_token_reads_as_signed_out() {
 /// bound, and nothing to read it with. Joining again cannot bring its
 /// notes back, so it is not told that it can.
 #[test]
-fn a_bound_database_with_neither_entry_carries_no_cause() {
+fn a_bound_database_with_no_entry_carries_no_cause() {
     let server = FakeServer::new();
     let device = Device::new(&server);
     let mut shell = device.session();
@@ -749,7 +756,7 @@ fn a_sign_out_on_a_device_with_no_account_succeeds_and_changes_nothing() {
 }
 
 #[test]
-fn a_sign_out_from_an_open_account_leaves_neither_entry_and_no_records() {
+fn a_sign_out_from_an_open_account_leaves_no_entry_and_no_records() {
     let server = FakeServer::new();
     let device = Device::new(&server);
     let mut shell = device.session();
@@ -815,7 +822,7 @@ fn a_layout_does_not_outlive_a_sign_out() {
 }
 
 #[test]
-fn a_sign_out_from_an_enrolled_device_leaves_neither_entry() {
+fn a_sign_out_from_an_enrolled_device_leaves_no_entry() {
     let server = FakeServer::new();
     let device = Device::new(&server);
     let mut shell = device.session();
@@ -854,7 +861,7 @@ fn a_server_side_sign_out_drops_the_token_and_keeps_the_keyring() {
     assert_eq!(phase_of(&mut shell), SIGNED_OUT);
     assert_eq!(
         device.secrets.names(),
-        vec![KEYRING_ENTRY.to_owned()],
+        kept_by_the_drop(),
         "the token alone went"
     );
     drop(shell);
@@ -983,7 +990,7 @@ fn a_bootstrap_that_ended_signed_out_drops_with_the_cause_at_once() {
     assert_eq!(status_refusal(&mut shell), Failure::NoAccount);
     assert_eq!(
         device.secrets.names(),
-        vec![KEYRING_ENTRY.to_owned()],
+        kept_by_the_drop(),
         "the token alone went"
     );
     drop(shell);
@@ -1027,7 +1034,7 @@ fn an_open_over_a_recorded_refusal_drops_without_asking_the_server() {
     );
     assert_eq!(status, Failure::NoAccount);
     assert_eq!(settled, vec![CoreEvent::PhaseChanged { phase: SIGNED_OUT }]);
-    assert_eq!(device.secrets.names(), vec![KEYRING_ENTRY.to_owned()]);
+    assert_eq!(device.secrets.names(), kept_by_the_drop());
 }
 
 /// A keychain that will not remove the token does not keep a signed-out
@@ -1071,7 +1078,7 @@ fn the_servers_drop_lands_although_the_keychain_keeps_the_token() {
         vec![CoreEvent::PhaseChanged { phase: SIGNED_OUT }]
     );
     assert_eq!(phase_of(&mut restarted), SIGNED_OUT);
-    assert_eq!(device.secrets.names(), vec![KEYRING_ENTRY.to_owned()]);
+    assert_eq!(device.secrets.names(), kept_by_the_drop());
 }
 
 // --------------------------------------------------------- a refused open
@@ -1226,7 +1233,7 @@ fn a_refused_open_leaves_the_device_enrolled_and_the_next_open_opens() {
 /// answers again first, since a sign-out has to reach it too; nothing
 /// else is put right.
 #[test]
-fn a_sign_out_after_a_refused_open_leaves_neither_entry_and_no_records() {
+fn a_sign_out_after_a_refused_open_leaves_no_entry_and_no_records() {
     for way in every_way_open_is_refused() {
         let server = FakeServer::new();
         let device = Device::new(&server);
@@ -1738,7 +1745,7 @@ fn a_refused_account_call_reaches_the_same_place_as_a_refused_pass() {
     assert_eq!(events, vec![CoreEvent::PhaseChanged { phase: SIGNED_OUT }]);
     assert_eq!(
         device.secrets.names(),
-        vec![KEYRING_ENTRY.to_owned()],
+        kept_by_the_drop(),
         "the token alone went"
     );
     drop(shell);
@@ -2567,7 +2574,7 @@ fn a_parked_key_command_refused_for_the_token_signs_this_device_out() {
     assert_eq!(phase_of(&mut shell), SIGNED_OUT);
     assert_eq!(
         device.secrets.names(),
-        vec![KEYRING_ENTRY.to_owned()],
+        kept_by_the_drop(),
         "the token alone went"
     );
 }

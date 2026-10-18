@@ -152,8 +152,12 @@ void main() {
   ) async {
     await CoreHarness(core: _core(open: true, kitSaved: true)).pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
     _nothingShows(tester);
 
@@ -171,8 +175,12 @@ void main() {
       core: _core(open: true, kitSaved: true, refusingWrites: true),
     ).pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
 
     await _walkTheBatchBar(tester);
@@ -214,8 +222,12 @@ void main() {
       core: _core(open: true, kitSaved: true, refusingViews: true),
     ).pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
 
     _nothingShows(tester);
@@ -232,8 +244,12 @@ void main() {
   testWidgets('and a refused list renders nothing either', (tester) async {
     await CoreHarness(core: _core(refusing: true, open: true)).pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
     _nothingShows(tester);
 
@@ -256,8 +272,12 @@ void main() {
     // that says the kit could not be made.
     await CoreHarness(core: _core(open: true, refusingTheKit: true)).pump(
       tester,
-      (core) =>
-          PhaseRoute(core: core, themeChoice: _systemTheme(), onAppLog: _noLog),
+      (core) => PhaseRoute(
+        core: core,
+        themeChoice: _systemTheme(),
+        onAppLog: _noLog,
+        onStartOver: _noStartOver,
+      ),
     );
     expect(find.text('Save your recovery kit?'), findsOneWidget);
     _nothingShows(tester);
@@ -715,6 +735,10 @@ ThemeChoice _systemTheme() =>
 
 /// The log's screen, where the log is not what is tested.
 Future<void> _noLog(BuildContext context) async {}
+
+/// Start over, which no test here reaches.
+Future<Never> _noStartOver() async =>
+    throw StateError('this test does not start over');
 
 final class _NoKeystore implements ShellSecureStore {
   const _NoKeystore();

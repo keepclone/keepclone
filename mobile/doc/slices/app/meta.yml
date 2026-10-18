@@ -74,6 +74,14 @@ may_depend_on:
       The core is reached through the seam and nowhere else: no crate is
       named here, no database is opened here, and nothing here talks to
       a server.
+  - slice: shared
+    via:
+      - mobile/lib/shared/confirm_step.dart
+    why: >
+      Start over, on the start screen, removes the notes on this device,
+      so it asks first through the one `confirmStep` every such question
+      in the app goes through. The port is that one function and nothing
+      else under `shared`.
 
 approved_exceptions: []
 

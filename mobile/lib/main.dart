@@ -83,14 +83,30 @@ Future<void> main() async {
     ThemeChoice.read(const ThemeModeStore(store)),
     appLog.choice.load(),
   ).wait;
+  final databasePath = '${directory.path}/$_databaseFile';
   final core = BridgeCoreClient.starting(
     bindings: bindings,
-    databasePath: '${directory.path}/$_databaseFile',
+    databasePath: databasePath,
     store: store,
   );
   forwardCoreLines(core.events);
+  Future<CoreClient> startOver() async {
+    final next = await BridgeCoreClient.startingOver(
+      bindings: bindings,
+      databasePath: databasePath,
+      store: store,
+    );
+    forwardCoreLines(next.events);
+    return next;
+  }
+
   runApp(
-    KeepcloneApp(core: core, themeChoice: themeChoice, onAppLog: appLog.show),
+    KeepcloneApp(
+      core: core,
+      themeChoice: themeChoice,
+      onAppLog: appLog.show,
+      startOver: startOver,
+    ),
   );
 }
 
@@ -99,33 +115,63 @@ Future<void> main() async {
 /// Every phase draws a screen; the start screen is what a route draws
 /// while the core is starting or would not start at all. [themeChoice]
 /// is held here, above the route, so a phase change never resets it.
-class KeepcloneApp extends StatelessWidget {
+///
+/// **It holds the client the route draws over**, [core] at first and
+/// the one [startOver] answers after a start over. The route is keyed
+/// by the client, so a new one draws a fresh route — a new listener and
+/// a first start — in the same process: Android may resume the same
+/// activity, so `main` would not run again.
+class KeepcloneApp extends StatefulWidget {
   const KeepcloneApp({
     required this.core,
     required this.themeChoice,
     required this.onAppLog,
+    required this.startOver,
     super.key,
   });
 
+  /// The client the first route draws over.
   final CoreClient core;
   final ThemeChoice themeChoice;
 
   /// Opens the log on this phone; [PhaseRoute]'s.
   final Future<void> Function(BuildContext context) onAppLog;
 
+  /// Replaces the notes database and answers the client on the core
+  /// started after it; throws where the database was not replaced.
+  final Future<CoreClient> Function() startOver;
+
+  @override
+  State<KeepcloneApp> createState() => _KeepcloneAppState();
+}
+
+class _KeepcloneAppState extends State<KeepcloneApp> {
+  late CoreClient _core = widget.core;
+
+  /// [KeepcloneApp.startOver], and the route drawn over what it answers.
+  /// A throw reaches the route that asked, with nothing swapped.
+  Future<void> _startOver() async {
+    final next = await widget.startOver();
+    if (mounted) {
+      setState(() => _core = next);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(
-      valueListenable: themeChoice,
+      valueListenable: widget.themeChoice,
       builder: (context, mode, _) => MaterialApp(
         title: 'keepclone',
         theme: AppTheme.light,
         darkTheme: AppTheme.dark,
         themeMode: mode,
         home: PhaseRoute(
-          core: core,
-          themeChoice: themeChoice,
-          onAppLog: onAppLog,
+          key: ObjectKey(_core),
+          core: _core,
+          themeChoice: widget.themeChoice,
+          onAppLog: widget.onAppLog,
+          onStartOver: _startOver,
         ),
       ),
     );
@@ -146,6 +192,7 @@ class PhaseRoute extends StatefulWidget {
     required this.core,
     required this.themeChoice,
     required this.onAppLog,
+    required this.onStartOver,
     super.key,
   });
 
@@ -157,6 +204,11 @@ class PhaseRoute extends StatefulWidget {
   /// Opens the log on this phone, from settings' row: `log`'s screen,
   /// handed to settings so that slice reaches nothing but the core.
   final Future<void> Function(BuildContext context) onAppLog;
+
+  /// Starts over, once the person said yes: the root replaces the
+  /// database and draws a new route over the core started after it.
+  /// Throws where the database was not replaced.
+  final Future<void> Function() onStartOver;
 
   @override
   State<PhaseRoute> createState() => _PhaseRouteState();
@@ -243,6 +295,32 @@ class _PhaseRouteState extends State<PhaseRoute> {
       _settle(phase);
     }
     return null;
+  }
+
+  /// Start over: the question, then the spinner while the root replaces
+  /// the database and draws a new route, which ends this one. A failure
+  /// stops on its own sentence, with the button again.
+  ///
+  /// **Nothing is sent on this route's client**: it has no core, and
+  /// the start over runs where no session exists.
+  Future<void> _startOver() async {
+    if (!await confirmStartOver(context) || !mounted) {
+      return;
+    }
+    setState(() {
+      _stopped = null;
+      _slow = false;
+    });
+    try {
+      await widget.onStartOver();
+    } on Object catch (went) {
+      _logger.warning('starting over failed: ${_described(went)}');
+      if (mounted) {
+        _stopWith(StartStop.startOverFailed);
+      }
+      return;
+    }
+    _logger.info('the person started over on this phone');
   }
 
   void _stopWith(StartStop stop) => setState(() {
@@ -362,6 +440,7 @@ class _PhaseRouteState extends State<PhaseRoute> {
         stopped: _stopped,
         slow: _slow,
         onTryAgain: _tryAgain,
+        onStartOver: _startOver,
       ),
       Phase_NoAccount(:final cause) => ConnectScreen(
         core: widget.core,
@@ -395,10 +474,13 @@ class _PhaseRouteState extends State<PhaseRoute> {
 }
 
 /// A refusal as the log line names it: a `Failure`'s case and the
-/// platform's message, never a stored value. `CoreUnavailable` has no
-/// `toString` of its own, so its kind and message are spelled here.
+/// platform's message, never a stored value. `CoreUnavailable` and
+/// `CoreStartOverError` have no `toString` of their own, so their kind
+/// and message are spelled here.
 String _described(Object refusal) => switch (refusal) {
   CoreUnavailable(:final kind, :final message) =>
     'CoreUnavailable(${kind.name}: $message)',
+  CoreStartOverError(:final kind, :final message) =>
+    'CoreStartOverError(${kind.name}: $message)',
   _ => '$refusal',
 };

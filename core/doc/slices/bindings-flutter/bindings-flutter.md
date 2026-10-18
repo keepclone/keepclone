@@ -3,13 +3,14 @@
 ```text
 core/bindings/flutter/
   src/api.rs               hand-written: the facade's surface as the
-                           generator wants it, and the six functions the
+                           generator wants it, and the functions the
                            application API crosses through
   src/actor.rs             hand-written: the thread that owns the
                            Session, its current-thread runtime and its
                            mailbox; events onto the sink, then the reply;
                            a transfer's call spawned beside the loop and
-                           its answer posted back into the mailbox
+                           its answer posted back into the mailbox; and
+                           the start over, under the same slot
   src/secrets.rs           hand-written: SecureStore over the three Dart
                            closures, swappable so a second start() can
                            re-install them

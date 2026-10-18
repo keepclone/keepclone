@@ -69,7 +69,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ///
     /// **The server's `current` decides only where no id is held**, on
     /// a database that moved here from another account without a
-    /// sign-out. Read beside the id, the flag would let a wrong server
+    /// sign-out, or one a start over bound from the kept keys. Read
+    /// beside the id, the flag would let a wrong server
     /// stop a revoke of another device; it is the only word left where
     /// the id is gone.
     fn is_this_device(&self, listing: &DeviceListing) -> Result<bool, Failure> {

@@ -44,6 +44,23 @@ abstract interface class CoreBindings {
     required generated.Command command,
   });
 
+  /// Removes the database at [databasePath] with its side files, and
+  /// binds a new one to the account the store's kept entries name; the
+  /// entries themselves stay. What a shell offers after a start that
+  /// could not open its notes, before starting again.
+  ///
+  /// It sends no command and needs no started core: it is refused, and
+  /// removes nothing, while a live one holds the database. A refusal is
+  /// thrown as `CoreStartOverError`. The store's three functions are
+  /// [start]'s.
+  Future<void> startOver({
+    required String databasePath,
+    required Future<generated.StoreEntry> Function(String name) read,
+    required Future<generated.StoreWrite> Function(String name, String value)
+    write,
+    required Future<generated.StoreWrite> Function(String name) remove,
+  });
+
   /// The core's own version, for the header of a shared log. It needs
   /// the library loaded and no started core.
   Future<String> version();
@@ -85,6 +102,20 @@ final class GeneratedCoreBindings implements CoreBindings {
     required int commandId,
     required generated.Command command,
   }) => generated.dispatch(commandId: commandId, command: command);
+
+  @override
+  Future<void> startOver({
+    required String databasePath,
+    required Future<generated.StoreEntry> Function(String name) read,
+    required Future<generated.StoreWrite> Function(String name, String value)
+    write,
+    required Future<generated.StoreWrite> Function(String name) remove,
+  }) => generated.startOver(
+    databasePath: databasePath,
+    read: read,
+    write: write,
+    remove: remove,
+  );
 
   @override
   Future<String> version() => generated.version();

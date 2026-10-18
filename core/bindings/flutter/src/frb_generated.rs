@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 353217711;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1284716753;
 
 // Section: executor
 
@@ -557,6 +557,24 @@ let api_write = decode_DartFn_Inputs_String_String_Output_store_write_AnyhowExce
 let api_remove = decode_DartFn_Inputs_String_Output_store_write_AnyhowException(<flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer));deserializer.end(); move |context|  {
                     transform_result_sse::<_, crate::api::CoreUnavailable>((move ||  {
                          let output_ok = crate::api::start(api_sink, api_database_path, api_read, api_write, api_remove)?;   std::result::Result::Ok(output_ok)
+                    })())
+                } })
+}
+fn wire__crate__api__start_over_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "start_over", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_database_path = <String>::sse_decode(&mut deserializer);
+let api_read = decode_DartFn_Inputs_String_Output_store_entry_AnyhowException(<flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer));
+let api_write = decode_DartFn_Inputs_String_String_Output_store_write_AnyhowException(<flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer));
+let api_remove = decode_DartFn_Inputs_String_Output_store_write_AnyhowException(<flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer));deserializer.end(); move |context|  {
+                    transform_result_sse::<_, crate::api::CoreStartOverError>((move ||  {
+                         let output_ok = crate::api::start_over(api_database_path, api_read, api_write, api_remove)?;   std::result::Result::Ok(output_ok)
                     })())
                 } })
 }
@@ -2352,6 +2370,39 @@ impl SseDecode for crate::api::CoreSealed {
         return crate::api::CoreSealed {
             nonce: var_nonce,
             ciphertext: var_ciphertext,
+        };
+    }
+}
+
+impl SseDecode for crate::api::CoreStartOverError {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut var_kind =
+            <crate::api::CoreStartOverErrorKind>::sse_decode(deserializer);
+        let mut var_message = <String>::sse_decode(deserializer);
+        return crate::api::CoreStartOverError {
+            kind: var_kind,
+            message: var_message,
+        };
+    }
+}
+
+impl SseDecode for crate::api::CoreStartOverErrorKind {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::CoreStartOverErrorKind::CoreRunning,
+            1 => crate::api::CoreStartOverErrorKind::Keystore,
+            2 => crate::api::CoreStartOverErrorKind::Database,
+            _ => unreachable!(
+                "Invalid variant for CoreStartOverErrorKind: {}",
+                inner
+            ),
         };
     }
 }
@@ -4621,9 +4672,10 @@ fn pde_ffi_dispatcher_primary_impl(
 27 => wire__crate__api__settings_id_impl(port, ptr, rust_vec_len, data_len),
 28 => wire__keepclone_core__application__messages__span_default_impl(port, ptr, rust_vec_len, data_len),
 29 => wire__crate__api__start_impl(port, ptr, rust_vec_len, data_len),
-30 => wire__crate__api__stretch_passphrase_impl(port, ptr, rust_vec_len, data_len),
-32 => wire__crate__api__unlock_impl(port, ptr, rust_vec_len, data_len),
-33 => wire__crate__api__version_impl(port, ptr, rust_vec_len, data_len),
+30 => wire__crate__api__start_over_impl(port, ptr, rust_vec_len, data_len),
+31 => wire__crate__api__stretch_passphrase_impl(port, ptr, rust_vec_len, data_len),
+33 => wire__crate__api__unlock_impl(port, ptr, rust_vec_len, data_len),
+34 => wire__crate__api__version_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -4641,7 +4693,7 @@ fn pde_ffi_dispatcher_sync_impl(
             rust_vec_len,
             data_len,
         ),
-        31 => {
+        32 => {
             wire__crate__api__title_insertion_impl(ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -5398,6 +5450,49 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::CoreSealed>
     for crate::api::CoreSealed
 {
     fn into_into_dart(self) -> crate::api::CoreSealed {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::CoreStartOverError {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.kind.into_into_dart().into_dart(),
+            self.message.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::CoreStartOverError
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::CoreStartOverError>
+    for crate::api::CoreStartOverError
+{
+    fn into_into_dart(self) -> crate::api::CoreStartOverError {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::CoreStartOverErrorKind {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::CoreRunning => 0.into_dart(),
+            Self::Keystore => 1.into_dart(),
+            Self::Database => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::CoreStartOverErrorKind
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::CoreStartOverErrorKind>
+    for crate::api::CoreStartOverErrorKind
+{
+    fn into_into_dart(self) -> crate::api::CoreStartOverErrorKind {
         self
     }
 }
@@ -7998,6 +8093,37 @@ impl SseEncode for crate::api::CoreSealed {
     ) {
         <Vec<u8>>::sse_encode(self.nonce, serializer);
         <Vec<u8>>::sse_encode(self.ciphertext, serializer);
+    }
+}
+
+impl SseEncode for crate::api::CoreStartOverError {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <crate::api::CoreStartOverErrorKind>::sse_encode(self.kind, serializer);
+        <String>::sse_encode(self.message, serializer);
+    }
+}
+
+impl SseEncode for crate::api::CoreStartOverErrorKind {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::CoreStartOverErrorKind::CoreRunning => 0,
+                crate::api::CoreStartOverErrorKind::Keystore => 1,
+                crate::api::CoreStartOverErrorKind::Database => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
