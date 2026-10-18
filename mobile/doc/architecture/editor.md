@@ -405,12 +405,10 @@ storage fault, `Internal`) is not read at all: the editor locks, and
 the field keeps every keystroke of the burst. A note now in the trash
 says the trash's sentence, and a gone note the gone note's.
 
-**A read that lands on a locked editor draws nothing.** The lock keeps
-the fields as they show, the burst included, so what was lost stays
-there to be copied out ("A read no second read cures, a write the core
-will not store ... locks the editor", below); drawing the read would
-clear the lock and write the note over the only copy. Nothing is sent
-past the lock either.
+**A burst whose read lands on a locked or gone editor is not sent.**
+The read draws nothing ("A read no second read cures, a write the core
+will not store ... locks the editor", below), so the fields keep the
+burst, to be copied out.
 
 **The typing stays offered until the person copies or dismisses it.**
 Once the field is drawn the offer holds the only copy, so it is a
@@ -1127,6 +1125,18 @@ opening the note again is the retry. It is logged once at warning, by
 the failure's case and never its message. No timer, no count: the bound
 is that a refused read is never followed by the same read.
 
+**A reconcile read already out when the lock lands draws nothing**,
+whichever of the three causes locked it, and neither does one out when
+the note is found gone. The read was sent before the lock, but its
+`ResolveCaret` is sent only once its `Note` has answered, and commands
+are answered in the order they were sent: a pin, a caret move or a
+repaint sent meanwhile is answered first, and its answer can be the
+lock. Drawing the read then would clear the lock and write the note
+over the fields it keeps. So `_reconcileNow` checks the lock and gone
+after its reads, before anything else. `open()` is not checked: before
+the first draw it is Try again, and its draw is what clears a lock
+from the first read.
+
 Any new path that reads the note must send its refusal through
 `_readRefused`, not `_afterRefusal`; the acts' path wants a read for
 the refusals a read cures, and a read that wants a read is where the
@@ -1192,10 +1202,10 @@ not branch on `Internal` by name: the lock is the default arm, so a
 failure the core adds later locks too. It is logged once at severe, by
 the failure's case and never its message, which is the core's and may
 name a record. A reconcile read already out when the lock lands draws
-nothing and leaves the lock: it would answer the session's text and
-clear the lock with it. A `refresh` after the locking act repaints the
-runs and does not clear it. Leaving and opening the note again is the
-retry; a fault that has passed by then stores the next write, and what
+nothing, as for every cause (above); here it would also show the
+session's unstored text as kept. A `refresh` after the locking act
+repaints the runs and does not clear it. Leaving and opening the note
+again is the retry; a fault that has passed by then stores the next write, and what
 the session held is lost at the close unless it was copied out.
 
 The screen follows the lock as it follows the trash: the focus goes,

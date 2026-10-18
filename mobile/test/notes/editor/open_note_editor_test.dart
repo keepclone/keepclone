@@ -2157,6 +2157,63 @@ void main() {
       check(editor.body.text).equals('milk');
       await _leave(editor);
     });
+
+    test("a pin that finds it gone while the reconcile's read is out "
+        'leaves that read undrawn', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.withholds((command) => command is Command_Note);
+      core.body = 'milk and eggs';
+      core.raiseRemoteChange();
+      await _settle();
+      _purgedUnderAPin(core);
+      final pinned = editor.setPinned(pinned: true);
+      await _settle();
+      final before = core.client.commands.length;
+
+      core.releaseWhatIsHeld();
+      await pinned;
+      await _settle();
+
+      _checkResolvedAfter<Command_SetPinned>(core);
+      check(editor.gone).isTrue();
+      check(editor.body.text).equals('milk');
+      check(editor.shownBody).equals('milk');
+      check(editor.pendingReconcile).isNull();
+      check(_askedSince(core, before)).isEmpty();
+      await _leave(editor);
+    });
+
+    test("a burst whose note is found gone while the reconcile's read is "
+        'out is not sent again, and the field keeps it', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core
+        ..withholds((command) => command is Command_Note)
+        ..refusesTheNextEdit(
+          const Failure.viewOutOfDate(noteId: _noteId, view: 0, held: 1),
+        );
+      _types(editor, 'milk!');
+      await _settle();
+      core.body = 'milk and eggs';
+      _purgedUnderAPin(core);
+      final pinned = editor.setPinned(pinned: true);
+      await _settle();
+      final before = core.client.commands.length;
+
+      core.releaseWhatIsHeld();
+      await pinned;
+      await _settle();
+
+      _checkResolvedAfter<Command_SetPinned>(core);
+      check(editor.gone).isTrue();
+      check(core.operationsSent).length.equals(1);
+      check(editor.body.text).equals('milk!');
+      check(editor.shownBody).equals('milk!');
+      check(editor.pendingReconcile).isNull();
+      check(_askedSince(core, before)).isEmpty();
+      await _leave(editor);
+    });
   });
 
   group('a read no second read cures ends the asking', () {
@@ -2319,6 +2376,33 @@ void main() {
       check(
         _edits(core),
       ).deepEquals([const Operation.insertText(at: 4, text: '!')]);
+      await _leave(editor);
+    });
+
+    test("a repaint refused as a fault while the reconcile's read is out "
+        'locks, and that read draws nothing', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.withholds((command) => command is Command_Note);
+      core.body = 'milk and eggs';
+      core.raiseRemoteChange();
+      await _settle();
+      // A mark's or a label's repaint, asked after the reconcile's read
+      // was answered and before its caret was asked.
+      core.refusesEveryRead(_fault);
+      final repainted = editor.refresh();
+      await _settle();
+      final before = core.client.commands.length;
+
+      core.releaseWhatIsHeld();
+      await repainted;
+      await _settle();
+
+      _checkResolvedAfter<Command_Note>(core);
+      check(editor.readRefusal).isA<Failure_Internal>();
+      check(editor.refusedAnAct).isFalse();
+      _checkKeptAsLocked(editor, 'milk');
+      check(core.readsSince(before)).equals(0);
       await _leave(editor);
     });
   });
@@ -2600,6 +2684,61 @@ void main() {
 
       check(editor.trouble).isNull();
       check(editor.acceptsEdits).isTrue();
+      await _leave(editor);
+    });
+
+    test("a reconcile's read out when a pin meets it answers on a locked "
+        'editor, and draws nothing', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.withholds((command) => command is Command_Note);
+      core.body = 'milk and eggs';
+      core.raiseRemoteChange();
+      await _settle();
+      // Stands for a pin the core answers with what a pin cannot have
+      // (CoreAnsweredOtherwise), after which the reconcile's caret still
+      // answers: one command kind stops, and the rest answer.
+      core.stopsAnswering((command) => command is Command_SetPinned);
+      final pinned = editor.setPinned(pinned: true);
+      await _settle();
+      final before = core.client.commands.length;
+
+      core.releaseWhatIsHeld();
+      await pinned;
+      await _settle();
+
+      _checkResolvedAfter<Command_SetPinned>(core);
+      check(editor.trouble).isA<CoreUnavailable>();
+      check(editor.refusedAnAct).isTrue();
+      _checkKeptAsLocked(editor, 'milk');
+      check(core.readsSince(before)).equals(0);
+      await _leave(editor);
+    });
+
+    test("a character typed while the reconcile's read is out, its edit "
+        'meeting it, leaves no read owed on the locked editor', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.withholds((command) => command is Command_Note);
+      core.body = 'milk and eggs';
+      core.raiseRemoteChange();
+      await _settle();
+      // The typing moves the count the reconcile compares, so the lock
+      // is checked before it: a read asked again would be owed for
+      // ever, on an editor that never reads again.
+      core.stopsAnswering((command) => command is Command_Edit);
+      _types(editor, 'milk!');
+      await _settle();
+      final before = core.client.commands.length;
+
+      core.releaseWhatIsHeld();
+      await _settle();
+
+      _checkResolvedAfter<Command_Edit>(core);
+      check(editor.trouble).isA<CoreUnavailable>();
+      check(editor.refusedAnAct).isTrue();
+      _checkKeptAsLocked(editor, 'milk!');
+      check(core.readsSince(before)).equals(0);
       await _leave(editor);
     });
   });
@@ -3163,6 +3302,46 @@ List<int> _editViews(_Core core) => core.client.commands
 
 int _closes(_Core core) =>
     core.client.commands.whereType<Command_CloseNote>().length;
+
+/// The order a late read rests on: the reconcile's last `ResolveCaret`
+/// was sent after the last command of kind [T], so the answer to that
+/// command, which locks, lands before the read's last answer.
+void _checkResolvedAfter<T extends Command>(_Core core) {
+  final sent = core.client.commands;
+  check(
+    sent.lastIndexWhere((command) => command is Command_ResolveCaret),
+  ).isGreaterThan(sent.lastIndexWhere((command) => command is T));
+}
+
+/// A pass purges the note after the reconcile's read was answered, and
+/// the pin that follows is refused as the core refuses an act on a note
+/// it no longer holds.
+void _purgedUnderAPin(_Core core) {
+  core
+    ..purge()
+    ..refusesTheNextOf(
+      (command) => command is Command_SetPinned,
+      const Failure.noSuchNote(noteId: _noteId),
+    );
+}
+
+/// What the editor asked since the first [before] commands, the
+/// reconcile's own caret aside: what a draw or a resend would send.
+List<Command> _askedSince(_Core core, int before) => [
+  for (final command in core.client.commands.skip(before))
+    if (command is! Command_ResolveCaret) command,
+];
+
+/// The editor as the lock left it: locked, owing no read, the body
+/// showing [body] and the title empty.
+void _checkKeptAsLocked(OpenNoteEditor editor, String body) {
+  check(editor.unreadable).isTrue();
+  check(editor.acceptsEdits).isFalse();
+  check(editor.body.text).equals(body);
+  check(editor.shownBody).equals(body);
+  check(editor.title.text).equals('');
+  check(editor.pendingReconcile).isNull();
+}
 
 Future<OpenNoteEditor> _opened(_Core core) async {
   final editor = OpenNoteEditor(core: core.client, noteId: _noteId);

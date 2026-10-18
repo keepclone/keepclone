@@ -755,6 +755,34 @@ void main() {
       expect(find.text('Delete', skipOffstage: false), findsNothing);
       check(_bodyField(tester).readOnly).isTrue();
     });
+
+    testWidgets("a pin that meets it while another device's edit is being "
+        'read stays locked once that read answers', (tester) async {
+      final note = _Note(body: 'milk');
+      final gate = WithholdingCore(note.client);
+      await _pumpPushed(tester, note, core: gate);
+      gate.withholds = (command) => command is Command_Note;
+      note.body = 'milk and eggs';
+      note.client.raise(_remoteChange);
+      await tester.pump();
+      // Stands for a pin the core answers with what a pin cannot have
+      // (CoreAnsweredOtherwise), after which the read's caret still
+      // answers: one command kind stops, and the rest answer.
+      note.stops = (command) => command is Command_SetPinned;
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pump();
+
+      gate.release();
+      await tester.pumpAndSettle();
+      final edits = _editsSince(note, 0);
+      await tester.enterText(find.byType(TextField).last, 'milk!');
+      await tester.pumpAndSettle();
+
+      expect(find.text(_coreStoppedActLost), findsOneWidget);
+      check(_bodyField(tester).readOnly).isTrue();
+      check(_bodyField(tester).controller!.text).equals('milk');
+      check(_editsSince(note, edits)).equals(0);
+    });
   });
 
   group('a way out the core does not answer leaves on its first use', () {

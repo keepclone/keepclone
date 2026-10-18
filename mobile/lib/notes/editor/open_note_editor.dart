@@ -342,8 +342,9 @@ class OpenNoteEditor extends ChangeNotifier {
   /// While it is set the editor is locked in place: nothing is written,
   /// no reconcile runs, and the note is read only when asked outright —
   /// [readAgain] for the more sheet's heading, [open] again before the
-  /// first draw, which is the retry. A read that answers clears it;
-  /// after the first draw nothing asks for one, so back is the way out.
+  /// first draw, which is the retry. That read clears it when it
+  /// answers; after the first draw nothing asks for one, and a read
+  /// already out when it landed draws nothing, so back is the way out.
   Failure? get readRefusal => _readRefusal;
 
   /// Why the core would not store something the person did — a full
@@ -360,8 +361,9 @@ class OpenNoteEditor extends ChangeNotifier {
   /// Whether the editor is locked in place, by any of its three
   /// causes: a [readRefusal], a [writeRefusal], or [trouble] — the core
   /// not answering, or answering what the command cannot have. None is
-  /// cured by asking again, so all lock the same way; only a read that
-  /// answers, which [_show] draws, clears them.
+  /// cured by asking again, so all lock the same way; only [_show]
+  /// clears them, and a reconcile read already out when the lock lands
+  /// does not reach it.
   bool get unreadable =>
       _readRefusal != null || _writeRefusal != null || _trouble != null;
 
@@ -1065,11 +1067,16 @@ class OpenNoteEditor extends ChangeNotifier {
       final note = await _core.note(noteId);
       final answered = await _answeredNow();
       final caret = await _resolvedCaret();
-      // An act refused while the read was out can have locked the
-      // editor on what the core would not store. The answer is the
-      // session's, which holds that unstored text, so drawing it would
-      // clear the lock and show the text as kept.
-      if (_closed || _writeRefusal != null) {
+      // A lock, or the note found gone, can land while the read is out:
+      // its caret is asked only once its note has answered, so whatever
+      // was sent meanwhile — a pin, a caret move, a repaint — is
+      // answered first. The lock keeps the fields as they show, a
+      // burst or a write the core would not store included, to be
+      // copied out; drawing the read would clear it and write the note
+      // over them, and a kept burst would be sent into a gone note.
+      // Before the generation check, which would leave a read owed that
+      // a locked editor never runs.
+      if (_closed || _gone || unreadable) {
         return;
       }
       if (_generation != generation) {
@@ -1120,11 +1127,6 @@ class OpenNoteEditor extends ChangeNotifier {
   /// now in the trash says the trash, and a burst holding a value
   /// refused otherwise for a reason a read cures is repainted as such
   /// a refusal is.
-  ///
-  /// **A read landing on a locked editor draws nothing.** The lock
-  /// keeps the fields as they show, the burst included, so what was
-  /// lost stays there to be copied out; drawing the read would clear
-  /// the lock and write the note over the only copy.
   bool _burstSentAgain(Note note) {
     final body = _bodyBurst;
     final title = _titleBurst;
@@ -1133,9 +1135,6 @@ class OpenNoteEditor extends ChangeNotifier {
     _forgetTheBurst();
     if (body == null && title == null) {
       return false;
-    }
-    if (unreadable || _gone) {
-      return true;
     }
     if (_typedRefusedOtherwise || note.trashedAt != null) {
       return false;
