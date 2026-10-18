@@ -931,7 +931,7 @@ fn a_trash_of_a_label_already_in_the_trash_raises_no_labels_changed() {
 /// A label written beside the application, through a second account over
 /// its database, is the only change a comparison could find that no pass
 /// or label command announced: a command that read the labels would say
-/// so. A refused one moved nothing, and a note command does not pay for
+/// so. A refused one moved no entry, and a note command does not pay for
 /// the read, because every keystroke comes through the same path
 /// (`core/doc/architecture/application-api.md` gives what a status
 /// costs, measured).

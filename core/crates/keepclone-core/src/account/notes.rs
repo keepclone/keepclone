@@ -411,8 +411,11 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Closes every session this device holds open, as a restarting
     /// shell's does: it knows none of them any more.
     ///
-    /// Nothing written is lost — every operation was stored as it was
-    /// made — and what goes is the undo stack and the anchors.
+    /// Every operation the store took is kept — each was stored as it
+    /// was made — and what goes is the undo stack, the anchors, and a
+    /// change a refused write left on a session that no later write
+    /// stored (`core/doc/architecture/application-api.md`, "A refused
+    /// write leaves the open note ahead of its row").
     ///
     /// **A seal the store refuses does not stop the others**: every
     /// session is closed whatever fails, and the first failure is the

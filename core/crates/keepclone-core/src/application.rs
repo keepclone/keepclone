@@ -259,8 +259,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ///
     /// **A view follows a local command without being reopened**, which
     /// is what makes the shell's list the core's answer rather than a
-    /// copy it has to remember to refresh. A refusal moved nothing, so
-    /// nothing is reprojected and no event is raised; nor for a command
+    /// copy it has to remember to refresh. A refusal stored nothing, so
+    /// nothing is reprojected and no event is raised, though an open
+    /// note's session may hold its change
+    /// (`core/doc/architecture/application-api.md`, "A refused write
+    /// leaves the open note ahead of its row"); nor for a command
     /// over several notes that applied to none.
     ///
     /// A write that let go of the picture the transfer is uploading

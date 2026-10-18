@@ -215,8 +215,12 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 
     /// Closes the session and drops every caret it was holding, so a
     /// closed editor leaks no anchor. The note itself is untouched:
-    /// every operation was written as it was made. Every view it issued
-    /// is retired, so none holds after the note is opened again.
+    /// every operation the store took was written as it was made, and a
+    /// change a refused write left on the session that no later write
+    /// stored goes with it (`core/doc/architecture/application-api.md`,
+    /// "A refused write leaves the open note ahead of its row"). Every
+    /// view it issued is retired, so none holds after the note is opened
+    /// again.
     pub(super) fn close_note(&mut self, note_id: &str) -> Reply {
         self.editors.forget(note_id);
         match self.account.close_note(note_id) {
@@ -247,9 +251,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// Every editor session goes with the shell that held it, as every
     /// view does: a restarted shell knows none of their ids.
     ///
-    /// Closing seals, so nothing written is lost; what goes is the undo
-    /// stack and the held carets. Every view is retired and the floor
-    /// survives, so no number drawn before is issued again.
+    /// Closing seals, so nothing the store took is lost; what goes is the
+    /// undo stack, the held carets, and a change a refused write left on
+    /// a session that no later write stored ([`Application::close_note`]).
+    /// Every view is retired and the floor survives, so no number drawn
+    /// before is issued again.
     ///
     /// **A refusal still closes everything**: every view and caret is
     /// dropped first, and a seal the store refuses does not stop the

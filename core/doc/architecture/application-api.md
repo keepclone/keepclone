@@ -778,9 +778,11 @@ and pays only for the cards a write touched.
 A pull of a thousand notes is one diff of each open view.
 
 A write command reprojects with `Origin::Local { command_id }` and a
-pass with `Origin::Remote`. A refused write command moved nothing, so
-it reprojects nothing and raises nothing; a refused pass may have
-pulled, and raises what the pull moved (under "The events").
+pass with `Origin::Remote`. A refused write command stored nothing, so
+it reprojects nothing and raises nothing, though an open note's
+session may already hold its change ("A refused write leaves the open
+note ahead of its row" below); a refused pass may have pulled, and
+raises what the pull moved (under "The events").
 
 **`origin` is what keeps a shell from counting its commands in
 flight.** Without it a screen cannot tell its own keystroke coming back
@@ -1209,10 +1211,12 @@ command takes an id, and the core never reads one back.
 ### What `Start` does to a session
 
 `Start` closes every editor session as it drops every view: the shell
-that restarted knows none of them. **Closing seals**, so nothing a
-person wrote is lost — every operation was already stored — and what
-goes is the undo stack and the held carets. A command naming a note
-closed this way answers `NoteNotOpen`, and the shell opens it again.
+that restarted knows none of them. **Closing seals**, so every
+operation the store took is kept — each was stored as it was made —
+and what goes is the undo stack, the held carets, and a change the
+store refused that no later write has stored ("A refused write leaves
+the open note ahead of its row" below). A command naming a note closed
+this way answers `NoteNotOpen`, and the shell opens it again.
 
 **A refused `Start` has still closed every editor.** The one write a
 close makes brings the note's unsent edit due at once; when the store
@@ -1243,6 +1247,100 @@ moved while the note was closed. So every view drawn before a close, a
 `Start` or a fork reset is `ViewOutOfDate`, whatever its number, and
 the read the shell makes on that refusal hands over one that holds
 ("An offset is counted in the view the operation names" below).
+
+### A refused write leaves the open note ahead of its row
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/account/notes.rs
+    - core/crates/keepclone-core/src/account/attachments.rs
+    - core/crates/keepclone-core/src/account/labels.rs
+    - core/crates/keepclone-core/src/account/copies.rs
+    - core/crates/keepclone-core/src/application/editor.rs
+    - mobile/lib/notes/editor/open_note_editor.dart
+```
+
+**Every write to an open note changes its session first, then stores
+the session's whole document.** When the store refuses that write — a
+full disk, a database that will not write, a row deleted under the
+note, `B050`'s refusal of an import that would wait
+([`sync.md`](sync.md), "A local edit's import never waits, and is
+refused if it does") — the transaction rolls back and the row stays as
+it was. Nothing puts the session back. The command answers `Refused`,
+or the pass's step fails, and the session holds a change its row does
+not.
+
+```yaml
+the writes that change the session first:
+  edit_note (account/notes.rs):
+    Edit, Undo and Redo: run_on_session, then write_note
+  apply_to_note (account/notes.rs):
+    a register of an open note (pinned, archived, the colour, a label,
+    the trash stamp): on_session, then write_note
+  attach_picture, remove_attachment (account/attachments.rs):
+    the entry put on or taken off the session, then write_note_with_blob
+    or write_note_removing_blob
+  move_note (account/notes.rs):
+    the rank of each note it places that is open, written through
+    on_session inside the transaction that writes the move (write_rank)
+  keep_copy_content, keep_note (account/copies.rs):
+    the note's new content, and the copy's pictures off and its trash
+    stamp, written through an open session inside the transaction that
+    ends the notice (write_either)
+  purge_label (account/labels.rs):
+    the ids taken off every open session inside the transaction that
+    writes the purge
+  strip_purged_after_pull (account/labels.rs), in a step of a pass:
+    a purged id taken off an open session, then write_records
+a read after the refusal:
+  Note, and a card a list builds of the note, read the session
+  (Account::note, Account::listed), so they answer a change the row
+  does not hold. The refused command reprojects nothing and raises
+  nothing; a list shows the change when it next builds that card
+what stores the change later:
+  the next write of that note the store takes, whatever it writes: the
+  next edit, or the refresh in a record step of a pass, which imports
+  the row into the session and writes the session's whole document
+  (refresh_open_note). The refresh does not pass the note over: no
+  kept copy both describes the row and stands at the session's
+  version (nothing_reached). A fault that stays refuses those writes
+  too
+what drops it:
+  anything that drops the session first: CloseNote, Start, a sign-out,
+  a fork reset (reopen_reset_note), a deletion a pass brings, the
+  process ending. A close writes no document; it only brings the
+  stored edit due (Account::close_note)
+the undo stack:
+  an Edit, a register written through apply_to_note other than the
+  trash stamp, and move_note's rank put a step on the session's stack
+  before the write, so a refused one leaves a step for a change the row
+  never got. A refused Undo or Redo has already moved the stack. An
+  attach, a remove, a kept copy's writes and the strip are no undo step
+```
+
+**The picture case is a defect, `B240`, and not intended.**
+`write_note_with_blob` stores the entry and its bytes in one
+transaction so that an address never reaches a note without bytes
+behind it. A refused attach rolls both back, but the session keeps the
+entry, and the next write the store takes — an edit, or a pass's
+refresh — stores it through `write_note`, without the bytes: a picture
+on the note that no device can load, after the editor said it did not
+go on. A refused remove is the milder case: the next write takes the
+entry off with no delete of the blob queued, so its bytes stay on this
+device and the server. A refused `KeepCopyContent` is the same for the
+pictures it takes off an open note or copy: the deletes roll back, and
+the next write stores the entries off.
+
+**A shell cannot read a refused act as one that changed nothing.** A
+read would show the refused change as kept, and closing the note would
+drop it. The mobile editor locks on such a refusal and reads nothing
+([`editor.md`](../../../mobile/doc/architecture/editor.md), "A read no
+second read cures, a write the core will not store, or a core that
+does not answer, locks the editor"). A new write path through an open
+session behaves the same unless it puts the session back itself. A
+change that makes the core roll the session back on a refusal rewrites
+this trap, and that lock's reason with it.
 
 ### Offsets are Unicode scalar values, and the shell converts
 
@@ -2839,7 +2937,7 @@ though every name a list reads is what it was: the entries are
 compared, never the names. A read that fails raises nothing and keeps
 what was said, so the next comparison still sees the change. No other
 command pays for the read — a keystroke comes through the same path —
-and a refused command moved nothing. It carries no payload and no
+and a refused command moved no entry. It carries no payload and no
 `Origin`: whatever moved, a shell asks `Labels`, and a list on a label
 that is gone goes home whichever device deleted it.
 

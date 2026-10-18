@@ -480,8 +480,11 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         self.engine.transactions_begun()
     }
 
-    /// Hands the database back, for a shell to close. An open note's
-    /// edits are already stored.
+    /// Hands the database back, for a shell to close. Every edit of an
+    /// open note the store took is already stored; a change a refused
+    /// write left on its session is not, and goes with the account
+    /// (`core/doc/architecture/application-api.md`, "A refused write
+    /// leaves the open note ahead of its row").
     pub fn close(self) -> Storage {
         Storage::from_inner(self.engine.into_storage())
     }
