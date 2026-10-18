@@ -27,6 +27,7 @@ class ChecklistMenu extends StatelessWidget {
     required this.anythingTicked,
     required this.readOnly,
     required this.onSelected,
+    this.surface,
     super.key,
   });
 
@@ -37,12 +38,22 @@ class ChecklistMenu extends StatelessWidget {
   final bool readOnly;
   final ValueChanged<ChecklistCommand> onSelected;
 
+  /// The note's colour as the screen paints it, or null on Default,
+  /// where the icon keeps the theme's. On a colour it draws
+  /// `onSurface`, the editor's one ink there. Only while enabled: the
+  /// button takes it as an enabled-only foreground, so a greyed menu
+  /// keeps the SDK's faded ink.
+  final Color? surface;
+
   static const name = 'Checkbox options';
 
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<ChecklistCommand>(
       enabled: !readOnly,
+      iconColor: surface == null
+          ? null
+          : Theme.of(context).colorScheme.onSurface,
       tooltip: name,
       icon: const Icon(Icons.more_vert, semanticLabel: name),
       onSelected: onSelected,

@@ -229,8 +229,14 @@ class RowHandle extends StatelessWidget {
     this.onMoveDown,
     this.onIndent,
     this.onOutdent,
+    this.surface,
     super.key,
   });
+
+  /// The note's colour as the screen paints it, or null on Default. On
+  /// a colour the handle draws `onSurface`, the ink the fill is sized
+  /// for; `onSurfaceVariant` falls below 3:1 on some.
+  final Color? surface;
 
   /// Whether this drag is taken. False while another is in progress.
   final bool Function() onStart;
@@ -249,6 +255,7 @@ class RowHandle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colours = Theme.of(context).colorScheme;
     return Semantics(
       container: true,
       label: name,
@@ -274,7 +281,7 @@ class RowHandle extends StatelessWidget {
         child: Icon(
           Icons.drag_indicator,
           size: 20,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          color: surface == null ? colours.onSurfaceVariant : colours.onSurface,
         ),
       ),
     );

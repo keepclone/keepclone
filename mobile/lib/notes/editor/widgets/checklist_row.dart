@@ -54,6 +54,7 @@ class ChecklistRowView extends StatelessWidget {
     this.handle,
     this.sideways = 0,
     this.showsClear,
+    this.surface,
     super.key,
   });
 
@@ -61,6 +62,11 @@ class ChecklistRowView extends StatelessWidget {
   final bool checked;
   final bool nested;
   final bool readOnly;
+
+  /// The note's colour as the screen paints it, or null on Default. On
+  /// a colour the box and the `X` draw `onSurface`, the ink the fill is
+  /// sized for; `onSurfaceVariant` falls below 3:1 on some of them.
+  final Color? surface;
 
   /// The handle, or null for a row that offers none: a ticked row is
   /// not dragged, and a note that refuses edits moves nothing.
@@ -78,6 +84,8 @@ class ChecklistRowView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colours = Theme.of(context).colorScheme;
+    final ink = surface == null ? colours.onSurfaceVariant : colours.onSurface;
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: ChecklistColumns.minHeight),
       child: Padding(
@@ -95,6 +103,7 @@ class ChecklistRowView extends StatelessWidget {
                   readOnly: readOnly,
                   handle: handle,
                   onTick: onTick,
+                  ink: ink,
                 ),
               ),
             ),
@@ -103,6 +112,7 @@ class ChecklistRowView extends StatelessWidget {
               readOnly: readOnly,
               shown: showsClear,
               onTap: onClear,
+              ink: ink,
             ),
           ],
         ),
@@ -121,6 +131,7 @@ class _Item extends StatelessWidget {
     required this.readOnly,
     required this.handle,
     required this.onTick,
+    required this.ink,
   });
 
   final RowField field;
@@ -129,6 +140,9 @@ class _Item extends StatelessWidget {
   final bool readOnly;
   final Widget? handle;
   final VoidCallback onTick;
+
+  /// What the box is drawn in, before a tick dims it.
+  final Color ink;
 
   @override
   Widget build(BuildContext context) {
@@ -144,7 +158,11 @@ class _Item extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _Box(checked: checked, onTap: readOnly ? null : onTick),
+                _Box(
+                  checked: checked,
+                  ink: ink,
+                  onTap: readOnly ? null : onTick,
+                ),
                 Expanded(
                   child: _RowText(
                     field: field,
@@ -164,9 +182,10 @@ class _Item extends StatelessWidget {
 /// The box. A tap on it goes no further: a box is not a tap into the
 /// text, so the caret stays where it was and the keyboard stays put.
 class _Box extends StatelessWidget {
-  const _Box({required this.checked, required this.onTap});
+  const _Box({required this.checked, required this.ink, required this.onTap});
 
   final bool checked;
+  final Color ink;
   final VoidCallback? onTap;
 
   @override
@@ -183,7 +202,7 @@ class _Box extends StatelessWidget {
           child: Icon(
             checked ? Icons.check_box : Icons.check_box_outline_blank,
             size: ChecklistColumns.box,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            color: ink,
           ),
         ),
       ),
@@ -245,12 +264,14 @@ class _Clear extends StatelessWidget {
     required this.readOnly,
     required this.shown,
     required this.onTap,
+    required this.ink,
   });
 
   final RowField field;
   final bool readOnly;
   final bool? shown;
   final VoidCallback onTap;
+  final Color ink;
 
   static const _width = ChecklistColumns.clear + ChecklistColumns.clearGap;
 
@@ -275,11 +296,7 @@ class _Clear extends StatelessWidget {
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.only(left: ChecklistColumns.clearGap),
-              child: Icon(
-                Icons.close,
-                size: 20,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+              child: Icon(Icons.close, size: 20, color: ink),
             ),
           ),
         );
@@ -355,9 +372,14 @@ class ContextRowView extends StatelessWidget {
 /// row a checklist with no items has. It is never a line — it carries no
 /// box, no handle and no `X`, because there is no item there yet.
 class AddListItemRow extends StatelessWidget {
-  const AddListItemRow({required this.onTap, super.key});
+  const AddListItemRow({required this.onTap, this.surface, super.key});
 
   final VoidCallback onTap;
+
+  /// The note's colour as the screen paints it, or null on Default. On
+  /// a colour the `+` and its words draw `onSurface`, the ink the fill
+  /// is sized for; `onSurfaceVariant` falls below 4.5:1 on some.
+  final Color? surface;
 
   /// Keep's wording, and what the row shows.
   static const label = 'List item';
@@ -368,7 +390,10 @@ class AddListItemRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final quiet = theme.colorScheme.onSurfaceVariant;
+    final colours = theme.colorScheme;
+    final quiet = surface == null
+        ? colours.onSurfaceVariant
+        : colours.onSurface;
     return InkWell(
       onTap: onTap,
       child: Semantics(

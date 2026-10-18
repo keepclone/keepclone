@@ -21,6 +21,7 @@ class MarkupToolbar extends StatelessWidget {
     required this.onMark,
     required this.onClearMarks,
     required this.onClose,
+    this.surface,
     super.key,
   });
 
@@ -33,8 +34,17 @@ class MarkupToolbar extends StatelessWidget {
   final VoidCallback onClearMarks;
   final VoidCallback onClose;
 
+  /// The note's colour as the screen paints it, or null on Default. On
+  /// a colour the marks while off, and Close, draw `onSurface`, the ink
+  /// the fill is sized for; the SDK's `onSurfaceVariant` falls below
+  /// 3:1 on some. A mark that is on keeps its fill and `onSurface`.
+  final Color? surface;
+
   @override
   Widget build(BuildContext context) {
+    final ink = surface == null
+        ? null
+        : Theme.of(context).colorScheme.onSurface;
     return SafeArea(
       top: false,
       child: Padding(
@@ -69,24 +79,28 @@ class MarkupToolbar extends StatelessWidget {
                       icon: Icons.format_bold,
                       name: 'Bold',
                       on: bold,
+                      ink: ink,
                       onPressed: () => onMark(Mark.bold),
                     ),
                     _Character(
                       icon: Icons.format_italic,
                       name: 'Italic',
                       on: italic,
+                      ink: ink,
                       onPressed: () => onMark(Mark.italic),
                     ),
                     _Character(
                       icon: Icons.format_underlined,
                       name: 'Underline',
                       on: underline,
+                      ink: ink,
                       onPressed: () => onMark(Mark.underline),
                     ),
                     _Character(
                       icon: Icons.format_clear,
                       name: 'Clear formatting',
                       on: false,
+                      ink: ink,
                       onPressed: onClearMarks,
                     ),
                   ],
@@ -95,6 +109,7 @@ class MarkupToolbar extends StatelessWidget {
             ),
             IconButton(
               onPressed: onClose,
+              style: IconButton.styleFrom(foregroundColor: ink),
               tooltip: 'Close formatting',
               icon: const Icon(Icons.close, semanticLabel: 'Close formatting'),
             ),
@@ -144,12 +159,16 @@ class _Character extends StatelessWidget {
     required this.icon,
     required this.name,
     required this.on,
+    required this.ink,
     required this.onPressed,
   });
 
   final IconData icon;
   final String name;
   final bool on;
+
+  /// What the icon is drawn in while off, or null for the SDK's.
+  final Color? ink;
   final VoidCallback onPressed;
 
   @override
@@ -161,6 +180,7 @@ class _Character extends StatelessWidget {
       isSelected: on,
       style: IconButton.styleFrom(
         backgroundColor: on ? colours.secondaryContainer : null,
+        foregroundColor: on ? null : ink,
       ),
       icon: Icon(
         icon,

@@ -48,7 +48,8 @@ class NoteChecklistBody extends StatefulWidget {
   final bool readOnly;
 
   /// The note's colour as the screen paints it, which the row in the
-  /// hand is carried on; null on Default.
+  /// hand is carried on and every quiet reader picks its ink by; null
+  /// on Default.
   final Color? surface;
 
   @override
@@ -138,12 +139,16 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (!widget.readOnly)
-                AddListItemRow(onTap: () => unawaited(_editor.appendItem())),
+                AddListItemRow(
+                  onTap: () => unawaited(_editor.appendItem()),
+                  surface: widget.surface,
+                ),
               if (ticked > 0)
                 CheckedSectionHeader(
                   count: ticked,
                   folded: _folded,
                   onToggle: () => setState(() => _folded = !_folded),
+                  surface: widget.surface,
                 ),
               if (ticked > 0 && !_folded)
                 for (final row in note.checkedRows) _checked(note, row),
@@ -231,6 +236,7 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
           handle: widget.readOnly ? null : _handle(note, index, row),
           sideways: lifted ? _sidewaysOf(drag) : 0,
           showsClear: _clearShown(drag, lifted: lifted),
+          surface: widget.surface,
           onTick: () =>
               unawaited(_editor.setChecked(field.line, checked: true)),
           onClear: () => unawaited(_editor.deleteLine(field.line)),
@@ -282,6 +288,7 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
         readOnly: widget.readOnly,
         onTick: () => unawaited(_editor.setChecked(field.line, checked: false)),
         onClear: () => unawaited(_editor.deleteLine(field.line)),
+        surface: widget.surface,
       ),
     );
   }
@@ -310,6 +317,7 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
       onOutdent: flat
           ? null
           : () => _moving(() => _editor.outdent(row.line, view: view)),
+      surface: widget.surface,
     );
   }
 

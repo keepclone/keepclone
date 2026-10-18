@@ -766,7 +766,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
               onRetry: () => unawaited(_open()),
             )
           : _note(context, fill: fill, control: control),
-      bottomNavigationBar: _AboveTheKeyboard(child: _strip(control)),
+      bottomNavigationBar: _AboveTheKeyboard(
+        child: _strip(fill: fill, control: control),
+      ),
     );
   }
 
@@ -807,6 +809,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                         // Keep's toast, in its words ("Titel ist zu
                         // lang."), for a paste and a keystroke alike.
                         onTooLong: () => _say('Title is too long'),
+                        surface: fill,
                       ),
                     ),
                     if (_editor.showsCheckboxes)
@@ -816,6 +819,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                           anythingTicked: _anythingTicked,
                           readOnly: readOnly,
                           onSelected: (command) => unawaited(_run(command)),
+                          surface: fill,
                         ),
                       ),
                   ],
@@ -825,6 +829,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                     key: _copyLine,
                     notice: notice,
                     onOpenTheNote: (noteId) => unawaited(_openTheNote(noteId)),
+                    surface: fill,
                   ),
                 if (_editor.showsCheckboxes)
                   Focus(
@@ -1009,7 +1014,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     ),
   );
 
-  Widget _strip(Color? control) {
+  Widget _strip({required Color? fill, required Color? control}) {
     if (_formatting && _editable) {
       return MarkupToolbar(
         heading: _editor.headingUnderCaret,
@@ -1020,6 +1025,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         onMark: (mark) => unawaited(_editor.toggleMark(mark)),
         onClearMarks: () => unawaited(_editor.clearMarks()),
         onClose: () => setState(() => _formatting = false),
+        surface: fill,
       );
     }
     return EditorBottomBar(

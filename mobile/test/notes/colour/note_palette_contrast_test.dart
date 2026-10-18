@@ -12,8 +12,8 @@ double _contrast(Color one, Color other) {
   return (high + 0.05) / (low + 0.05);
 }
 
-/// A colour from outside the eleven, as a record stores it, and where
-/// it sits in the grid, which is what a failure names.
+/// A colour as a record stores it, and what a failure names it by: its
+/// swatch, or where it sits in the grid of imported colours.
 typedef _Imported = ({String hex, String where});
 
 /// The imported colours the claims are checked over.
@@ -47,6 +47,14 @@ Iterable<_Imported> _imported() sync* {
   }
 }
 
+/// The eleven, then every colour [_imported] checks.
+Iterable<_Imported> _anyColour() sync* {
+  for (final swatch in NotePalette.swatches) {
+    yield (hex: swatch.value, where: swatch.name);
+  }
+  yield* _imported();
+}
+
 /// Where an imported colour starts before it is moved: as sent in
 /// light, at lightness 0.20 in dark.
 Color _start(String hex, ColorScheme colours) {
@@ -58,10 +66,12 @@ Color _start(String hex, ColorScheme colours) {
 double _onControl(Color fill, ColorScheme colours) =>
     _contrast(colours.onSurface, NotePalette.controlSurfaceOf(fill, colours));
 
-/// What [_imported] colours fail [claim] with, one line each.
-List<String> _misses(String? Function(_Imported colour) claim) => [
-  for (final colour in _imported()) ?claim(colour),
-];
+/// What the colours [over] — by default the [_imported] ones — fail
+/// [claim] with, one line each.
+List<String> _misses(
+  String? Function(_Imported colour) claim, [
+  Iterable<_Imported>? over,
+]) => [for (final colour in over ?? _imported()) ?claim(colour)];
 
 /// The hue distance between two angles, the short way round.
 double _hueApart(double one, double other) {
@@ -75,10 +85,16 @@ double _hueApart(double one, double other) {
 /// Text on a note is `onSurface` on its fill, and the icon on a control
 /// over it — the editor's pills and circles — is `onSurface` on
 /// `controlSurfaceOf` the fill. The second is always the harder of the
-/// two, since the control's step moves the fill toward the ink. A
-/// picture tile that is not drawn yet wears the same surface and draws a
-/// broken glyph in `onSurface` on it, and so does a card's play mark
-/// with its play glyph, so the pair has those readers too.
+/// two, since the control's step moves the fill toward the ink. On a
+/// coloured note the editor's quiet readers draw the first pair too:
+/// the checked section's heading, `List item`, a kept copy's line, and
+/// the bare icons — boxes, handles, the `X`, the menu, the formatting
+/// strip's marks — which owe only 3:1. A ticked row draws it under a
+/// dim, the one text allowed below 4.5:1 (ADR-0033 r10), and is not
+/// held here. A picture tile that is not drawn yet wears the same
+/// surface and draws a broken glyph in `onSurface` on it, and so does a
+/// card's play mark with its play glyph, so the pair has those readers
+/// too.
 ///
 /// The eleven paint Keep's table, and the step is as large as it may be
 /// while every one of them keeps the icon clear of 4.5:1. Any other hex
@@ -124,13 +140,14 @@ void main() {
       ]);
     });
 
-    test('in $name, text on a note of any imported colour clears 4.5:1', () {
+    test("in $name, text and the editor's quiet readers on a note of any "
+        'colour, the eleven or imported, clear 4.5:1', () {
       final misses = _misses((colour) {
         final fill = NotePalette.surfaceOf(colour.hex, colours)!;
         final ratio = _contrast(colours.onSurface, fill);
         if (ratio >= 4.5) return null;
         return '${colour.where} at ${ratio.toStringAsFixed(2)}:1';
-      });
+      }, _anyColour());
 
       check(misses).isEmpty();
     });

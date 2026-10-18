@@ -5,6 +5,10 @@ import 'package:keepclone/core/core_bindings.dart' hide Card;
 import 'package:keepclone/notes/colour/note_palette.dart';
 import 'package:keepclone/notes/editor/drag/dragging_row.dart';
 import 'package:keepclone/notes/editor/note_editor_screen.dart';
+import 'package:keepclone/notes/editor/widgets/checked_section.dart';
+import 'package:keepclone/notes/editor/widgets/checklist_menu.dart';
+import 'package:keepclone/notes/editor/widgets/checklist_row.dart';
+import 'package:keepclone/notes/editor/widgets/copy_notice_line.dart';
 import 'package:keepclone/notes/pictures/attachment_tile.dart';
 
 import '../../support/fake_core_client.dart';
@@ -37,8 +41,9 @@ const _controls = [
 final _sdkGreyedAlpha = (255 * 0.38).round();
 
 /// The open note wears its colour edge to edge, its controls take the
-/// one step the palette allows over it, and its Colour button changes
-/// it from inside the editor (ADR-0033).
+/// one step the palette allows over it, everything quiet on it draws
+/// its text colour, and its Colour button changes it from inside the
+/// editor (ADR-0033).
 void main() {
   group('the screen wears the note', () {
     testWidgets("a coral note is coral's light value in light", (tester) async {
@@ -228,6 +233,131 @@ void main() {
     }
   });
 
+  group("a quiet reader draws the note's text colour", () {
+    for (final brightness in Brightness.values) {
+      testWidgets('on a coloured note in ${brightness.name}, every quiet '
+          'reader on a checklist draws onSurface, and a ticked row draws '
+          'it under its dim', (tester) async {
+        await _pumpTickedChecklist(tester, _fog, brightness);
+
+        final ink = _scheme(tester).onSurface;
+        for (final MapEntry(key: name, value: glyph)
+            in _quietReaders().entries) {
+          check(because: name, _painted(tester, glyph)).equals((ink, 1));
+        }
+        for (final MapEntry(key: name, value: glyph)
+            in _tickedReaders().entries) {
+          check(
+            because: name,
+            _painted(tester, glyph),
+          ).equals((ink, ChecklistColumns.tickedOpacity));
+        }
+      });
+
+      testWidgets('on a Default note in ${brightness.name}, every quiet '
+          "reader keeps today's ink, and a ticked row its dim", (tester) async {
+        await _pumpTickedChecklist(tester, null, brightness);
+
+        final scheme = _scheme(tester);
+        final menu = Theme.of(
+          tester.element(find.byType(NoteEditorScreen)),
+        ).iconTheme.color;
+        for (final MapEntry(key: name, value: glyph)
+            in _quietReaders().entries) {
+          final today = name == 'menu' ? menu : scheme.onSurfaceVariant;
+          check(because: name, _painted(tester, glyph)).equals((today, 1));
+        }
+        const dim = ChecklistColumns.tickedOpacity;
+        check(
+          _painted(tester, _tickedReaders()['ticked words']!),
+        ).equals((scheme.onSurface, dim));
+        check(
+          _painted(tester, _tickedReaders()['ticked box']!),
+        ).equals((scheme.onSurfaceVariant, dim));
+      });
+
+      for (final (kind, colour) in [('coloured', _fog), ('Default', null)]) {
+        testWidgets('on a $kind note in ${brightness.name}, Clear title '
+            'draws the ink the checklist does', (tester) async {
+          final note = _Note(colour: colour, title: 'Groceries');
+          await _pump(tester, note, brightness: brightness);
+          await tester.tap(find.widgetWithText(TextField, 'Groceries'));
+          await tester.pumpAndSettle();
+
+          final scheme = _scheme(tester);
+          final ink = colour == null
+              ? scheme.onSurfaceVariant
+              : scheme.onSurface;
+          check(_painted(tester, _glyphOf('Clear title'))).equals((ink, 1));
+        });
+
+        testWidgets('on a $kind note in ${brightness.name}, the formatting '
+            'strip draws its marks while off, and Close, in that ink', (
+          tester,
+        ) async {
+          await _pumpEveryControlEnabled(tester, colour, brightness);
+          await tester.tap(find.bySemanticsLabel('Formatting'));
+          await tester.pumpAndSettle();
+
+          final scheme = _scheme(tester);
+          final ink = colour == null
+              ? scheme.onSurfaceVariant
+              : scheme.onSurface;
+          for (final name in _stripControls) {
+            check(
+              because: name,
+              _painted(tester, _glyphOf(name)),
+            ).equals((ink, 1));
+          }
+        });
+      }
+
+      testWidgets('on a coloured note in ${brightness.name}, a greyed '
+          "checklist menu keeps the SDK's faded ink", (tester) async {
+        await _pump(
+          tester,
+          _Note(colour: _fog, checklist: true, trashedAt: 1),
+          brightness: brightness,
+        );
+
+        final faded = _scheme(tester).onSurface.withAlpha(_sdkGreyedAlpha);
+        check(
+          _painted(tester, _glyphOf(ChecklistMenu.name)),
+        ).equals((faded, 1));
+      });
+    }
+
+    testWidgets('the row in the hand draws the ink of the row it lifted', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        _Note(colour: _fog, checklist: true),
+        brightness: Brightness.dark,
+      );
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(RowHandle).first),
+      );
+      await gesture.moveBy(const Offset(0, 30));
+      await tester.pump();
+
+      final ink = _scheme(tester).onSurface;
+      for (final (name, icon) in [
+        ('handle', Icons.drag_indicator),
+        ('box', Icons.check_box_outline_blank),
+      ]) {
+        final inHand = find.descendant(
+          of: find.byType(RowInHand),
+          matching: find.byIcon(icon),
+        );
+        check(because: name, _painted(tester, _glyph(inHand))).equals((ink, 1));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+  });
+
   group('the Colour button', () {
     testWidgets("opens the palette with the note's colour ticked", (
       tester,
@@ -346,6 +476,104 @@ Future<void> _pumpEveryControlEnabled(
   await _pump(tester, note, brightness: brightness);
   await tester.tap(find.byType(TextField).last);
   await tester.pumpAndSettle();
+}
+
+/// The editor on a checklist of [colour] with ticked rows, a greyed
+/// parent, a kept copy's line, and the caret in `bread`, so its `X`
+/// shows.
+Future<void> _pumpTickedChecklist(
+  WidgetTester tester,
+  String? colour,
+  Brightness brightness,
+) async {
+  await _pump(
+    tester,
+    _Note(colour: colour, checklist: true, ticked: true),
+    brightness: brightness,
+  );
+  await tester.tap(find.widgetWithText(TextField, 'bread'));
+  await tester.pumpAndSettle();
+}
+
+/// The kept copy's notice [_Note] reads with ticked rows.
+const _notice = CopyNotice(cause: NoticeCause.horizon, noteId: 'other');
+
+/// The formatting strip's controls that draw no fill: the marks, all
+/// off, and Close.
+const _stripControls = [
+  'Bold',
+  'Italic',
+  'Underline',
+  'Clear formatting',
+  'Close formatting',
+];
+
+/// Every quiet reader on [_pumpTickedChecklist]'s checklist but the
+/// ticked row, by what paints it.
+Map<String, Finder> _quietReaders() {
+  Finder inRow(String text, IconData icon) => _glyph(
+    find.descendant(
+      of: find.widgetWithText(ChecklistRowView, text),
+      matching: find.byIcon(icon),
+    ),
+  );
+  Finder inside(Type widget, IconData icon) => _glyph(
+    find.descendant(of: find.byType(widget), matching: find.byIcon(icon)),
+  );
+  return {
+    'box': inRow('milk', Icons.check_box_outline_blank),
+    'handle': inRow('milk', Icons.drag_indicator),
+    'X': inRow('bread', Icons.close),
+    '+': inside(AddListItemRow, Icons.add),
+    'List item': _glyph(find.text(AddListItemRow.label)),
+    'arrow': inside(CheckedSectionHeader, Icons.expand_more),
+    'heading': _glyph(find.text(checkedItemsLabel(2))),
+    'menu': _glyphOf(ChecklistMenu.name),
+    "kept copy's line": _glyph(find.text(copyNoticeLine(_notice.cause))),
+  };
+}
+
+/// The ticked row `coffee`: its words and its box.
+Map<String, Finder> _tickedReaders() => {
+  'ticked words': find.descendant(
+    of: find.widgetWithText(TextField, 'coffee'),
+    matching: find.byType(EditableText),
+  ),
+  'ticked box': _glyph(
+    find.descendant(
+      of: find.widgetWithText(ChecklistRowView, 'coffee'),
+      matching: find.byIcon(Icons.check_box),
+    ),
+  ),
+};
+
+/// The text that draws [widget]: the glyph an `Icon` or a `Text` paints.
+Finder _glyph(Finder widget) =>
+    find.descendant(of: widget, matching: find.byType(RichText));
+
+/// The glyph of the button whose icon is named [name].
+Finder _glyphOf(String name) => _glyph(
+  find
+      .ancestor(
+        of: find.bySemanticsLabel(name),
+        matching: find.byType(IconButton),
+      )
+      .first,
+);
+
+/// What [glyph] is painted in, and how much of it the dims above it
+/// leave: the colour as drawn, whichever style, theme or argument set
+/// it, and never a property the paint could ignore.
+(Color?, double) _painted(WidgetTester tester, Finder glyph) {
+  final ink = switch (tester.widget(glyph)) {
+    EditableText(:final style) => style.color,
+    RichText(:final text) => text.style?.color,
+    final other => throw StateError('$other paints no text'),
+  };
+  final dims = tester.widgetList<Opacity>(
+    find.ancestor(of: glyph, matching: find.byType(Opacity)),
+  );
+  return (ink, dims.fold(1.0, (left, dim) => left * dim.opacity));
 }
 
 Future<void> _openColours(WidgetTester tester) async {
@@ -487,6 +715,8 @@ final class _Note {
     this.labels = const [],
     this.trashedAt,
     this.checklist = false,
+    this.ticked = false,
+    this.title = '',
     this.attachments = const [],
     this.canUndo = false,
     this.canRedo = false,
@@ -508,6 +738,14 @@ final class _Note {
 
   /// Whether the note is read as a checklist of two rows.
   final bool checklist;
+
+  /// Whether that checklist also has `coffee` ticked, `apples` ticked
+  /// under `fruit` — which the checked section heads as a greyed parent
+  /// — and a kept copy's notice.
+  final bool ticked;
+
+  /// The title a note that is not a checklist reads with.
+  final String title;
 
   /// What the note has to undo and redo, as every read and edit says.
   final bool canUndo;
@@ -554,22 +792,38 @@ final class _Note {
       ? Reply.caretAt(at: _heldAt)
       : Reply.refused(failure: Failure.noSuchAnchor(anchorId: anchorId));
 
-  Note _read() => checklist
-      ? checklistOf(
-          [lineSaying('milk'), lineSaying('bread')],
-          unchecked: [rowOf(0), rowOf(1)],
-          trashedAt: trashedAt,
-          colour: colour,
-        )
-      : noteSaying(
-          'milk',
-          labels: labels,
-          trashedAt: trashedAt,
-          attachments: attachments,
-          canUndo: canUndo,
-          canRedo: canRedo,
-          colour: colour,
-        );
+  Note _read() => switch ((checklist, ticked)) {
+    (true, false) => checklistOf(
+      [lineSaying('milk'), lineSaying('bread')],
+      unchecked: [rowOf(0), rowOf(1)],
+      trashedAt: trashedAt,
+      colour: colour,
+    ),
+    (true, true) => noteOfLines(
+      [
+        lineSaying('milk'),
+        lineSaying('bread'),
+        lineSaying('fruit'),
+        lineSaying('apples', checked: true, indented: true),
+        lineSaying('coffee', checked: true),
+      ],
+      showsCheckboxes: true,
+      uncheckedRows: [rowOf(0), rowOf(1), rowOf(2)],
+      checkedRows: [rowOf(2, context: true), rowOf(3, parent: 2), rowOf(4)],
+      copyNotice: _notice,
+      colour: colour,
+    ),
+    (false, _) => noteSaying(
+      'milk',
+      title: title,
+      labels: labels,
+      trashedAt: trashedAt,
+      attachments: attachments,
+      canUndo: canUndo,
+      canRedo: canRedo,
+      colour: colour,
+    ),
+  };
 
   Reply _set(String? sent) {
     colour = stores(sent);

@@ -30,6 +30,7 @@ class CopyNoticeLine extends StatelessWidget {
   const CopyNoticeLine({
     required this.notice,
     required this.onOpenTheNote,
+    this.surface,
     super.key,
   });
 
@@ -38,9 +39,15 @@ class CopyNoticeLine extends StatelessWidget {
   /// Opens the note [CopyNotice.noteId] names; not drawn without one.
   final void Function(String noteId) onOpenTheNote;
 
+  /// The note's colour as the screen paints it, or null on Default. On
+  /// a colour the line draws `onSurface`, the ink the fill is sized
+  /// for; `onSurfaceVariant` falls below 4.5:1 on some.
+  final Color? surface;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colours = theme.colorScheme;
     final noteId = notice.noteId;
     // At a button's height with or without the button, so the body sits
     // as far below the line whichever cause it says.
@@ -52,7 +59,9 @@ class CopyNoticeLine extends StatelessWidget {
             child: Text(
               copyNoticeLine(notice.cause),
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+                color: surface == null
+                    ? colours.onSurfaceVariant
+                    : colours.onSurface,
               ),
             ),
           ),

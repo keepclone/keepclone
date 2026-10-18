@@ -21,6 +21,7 @@ class NoteTitleField extends StatefulWidget {
     required this.onMoveToBody,
     required this.askTitleInsertion,
     required this.onTooLong,
+    this.surface,
     super.key,
   });
 
@@ -30,6 +31,11 @@ class NoteTitleField extends StatefulWidget {
   final VoidCallback onMoveToBody;
   final AskTitleInsertion askTitleInsertion;
   final VoidCallback onTooLong;
+
+  /// The note's colour as the screen paints it, or null on Default. On
+  /// a colour the clear control draws `onSurface`, the ink the fill is
+  /// sized for; the SDK's `onSurfaceVariant` falls below 3:1 on some.
+  final Color? surface;
 
   @override
   State<NoteTitleField> createState() => _NoteTitleFieldState();
@@ -116,6 +122,11 @@ class _NoteTitleFieldState extends State<NoteTitleField> {
           TextFieldTapRegion(
             child: IconButton(
               onPressed: _clear,
+              style: IconButton.styleFrom(
+                foregroundColor: widget.surface == null
+                    ? null
+                    : Theme.of(context).colorScheme.onSurface,
+              ),
               tooltip: 'Clear title',
               icon: const Icon(Icons.close, semanticLabel: 'Clear title'),
             ),

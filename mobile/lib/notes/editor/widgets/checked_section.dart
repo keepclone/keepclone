@@ -17,6 +17,7 @@ class CheckedSectionHeader extends StatelessWidget {
     required this.count,
     required this.folded,
     required this.onToggle,
+    this.surface,
     super.key,
   });
 
@@ -25,10 +26,18 @@ class CheckedSectionHeader extends StatelessWidget {
   final bool folded;
   final VoidCallback onToggle;
 
+  /// The note's colour as the screen paints it, or null on Default. On
+  /// a colour the arrow and the count draw `onSurface`, the ink the fill
+  /// is sized for; `onSurfaceVariant` falls below 4.5:1 on some.
+  final Color? surface;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final quiet = theme.colorScheme.onSurfaceVariant;
+    final colours = theme.colorScheme;
+    final quiet = surface == null
+        ? colours.onSurfaceVariant
+        : colours.onSurface;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,

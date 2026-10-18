@@ -1505,6 +1505,11 @@ pills, circles   surfaceContainerHighest      controlSurfaceOf(fill)
 picture tile     surfaceContainerHighest,     controlSurfaceOf(fill),
  waiting/broken   glyph onSurfaceVariant       glyph onSurface
 label chips      no fill                      no fill
+quiet readers    onSurfaceVariant             onSurface
+ checklist menu   the icon theme's             onSurface
+ greyed           onSurface at 38%             onSurface at 38%
+ticked row       words onSurface, box         onSurface, both at 0.65
+                 onSurfaceVariant, at 0.65
 row in the hand  the scaffold's ground        the fill
 sheets           the app's surface            the app's surface
 ```
@@ -1531,6 +1536,28 @@ it from its `surface` alone, as a foreground colour that applies only
 while enabled, so a greyed control keeps the SDK's faded ink: an
 inactive control owes no contrast (WCAG 1.4.11). Default keeps
 Material's own pair, `onSurfaceVariant` on `surfaceContainerHighest`.
+
+The quiet readers draw that same `onSurface` on a coloured note: the
+box, the handle, the `X`, `+ List item`, the checked section's arrow
+and count, a kept copy's line, the checklist menu, the title's clear
+control, and the formatting strip's marks while off and its Close.
+The fill is sized for `onSurface` and no fainter ink, so
+`onSurfaceVariant` falls short on it: 3.94:1 as text on Fog in dark,
+4.46:1 on Peach in light, and 2.72:1 as an icon on an imported colour
+moved to the bound in light, where text owes 4.5:1 and an icon 3:1.
+Each widget takes the fill as `surface` and picks its ink from it, as
+the pills do; a button takes it as an enabled-only foreground, so the
+checklist menu greyed on a note that refuses edits keeps the SDK's
+faded ink. On Default each keeps its own ink.
+
+A ticked row is the exception. Its words and box stay at
+`ChecklistColumns.tickedOpacity` on every note, over `onSurface` on a
+coloured one: Keep greys a ticked item, and that grey is a chosen
+exception although the words fall to 3.16:1 on Fog in dark, and words
+and box to 2.92:1 on a moved imported colour in light (ADR-0033 r10).
+No dim that stays visible clears 4.5:1 on those, and the fill does not
+move for it. The greyed parent above ticked children keeps Material's
+0.38: it is an inactive copy of a line drawn live above it.
 
 `Colour` opens the palette sheet (`lib/notes/colour/`) over this one
 note with its colour ticked. Each pick is one `SetColour`, sent as it
