@@ -176,8 +176,9 @@ impl Labels {
     /// Creates a label under `id` (a random id the caller minted), and
     /// answers the id that now carries the name. A name matching a trashed
     /// label restores that label instead: from the user's side it is the
-    /// same label coming back. `None` for an empty name or one an active
-    /// label already has.
+    /// same label coming back, and the caller cuts the record's history
+    /// after it, as after a restore. `None` for an empty name or one an
+    /// active label already has.
     pub fn create(
         &mut self,
         id: &str,
@@ -224,6 +225,10 @@ impl Labels {
     }
 
     /// Moves the label `id` resolves to into the trash, if it is active.
+    ///
+    /// The caller cuts the record's history after it, as after a rename,
+    /// so that a rename made at once elsewhere meets it in a rebuild
+    /// ([`Labels::replay`]) rather than in a merge of two whole entries.
     pub fn trash(
         &mut self,
         id: &str,
@@ -236,6 +241,7 @@ impl Labels {
     }
 
     /// Takes the label `id` resolves to out of the trash, if it is there.
+    /// The caller cuts the record's history after it, as after a trash.
     pub fn restore(
         &mut self,
         id: &str,
@@ -332,9 +338,18 @@ impl Labels {
     /// under every key the cut does not hold. A purged id keeps the
     /// purge, and an entry is never removed (ADR-0018), so a key the
     /// device no longer holds is left as the cut has it.
+    ///
+    /// `started_from` holds the entry this device held where it last
+    /// agreed with the cut ([`crate::Rebuild::started_from`]). Where it, this device's entry and the cut's are each
+    /// active or trashed, the name and the state merge one by one: each
+    /// takes this device's value where this device changed it, the cut's
+    /// otherwise ([`merged`]). Anywhere else, and for a key `started_from`
+    /// lacks, this device's whole entry is written, as the merge of an
+    /// adopted record, which has no common version, asks.
     pub fn replay(
         &mut self,
         replayed: &ReplayedEntries,
+        started_from: &ReplayedEntries,
         at: Timestamp,
     ) -> Result<(), DocumentError> {
         // The markers first: a purge this device made beyond the cut has
@@ -346,13 +361,22 @@ impl Labels {
             }
         }
         for (id, value) in replayed {
-            let Some(entry) = value.as_ref().and_then(LabelEntry::decode)
-            else {
+            let Some(own) = value.as_ref().and_then(LabelEntry::decode) else {
                 continue;
+            };
+            let started = started_from.get(id).cloned().flatten();
+            let entry = match started.as_ref().and_then(LabelEntry::decode) {
+                Some(started) => merged(&started, own, self.stored(id)),
+                None => own,
             };
             self.write(id, entry, at)?;
         }
         Ok(())
+    }
+
+    /// The entry the record stores under `id`, purge marker or not.
+    fn stored(&self, id: &str) -> Option<LabelEntry> {
+        LabelEntry::decode(&self.record.get(id)?)
     }
 
     /// Aliases away active labels sharing a name, which two devices
@@ -425,6 +449,50 @@ impl Labels {
 fn active(name: &str) -> LabelEntry {
     LabelEntry::Active {
         name: name.to_owned(),
+    }
+}
+
+/// The entry a rebuild writes back for one label (ADR-0018, "The labels
+/// record"): `own` is this device's, `cut` the cut's, and `started` what
+/// this device held where it last agreed with the cut. Where all three
+/// are active or trashed, the state and the name each take `own`'s value
+/// if this device changed it since `started`, and the cut's otherwise.
+/// So a rename here and a trash there end trashed under the typed name,
+/// and a change this device made survives a cut that left the entry as
+/// this device found it. Anything else is `own`, whole.
+fn merged(
+    started: &LabelEntry,
+    own: LabelEntry,
+    cut: Option<LabelEntry>,
+) -> LabelEntry {
+    let parts = (parts(started), parts(&own), cut.as_ref().and_then(parts));
+    let (Some(started), Some(mine), Some(theirs)) = parts else {
+        return own;
+    };
+    let trashed = if mine.0 != started.0 {
+        mine.0
+    } else {
+        theirs.0
+    };
+    let name = if mine.1 != started.1 {
+        mine.1
+    } else {
+        theirs.1
+    };
+    let name = name.to_owned();
+    if trashed {
+        LabelEntry::Trashed { name }
+    } else {
+        LabelEntry::Active { name }
+    }
+}
+
+/// An active or trashed entry as whether it is trashed and its name.
+fn parts(entry: &LabelEntry) -> Option<(bool, &str)> {
+    match entry {
+        LabelEntry::Active { name } => Some((false, name)),
+        LabelEntry::Trashed { name } => Some((true, name)),
+        LabelEntry::Merged { .. } | LabelEntry::Purged => None,
     }
 }
 

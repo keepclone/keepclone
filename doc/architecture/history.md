@@ -37,9 +37,11 @@ rewritten ([`core/doc/architecture/sync.md`](../../core/doc/architecture/sync.md
 
 **What a checkpoint holds differs by type.** An account record's checkpoint
 carries its history back to the last cut: the maps are small, so all of it
-is kept until a write removes a name — deleting a label for good, renaming
-a label, renaming a device — and the checkpoint that follows such a write
-carries the state alone. A note's is cut at the
+is kept until a write cuts it — one that removes a name (deleting a label
+for good, renaming a label, renaming a device) or one that moves a label
+into or out of the trash ("A removed name leaves the account", below) —
+and the checkpoint that follows such a write carries the state alone. A
+note's is cut at the
 **horizon**, ninety days before its writer's clock, a constant in the core
 rather than a setting: it holds the note's state and every change made
 since the newest point before the horizon, so a delta from a device up to
@@ -92,6 +94,23 @@ cut does not hold: an offline rename survives its device's rebuild, and a
 value another device wrote and this one only read comes out of the rebuild
 as the cut has it. The keys come from the changes, never from comparing
 the two states.
+
+**A label written back merges its name and state one by one.** Beside
+this device's own value, the rebuild hands the labels record the value
+this device held where it last agreed with the cut. Where both sides
+changed one label, the state takes this device's value if this device
+changed it, the cut's otherwise, and the name does the same: a rename
+here against a trash there ends trashed under the typed name
+([ADR-0018](../adr/0018-records-on-the-wire.md), "The labels record").
+The settings and devices records write their own values back whole.
+
+**A trash and a restore cut although they remove no name.** So do a
+create that brings a trashed label back. The cut is what makes two
+changes of one label meet in the rebuild above, in either sync order; as
+deltas they would meet in the map's own merge, which keeps one whole
+entry and lets a peer id choose it
+([ADR-0040](../adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
+r14). Each one costs every other device a rebuild and one more pass.
 
 The name is out of the device's own files on the same schedule: the
 database as the cut is written, the log at the end of the pass that

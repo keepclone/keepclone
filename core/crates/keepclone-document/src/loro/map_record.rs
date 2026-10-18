@@ -30,6 +30,12 @@ pub type ReplayedEntries = BTreeMap<String, Option<MapValue>>;
 pub struct Rebuild {
     pub record: MapRecord,
     pub replayed: ReplayedEntries,
+    /// For every key in `replayed`, the value this device held at the
+    /// newest version it shares with the cut, `None` where it held none
+    /// there. It is what tells a value the cut changed from one the cut
+    /// only carries as this device found it: a view that merges a key's
+    /// parts one by one needs it, the others ignore it.
+    pub started_from: ReplayedEntries,
 }
 
 /// A record that is a map of string keys to scalars, merged per key: the
@@ -141,33 +147,69 @@ impl MapRecord {
     /// never from comparing the two states: a key another device wrote
     /// and this one only read has no change here, so the cut's value for
     /// it stands instead of being written back over.
+    ///
+    /// Beside each such value it answers the one this record held where
+    /// it last agreed with the cut ([`Rebuild::started_from`]).
     pub fn rebuild(&self, cut: &[u8]) -> Result<Rebuild, DocumentError> {
         let record = Self::from_checkpoint(self.doc.peer_id(), cut)?;
-        let replayed = self
-            .keys_beyond(&record.doc.oplog_vv())
-            .into_iter()
-            .map(|key| {
-                let value = self.get(&key);
-                (key, value)
-            })
-            .collect();
-        Ok(Rebuild { record, replayed })
+        let shared = self.shared_version(&record.doc.oplog_vv());
+        let keys = self.keys_beyond(&shared);
+        let replayed = keys.iter().map(|key| (key.clone(), self.get(key)));
+        let started_from = self.values_at(&shared, &keys)?;
+        Ok(Rebuild {
+            record,
+            replayed: replayed.collect(),
+            started_from,
+        })
     }
 
-    /// The keys touched by the changes this record holds that `held` does
-    /// not include, read from the changes themselves.
-    fn keys_beyond(&self, held: &VersionVector) -> BTreeSet<String> {
+    /// The newest version this record shares with `held`, read per peer
+    /// between this record's own root and its tip: it holds neither what
+    /// its own cut dropped nor anything past its tip.
+    fn shared_version(&self, held: &VersionVector) -> VersionVector {
         let ours = self.doc.oplog_vv();
         let start = self.doc.shallow_since_vv().to_vv();
-        let mut from = VersionVector::new();
+        let mut shared = VersionVector::new();
         for (peer, end) in ours.iter() {
-            // This record holds neither what its own cut dropped nor
-            // anything past its tip, so `held` is read between the two.
             let floor = start.get(peer).copied().unwrap_or(0);
             let counter = held.get(peer).copied().unwrap_or(0);
-            from.insert(*peer, counter.clamp(floor, *end));
+            shared.insert(*peer, counter.clamp(floor, *end));
         }
-        let updates = self.doc.export_json_updates(&from, &ours);
+        shared
+    }
+
+    /// What each of `keys` held at `version`, a version between this
+    /// record's root and its tip; `None` for a key with no value there.
+    ///
+    /// Read from a copy checked out at that version, never from
+    /// `fork_at`: Loro does not fork a shallow document at a version
+    /// ("Not implemented: fork_at on shallow docs"), and nearly every
+    /// labels record is one, since a rename cuts it. A checkout reaches
+    /// any version from the root on, the root itself included.
+    fn values_at(
+        &self,
+        version: &VersionVector,
+        keys: &BTreeSet<String>,
+    ) -> Result<ReplayedEntries, DocumentError> {
+        if keys.is_empty() {
+            return Ok(ReplayedEntries::new());
+        }
+        let then = Self {
+            doc: self.doc.fork(),
+        };
+        let frontiers = then.doc.vv_to_frontiers(version);
+        then.doc.checkout(&frontiers).map_err(refused)?;
+        Ok(keys
+            .iter()
+            .map(|key| (key.clone(), then.get(key)))
+            .collect())
+    }
+
+    /// The keys touched by the changes this record holds beyond `from`,
+    /// read from the changes themselves.
+    fn keys_beyond(&self, from: &VersionVector) -> BTreeSet<String> {
+        let ours = self.doc.oplog_vv();
+        let updates = self.doc.export_json_updates(from, &ours);
         updates
             .changes
             .iter()

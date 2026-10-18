@@ -7,10 +7,10 @@ status: accepted
 built: partial
 built_note: >-
   the history view is not built (F089); every record's rows, the
-  checkpoint policy, the horizon and its fork, and the cut a write that
-  removes a name makes, are, in the core
+  checkpoint policy, the horizon and its fork, and the cuts of an
+  account record's history, are, in the core
 decided: 2026-09-16
-revised: [2026-09-17, 2026-09-21, 2026-09-26]
+revised: [2026-09-17, 2026-09-21, 2026-09-26, 2026-10-18]
 rationale:
   - id: r1
     kind: logical
@@ -101,6 +101,16 @@ rationale:
       the changes the cut does not hold. A device further behind loses
       the edit it never had replayed, which is the same trade the horizon
       makes for a note.
+  - id: r14
+    kind: logical
+    claim: >-
+      A label's trash, its restore and a create that brings it back out
+      of the trash cut the labels record too, though they remove no name.
+      Then every race between two of a rename, a trash and a restore
+      meets in a rebuild, in either sync order, where ADR-0018 merges the
+      label's name and state one by one; as a delta, a restore against a
+      rename meets it in the map's merge, which keeps one whole entry and
+      lets a peer id choose it.
 alternatives:
   - name: Full CRDT state on every push, nothing on the server changes
     rejected_because: >-
@@ -298,12 +308,28 @@ devices, given by the document, so there is one wire shape, one engine and
 one set of tests (r11). What a record is travels as `type` in a header
 sealed in front of the document's bytes, so `kind` says only checkpoint or
 delta. An account record is tiny, so its checkpoint carries its history
-rather than a horizon's worth of it — until a write removes a name.
-Deleting a label for good, renaming a label and renaming a device cut the
-record: the checkpoint that follows carries the state alone, its push is
-marked `cuts_history` so the server keeps it as that record's only
+rather than a horizon's worth of it — until a write cuts it. The
+checkpoint that follows a cutting write carries the state alone, its push
+is marked `cuts_history` so the server keeps it as that record's only
 checkpoint, and every device rebuilds the record from it, replaying the
 changes the cut does not hold. The horizon stays a note's.
+
+Two reasons make a write cut:
+
+```yaml
+removes a name (r13):
+  - deleting a label for good
+  - renaming a label
+  - renaming a device
+meets a rename in a rebuild (r14):
+  - moving a label to the trash
+  - taking a label out of the trash
+  - creating a name a label in the trash has, which brings it back
+```
+
+A cut costs each other device one rebuild and one more pass. A label set
+is a handful of entries, so the second list is cheap; a create of a new
+label, and every other write, still goes as a delta.
 
 ## Cost accepted
 
@@ -362,6 +388,17 @@ may read, and on [ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md),
 without whose document there is nothing to export a delta from.
 
 ## Revisions
+
+- **2026-10-18** — A trash, a restore and a create that brings a trashed
+  label back cut the labels record (`B235`, r14), though they remove no
+  name: the outcome the maintainer chose for a label renamed on one
+  device and trashed on another (`RFC016`, `RFC024`;
+  [ADR-0018](0018-records-on-the-wire.md) r6) is reached only where the
+  two changes meet in a rebuild, and a write that cuts is what makes the
+  device that syncs later rebuild. The rebuild hands the record's view
+  the value it started from beside its own, so the labels merge their
+  name and state one by one. "Every record is a document" lists the
+  writes that cut and the reason for each.
 
 - **2026-09-26** — Where a waiting delta waits (r7, re-derived). A
   document keeps a waiting import only while it is in memory: what a

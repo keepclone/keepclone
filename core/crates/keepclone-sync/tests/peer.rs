@@ -339,7 +339,7 @@ fn early_delta(
 fn remove_a_name(device: &mut Device, record_id: &str, record: &MapRecord) {
     device
         .engine
-        .write_records_removing_a_name(
+        .write_records_cutting(
             &[(record_id, Edited::Settings(record))],
             &[record_id],
         )

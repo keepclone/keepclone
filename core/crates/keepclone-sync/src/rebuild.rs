@@ -1,6 +1,6 @@
 //! An account record rebuilt on a cut (ADR-0040): a checkpoint whose
 //! history starts somewhere this device's does not, because the write
-//! that sealed it removed a name and cut everything behind it.
+//! that sealed it cut everything behind it.
 //!
 //! Merging such a checkpoint would leave this device holding the very
 //! changes the cut exists to drop, so the record is built again from the

@@ -40,9 +40,10 @@ checkpoints:   the first row a record's log holds, then whenever the
                note's is cut at the horizon, an account record's keeps
                its history back to the last cut
 cuts:          a write that removes a name — a label deleted for good, a
-               label renamed, a device renamed — leaves its record owing
-               a cut; the checkpoint that follows carries the state alone
-               and its push says cuts_history
+               label renamed, a device renamed — and a label's trash,
+               restore or create that brings it back leave their record
+               owing a cut; the checkpoint that follows carries the state
+               alone and its push says cuts_history
 pass:          quarantine retry, blob deletes, record deletes, pull, the
                fetch a fork owes, adopt and republish, seal, gate, push,
                echo, compaction
@@ -1566,13 +1567,19 @@ whose positions are all within the log has no evidence: devices that
 joined after the restore wrote past them first. Pictures added after the
 backup are not uploaded again (B231).
 
-## A write that removes a name cuts its record's history
+## A write that cuts its record's history
 
-`purge_label`, `rename_label` and `rename_device` go through
-`write_records_removing_a_name`, which marks every record its edit
+`purge_label`, `rename_label`, `rename_device`, `trash_label`,
+`restore_label`, and `create_label` when it brings a trashed label back,
+go through `write_records_cutting`, which marks every record its edit
 actually changed `cut_due` in the transaction that stores the edit — a
 column on `sync_records`, so a crash between the write and the next pass
 still owes the cut, and a rename to the name already in force owes none.
+The first three remove a name, which a CRDT cannot drop from a history.
+The other three remove none: they cut so that a rename made at once on
+another device meets them in the rebuild below, where a label's name and
+state merge one by one, rather than in the map's merge of two whole
+entries (ADR-0040 r14).
 
 ```text
 SD  a label deleted for good, and what every other device does
@@ -1609,8 +1616,18 @@ device's peer, and this device's own value is written back — through the
 record's view, so its rules hold — for every key whose changes the cut
 does not hold. The keys come from the changes, never from comparing the
 two states: a value another device wrote and this one only read has no
-change here, so the cut's value for it stands. The record owes a cut of
-its own exactly when that replay wrote, and is due now so this pass sends
+change here, so the cut's value for it stands. Beside each value the
+rebuild hands the view the one this device held at the newest version it
+shares with the cut (`Rebuild::started_from`), and `records::replay`
+passes it to the labels' view alone: a label changed on both sides takes
+its state from the side that changed the state and its name from the
+side that changed the name (`Labels::replay`), so a rename here and a
+trash in the cut write `trashed:<typed name>`, an entry neither device
+wrote. The adopted-record merge below has no common version and passes
+none.
+
+The record owes a cut of its own exactly when that replay wrote — a
+combined label entry always does — and is due now so this pass sends
 it; a replay that wrote nothing leaves the rebuilt record byte-identical
 to the cut, and a cut owed then would make every other device rebuild on
 a checkpoint saying nothing new, for ever.
@@ -1663,7 +1680,8 @@ name**: after the same pull, two active labels whose names fold equal
 (case, and `ß` as `ss`) are collapsed onto the lowest id, the other
 written `merged:<id>`, by whichever device reads them first — and before
 that, a name found under a purged id is written back to `purged`, one more
-write that removes a name and so one more cut.
+write that removes a name and so one more cut. The losing record's
+entries are replayed whole: two records share no version to start from.
 
 ## An unreadable settings record is set aside and fetched again
 

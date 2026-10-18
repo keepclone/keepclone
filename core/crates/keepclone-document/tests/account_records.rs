@@ -554,9 +554,7 @@ fn a_rebuild_keeps_a_rename_made_before_the_cut_and_undoes_no_other() {
     laptop.rename("l2", "House", AT).unwrap();
     let cut = laptop.into_record().cut().unwrap();
 
-    let rebuild = phone.record().rebuild(&cut).unwrap();
-    let mut rebuilt = Labels::over(rebuild.record);
-    rebuilt.replay(&rebuild.replayed, AT).unwrap();
+    let rebuilt = rebuilt_labels(&phone, &cut);
 
     assert_eq!(rebuilt.resolve("l1"), Some(("l1".into(), active("Office"))));
     assert_eq!(rebuilt.resolve("l2"), Some(("l2".into(), active("House"))));
@@ -572,9 +570,7 @@ fn a_purge_made_before_the_cut_survives_the_rebuild() {
     laptop.rename("l2", "House", AT).unwrap();
     let cut = laptop.into_record().cut().unwrap();
 
-    let rebuild = phone.record().rebuild(&cut).unwrap();
-    let mut rebuilt = Labels::over(rebuild.record);
-    rebuilt.replay(&rebuild.replayed, AT).unwrap();
+    let rebuilt = rebuilt_labels(&phone, &cut);
 
     assert_eq!(rebuilt.entry("l1"), Some(LabelEntry::Purged));
     assert_eq!(rebuilt.resolve("l2"), Some(("l2".into(), active("House"))));
@@ -617,4 +613,175 @@ fn a_rebuilt_devices_record_keeps_a_name_written_before_the_cut() {
 
     assert_eq!(rebuilt.name("d1").as_deref(), Some("Laptop"));
     assert_eq!(rebuilt.name("d2").as_deref(), Some("Phone"));
+}
+
+// ---- a label's name and state merge one by one on a rebuild -------------
+
+/// What `ours` reads once rebuilt on `cut` and replayed, as a pass does.
+fn rebuilt_labels(ours: &Labels, cut: &[u8]) -> Labels {
+    let rebuild = ours.record().rebuild(cut).unwrap();
+    let mut rebuilt = Labels::over(rebuild.record);
+    let (replayed, started_from) = (&rebuild.replayed, &rebuild.started_from);
+    rebuilt.replay(replayed, started_from, AT).unwrap();
+    rebuilt
+}
+
+/// What `ours` reads once rebuilt on the cut `theirs` makes.
+fn rebuilt_on(ours: &Labels, theirs: Labels) -> Labels {
+    let cut = theirs.into_record().cut().unwrap();
+    rebuilt_labels(ours, &cut)
+}
+
+/// Two devices holding "errands" (l1) and "home" (l2), the phone having
+/// opened the record from the laptop's cut: the shape nearly every
+/// labels record has, since one rename cuts it.
+fn errands_and_home_after_a_cut(peers: (u64, u64)) -> (Labels, Labels) {
+    let mut laptop = Labels::over(MapRecord::new(peers.0));
+    laptop.create("l1", "errands", AT).unwrap();
+    laptop.create("l2", "home", AT).unwrap();
+    let mut record = laptop.into_record();
+    let cut = record.cut().unwrap();
+    let phone = MapRecord::from_checkpoint(peers.1, &cut).unwrap();
+    (Labels::over(record), Labels::over(phone))
+}
+
+/// As [`errands_and_home_after_a_cut`], with "errands" in the trash on
+/// both devices.
+fn errands_trashed_on_both(peers: (u64, u64)) -> (Labels, Labels) {
+    let (mut laptop, phone) = errands_and_home_after_a_cut(peers);
+    laptop.trash("l1", AT).unwrap();
+    exchange_labels(laptop, phone)
+}
+
+fn trashed(name: &str) -> LabelEntry {
+    LabelEntry::Trashed {
+        name: name.to_owned(),
+    }
+}
+
+#[test]
+fn a_rename_against_a_trash_ends_trashed_under_the_typed_name_either_way() {
+    for peers in PEER_ORDERS {
+        let (mut laptop, mut phone) = errands_and_home_after_a_cut(peers);
+        phone.rename("l1", "chores", AT).unwrap();
+        laptop.trash("l1", AT).unwrap();
+
+        let renamed_here = rebuilt_on(&phone, laptop);
+
+        let (mut laptop, mut phone) = errands_and_home_after_a_cut(peers);
+        phone.trash("l1", AT).unwrap();
+        laptop.rename("l1", "chores", AT).unwrap();
+
+        let trashed_here = rebuilt_on(&phone, laptop);
+
+        let chores = Some(trashed("chores"));
+        assert_eq!(renamed_here.entry("l1"), chores, "{peers:?}");
+        assert_eq!(trashed_here.entry("l1"), chores, "{peers:?}");
+    }
+}
+
+#[test]
+fn a_rename_then_a_trash_made_here_survives_a_cut_of_another_label() {
+    for peers in PEER_ORDERS {
+        let (mut laptop, mut phone) = errands_and_home_after_a_cut(peers);
+        phone.rename("l1", "chores", AT).unwrap();
+        phone.trash("l1", AT).unwrap();
+        laptop.rename("l2", "house", AT).unwrap();
+
+        let rebuilt = rebuilt_on(&phone, laptop);
+
+        assert_eq!(rebuilt.entry("l1"), Some(trashed("chores")), "{peers:?}");
+        assert_eq!(rebuilt.entry("l2"), Some(active("house")), "{peers:?}");
+    }
+}
+
+#[test]
+fn a_restore_made_here_survives_a_cut_of_another_label() {
+    for peers in PEER_ORDERS {
+        let (mut laptop, mut phone) = errands_trashed_on_both(peers);
+        phone.restore("l1", AT).unwrap();
+        laptop.rename("l2", "house", AT).unwrap();
+
+        let rebuilt = rebuilt_on(&phone, laptop);
+
+        assert_eq!(rebuilt.entry("l1"), Some(active("errands")), "{peers:?}");
+        assert_eq!(rebuilt.entry("l2"), Some(active("house")), "{peers:?}");
+    }
+}
+
+#[test]
+fn a_trash_and_a_restore_here_against_a_trash_in_the_cut_end_trashed() {
+    for peers in PEER_ORDERS {
+        let (mut laptop, mut phone) = errands_and_home_after_a_cut(peers);
+        phone.trash("l1", AT).unwrap();
+        phone.restore("l1", AT).unwrap();
+        laptop.trash("l1", AT).unwrap();
+
+        let rebuilt = rebuilt_on(&phone, laptop);
+
+        assert_eq!(rebuilt.entry("l1"), Some(trashed("errands")), "{peers:?}");
+    }
+}
+
+#[test]
+fn a_restore_here_against_a_rename_in_the_cut_ends_active_under_the_name() {
+    for peers in PEER_ORDERS {
+        let (mut laptop, mut phone) = errands_trashed_on_both(peers);
+        phone.restore("l1", AT).unwrap();
+        laptop.rename("l1", "tasks", AT).unwrap();
+
+        let rebuilt = rebuilt_on(&phone, laptop);
+
+        assert_eq!(rebuilt.entry("l1"), Some(active("tasks")), "{peers:?}");
+    }
+}
+
+#[test]
+fn a_rename_against_a_rename_ends_on_the_rebuilding_devices_name() {
+    for peers in PEER_ORDERS {
+        let (mut laptop, mut phone) = errands_and_home_after_a_cut(peers);
+        phone.rename("l1", "chores", AT).unwrap();
+        laptop.rename("l1", "tasks", AT).unwrap();
+
+        let rebuilt = rebuilt_on(&phone, laptop);
+
+        assert_eq!(rebuilt.entry("l1"), Some(active("chores")), "{peers:?}");
+    }
+}
+
+#[test]
+fn a_purged_label_stays_purged_when_a_rename_and_trash_is_replayed() {
+    for peers in PEER_ORDERS {
+        let (mut laptop, mut phone) = errands_and_home_after_a_cut(peers);
+        phone.rename("l1", "chores", AT).unwrap();
+        phone.trash("l1", AT).unwrap();
+        laptop.purge("l1", AT).unwrap();
+
+        let rebuilt = rebuilt_on(&phone, laptop);
+
+        assert_eq!(rebuilt.entry("l1"), Some(LabelEntry::Purged), "{peers:?}");
+        let stored = rebuilt.into_record().get("l1");
+        assert_eq!(stored, Some(MapValue::Text("purged".into())));
+    }
+}
+
+/// The merge of an adopted record replays the losing record's entries
+/// with nothing to start from, since no version is common to two
+/// records: each entry is written whole, as the losing record holds it.
+#[test]
+fn a_replay_with_nothing_started_from_writes_each_entry_whole() {
+    let mut adopted = Labels::over(MapRecord::new(DEVICE));
+    adopted.create("l1", "chores", AT).unwrap();
+    adopted.create("l2", "home", AT).unwrap();
+    adopted.trash("l2", AT).unwrap();
+    let text = |value: &str| Some(MapValue::Text(value.to_owned()));
+    let losing = BTreeMap::from([
+        ("l1".to_owned(), text("trashed:errands")),
+        ("l2".to_owned(), text("active:house")),
+    ]);
+
+    adopted.replay(&losing, &BTreeMap::new(), AT).unwrap();
+
+    assert_eq!(adopted.entry("l1"), Some(trashed("errands")));
+    assert_eq!(adopted.entry("l2"), Some(active("house")));
 }

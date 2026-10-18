@@ -72,7 +72,9 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Creates a label, or restores a trashed one of that name, and
     /// answers its id; `None` for an empty name or an active one's. The
     /// first label of the account creates the labels record and points
-    /// the settings at it in the same write.
+    /// the settings at it in the same write. A restore cuts the labels
+    /// record's history, as [`Account::restore_label`] does; a new label
+    /// does not.
     pub fn create_label(
         &mut self,
         name: &str,
@@ -82,11 +84,19 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         let (settings, labels_id) = self.adopted_labels_record()?;
         let mut labels = Labels::over(self.map_or_empty(&labels_id)?);
         let created = labels.create(&label_id, name, now)?;
+        // An answer other than the minted id is a trashed label of that
+        // name, brought back.
+        let restored = created.as_ref().is_some_and(|id| *id != label_id);
+        let cutting: &[&str] =
+            if restored { &[labels_id.as_str()] } else { &[] };
         let settings_id = self.settings_id().to_owned();
-        self.engine.write_records(&[
-            (&settings_id, Edited::Settings(settings.record())),
-            (&labels_id, Edited::Labels(labels.record())),
-        ])?;
+        self.engine.write_records_cutting(
+            &[
+                (&settings_id, Edited::Settings(settings.record())),
+                (&labels_id, Edited::Labels(labels.record())),
+            ],
+            cutting,
+        )?;
         Ok(created)
     }
 
@@ -100,28 +110,26 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         name: &str,
     ) -> Result<bool, AccountError> {
         let now = self.seconds();
-        self.edit_labels(Write::RemovesAName, |labels| {
-            labels.rename(label_id, name, now)
-        })
+        self.cut_labels(|labels| labels.rename(label_id, name, now))
     }
 
     /// Trashing keeps the name on purpose: it is reversible, and a
-    /// restore brings the label back under it.
+    /// restore brings the label back under it. It cuts the record's
+    /// history all the same, so a rename made at once on another device
+    /// ends trashed under the typed name (ADR-0018).
     pub fn trash_label(&mut self, label_id: &str) -> Result<(), AccountError> {
         let now = self.seconds();
-        self.edit_labels(Write::KeepsEveryName, |labels| {
-            labels.trash(label_id, now)
-        })
+        self.cut_labels(|labels| labels.trash(label_id, now))
     }
 
+    /// Takes a label out of the trash. It cuts the record's history, as a
+    /// trash does.
     pub fn restore_label(
         &mut self,
         label_id: &str,
     ) -> Result<(), AccountError> {
         let now = self.seconds();
-        self.edit_labels(Write::KeepsEveryName, |labels| {
-            labels.restore(label_id, now)
-        })
+        self.cut_labels(|labels| labels.restore(label_id, now))
     }
 
     /// Purges a label from the label trash, and takes it and its aliases
@@ -290,7 +298,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         let mut devices = Devices::over(self.map_or_empty(&devices_id)?);
         devices.rename(device_id, name, now)?;
         let settings_id = self.settings_id().to_owned();
-        Ok(self.engine.write_records_removing_a_name(
+        Ok(self.engine.write_records_cutting(
             &[
                 (&settings_id, Edited::Settings(settings.record())),
                 (&devices_id, Edited::Devices(devices.record())),
@@ -346,11 +354,12 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     }
 
     /// Applies `edit` to the labels record the settings point at and
-    /// stores it; nothing when there is none. A write that takes a name
-    /// out of the record cuts its history.
-    fn edit_labels<T: Default>(
+    /// stores it, marked as owing a cut of its history when the edit
+    /// changed it; nothing when there is none. Every edit made through
+    /// here is one that cuts
+    /// ([`keepclone_sync::SyncEngine::write_records_cutting`] says why).
+    fn cut_labels<T: Default>(
         &mut self,
-        write: Write,
         edit: impl FnOnce(
             &mut Labels,
         ) -> Result<T, keepclone_document::DocumentError>,
@@ -360,11 +369,8 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         };
         let answer = edit(&mut labels)?;
         let edits = [(labels_id.as_str(), Edited::Labels(labels.record()))];
-        let cutting: &[&str] = match write {
-            Write::RemovesAName => &[labels_id.as_str()],
-            Write::KeepsEveryName => &[],
-        };
-        self.engine.write_records_removing_a_name(&edits, cutting)?;
+        let cutting = [labels_id.as_str()];
+        self.engine.write_records_cutting(&edits, &cutting)?;
         Ok(answer)
     }
 
@@ -532,15 +538,6 @@ fn sweep(
 fn purged_ids(labels: &Labels) -> BTreeSet<String> {
     let known = labels.entries().into_keys().collect();
     labels.purged_among(&known)
-}
-
-/// Whether a write takes a name out of the record it writes. One that
-/// does cuts the record's history, so the name is in no row the account
-/// keeps ([`keepclone_sync::SyncEngine::write_records_removing_a_name`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Write {
-    RemovesAName,
-    KeepsEveryName,
 }
 
 fn random_id() -> Result<String, AccountError> {

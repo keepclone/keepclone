@@ -84,7 +84,8 @@ pub struct RecordRow {
     /// the live settings record, its stored bytes do not decode and the
     /// fetch replaces them (`fetch.rs`, `set_aside_unreadable_settings`).
     pub refetch_due: bool,
-    /// A write removed a name from this account record: the next
+    /// A write that cuts changed this account record
+    /// ([`crate::SyncEngine::write_records_cutting`]): the next
     /// checkpoint it seals carries the state with nothing behind it, and
     /// its push takes the older rows off the server.
     pub cut_due: bool,
@@ -267,8 +268,8 @@ pub fn record_ids_to_compact(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Every account record owing a cut, in id order: a write removed a name
-/// from it and no checkpoint has carried the cut to the server yet.
+/// Every account record owing a cut, in id order: a write that cuts
+/// changed it and no checkpoint has carried the cut to the server yet.
 pub fn records_cutting(db: &Connection) -> Result<Vec<RecordRow>, SyncError> {
     let sql = format!(
         "SELECT {RECORD_COLUMNS} FROM sync_records WHERE cut_due = 1 \

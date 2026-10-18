@@ -5,22 +5,25 @@
 //! whether a pass that moved the list told the shell (ADR-0018, "The
 //! labels record" and "Deleting a label").
 //!
-//! Four races, each run with either device syncing first and with
-//! either device writing as the lower peer:
+//! Each race runs with either device syncing first and with either
+//! device writing as the lower peer:
 //!
-//! - a rename against a rename: both read one of the two typed names;
-//! - a rename against a trash: both read one of the two whole entries,
-//!   never the new name trashed or the old one active;
+//! - a rename against a rename: both read one of the two typed names,
+//!   the one the device that syncs later typed;
+//! - a rename against a trash: both read the label trashed under the
+//!   typed name, and a restore brings that name back (ADR-0018);
+//! - a restore, by its button or by creating the name, against a
+//!   rename: both read the label active under the typed name;
 //! - a rename against a delete for good: the delete wins, the note
 //!   loses the label, and the one checkpoint the account keeps spells
 //!   neither name;
 //! - a trash against a note gaining the label: the note keeps it, so a
 //!   restore brings its chip back on both devices.
 //!
-//! Which side wins the first two is not pinned: no decision names a
-//! winner. The outcome follows from which device syncs first, who then
-//! rebuilds on whose cut (ADR-0040), and in one order of a rename
-//! against a trash from the peer numbers.
+//! The peer numbers decide none of them. A rename, a trash and a
+//! restore each cut the labels record, so the device that syncs later
+//! rebuilds on the other's cut, and the rebuild merges the label's name
+//! and state one by one against the entry it started from (ADR-0040).
 //!
 //! The races already pinned elsewhere are not proved again here:
 //!
@@ -51,7 +54,7 @@ use keepclone_core::application::{
 use two_devices::{
     CADENCE, Shell, TwoDevices, a_database_file, cards, create_label,
     create_note, labels, labels_events, labels_rows, open_view, pass,
-    record_outcome, send, sync_as,
+    record_outcome, send, sync, sync_as,
 };
 
 /// Which device syncs first, and which peer each device writes as: a
@@ -327,7 +330,7 @@ fn a_label_renamed_on_two_devices_at_once_reads_one_typed_name_on_both() {
 }
 
 #[test]
-fn a_rename_and_a_trash_of_one_label_at_once_end_on_one_whole_entry() {
+fn a_rename_and_a_trash_of_one_label_at_once_end_trashed_as_typed() {
     for case in CASES {
         let mut race = Race::new(case, true);
         rename(&mut race.laptop, &race.label_id, "chores");
@@ -340,11 +343,87 @@ fn a_rename_and_a_trash_of_one_label_at_once_end_on_one_whole_entry() {
         race.settle();
 
         let list = race.agreed_list();
-        assert!(
-            list == laptop_wrote || list == phone_wrote,
-            "{case:?}: a name of one with the state of the other: {list:?}"
-        );
+        let chores = trashed(&race.label_id, "chores");
+        assert_eq!(list, [chores], "{case:?}: the trash, as typed");
         race.assert_told_where_it_lost(&laptop_wrote, &phone_wrote, &list);
+        restore_on_the_first(&mut race);
+        race.settle();
+        let list = race.agreed_list();
+        let chores = active(&race.label_id, "chores");
+        assert_eq!(list, [chores], "{case:?}: the restore");
+    }
+}
+
+/// The phone trashes the label and syncs alone, then takes it back out
+/// of the trash by `bring_back` and syncs alone again, while the laptop
+/// renamed it without syncing.
+fn trashed_and_brought_back_while_renamed(
+    race: &mut Race,
+    bring_back: fn(&mut Shell, &str),
+) {
+    rename(&mut race.laptop, &race.label_id, "chores");
+    trash(&mut race.phone, &race.label_id);
+    race.account.clock.advance(CADENCE);
+    sync(&mut race.phone);
+    bring_back(&mut race.phone, &race.label_id);
+    race.account.clock.advance(CADENCE);
+    sync(&mut race.phone);
+    let errands = active(&race.label_id, "errands");
+    assert_eq!(labels(&mut race.phone), [errands], "{:?}", race.case);
+}
+
+/// A create of the trashed label's name, which brings it back.
+fn create_its_name(shell: &mut Shell, label_id: &str) {
+    assert_eq!(create_label(shell, "errands"), label_id);
+}
+
+#[test]
+fn a_label_restored_while_another_device_renamed_it_ends_active_as_typed() {
+    let bring_backs: [fn(&mut Shell, &str); 2] = [restore, create_its_name];
+    for case in CASES {
+        for bring_back in bring_backs {
+            let mut race = Race::new(case, true);
+            trashed_and_brought_back_while_renamed(&mut race, bring_back);
+            let laptop_wrote = [active(&race.label_id, "chores")];
+            let phone_wrote = [active(&race.label_id, "errands")];
+
+            race.settle();
+
+            let list = race.agreed_list();
+            assert_eq!(list, laptop_wrote, "{case:?}: the typed name");
+            race.assert_told_where_it_lost(&laptop_wrote, &phone_wrote, &list);
+        }
+    }
+}
+
+/// The kind of every row the server holds of the labels record, oldest
+/// first.
+fn labels_kinds(race: &Race) -> Vec<Option<String>> {
+    let note_ids = std::slice::from_ref(&race.note_id);
+    let rows = labels_rows(&race.account, note_ids);
+    rows.into_iter().map(|row| row.kind).collect()
+}
+
+/// A cut leaves its checkpoint as the record's only row; a write that
+/// does not cut adds a delta after what is there.
+#[test]
+fn a_create_cuts_the_labels_record_only_when_it_brings_a_label_back() {
+    let checkpoint = || Some("checkpoint".to_owned());
+    for case in CASES {
+        let mut race = Race::new(case, false);
+        let home = create_label(&mut race.laptop, "home");
+        race.settle();
+        let new_label = labels_kinds(&race);
+        trash(&mut race.laptop, &home);
+        race.settle();
+        let trashed = labels_kinds(&race);
+
+        assert_eq!(create_label(&mut race.laptop, "home"), home);
+        race.settle();
+
+        assert_eq!(new_label.last(), Some(&Some("delta".to_owned())));
+        assert_eq!(trashed, [checkpoint()], "{case:?}: the trash");
+        assert_eq!(labels_kinds(&race), [checkpoint()], "{case:?}");
     }
 }
 

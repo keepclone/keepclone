@@ -11,7 +11,7 @@ built_note: >-
   Android shell syncs through the core (F100), the browser's shell is
   not built (F099)
 decided: 2026-08-01
-revised: [2026-09-16, 2026-09-17, 2026-09-23, 2026-10-07]
+revised: [2026-09-16, 2026-09-17, 2026-09-23, 2026-10-07, 2026-10-18]
 rationale:
   - id: r1
     kind: logical
@@ -48,6 +48,24 @@ rationale:
       per entry, because two devices creating labels concurrently produce
       different ids and both must survive — which a single
       last-write-wins blob would clobber.
+  - id: r6
+    kind: preference
+    owner: user
+    claim: >-
+      A label renamed on one device and moved to the trash on another
+      before either syncs ends in the trash under the typed name on both.
+      Every race between two of a rename, a trash and a restore keeps each
+      action the person took, and whether the label ends active or
+      trashed depends neither on the sync order nor on a peer number;
+      which of two typed names survives follows the later sync.
+  - id: r7
+    kind: logical
+    claim: >-
+      That outcome needs three entries where a rebuild meets a label: this
+      device's own, the cut's, and the one this device started from. With
+      two, a rename here against a trash there and a rename-then-trash
+      here against a cut that left the label as it was look the same, and
+      need opposite names.
 alternatives:
   - name: Semantic tables per kind
     rejected_because: >-
@@ -73,6 +91,17 @@ alternatives:
       It would inject changes the user did not make into retained
       history, and alias resolution is mandatory regardless — so it only
       buys fewer map lookups.
+  - name: A rebuild that merges a label from its own entry and the cut's alone
+    rejected_because: >-
+      It cannot tell a change the cut made at once from a cut that holds
+      the label as this device found it, so it undoes a device's own
+      rename-then-delete, or its own restore, whenever another device
+      cuts the record for any reason.
+  - name: The typed name kept in the trash for a rename against a trash only
+    rejected_because: >-
+      A restore against a rename, and a trash-then-restore against a
+      trash, would still end by the peer numbers, and the merge would
+      carry two rules side by side for one mechanism.
 supersedes: [ADR-0017]
 refines: [ADR-0012]
 # Reverse edges are derived, never written:
@@ -81,6 +110,7 @@ binds:
   - core/crates/keepclone-crypto/src/record_ids.rs
   - core/crates/keepclone-sync/src/records.rs
   - core/crates/keepclone-sync/src/account_records.rs
+  - core/crates/keepclone-document/src/account/labels.rs
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
   - doc/architecture/records.md
   - doc/architecture/account-records.md
@@ -270,11 +300,40 @@ Entries are never dropped merely because they are trashed or merged — the
 merge function would resurrect them from any device holding an older copy.
 Persistence is a requirement of the algorithm, not a convenience.
 
+**Where a rebuild meets a label, its name and its state merge one by
+one.** A rename, a trash and a restore each cut the record
+([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)), so
+when two devices change one label before either syncs, the device that
+syncs later rebuilds on the other's cut and writes its own entry back.
+It writes neither whole entry. Measured against the entry it started
+from — the one it held where it last agreed with the cut — the state
+takes this device's value if this device changed it, the cut's
+otherwise, and the name does the same (r6, r7):
+
+| Started from | This device | The cut | Written |
+|---|---|---|---|
+| `active(errands)` | `active(chores)` | `trashed(errands)` | `trashed(chores)` |
+| `active(errands)` | `trashed(errands)` | `active(chores)` | `trashed(chores)` |
+| `active(errands)` | `active(chores)` | `active(tasks)` | `active(chores)` |
+| `active(errands)` | `trashed(chores)` | `active(errands)` | `trashed(chores)` |
+| `trashed(errands)` | `active(errands)` | `trashed(errands)` | `active(errands)` |
+| `trashed(errands)` | `active(errands)` | `active(tasks)` | `active(tasks)` |
+
+So a label renamed on one device and trashed on another ends in the
+trash under the typed name in either sync order, and a restore brings
+that name back. A device's own change survives a cut that left the label
+as the device found it. Which of two typed names survives a rename
+against a rename follows the later sync, as in Keep. Anything but an
+active or trashed entry on all three sides — a `merged` or `purged` one,
+an entry created since — is written back whole, and a purge stays final.
+
 ## Deleting a label
 
 Three tiers, mirroring how notes already work:
 
-1. **Trash** — `trashed(name)`. Free, instant, reversible, no note touched.
+1. **Trash** — `trashed(name)`. Instant, reversible, no note touched. It
+   cuts the record as a rename does, so a rename made at once on another
+   device meets it in a rebuild (above).
 2. **Delete** — the entry becomes `purged`: the name is gone from the server,
    from every device and from history — the record's history is cut by that
    write
@@ -354,6 +413,19 @@ server would learn the shape of the data model permanently. Do not reach for
 it to make ad-hoc SQL nicer; build the decrypting replica instead.
 
 ## Revisions
+
+- **2026-10-18** — A label renamed on one device and trashed on another
+  ends trashed under the typed name (`B235`; the maintainer's calls in
+  `RFC016` and `RFC024`, r6). One register per entry cannot give that: it
+  keeps one device's whole entry, and where the two writes carry the
+  same Lamport count the peer id picks which. So a trash, a restore and a
+  create that brings a trashed label back cut the labels record, as a
+  rename does
+  ([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)),
+  and where the rebuild meets a label its name and state merge one by one
+  against the entry this device started from (r7), as "The labels
+  record" says. The merge of an adopted record has no common version to
+  start from and writes each entry whole.
 
 - **2026-10-07** — A record's delete names the `seq` its device applied,
   and is refused over a newer row (`B182`). `DELETE /sync/records/{recordId}`

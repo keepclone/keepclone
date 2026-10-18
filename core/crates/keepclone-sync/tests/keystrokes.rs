@@ -459,7 +459,7 @@ fn a_rebuild_on_a_cut_survives_the_next_write() {
     let names_removed = labels.purge(&purged, now).unwrap();
     phone
         .engine
-        .write_records_removing_a_name(
+        .write_records_cutting(
             &[(labels_id.as_str(), Edited::Labels(labels.record()))],
             &[labels_id.as_str()],
         )
@@ -510,7 +510,7 @@ fn a_seal_that_cuts_survives_the_next_write() {
     labels.purge(&purged, now).unwrap();
     laptop
         .engine
-        .write_records_removing_a_name(
+        .write_records_cutting(
             &[(labels_id.as_str(), Edited::Labels(labels.record()))],
             &[labels_id.as_str()],
         )

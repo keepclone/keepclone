@@ -370,15 +370,16 @@ fn the_accounts_chosen_cadence_decides_when_an_edit_is_sealed() {
 // keeps, and every device rebuilds its copy from the checkpoint that
 // carries the cut.
 
-/// Writes the labels record back as a write that took a name out of it.
-fn write_labels_removing_a_name<P: CheckpointPolicy>(
+/// Writes the labels record back as a write that cuts it, as a purge or
+/// a rename does.
+fn write_labels_cutting<P: CheckpointPolicy>(
     device: &mut Device<P>,
     labels_id: &str,
     labels: &Labels,
 ) {
     device
         .engine
-        .write_records_removing_a_name(
+        .write_records_cutting(
             &[(labels_id, Edited::Labels(labels.record()))],
             &[labels_id],
         )
@@ -393,7 +394,7 @@ fn purge_label<P: CheckpointPolicy>(
     let now = device.seconds();
     let mut labels = Labels::over(device.record(labels_id).unwrap());
     labels.purge(label_id, now).unwrap();
-    write_labels_removing_a_name(device, labels_id, &labels);
+    write_labels_cutting(device, labels_id, &labels);
 }
 
 fn rename_label<P: CheckpointPolicy>(
@@ -405,7 +406,7 @@ fn rename_label<P: CheckpointPolicy>(
     let now = device.seconds();
     let mut labels = Labels::over(device.record(labels_id).unwrap());
     labels.rename(label_id, name, now).unwrap();
-    write_labels_removing_a_name(device, labels_id, &labels);
+    write_labels_cutting(device, labels_id, &labels);
 }
 
 /// Names a device as a shell would, and answers the devices record's id.
@@ -423,7 +424,7 @@ fn rename_device<P: CheckpointPolicy>(
     devices.rename(device_id, name, now).unwrap();
     device
         .engine
-        .write_records_removing_a_name(
+        .write_records_cutting(
             &[
                 (&settings_id, Edited::Settings(settings.record())),
                 (&devices_id, Edited::Devices(devices.record())),

@@ -832,29 +832,35 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// Stores edits as [`SyncEngine::write_records`] does, and marks every
-    /// record in `removing_a_name` that the merge changed as owing a cut:
-    /// deleting a label for good, renaming a label and renaming a device
-    /// each take a name out of the record they write, and a CRDT cannot
-    /// drop the change that put it there. The next checkpoint the record
-    /// seals therefore carries its state with nothing behind it.
+    /// record in `cutting` that the merge changed as owing a cut. The next
+    /// checkpoint the record seals carries its state with nothing behind
+    /// it, and every other device rebuilds on it (ADR-0040).
+    ///
+    /// Two reasons make a write cut. Deleting a label for good, renaming
+    /// a label and renaming a device each take a name out of the record
+    /// they write, and a CRDT cannot drop the change that put it there.
+    /// Trashing a label and bringing one back out of the trash remove no
+    /// name, but they cut so that a rename made at once on another device
+    /// meets them in a rebuild, which merges a label's name and state one
+    /// by one, rather than in a merge of two whole entries (ADR-0018).
     ///
     /// The mark is written in the transaction that stores the edit, so a
     /// process that dies between the two still cuts.
-    pub fn write_records_removing_a_name(
+    pub fn write_records_cutting(
         &mut self,
         edits: &[(&str, Edited<'_>)],
-        removing_a_name: &[&str],
+        cutting: &[&str],
     ) -> Result<(), SyncError> {
-        self.write_all(edits, removing_a_name)
+        self.write_all(edits, cutting)
     }
 
     fn write_all(
         &mut self,
         edits: &[(&str, Edited<'_>)],
-        removing_a_name: &[&str],
+        cutting: &[&str],
     ) -> Result<(), SyncError> {
         let (storage, mut writing) = self.split();
-        storage.transaction(|db| writing.records(db, edits, removing_a_name))
+        storage.transaction(|db| writing.records(db, edits, cutting))
     }
 
     /// The storage, and what a write of records needs of the rest of the

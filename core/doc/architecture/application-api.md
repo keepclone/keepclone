@@ -2540,6 +2540,15 @@ id and with its notes:
 | `CreateLabel` of a name the label answers to | the name as typed: "work" for a trashed "Work" |
 | `RenameLabel` | the new name |
 
+`TrashLabel`, `RestoreLabel`, and a `CreateLabel` that brings a trashed
+label back each cut the labels record's history, as `RenameLabel` does,
+though none removes a name: another device that renamed the label before
+syncing then rebuilds on the cut, where the label's name and state merge
+one by one. A label renamed on one device and trashed on another ends in
+the trash under the typed name on both, in either sync order (ADR-0018,
+"The labels record"; `B235`). A `CreateLabel` of a new name goes as a
+delta.
+
 A purge takes the label off every note that carried it and cuts the
 labels record's history, so the name is in no row the account keeps
 (ADR-0018, `B037`) — and asking for that name again makes a new label,

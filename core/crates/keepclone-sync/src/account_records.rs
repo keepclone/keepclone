@@ -42,7 +42,7 @@
 //! writes `purged` back over it — a write that removes a name, so the
 //! record owes a cut and the rename's own history leaves the account.
 
-use keepclone_document::{Labels, MapRecord, SyncSurface};
+use keepclone_document::{Labels, MapRecord, ReplayedEntries, SyncSurface};
 use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
@@ -149,7 +149,11 @@ fn merge_into(
     } else {
         MapRecord::from_local(peer, &record.document)?
     };
-    let merged = records::replay(record_type, into, &replayed, now / 1000)?;
+    // No version is common to two records, so nothing is started from:
+    // each entry is written back whole.
+    let none = ReplayedEntries::new();
+    let merged =
+        records::replay(record_type, into, &replayed, &none, now / 1000)?;
     let edited = Edited::of_map(record_type, &merged)?;
     let written =
         merge_edit(db, peer, rows, adopted, &edited, now, Kept::none())?;

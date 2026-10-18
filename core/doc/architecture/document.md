@@ -1807,12 +1807,16 @@ cut() -> bytes:              a MapRecord replaces itself by a shallow
                              snapshot at its own frontier and answers the
                              same bytes: the row and the stored document
                              are the one cut. Only an account record cuts
-rebuild(&cut) -> Rebuild {record, replayed}:
+rebuild(&cut) -> Rebuild {record, replayed, started_from}:
                              a blank MapRecord on the record's own peer,
                              with `cut` imported, plus the key and this
                              device's value for every key whose changes
-                             the cut does not hold. A view's `replay`
-                             writes those back under its own rules
+                             the cut does not hold, and for each the
+                             value this device held at the newest version
+                             it shares with the cut (None where it held
+                             none). A view's `replay` writes those back
+                             under its own rules; the labels' view merges
+                             a label's name and state from the three
 compact_to(horizon):         a note replaces itself by its checkpoint at
                              `horizon`: same peer, text and attributes
                              kept, undo emptied. Nothing on a MapRecord
@@ -2223,6 +2227,35 @@ states and has no change here: writing it back would reinstate the value
 this device happened to be holding over the one the cut carries, on a
 device that did nothing. Driven by the rebuild keeping an offline rename
 and leaving a rename it never touched alone.
+
+### A rebuild needs the value this device started from, not two values
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/map_record.rs
+    - core/crates/keepclone-document/src/account/labels.rs
+```
+
+Where a rebuild meets a label both sides hold, this device's entry and
+the cut's are not enough to merge its name and state one by one. "Trashed
+here, renamed in the cut" (own `trashed(errands)`, cut `active(chores)`)
+and "renamed and trashed here, the cut left it as it was" (own
+`trashed(chores)`, cut `active(errands)`) are the same pair of shapes and
+need the name from opposite sides. A two-value rule undoes a device's own
+rename-then-trash, or its own restore, whenever another device cuts the
+record for an unrelated reason. The third value is the entry at the newest version both
+hold — the version `keys_beyond` already reads from — and `Labels::replay`
+takes each part from the side that changed it since then
+(`a_rename_then_a_trash_made_here_survives_a_cut_of_another_label`,
+`a_restore_made_here_survives_a_cut_of_another_label`).
+
+**`fork_at` cannot read it on a cut record.** Loro 1.16 answers
+`Not implemented: fork_at on shallow docs` for every record that has been
+cut, which is nearly every labels record. `MapRecord::values_at` forks
+the whole record and checks the fork out at that version instead; a
+checkout reaches any version from the shallow root on, the root itself
+included (`a_rebuild_answers_what_this_device_held_where_it_last_agreed`).
 
 ### A checkpoint's raw bytes carry the names in the clear
 

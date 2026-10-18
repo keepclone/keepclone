@@ -293,6 +293,53 @@ fn a_record_with_nothing_of_its_own_rebuilds_to_the_cut_alone() {
     assert_eq!(rebuild.record.entries(), laptop.entries());
 }
 
+/// Two devices that start from one record holding `theme` = "light",
+/// the phone having opened it from the laptop's cut when `cut_before`.
+fn two_devices_sharing(cut_before: bool) -> (MapRecord, MapRecord) {
+    if !cut_before {
+        return two_devices();
+    }
+    let mut laptop = MapRecord::new(LAPTOP);
+    laptop.set("theme", text("light"), 100).unwrap();
+    let cut = laptop.cut().unwrap();
+    let phone = MapRecord::from_checkpoint(PHONE, &cut).unwrap();
+    (laptop, phone)
+}
+
+/// The value a rebuild starts from is the one held at the newest version
+/// both devices share: at the record's root when nothing came after it,
+/// above the root when a delta did, and none for a key written since.
+#[test]
+fn a_rebuild_answers_what_this_device_held_where_it_last_agreed() {
+    for (cut_before, delta_after) in
+        [(false, false), (true, false), (true, true)]
+    {
+        let (mut laptop, mut phone) = two_devices_sharing(cut_before);
+        if delta_after {
+            laptop.set("theme", text("dark"), 150).unwrap();
+            deliver(&laptop, &mut phone);
+        }
+        let shared = if delta_after { "dark" } else { "light" };
+        phone.set("theme", text("sepia"), 200).unwrap();
+        phone
+            .set("cadence", Some(MapValue::Integer(5)), 200)
+            .unwrap();
+        laptop.set("sort", text("by_name"), 300).unwrap();
+        let cut = laptop.cut().unwrap();
+
+        let rebuild = phone.rebuild(&cut).unwrap();
+
+        let case = (cut_before, delta_after);
+        let theme = rebuild.started_from.get("theme").cloned();
+        assert_eq!(theme, Some(text(shared)), "{case:?}");
+        let cadence = rebuild.started_from.get("cadence").cloned();
+        assert_eq!(cadence, Some(None), "{case:?}");
+        let keys: Vec<&String> = rebuild.started_from.keys().collect();
+        assert_eq!(keys, ["cadence", "theme"], "{case:?}");
+        assert_eq!(rebuild.replayed.get("theme"), Some(&text("sepia")));
+    }
+}
+
 /// The version a record opened from `cut` is at: what a delta written
 /// after the cut is exported since.
 fn cut_version(cut: &[u8]) -> Vec<u8> {

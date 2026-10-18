@@ -113,9 +113,13 @@ impl RecordDocument {
         let Self::Map(record) = self else {
             return Err(SyncError::TypeMismatch);
         };
-        let Rebuild { record, replayed } = record.rebuild(cut)?;
+        let Rebuild {
+            record,
+            replayed,
+            started_from,
+        } = record.rebuild(cut)?;
         let at_cut = SyncSurface::version(&record);
-        let record = replay(record_type, record, &replayed, at)?;
+        let record = replay(record_type, record, &replayed, &started_from, at)?;
         // Compared as versions, not as bytes: equal versions can encode
         // differently (`same_version` says why).
         let wrote = !same_version(&SyncSurface::version(&record), &at_cut)?;
@@ -187,16 +191,21 @@ impl<S: SyncSurface> Surface for S {
 /// Writes `replayed` back through the view that owns the record type:
 /// what a rebuild and an adopted record's merge both write. A note has
 /// no view here; it never rebuilds.
+///
+/// `started_from` is what this device held where it last agreed with a
+/// cut ([`Rebuild::started_from`]); only the labels' view reads it. An
+/// adopted record's merge has no common version, so it passes none.
 pub(crate) fn replay(
     record_type: RecordType,
     record: MapRecord,
     replayed: &ReplayedEntries,
+    started_from: &ReplayedEntries,
     at: Timestamp,
 ) -> Result<MapRecord, SyncError> {
     Ok(match record_type {
         RecordType::Labels => {
             let mut view = Labels::over(record);
-            view.replay(replayed, at)?;
+            view.replay(replayed, started_from, at)?;
             view.into_record()
         }
         RecordType::Devices => {

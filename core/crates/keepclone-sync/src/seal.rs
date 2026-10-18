@@ -1,8 +1,9 @@
 //! Owed edits sealed into outbox rows, and the gate over those rows.
 //!
 //! **A record owing a cut seals a checkpoint that cuts.** A write that
-//! removed a name marks its record `cut_due`; the first seal in a sync
-//! that has pulled drops what the record has queued, exports a checkpoint
+//! cuts ([`SyncEngine::write_records_cutting`]) marks its record
+//! `cut_due`; the first seal in a sync that has pulled drops what the
+//! record has queued, exports a checkpoint
 //! carrying the state with nothing behind it, and stores those same bytes
 //! as the record's document. Without a pull no checkpoint may be written
 //! at all, so the edit goes as a delta and the record stays `cut_due` for

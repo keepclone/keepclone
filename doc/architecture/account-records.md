@@ -159,9 +159,21 @@ ids, so both survive.
 
 An entry is `active(name)`, `trashed(name)`, `merged(<id>)` or `purged`, so
 **an id always resolves** — there is no missing-label state to mistake for a
-bug. Each entry is one text value (`active:<name>`, `merged:<id>`, …), so a
-rename and a concurrent trash of one label settle on one whole entry rather
-than a name from one and a state from the other.
+bug. Each entry is one text value (`active:<name>`, `merged:<id>`, …), so
+two deltas writing one label settle on one whole entry.
+
+**A rename against a trash ends trashed under the typed name.** A rename,
+a trash and a restore each cut the record, so two of them made on two
+devices before either syncs meet in a rebuild on the device that syncs
+later, never as two deltas. There the label's name and state merge one
+by one against the entry that device started from: each takes that
+device's value where it changed it, and the cut's otherwise
+([ADR-0018](../adr/0018-records-on-the-wire.md), "The labels record").
+"errands" renamed "chores" on one phone and trashed on the other ends
+`trashed:chores` on both, whichever syncs first, and a restore brings
+"chores" back. Whether a label ends active or trashed never depends on
+the sync order or on a peer number; which of two typed names survives a
+rename against a rename follows the later sync.
 
 **Two active labels with one name become one.** Two devices creating
 "work" offline leave two ids with that name; whichever device reads both
@@ -184,7 +196,9 @@ bring the label back: every device reads that id as purged whatever the
 entry says, and whichever device finds a name there writes the marker's
 state back. Deleting for good, renaming and renaming a device each cut the
 record's history, so the name that was there is in no row the account
-keeps ([`history.md`](history.md)).
+keeps. Trashing a label, restoring one and creating the name of a
+trashed one cut the labels record too, though they remove no name, for
+the rebuild above ([`history.md`](history.md)).
 
 ## Device names
 

@@ -55,13 +55,13 @@ pub(crate) struct Writing<'a> {
 
 impl Writing<'_> {
     /// Stores edits of several records, each merged into what is stored,
-    /// marking a record in `removing_a_name` the merge changed as owing
-    /// a cut ([`SyncEngine::write_records_removing_a_name`]).
+    /// marking a record in `cutting` the merge changed as owing a cut
+    /// ([`SyncEngine::write_records_cutting`]).
     pub(crate) fn records(
         &mut self,
         db: &Connection,
         edits: &[(&str, Edited<'_>)],
-        removing_a_name: &[&str],
+        cutting: &[&str],
     ) -> Result<(), SyncError> {
         let due = self.now + self.cadence(db)?;
         for (record_id, edited) in edits {
@@ -70,7 +70,7 @@ impl Writing<'_> {
             let changed = merge_edit(
                 db, self.peer, self.rows, record_id, edited, due, kept,
             )?;
-            if changed && removing_a_name.contains(record_id) {
+            if changed && cutting.contains(record_id) {
                 store::mark_cut_due(db, record_id)?;
             }
         }
@@ -260,13 +260,13 @@ impl CheckedWrite<'_> {
             .collect())
     }
 
-    /// Stores edits, as [`SyncEngine::write_records_removing_a_name`].
+    /// Stores edits, as [`SyncEngine::write_records_cutting`].
     pub fn write_records(
         &mut self,
         edits: &[(&str, Edited<'_>)],
-        removing_a_name: &[&str],
+        cutting: &[&str],
     ) -> Result<(), SyncError> {
-        self.writing.records(self.db, edits, removing_a_name)
+        self.writing.records(self.db, edits, cutting)
     }
 
     /// Deletes the record, as [`SyncEngine::delete_record`].
