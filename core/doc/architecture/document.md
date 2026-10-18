@@ -1091,28 +1091,52 @@ made by `writable_body` before the first mark, as the first
 even that `\n`. The other checklist loops (hiding, unticking, the
 paste) write one line at a time.
 
-### Two exports of the same writes need not be the same bytes
+### The same writes export the same bytes on one build target
 
 ```yaml
 trap:
   binds:
     - core/crates/keepclone-document/src/loro/body.rs
+    - core/crates/keepclone-document/src/loro/document.rs
     - core/crates/keepclone-document/src/loro/operations.rs
 ```
 
-**A line attribute's value is a map, and its entries are encoded in no
-fixed order.** `attribute_value` builds `{value, line}` (and a
-placement's `{parent, rank}`) from a std `HashMap`, whose seed differs
-from one map to the next; Loro keeps the entries in its own hash map,
-where the order they come out in can follow the order they went in,
-and encodes them in that order. The same writes, made twice on the
-same peer from the same bytes, export deltas of equal length and
-different bytes, on Loro 1.16.0. Nothing reads the order: a device
-importing either holds the same value.
+**It holds only because every map value is put into Loro's map in a
+fixed order.** A line attribute's value (`{value, line}`, and a
+placement's `{parent, rank}`, `body.rs`) and a picture's value
+(`{mime, width, height}`, `loro/document.rs`) are maps. Loro keeps a
+map value's entries in its own hash map, which has no seed, and
+encodes them in the order that map yields them; where two keys collide
+in it, that is the order they went in. So `attribute_value` and
+`attachment_value` collect their entries into `LoroMapValue` in one
+fixed sequence. A std `HashMap` put back into either still compiles
+and reads the same, but its seed differs from one map to the next: the
+same writes then export a different delta, checkpoint and stored note
+on every run, on Loro 1.16.0. The delta keeps its length; the
+checkpoint and the stored note also change length, by a few bytes,
+from one run to the next.
+`tests/same_bytes.rs` fails on that. On 1.16.0 a placement's two keys
+come out in one order whichever went in first; it is built in a fixed
+order all the same, so the claim rests on no two keys' hashes.
 
-So a test that asks whether two paths wrote the same thing compares
-`LoroDocument::operations_since`, which spells each operation with its
-maps' entries sorted, and never the bytes of `export_delta`.
+"The same bytes" covers the plain delta, checkpoint and stored export,
+for the same writes from the same state, on the same peer, at the same
+commit stamps. Where it stops:
+
+```yaml
+another peer:         its id is in every change, so the bytes differ
+another build target: Loro's map hashes a machine word (usize), so a
+                      32-bit build (wasm32) may order a map's entries
+                      differently from a 64-bit one
+the sealed row:       sealed under a fresh content key every time, so
+                      it differs by design (sync.md, "The sealed body")
+```
+
+Nothing reads the order: a device importing either export holds the
+same value. A test that compares two paths on one peer may compare
+their bytes. `LoroDocument::operations_since` spells each operation
+with its maps' entries sorted, so a failing comparison names the
+operation that differs, and it holds on any build target.
 
 ### The drag: `drag(line, gap)`
 

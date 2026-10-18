@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
@@ -6,8 +6,8 @@ use loro::cursor::{Cursor, PosType, Side};
 use loro::event::Diff;
 use loro::{
     CommitOptions, ContainerID, ContainerTrait, ExportMode, LoroDoc, LoroError,
-    LoroMap, LoroText, LoroValue, Subscription, TextDelta, UndoManager,
-    VersionVector,
+    LoroMap, LoroMapValue, LoroText, LoroValue, Subscription, TextDelta,
+    UndoManager, VersionVector,
 };
 
 use super::horizon;
@@ -126,10 +126,11 @@ impl LoroDocument {
     /// Every operation this document holds that `since` does not, one
     /// line each, in the order it was made: what
     /// [`Document::export_delta`] carries, spelled so that two deltas of
-    /// the same writes made in the same sequence compare equal, which
-    /// their bytes need not (`operations.rs` says why). Only tests read
-    /// it. Fails with [`DocumentError::MalformedVersion`] for bytes that
-    /// are not a version.
+    /// the same writes made in the same sequence compare equal on any
+    /// build target, and a comparison that fails names the operation
+    /// that differs (`operations.rs` says why). Only tests read it.
+    /// Fails with [`DocumentError::MalformedVersion`] for bytes that are
+    /// not a version.
     pub fn operations_since(
         &self,
         since: &[u8],
@@ -399,17 +400,22 @@ fn meta_value(value: MetaValue) -> LoroValue {
     }
 }
 
+/// A picture's value: its mime type, and each dimension it has. The
+/// entries go into Loro's map in this fixed order, for the reason
+/// `body::attribute_value`'s do.
 fn attachment_value(reference: &AttachmentRef) -> LoroValue {
-    let mut fields: HashMap<String, LoroValue> = HashMap::new();
-    fields.insert("mime".into(), LoroValue::from(reference.mime.as_str()));
-    for (key, value) in
-        [("width", reference.width), ("height", reference.height)]
-    {
-        if let Some(value) = value {
-            fields.insert(key.into(), LoroValue::I64(i64::from(value)));
-        }
-    }
-    LoroValue::from(fields)
+    let dimension =
+        |value: Option<u32>| value.map(|value| LoroValue::I64(value.into()));
+    let entries = [
+        ("mime", Some(LoroValue::from(reference.mime.as_str()))),
+        ("width", dimension(reference.width)),
+        ("height", dimension(reference.height)),
+    ];
+    let fields: LoroMapValue = entries
+        .into_iter()
+        .filter_map(|(key, value)| Some((key.to_owned(), value?)))
+        .collect();
+    LoroValue::Map(fields)
 }
 
 fn attachment_ref(hash: &str, value: &LoroValue) -> Option<AttachmentRef> {

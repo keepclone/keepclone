@@ -33,7 +33,8 @@ use std::collections::HashMap;
 
 use loro::cursor::{PosType, Side};
 use loro::{
-    ExpandType, LoroText, LoroValue, StyleConfig, StyleConfigMap, TextDelta,
+    ExpandType, LoroMapValue, LoroText, LoroValue, StyleConfig, StyleConfigMap,
+    TextDelta,
 };
 
 use crate::model::{
@@ -86,18 +87,25 @@ pub fn attribute_value(attribute: LineAttribute, line: String) -> LoroValue {
         LineAttribute::Heading(heading) => LoroValue::I64(heading.level()),
         LineAttribute::Checked(checked) => LoroValue::Bool(checked),
         LineAttribute::Key(key) => LoroValue::I64(stored_key(key)),
-        LineAttribute::Placement { parent, rank } => {
-            let mut placement: HashMap<String, LoroValue> = HashMap::new();
-            placement.insert(PARENT.into(), LoroValue::I64(stored_key(parent)));
-            let rank = LoroValue::from(rank.unwrap_or_default());
-            placement.insert(RANK.into(), rank);
-            LoroValue::from(placement)
-        }
+        LineAttribute::Placement { parent, rank } => map_value([
+            (PARENT, LoroValue::I64(stored_key(parent))),
+            (RANK, LoroValue::from(rank.unwrap_or_default())),
+        ]),
     };
-    let mut fields: HashMap<String, LoroValue> = HashMap::new();
-    fields.insert(VALUE.into(), value);
-    fields.insert(LINE.into(), LoroValue::from(line));
-    LoroValue::from(fields)
+    map_value([(VALUE, value), (LINE, LoroValue::from(line))])
+}
+
+/// A map value holding `entries`, put into Loro's map in the order
+/// given. Loro encodes a map's entries in the order its map yields them,
+/// which can follow the order they went in, so a fixed order here is
+/// what makes the same writes export the same bytes
+/// (`core/doc/architecture/document.md`).
+fn map_value<const N: usize>(entries: [(&str, LoroValue); N]) -> LoroValue {
+    let map: LoroMapValue = entries
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect();
+    LoroValue::Map(map)
 }
 
 /// The id of the body character at Unicode position `at`, spelled

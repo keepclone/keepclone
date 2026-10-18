@@ -1,13 +1,14 @@
 //! A delta's operations spelled out, so two deltas can be compared by
 //! what they carry rather than by their bytes.
 //!
-//! Equal writes in an equal sequence do not export equal bytes: a line
-//! attribute's value is a map (`body.rs`), and Loro encodes a map's
-//! entries in the order its hash map yields them, which can depend on
-//! the order they were inserted in, and that comes from a std `HashMap`
-//! whose seed differs from one map to the next. The entries, the
-//! operations and their order are the same; only the encoding moves. So
-//! every map here is spelled with its entries sorted.
+//! Equal writes in an equal sequence on one peer export equal bytes on
+//! one build target, because every map value is built in a fixed order
+//! (`core/doc/architecture/document.md`, "The same writes export the
+//! same bytes on one build target"). A byte comparison that fails says
+//! only that the bytes differ; this one names the operation that does.
+//! And Loro encodes a map's entries in the order its hash map yields
+//! them, which a 32-bit build may not share with a 64-bit one, so every
+//! map here is spelled with its entries sorted.
 
 use loro::{JsonChange, JsonMapOp, JsonOp, JsonOpContent, JsonTextOp};
 use loro::{JsonSchema, LoroValue};
