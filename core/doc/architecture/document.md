@@ -1178,8 +1178,12 @@ and in a plain note; and the other callers of the helpers changed (the
 cross, Delete ticked items, `write_content`, both backspaces, a delete
 across a line break, Add item). The same file counts the reads each
 operation makes through the trait at 8 and at 32 lines, and runs a hide
-after a return beside a ticked line in both layouts and both peer
-orders.
+after a return beside a ticked line in both peer orders and three
+layouts: a return at the start of the next line, a return typed alone
+at the end of the ticked line (both reveal the tick on the new line),
+and `\nnew` typed at its end in one insert, which reveals it on the
+ticked line itself. A hide that re-reads before each line misses that
+last one, since the line it clears comes after the one revealed.
 
 ```text
 release, long_checklist_cost.rs, n lines x 80 characters, median of 5;

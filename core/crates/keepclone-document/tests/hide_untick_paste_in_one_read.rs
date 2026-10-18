@@ -1069,11 +1069,21 @@ fn at_the_start_of_the_next_line(laptop: &mut LoroDocument) {
     editor::split_line(laptop, at + 3).unwrap();
 }
 
-/// A return and `new` typed at the end of `milk`.
+/// A return and `new` typed at the end of `milk`, the return as its own
+/// keystroke: the tick a write reveals lands on `new`, as above.
 fn at_the_end_of_the_ticked_line(laptop: &mut LoroDocument) {
     let at = end(laptop, 0);
     editor::split_line(laptop, at).unwrap();
     editor::insert_text(laptop, at + 1, "new", &[]).unwrap();
+}
+
+/// `\nnew` typed at the end of `milk` in one insert: the tick a write
+/// reveals lands on `milk` itself, a line earlier in the text than the
+/// line written, which a hide that re-reads before each line also
+/// misses.
+fn pasted_at_the_end_of_the_ticked_line(laptop: &mut LoroDocument) {
+    let at = end(laptop, 0);
+    editor::insert_text(laptop, at, "\nnew", &[]).unwrap();
 }
 
 fn assert_nothing_of_the_mode_survives(document: &LoroDocument) {
@@ -1086,19 +1096,33 @@ fn assert_nothing_of_the_mode_survives(document: &LoroDocument) {
     }
 }
 
-#[test]
-fn a_hide_after_a_return_beside_a_ticked_line_leaves_no_tick_key_or_place() {
-    let layouts: [fn(&mut LoroDocument); 2] =
-        [at_the_start_of_the_next_line, at_the_end_of_the_ticked_line];
-    for beside in layouts {
-        for phone_peer in [1, 2] {
-            for mut device in ticked_beside_a_return(phone_peer, beside) {
-                editor::hide_checkboxes(&mut device, false).unwrap();
+/// A hide on each device, after the race `beside` sets up, in both peer
+/// orders, leaves nothing of the mode.
+fn assert_a_hide_after_the_race_clears_the_mode(beside: fn(&mut LoroDocument)) {
+    for phone_peer in [1, 2] {
+        for mut device in ticked_beside_a_return(phone_peer, beside) {
+            editor::hide_checkboxes(&mut device, false).unwrap();
 
-                assert_nothing_of_the_mode_survives(&device);
-            }
+            assert_nothing_of_the_mode_survives(&device);
         }
     }
+}
+
+#[test]
+fn a_hide_after_a_return_at_the_start_of_the_next_line_clears_the_mode() {
+    assert_a_hide_after_the_race_clears_the_mode(at_the_start_of_the_next_line);
+}
+
+#[test]
+fn a_hide_after_a_return_at_the_end_of_a_ticked_line_clears_the_mode() {
+    assert_a_hide_after_the_race_clears_the_mode(at_the_end_of_the_ticked_line);
+}
+
+#[test]
+fn a_hide_after_a_line_pasted_after_a_ticked_line_clears_the_mode() {
+    assert_a_hide_after_the_race_clears_the_mode(
+        pasted_at_the_end_of_the_ticked_line,
+    );
 }
 
 // ---- one undo step -------------------------------------------------------
