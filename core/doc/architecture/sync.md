@@ -85,6 +85,18 @@ open, whose header is malformed, whose `type` it does not know, or whose
 `min_read` is above `GENERATION`. A record whose newest applied row has a
 `min_write` above it is gated `needs-a-newer-writer`.
 
+**A note row that leaves the note breaking its types is held as
+`malformed-payload`** ([ADR-0039](../../../doc/adr/0039-a-note-is-a-crdt-document-of-our-own.md)'s
+fields). `apply.rs`'s import checks the merged note
+(`RecordDocument::breaks_its_types`, the document crate's
+`Document::check`) after it imports and before it stores, and the
+reset of a note behind the horizon checks the checkpoint before any
+copy is made (`fork.rs`). The note this device holds stays as it was;
+a later row of the record is held behind the first; a retry of the
+held row goes back through the same import and the same check. The
+quarantine entry (record, seq, reason, never a byte) is the record of
+the bug; no line is logged beside it.
+
 ## The tables
 
 Steps 0002 to 0014 of `keepclone-storage`'s migration list;
@@ -1086,9 +1098,10 @@ the page's transaction:
 SD  a device back after more than the horizon
 
  pull page ── note checkpoint ─▶ import ─▶ BehindCut
-   1 reset  = a blank note ⊕ the checkpoint (malformed: held instead)
+   1 reset  = a blank note ⊕ the checkpoint (malformed, or a note that
+              breaks its types: held instead, no copy made)
    2 owes an edit (due_at or outbox rows)?
-        copy = this device's note + forked_from, copy_cause = horizon,
+        copy = this device's note + copy_of, copy_cause = horizon,
                a rank above every note, a new random id, due now;
         a row in sync_notices
    3 drop the note's outbox and quarantine rows
@@ -1152,7 +1165,7 @@ shows, so the copy names no address the note names. What the two
 notes have in
 common is older than the checkpoint the device could not import, so
 the account holds it in the note as content, not as history.
-`forked_from` records which note the copy came from; no sync or delete
+`copy_of` records which note the copy came from; no sync or delete
 reads it, and the copy review reads the notice instead.
 
 So a delete forever of the note — `delete_record`, or its tombstone
@@ -1167,7 +1180,7 @@ picture off that note, a delete forever among them, deletes it, and
 the copy never had it. The maintainer accepted this on 2026-09-23 as
 rare, with no warning. A
 history view reads a record's own document and its retained
-checkpoints, and does not follow `forked_from`. `tests/notes.rs` and
+checkpoints, and does not follow `copy_of`. `tests/notes.rs` and
 `tests/attachments.rs` each hold the test that fails the day this
 stops being true.
 
@@ -1200,7 +1213,7 @@ SD  a tombstone for a note this device owes an edit of
    a note held here, not this device's own delete, owing an edit
    (due_at or outbox rows), not in this device's trash?
      copy = the note's state alone (export_checkpoint, then
-            from_checkpoint) + forked_from, copy_cause =
+            from_checkpoint) + copy_of, copy_cause =
             deleted_elsewhere, a rank above every note, a new id,
             due now; every picture sealed again, one with no bytes or
             no key here left off; a row in sync_notices

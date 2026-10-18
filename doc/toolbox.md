@@ -249,8 +249,8 @@ tail and a test may build a note.
 ```sh
 # a kind named as a string, in Rust or in SQL; header.rs owns the names
 awk 'FNR == 1 { t = 0 } /#\[cfg\(test\)\]/ { t = 1 } !t && FILENAME !~ /\/header\.rs$/ && /[\042\047](note|labels|devices|settings)[\042\047]/ { print FILENAME ":" FNR ": " $0 }' core/crates/keepclone-sync/src/*.rs core/crates/keepclone-sync/src/*/*.rs
-# a note register or attachment read or written
-awk 'FNR == 1 { t = 0 } /#\[cfg\(test\)\]/ { t = 1 } !t && FILENAME !~ /\/header\.rs$/ && /MetaKey::|MetaValue::|AttachmentRef|rank_between|\.attachments([^_[:alnum:]]|$)|\.meta\./ { print FILENAME ":" FNR ": " $0 }' core/crates/keepclone-sync/src/*.rs core/crates/keepclone-sync/src/*/*.rs
+# a note field or attachment read or written
+awk 'FNR == 1 { t = 0 } /#\[cfg\(test\)\]/ { t = 1 } !t && FILENAME !~ /\/header\.rs$/ && /FieldWrite|\.(pinned|archived|colour|show_checkboxes|created_at|trashed_at|copy_origin)\(|AttachmentRef|rank_between|\.attachments([^_[:alnum:]]|$)/ { print FILENAME ":" FNR ": " $0 }' core/crates/keepclone-sync/src/*.rs core/crates/keepclone-sync/src/*/*.rs
 # a RecordType variant named outside the type-to-document mapping
 awk 'FNR == 1 { t = 0 } /#\[cfg\(test\)\]/ { t = 1 } !t && FILENAME !~ /\/(header|records|engine)\.rs$/ && /RecordType::(Note|Labels|Devices|Settings)/ { print FILENAME ":" FNR ": " $0 }' core/crates/keepclone-sync/src/*.rs core/crates/keepclone-sync/src/*/*.rs
 ```
@@ -259,9 +259,14 @@ The file names are matched from their `/`: `records.rs` alone, without
 the slash, also matches `account_records.rs` and hides it. The third
 line skips `records.rs` and `engine.rs` whole, since the mapping lives
 there, so a kind named elsewhere in those two files is the gap a reader
-covers. The facade's reads (`CheckedWrite::note`, `note_meta`,
-`HeldNote`) hand a `Note` on and are not hits; `updated_at` is not a
-register either.
+covers. The register names cannot appear in the crate at all: they are
+private to the document crate's Loro adapter, so the second line looks
+for a field's read or write instead. What the sync crate asks of a note
+is the document crate's (`Document::is_trashed`, `Document::rank`,
+`Document::check`, `Rank::before_all`, `mark_as_copy`) and is not a hit.
+The facade's reads (`CheckedWrite::note`, `read_note`, `HeldNote`) hand
+a `Note`, or a read the caller names, on and are not hits; `updated_at`
+is not a field either.
 
 ### `cd core && cargo run -p keepclone-document --release --example state_size`
 

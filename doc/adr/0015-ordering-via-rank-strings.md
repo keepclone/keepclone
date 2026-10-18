@@ -7,9 +7,7 @@ status: accepted
 built: partial
 built_note: >-
   minting, the manual order and the drag that writes it all ship; the
-  rebalance in "Rebalancing" is not built and no task exists for it;
-  "Every note has a rank" is not built either: the core's rank is
-  optional, and a pulled note without a valid one is admitted (T112)
+  rebalance in "Rebalancing" is not built and no task exists for it
 decided: 2026-08-01
 revised: [2026-10-03]
 rationale:

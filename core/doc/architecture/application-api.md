@@ -171,12 +171,20 @@ Why each shape is the shape it is:
 ```yaml
 SetPinned/SetArchived carry the value rather than toggling:
   two screens open on one note must not disagree about what a toggle
-  meant. SetArchived(false) writes false rather than clearing the
-  register, and an absent register reads as false, so both spellings
-  read alike
-SetColour(None) clears the register:
-  that is the palette's "Default". Whatever hex is set is kept verbatim
-  (ADR-0033); the core writes none of its own
+  meant. A note that already reads as the value writes nothing: a flag
+  never set reads false, so SetArchived(false) on a note never archived,
+  or SetPinned(false) on one never pinned, stores nothing, is no undo
+  step and leaves the note's edited time. One that does not stores the
+  value, false as false
+SetColour(None) takes the colour off:
+  that is the palette's "Default". Whatever text is set is kept
+  verbatim (ADR-0033); the core writes none of its own and checks no
+  #RRGGBB. A colour longer than 64 UTF-8 bytes is refused as Internal,
+  its message naming the length and the limit and never the text, and
+  nothing is written: a shell sends a #RRGGBB or nothing, so a longer
+  one is a shell's defect. ActOnNotes' SetColour is refused per note
+  alike. The limit is this device's writes only: a colour another
+  device wrote, or one a copy carries, is kept as it arrived
 MoveNote names its neighbours by id, never a rank:
   the shell holds no rank. The core reads what those two notes carry and
   computes a rank between them (ADR-0015)
@@ -194,7 +202,7 @@ A MoveNote whose neighbours do not ascend lands after the previous:
   Where the previous is the last of its twins, only the moved note is
   written, between it and the next rank above. A re-ranked note open in
   an editor is written through its session, one undo step there, like
-  every register but the trash stamp. The rows of the twins and the
+  every field but the trash stamp. The rows of the twins and the
   moved note are written in one transaction, so a storage error midway
   stores none of them; a twin open in an editor is changed in its
   session inside that transaction, the session is not rolled back with
@@ -203,30 +211,9 @@ A MoveNote whose neighbours do not ascend lands after the previous:
   that drop, offline, between the same twins naming different twins as
   the previous each spread the tie their own way, and after the merge
   one note can stand a slot off where it was dropped, the same on both
-  devices
-A MoveNote beside a note nobody has placed ranks it with the moved one:
-  a note carrying no rank comes from a record this build did not
-  write, or from a note or a conflict copy this build minted when the
-  account's lowest rank is one it cannot mint below, and the manual
-  order stands it before every ranked note, by id. It is no bound:
-  minting against nothing lands the moved note among the ranked ones
-  or at the far end, and a rank below every rank
-  alone cannot put it between two such notes. So, the checklist's way
-  with a line that has no rank (D16), the move ranks every note nobody
-  placed, in id order, below the lowest rank in the whole account, with
-  the moved note directly after the previous when nobody placed it,
-  else directly before the next. The run is the account's, archived
-  and trashed notes included, never the view's: a hidden one left
-  unranked would come back ahead of the others. In the manual order
-  every note keeps its place against every other, the moved one alone
-  moves, and the next drop there is an ordinary one. It costs one write
-  per such note, once, each a snapshot (ADR-0015); an open one is ranked
-  through its session, as a twin is. A placement counts as an edit, for
-  the run as for re-ranked twins: the Last edited sort moves every
-  note ranked to its newest end, and each reads as edited at the drop.
-  A ranked previous before an unplaced next does not ascend, and lands
-  after the previous as above. The answer is
-  Done, and the reads and writes are the move's one transaction
+  devices. A placement counts as an edit for re-ranked twins: the Last
+  edited sort moves every twin ranked to its newest end, and each reads
+  as edited at the drop
 A refused MoveNote names the note that is missing:
   NoSuchNote carries the moved note's id when it is gone, else the
   previous neighbour's, else the next's, and nothing is written. A
@@ -482,7 +469,7 @@ copy_notice:     KeptCopy | HasKeptCopy, while a notice on this device
 ```
 
 **The copy mark follows the notice, never the copy's document.**
-`forked_from` and `copy_cause` are permanent and synced, so a mark built
+`copy_of` and `copy_cause` are permanent and synced, so a mark built
 on them would outlast *Keep both*, and only the device that kept the
 copy holds its notice (ADR-0027). The ledger is read once per answer,
 as the pictures' standing is, and a view drawn against one set of
@@ -542,7 +529,7 @@ in a label view the archived notes stand after every live one, and
   pinning does not lead them: that tail is the view's Archive section
 every order is then prefixed by pinned first, except in the trash:
   "pinning overrides the ordering, it does not participate in it"
-  Manual            rank asc (a note with no rank leads), id asc
+  Manual            rank asc, id asc
   LastEdited        updated_at axis, id asc
   DateCreated       created_at axis, id asc
   Title             untitled bucket last, folded title axis,
@@ -940,11 +927,11 @@ decodes one note at a time.
 
 ## A list command on an open note is an undo step
 
-A register written to a note an editor holds open goes through that
+A field written to a note an editor holds open goes through that
 session, so undo and the anchors stay consistent. The consequence is
 that pinning from the list while an editor holds the note open puts the
 pin one Ctrl-Z away. It is what
-`NoteOperation::SetMeta` already does, so it is consistent rather than
+`NoteOperation::WriteField` already does, so it is consistent rather than
 new; the alternative, writing the stored note under a live session,
 loses the write, because the session goes on writing the whole document
 afterwards.
@@ -955,7 +942,7 @@ the session, for the same reason, but in a commit outside undo
 and are not edits of it, and a step for either would be one no press
 can reach while the note is trashed (Undo there is `NoteInTrash`) and
 the first one reached after a restore. The rule is keyed on the
-register in `NoteWrite::on_session`, not on the command, so no command
+field in `NoteWrite::on_session`, not on the command, so no command
 writes the stamp as an undo step. The steps already on the stack stay:
 the next Undo after a restore takes the edit made before the trash.
 
@@ -2465,7 +2452,7 @@ deleted for good takes its notice with it, so its answer is
 review's copy-alone case, and `NoSuchNote` is the answer to every
 `DeletedElsewhere` notice, whose note's record is forgotten;
 `NoteInTrash` naming the copy is the notice-alone case. The ledger
-names the pair, never the copy's `forked_from`.
+names the pair, never the copy's `copy_of`.
 
 **What moves is the old client's `_chosen`:** the title, the body,
 pinned, archived, the colour, whether checkboxes show, the labels (less
@@ -3451,9 +3438,8 @@ counter `Storage::transaction` keeps, and every read and write the
 engine makes runs in a transaction of its own, so a second one shows
 whatever opened it. Each writing path of the seven commands has a test
 that drives it at the account and asserts the count moved by exactly
-one — `MoveNote` has three: between ascending neighbours, beside a note
-nobody placed, and between neighbours that do not ascend (twins), which
-reads every note's rank. They are the last section of
+one — `MoveNote` has two: between ascending neighbours, and between
+neighbours that do not ascend (twins), which reads every note's rank. They are the last section of
 `application_checked.rs`, and for the trash's two walks, which are the
 crate's own, the test module of `src/account/notes.rs`. A split on a
 path no test drives is not seen, so a new writing path needs its own

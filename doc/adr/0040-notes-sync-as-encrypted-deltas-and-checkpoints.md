@@ -10,7 +10,7 @@ built_note: >-
   checkpoint policy, the horizon and its fork, and the cuts of an
   account record's history, are, in the core
 decided: 2026-09-16
-revised: [2026-09-17, 2026-09-21, 2026-09-26, 2026-10-18]
+revised: [2026-09-17, 2026-09-21, 2026-09-26, 2026-10-18, 2026-10-19]
 rationale:
   - id: r1
     kind: logical
@@ -241,7 +241,7 @@ stale-parent reason has nothing to hold for notes.
 The one case that does not merge is a device behind the horizon. The
 client compacts a document's deleted content before a horizon, ninety
 days by default, and a delta whose dependencies were compacted cannot be
-imported. That device's edit becomes a copy carrying `forked_from`, the
+imported. That device's edit becomes a copy carrying `copy_of`, the
 user is told and never asked, exactly as
 [ADR-0027](0027-fork-detection-and-resolution.md) does today for every
 concurrent edit. The machinery that exists keeps its place and fires for
@@ -398,6 +398,10 @@ may read, and on [ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md),
 without whose document there is nothing to export a delta from.
 
 ## Revisions
+
+- **2026-10-19** — The copy's register naming the note it was made of is
+  `copy_of` ([ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md)'s
+  fields, RFC025).
 
 - **2026-10-18** — A trash, a restore and a create that brings a trashed
   label back cut the labels record (`B235`, r14), though they remove no

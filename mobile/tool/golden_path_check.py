@@ -29,8 +29,8 @@ the index is read only where the screen has just walked the note closed --
 back on the list after labelling it, on the trash screen after deleting it
 -- and there the entry is *required*: a check that skipped a missing one
 could pass without reading anything. Its JSON is the core's serde shape,
-not a contract; the keys read -- `title`, `meta`, `labels`, `lines` --
-are named in `note_entry` below.
+not a contract; the keys read -- `title`, `pinned`, `rank`,
+`trashed_at`, `labels`, `lines` -- are named in `note_entry` below.
 
 **Every control is found by the name it publishes.** Nothing here counts
 along a bar: an icon-only button carries a `semanticLabel` beside its
@@ -1367,9 +1367,9 @@ def note_entry(cursor) -> list[tuple[str, dict]]:
     """Every note_index entry titled TITLE_TEXT, as (record id, Note).
 
     The keys read from the core's serde shape of `Note`
-    (`keepclone-document/src/model.rs`): `title`; `meta`, a map from a
-    `MetaKey` variant name to `{"Bool": ...}`, `{"Integer": ...}` or
-    `{"Text": ...}`; `labels`, the label ids; and `lines`, each with
+    (`keepclone-document/src/model.rs`): `title`; `pinned`, a bool every
+    entry carries; `rank`, the rank as a string; `trashed_at`, Unix
+    seconds or null; `labels`, the label ids; and `lines`, each with
     `text.spans[].text` and `heading` ("None", "One", "Two").
     """
     cursor.execute("SELECT record_id, note FROM note_index")
@@ -1391,12 +1391,9 @@ def line_texts(note: dict) -> list[tuple[str, str]]:
     return lines
 
 
-def meta_value(note: dict, key: str):
-    """The plain value of the register [key], or None when it is unset."""
-    value = (note.get("meta") or {}).get(key)
-    if not isinstance(value, dict) or len(value) != 1:
-        return None
-    return next(iter(value.values()))
+def note_fields(note: dict) -> dict:
+    """The fields of [note] the checks read, for a failure to show."""
+    return {key: note.get(key) for key in ("pinned", "rank", "trashed_at")}
 
 
 def read_index_entry(device: Device, what: str) -> tuple[str, dict]:
@@ -1445,21 +1442,21 @@ def check_content(device: Device) -> str:
         "db_hashtag_left",
     )
     require(
-        meta_value(note, "Pinned") is True,
-        f"the note is not pinned in its entry: {note.get('meta')}",
+        note.get("pinned") is True,
+        f"the note is not pinned in its entry: {note_fields(note)}",
         device,
         "db_not_pinned",
     )
     # Every note is minted with a place in the user's own order
     # (`doc/adr/0015-ordering-via-rank-strings.md`).
     require(
-        bool(meta_value(note, "Rank")),
+        isinstance(note.get("rank"), str) and bool(note.get("rank")),
         "the note was created without a rank",
         device,
         "db_no_rank",
     )
     require(
-        meta_value(note, "TrashedAt") is None,
+        note.get("trashed_at") is None,
         "the note is trashed before anything deleted it",
         device,
         "db_trashed_early",
@@ -1487,14 +1484,14 @@ def check_trashed(device: Device, record_id: str) -> None:
         device,
         "db_other_note",
     )
-    stamp = meta_value(note, "TrashedAt")
+    stamp = note.get("trashed_at")
     require(
         isinstance(stamp, int) and stamp > 0,
-        f"the note carries no trash stamp: {note.get('meta')}",
+        f"the note carries no trash stamp: {note_fields(note)}",
         device,
         "db_not_trashed",
     )
-    ok(f"the note carries TrashedAt {stamp}")
+    ok(f"the note carries trashed_at {stamp}")
 
 
 def check_sync(device: Device, record_id: str) -> bytes:

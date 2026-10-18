@@ -9,7 +9,7 @@ one — that is [`wire-contract.md`](wire-contract.md).
 A note syncs as a single record whose document carries both its metadata (title,
 pinned, archived, labels, `colour`, rank, `trashed_at`, `created_at`, whether
 its checkboxes show, and — for a note a device kept as a copy of another —
-`forked_from` and `copy_cause`) and its document content ([ADR-0011](../adr/0011-one-snapshot-per-note.md)).
+`copy_of` and `copy_cause`) and its document content ([ADR-0011](../adr/0011-one-snapshot-per-note.md)).
 
 The core still separates a note's state from its document as a boundary
 of its own — a notes list reads its cards from the note index rather

@@ -74,8 +74,8 @@ and reads or writes no note register or attachment: how a class of
 record is treated is `RecordType`'s methods, and what a note holds — its
 attachment hashes, its trash stamp, its rank, a copy's marks and
 rewritten pictures — is the document crate's functions. The facade's
-reads (`CheckedWrite::note`, `note_meta`, `HeldNote`) hand the document
-crate's `Note` on without reading it. The type-to-document mapping in
+reads (`CheckedWrite::note`, `read_note`, `HeldNote`) hand the document
+crate's `Note`, or a read the caller names, on without reading it. The type-to-document mapping in
 `records.rs` and `engine.rs` is the one place a `RecordType` variant is
 named; an `Edited` variant, which types an edit by the document it
 carries, is named where that edit is handed in (a label repair in

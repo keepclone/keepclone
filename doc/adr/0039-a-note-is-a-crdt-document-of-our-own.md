@@ -15,7 +15,7 @@ built_note: >-
   change of place still moves the edited time and is an undo step in
   an open note (r22, U023).
 decided: 2026-09-16
-revised: [2026-09-16, 2026-09-17, 2026-10-03]
+revised: [2026-09-16, 2026-09-17, 2026-10-03, 2026-10-19]
 rationale:
   - id: r1
     kind: preference
@@ -177,6 +177,17 @@ rationale:
       its place in the manual order is not an edit, as a drag in Keep
       leaves a note's edited time alone, and a place written into an
       open note is no step of its undo.
+  - id: r23
+    kind: preference
+    owner: user
+    claim: >-
+      "Meta" is how the document stores a note's last-writer-wins
+      registers, not a concept of the note. Each register is a field of
+      its own with one type and one meaning; a write names the field
+      with a value of its type. A stored note that breaks those types is
+      a bug: held, never repaired or read as a default. The colour is
+      the exception: an optional string any device may write, kept
+      verbatim, of which this device writes at most 64 bytes.
 alternatives:
   - name: Keep AppFlowy's JSON canonical, with a strict schema both editors are checked against
     rejected_because: >-
@@ -239,6 +250,16 @@ alternatives:
     rejected_because: >-
       Another package's document model to convert from; a text field over
       the core's body is the platform's own input, as Keep's is.
+  - name: "The registers as a map from a key to a loose value, read by key"
+    rejected_because: >-
+      Nothing ties a key to its type and every key may be missing, so
+      every reader decides again what a missing or wrong-typed value
+      means: a note without a rank stands above every note a person
+      placed, and each reader handles that case. Typed fields decide it
+      once, where the document is read (r23).
+  - name: "A struct of the registers as one field of the note"
+    rejected_because: >-
+      It keeps "meta" as a concept of the note under another name (r23).
 supersedes:
   - ADR-0006
   - ADR-0007
@@ -272,10 +293,17 @@ AppFlowy goes, and with it the JSON it wrote.
 ```yaml
 note:
   title:       plain text CRDT, one line; a pasted newline becomes a space, marks are refused
-  meta:        registers, last-writer-wins by Lamport clock then peer id: pinned, archived,
-               colour, rank (ADR-0015), trashed_at, created_at, show_checkboxes;
-               updated_at, the edited time, is the newest change but a change
-               of rank (r22), the max of both sides
+  fields:      each a register, last-writer-wins by Lamport clock then peer id,
+               typed as "The note's fields" says (r23):
+    pinned, archived, show_checkboxes: bool
+    colour:      optional text (ADR-0033)
+    rank:        a rank (ADR-0015); every note has one
+    created_at:  Unix seconds; every note has one
+    trashed_at:  optional Unix seconds (ADR-0013)
+    copy:        optional {of: a note's id, cause: horizon | deleted_elsewhere}
+                 (ADR-0027), stored as two registers, copy_of and copy_cause
+  updated_at:  the edited time, is the newest change but a change of rank
+               (r22), the max of both sides
   labels:      add-wins set of label ids (ADR-0017)
   attachments: add-wins set of blob references (ADR-0034's list, as a set)
   body:        one rich text CRDT; every line ends in its \n; an empty body holds no lines
@@ -298,6 +326,50 @@ That is Keep's range and nothing past it, the range
 [ADR-0006](0006-appflowy-editor-stays.md)'s `F062` cut AppFlowy back to.
 It is a line attribute short of Keep in one place, quotes, which Keep does
 not have either.
+
+## The note's fields
+
+**A note has fields, not a meta map** (r23). The document stores each
+field as a last-writer-wins register in one map named `meta`; that is
+how the fields are stored and nothing more. The core reads the map once, where it reads the note,
+into fields of their own types, and writes a field by naming it with a
+value of its type. No reader decides what a missing or wrong-typed value
+means: the rule is decided here, per field, once.
+
+```yaml
+field            stored as                       absent            broken
+pinned,          a bool                          false             any other value
+ archived,
+ show_checkboxes
+colour           text, kept verbatim             none (Default)    never
+rank             text, a rank (ADR-0015)         broken            not text, empty, outside
+                                                                   a-z, or ending in 'a'
+created_at       an integer                      broken            not an integer
+trashed_at       an integer                      not in the trash  not an integer
+copy_of +        two texts; the cause horizon    both absent:      one without the other,
+ copy_cause       or deleted_elsewhere            no copy           not text, an unknown cause
+```
+
+**Every note has a rank and a creation date.** The note's creating change
+writes both, outside undo, so no undo takes either away; a copy carries
+the creation date of the note it was made from and is ranked when it is
+made. A register under a name no field has is never read.
+
+**A stored note that breaks its types is a bug, and is held.** The CRDT
+map holds whatever a writer put there and the server cannot check a
+ciphertext, so the check is the reader's. A pulled row that leaves a note
+breaking a rule is held as a row that does not read, under
+[ADR-0024](0024-unapplicable-records-are-quarantined.md)'s quarantine,
+and the note this device holds stays as it was; nothing repairs the
+note or reads a default in place of the broken field.
+
+**The colour is never held** ([ADR-0033](0033-note-colour-is-a-hex-rendered-per-brightness.md)
+r5). Any text is kept and re-sent verbatim, and the shell paints a
+colour it can read and nothing otherwise; a stored value that is not
+text reads as Default. This device writes a colour of at most 64 bytes:
+a shell sends a `#RRGGBB` or nothing, so a longer one is refused as a
+defect. A colour another device wrote is kept as it arrived, whatever
+its length.
 
 ## The body is one text
 
@@ -502,6 +574,16 @@ the reason ADR-0007 gave: the two share a function, and an edge would
 need reasoning this record does not make.
 
 ## Revisions
+
+- **2026-10-19** — **A note's registers are typed fields** (r23), the
+  maintainer's call of 2026-10-03, with the colour as RFC025 answered
+  it (option e). "The note's fields" states the rule per field and the
+  one rule for a stored note that breaks them: it is held, never
+  repaired or read as a default; the colour is never held. Every note
+  has a rank and a creation date, written by its creating change
+  outside undo. The copy's registers are `copy_of` and `copy_cause`.
+  The map keyed by register and the struct of registers move to
+  `alternatives`. `built` stays `partial`, for what `built_note` names.
 
 - **2026-10-03** — **A change of place is not an edit** (r22), the
   maintainer's call. Every write moved the edited time, so a

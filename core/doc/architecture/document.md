@@ -20,20 +20,23 @@ are listed in [`doc/differences-from-keep.md`](../../../doc/differences-from-kee
 ```text
 CD  the crate, and what reaches what
 
-  model      Note, Line, Heading, Key, LineAttribute, RichText, Mark,
-             Order, Checklist (a view), Anchor, MetaKey/MetaValue,
+  model      Note and its fields, FieldWrite, CopyOrigin, CopyCause,
+             BrokenNote, Line, Heading, Key, LineAttribute, RichText,
+             Mark, Order, Checklist (a view), Anchor,
              AttachmentRef                             plain values
-  rank       rank_between, rank_before_all, RankError: ADR-0015's
-             rank strings
-  document   trait Document: reads, primitive writes on the body,
-             commit, undo groups, the sync surface     no editing rule
+  rank       Rank (a note's), rank_between (a checklist line's),
+             RankError: ADR-0015's rank strings
+  document   trait Document: reads, one read per field, the field
+             write, primitive writes on the body, commit, undo groups,
+             the sync surface                          no editing rule
   copy       mark_as_copy, rewrite_attachments: what a fork's copy
-             carries, as raw trait calls               no editing rule
+             carries, as plain trait calls             no editing rule
   editor     every operation below, over &mut D        the rules, once
   marker     markers after leading spaces, their arithmetic
   session    Session<D>: pending toggle, armed automatic edit, the
              typing step, anchors; what a shell drives
-  loro/      LoroDocument, the one implementation      the only module
+  loro/      LoroDocument, the one implementation; registers.rs, a
+             note's fields as registers                the only module
                                                        naming `loro`
 
   session ──▶ editor ──▶ document ◀── loro/            (trait impl)
@@ -52,9 +55,14 @@ commit, undo, bytes. A second CRDT behind the trait is a sibling of
 ```yaml
 Note:
   title:        String; one line, no marks
-  meta:         pinned Bool, archived Bool, colour Text, rank Text,
-                trashed_at Integer, created_at Integer,
-                show_checkboxes Bool                       # registers
+  pinned, archived, show_checkboxes:
+                bool                                       # fields, each a
+  colour:       Option<String>, any text, verbatim         # register (below)
+  rank:         Rank (ADR-0015); every note has one
+  created_at:   i64 seconds; every note has one
+  trashed_at:   Option<i64> seconds (ADR-0013)
+  copy:         Option<CopyOrigin {of: note id, cause: Horizon |
+                DeletedElsewhere}> (ADR-0027)
   labels:       set of label ids, add-wins
   attachments:  set of AttachmentRef {hash, mime, width?, height?},
                 add-wins, keyed by hash
@@ -112,16 +120,57 @@ line's key, in its placement. A flat line's **family** is itself and
 every line rendered nested under it, ticked or not; a nested row's
 family is itself (D24).
 
+**A note's fields are typed, and each is stored as a register**
+(ADR-0039 r23, "The note's fields"). `src/loro/registers.rs` is the one
+place a register becomes a field: every read applies the field's rule,
+and a write names the field with a value of its type
+(`FieldWrite::Pinned(true)`, `FieldWrite::Rank(rank)`, ...). Nothing
+outside `src/loro/` names a register.
+
+```yaml
+field            stored as               absent            broken (BrokenNote)
+pinned, archived,
+ show_checkboxes Bool                    false             any other value
+colour           text, verbatim          None              never; any other value
+                                                           reads None (ADR-0033 r5)
+rank             text                    broken            not text, not a Rank
+created_at       I64                     broken            not an integer
+trashed_at       I64                     None              not an integer
+copy_of +        two texts; the cause    both: None        one alone, not text, an
+ copy_cause       horizon or                                unknown cause
+                  deleted_elsewhere
+```
+
+**A read of a broken field answers `BrokenNote`**, naming the field and
+the rule and never the value; `Document::note` and every field read do,
+and `Document::check` reads every field and no text, for a sync layer to
+ask of a pulled note before it stores it. It is a bug wherever it is
+met, never read as a default. A register under a name no field has is
+never read.
+
+**A `Rank` is a rank every other can be minted against**: made by
+`Rank::between`, `Rank::before_all`, or `Rank::parse` of a stored
+value, which refuses one empty, written outside `a`-`z` or ending in `a`.
+So `Rank::before_all` never refuses a stored note's rank. A checklist
+line's rank stays an `Option<String>` (D16).
+
+**`LoroDocument::new(peer, at, rank)` is the one way to make a note**:
+the body's `\n`, then the creation date and the rank in a commit outside
+undo, so a new note has nothing to undo and no undo takes either field
+away. `LoroDocument::blank` holds no field and is only what another
+device's note is imported into.
+
 **A register is last-writer-wins by Loro's own order**, Lamport clock
 then peer id (ADR-0039 r15). Every device resolves a concurrent write
 the same way; a write made later by wall clock, on a device that had
 seen less, can lose.
 
-**A register may also be cleared**, which is a key removed from the map
-and not a value meaning "none": restoring a note clears `trashed_at`
-(ADR-0013) and the palette's Default clears `colour`. A clear is a write
-like any other in that order, so a clear against a concurrent set lands
-on one of the two on every device, whole.
+**A colour or a trash stamp of `None` is a register removed from the
+map**, not a value meaning "none": restoring a note takes `trashed_at`
+off (ADR-0013) and the palette's Default takes `colour` off. A removal
+is a write like any other in that order, so a removal against a
+concurrent set lands on one of the two on every device, whole. A flag
+written `false` is stored as `false`; an absent flag reads the same.
 
 ## Why one text
 
@@ -151,7 +200,9 @@ is the structure whose undo broke.
 ```yaml
 root containers, reached by name (shared by construction):
   title:        LoroText
-  meta:         LoroMap, register name -> value
+  meta:         LoroMap, register name -> value: pinned, archived,
+                show_checkboxes, colour, rank, created_at, trashed_at,
+                copy_of, copy_cause (src/loro/registers.rs)
   labels:       LoroMap, "<label id>/<tag>" -> true
   attachments:  LoroMap, "<hash>/<tag>" -> {mime, width?, height?}
   body:         LoroText
@@ -169,8 +220,11 @@ token:  "<lamport:010>.<peer>.<n>"    a set tag (src/loro/tags.rs): the
         change apart
 ```
 
-`LoroDocument::new(peer, at)` commits the body's `"\n"` before its undo
-stack exists, so a new note has nothing to undo. The peer id is a required
+`LoroDocument::new(peer, at, rank)` commits the body's `"\n"` before its
+undo stack exists, then the creation date and the rank outside undo, so a
+new note has nothing to undo. Loro merges the two commits into one change
+(same peer, same second), so the creating change carries all three. The
+peer id is a required
 constructor parameter on both document types, so no operation can be
 stamped before the identity exists; a test that has to run both orders
 of a tie passes the ids it wants, like every other caller.
@@ -468,7 +522,7 @@ trap:
     - core/crates/keepclone-document/src/loro/document.rs
 ```
 
-`LoroDocument::new(peer, at)` writes the body's final `\n` under its own
+`LoroDocument::new(peer, at, rank)` writes the body's final `\n` under its own
 peer. Importing another device's bytes into it gives the body **two** final
 `\n`s from two peers, and an extra empty line on both devices once they
 sync. What another device's checkpoint or deltas go into is
@@ -1371,9 +1425,12 @@ title_delete(range):      empty range writes nothing
                           typing up to the limit merge past it; that
                           title is kept whole, takes deletes, and takes
                           no insert until it is below the limit
-set_meta(key, value):     the same value again writes nothing
-clear_meta(key):          removes the key; a key the note does not
-                          carry writes nothing
+write_field(write):       a value the note already reads as writes
+                          nothing, compared as the field's typed value:
+                          a flag never set reads false, so an unpin of a
+                          note never pinned writes nothing, makes no
+                          undo step and leaves the edited time; a colour
+                          taken off twice is one edit
 add_label / remove_label: a member added, or a non-member removed,
                           writes nothing
 remove_labels(ids):       remove_label per id; through a session one
@@ -1382,7 +1439,7 @@ strip_labels(ids):        every id the note carries taken off, not
                           committed; through a session one commit
                           outside undo, for a purge or the strip
                           after a pull (ADR-0018)
-write_trash_stamp(stamp): sets the trash stamp, or clears it for
+write_trash_stamp(stamp): sets the trash stamp, or takes it off for
                           None; the stamp held writes nothing; not
                           committed; through a session one commit
                           outside undo, for a Trash or Restore of an
@@ -1398,7 +1455,7 @@ remove_attachment(hash):  every add of that hash, not committed;
 
 ### What the sync crate reads of a note, and writes on a copy
 
-The sync crate names no register and no attachment entry
+The sync crate names no field and no attachment entry
 ([ADR-0023](../../../doc/adr/0023-records-route-to-their-domain.md)'s
 2026-10-09 entry). What it needs of a note is asked here:
 
@@ -1407,13 +1464,16 @@ Document::attachment_hashes / Note::attachment_hashes:
                           every entry's hash, in attachment order, as
                           carried; whether one is an address is sync's
                           to judge, since an address is a blob's
-Document::is_trashed:     trashed_at holds an integer
+Document::is_trashed:     it holds a trash stamp
 Document::rank / Note::rank:
-                          the rank register's text, None otherwise
-rank_before_all(ranks):   rank_between(None, the lowest), "n" for none
-mark_as_copy(document, of, cause, rank):
-                          forked_from, copy_cause, then rank when there
-                          is one, set; one commit
+                          its Rank; a note without one is broken
+Document::check:          every field keeps its rule (BrokenNote
+                          otherwise); what sync asks of a pulled note
+                          before it stores it, and holds it when not
+Rank::before_all(ranks):  Rank::between(None, the lowest), "n" for none
+mark_as_copy(document, origin, rank):
+                          copy_of, copy_cause, then rank, set; one
+                          commit
 rewrite_attachments(document, readdress):
                           every entry removed, then each added back under
                           the hash readdress gives it, one commit each;
@@ -1421,7 +1481,7 @@ rewrite_attachments(document, readdress):
                           commit
 ```
 
-**The copy functions make raw trait calls, not the editor's.** The
+**The copy functions make plain trait calls, not the editor's.** The
 editor skips a value already held and finishes an `Edit` for a shell;
 a copy's change history is part of what it is, because an attachment
 entry's place in the list is the order its tags were written in
@@ -1604,14 +1664,14 @@ The trash stamp is the third. Trash and Restore move a note and are
 not edits of it — Keep's undo never trashes or restores — so
 `Session::write_trash_stamp` writes the stamp on an open note in one
 commit outside undo, the strip's shape, and `NoteWrite::on_session`
-routes the `TrashedAt` register there whichever command sent it.
+routes `FieldWrite::TrashedAt` there whichever command sent it.
 Recorded instead, a Restore would be the next undo and put the note
 back in the trash, and a Trash would be a step no press reaches while
 the note is trashed (Undo there is refused) and the first one reached
 after a restore. The steps on both stacks stay, so the next undo after
 a restore takes the edit made before the trash, and an older step on
-another register (a pin) undoes without touching the stamp. Every
-other register written through a session stays an undo step.
+another field (a pin) undoes without touching the stamp. Every
+other field written through a session stays an undo step.
 
 A picture's attach and its removal are the fourth, and the ones the
 person makes: a picture's entry and its bytes are kept together by
@@ -2653,6 +2713,13 @@ paste:  a paste with line breaks at an item's end copies the item's
      at the end of an item with lines under it, the first pasted line
      extends the item and each further one is a nested item at the top
      of its nested items, in order                        # maintainer
+fields: the note's registers are typed fields, read by one rule each
+     in src/loro/registers.rs; a broken one is BrokenNote, held at the
+     sync crate's edge, never read as a default; the colour is never
+     held (ADR-0039 r23)                                  # maintainer
+skips:  a field write the note already reads as writes nothing, compared
+     as typed values: an absent flag and a stored false are one reading
+                                                                # prep
 ```
 
 ## What is deliberately not here
@@ -2662,9 +2729,10 @@ paste:  a paste with line breaks at an item's end copies the item's
 - **The wire.** No envelope, no padding, no `format` constant, no record
   type and no horizon constant: the sync crate owns them and hands the
   horizon in.
-- **The notes list's order.** `rank` is a register and ADR-0015 stands;
-  `rank_between` is public so the facade can mint it with the same
-  function, and `rank_before_all` so a fork's copy can go first.
+- **The notes list's order.** `rank` is a field and ADR-0015 stands;
+  `Rank::between` is public so the facade can mint it with the same
+  function, and `Rank::before_all` so a new note and a fork's copy can
+  go first.
 - **Line identity beyond the checklist.** No block, no id per line, no
   movable list, no move primitive, no `updated_at` register. A key names
   a checklist line to the lines placed under it, exists only while

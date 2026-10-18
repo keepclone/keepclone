@@ -302,7 +302,7 @@ this one case):
 
 ```yaml
 1: if it owes an edit of the note, it keeps its own document of the note,
-   history included, as a new note: a new random id, `forked_from` naming
+   history included, as a new note: a new random id, `copy_of` naming
    the note, `copy_cause: horizon`, ranked first
 2: drops the note's queued and quarantined rows (they are in the copy)
 3: resets the note to the account's state: the checkpoint, then its rows
@@ -332,7 +332,7 @@ were every receiver to fork, each would make its own copy of one edit.
 **A tombstone wins for the note, and an edit this device still owed of
 it comes back as a note of its own**
 ([ADR-0013](../adr/0013-deletion-via-tombstone-and-purge.md)): the same
-copy as a fork's — a new random id, `forked_from` naming the note,
+copy as a fork's — a new random id, `copy_of` naming the note,
 ranked first, a notice the shell shows — with `copy_cause:
 deleted_elsewhere`, made in the pull page's transaction before the note
 is forgotten. It holds the note's state and none of its history, which
