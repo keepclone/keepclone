@@ -68,11 +68,11 @@ read due at once in the core — and no picture's wait ends.
 `Schedule` carries four absolute instants and no duration:
 `next_pass_at`, `next_transfer_at`, `next_status_change_at` and
 `next_trash_due_at`, each Unix millis or absent — and `pass_in_flight`,
-which only *Sync now* reads (below). One `Timer` is armed at the
-earliest of them. When it fires, the matching command is sent, the
-status is re-read, and the schedule is asked for again — so the
-interval, the backoff and the activity floor all stay in one place,
-which is the core.
+which the return to the front and *Sync now* both wait on (below). One
+`Timer` is armed at the earliest of them. When it fires, the matching
+command is sent, the status is re-read, and the schedule is asked for
+again — so the interval, the backoff and the activity floor all stay in
+one place, which is the core.
 
 `next_status_change_at` sends nothing. It is the instant the core's own
 answer moves although nothing happened — the one-second activity floor
@@ -213,16 +213,19 @@ one. Nothing here stores how a pass ended: a killed app finds both due
 on its first read. The shell does not read `PassFinished`: the event
 is a wake-up, and the status and the schedule are the truth.
 
-**_Sync now_ resolves on the schedule, not on the event.** `syncNow`
-sends its `SyncNow` through the guard — as `passNow`, for the front,
-sends its `SyncPass` — and then waits for the first schedule read that
-says `pass_in_flight` is false — the one `SyncRunning` makes on the
-pass's `StatusChanged` — after the surfaces have read the status it
-left. A press while a pass is already running is coalesced into it by
-the core and gets no `PassFinished` of its own, and a sink that
-resubscribed may have missed one, so the flag is what it waits on; on
-a full account the running pass reads the storage for it when it has
-not pushed yet, else the next pass does. So a tap after room was freed
+**A pass somebody asked for resolves on the schedule, not on the
+event.** The return to the front and *Sync now* wait the same way, in
+one method: `passNow` sends its `SyncPass` and `syncNow` its `SyncNow`
+through the guard, and each then waits for the first schedule read
+that says `pass_in_flight` is false — the one `SyncRunning` makes on
+the pass's `StatusChanged` — after the surfaces have read the status it
+left. One asked for while a pass is already running is coalesced into
+it by the core and gets no `PassFinished` of its own, and a sink that
+resubscribed may have missed one, so the flag is what both wait on. For
+the front nothing acts on the end: `SyncRunning` awaits `passNow` and
+does nothing after it. The tap is the one whose end shows: on a full
+account the running pass reads the storage for it when it has not
+pushed yet, else the next pass does. So a tap after room was freed
 elsewhere usually stops spinning with the headline off "out of
 storage"; one that joined a pass past its push stops first, and the
 next pass, within the interval, reads. A pass that ended refused is said by
