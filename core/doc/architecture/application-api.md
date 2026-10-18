@@ -125,6 +125,18 @@ sync:
   Lifecycle(event)      -> Done, or PassFinished on the way out
   TransferPass          -> Accepted, at once; its end is the event
                            PassFinished { command_id, ended }
+picture uploads, under the shell's mover (attachments.md, "Two movers"):
+  UploadsHeld(held)     -> Done: the shell's report after each Start or
+                           open; until it, no order goes out. Refused
+                           with no account open, and for a fault in
+                           this device's storage
+  UploadAnswered(address, answer)
+                        -> Done, once written, and also for an address
+                           not out or an answer before the report: the
+                           shell forgets it. Refused with no account
+                           open, and for a fault in this device's
+                           storage; the shell keeps it for its next
+                           report
 what is not moving:
   HeldRows              -> HeldRows { held, quarantined }
   RetryHeld(record_id)  -> Done, or NoHeldRow
@@ -2888,6 +2900,17 @@ AttachmentsArrived { hashes }:
   that landed nothing. And one per drawing's AttachmentBytes whose
   download landed the bytes, naming that hash, after that answer's
   view and note events and before its StatusChanged
+UploadsOrdered { orders }:
+  under the shell's mover, one per command that hands an order out —
+  the UploadsHeld report, a TransferPass, the Edit that attaches a
+  picture — naming every picture it handed out, oldest first; before
+  the command's status, and never before the report
+UploadsCancelled { cancelled }:
+  under the shell's mover, Listed { addresses } where a removal, a 507,
+  a 401 or a 426 cancels orders, or the report cancels one held for a
+  picture no longer owed; Every where the account is let go of, and
+  where a Start or a SignOut finds no account open. The files are gone
+  by then
 PassFinished { command_id, ended }:
   exactly one per SyncPass, SyncNow or TransferPass answered Accepted and not
   coalesced, a cancelled one included, naming that command; the last
@@ -3628,6 +3651,9 @@ anything to dispatch to. `Start` already means "the shell is
 ```yaml
 Session::new / new_with:  synchronous, Result. The phase starts
                           NoAccount and is not announced
+Session::moving_uploads:  who sends picture uploads for every account
+                          the session opens; the core's own unless said
+                          (attachments.md, "Two movers")
 Command::Start:           with no account open, re-reads KEYRING_ENTRY,
                           DEVICE_TOKEN_ENTRY and account_settings_id
                           and settles the phase and a NoAccount's cause
@@ -3636,7 +3662,11 @@ Command::Start:           with no account open, re-reads KEYRING_ENTRY,
                           Answers Started. PhaseChanged only if it moved,
                           and the open account's own announcement — the
                           status and any unacknowledged notice — carried
-                          through behind it
+                          through behind it. Under the shell's mover it
+                          also forgets what is out until the next
+                          UploadsHeld, or, with no account open, raises
+                          UploadsCancelled Every and empties the
+                          file-copy directory
 Enrol / Open / SignOut / the revocation drop:
                           set the phase from what they did
 an Open refused KeyringNotHeld or NoAccount:
@@ -3657,10 +3687,14 @@ read there waits as long again.
 
 ### Why a secret is a type here too
 
-Three things travel through this vocabulary that must never reach a log
-line, a panic or a `Debug`: a passphrase, a recovery code and an API
-key. The device token never enters it at all — it goes from `Enrolment`
-into the secret store and is never handed out.
+Four things travel through this vocabulary that must never reach a log
+line, a panic or a `Debug`: a passphrase, a recovery code, an API key,
+and the device token in a picture upload's order. The token enters it
+only there, as the whole `Authorization` value of an `UploadOrder`
+under the shell's mover: the shell sends the upload, so it has to send
+the header (RFC029 c). It rides in memory and the core writes it
+nowhere; everywhere else it goes from `Enrolment` into the secret store
+and is never handed out.
 
 ```yaml
 every secret-bearing field in messages.rs is SecretString:

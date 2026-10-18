@@ -72,6 +72,10 @@ src/application/record.rs    the record pass parked at the network: its
                  events, one pass in flight, and the cancel
 src/application/transfer.rs  the transfer pass parked at the network:
                  its steps, one pass in flight, and the cancel
+src/application/orders.rs    the uploads handed to the shell under its
+                 mover: the hand-out points, the file copies written
+                 and removed, the start report, each answer, the
+                 cancels
 src/application/pass_log.rs  which pass endings are worth a line in the
                  person's log, and their words: a run of equal
                  endings is two lines, not one per pass
@@ -102,7 +106,9 @@ tests/           the facade against the vectors, a file that survives a
                  API, application_editor.rs over the editor half,
                  application_sync.rs over the schedule and the status,
                  application_record.rs and application_transfer.rs
-                 over the parked passes, application_checked.rs over
+                 over the parked passes, application_orders.rs over
+                 the shell's mover with a hand-written fake mover
+                 (support/fake_mover.rs), application_checked.rs over
                  a command's check in the transaction that writes it,
                  application_rows.rs over what is not moving,
                  application_account.rs over the settings, the labels

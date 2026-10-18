@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-09-13, 2026-09-14, 2026-10-07, 2026-10-10]
+revised: [2026-09-13, 2026-09-14, 2026-10-07, 2026-10-10, 2026-10-18]
 rationale:
   - id: r1
     kind: empirical
@@ -97,6 +97,14 @@ rationale:
       inside the five-second flush would delay every edit queued behind it,
       and the two have nothing to order between them once a note no longer
       waits for its bytes.
+  - id: r16
+    kind: logical
+    claim: >-
+      An upload's answer has one reading, whoever carried the bytes. The
+      core decides what is owed, when it goes again and what each answer
+      does to the picture and the account; a shell that carries an upload
+      brings the answer back unread. Two readings would be two rules to
+      keep in step on every platform.
 alternatives:
   - name: Inlining attachments in content_json
     rejected_because: >-
@@ -184,6 +192,16 @@ alternatives:
       It keeps a phone's storage down and leaves a picture this device never
       displayed unavailable offline, which an offline-first app should not
       do (r13). The web client keeps it, for the reason r13 gives.
+  - name: A shell that reads an upload's answer itself
+    rejected_because: >-
+      Which answer is a success, a retry, a mark or the account's state is
+      a rule, and a shell carrying it would hold a second copy of the
+      reading the core's own uploads use (r16).
+  - name: Storing which uploads are out with the shell
+    rejected_because: >-
+      What is out is a fact about one process and its shell, and the
+      shell's report after each start says it again. A stored flag would
+      need a migration and could outlive the shell that held the order.
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0014
 binds:
@@ -192,8 +210,10 @@ binds:
   - core/crates/keepclone-crypto/src/blob_envelope.rs
   - core/crates/keepclone-sync/src/blobs.rs
   - core/crates/keepclone-sync/src/transfer.rs
+  - core/crates/keepclone-sync/src/orders.rs
   - core/crates/keepclone-sync/src/fork.rs
   - core/crates/keepclone-core/src/account/attachments.rs
+  - core/crates/keepclone-core/src/application/orders.rs
   - core/doc/architecture/attachments.md
   - doc/architecture/records.md
   - doc/architecture/wire-contract.md
@@ -344,6 +364,38 @@ foreground starts no transfer and waits for none — its window is for the
 edit, and an upload the platform cuts off goes again at the next launch — and
 signing out stops a transfer rather than waiting for it.
 
+**An upload's bytes are carried by the core or by the shell, and every
+rule stays the core's** (r16; RFC011 d). Which of the two is the *mover*,
+chosen once when a shell starts the core:
+
+```text
+the core's own mover   a transfer pass sends each upload through the core's
+                       HTTP client, as above
+the shell's mover      the core hands each owed picture to the shell as an
+                       order: the request exactly as the core would send
+                       it, its body in a file the core writes. The shell
+                       sends it, follows no redirect, retries nothing, and
+                       brings the answer back unread; the core reads it as
+                       it reads its own. A pass then frees and downloads
+                       and sends no upload
+```
+
+Under the shell's mover an order goes out at three points: when a pass
+starts, when a picture is attached, and at the shell's report after each
+start, whether or not the app is in front. None goes out while the account
+is full or stopped, and none before that report. What is out is known only
+to this process and its shell; nothing about it is stored, and the report
+says it again. Leaving the foreground cancels no order. A picture taken off
+its note, a full account, a 401 or 426, and signing out each cancel the
+orders they concern and remove their files, signing out before the tables
+are emptied. A failure an upload met stays in the status until that
+picture's next answer, or until it is owed no more, as it does when the
+core's own next pass would send it again. Whether a shell's mover goes on
+after the app has left the screen is
+[ADR-0021](0021-foreground-sync-and-best-effort-delivery.md)'s question;
+this record says only that every rule an upload follows is the core's
+whichever carries it.
+
 **8. Every device keeps a full copy** (r13). On a first sync the notes come
 first and the attachments follow; afterwards every picture a sibling adds is
 downloaded without anything having to draw it. The web client fetches on
@@ -356,8 +408,10 @@ is named by a note, trashed notes included, or by a version held for a note
 somebody is typing into. What is named and not held is downloaded once this
 session's pull has reached the end of the account's log, the most recently
 updated note's first, taking turns with anything being uploaded, behind
-anything a drawing is waiting on. What no note names any more leaves the
-device, unless it is waiting to upload: a free sends nothing, so a wrong one
+anything a drawing is waiting on. Under the shell's mover (§7) the uploads
+are out with the shell, so a pass downloads beside them without turns.
+What no note names any more leaves the device, unless it is waiting to
+upload: a free sends nothing, so a wrong one
 costs a download and never a picture. Bytes that hash to their address are
 kept whether or not a key on this device opens them. The web client frees
 too, and does not widen what it downloads.
@@ -468,3 +522,15 @@ is [ADR-0001](0001-server-never-reads-note-content.md)'s.
   then alternates while both are owed; an upload that fails for the
   route or the server ends that pass's uploads and not its downloads.
   The only copy still goes first in every pass.
+- **2026-10-18** — **A shell may carry an upload's bytes** (`F156`,
+  RFC011 d; RFC028 h1, RFC029 c). A phone's platform can keep an upload
+  going after the app has left the screen, and the core's own client
+  cannot, so §7 names two movers: the core's own, and the shell's, to
+  which the core hands each owed picture as an order and from which it
+  takes the answer, read as it reads its own (r16). A failure an upload
+  met stays in the status while its picture is owed, as the core's own
+  next pass would meet it again. §8's downloads run
+  beside the shell's uploads without turns. The mover follows no
+  redirect (RFC028), and an order carries the device token in memory
+  only (RFC029 c). Which shell uses the shell's mover, and whether it
+  runs after the app is left, are the shell's pages and ADR-0021.

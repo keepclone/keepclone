@@ -1995,6 +1995,17 @@ themselves chosen without measurement. The browser cannot bound the
 connection apart from the headers: `fetch` exposes neither, so an
 upload there to a dead route waits the full upload bound.
 
+**An order carries these figures to the shell's mover.** Under the
+shell's mover
+([`attachments.md`](attachments.md#two-movers-the-core-sends-an-upload-or-hands-it-to-the-shell))
+an upload is sent by the shell, and its order names the bounds this
+adapter would hold it to, from `RequestBounds::default()`: the connect
+bound, the headers bound grown for the order's length, and the body
+bound, in milliseconds. The unacknowledged limit has no field: only the
+platform's own stack can say whether it sets one. The shell's sender
+enforces them and answers a bound that expired as the matching kind of
+no answer.
+
 ## `rustls-no-provider` panics while a client is *built*
 
 ```yaml
@@ -2044,6 +2055,11 @@ plain listeners. The fallback, `reqwest::Client::new()`, has the default
 policy, and is safe only because it panics where the builder fails and
 never returns. The browser's `fetch` follows redirects by default; that
 adapter is F099's to settle.
+
+A shell's mover follows none either: an order's contract says so
+(RFC028), and the shell brings back a redirect's status as the answer
+it is. The core reads it as `blob_answer` reads every status it does not
+name: refused, the picture still owed and named `rejected`.
 
 ## `dart:io` does not use the platform's trust store
 

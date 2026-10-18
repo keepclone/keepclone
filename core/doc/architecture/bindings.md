@@ -355,6 +355,30 @@ their attributes are ever read. One is needed per enum the vocabulary
 declares, including the ones whose variants carry no data — those would
 cross anyway, and listing them all is what keeps the file mechanical.
 
+## A struct carrying a `SecretString` crosses as a handle unless an override says not
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/third_party/**
+    - core/crates/keepclone-core/src/application/messages.rs
+```
+
+A `SecretString` is opaque on the Dart side: its one field is private,
+so the rule above makes it a handle, which is what keeps the plaintext
+out of a Dart string. A **struct** with a handle among its fields goes
+the same way, though every field of its own is `pub`: `UploadOrder`,
+whose `authorization` is a `SecretString`, came out of the generator as
+`RustOpaqueInterface` with a getter and a setter per field, and the
+generator said so only at `INFO` (`auto_accessor_checker`). An enum
+carrying a secret in a variant, `Command::Enrol` among them, stays plain
+because its stub already says `non_opaque`. So such a struct gets a stub
+too, `#[frb(non_opaque)] pub struct UploadOrder {}`, and
+`tests/vocabulary_stubs.rs` requires one for every `pub struct` in
+`messages.rs` whose body names a `SecretString`. A generator run whose
+log names `auto_accessor_checker` is the sign that a handle crept in
+some other way.
+
 ## The generator writes a third-party crate's Dart to its own directory
 
 ```yaml
@@ -841,8 +865,12 @@ the runtime and the open database. So `start()` called a second time
 **drops the previous one** — which is how a stream is closed in 2.13,
 there being no `close()` — and swaps the closures inside the
 `Arc<Mutex<..>>` the `SecureStore` impl holds, so the store type does
-not change under the session. `database_path` is read only by a call
-that starts the thread: one process holds one session.
+not change under the session. `database_path` and `mover` — who sends
+a picture's upload, the core itself or the shell from the orders the
+core hands out (`attachments.md`, "Two movers") — are read only by a
+call that starts the thread: one process holds one session. The Dart
+shell passes `UploadMover.core()` from `GeneratedCoreBindings.start`,
+and its `CoreBindings` interface does not carry the choice.
 
 A shell that did not do this would leak a sink per restart and raise an
 unhandled exception on the first event after one. What it costs is that

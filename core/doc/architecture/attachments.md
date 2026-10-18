@@ -1,9 +1,9 @@
 # A note's pictures
 
 How the core carries an attachment: the framing that seals one, the
-three tables that hold it on the device, the pass that moves it, what
-the shell measures before it calls, and what a horizon copy's pictures
-are.
+three tables that hold it on the device, the pass that moves it, the
+order that hands an upload to the shell instead, what the shell
+measures before it calls, and what a horizon copy's pictures are.
 
 **The decisions are not here.** What an attachment *is* — a blob at the
 hash of its ciphertext, an entry on the note's own record, and an
@@ -24,6 +24,7 @@ CD  where each piece lives
  keepclone-storage  migrations.rs      step 0005: the three tables
  keepclone-sync     blobs.rs           the tables and their rules
                     transfer.rs        the free, uploads, downloads
+                    orders.rs          an upload handed to the shell
                     limits.rs          the server's cap on one blob,
                                        read once a session and kept
                     pass.rs            the deletes, first in sync_pass
@@ -1209,6 +1210,151 @@ nothing can ask for the bytes again and they go with the row. Keeping
 them past that point is not caution: it is a
 megabyte a device never gets back, since a blob no note names is never
 uploaded either.
+
+## Two movers: the core sends an upload, or hands it to the shell
+
+Who carries an upload's bytes is the *mover*, chosen once when a shell
+starts the core (ADR-0014 §7, RFC011 d). Every rule stays here either
+way: what is owed, when it goes again, and what each answer means.
+
+```text
+the core's own   the transfer pass above sends each upload through the
+                 engine's Http port. Every shell's default
+the shell's      the core hands each owed picture out as an order and reads
+                 the answer the shell brings back; a pass frees and
+                 downloads and sends no upload
+```
+
+```text
+CD  where the shell's mover lives
+
+ keepclone-sync  orders.rs          what is owed, the out set, an
+                                    answer read by blob_answer and
+                                    record_upload, the report, cancels
+ keepclone-core  application/       the hand-out points, the file copies,
+                   orders.rs        the events, the report and answers
+                 application/       Start, let_go, the 401 watch, the
+                   session.rs       closed-phase cancel
+ bindings        api.rs             start(..., mover)
+```
+
+**The order is the core's own `PUT`.** An `UploadOrder` carries the URL,
+every header `request()` builds but `Authorization`, the `Authorization`
+value as a `SecretString`, the path of a file holding the sealed bytes,
+their length, and the native adapter's bounds for an upload of that
+length (`RequestBounds::default()`: the connect bound, the headers bound
+grown for the length, the body bound), in milliseconds. A test sends the
+same owed picture through both movers and finds the two requests equal
+(`tests/application_orders.rs`). The mover's contract is on the type:
+send it as given, follow no redirect, retry nothing, write neither a
+header nor the token anywhere, answer every order once with at most
+64 KiB of body.
+
+**An order goes out at three points, and never before the report.**
+
+```yaml
+TransferPass:  every owed picture not out, before the pass's first step
+an attach:     the Edit that attached it, among that command's events, so
+               it reaches the shell before the person can leave the editor
+UploadsHeld:   the shell's report after each Start or open; every owed
+               picture the shell does not hold, whatever the lifecycle
+not at all:    before the report, while the account is full or stopped,
+               on leaving the app
+```
+
+Owed is what a pass would have sent: a pending row a note names, owing no
+delete, not marked too large. The notes are walked only when a pending
+row is not out, since a pass asks every five seconds and most of the time
+every owed picture is out already or none is.
+
+**The report rebuilds what is out.** One core outlives a Dart engine in
+the same process, so a `Start` forgets the out set and hands nothing out
+until the shell's next `UploadsHeld`. The report keeps an order held for
+a picture still owed and takes its kept answer, cancels one held for a
+picture no longer owed, hands out every owed picture the shell does not
+hold, and removes every file no order out names. The orders it hands out
+are among its events, which the binding posts before the reply, so a
+shell that saw none by then holds nothing to send.
+
+**An answer is the pass's own reading.** `UploadAnswered` runs
+`blob_answer` and `record_upload` outside any pass, its 410 remembered at
+the instant the order went out, and raises what a transfer step raises:
+the log's line, the views whose cards moved, the open notes, the status
+last. It then writes the transfer's slot as a pass of that one upload
+would end it. A test runs every answer — 201, 200, 410, both 413s, 400,
+a redirect, 507, 503, 429, 401, 426 and each kind of no answer — under
+both movers and finds the same picture, account, log line and status
+(`tests/application_orders.rs`). Replied `Done` once written, and also
+for an address not out or an answer before the report; refused with no
+account open and for a fault in this device's storage. The core reads at
+most 64 KiB of an answer's body.
+
+```yaml
+507:        the account full, every other order cancelled, and the storage
+            read due on the next record pass, which reads it whatever the
+            outbox holds (ADR-0035)
+401, 426:   the account's state, every order cancelled; a 401 runs the
+            server's drop through the session's watch, as a pass's does
+the rest:   the picture stays owed and goes at the next hand-out
+```
+
+**What cancels an order**, each removing its file: a writing command or a
+record step that leaves its picture owing a delete (beside the transfer's
+own removal check), a 507, a 401 or 426, the account let go of at a
+sign-out or the server's drop, and a `Start` or sign-out with no account
+open. The last two raise `UploadsCancelled::Every` and empty the
+directory, since a cancel pushed while no isolate listened is lost
+(`bindings.md`) and an order exists only from an open account.
+
+**Under the shell's mover the status reads `Uploading` while any order is
+out**, and a handed-out picture is still owed wherever an owed picture
+counts. The schedule does not wait for orders.
+
+### A clean ending does not clear a failure an upload still owed met
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/transfer.rs
+    - core/crates/keepclone-core/src/application/orders.rs
+    - core/crates/keepclone-core/src/application/sync.rs
+```
+
+Under the core's own mover a picture that failed is sent again in every
+pass and fails again, so the transfer's slot keeps saying so. Under the
+shell's mover a pass sends no upload, and an order is answered whenever
+the shell's sender is done, a pass waiting on a download meanwhile. A
+pass that ended `Completed` and wrote it would clear the failure of a
+redirect answered while it waited, or of a file copy a full disk
+refused, though the picture is still owed and will fail again. Checking
+"is an order out" at the pass's end misses both: the answered order is
+no longer out, and the refused copy never went out.
+
+So each failing answer, and each copy that could not be written, is kept
+against its picture (`SyncState::upload_failures`), and any clean ending
+— a pass's `Completed`, another order's 201 — writes the latest of those
+whose picture is still owed instead. A picture stored, taken off its
+note, deleted or past a full account is owed no more, its failure is
+forgotten, and the next clean ending clears the slot, as the core's own
+next pass would. The rewrite says what the slot already said, so the
+log's run grows and no line is added per pass. A pass's own failure,
+unreachable or a 5xx on a download, is written as it is.
+
+### A file copy is renamed into place, never written over
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/orders.rs
+```
+
+The same address can be handed out again while the shell's sender still
+reads the earlier copy: a `Start` forgets what is out, or a removal and
+the next report put it back. Writing the file in place would truncate
+it under that reader. The copy is written as `<address>.partial` and
+renamed onto `<address>`, so the earlier file stays whole until its last
+reader closes it. A crash between the two leaves a `.partial` no order
+names, which the next report's sweep removes.
 
 ## A horizon copy's pictures are sealed again
 

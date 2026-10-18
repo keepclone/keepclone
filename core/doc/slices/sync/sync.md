@@ -40,6 +40,9 @@ src/blobs.rs     a note's pictures as this device holds them: rows,
 src/transfer.rs  the pictures' transfer beside the record flush: the
                  free, the uploads, the downloads; the blob deletes'
                  steps
+src/orders.rs    an upload handed to the shell as an order under its
+                 mover: what is owed, the orders out, the start report,
+                 an answer read as a pass reads its own, the cancels
 src/limits.rs    the server's cap on one blob: read from /server/info
                  as a session's first transfer call, kept in meta
 src/http.rs      one request; what each status ends a pass in
@@ -49,7 +52,9 @@ src/wire.rs      the server's JSON
 src/ports.rs     Http, Clock: what a host provides
 src/status.rs    PassOutcome, AccountState, HoldReason, the details
 src/error.rs     SyncError: what stops the engine, not what it expects
-tests/support/   FakeServer, a hand-set clock, block_on, Device
+tests/support/   FakeServer, a hand-set clock, block_on, Device; the
+                 FakeServer records every blob upload whole, so a test
+                 can tell one sender's request from another's
 ```
 
 ## The rule that makes it a slice

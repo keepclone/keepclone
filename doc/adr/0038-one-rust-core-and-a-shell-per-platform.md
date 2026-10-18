@@ -21,11 +21,13 @@ built_note: >-
   the phone's actor serving commands meanwhile (F150); and the record
   pass as steps the same way, each ending in the open notes' refresh,
   with a command's check read in the transaction that writes it
-  (F151); and the Flutter shell on Android over that API, through the
-  bridge, with no rule in Dart (F106-F121). Not built: search, the DOM
-  shell (F099), and the Flutter shell on iOS (F037).
+  (F151); and a picture's upload handed to a shell as an order, its
+  answer read as the core's own (F156); and the Flutter shell on
+  Android over that API, through the bridge, with no rule in Dart
+  (F106-F121). Not built: search, the DOM shell (F099), and the Flutter
+  shell on iOS (F037).
 decided: 2026-09-16
-revised: [2026-09-16, 2026-09-17, 2026-09-20, 2026-09-21, 2026-09-22, 2026-09-26]
+revised: [2026-09-16, 2026-09-17, 2026-09-20, 2026-09-21, 2026-09-22, 2026-09-26, 2026-10-18]
 rationale:
   - id: r1
     kind: preference
@@ -182,7 +184,16 @@ alternatives:
   - name: Handing sync to the operating system's background scheduler
     rejected_because: >-
       ADR-0021 stands: sync runs in the foreground. The wait leaves the
-      command path, not the app.
+      command path, not the app. What a platform may carry past the
+      screen is narrower: one picture's upload, handed out as an order
+      whose every rule stays in the core (ADR-0014 §7). The record pass,
+      the downloads and every decision stay where this record puts them.
+  - name: A port for an upload's bytes, filled by the shell
+    rejected_because: >-
+      A port is a trait the core calls out through, and a Dart closure
+      behind one can turn a throw into a panic. An order is the core
+      telling the shell, and its answer the shell telling the core, so
+      both are plain-data messages, as the lifecycle is.
   - name: The state in a shared cell, its borrow released before each wait
     rejected_because: >-
       It needs the same split of each pass into a request and an answer,
@@ -245,6 +256,7 @@ CD  the shape                                   (dashed: a generated binding)
  │ crypto: XChaCha20-Poly1305, Argon2id, HKDF, X25519                │
  │ storage: SQLite, rusqlite natively, sqlite-wasm-rs with OPFS      │
  │ ports the shell fills: SecureStore, Clock, Http                   │
+ │ messages the shell answers: Lifecycle, picture upload orders      │
  └───────────────────────────────────────────────────────────────────┘
 ```
 
@@ -323,6 +335,17 @@ bindings, so the fakes stay fakes. iOS is a target for the first time;
 the keychain is a port the shell fills, and the picker is the shell's
 own — it hands the core the bytes it picked with the size its platform
 decoder measured, so nothing calls back into a shell.
+
+**A phone's shell may carry a picture's upload.** A phone's platform keeps
+an upload going after the app has left the screen, which the core's own
+client cannot. So the core can hand an upload to the shell as an order —
+the request as the core would send it, the body in a file — and read the
+answer the shell brings back as it reads its own
+([ADR-0014](0014-attachments-as-content-addressed-blobs.md) §7). The pair
+is messages, an event out and a command in, and not a fourth port. The
+shell carries bytes and decides nothing; who carries them is chosen once,
+when the shell starts the core, and the core's own mover stays the
+default for every shell that does not ask.
 
 ## One writer, and what it serialises
 
@@ -438,7 +461,7 @@ Refines [ADR-0020](0020-key-management.md): the primitives it chose are now
 implemented once in Rust, and its no-isolate finding stops mattering because
 the unlock runs in a worker. Refines
 [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md): the lifecycle
-events it relies on are a port each shell fills.
+events it relies on are a command each shell sends.
 Its foreground rule stands where sync leaves the command path: the wait
 leaves the commands, not the app.
 
@@ -449,6 +472,19 @@ keeping what a browser cannot hold and dropping how the Flutter build
 worked around it.
 
 ## Revisions
+
+- **2026-10-18** — A phone's shell may carry a picture's upload
+  (`F156`, RFC011 d). The core hands each owed picture to the shell as
+  an order and reads the answer the shell brings back as its own, so a
+  platform can finish an upload after the app has left the screen and
+  no rule moves into Dart. The pair is messages beside `Lifecycle`, an
+  event out and a command in, and the three ports stay three: a port
+  filled by Dart closures was weighed and refused for the reason the
+  `Lifecycle` port went (2026-09-21). The alternative "Handing sync to
+  the operating system's background scheduler" is narrowed to say what
+  a platform may carry and what stays. The Relations paragraph names
+  the lifecycle a command, as the 2026-09-21 revision made it. r1-r9
+  stand as written.
 
 - **2026-09-26** — How a pass keeps its borrow of the state off each
   await is settled ("One writer, and what it serialises"): a pass is
