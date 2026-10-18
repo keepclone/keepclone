@@ -328,8 +328,9 @@ class _Strip extends StatelessWidget {
   }
 }
 
-/// One permanently filled circle, named for the accessibility tree as
-/// well as for the tooltip — a tooltip does not reach it.
+/// One filled circle while enabled, named for the accessibility tree as
+/// well as for the tooltip — a tooltip does not reach it. Greyed, it
+/// draws no fill: the SDK's greyed background is transparent.
 class _Circle extends StatelessWidget {
   const _Circle({
     required this.icon,
@@ -343,6 +344,10 @@ class _Circle extends StatelessWidget {
   final String name;
 
   /// The fill over a coloured note, or null for the scheme's step.
+  ///
+  /// On it the icon is `onSurface`, the pair the colour test holds and
+  /// the step is sized for; the SDK's `onSurfaceVariant` falls short of
+  /// 4.5:1 there. Only while enabled: greyed, the SDK's faded ink stays.
   final Color? surface;
   final VoidCallback? onPressed;
   final VoidCallback? onDisabledTap;
@@ -358,6 +363,7 @@ class _Circle extends StatelessWidget {
         tooltip: name,
         style: IconButton.styleFrom(
           backgroundColor: surface ?? colours.surfaceContainerHighest,
+          foregroundColor: surface == null ? null : colours.onSurface,
           shape: const CircleBorder(),
         ),
         icon: Icon(icon, semanticLabel: name),

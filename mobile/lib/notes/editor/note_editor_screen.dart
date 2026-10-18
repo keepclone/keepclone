@@ -1278,6 +1278,10 @@ class _Pill extends StatelessWidget {
 
   /// The pill's fill over a coloured note, or null on Default, where it
   /// takes the scheme's step over `surface`.
+  ///
+  /// On it the icon is `onSurface`, the pair the colour test holds and
+  /// the step is sized for; the SDK's `onSurfaceVariant` falls short of
+  /// 4.5:1 there. Only while enabled: greyed, the SDK's faded ink stays.
   final Color? surface;
   final VoidCallback? onPressed;
   final VoidCallback? onDisabledTap;
@@ -1293,6 +1297,7 @@ class _Pill extends StatelessWidget {
         tooltip: name,
         style: IconButton.styleFrom(
           backgroundColor: surface ?? colours.surfaceContainerHighest,
+          foregroundColor: surface == null ? null : colours.onSurface,
           shape: const RoundedRectangleBorder(
             borderRadius: BorderRadius.all(Radius.circular(12)),
           ),

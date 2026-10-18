@@ -73,11 +73,11 @@ double _hueApart(double one, double other) {
 /// outside the eleven moves for it.
 ///
 /// Text on a note is `onSurface` on its fill, and the icon on a control
-/// over it is `onSurface` on `controlSurfaceOf` the fill. The second is
-/// always the harder of the two, since the control's step moves the fill
-/// toward the ink. A picture tile that is not drawn yet wears the same
-/// surface and draws a broken glyph in `onSurface` on it, so the pair has
-/// that reader too.
+/// over it — the editor's pills and circles — is `onSurface` on
+/// `controlSurfaceOf` the fill. The second is always the harder of the
+/// two, since the control's step moves the fill toward the ink. A
+/// picture tile that is not drawn yet wears the same surface and draws a
+/// broken glyph in `onSurface` on it, so the pair has that reader too.
 ///
 /// The eleven paint Keep's table, and the step is as large as it may be
 /// while every one of them keeps the icon clear of 4.5:1. Any other hex
@@ -93,8 +93,8 @@ void main() {
   ]) {
     final colours = theme.colorScheme;
 
-    test("in $name, an icon on a control, and a broken picture's glyph, "
-        'over every swatch clear 4.5:1', () {
+    test("in $name, the editor's pill and circle icons, and a broken "
+        "picture's glyph, over every swatch clear 4.5:1", () {
       for (final swatch in NotePalette.swatches) {
         final fill = NotePalette.surfaceOf(swatch.value, colours)!;
         final control = NotePalette.controlSurfaceOf(fill, colours);

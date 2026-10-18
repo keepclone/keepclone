@@ -154,6 +154,35 @@ the failure as unhandled, as it would on the device. The one throw out
 of `FakeCoreClient.send` is a replayed walk's order check, because that
 is the test failing, not the core.
 
+## A tap in an editor field locks it under a fake that answers `Done`
+
+```yaml
+trap:
+  binds:
+    - mobile/test/support/fake_core_client.dart
+    - mobile/lib/core/core_editor.dart
+    - mobile/lib/notes/editor/open_note_editor.dart
+```
+
+`FakeCoreClient.plainly`, and any test answer that falls back on
+`Reply.done()`, answers `Done` to every command it does not name. A tap
+in the title or the body moves the caret, and the editor sends an
+`Edit` for it, then a `HoldCaret`, and a `ResolveCaret` when it
+reconciles. `core_editor.dart` takes `Done` to any of the three as
+`CoreAnsweredOtherwise`, a shell and core out of step. On the `Edit`
+or the `ResolveCaret` the editor locks, as on any trouble (`editor.md`,
+"The second cause is trouble"): every control greys and the screen
+says the app could not reach its core. On the `HoldCaret` it only logs,
+since a hold carries nothing written. A test that only reads the
+screen passes; the first one that taps a field sees a locked editor.
+
+Answer the three as the core does. `Edit` answers `Edited`, with the
+note's `canUndo` and `canRedo`. `HoldCaret` answers `CaretHeld` with a
+new token, which replaces the one before it, since the core keeps one
+held caret per open note. `ResolveCaret` answers `CaretAt` with the
+held position for the newest token, and `NoSuchAnchor` for an older
+one (`editor.md`, "The anchor has to exist before the news arrives").
+
 ## The interface has four members, and everything typed is an extension
 
 `CoreClient` is a `Stream<CoreEvent>`, a `Sent send(Command)`, an

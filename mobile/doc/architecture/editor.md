@@ -1461,6 +1461,8 @@ scaffold         the scheme's surface         surfaceOf(colour)
 app bar          the scheme's                 paints nothing
 bottom strip     paints nothing               paints nothing
 pills, circles   surfaceContainerHighest      controlSurfaceOf(fill)
+ their icon       onSurfaceVariant (the SDK's) onSurface
+ greyed           onSurface at 38%, no fill    onSurface at 38%, no fill
 picture tile     surfaceContainerHighest,     controlSurfaceOf(fill),
  waiting/broken   glyph onSurfaceVariant       glyph onSurface
 label chips      no fill                      no fill
@@ -1482,6 +1484,14 @@ viewer. No scoped `Theme` carries the colour: it would reach the
 sheets opened from the screen too, and the palette's swatches would sit
 on the colour they are compared against. The sheets — Colour, Add,
 More, the label sheet — stay on the app's surface.
+
+The pills and circles draw their icon in that `onSurface` on a
+coloured note, the pair the rung is sized for; the SDK's own
+`onSurfaceVariant` reaches only 3.45:1 there (Fog, dark). Each picks
+it from its `surface` alone, as a foreground colour that applies only
+while enabled, so a greyed control keeps the SDK's faded ink: an
+inactive control owes no contrast (WCAG 1.4.11). Default keeps
+Material's own pair, `onSurfaceVariant` on `surfaceContainerHighest`.
 
 `Colour` opens the palette sheet (`lib/notes/colour/`) over this one
 note with its colour ticked. Each pick is one `SetColour`, sent as it

@@ -16,6 +16,26 @@ const _coral = '#FAAFA8';
 const _sand = '#FFF8B8';
 const _mint = '#E2F6D3';
 
+/// The swatch whose control step is the closest to its icon's 4.5:1,
+/// in dark.
+const _fog = '#D4E4ED';
+
+/// Every pill and circle the editor draws, Undo and Redo included.
+const _controls = [
+  'Pin',
+  'Archive',
+  'Add',
+  'Colour',
+  'Formatting',
+  'Undo',
+  'Redo',
+  'More',
+];
+
+/// The alpha the SDK's greyed `IconButton` paints `onSurface` at: 38%,
+/// rounded to a byte as `withOpacity` rounds it.
+final _sdkGreyedAlpha = (255 * 0.38).round();
+
 /// The open note wears its colour edge to edge, its controls take the
 /// one step the palette allows over it, and its Colour button changes
 /// it from inside the editor (ADR-0033).
@@ -167,6 +187,47 @@ void main() {
     }
   });
 
+  group('a pill or a circle draws its icon in the ink of its surface', () {
+    for (final brightness in Brightness.values) {
+      testWidgets('on a coloured note in ${brightness.name}, every enabled '
+          'one draws onSurface', (tester) async {
+        await _pumpEveryControlEnabled(tester, _fog, brightness);
+
+        final ink = _scheme(tester).onSurface;
+        for (final name in _controls) {
+          check(because: name, _button(tester, name).onPressed).isNotNull();
+          check(because: name, _inkOf(tester, name)).equals(ink);
+        }
+      });
+
+      testWidgets('on a Default note in ${brightness.name}, every enabled '
+          "one keeps the SDK's onSurfaceVariant", (tester) async {
+        await _pumpEveryControlEnabled(tester, null, brightness);
+
+        final ink = _scheme(tester).onSurfaceVariant;
+        for (final name in _controls) {
+          check(because: name, _button(tester, name).onPressed).isNotNull();
+          check(because: name, _inkOf(tester, name)).equals(ink);
+        }
+      });
+
+      testWidgets('on a coloured note in ${brightness.name}, a greyed pill '
+          "and a greyed circle keep the SDK's faded ink", (tester) async {
+        await _pump(
+          tester,
+          _Note(colour: _fog, trashedAt: 1),
+          brightness: brightness,
+        );
+
+        final faded = _scheme(tester).onSurface.withAlpha(_sdkGreyedAlpha);
+        for (final name in ['Pin', 'Archive', 'Add', 'Colour', 'Formatting']) {
+          check(because: name, _button(tester, name).onPressed).isNull();
+          check(because: name, _inkOf(tester, name)).equals(faded);
+        }
+      });
+    }
+  });
+
   group('the Colour button', () {
     testWidgets("opens the palette with the note's colour ticked", (
       tester,
@@ -273,6 +334,20 @@ Future<void> _pump(
   addTearDown(note.client.close);
 }
 
+/// The editor on a note of [colour] with every pill and circle enabled:
+/// Undo and Redo both offered, and the caret in the body, which is what
+/// Formatting acts on.
+Future<void> _pumpEveryControlEnabled(
+  WidgetTester tester,
+  String? colour,
+  Brightness brightness,
+) async {
+  final note = _Note(colour: colour, canUndo: true, canRedo: true);
+  await _pump(tester, note, brightness: brightness);
+  await tester.tap(find.byType(TextField).last);
+  await tester.pumpAndSettle();
+}
+
 Future<void> _openColours(WidgetTester tester) async {
   await tester.tap(find.bySemanticsLabel('Colour'));
   await tester.pumpAndSettle();
@@ -312,6 +387,24 @@ IconButton _button(WidgetTester tester, String name) =>
 
 Color? _fillOf(WidgetTester tester, String name) =>
     _button(tester, name).style?.backgroundColor?.resolve({});
+
+/// The colour the icon on the button named [name] is painted in: what
+/// its glyph is drawn with, whichever style, theme or argument set it.
+Color? _inkOf(WidgetTester tester, String name) => tester
+    .widget<RichText>(
+      find.descendant(
+        of: find
+            .ancestor(
+              of: find.bySemanticsLabel(name),
+              matching: find.byType(IconButton),
+            )
+            .first,
+        matching: find.byType(RichText),
+      ),
+    )
+    .text
+    .style
+    ?.color;
 
 /// Every colour the chip saying [label] paints behind its text.
 Iterable<Color> _paintUnder(WidgetTester tester, String label) {
@@ -395,6 +488,8 @@ final class _Note {
     this.trashedAt,
     this.checklist = false,
     this.attachments = const [],
+    this.canUndo = false,
+    this.canRedo = false,
   }) {
     client = FakeCoreClient(answering: _answer);
   }
@@ -414,6 +509,10 @@ final class _Note {
   /// Whether the note is read as a checklist of two rows.
   final bool checklist;
 
+  /// What the note has to undo and redo, as every read and edit says.
+  final bool canUndo;
+  final bool canRedo;
+
   /// What a `SetColour` leaves on the note; by default what was sent.
   String? Function(String? sent) stores = (sent) => sent;
 
@@ -428,8 +527,32 @@ final class _Note {
           ? Failure.blobAddressMismatch(expected: hash, actual: 'other')
           : Failure.blobNotYetStored(hash: hash),
     ),
+    Command_Edit() => Reply.edited(
+      changed: false,
+      automatic: false,
+      canUndo: canUndo,
+      canRedo: canRedo,
+    ),
+    Command_HoldCaret(:final at) => _hold(at),
+    Command_ResolveCaret(:final anchorId) => _resolve(anchorId),
     _ => const Reply.done(),
   };
+
+  /// The newest caret hold's token and where it was taken. The core
+  /// keeps one held caret per open note, so an older token is refused;
+  /// no edit here moves the text, so the position stays where it was.
+  int _holds = 0;
+  int _heldAt = 0;
+
+  Reply _hold(int at) {
+    _holds += 1;
+    _heldAt = at;
+    return Reply.caretHeld(anchorId: _holds);
+  }
+
+  Reply _resolve(int anchorId) => anchorId == _holds
+      ? Reply.caretAt(at: _heldAt)
+      : Reply.refused(failure: Failure.noSuchAnchor(anchorId: anchorId));
 
   Note _read() => checklist
       ? checklistOf(
@@ -443,6 +566,8 @@ final class _Note {
           labels: labels,
           trashedAt: trashedAt,
           attachments: attachments,
+          canUndo: canUndo,
+          canRedo: canRedo,
           colour: colour,
         );
 
