@@ -110,17 +110,24 @@ impl TwoDevices {
     /// The peer is the `meta` row the engine reads on opening, written
     /// first into a database file of the device's own.
     pub fn shell_on_peer(&self, peer: u64) -> Shell {
+        self.shell_on_peer_at(peer).0
+    }
+
+    /// [`TwoDevices::shell_on_peer`], and where its database file is: what
+    /// a test reads to say what the device's own files hold.
+    pub fn shell_on_peer_at(&self, peer: u64) -> (Shell, String) {
         let settings_id = self.device().settings_id().to_owned();
         let database = a_database_file();
-        let mut storage = Storage::open(database.path()).unwrap();
+        let location = database.path().to_owned();
+        let mut storage = Storage::open(&location).unwrap();
         storage.migrate().unwrap();
         storage
             .meta_set("peer_id", &format!("{settings_id} {peer}"))
             .unwrap();
         storage.close().unwrap();
-        let shell = Application::new(self.device_at(database.path()));
+        let shell = Application::new(self.device_at(&location));
         self.peer_files.borrow_mut().push(database);
-        shell
+        (shell, location)
     }
 
     /// Another device, with the application API over it, over a database

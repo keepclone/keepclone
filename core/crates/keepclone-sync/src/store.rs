@@ -1,6 +1,6 @@
 //! The sync tables, read and written inside a transaction the caller
-//! holds. The schema is migrations 0002 to 0006, 0008, 0009, 0012 and 0013
-//! in `keepclone-storage`; what every column means is here.
+//! holds. The schema is migrations 0002 to 0006, 0008, 0009 and 0012 to
+//! 0014 in `keepclone-storage`; what every column means is here.
 //!
 //! ```yaml
 //! sync_records:    one row per record this device holds: its document
@@ -22,7 +22,9 @@
 //!                  read by those and await_reread); a record owing its
 //!                  put-back after the log restarted (put_back_due,
 //!                  written by restart_log and put_back, read by
-//!                  owes_put_back);
+//!                  owes_put_back); an account record's document as it
+//!                  stood before a cut the server has not stored
+//!                  (uncut_document, [`RecordRow::uncut_document`]);
 //!                  the seq of the newest row of it this device applied
 //!                  (applied_seq) and, once deleted here, the lowest
 //!                  row of it the device held without applying
@@ -89,6 +91,15 @@ pub struct RecordRow {
     /// checkpoint it seals carries the state with nothing behind it, and
     /// its push takes the older rows off the server.
     pub cut_due: bool,
+    /// The account record's document as it stood before the newest cut
+    /// this device sealed, with the history that cut dropped: kept until
+    /// the server stores a cut of the record, so that a rebuild on
+    /// another device's cut in the meantime still finds this device's
+    /// own changes among those the other cut lacks (`seal.rs`,
+    /// `rebuild.rs`). `None` for a note, and for a record whose cuts the
+    /// server has all stored. Read by nothing else: the record's
+    /// `document` is the cut.
+    pub uncut_document: Option<Vec<u8>>,
     /// The seq of the newest row of the record this device has applied:
     /// imported into the document, or written here and stored. `None`
     /// for a record nothing of which has applied since it was created or
@@ -121,6 +132,7 @@ impl RecordRow {
             compact_due: false,
             refetch_due: false,
             cut_due: false,
+            uncut_document: None,
             applied_seq: None,
             unapplied_seq: None,
         }
@@ -154,7 +166,8 @@ impl RecordRow {
 const RECORD_COLUMNS: &str = "record_id, type, document, exported_version, \
      delivered_version, has_checkpoint, due_at, tombstoned, \
      newest_min_write, checkpoint_bytes, deltas_bytes, created_here, \
-     compact_due, refetch_due, cut_due, applied_seq, unapplied_seq";
+     compact_due, refetch_due, cut_due, applied_seq, unapplied_seq, \
+     uncut_document";
 
 fn record_from(
     row: &Row<'_>,
@@ -175,6 +188,7 @@ fn record_from(
         compact_due: row.get(12)?,
         refetch_due: row.get(13)?,
         cut_due: row.get(14)?,
+        uncut_document: row.get(17)?,
         applied_seq: row.get(15)?,
         unapplied_seq: row.get(16)?,
     })
@@ -547,9 +561,9 @@ pub fn save_record(
              exported_version, delivered_version, has_checkpoint, due_at, \
              tombstoned, newest_min_write, checkpoint_bytes, \
              deltas_bytes, created_here, compact_due, refetch_due, \
-             cut_due, applied_seq, unapplied_seq) \
+             cut_due, applied_seq, unapplied_seq, uncut_document) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, \
-             ?14, ?15, ?16, ?17) \
+             ?14, ?15, ?16, ?17, ?18) \
          ON CONFLICT (record_id) DO UPDATE SET type = excluded.type, \
              document = excluded.document, \
              exported_version = excluded.exported_version, \
@@ -564,7 +578,8 @@ pub fn save_record(
              refetch_due = excluded.refetch_due, \
              cut_due = excluded.cut_due, \
              applied_seq = excluded.applied_seq, \
-             unapplied_seq = excluded.unapplied_seq",
+             unapplied_seq = excluded.unapplied_seq, \
+             uncut_document = excluded.uncut_document",
         params![
             record.record_id,
             record.record_type,
@@ -583,8 +598,24 @@ pub fn save_record(
             record.cut_due,
             record.applied_seq,
             record.unapplied_seq,
+            record.uncut_document,
         ],
     )?;
+    Ok(())
+}
+
+/// The server has stored a cut of the record: the copy of its document
+/// from before this device's own cut goes, and with it every name that
+/// cut removed. A write of this column alone, so it wakes no reader.
+pub fn drop_uncut_document(
+    db: &Connection,
+    record_id: &str,
+) -> Result<(), SyncError> {
+    let mut statement = db.prepare_cached(
+        "UPDATE sync_records SET uncut_document = NULL \
+         WHERE record_id = ?1 AND uncut_document IS NOT NULL",
+    )?;
+    statement.execute(params![record_id])?;
     Ok(())
 }
 

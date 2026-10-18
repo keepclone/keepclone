@@ -672,7 +672,10 @@ fn row_applied(db: &Connection, row: &SealedRow) -> Result<(), SyncError> {
 /// An outbox row the server has stored: gone from the outbox, what it
 /// carried is what the server holds of its record, and its size counts
 /// towards the next checkpoint. A note's stored checkpoint lets the
-/// device drop what the horizon leaves out.
+/// device drop what the horizon leaves out. A stored cut lets the record
+/// drop the copy of its document from before the cut: the account holds
+/// the cut now, so no other device's cut can land in place of it, and
+/// the names it removed leave this device's database here.
 ///
 /// The record's document is neither read nor written: a stored row
 /// changes nothing in it, and an ack retires a row of every record it
@@ -680,6 +683,9 @@ fn row_applied(db: &Connection, row: &SealedRow) -> Result<(), SyncError> {
 /// the size of every note sent.
 pub fn retire(db: &Connection, row: &OutboxRow) -> Result<(), SyncError> {
     store::delete_outbox_row(db, &row.client_change_id)?;
+    if row.cuts_history {
+        store::drop_uncut_document(db, &row.record_id)?;
+    }
     let Some(mut record) = store::delivery(db, &row.record_id)? else {
         return Ok(());
     };

@@ -120,9 +120,16 @@ device, owing, and the next pass that pulls sends it as the cut: a
 label trashed just before the app is left reaches the other devices
 one pass later, and still meets their changes in a rebuild.
 
-The name is out of the device's own files on the same schedule: the
-database as the cut is written, the log at the end of the pass that
-sends it (`storage.md`, above).
+**A device keeps the history its own cut dropped until the server has
+stored that cut.** Another device's cut can reach the server first, and
+this device then rebuilds on it; its own change is in the history before
+its cut, so the rebuild reads that history, or the change would be lost
+on both devices (`core/doc/architecture/sync.md`, "A device's own
+unstored cut keeps the history it dropped"). So the name is out of the
+device's own files once the cut is stored: the database when the
+server's answer is written, which is normally the pass that sends the
+cut, and the log at the end of that pass (`storage.md`, above). Until
+then the server still holds the name too.
 
 **A row written before the cut is let go, not held.** Its writer is behind
 the cut and no row the server holds can supply what it depends on, so

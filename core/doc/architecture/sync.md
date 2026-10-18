@@ -87,7 +87,7 @@ open, whose header is malformed, whose `type` it does not know, or whose
 
 ## The tables
 
-Steps 0002 to 0013 of `keepclone-storage`'s migration list;
+Steps 0002 to 0014 of `keepclone-storage`'s migration list;
 `src/store.rs` says what every column means, `src/blobs.rs` the
 blob tables', `src/note_index.rs` the index's and
 `src/changed_records.rs` the one that numbers what was written.
@@ -111,7 +111,10 @@ sync_records:    one row per record: its type, its document as local
                  (step 0012; [below](#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains));
                  put_back_due, a record owing its put-back after the
                  log restarted (step 0013;
-                 [below](#a-restored-log-is-read-again-and-every-record-put-back))
+                 [below](#a-restored-log-is-read-again-and-every-record-put-back));
+                 uncut_document, an account record's document as it
+                 stood before a cut the server has not stored (step
+                 0014; [below](#a-devices-own-unstored-cut-keeps-the-history-it-dropped))
 sync_outbox:     sealed rows in the order they were sealed: kind,
                  envelope, the version they export through, the
                  pulled_through_seq a checkpoint carries, cuts_history,
@@ -1592,10 +1595,12 @@ SD  a label deleted for good, and what every other device does
    pass: pull ────────────────▶|
    seal: drop the record's queued rows
          export a shallow snapshot at the record's own frontier F
-         replace the local document by it (history gone here)
+         replace the local document by it; keep the document from
+         before it as uncut_document
    push (checkpoint, cuts_history, pulled_through_seq = cursor)
                               ─▶| keep this checkpoint alone of the
                                  | record; delete its deltas <= position
+   ack: drop uncut_document ◀───|  (history gone here)
                                  |───── pull ──────────────▶|
                                                             | root F != its own
                                                             | rebuild: blank ⊕
@@ -1638,6 +1643,70 @@ combined label entry always does — and is due now so this pass sends
 it; a replay that wrote nothing leaves the rebuilt record byte-identical
 to the cut, and a cut owed then would make every other device rebuild on
 a checkpoint saying nothing new, for ever.
+
+### A device's own unstored cut keeps the history it dropped
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/seal.rs
+    - core/crates/keepclone-sync/src/rebuild.rs
+    - core/crates/keepclone-sync/src/apply.rs
+```
+
+A device's cut can be overtaken: another device's cut reaches the server
+between this device's pull and its push, or while its push fails. The
+server refuses this device's checkpoint
+([above](#pulled_through_seq_behind_checkpoint-is-a-retry-not-a-refusal)),
+and the next pull brings the other cut, which has another root, so this
+device rebuilds on it. But its own change now sits at or below its own
+cut's root. `MapRecord::rebuild` reads changes only from the record's
+root up, so the rebuild works from the wrong history:
+
+- **A key changed before the newest change of the cut is not replayed
+  at all.** Loro keeps only the change at the frontier above the root
+  (document.md, "A cut keeps every change a peer holds at the record's
+  frontier"). A purge followed by a rename of another label, or two
+  devices named in one pass, loses the first.
+- **The newest change is replayed with the wrong starting point.** The
+  state at the root already holds it, so `Rebuild::started_from` says
+  this device held its own value where it last agreed with the cut.
+  `Labels::replay` then reads the label as one this device never
+  changed and takes the cut's entry. A rename against a trash ends
+  trashed under the old name.
+
+Both were probed through the application, and both lost the change on
+both devices, silently.
+
+So the seal keeps the record's document as it stood before the cut, in
+`sync_records.uncut_document`, beside the cut it stores as `document`.
+`rebuild::on_cut` joins that copy to what the record holds now: the
+changes since the cut, exported from the copy's version, which is the
+cut's root. It rebuilds from the joined history, so its rule is the
+ordinary one: the keys come from the changes the other cut lacks, and
+the starting value is the one at the newest version both hold. Nothing
+else reads the copy, and the record's `document`, its root and its
+exports are as they were without it.
+
+A second cut sealed before the first is stored keeps the first copy,
+with the changes written since: the server holds neither cut, so the
+rebuild needs everything since the last cut it did store. The copy goes
+when the server stores a cutting row of the record (`retire`, both on
+the push's ack and on a pull that brings the row back), and with the
+row when a rebuild, a fork or a delete rewrites it. A cut the server
+stored while its answer was lost loses the copy on the next pull too:
+the pull brings the row back, which retires it, or another device's cut
+first, which rebuilds the record. Only a cutting row dropped from the
+outbox before that pull, and not carried into a row that is stored,
+leaves the copy for the next stored cut. Where another device cut in
+between, that is harmless: it rebuilt on the stored cut before it cut
+again, so its cut holds this device's change, and the join replays
+nothing twice.
+
+Until the cut is stored, a name the cut removed is still in the
+device's database, as it is still on the server. That is normally the
+same pass ([`history.md`](../../../doc/architecture/history.md),
+"A removed name leaves the account").
 
 ### A row an account record cannot reach back to is let go, whatever its kind
 

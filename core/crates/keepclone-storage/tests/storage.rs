@@ -585,8 +585,14 @@ fn run(storage: &mut Storage, sql: &str) {
         .unwrap();
 }
 
-/// What step 0013 added, taken off a migrated file again: a test of an
+/// What step 0014 added, taken off a migrated file again: a test of an
 /// earlier step rewinds the file past it first.
+const BEFORE_STEP_FOURTEEN: &str = "\
+     ALTER TABLE sync_records DROP COLUMN uncut_document; \
+     PRAGMA user_version = 13;";
+
+/// What step 0013 added, taken off a file at step 13 again: a test of an
+/// earlier step rewinds the file past it, after [`BEFORE_STEP_FOURTEEN`].
 const BEFORE_STEP_THIRTEEN: &str = "\
      ALTER TABLE sync_cursor DROP COLUMN log_id; \
      ALTER TABLE sync_cursor DROP COLUMN log_seen; \
@@ -635,6 +641,7 @@ fn a_file_at_step_six_gains_the_note_index_and_keeps_its_rows() {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
         storage.set("device_name", "the laptop").unwrap();
+        run(&mut storage, BEFORE_STEP_FOURTEEN);
         run(&mut storage, BEFORE_STEP_THIRTEEN);
         run(&mut storage, BEFORE_STEP_TWELVE);
         run(&mut storage, BEFORE_STEP_ELEVEN);
@@ -675,6 +682,7 @@ fn a_file_at_step_seven_gains_the_rejoin_mark_on_no_record() {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
         storage.set("device_name", "the laptop").unwrap();
+        run(&mut storage, BEFORE_STEP_FOURTEEN);
         run(&mut storage, BEFORE_STEP_THIRTEEN);
         run(&mut storage, BEFORE_STEP_TWELVE);
         run(&mut storage, BEFORE_STEP_ELEVEN);
@@ -712,6 +720,7 @@ fn a_file_at_step_eight_gains_the_delete_columns_empty() {
     {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
+        run(&mut storage, BEFORE_STEP_FOURTEEN);
         run(&mut storage, BEFORE_STEP_THIRTEEN);
         run(&mut storage, BEFORE_STEP_TWELVE);
         run(&mut storage, BEFORE_STEP_ELEVEN);
@@ -747,6 +756,7 @@ fn a_file_at_step_nine_moves_each_wait_to_a_row_of_its_own() {
     {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
+        run(&mut storage, BEFORE_STEP_FOURTEEN);
         run(&mut storage, BEFORE_STEP_THIRTEEN);
         run(&mut storage, BEFORE_STEP_TWELVE);
         run(&mut storage, BEFORE_STEP_ELEVEN);
@@ -783,6 +793,7 @@ fn a_file_at_step_ten_numbers_what_the_index_misses() {
     {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
+        run(&mut storage, BEFORE_STEP_FOURTEEN);
         run(&mut storage, BEFORE_STEP_THIRTEEN);
         run(&mut storage, BEFORE_STEP_TWELVE);
         run(&mut storage, BEFORE_STEP_ELEVEN);
@@ -816,6 +827,7 @@ fn a_file_at_step_eleven_gains_the_unanswered_push_flag_on_no_record() {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
         storage.set("device_name", "the laptop").unwrap();
+        run(&mut storage, BEFORE_STEP_FOURTEEN);
         run(&mut storage, BEFORE_STEP_THIRTEEN);
         run(&mut storage, BEFORE_STEP_TWELVE);
         a_note_and_its_entry(&mut storage);
@@ -846,6 +858,7 @@ fn a_file_at_step_twelve_has_heard_as_far_as_its_cursor() {
     {
         let mut storage = Storage::open(location).unwrap();
         storage.migrate().unwrap();
+        run(&mut storage, BEFORE_STEP_FOURTEEN);
         run(&mut storage, BEFORE_STEP_THIRTEEN);
         run(&mut storage, "UPDATE sync_cursor SET cursor = 41");
         a_note_and_its_entry(&mut storage);
@@ -854,7 +867,6 @@ fn a_file_at_step_twelve_has_heard_as_far_as_its_cursor() {
 
     assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
 
-    assert_eq!(LATEST_VERSION, 13);
     let heard = "sync_cursor WHERE log_seen = 41 AND log_id IS NULL";
     assert_eq!(row_count(&mut storage, heard), 1);
     let owing = "sync_records WHERE put_back_due = 1";
@@ -862,6 +874,37 @@ fn a_file_at_step_twelve_has_heard_as_far_as_its_cursor() {
     run(&mut storage, "UPDATE sync_records SET put_back_due = 1");
     assert_eq!(row_count(&mut storage, owing), 1);
     assert_eq!(row_count(&mut storage, "note_index"), 1);
+}
+
+/// The copy a cut keeps until the server stores it (migration 0014) comes
+/// to a file the step before left with no record holding one, and keeping
+/// one wakes no reader: the note's index entry stays, and nothing is
+/// numbered as written again.
+#[test]
+fn a_file_at_step_thirteen_gains_the_uncut_copy_on_no_record() {
+    let database = temporary_database();
+    let location = database.path();
+    {
+        let mut storage = Storage::open(location).unwrap();
+        storage.migrate().unwrap();
+        run(&mut storage, BEFORE_STEP_FOURTEEN);
+        a_note_and_its_entry(&mut storage);
+    }
+    let mut storage = Storage::open(location).unwrap();
+
+    assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
+
+    assert_eq!(LATEST_VERSION, 14);
+    let kept = "sync_records WHERE uncut_document IS NOT NULL";
+    assert_eq!(row_count(&mut storage, kept), 0);
+    let numbered_before = numbered(&mut storage);
+    run(
+        &mut storage,
+        "UPDATE sync_records SET uncut_document = x'02'",
+    );
+    assert_eq!(row_count(&mut storage, kept), 1);
+    assert_eq!(row_count(&mut storage, "note_index"), 1);
+    assert_eq!(numbered(&mut storage), numbered_before);
 }
 
 /// A write numbers its record again after every other, whichever kind of

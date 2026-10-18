@@ -247,6 +247,11 @@ const MIGRATIONS: &[&str] = &[
     UPDATE sync_cursor SET log_seen = cursor; \
     ALTER TABLE sync_records \
         ADD COLUMN put_back_due INTEGER NOT NULL DEFAULT 0",
+    // 0014: an account record's document as it stood before a cut the
+    // server has not stored yet (keepclone-sync's store.rs says what the
+    // column means). A file at step 13 holds no such copy: a cut sealed
+    // there and not yet stored rebuilds as it did before this step.
+    "ALTER TABLE sync_records ADD COLUMN uncut_document BLOB",
 ];
 
 /// The version a freshly migrated file carries.

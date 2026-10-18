@@ -5,11 +5,14 @@
 //! `cut_due`; the first seal in a sync that has pulled drops what the
 //! record has queued, exports a checkpoint carrying the state with
 //! nothing behind it, and stores those same bytes as the record's
-//! document. Without a pull no checkpoint may be written at all, so an
-//! exit flush seals nothing of such a record: it stays owing, `cut_due`,
-//! for the next pass, which sends the edit as the cut. A cut row dropped
-//! before the server stored it hands the cut back to the record, so
-//! whatever replaces it cuts instead.
+//! document. Beside it the record keeps its document as it stood before
+//! the cut, until the server stores a cut of it: a rebuild on another
+//! device's cut that lands first reads this device's change from there
+//! (`Sealer::uncut_of`). Without a pull no checkpoint may be written at
+//! all, so an exit flush seals nothing of such a record: it stays owing,
+//! `cut_due`, for the next pass, which sends the edit as the cut. A cut
+//! row dropped before the server stored it hands the cut back to the
+//! record, so whatever replaces it cuts instead.
 
 use std::collections::VecDeque;
 
@@ -287,11 +290,19 @@ struct Sealer<'a, P> {
 }
 
 /// What one seal exports, the version it stands at, and — for a cut —
-/// the bytes the record keeps from then on.
+/// what the record keeps from then on.
 struct Sealed {
     exported: Vec<u8>,
     version: Vec<u8>,
-    cut_to: Option<Vec<u8>>,
+    cut_to: Option<CutTo>,
+}
+
+/// What a record keeps once it has cut: the cut as its document, and
+/// beside it the document as it stood before, until the server stores a
+/// cut of it ([`RecordRow::uncut_document`]).
+struct CutTo {
+    document: Vec<u8>,
+    uncut: Vec<u8>,
 }
 
 /// Where a note's checkpoint is cut, for a pass at `now_millis`.
@@ -382,7 +393,8 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
             },
         )?;
         if let Some(cut_to) = sealed.cut_to {
-            record.document = cut_to;
+            record.document = cut_to.document;
+            record.uncut_document = Some(cut_to.uncut);
             record.cut_due = false;
         }
         record.exported_version = Some(version);
@@ -436,9 +448,9 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         self.kept?.describing(&record.record_id, &record.document)
     }
 
-    /// What a cutting seal sends, and the bytes the record keeps. It
-    /// rewrites the row from a document it changes, so it decodes its
-    /// own and never touches the kept copy.
+    /// What a cutting seal sends, and what the record keeps. It rewrites
+    /// the row from a document it changes, so it decodes its own and
+    /// never touches the engine's kept copy of an open record.
     fn cut_of(
         &self,
         db: &Connection,
@@ -448,12 +460,40 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         let mut document =
             self.note_rows
                 .record(self.peer, record_type, &record.document)?;
+        let uncut = self.uncut_of(record, record_type, &document)?;
         let exported = cut(db, &record.record_id, &mut document)?;
         Ok(Sealed {
             exported,
             version: document.version(),
-            cut_to: Some(document.to_local()?),
+            cut_to: Some(CutTo {
+                document: document.to_local()?,
+                uncut,
+            }),
         })
+    }
+
+    /// The record's document as it stands before this cut, with every
+    /// change behind it since the newest cut the server stored.
+    ///
+    /// **Until the server stores the cut, this device's own changes are
+    /// in no other history.** Another device's cut may reach the server
+    /// first, and the rebuild on it replays only the changes this
+    /// device holds beyond what that cut holds; from the cut's root
+    /// down, those are in this copy alone (`rebuild.rs`). A cut sealed
+    /// while an earlier one is still unstored keeps that earlier copy,
+    /// with what was written since, since the history the server holds
+    /// is older than both.
+    fn uncut_of(
+        &self,
+        record: &RecordRow,
+        record_type: RecordType,
+        document: &RecordDocument,
+    ) -> Result<Vec<u8>, SyncError> {
+        let Some(kept) = &record.uncut_document else {
+            return Ok(record.document.clone());
+        };
+        let kept = self.note_rows.record(self.peer, record_type, kept)?;
+        Ok(kept.joined_to(document)?.to_local()?)
     }
 
     /// A checkpoint when this sync has pulled and the record owes a cut

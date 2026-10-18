@@ -828,7 +828,8 @@ mod tests {
         let mut storage = Storage::open(":memory:").unwrap();
         storage.migrate().unwrap();
         let at_step_nine = format!(
-            "ALTER TABLE sync_cursor DROP COLUMN log_id; \
+            "ALTER TABLE sync_records DROP COLUMN uncut_document; \
+             ALTER TABLE sync_cursor DROP COLUMN log_id; \
              ALTER TABLE sync_cursor DROP COLUMN log_seen; \
              ALTER TABLE sync_records DROP COLUMN put_back_due; \
              ALTER TABLE sync_records DROP COLUMN push_unanswered; \

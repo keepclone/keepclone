@@ -25,6 +25,15 @@
 //! - a trash against a note gaining the label: the note keeps it, so a
 //!   restore brings its chip back on both devices.
 //!
+//! A device whose cut another device's cut overtakes keeps its change,
+//! whether the other cut lands between its pull and its push or while
+//! its push fails: a rename, a trash and a restore against a change of
+//! the same label, each of them against a change of another label, a
+//! delete for good, and a device's name; and a change kept through a
+//! second cut sealed while the first was still not stored. Once the
+//! server has stored the last cut, neither device's files hold a name it
+//! removed.
+//!
 //! The peer numbers decide none of them. A rename, a trash and a
 //! restore each cut the labels record, and an exit flush that has not
 //! pulled holds such a record back for the next pass, so the device
@@ -58,10 +67,11 @@ use keepclone_core::LabelEntry;
 use keepclone_core::application::{
     Command, Label, LifecycleEvent, Reply, ViewFilter, ViewSort,
 };
+use keepclone_sync::wire::PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT;
 use two_devices::{
-    CADENCE, Shell, TwoDevices, a_database_file, cards, create_label,
-    create_note, labels, labels_events, labels_rows, lifecycle, open_view,
-    pass, record_outcome, send, sync, sync_as,
+    CADENCE, Shell, TwoDevices, a_database_file, block_on, cards, create_label,
+    create_note, ended, labels, labels_events, labels_rows, lifecycle,
+    open_view, pass, record_outcome, send, send_as, status, sync, sync_as,
 };
 
 /// Which device syncs first, and which peer each device writes as: a
@@ -112,6 +122,9 @@ struct Race {
     /// How many `LabelsChanged` each device's passes raised since the
     /// arrangement: the laptop's, then the phone's.
     told: [usize; 2],
+    /// Where each device's database file is: the laptop's, then the
+    /// phone's.
+    files: [String; 2],
     /// Dropped after the shells: it holds their database files.
     account: TwoDevices,
 }
@@ -120,8 +133,9 @@ impl Race {
     /// The note carries "errands" when `carried` says so.
     fn new(case: Case, carried: bool) -> Self {
         let account = TwoDevices::new();
-        let mut laptop = account.shell_on_peer(case.laptop_peer);
-        let phone = account.shell_on_peer(case.phone_peer);
+        let (mut laptop, laptop_file) =
+            account.shell_on_peer_at(case.laptop_peer);
+        let (phone, phone_file) = account.shell_on_peer_at(case.phone_peer);
         let label_id = create_label(&mut laptop, "errands");
         let note_id = create_note(&mut laptop);
         if carried {
@@ -135,6 +149,7 @@ impl Race {
             label_id,
             case,
             told: [0, 0],
+            files: [laptop_file, phone_file],
             account,
         };
         race.settle();
@@ -637,6 +652,349 @@ fn a_label_trashed_while_another_device_puts_it_on_a_note_stays_on_it() {
         race.settle();
         let list = race.agreed_list();
         assert_eq!(list, [errands], "{case:?}: the restore");
+    }
+}
+
+// ---- a device whose cut is overtaken before its push lands -------------
+
+/// The command id the overtaken pass runs under.
+const OVERTAKEN_PASS: u32 = 2;
+
+impl Race {
+    /// The device whose push is overtaken, A, and the other, B: A is the
+    /// device the case syncs first.
+    fn a_and_b(&mut self) -> (&mut Shell, &mut Shell) {
+        if self.case.laptop_syncs_first {
+            (&mut self.laptop, &mut self.phone)
+        } else {
+            (&mut self.phone, &mut self.laptop)
+        }
+    }
+
+    /// B's cut reaches the server before A's, `how` says by which path,
+    /// and then both devices settle.
+    fn overtake(&mut self, how: Overtaken) {
+        match how {
+            Overtaken::BeforeItsPush => self.a_pass_overtaken(),
+            Overtaken::AfterItsPushFailed => self.a_push_failed_overtaken(),
+        }
+        self.settle();
+    }
+
+    /// A's pass, with B's whole pass run once A has pulled and sealed
+    /// and before A's push is answered: B's rows land first, so the
+    /// server refuses A's checkpoint as behind and A retries on a pull.
+    fn a_pass_overtaken(&mut self) {
+        self.account.clock.advance(CADENCE);
+        let case = self.case;
+        let (a, b) = self.a_and_b();
+        let (_, mut events) = send_as(a, OVERTAKEN_PASS, Command::SyncPass);
+        let mut overtaken = false;
+        while !ended(&events, OVERTAKEN_PASS) {
+            let call = a.take_call().unwrap();
+            if !overtaken && status(a).queued > 0 {
+                sync(b);
+                overtaken = true;
+            }
+            events.extend(a.arrived(block_on(call)));
+        }
+        record_outcome(&events);
+        assert!(overtaken, "{case:?}: A sealed nothing");
+        let refusals = self.account.server.refusals();
+        let behind = PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT.to_owned();
+        assert!(refusals.contains(&behind), "{case:?}: {refusals:?}");
+    }
+
+    /// A's pass seals its cut and its push fails; B's whole pass runs;
+    /// A's next pass, in the settling, pulls B's cut before it pushes.
+    fn a_push_failed_overtaken(&mut self) {
+        self.a_pass_whose_push_fails();
+        sync(self.a_and_b().1);
+    }
+
+    /// A's pass seals what A owes, a cut among it, and its push fails.
+    fn a_pass_whose_push_fails(&mut self) {
+        self.account.clock.advance(CADENCE);
+        let case = self.case;
+        let server = self.account.server.clone();
+        let (a, _) = self.a_and_b();
+        server.answer_pushes_with(Some(503));
+        sync_as(a, OVERTAKEN_PASS);
+        server.answer_pushes_with(None);
+        assert!(status(a).queued > 0, "{case:?}: A's cut is not queued");
+    }
+
+    /// A second label, "home", on both devices: one B's cut can change
+    /// while A changes "errands".
+    fn with_home(&mut self) -> String {
+        let home = create_label(&mut self.laptop, "home");
+        self.settle();
+        self.told = [0, 0];
+        home
+    }
+
+    /// "errands" in the trash on both devices.
+    fn errands_trashed(&mut self) {
+        trash(&mut self.laptop, &self.label_id);
+        self.settle();
+        self.told = [0, 0];
+    }
+}
+
+/// How A's cut is overtaken by B's.
+#[derive(Clone, Copy, Debug)]
+enum Overtaken {
+    /// B's pass runs between A's pull and A's push: the server refuses
+    /// A's checkpoint as behind, and A retries on a pull in the same pass.
+    BeforeItsPush,
+    /// A's push never reaches the server; B's pass runs; A's next pass
+    /// pulls B's cut.
+    AfterItsPushFailed,
+}
+
+const OVERTAKINGS: [Overtaken; 2] =
+    [Overtaken::BeforeItsPush, Overtaken::AfterItsPushFailed];
+
+/// One label change on A against one on B, and the entry ADR-0018's
+/// merge table gives for the two.
+struct Arm {
+    name: &'static str,
+    starts_trashed: bool,
+    on_a: fn(&mut Shell, &str),
+    on_b: fn(&mut Shell, &str),
+    ends: fn(&str) -> Label,
+}
+
+fn rename_to_chores(shell: &mut Shell, label_id: &str) {
+    rename(shell, label_id, "chores");
+}
+
+fn rename_to_chores_and_trash(shell: &mut Shell, label_id: &str) {
+    rename(shell, label_id, "chores");
+    trash(shell, label_id);
+}
+
+const SAME_LABEL_ARMS: [Arm; 3] = [
+    Arm {
+        name: "a rename against a trash",
+        starts_trashed: false,
+        on_a: rename_to_chores,
+        on_b: trash,
+        ends: |label_id| trashed(label_id, "chores"),
+    },
+    Arm {
+        name: "a trash against a rename",
+        starts_trashed: false,
+        on_a: trash,
+        on_b: rename_to_chores,
+        ends: |label_id| trashed(label_id, "chores"),
+    },
+    Arm {
+        name: "a restore against a rename and a trash",
+        starts_trashed: true,
+        on_a: restore,
+        on_b: rename_to_chores_and_trash,
+        ends: |label_id| active(label_id, "chores"),
+    },
+];
+
+/// Every arm ends with "chores" and without "errands", so it also shows
+/// that once the server has stored the cut, neither device keeps a copy
+/// from before it.
+#[test]
+fn a_change_whose_cut_another_device_overtakes_is_kept_on_both() {
+    for case in CASES {
+        for how in OVERTAKINGS {
+            for arm in &SAME_LABEL_ARMS {
+                let mut race = Race::new(case, true);
+                if arm.starts_trashed {
+                    race.errands_trashed();
+                }
+                let label_id = race.label_id.clone();
+                let (a, b) = race.a_and_b();
+                (arm.on_a)(a, &label_id);
+                (arm.on_b)(b, &label_id);
+
+                race.overtake(how);
+
+                let list = race.agreed_list();
+                let at = (case, how, arm.name);
+                assert_eq!(list, [(arm.ends)(&label_id)], "{at:?}");
+                race.assert_no_copy_from_before_the_cut("errands", "chores");
+            }
+        }
+    }
+}
+
+/// A change of "errands" on A, the entry it ends as, and whether
+/// "errands" starts in the trash.
+const ERRANDS_CHANGES: [Arm; 3] = [
+    Arm {
+        name: "a rename",
+        starts_trashed: false,
+        on_a: rename_to_chores,
+        on_b: rename_home,
+        ends: |label_id| active(label_id, "chores"),
+    },
+    Arm {
+        name: "a trash",
+        starts_trashed: false,
+        on_a: trash,
+        on_b: rename_home,
+        ends: |label_id| trashed(label_id, "errands"),
+    },
+    Arm {
+        name: "a restore",
+        starts_trashed: true,
+        on_a: restore,
+        on_b: rename_home,
+        ends: |label_id| active(label_id, "errands"),
+    },
+];
+
+/// Takes "home" by its name, as `on_b` is handed "errands"' id.
+fn rename_home(shell: &mut Shell, _errands: &str) {
+    let home = labels(shell)
+        .into_iter()
+        .find(|label| label.name == "home")
+        .unwrap();
+    rename(shell, &home.id, "house");
+}
+
+#[test]
+fn a_change_overtaken_by_a_cut_of_another_label_is_kept_on_both() {
+    for case in CASES {
+        for arm in &ERRANDS_CHANGES {
+            let mut race = Race::new(case, true);
+            let home = race.with_home();
+            if arm.starts_trashed {
+                race.errands_trashed();
+            }
+            let label_id = race.label_id.clone();
+            let (a, b) = race.a_and_b();
+            (arm.on_a)(a, &label_id);
+            (arm.on_b)(b, &label_id);
+
+            race.overtake(Overtaken::BeforeItsPush);
+
+            let list = race.agreed_list();
+            let at = (case, arm.name);
+            let errands = list.iter().find(|label| label.id == label_id);
+            assert_eq!(errands, Some(&(arm.ends)(&label_id)), "{at:?}");
+            let house = list.iter().find(|label| label.id == home);
+            assert_eq!(house, Some(&active(&home, "house")), "{at:?}");
+            assert_eq!(list.len(), 2, "{at:?}: {list:?}");
+        }
+    }
+}
+
+/// A writes "home" after its delete for good: the delete is then not
+/// the newest change of A's cut, which is the one change Loro keeps
+/// above the cut's root, so only the history from before the cut holds
+/// it.
+#[test]
+fn a_delete_for_good_overtaken_by_a_rename_stays_deleted_on_both() {
+    for case in CASES {
+        let mut race = Race::new(case, true);
+        let home = race.with_home();
+        let label_id = race.label_id.clone();
+        let (a, b) = race.a_and_b();
+        purge(a, &label_id);
+        rename(a, &home, "house");
+        rename(b, &label_id, "chores");
+
+        race.overtake(Overtaken::BeforeItsPush);
+
+        let list = race.agreed_list();
+        assert_eq!(list, [active(&home, "house")], "{case:?}: the label");
+        race.assert_no_copy_from_before_the_cut("errands", "house");
+        race.assert_no_copy_from_before_the_cut("chores", "house");
+        assert_no_note_carries_it(race);
+    }
+}
+
+/// A names a second device after its own, so its own name is not the
+/// newest change of its cut (as above).
+#[test]
+fn a_device_named_while_another_device_names_itself_keeps_both_names() {
+    for case in CASES {
+        let mut race = Race::new(case, false);
+        // The devices record exists on both first: two devices creating
+        // it at once is the adopted record's merge, not a cut's race.
+        name_device(&mut race.laptop, "device-a", "a phone");
+        race.settle();
+        let (a, b) = race.a_and_b();
+        name_device(a, "device-a", "Pixel");
+        name_device(a, "device-c", "Tablet");
+        name_device(b, "device-b", "ThinkPad");
+
+        race.overtake(Overtaken::BeforeItsPush);
+
+        let Race { laptop, phone, .. } = race;
+        for (name, shell) in [("laptop", laptop), ("phone", phone)] {
+            let names = shell.into_account().device_names().unwrap();
+            let pair = |id: &str, name: &str| (id.to_owned(), name.to_owned());
+            let expected = [
+                pair("device-a", "Pixel"),
+                pair("device-b", "ThinkPad"),
+                pair("device-c", "Tablet"),
+            ];
+            let expected = expected.into_iter().collect();
+            assert_eq!(names, expected, "{case:?}: the {name}'s names");
+        }
+    }
+}
+
+/// A seals a second cut while its first is still not stored: the history
+/// from before the first cut has to outlive the second, since the server
+/// holds neither.
+#[test]
+fn a_change_kept_through_a_second_unstored_cut_survives_the_overtaking() {
+    for case in CASES {
+        let mut race = Race::new(case, true);
+        let home = race.with_home();
+        let label_id = race.label_id.clone();
+        let (a, b) = race.a_and_b();
+        rename(a, &label_id, "chores");
+        trash(b, &label_id);
+        race.a_pass_whose_push_fails();
+        rename(race.a_and_b().0, &home, "house");
+        race.a_pass_whose_push_fails();
+
+        sync(race.a_and_b().1);
+        race.settle();
+
+        let list = race.agreed_list();
+        let errands = list.iter().find(|label| label.id == label_id);
+        let chores = trashed(&label_id, "chores");
+        assert_eq!(errands, Some(&chores), "{case:?}: the trash, as typed");
+        let house = list.iter().find(|label| label.id == home);
+        assert_eq!(house, Some(&active(&home, "house")), "{case:?}");
+        race.assert_no_copy_from_before_the_cut("errands", "chores");
+    }
+}
+
+fn name_device(shell: &mut Shell, device_id: &str, name: &str) {
+    let rename = Command::RenameDevice {
+        device_id: device_id.to_owned(),
+        name: name.to_owned(),
+    };
+    assert_eq!(send(shell, rename), Reply::Done);
+}
+
+impl Race {
+    /// Neither device's own files spell `removed`, and both spell
+    /// `kept`, which shows the search finds a name the record holds.
+    /// Read once both have settled, so the server has stored the last
+    /// cut: a copy kept from before a cut would still spell `removed`.
+    fn assert_no_copy_from_before_the_cut(&self, removed: &str, kept: &str) {
+        let case = self.case;
+        for (name, file) in ["laptop", "phone"].into_iter().zip(&self.files) {
+            let stored = stored_bytes(file);
+            assert!(holds(&stored, kept), "{case:?}: the {name} reads none");
+            let kept_removed = holds(&stored, removed);
+            assert!(!kept_removed, "{case:?}: the {name} keeps {removed}");
+        }
     }
 }
 

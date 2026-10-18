@@ -73,7 +73,12 @@ image is gone by the time the delete has reached the server, and a
 second mechanism would buy one pass interval on a file only that
 device's owner can read.
 `a_value_overwritten_is_in_neither_file_once_the_log_is_checkpointed`
-is what holds this true.
+is what holds this true. A name removed by a cut is the one
+exception: the device keeps its document from before the cut until the
+server stores the cut, so when the cut's push fails the name stays in
+the database until a later pass stores it, as it stays on the server
+([`history.md`](../../../doc/architecture/history.md), "A removed name
+leaves the account").
 
 ## Removing a database removes the files beside it, the log first
 
@@ -410,10 +415,13 @@ the index of what each note says (`note_index`,
 0012 the flag on a record a push carried that no answer has spoken
 for (`sync_records.push_unanswered`,
 [`sync.md`](sync.md#a-rejoin-finds-a-purge-by-absence-and-only-once-the-re-read-drains)),
-and 0013 what finds a server restored from an older backup and what the
+0013 what finds a server restored from an older backup and what the
 device then owes it (`sync_cursor.log_id`, `sync_cursor.log_seen`, seeded
 from the cursor, and `sync_records.put_back_due`,
-[`sync.md`](sync.md#a-restored-log-is-read-again-and-every-record-put-back));
+[`sync.md`](sync.md#a-restored-log-is-read-again-and-every-record-put-back)),
+and 0014 an account record's document as it stood before a cut the
+server has not stored (`sync_records.uncut_document`,
+[`sync.md`](sync.md#a-devices-own-unstored-cut-keeps-the-history-it-dropped));
 0006 is the first step to use `DROP COLUMN`, which needs SQLite 3.35 at
 run time (the host's bundled build and `sqlite-wasm-rs`'s 3.53.0 both
 carry it); their SQL is here so one `user_version` orders every step,

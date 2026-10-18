@@ -100,6 +100,29 @@ impl RecordDocument {
         }
     }
 
+    /// The history this device's own cut dropped, joined to what the
+    /// record holds now: `self` is the document as it stood before that
+    /// cut ([`crate::store::RecordRow::uncut_document`]), and `since_cut`
+    /// the record's document, rooted at the cut. Every change
+    /// `since_cut` holds beyond `self` is imported into it.
+    ///
+    /// Nothing of it can wait: the cut was taken at `self`'s own tip, so
+    /// `self` holds everything those changes stand on. An import that
+    /// would wait anyway is refused, as a local edit's is (`sync.md`, "A
+    /// local edit's import never waits, and is refused if it does"),
+    /// rather than answering a history that lacks part of it.
+    pub fn joined_to(
+        mut self,
+        since_cut: &RecordDocument,
+    ) -> Result<Self, SyncError> {
+        let changes = since_cut.export_delta(&self.version())?;
+        if self.import(&changes)?.pending {
+            let reason = "the changes since a cut wait on history";
+            return Err(DocumentError::Refused(reason.to_owned()).into());
+        }
+        Ok(self)
+    }
+
     /// Rebuilds an account record on a cut it cannot merge: the cut
     /// alone, plus this device's own value for every key the cut holds no
     /// change for, written back through the record type's own rules so a
