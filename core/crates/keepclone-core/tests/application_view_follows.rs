@@ -598,12 +598,14 @@ fn colour(note_id: &str, colour: &str) -> Command {
 /// note's row can be made one no decode reads: every view's update
 /// fails from then until the row is put back.
 struct Broken {
-    _database: TemporaryDatabase,
     location: String,
     shell: Shell,
     watched: Watched,
     notes: Vec<String>,
     good: Vec<u8>,
+    // Last: fields drop in the order they are declared, and the shell's
+    // connection has to close before the guard removes the file.
+    _database: TemporaryDatabase,
 }
 
 impl Broken {

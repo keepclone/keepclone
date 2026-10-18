@@ -6,6 +6,7 @@
 mod temporary_database;
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use keepclone_storage::rusqlite::Connection;
@@ -22,17 +23,22 @@ fn temporary_database() -> TemporaryDatabase {
 /// spelled here rather than asked of the guard, so a guard that forgets
 /// one is caught.
 fn written(database: &TemporaryDatabase) -> Vec<PathBuf> {
-    let path = database.path();
-    let files = [
+    let files = files_of(database.path());
+    for file in &files {
+        std::fs::write(file, b"a page").unwrap();
+    }
+    files
+}
+
+/// The database at `path`, its log and the log's index.
+fn files_of(path: &str) -> Vec<PathBuf> {
+    [
         path.to_owned(),
         format!("{path}-wal"),
         format!("{path}-shm"),
     ]
-    .map(PathBuf::from);
-    for file in &files {
-        std::fs::write(file, b"a page").unwrap();
-    }
-    files.into()
+    .map(PathBuf::from)
+    .into()
 }
 
 fn present(files: &[PathBuf]) -> Vec<&Path> {
@@ -97,6 +103,89 @@ fn a_stale_file_that_cannot_be_cleared_stops_the_test() {
 
     std::fs::remove_dir(&log).unwrap();
     assert!(handed_out.is_err());
+}
+
+/// SQLite would not say so: one connection over a removed file goes on
+/// working. This test pays the guard's whole wait, once per run.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_guard_dropped_under_an_open_connection_fails_once_its_files_are_gone() {
+    let database = temporary_database();
+    let path = database.path().to_owned();
+    let files = files_of(&path);
+    let mut storage = Storage::open(&path).unwrap();
+    storage.migrate().unwrap();
+    assert_eq!(present(&files).len(), 3, "the log and its index are there");
+
+    let dropped = std::panic::catch_unwind(move || drop(database));
+
+    let message = failure_message(dropped);
+    assert!(
+        message.starts_with(&format!("{path}: a handle over"))
+            && message.contains("was still open"),
+        "{message}"
+    );
+    assert_eq!(present(&files), Vec::<&Path>::new());
+    drop(storage);
+}
+
+/// What the binding's actor tests do: their actor thread lets go of the
+/// session a moment after the test's last handle to the actor, often
+/// after the guard is dropped.
+#[test]
+fn a_connection_another_thread_closes_soon_after_the_drop_fails_nothing() {
+    let database = temporary_database();
+    let path = database.path().to_owned();
+    let files = files_of(&path);
+    let (opened, is_open) = mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let mut storage = Storage::open(&path).unwrap();
+        storage.migrate().unwrap();
+        opened.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        drop(storage);
+    });
+    is_open.recv().unwrap();
+
+    drop(database);
+
+    holder.join().unwrap();
+    assert_eq!(present(&files), Vec::<&Path>::new());
+}
+
+/// A second panic from the guard while the test unwinds would abort the
+/// whole test binary, and this test would not report at all.
+#[test]
+fn a_guard_dropped_while_a_test_unwinds_leaves_the_failure_to_the_test() {
+    let mut files = None;
+
+    let unwound =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // Declared first, so dropped after the guard.
+            let _storage: Storage;
+            let database = temporary_database();
+            files = Some(files_of(database.path()));
+            _storage = Storage::open(database.path()).unwrap();
+            panic!("a test fails while its connection is open");
+        }));
+
+    let message = failure_message(unwound);
+    assert_eq!(message, "a test fails while its connection is open");
+    assert_eq!(present(&files.unwrap()), Vec::<&Path>::new());
+}
+
+/// What a panic caught by `catch_unwind` said.
+fn failure_message(outcome: std::thread::Result<()>) -> String {
+    let Err(payload) = outcome else {
+        panic!("expected a panic, and nothing panicked");
+    };
+    match payload.downcast_ref::<String>() {
+        Some(message) => message.clone(),
+        None => payload
+            .downcast_ref::<&str>()
+            .map(|message| (*message).to_owned())
+            .unwrap_or_default(),
+    }
 }
 
 fn holds(bytes: &[u8], needle: &str) -> bool {
