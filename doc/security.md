@@ -374,6 +374,18 @@ Two costs are accepted with it:
 Past the connect screen nothing reminds the person that the link is
 unencrypted.
 
+## A CA installed on the phone
+
+The core trusts a certificate that chains to a CA in the phone's user
+trust store, not only the system's
+([ADR-0042](adr/0042-the-phones-tls-is-rustls-on-ring.md)). That is
+what lets a self-hoster's own CA work without the person configuring
+the app. The cost: whoever gets a CA installed on the phone — an
+employer's device management, or someone holding the phone unlocked —
+and sits between it and the server can open the `https://` connection.
+They then read and do what a listener on an `http://` link can, in the
+table above. Note content stays sealed.
+
 ## On the device
 
 The threat model above is about the server. Users reasonably ask a different
