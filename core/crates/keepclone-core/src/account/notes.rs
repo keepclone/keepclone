@@ -789,14 +789,12 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// one, and a key written here is on no note a pull here brings, so
     /// nothing on this device would take it off again (ADR-0018).
     ///
-    /// **The purge is read in a transaction of its own**, and the label
-    /// written in the next, which is safe only because nothing lands
-    /// between the two: the owner runs a command to its end before it
-    /// applies a page (ADR-0038, "One writer, and what it serialises"),
-    /// and a purge pulled after the write is stripped by that pull. A
-    /// change that lets this command wait between its read and its write
-    /// would leave a purged id on the note, and moves both into one
-    /// [`SyncEngine::checked_write`].
+    /// **The purge is read in a transaction of its own, apart from the
+    /// write.** ADR-0038 r8 ("Every guarantee stands on one transaction")
+    /// has a command that reads before it writes read in the transaction
+    /// that writes, and this one does not yet: a purge landing between
+    /// the two would leave a purged id on the note. T119 moves the check
+    /// and the write into one [`SyncEngine::checked_write`].
     ///
     /// [`SyncEngine::checked_write`]: keepclone_sync::SyncEngine::checked_write
     pub fn set_note_label(

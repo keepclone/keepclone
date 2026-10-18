@@ -12,7 +12,7 @@
 //! nothing lands between two transactions of one command, and a check
 //! read in one transaction and acted on in a second passes every test
 //! above. The last section is what sees it: each command whose check
-//! runs in a `checked_write`, driven at the account on the path that
+//! runs in a `checked_write`, driven at the account on each path that
 //! writes, begins exactly one transaction
 //! (`Account::transactions_begun`). The trash's two walks, `EmptyTrash`
 //! and the due-trash sweep, are the crate's own and are held the same
@@ -501,6 +501,36 @@ fn a_move_beside_a_note_nobody_placed_begins_one_transaction() {
     });
 
     assert_eq!(moved.unwrap(), NoteMove::Done);
+    assert_eq!(begun, 1, "{ONE}");
+}
+
+/// Two closed notes carrying one rank, as two devices dropping between
+/// the same pair leave them, in the order a view shows twins: by id.
+fn two_twins(device: &mut Device) -> [String; 2] {
+    let mut tied = ["one twin", "other twin"].map(|title| {
+        let note_id = titled_note(device, title);
+        let rank = Some(MetaValue::Text("n".to_owned()));
+        device.set_note_meta(&note_id, MetaKey::Rank, rank).unwrap();
+        note_id
+    });
+    tied.sort();
+    tied
+}
+
+/// The third writing path: neighbours that do not ascend, here twins,
+/// read every note's rank and re-rank the tie.
+#[test]
+fn a_move_between_twins_begins_one_transaction() {
+    let devices = TwoDevices::new();
+    let mut device = devices.device();
+    let [one, other] = two_twins(&mut device);
+    let moved = titled_note(&mut device, "moved");
+
+    let (answer, begun) = counted(&mut device, |device| {
+        device.move_note(&moved, Some(&one), Some(&other))
+    });
+
+    assert_eq!(answer.unwrap(), NoteMove::Done);
     assert_eq!(begun, 1, "{ONE}");
 }
 

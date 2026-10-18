@@ -3283,19 +3283,24 @@ every one of those tests green.
 What sees it is a count. `Account::transactions_begun` passes up a
 counter `Storage::transaction` keeps, and every read and write the
 engine makes runs in a transaction of its own, so a second one shows
-whatever opened it. Each of the seven commands has a test that drives
-its writing path at the account and asserts the count moved by exactly
-one: the last section of `application_checked.rs`, and for the trash's
-two walks, which are the crate's own, the test module of
-`src/account/notes.rs`. No test counts a refusal: it returns from the
-first transaction whether the command is split or not, so a count of
-it cannot fail.
+whatever opened it. Each writing path of the seven commands has a test
+that drives it at the account and asserts the count moved by exactly
+one — `MoveNote` has three: between ascending neighbours, beside a note
+nobody placed, and between neighbours that do not ascend (twins), which
+reads every note's rank. They are the last section of
+`application_checked.rs`, and for the trash's two walks, which are the
+crate's own, the test module of `src/account/notes.rs`. A split on a
+path no test drives is not seen, so a new writing path needs its own
+test. No test counts a refusal: it returns from the first transaction
+whether the command is split or not, so a count of it cannot fail.
 
-The count does not see a check read from memory: an open note's
-session, or the engine's kept copy, read before the `checked_write`
-begins no transaction. `checked.rs`'s module rule forbids that read;
-no test catches it. Nor does it see `Storage::get` and `Storage::set`,
-which run outside a transaction, on the `meta` table only.
+The count does not see what begins no transaction. A check read from
+an open note's session before the `checked_write` is one:
+`checked.rs`'s module rule forbids that read, and no test catches it.
+A write that goes only into open notes' sessions is another, so a
+check in a `checked_write` followed by such a write counts one. Nor
+does it see `Storage::get` and `Storage::set`, which run outside a
+transaction, on the `meta` table only.
 
 ## The session in front of the application
 
