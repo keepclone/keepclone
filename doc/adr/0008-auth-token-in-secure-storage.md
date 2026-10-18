@@ -18,12 +18,30 @@ rationale:
       The token and the keyring are locked independently, which is what
       lets a device whose keyring is behind a gate go on receiving:
       storing ciphertext needs no key, and only sending has to seal.
+  - id: r3
+    kind: logical
+    claim: >-
+      What has to outlive the database is kept beside the keys that
+      outlive it. The server's address is such a fact once a device can
+      start over with a new database: it authorizes nothing, so the
+      keychain holds it as a copy of the database's row, not instead of
+      it.
 alternatives:
   - name: The plaintext key_value table
     rejected_because: >-
       It is where the device id lives, which identifies without
       authorizing. A bearer token is a credential and belongs in the
       platform keychain.
+  - name: The server's address typed again on a start over
+    rejected_because: >-
+      A person whose notes will not open and who has no recovery kit may
+      not know the address either; the copy in the keychain costs one
+      entry and makes the start over ask for nothing.
+  - name: The server's address in the keychain only, the database row dropped
+    rejected_because: >-
+      Every reader of the row would move onto a keychain read, which may
+      need the person present, on the path that opens the account, for a
+      value the database already holds.
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0008
 binds:
@@ -43,6 +61,18 @@ A credential deserves the keychain. The device id in `key_value`
 identifies but does not authorize, so it can stay in plain SQLite.
 
 ## Revisions
+
+- **2026-10-18** — The server's address joins the token and the keyring,
+  as a copy of the database's `server_base_url` row (RFC020, accepted with
+  option b). It is not a credential, and the reason the device id may stay
+  in SQLite holds for the row, which stays where it is and is what
+  everything reads. The copy is here because it has to outlive the
+  database: a phone whose notes database will not open starts over with a
+  new one, bound to the account from the kept keyring and this address, so
+  nothing is typed and every note that reached the server comes back. It
+  is written at enrolment before the token, removed at sign-out with the
+  two keys, and kept by the server's drop, as the keyring is
+  ([`core/doc/architecture/account.md`](../../core/doc/architecture/account.md)).
 
 - **2026-09-15** — On the web there is no keychain: the token and the
   keyring sit in origin storage under a WebCrypto key.
