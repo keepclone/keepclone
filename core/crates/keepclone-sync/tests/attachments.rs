@@ -22,7 +22,7 @@ use keepclone_sync::{
     LONGEST_STALL_WAIT_MILLIS, Method, PassOutcome, RecordPass, RecordStep,
     SyncError, TRANSFER_BUDGET_MILLIS, TransferOutcome, TransferStep,
 };
-use support::fake_server::UploadFault;
+use support::fake_server::{Proxy, UploadFault};
 use support::storage_fault::{REFUSAL, RowWrite, refuse_writes};
 use support::*;
 
@@ -626,6 +626,114 @@ fn an_upload_refused_with_a_status_no_blob_answer_reads_is_named() {
         device.engine.blob_state(&address).unwrap(),
         Some(BlobState::Pending),
     );
+}
+
+/// A proxy's limit, under the bytes `attach` seals for "a picture past
+/// the proxy" and over those it seals for "small".
+const PROXY_LIMIT: usize = OVERHEAD_BYTES + 16;
+
+/// What a proxy in front of the server can answer a 413 with: its own
+/// page, nothing, or JSON naming a code that is not the server's.
+fn proxy_pages() -> [Proxy; 3] {
+    let json = serde_json::to_vec(&serde_json::json!({
+        "error": "request_entity_too_large"
+    }))
+    .unwrap();
+    [
+        Proxy::answering_html(PROXY_LIMIT),
+        Proxy {
+            body_limit: PROXY_LIMIT,
+            page: Vec::new(),
+        },
+        Proxy {
+            body_limit: PROXY_LIMIT,
+            page: json,
+        },
+    ]
+}
+
+/// A 413 the server did not send says nothing about what the server
+/// would take: the picture stays owed and unmarked, and the next pass
+/// sends it again (B234). Marked, a camera photo would never leave the
+/// phone.
+#[test]
+fn a_413_the_server_did_not_send_leaves_the_picture_owed_and_unmarked() {
+    for proxy in proxy_pages() {
+        let account = Account::new();
+        let mut device = account.device();
+        let note_id = device.create_note("a holiday");
+        let address =
+            attach(&mut device, &note_id, b"a picture past the proxy");
+        device.settle();
+        account.server.put_a_proxy_in_front(Some(proxy.clone()));
+
+        let outcome = transfer(&mut device);
+        transfer(&mut device);
+
+        assert!(outcome.refused.is_empty(), "{proxy:?}");
+        assert_eq!(outcome.rejected, vec![address.clone()], "{proxy:?}");
+        let undelivered = device.engine.undelivered_blobs().unwrap();
+        assert!(!undelivered.too_large.contains(&address), "{proxy:?}");
+        let state = device.engine.blob_state(&address).unwrap();
+        assert_eq!(state, Some(BlobState::Pending), "{proxy:?}");
+        assert_eq!(uploads_of(&account.server), 2, "sent again: {proxy:?}");
+        assert_eq!(account.server.blob(&address), None, "{proxy:?}");
+    }
+}
+
+/// The operator raises the proxy's limit, and the picture goes up on the
+/// next pass with nothing the person has to do.
+#[test]
+fn a_picture_a_proxy_refused_goes_up_once_the_proxy_lets_it_through() {
+    let account = Account::new();
+    let mut device = account.device();
+    let note_id = device.create_note("a holiday");
+    let address = attach(&mut device, &note_id, b"a picture past the proxy");
+    device.settle();
+    let proxy = Proxy::answering_html(PROXY_LIMIT);
+    account.server.put_a_proxy_in_front(Some(proxy));
+    transfer(&mut device);
+    account.server.put_a_proxy_in_front(None);
+
+    let outcome = transfer(&mut device);
+
+    assert_eq!(outcome.uploaded, vec![address.clone()]);
+    assert!(outcome.rejected.is_empty());
+    assert!(account.server.blob(&address).is_some());
+    assert_eq!(
+        device.engine.blob_state(&address).unwrap(),
+        Some(BlobState::Confirmed),
+    );
+}
+
+/// A proxy's 413 is the refused picture's alone: one sealed after it and
+/// under the proxy's limit goes up in the same pass (B234, the lead's S1).
+#[test]
+fn a_picture_under_the_proxys_limit_goes_up_in_the_pass_one_was_refused() {
+    let account = Account::new();
+    let mut device = account.device();
+    let note_id = device.create_note("a holiday");
+    let large = attach(&mut device, &note_id, b"a picture past the proxy");
+    // Uploads go oldest first: the refused one is tried before the other.
+    account.clock.advance(1_000);
+    let small = attach(&mut device, &note_id, b"small");
+    device.settle();
+    let proxy = Proxy::answering_html(PROXY_LIMIT);
+    account.server.put_a_proxy_in_front(Some(proxy));
+    account.server.clear_requests();
+
+    let outcome = transfer(&mut device);
+
+    let puts = blob_calls(&account.server)
+        .into_iter()
+        .filter(|(method, _)| *method == Method::Put)
+        .map(|(_, address)| address)
+        .collect::<Vec<_>>();
+    assert_eq!(puts, [large.clone(), small.clone()]);
+    assert_eq!(outcome.uploaded, vec![small]);
+    assert_eq!(outcome.rejected, vec![large]);
+    assert!(outcome.refused.is_empty());
+    assert_eq!(outcome.ended, PassOutcome::Completed);
 }
 
 /// A pass driven step by step beside `drawings`, as the application

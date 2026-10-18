@@ -223,8 +223,9 @@ a failure: unreachable, a 5xx, any status but 200, or a 200 whose body
           number: nothing written, the read still owed, and the pass
           goes on to its uploads
 pending:  a picture already sealed is not judged again against a lower
-          number. A 413, the server's or a proxy's in front of it,
-          stays the only thing that marks one
+          number. The server's own 413, naming `blob_too_large`, stays
+          the only thing that marks one; a proxy's 413 marks nothing
+          (below, "A 413 marks a picture only when the server says so")
 ```
 
 **The read goes around the classifier every other call goes through.**
@@ -270,14 +271,14 @@ uploading_a_removed_picture() -> bool:
   out. What the application cancels the pass on
 transfer_pass() -> TransferOutcome:
   the pass beside sync_pass. It names the addresses it uploaded, the
-  ones a 413 refused, the ones rejected with a status no blob answer
-  reads, the ones it downloaded and the ones the account answered
-  deleted, and marks every open note naming an uploaded, refused or
-  deleted address as changed — on either answer: a pass
-  that ends in an error has committed what it moved before it, and
-  those notes are marked all the same. A rejected address marks no
-  note, since its delivery did not move; it fails the attempt the
-  status reads (application-api.md, "The status")
+  ones the server's 413 refused, the ones rejected with a status no
+  blob answer reads (a proxy's 413 among them), the ones it downloaded
+  and the ones the account answered deleted, and marks every open note
+  naming an uploaded, refused or deleted address as changed — on either
+  answer: a pass that ends in an error has committed what it moved
+  before it, and those notes are marked all the same. A rejected
+  address marks no note, since its delivery did not move; it fails the
+  attempt the status reads (application-api.md, "The status")
 last_transfer_moved() -> TransferMoved:
   what the transfer pass that ran last moved, by address, on either
   answer; the engine writes each entry as its row commits and clears
@@ -424,12 +425,13 @@ cases are that kind:
 lost:      phone A attaches a photo and is lost or wiped before the
            photo went up. The note reached the account; the photo never
            will. The ordinary case
-too_large: phone A's photo is refused as too large (413). A says "Too
-           large for this server" on its tile and holds nothing off
-           itself. Rare: A refuses an oversized photo before it is
-           written into the note, so a 413 needs the server's limit
-           lowered below what A last read, or a proxy in front whose
-           body limit is below it
+too_large: phone A's photo is refused as too large (the server's 413).
+           A says "Too large for this server" on its tile and holds
+           nothing off itself. Rare: A refuses an oversized photo before
+           it is written into the note, so the server's 413 needs its
+           limit lowered below what A last read. A proxy in front whose
+           body limit is below it is not this case: A keeps the photo
+           owed and sends it again on every pass
 on_B:      phone B pulls the note, is answered 404 for the photo for
            ever, and reads "Your changes are on the server. Some
            pictures are not on this device yet." with the note listed,
@@ -593,23 +595,29 @@ What each answer to an upload does:
                   no further blob is sent until a storage read shows room.
                   A read that answers no figure changes nothing, and the
                   pass goes on to its downloads
-413 blob_too_large: the row stays pending and is marked, for good. No
-                  pass sends it again and nothing clears the mark: the
-                  person removes or replaces the picture. With the cap
-                  read before the seal, a 413 means the server lowered
-                  its number after the picture was sealed, or a reverse
-                  proxy in front has a body limit below that number: its
-                  413 marks the picture the same, though the server never
-                  saw the bytes (backend/README.md, "Bounding one blob")
+413 blob_too_large: the server's own 413, its body naming the code. The
+                  row stays pending and is marked, for good. No pass
+                  sends it again and nothing clears the mark: the person
+                  removes or replaces the picture. With the cap read
+                  before the seal, it means the server lowered its number
+                  after the picture was sealed
+413, any other body: a reverse proxy in front, whose body limit is below
+                  the server's number, refused the bytes the server never
+                  saw. Read as the 400 below: owed, unmarked, `rejected`,
+                  sent again on every pass, and stored on the first pass
+                  after the proxy lets it through (backend/README.md,
+                  "Bounding one blob"; below, "A 413 marks a picture only
+                  when the server says so")
 410 blob_deleted: the debt goes and the address is remembered deleted.
                   The bytes stay until the edit that removed the picture
                   arrives, and the free takes them (§6)
 400 hash_mismatch: this build sealed or hashed wrongly. The row stays
                   pending — dropping it would lose the only copy there is
                   — and the address is named `rejected`, as is any other
-                  status no blob answer reads (a proxy's 403): refused
-                  again on every pass, so the transfer is a failed attempt
-                  (ADR-0032, 2026-09-24)
+                  status no blob answer reads (a proxy's 403 or 413):
+                  refused again on every pass, so the transfer is a failed
+                  attempt (ADR-0032, 2026-09-24). The pass goes on to the
+                  next upload
 unreachable / 5xx / 429: the row stays pending and the pass sends no
                   other upload; its downloads go on, and it ends with this
                   failure unless a later call ends it with its own
@@ -853,6 +861,36 @@ The two classifiers exist for the same reason. For a record, a 404 or a
 410 is a server nothing here recognises. For a blob they are opposite
 instructions to a device: an address never stored may still receive its
 bytes, and a deleted one never will.
+
+### A 413 marks a picture only when the server says so
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/http.rs
+    - core/crates/keepclone-sync/src/transfer.rs
+```
+
+`blob_answer` (`http.rs`) reads a 413's body, the only refusal whose
+body a blob call reads, and takes it as `TooLarge` only when it names
+`blob_too_large` (`wire::BLOB_TOO_LARGE`). Every 413 the server sends
+names it. A reverse proxy in front of the server answers 413 with a
+page of its own when its body limit is below the server's cap, and the
+server never saw those bytes. **Read as `413 => TooLarge`, the proxy's
+answer marks the picture for good**: `blobs::pending` leaves it out,
+only a confirm clears the mark, and nothing will send the bytes that
+would confirm it. A photo taken with the app's camera has no copy
+outside the app, so it never leaves the phone, even after the operator
+raises the proxy's limit.
+
+So a 413 without the code falls to `Refused`, as a proxy's 403 does:
+the picture stays owed, is named `rejected`, the transfer is a failed
+attempt, and the pass goes on to its next upload. Every pass sends it
+again, the whole picture each time, until the proxy lets it through.
+A proxy that rewrites the server's own error pages (nginx's
+`proxy_intercept_errors`) turns the server's 413 into this case too:
+the picture is then sent again for good instead of marked
+(`backend/README.md`, "Bounding one blob").
 
 ### A removal stops its picture's upload
 

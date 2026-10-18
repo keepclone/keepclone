@@ -39,7 +39,9 @@
 //! both a download and an upload. Its uploads alone can be made to fail
 //! — a status, no route, or a body lost after the headers — while every
 //! other call is answered: a proxy that fails a large `PUT` and serves a
-//! `GET`.
+//! `GET`. A proxy with a body limit of its own can stand in front of the
+//! uploads: one past its limit is answered 413 with the proxy's page,
+//! never the server's JSON, and the account never sees it.
 //!
 //! It never reads a blob. The only thing it computes over the bytes is
 //! the digest that checks the address they were sent to, exactly as the
@@ -176,6 +178,8 @@ struct State {
     /// What every blob upload meets instead of an answer; nothing is
     /// stored.
     upload_fault: Option<UploadFault>,
+    /// A reverse proxy in front of the blob uploads.
+    proxy: Option<Proxy>,
     /// The log's identity; `None` until a sync call needs it.
     log_id: Option<String>,
     /// How many identities this server has given its log, for the next
@@ -203,6 +207,30 @@ pub enum UploadFault {
     Unreachable,
     /// The status came and the body did not.
     BodyLost,
+}
+
+/// A reverse proxy whose upload limit is below the server's cap. An
+/// upload whose body is past `body_limit` is answered 413 with `page`,
+/// and the account never sees it; any other passes through.
+#[derive(Clone, Debug)]
+pub struct Proxy {
+    pub body_limit: usize,
+    /// The proxy's own body for its 413: an HTML page, nothing, or JSON
+    /// naming a code that is not the server's.
+    pub page: Vec<u8>,
+}
+
+impl Proxy {
+    /// A proxy answering as nginx does past `client_max_body_size`.
+    pub fn answering_html(body_limit: usize) -> Self {
+        let page = "<html><head><title>413 Request Entity Too Large</title>\
+                    </head><body><center><h1>413 Request Entity Too Large\
+                    </h1></center></body></html>";
+        Self {
+            body_limit,
+            page: page.as_bytes().to_vec(),
+        }
+    }
 }
 
 /// The account behind the log: who may reach it, and the one key
@@ -446,6 +474,13 @@ impl FakeServer {
         self.0.borrow_mut().upload_fault = fault;
     }
 
+    /// Every blob upload from now on goes through `proxy`, until `None`:
+    /// the operator raising or removing its limit. Records, downloads and
+    /// deletes do not meet it.
+    pub fn put_a_proxy_in_front(&self, proxy: Option<Proxy>) {
+        self.0.borrow_mut().proxy = proxy;
+    }
+
     pub fn set_page_size(&self, size: usize) {
         self.0.borrow_mut().page_size = size;
     }
@@ -681,6 +716,17 @@ impl Http for FakeServer {
         }
         if state.unreachable {
             return Err(Unreachable::NotConnected);
+        }
+        if request.method == Method::Put
+            && path.starts_with(BLOBS)
+            && let Some(proxy) = &state.proxy
+            && request.body.len() > proxy.body_limit
+        {
+            if let Some(hook) = &state.on_blob_call {
+                hook();
+            }
+            let body = proxy.page.clone();
+            return Ok(Response { status: 413, body });
         }
         let stalls = path
             .strip_prefix(BLOBS)

@@ -81,7 +81,9 @@ pub const BLOB_NOT_FOUND: &str = "blob_not_found";
 pub const BLOB_DELETED: &str = "blob_deleted";
 
 /// A 413: these bytes are past the per-blob ceiling and no amount of
-/// room would take them.
+/// room would take them. The one 413 that marks a picture for good: a
+/// 413 whose body does not name it is a proxy's, about bytes the server
+/// never saw.
 pub const BLOB_TOO_LARGE: &str = "blob_too_large";
 
 /// A 400 on an upload: the bytes hash to something other than the

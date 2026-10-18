@@ -5,7 +5,9 @@
 //! here recognises. For a blob, a 404 says "not yet" and a 410 says
 //! "gone for good" — opposite instructions to a device — and a 413 and a
 //! 507 are a refusal of these bytes against a refusal of this account
-//! (ADR-0014 §6, ADR-0035).
+//! (ADR-0014 §6, ADR-0035). A blob's 413 is that refusal only when its
+//! body names `blob_too_large`: a proxy in front of the server answers
+//! one of its own for bytes the server would take.
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub mod native;
@@ -20,8 +22,8 @@ use crate::ports::{
 use crate::status::{AccountState, PassOutcome};
 use crate::store;
 use crate::wire::{
-    API_VERSION, API_VERSION_HEADER, LOG_ID_HEADER, LOG_RESTARTED,
-    LOG_SEEN_HEADER, LogRestarted,
+    API_VERSION, API_VERSION_HEADER, BLOB_TOO_LARGE, LOG_ID_HEADER,
+    LOG_RESTARTED, LOG_SEEN_HEADER, LogRestarted,
 };
 
 /// How an exchange came out, as the pass acts on it.
@@ -53,14 +55,25 @@ impl Refusal {
     /// The code the body names; `None` for a body that names none, which
     /// a proxy's refusal is.
     pub fn code(&self) -> Option<String> {
-        #[derive(serde::Deserialize)]
-        struct Body {
-            error: String,
-        }
-        serde_json::from_slice::<Body>(&self.body)
-            .ok()
-            .map(|body| body.error)
+        error_code(&self.body)
     }
+}
+
+/// The code an `{"error": ...}` body names; `None` for any other body.
+fn error_code(body: &[u8]) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Body {
+        error: String,
+    }
+    serde_json::from_slice::<Body>(body)
+        .ok()
+        .map(|body| body.error)
+}
+
+/// Whether a 413's body is the server's refusal of these bytes as past
+/// its per-blob ceiling.
+fn names_too_large(body: &[u8]) -> bool {
+    error_code(body).as_deref() == Some(BLOB_TOO_LARGE)
 }
 
 /// How a blob call came out.
@@ -82,14 +95,16 @@ pub enum BlobExchange {
     NotYetStored,
     /// A 410: a device deleted the address and it stays refused.
     Deleted,
-    /// A 413: these bytes are past the per-blob ceiling.
+    /// The server's 413, naming `blob_too_large`: these bytes are past
+    /// the per-blob ceiling.
     TooLarge,
     /// A 507: the account has no room, and the same bytes are taken the
     /// moment it does.
     AccountFull,
-    /// Anything else the server refuses the call with — a hash the
-    /// bytes do not have among them. It carries no status, because
-    /// nothing a blob call does differs by which refusal it was.
+    /// Anything else the call is refused with — a hash the bytes do not
+    /// have among them, a proxy's 403, a proxy's 413 that names no
+    /// `blob_too_large`. It carries no status, because nothing a blob
+    /// call does differs by which refusal it was.
     Refused,
     /// The server answered and the body never came whole: cut off, or
     /// stalled past its bound. An upload ends its pass's uploads as
@@ -254,7 +269,10 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             200..=299 => BlobExchange::Answered(response.body),
             404 => BlobExchange::NotYetStored,
             410 => BlobExchange::Deleted,
-            413 => BlobExchange::TooLarge,
+            // Only the server's own 413 names the code. A proxy's, past a
+            // limit below the server's cap, falls to `Refused`: the
+            // picture stays owed and goes again once the proxy lets it.
+            413 if names_too_large(&response.body) => BlobExchange::TooLarge,
             // Read before the 5xx sweep below, because 507 is the one
             // status in that range that says something about the
             // account rather than about the server (ADR-0035).

@@ -171,6 +171,9 @@ class AttachmentApiTest @Autowired constructor(
         // refused past the ceiling with nothing stored.
         assertThat(refused.response.status)
             .isEqualTo(HttpStatus.PAYLOAD_TOO_LARGE.value())
+        // A phone marks a picture too large for good only on a 413 naming
+        // this code; any other 413 it reads as a proxy's, and sends again.
+        assertThat(errorIn(refused)).isEqualTo("blob_too_large")
         assertThat(blobFigures(deviceA)).isEqualTo(0L to 0L)
     }
 

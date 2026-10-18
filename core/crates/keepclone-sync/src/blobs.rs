@@ -233,8 +233,9 @@ fn set_state(
     )?)
 }
 
-/// The account refused these bytes as past its per-blob ceiling: no pass
-/// sends them again, since the same bytes are refused on every attempt.
+/// The server refused these bytes as past its per-blob ceiling, with its
+/// own `blob_too_large`: no pass sends them again, since the same bytes
+/// are refused on every attempt. A proxy's 413 marks nothing.
 pub fn mark_too_large(db: &Connection, address: &str) -> Result<(), SyncError> {
     db.execute(
         "UPDATE blobs SET too_large = 1 WHERE address = ?1",

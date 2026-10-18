@@ -124,18 +124,23 @@ whatever the cap is set to: raise its body limit with the cap, with
 room to spare (for nginx, `client_max_body_size` in the sample above).
 The phone checks a picture against the server's number and cannot see
 the proxy's. A picture between the two is refused by the proxy, and
-the request never reaches the server. One of two things follows on the
-phone. If the proxy answers 413, the phone marks the picture too large
-for this server, for good. If the proxy drops the connection instead,
-the phone sends the picture again on every sync, and every picture
-attached after it on that phone waits until the proxy lets that one
-through. The server logs nothing of this; the proxy's log shows it
-(nginx: `client intended to send too large body`).
+the request never reaches the server. The phone keeps the picture and
+sends it again, the whole of it, on every sync, and shows it as not
+uploaded and the last sync as failed. One of two things follows for the
+pictures attached after it. If the proxy answers 413, they still go up
+when they are under the proxy's limit. If the proxy drops the
+connection instead, every one of them on that phone waits until the
+proxy lets that one through. The server logs nothing of this; the
+proxy's log shows it (nginx: `client intended to send too large body`).
 
-Raising the proxy's limit afterwards releases no picture already
-marked. The person deletes it from its note and attaches it again from
-the original; a photo taken with the app's camera may have no copy
-outside the app.
+Raising the proxy's limit afterwards is all it takes: the next sync
+sends the waiting pictures, with nothing for the person to do.
+
+Only the server's own 413 marks a picture too large for good, and the
+phone knows it by its body. A proxy that replaces the server's error
+pages with its own (nginx: `proxy_intercept_errors`) hides that body,
+and a picture the server refused is then sent again on every sync
+instead. Let the server's 413 through unchanged.
 
 ### When the nightly clean-up runs
 

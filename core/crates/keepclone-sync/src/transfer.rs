@@ -139,11 +139,13 @@ pub(crate) struct Stall {
 pub struct TransferOutcome {
     /// The account stored these, in the order they went.
     pub uploaded: Vec<String>,
-    /// The account refused these as past its per-blob ceiling (a 413).
+    /// The account refused these as past its per-blob ceiling (the
+    /// server's 413, naming `blob_too_large`).
     pub refused: Vec<String>,
     /// The account refused these with a status no blob answer reads —
-    /// the backend's 400 for a hash that does not match, a proxy's 403.
-    /// Still owed, and sent again, and refused again, on every pass.
+    /// the backend's 400 for a hash that does not match, a proxy's 403,
+    /// a proxy's 413. Still owed, and sent again, and refused again, on
+    /// every pass.
     pub rejected: Vec<String>,
     /// The pass landed these on this device, in the order they came.
     pub downloaded: Vec<String>,
@@ -200,7 +202,8 @@ fn stall_answer() -> Downloaded {
 pub struct TransferMoved {
     /// The account stored these, in the order they went.
     pub uploaded: Vec<String>,
-    /// The account refused these as past its per-blob ceiling (a 413).
+    /// The account refused these as past its per-blob ceiling (the
+    /// server's 413).
     pub refused: Vec<String>,
     /// The account refused these with a status no blob answer reads.
     pub rejected: Vec<String>,
@@ -900,9 +903,10 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 self.mark_account_full()?;
                 return Ok(AfterUpload::ReadStorage);
             }
-            // Marked, not dropped, and for good: the same bytes are
-            // refused on every attempt, so no pass sends them again.
-            // The person removes or replaces the picture.
+            // The server's own 413. Marked, not dropped, and for good:
+            // the same bytes are refused on every attempt, so no pass
+            // sends them again. The person removes or replaces the
+            // picture. A proxy's 413 is `Refused`, below.
             BlobExchange::TooLarge => {
                 self.storage
                     .transaction(|db| blobs::mark_too_large(db, address))?;
@@ -919,9 +923,10 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             }
             // The bytes this build sealed do not hash to the address it
             // computed, or the account answered something an upload has
-            // no meaning for. The row stays pending: dropping it would
-            // lose the only copy there is. Named, because it is refused
-            // again on every pass and nothing else would say so.
+            // no meaning for, or a proxy in front of it refused the body.
+            // The row stays pending: dropping it would lose the only copy
+            // there is. Named, because it is refused again on every pass
+            // and nothing else would say so.
             BlobExchange::Refused => {
                 self.transfer_moved.rejected.push(address.to_owned());
             }

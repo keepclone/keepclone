@@ -45,7 +45,7 @@ pub struct UndeliveredAttachments {
     /// Sealed here, not yet stored, and not refused.
     pub owed: BTreeSet<String>,
     /// Sealed here and refused by the account as past its per-blob
-    /// ceiling (a 413).
+    /// ceiling (the server's 413, naming `blob_too_large`).
     pub too_large: BTreeSet<String>,
 }
 

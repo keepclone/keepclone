@@ -277,11 +277,14 @@ Uploading the same bytes twice leaves one row and answers 200 rather than
 201, writing nothing. One blob is capped at the server's configured
 maximum (10 MiB unless an operator sets another), enforced by the read
 rather than by `Content-Length`, and published as `max_blob_bytes` on
-`GET /server/info`, in bytes of the sealed blob. A 413 on the same bytes
-never turns into a 201, so the device reads the number before it uploads
-and refuses a picture over it before sealing it; a 413 then means the
-number was lowered after the picture was sealed, or that a reverse proxy
-in front has a body limit below the number and answered for the server
+`GET /server/info`, in bytes of the sealed blob. The server's 413 always
+names `blob_too_large`, and on the same bytes it never turns into a 201,
+so the device reads the number before it uploads and refuses a picture
+over it before sealing it; that 413 then means the number was lowered
+after the picture was sealed, and it marks the picture for good. A 413
+whose body names no `blob_too_large` is a reverse proxy in front whose
+body limit is below the number: the server never saw the bytes, so the
+device keeps the picture owed and sends it again on every pass
 ([`backend/README.md`](../../backend/README.md#bounding-one-blob)). A
 server that names no `max_blob_bytes` is read as 10 MiB.
 
@@ -355,8 +358,8 @@ storage read shows no room — while deletes, both purges, pulls and
 downloads carry on. It reads `GET /account/storage` right after
 the refusal and takes that figure as the baseline; room is a later read with
 less stored, a higher limit or no limit, and what waited then goes out on
-its own. A picture refused `blob_too_large` is marked on the device and
-never sent again
+its own. A picture the server refused `blob_too_large` is marked on the
+device and never sent again; a 413 without that code marks nothing
 ([`core/doc/architecture/attachments.md`](../../core/doc/architecture/attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)).
 
 Only what adds bytes can be refused. A replayed row is not counted —

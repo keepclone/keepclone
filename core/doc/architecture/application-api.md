@@ -491,7 +491,8 @@ an editor's alike, so the two cannot come to disagree about it.
 **A picture's delivery is read from the blob table on every answer.**
 One read of this device's pending rows per projection and per `Note`
 answer, never one per attachment: an address among them is `Owed`, or
-`TooLarge` when the account refused it with a 413, and any other
+`TooLarge` when the server refused it with its own 413 (one naming
+`blob_too_large`; a proxy's 413 leaves it `Owed`), and any other
 address is `Delivered` — the account holds it, a device removed it, or
 another device sealed it, and in each case this device owes nothing. A
 picture a device removed that this one holds no bytes for is not on
@@ -1668,9 +1669,10 @@ transfer ends:                               failed   offline
   Unreachable                                yes      yes
   ServerUnavailable / UpgradeRequired /
     SignedOut                                yes      no
-  Completed, an upload rejected (400, 403)   yes      no
-  Completed, a 413 / a 507 / a download
-    404, 410 or bad hash                     no       no
+  Completed, an upload rejected (400, 403,
+    a proxy's 413)                           yes      no
+  Completed, the server's 413 / a 507 / a
+    download 404, 410 or bad hash            no       no
   Completed, a download whose body stalled
     after its headers                        no       no
   Completed, nothing rejected                no       no
@@ -1697,9 +1699,12 @@ completes (`attachments.md`, "The byte cap is the server's, and its read
 is no attempt"), so it must not clear an unreachable record pass's
 offline on no evidence. The cost is a beat: a transfer that found the server
 unreachable keeps "offline" standing after the record pass reconnects,
-until the next transfer runs. A 413 does not count because it is
-permanent and said on the picture: a status failing over it would offer
-a sync that moves nothing. A full account is its own broken state. A
+until the next transfer runs. The server's 413 does not count because
+it is permanent and said on the picture: a status failing over it would
+offer a sync that moves nothing. A proxy's 413 does count: the picture
+stays owed and goes up once the proxy lets it through
+(`attachments.md`, "A 413 marks a picture only when the server says
+so"). A full account is its own broken state. A
 download whose body stalled moves neither axis: the server answered,
 so the trouble is that picture's (ADR-0032, 2026-10-06); it waits out
 its put-off, the screen's line of pictures not on this device counts

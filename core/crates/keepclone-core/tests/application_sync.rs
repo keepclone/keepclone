@@ -16,6 +16,7 @@ use keepclone_core::application::{
     ViewFilter, ViewSort,
 };
 use keepclone_core::{Application, SettingValue};
+use two_devices::fake_server::Proxy;
 use two_devices::storage_fault::{RowWrite, refuse_writes};
 use two_devices::{
     CADENCE, DAY, PNG_HEADER, Shell, TwoDevices, a_database_file, attach,
@@ -2699,6 +2700,35 @@ fn an_upload_refused_with_an_unread_status_is_a_failed_attempt() {
     assert_eq!(transfer_outcome(&events), PassOutcome::Completed);
     assert_eq!(in_note(&mut shell, &note_id), Delivery::Owed);
     assert_a_failed_attempt(&status(&mut shell));
+}
+
+/// A proxy in front of the server answers 413 with its own page: the
+/// picture reads owed, not too large, and the transfer a failed attempt.
+/// Once the operator raises the proxy's limit, the next transfer stores
+/// it with nothing the person did (B234).
+#[test]
+fn a_picture_a_proxy_refused_reads_owed_and_goes_up_once_it_lets_it_through() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = a_picture_owed_after_a_completed_pass(&devices, &mut shell);
+    let hash = note_of(&mut shell, &note_id).attachments[0].hash.clone();
+    let below_any_picture = Proxy::answering_html(16);
+    devices.server.put_a_proxy_in_front(Some(below_any_picture));
+
+    let (_, events) = transfer_as(&mut shell, 2);
+    let refused = in_note(&mut shell, &note_id);
+    let refused_status = status(&mut shell);
+    devices.server.put_a_proxy_in_front(None);
+    devices.clock.advance(INTERVAL);
+    transfer_as(&mut shell, 3);
+
+    assert_eq!(transfer_outcome(&events), PassOutcome::Completed);
+    assert_eq!(refused, Delivery::Owed);
+    assert!(refused_status.notes_with_pictures_too_large.is_empty());
+    assert_a_failed_attempt(&refused_status);
+    assert!(devices.server.blob(&hash).is_some());
+    assert_eq!(in_note(&mut shell, &note_id), Delivery::Delivered);
+    assert!(!status(&mut shell).last_attempt_failed);
 }
 
 /// A transfer with nothing to send asks the server nothing, so it says
