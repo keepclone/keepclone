@@ -326,6 +326,61 @@ Future<void> _pumpOver(
   await tester.pumpAndSettle();
 }
 
+/// What a push over the list throws under [_RefusingNavigator].
+final _refused = StateError('the screen would not open');
+
+/// What the list says when a screen over it could not be opened.
+const _couldNotOpen = 'That screen could not be opened. Try again.';
+
+/// A navigator whose every push throws [_refused], as a push with a bug
+/// in it would. Its first route is generated, not pushed, so the list
+/// itself is drawn.
+final class _RefusingNavigator extends Navigator {
+  const _RefusingNavigator({required super.onGenerateRoute});
+
+  @override
+  NavigatorState createState() => _RefusingNavigatorState();
+}
+
+final class _RefusingNavigatorState extends NavigatorState {
+  @override
+  Future<T?> push<T extends Object?>(Route<T> route) => throw _refused;
+}
+
+/// The screen over [core], under a navigator that opens no screen over
+/// it. `MaterialApp`'s messenger stands above both navigators, so what
+/// the list says is still shown.
+Future<void> _pumpUnderARefusingNavigator(
+  WidgetTester tester,
+  CoreClient core,
+) async {
+  tester.view.physicalSize = _screen;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: _RefusingNavigator(
+        onGenerateRoute: (_) => MaterialPageRoute<void>(
+          builder: (_) => NotesListScreen(
+            core: core,
+            onAccount: () async {},
+            onSettings: () async {},
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+/// Every text in a snack bar on screen, actions included.
+List<String?> _snackBarTexts(WidgetTester tester) => [
+  for (final text in tester.widgetList<Text>(
+    find.descendant(of: find.byType(SnackBar), matching: find.byType(Text)),
+  ))
+    text.data,
+];
+
 /// Taps [entry] at the foot of the drawer, scrolled to first.
 Future<void> _openFromTheDrawerFoot(WidgetTester tester, String entry) async {
   await tester.tap(find.byTooltip('Open navigation menu'));
@@ -1310,6 +1365,50 @@ void main() {
 
       check(_severe(records)).isEmpty();
       expect(find.textContaining('could not be opened'), findsNothing);
+    });
+
+    testWidgets('a card whose screen cannot be opened says so in one snack '
+        'bar, and says nothing else', (tester) async {
+      final keep = _Keep([_Note('a')]);
+      await _pumpUnderARefusingNavigator(tester, keep.core);
+
+      await tester.tap(find.text('a'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SnackBar), findsOneWidget);
+      check(_snackBarTexts(tester)).deepEquals([_couldNotOpen]);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+    });
+
+    testWidgets('a card whose screen cannot be opened leaves the view live', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a')]);
+      await _pumpUnderARefusingNavigator(tester, keep.core);
+      await tester.tap(find.text('a'));
+      await tester.pumpAndSettle();
+
+      keep.notes.add(_Note('b'));
+      keep.changedElsewhere();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteCard), findsNWidgets(2));
+    });
+
+    testWidgets('a card whose screen cannot be opened logs what was thrown, '
+        'once, with no note text', (tester) async {
+      final keep = _Keep([_Note('groceries')]);
+      await _pumpUnderARefusingNavigator(tester, keep.core);
+      final records = _recordLogs();
+
+      await tester.tap(find.text('groceries'));
+      await tester.pumpAndSettle();
+
+      final record = _severe(records).single;
+      check(record.level).equals(Level.SEVERE);
+      check(record.error).identicalTo(_refused);
+      check(record.stackTrace).isNotNull();
+      check(record.message).not((it) => it.contains('groceries'));
     });
 
     testWidgets('the archive\'s bar unarchives and says so', (tester) async {

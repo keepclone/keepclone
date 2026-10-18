@@ -273,6 +273,25 @@ be left while the editor is on top of it.
 **Pauses nest.** A drag pauses too, from the lift to the answer
 (below). The view drains when the last pause is lifted, not the first.
 
+### A screen whose build throws does not make its push throw
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/notes_list_screen.dart
+```
+
+`NavigatorState.push` adds the route and returns `route.popped`; the
+route's page is built in a later frame. A builder that throws is
+reported to `FlutterError` and drawn as an error widget, and the
+future `push` returned neither throws nor rejects: it waits for a pop.
+So "That screen could not be opened. Try again." and the `SEVERE`
+record from `pausedDuring` follow only from `push` itself throwing,
+and a test that wants them has to make `push` throw. The list's tests
+do it with a `Navigator` whose state overrides `push`
+(`_RefusingNavigator` in `notes_list_selection_test.dart`); a
+screen with a throwing `build` never reaches the sentence.
+
 ## How much of the view is asked for
 
 The first draw asks for the whole view: `ViewCount`, then
