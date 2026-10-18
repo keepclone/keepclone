@@ -409,7 +409,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
 
   /// The note moved under a burst of typing the core refused for its
   /// view, so the field now shows the note without it: said once per
-  /// burst, with what was typed to copy. The editor hands it over once.
+  /// burst, with what was typed to copy. The editor hands it over once,
+  /// and the offer, on the app's messenger, holds it until the person
+  /// copies or dismisses it.
   void _sayWhatCouldNotBePlaced() {
     final typed = _editor.takeUnplacedTyping();
     if (typed != null && mounted) {

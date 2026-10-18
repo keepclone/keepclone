@@ -324,6 +324,7 @@ trap:
   binds:
     - mobile/lib/notes/editor/open_note_editor.dart
     - mobile/lib/notes/editor/note_editor_screen.dart
+    - mobile/lib/notes/editor/widgets/say_why_disabled.dart
 ```
 
 Every shell owes this resend, to the same condition
@@ -363,9 +364,14 @@ it is not:
   is sent into it: an offset counted in text that moved writes the
   person's words into another device's. The read is drawn, and the
   screen says "This note changed while you typed. What you typed last
-  could not be placed." with Copy, which puts what the refused
-  operations inserted on the clipboard, the title's before the
-  body's; a burst that only deleted is said without it
+  could not be placed." with Copy and Dismiss. Copy puts what the
+  refused operations inserted on the clipboard, one line per place
+  (a run of inserts each starting where the one before it ended,
+  counted in scalars), the title's places before the body's: a "!"
+  at the end of two rows comes back as "!\n!", not "!!". A deletion
+  opens no place and ends none, so a corrected typo comes back with
+  the typo; how much a backspace took is the core's to say. A burst
+  that only deleted is said in a snack bar, without Copy
 the read hands over the view the last resend named:
   a core refusing the view it handed over. Said as moved, and nothing
   is sent a third time: that is the whole bound, with no timer and no
@@ -406,10 +412,20 @@ will not store ... locks the editor", below); drawing the read would
 clear the lock and write the note over the only copy. Nothing is sent
 past the lock either.
 
-**The sentence is the only copy once the field is drawn.** It is a
-snackbar with an action, so it stays until dismissed, on the app's
-messenger even after the editor closes; a later sentence that replaces
-it, a greyed control's say, takes the typing with it.
+**The typing stays offered until the person copies or dismisses it.**
+Once the field is drawn the offer holds the only copy, so it is a
+banner on the app's messenger (`showMaterialBanner`), not a snack bar:
+every other sentence in the app removes the current snack bar before
+it shows its own (the trash's, a greyed control's reason, the lock's),
+and nothing removes a messenger banner but its own Copy and Dismiss.
+It stays over the screen beneath once the editor closes, where the copy
+the core kept may be. A second offer waits in the messenger's queue
+behind the first, each with its own typing. Copy closes its banner only
+once the clipboard took the typing; a clipboard that refuses is logged,
+and the banner stays to be tried again. Each banner closes once,
+whichever button is first: the messenger's `close` asserts its banner
+is the current one, and a second close would take the offer queued
+behind it.
 
 ## The controller paints the region the keyboard is composing
 

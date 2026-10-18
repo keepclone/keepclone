@@ -1093,6 +1093,70 @@ void main() {
       await _leave(editor);
     });
 
+    test('a moved burst in two checklist rows hands over one line per '
+        'row', () async {
+      final core = _Core(body: 'milk\nbread\neggs')
+        ..writes = true
+        ..checklist = true;
+      final editor = await _opened(core);
+      core
+        ..retiresTheViews()
+        ..body = 'tea';
+
+      _typesInRow(editor.rows[0]!, 'milk!');
+      _typesInRow(editor.rows[2]!, 'eggs!');
+      await _settle();
+
+      check(editor.takeUnplacedTyping()).equals('!\n!');
+      await _leave(editor);
+    });
+
+    test('a moved burst at two places hands over one line each, in the '
+        'order typed', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      core
+        ..retiresTheViews()
+        ..body = 'Call the plumber';
+
+      _types(editor, 'Oat milk!');
+      _types(editor, 'XOat milk!', caret: 1);
+      await _settle();
+
+      check(editor.takeUnplacedTyping()).equals('!\nX');
+      await _leave(editor);
+    });
+
+    test('a moved run holding an emoji is handed over as one line', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      core
+        ..retiresTheViews()
+        ..body = 'Call the plumber';
+
+      _types(editor, 'Oat milk 😀');
+      _types(editor, 'Oat milk 😀!');
+      await _settle();
+
+      check(editor.takeUnplacedTyping()).equals(' 😀!');
+      await _leave(editor);
+    });
+
+    test('a moved run with a return in it is handed over as typed', () async {
+      final core = _Core(body: 'Oat milk')..writes = true;
+      final editor = await _opened(core);
+      core
+        ..retiresTheViews()
+        ..body = 'Call the plumber';
+
+      _types(editor, 'Oat milk\n');
+      _types(editor, 'Oat milk\nx');
+      await _settle();
+
+      check(editor.takeUnplacedTyping()).equals('\nx');
+      await _leave(editor);
+    });
+
     test('a burst at two places is sent again as typed, and nothing '
         'between them is written', () async {
       final core = _Core(body: 'Oat milk')..writes = true;

@@ -416,9 +416,10 @@ class OpenNoteEditor extends ChangeNotifier {
   /// core refused it for a view it no longer holds, and the read that
   /// followed showed the note moved under it — a fork reset, a pass
   /// while the note was closed. The field shows the note by then; the
-  /// screen says so and offers this to copy. Empty when the burst only
+  /// screen says so and offers this to copy, one line per place it was
+  /// typed at, the title's before the body's. Empty when the burst only
   /// deleted, null when there is nothing to say, and null again on the
-  /// next call.
+  /// next call: the screen's offer holds it from then on.
   String? takeUnplacedTyping() {
     final typed = _unplaced;
     _unplaced = null;
@@ -1181,18 +1182,43 @@ class OpenNoteEditor extends ChangeNotifier {
     }
   }
 
-  /// What one field's refused operations inserted, in the order they
-  /// were sent: what the person typed there that could not be placed.
-  /// A deletion leaves nothing to hand over.
-  static String _typedIn(List<_Sent> refused) => [
-    for (final (:operation, decidesCaret: _) in refused)
+  /// What one field's refused operations inserted, one line per place,
+  /// in the order they were sent: what the person typed there that
+  /// could not be placed. A place is a run of inserts each starting
+  /// where the one before it ended, counted in scalars as `at` is, so a
+  /// "!" typed at the end of two rows comes back as two lines; a return
+  /// inside the run continues it.
+  ///
+  /// A deletion leaves nothing to hand over, and opens no place and
+  /// ends none: how much a backspace took is the core's to say (P001),
+  /// so what was typed after one may start a line of its own. More is
+  /// handed over than stands, never less.
+  static String _typedIn(List<_Sent> refused) {
+    final places = <StringBuffer>[];
+    int? placeEnd;
+    for (final (:operation, decidesCaret: _) in refused) {
+      final inserted = _insertedBy(operation);
+      if (inserted == null) {
+        continue;
+      }
+      if (inserted.at != placeEnd) {
+        places.add(StringBuffer());
+      }
+      places.last.write(inserted.text);
+      placeEnd = inserted.at + scalarLength(inserted.text);
+    }
+    return places.join('\n');
+  }
+
+  /// Where [operation] put text, and the text, or null for one that
+  /// typed nothing.
+  static ({int at, String text})? _insertedBy(Operation operation) =>
       switch (operation) {
-        Operation_InsertText(:final text) => text,
-        Operation_TitleInsert(:final text) => text,
-        Operation_SplitLine() => '\n',
-        _ => '',
-      },
-  ].join();
+        Operation_InsertText(:final at, :final text) => (at: at, text: text),
+        Operation_TitleInsert(:final at, :final text) => (at: at, text: text),
+        Operation_SplitLine(:final at) => (at: at, text: '\n'),
+        _ => null,
+      };
 
   /// Where the caret the newest operation decided stands now, or null
   /// when it decided none: its marker resolved, which carries it across

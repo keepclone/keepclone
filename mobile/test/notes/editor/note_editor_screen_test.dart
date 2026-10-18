@@ -510,6 +510,134 @@ void main() {
       expect(find.text('This note was moved to Trash.'), findsOneWidget);
       expect(find.text(_couldNotBePlaced), findsNothing);
     });
+
+    testWidgets('the trash said after it leaves the offer, and Copy still '
+        'hands the typing over', (tester) async {
+      final note = _Note(body: 'Buy milk');
+      await _pump(tester, note);
+      final copied = _clipboardOf(tester);
+      await _offersWhatWasTyped(tester, note);
+
+      await _trashElsewhere(tester, note);
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('This note was moved to Trash.'), findsOneWidget);
+      check(copied).deepEquals([' an']);
+    });
+
+    testWidgets('the lock said after it leaves the offer, and Copy still '
+        'hands the typing over', (tester) async {
+      final note = _Note(body: 'Buy milk');
+      await _pump(tester, note);
+      final copied = _clipboardOf(tester);
+      await _offersWhatWasTyped(tester, note);
+
+      await _lockElsewhere(tester, note);
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(_cannotBeRead), findsOneWidget);
+      check(copied).deepEquals([' an']);
+    });
+
+    testWidgets('the offer stays over the screen beneath once the editor '
+        'closes, and Copy there hands the typing over', (tester) async {
+      final note = _Note(body: 'Buy milk');
+      await _pumpPushed(tester, note);
+      final copied = _clipboardOf(tester);
+      await _offersWhatWasTyped(tester, note);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      expect(find.text(_couldNotBePlaced), findsOneWidget);
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+
+      check(copied).deepEquals([' an']);
+    });
+
+    testWidgets('Copy hands the typing over and the offer goes', (
+      tester,
+    ) async {
+      final note = _Note(body: 'Buy milk');
+      await _pump(tester, note);
+      final copied = _clipboardOf(tester);
+      await _offersWhatWasTyped(tester, note);
+
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+
+      check(copied).deepEquals([' an']);
+      expect(find.text(_couldNotBePlaced), findsNothing);
+    });
+
+    testWidgets('Dismiss takes the offer away and copies nothing', (
+      tester,
+    ) async {
+      final note = _Note(body: 'Buy milk');
+      await _pump(tester, note);
+      final copied = _clipboardOf(tester);
+      await _offersWhatWasTyped(tester, note);
+
+      await tester.tap(find.text('Dismiss'));
+      await tester.pumpAndSettle();
+
+      check(copied).isEmpty();
+      expect(find.text(_couldNotBePlaced), findsNothing);
+    });
+
+    testWidgets('a second offer waits behind the first, and Copy of the '
+        'first leaves it', (tester) async {
+      final note = _Note(body: 'Buy milk');
+      await _pump(tester, note);
+      final copied = _clipboardOf(tester);
+      await _offersWhatWasTyped(tester, note);
+      await _offersMoreThatWasTyped(tester, note);
+
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+
+      check(copied).deepEquals([' an', '!']);
+      expect(find.text(_couldNotBePlaced), findsNothing);
+    });
+
+    testWidgets('a second offer waits behind the first, and Dismiss of the '
+        'first leaves it', (tester) async {
+      final note = _Note(body: 'Buy milk');
+      await _pump(tester, note);
+      final copied = _clipboardOf(tester);
+      await _offersWhatWasTyped(tester, note);
+      await _offersMoreThatWasTyped(tester, note);
+
+      await tester.tap(find.text('Dismiss'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+
+      check(copied).deepEquals(['!']);
+      expect(find.text(_couldNotBePlaced), findsNothing);
+    });
+
+    testWidgets('a clipboard that refuses the typing leaves the offer, and '
+        'Copy again hands it over', (tester) async {
+      final note = _Note(body: 'Buy milk');
+      await _pump(tester, note);
+      final copied = _clipboardRefusingOnce(tester);
+      await _offersWhatWasTyped(tester, note);
+
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+      expect(find.text(_couldNotBePlaced), findsOneWidget);
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+
+      check(copied).deepEquals([' an']);
+      expect(find.text(_couldNotBePlaced), findsNothing);
+    });
   });
 
   group('a core that stops under the drawn note locks it and says why', () {
@@ -2130,6 +2258,27 @@ const _couldNotBePlaced =
     'This note changed while you typed. What you typed last could not be '
     'placed.';
 
+/// Types " an" into "Buy milk" while a fork reset moves the note under
+/// it, so the screen offers " an" to copy.
+Future<void> _offersWhatWasTyped(WidgetTester tester, _Note note) async {
+  await _focusTheBody(tester, note);
+  note
+    ..refusesTheNextEdit = _viewRetired
+    ..body = 'Call the plumber';
+  await tester.enterText(find.byType(TextField).last, 'Buy milk an');
+  await tester.pumpAndSettle();
+}
+
+/// After [_offersWhatWasTyped], types "!" into the note the field now
+/// shows while it moves again, so a second offer, of "!", follows.
+Future<void> _offersMoreThatWasTyped(WidgetTester tester, _Note note) async {
+  note
+    ..refusesTheNextEdit = _viewRetired
+    ..body = 'Feed the cat';
+  await tester.enterText(find.byType(TextField).last, 'Call the plumber!');
+  await tester.pumpAndSettle();
+}
+
 /// Puts the keyboard on the body, so the caret move it makes is sent
 /// and answered before a test types; answers the edits sent so far.
 Future<int> _focusTheBody(WidgetTester tester, _Note note) async {
@@ -2153,6 +2302,29 @@ List<String> _clipboardOf(WidgetTester tester) {
     if (call.method == 'Clipboard.setData') {
       copied.add((call.arguments as Map<Object?, Object?>)['text']! as String);
     }
+    return null;
+  });
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+  return copied;
+}
+
+/// As [_clipboardOf], over a clipboard that refuses its first text, as
+/// a platform that cannot take it answers.
+List<String> _clipboardRefusingOnce(WidgetTester tester) {
+  final copied = <String>[];
+  var refused = false;
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method != 'Clipboard.setData') {
+      return null;
+    }
+    if (!refused) {
+      refused = true;
+      throw PlatformException(code: 'clipboard', message: 'refused');
+    }
+    copied.add((call.arguments as Map<Object?, Object?>)['text']! as String);
     return null;
   });
   addTearDown(

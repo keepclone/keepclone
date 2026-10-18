@@ -175,34 +175,75 @@ String _cannotBeReadSentence(Failure? refusal, {required bool notSaved}) =>
 /// What an open note says once when what the person typed last could
 /// not be placed: the core refused it for a view it no longer holds,
 /// and the note had moved under it by the read that followed — a fork
-/// reset, a pass while it was closed. The field shows the note; Copy
-/// puts [typed] on the clipboard, for one paste into the note or the
-/// copy the core kept. A burst that only deleted leaves nothing to
-/// copy, and is said without it.
+/// reset, a pass while it was closed. The field shows the note, so the
+/// sentence holds the only copy of [typed].
+///
+/// So [typed] is offered in a banner on the app's messenger, with Copy
+/// and Dismiss, and not in a snack bar: every other sentence in the app
+/// replaces the current snack bar, and nothing removes a messenger
+/// banner but its own buttons. It stays over the screen beneath once
+/// the editor closes, where the copy the core kept may be. A second
+/// offer waits behind the first. A burst that only deleted leaves
+/// nothing to copy, and is said in a snack bar without it.
 void sayTypingCouldNotBePlaced(BuildContext context, {required String typed}) {
-  ScaffoldMessenger.of(context)
-    ..removeCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        content: const Text(
-          'This note changed while you typed. What you typed last could '
-          'not be placed.',
-        ),
-        action: typed.isEmpty
-            ? null
-            : SnackBarAction(
-                label: 'Copy',
-                onPressed: () => unawaited(_copy(typed)),
-              ),
-      ),
-    );
+  final messenger = ScaffoldMessenger.of(context);
+  if (typed.isEmpty) {
+    messenger
+      ..removeCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text(_couldNotBePlaced)));
+    return;
+  }
+  _offer(messenger, typed);
 }
 
-Future<void> _copy(String typed) async {
+const _couldNotBePlaced =
+    'This note changed while you typed. What you typed last could not be '
+    'placed.';
+
+/// Shows the banner offering [typed]. Taken as the messenger: Copy and
+/// Dismiss are pressed after the editor's context may be gone.
+///
+/// It closes once, whichever button closes it first. The messenger's
+/// `close` asserts its banner is the current one, and a second close
+/// after the first has gone would take the offer queued behind it.
+void _offer(ScaffoldMessengerState messenger, String typed) {
+  late final ScaffoldFeatureController<
+    MaterialBanner,
+    MaterialBannerClosedReason
+  >
+  banner;
+  var closing = false;
+  void close() {
+    if (closing || !messenger.mounted) {
+      return;
+    }
+    closing = true;
+    banner.close();
+  }
+
+  banner = messenger.showMaterialBanner(
+    MaterialBanner(
+      content: const Text(_couldNotBePlaced),
+      actions: [
+        TextButton(
+          onPressed: () => unawaited(_copy(typed, then: close)),
+          child: const Text('Copy'),
+        ),
+        TextButton(onPressed: close, child: const Text('Dismiss')),
+      ],
+    ),
+  );
+}
+
+/// Puts [typed] on the clipboard, and calls [then] once it is there. A
+/// clipboard that refuses it calls nothing: the banner stays, so the
+/// typing is still within reach, and Copy can be pressed again.
+Future<void> _copy(String typed, {required VoidCallback then}) async {
   try {
     await Clipboard.setData(ClipboardData(text: typed));
   } on Object catch (went) {
-    // Said nowhere else: the sentence is already gone with its action.
     _logger.warning('the clipboard did not take the typing: $went');
+    return;
   }
+  then();
 }
