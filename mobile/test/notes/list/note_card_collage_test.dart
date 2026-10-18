@@ -119,7 +119,7 @@ void main() {
 
         final scheme = _scheme(tester);
         final control = NotePalette.controlSurfaceOf(
-          NotePalette.surfaceOf(_coral, brightness)!,
+          NotePalette.surfaceOf(_coral, scheme)!,
           scheme,
         );
         check(_tileFills(tester)).deepEquals([control, control]);
@@ -221,7 +221,7 @@ RenderParagraph _paragraphOf(WidgetTester tester) =>
 /// hold it: the blend is worked out in fractions of a channel.
 Color _pictureColour(WidgetTester tester) {
   final scheme = _scheme(tester);
-  final fill = NotePalette.surfaceOf(_coral, scheme.brightness)!;
+  final fill = NotePalette.surfaceOf(_coral, scheme)!;
   return Color(NotePalette.controlSurfaceOf(fill, scheme).toARGB32());
 }
 

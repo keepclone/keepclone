@@ -41,7 +41,9 @@ class NoteSwatch {
 /// colour's identity rather than its rendering, so the same record reads
 /// as Keep's light coral on one device and Keep's dark coral on another
 /// (ADR-0033). The core hands the value back verbatim and this shell
-/// never normalises it.
+/// never normalises it: a colour from outside the eleven may paint a
+/// shade of itself that reads, in either brightness, but the record
+/// keeps what was sent.
 ///
 /// One file, because `mobile/CLAUDE.md` says colours that grow past the
 /// entry point get a file of their own and that file is the only place
@@ -86,8 +88,12 @@ abstract final class NotePalette {
     ),
   ];
 
-  /// The surface a note of [colour] paints in [brightness], or null when
+  /// The surface a note of [colour] paints under [colours], or null when
   /// it has none.
+  ///
+  /// [colours] is the app's scheme in the brightness being drawn: its
+  /// brightness picks the light or the dark, and its `onSurface` is the
+  /// ink a colour from outside the table has to stay readable under.
   ///
   /// Four steps, and the order is the whole rule:
   ///
@@ -95,20 +101,21 @@ abstract final class NotePalette {
   /// 2. A value this app ships takes its light or its dark from the
   ///    table. Matched case-insensitively, so a writer that emitted
   ///    lower case still gets Keep's dark rather than a derived one.
-  /// 3. Any other `#RRGGBB` paints verbatim in light and [_derivedDark]
-  ///    in dark. That is what lets an importer write a colour from a
-  ///    palette this app has never heard of.
+  /// 3. Any other `#RRGGBB` paints [_readable]: its own hue and
+  ///    saturation, moved in lightness only as far as the text and the
+  ///    controls on it need to read. That is what lets an importer write
+  ///    a colour from a palette this app has never heard of.
   /// 4. Anything else paints nothing. **It does not throw and it does
   ///    not quarantine**: colour is decoration, and holding the record
   ///    would cost the user their text over it.
-  static Color? surfaceOf(String? colour, Brightness brightness) {
+  static Color? surfaceOf(String? colour, ColorScheme colours) {
     if (colour == null) return null;
-    final light = brightness == Brightness.light;
+    final light = colours.brightness == Brightness.light;
     final swatch = _byValue[colour.toUpperCase()];
     if (swatch != null) return light ? swatch.light : swatch.dark;
     final parsed = parse(colour);
     if (parsed == null) return null;
-    return light ? parsed : _derivedDark(parsed);
+    return _readable(parsed, colours);
   }
 
   /// The fill a control on a note of [noteColour] wears, the way
@@ -150,25 +157,91 @@ abstract final class NotePalette {
     return Color(0xFF000000 | int.parse(hex.substring(1), radix: 16));
   }
 
-  /// What a hex outside the table paints in dark: its own hue and
-  /// saturation, at a lightness dark mode can carry.
+  /// What a hex outside the table paints under [colours]: its own hue
+  /// and saturation, at the lightness closest to where it starts at
+  /// which `onSurface` on [controlSurfaceOf] it clears 4.5:1 (ADR-0033).
   ///
-  /// It does not reproduce Keep's darks — the table is what does that —
-  /// and it does not have to. What it has to be is *readable*, and
-  /// setting the lightness rather than scaling it is what makes that
-  /// true whatever arrives: a source that is already dark lands in the
-  /// same band as a pastel one.
+  /// **The control, not the text, is the bound.** A control's fill is
+  /// the note's stepped toward `onSurface`, so it always sits closer to
+  /// the ink than the note does: when the control reads, the text on the
+  /// note reads too, and a lightness sized for the text alone leaves the
+  /// buttons short of 4.5:1.
   ///
-  /// **0.20 is the largest lightness that clears 4.5:1 for every hue.**
-  /// `onSurface` over a fully saturated colour in the dark scheme
-  /// reaches 4.69:1 at 0.20 and 4.49:1 at 0.205, and the worst hue is 60
-  /// — pure yellow, which is exactly what an importer is most likely to
-  /// send. Keep's own eleven darks sit between 0.15 and 0.32, so this is
-  /// inside the band they occupy rather than beside it.
-  static Color _derivedDark(Color colour) =>
-      HSLColor.fromColor(colour).withLightness(_darkLightness).toColor();
+  /// In light it starts at the colour as sent, so one that already
+  /// reads paints exactly as sent: the [Color] it was sent as, not one
+  /// rebuilt from its hue, saturation and lightness. In dark it
+  /// starts at [_darkStart], so a source that is already dark lands in
+  /// the same band as a pastel one. From the start the lightness moves
+  /// up in light and down in dark, away from the ink; at 1 or 0 every
+  /// colour reads, so there is always an answer. It does not reproduce
+  /// Keep's colours — the table is what does that.
+  static Color _readable(Color colour, ColorScheme colours) {
+    final light = colours.brightness == Brightness.light;
+    final hsl = HSLColor.fromColor(colour);
+    final start = light ? colour : hsl.withLightness(_darkStart).toColor();
+    if (_reads(start, colours)) return start;
+    final lightness = _whereItReads(
+      hsl,
+      colours,
+      misses: light ? hsl.lightness : _darkStart,
+      reads: light ? 1 : 0,
+    );
+    return hsl.withLightness(lightness).toColor();
+  }
 
-  static const _darkLightness = 0.20;
+  /// The lightness of [hsl] nearest [misses] at which it reads, given
+  /// that it misses at [misses] and reads at [reads].
+  ///
+  /// Readability only grows from [misses] toward [reads]: at a fixed hue
+  /// and saturation every channel moves one way with lightness, and
+  /// rounding to eight bits keeps that order. So halving the interval
+  /// finds the one place it starts. Each step checks the colour as it
+  /// will be painted, after rounding, so the answer reads by
+  /// construction.
+  static double _whereItReads(
+    HSLColor hsl,
+    ColorScheme colours, {
+    required double misses,
+    required double reads,
+  }) {
+    var missing = misses;
+    var reading = reads;
+    while ((reading - missing).abs() > _lightnessPrecision) {
+      final middle = (missing + reading) / 2;
+      if (_reads(hsl.withLightness(middle).toColor(), colours)) {
+        reading = middle;
+      } else {
+        missing = middle;
+      }
+    }
+    return reading;
+  }
+
+  /// Whether `onSurface` on a control over [fill] clears 4.5:1.
+  static bool _reads(Color fill, ColorScheme colours) =>
+      _contrast(colours.onSurface, controlSurfaceOf(fill, colours)) >=
+      _readableContrast;
+
+  /// WCAG's contrast ratio between two opaque colours.
+  static double _contrast(Color one, Color other) {
+    final first = one.computeLuminance();
+    final second = other.computeLuminance();
+    final (high, low) = first > second ? (first, second) : (second, first);
+    return (high + 0.05) / (low + 0.05);
+  }
+
+  /// Where a colour from outside the table starts in dark. Every hue but
+  /// the yellows, about 55 to 75 degrees, reads here; Keep's own eleven
+  /// darks sit between 0.15 and 0.32, so this is inside their band.
+  static const _darkStart = 0.20;
+
+  /// WCAG's bar for body text, which the app holds every note to.
+  static const _readableContrast = 4.5;
+
+  /// How close the search comes to where a colour starts to read: a
+  /// tenth of the 0.01 the colour test holds it to, and far below a
+  /// step anyone sees.
+  static const _lightnessPrecision = 0.001;
 
   static const _controlStep = 0.07;
 

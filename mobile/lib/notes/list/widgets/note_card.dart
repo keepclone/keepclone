@@ -310,10 +310,7 @@ class NoteCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final fill = NotePalette.surfaceOf(
-      card.colour,
-      theme.colorScheme.brightness,
-    );
+    final fill = NotePalette.surfaceOf(card.colour, theme.colorScheme);
     return Semantics(
       // A border is a state only a sighted person can read.
       selected: selected,

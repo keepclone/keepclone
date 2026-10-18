@@ -1447,9 +1447,13 @@ a trashed note's sheet:     Restore and Delete forever, neither of which
 ## The note's colour
 
 The whole screen wears the note's colour, as Keep's editor does and as
-`ADR-0033` settles: `NotePalette.surfaceOf(colour, brightness)` is
-resolved once per draw and handed to everything that paints, so the
-body, both bars and the row in the hand cannot disagree about it.
+`ADR-0033` settles: `NotePalette.surfaceOf(colour, colours)`, over the
+screen's own `ColorScheme`, is resolved once per draw and handed to
+everything that paints, so the body, both bars and the row in the hand
+cannot disagree about it. One of the eleven paints Keep's value for the
+brightness; any other `#RRGGBB` keeps its hue and saturation and moves
+its lightness only as far as `onSurface` on a control over it needs to
+clear 4.5:1, from the colour as sent in light and from 0.20 in dark.
 
 ```yaml
                  Default (null)               a coloured note
@@ -1467,7 +1471,8 @@ sheets           the app's surface            the app's surface
 There is room over a coloured note for **one** visible rung, and it is
 the controls': `controlSurfaceOf` is the largest step that keeps
 `onSurface` on it clear of 4.5:1 over all eleven swatches in both
-brightnesses (`test/notes/colour/note_palette_contrast_test.dart`), so
+brightnesses, and any other colour is moved until it clears it too
+(`test/notes/colour/note_palette_contrast_test.dart`), so
 a bar that took a tone as well would leave a control nothing to stand
 out with. A picture tile that is not drawn yet stands on the same rung
 ([A tile, and what it shows](pictures.md#a-tile-and-what-it-shows)):

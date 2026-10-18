@@ -719,7 +719,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   Widget _scaffold(BuildContext context) {
     final editing = _editable;
     final colours = Theme.of(context).colorScheme;
-    final fill = NotePalette.surfaceOf(_editor.colour, colours.brightness);
+    final fill = NotePalette.surfaceOf(_editor.colour, colours);
     final control = fill == null
         ? null
         : NotePalette.controlSurfaceOf(fill, colours);

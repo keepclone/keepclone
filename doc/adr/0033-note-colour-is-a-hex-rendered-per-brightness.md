@@ -6,6 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-19
+revised: [2026-10-18]
 rationale:
   - id: r1
     kind: logical
@@ -31,14 +32,15 @@ rationale:
       drift a table like this dies of.
     evidence: ../../mobile/lib/notes/colour/note_palette.dart
   - id: r4
-    kind: empirical
+    kind: preference
     claim: >-
-      Any other hex is derived rather than rejected: its own hue and
-      saturation at a lightness of 0.20, which is the largest value at which
-      `onSurface` clears 4.5:1 over every hue in the dark scheme. It reaches
-      4.69:1 at 0.20 and 4.49:1 at 0.205, and the worst hue is 60 -- pure
-      yellow, which is what an importer is most likely to send.
-    evidence: ../../mobile/lib/notes/colour/note_palette.dart
+      Any other hex is derived rather than rejected, by one rule in both
+      brightnesses: it keeps its own hue and saturation, and its lightness
+      moves only as far as `onSurface` on a control over it needs to clear
+      4.5:1 -- from the colour as sent in light, from 0.20 in dark. The
+      note keeps the one ink and the fill moves, so a colour that already
+      reads in light paints exactly as sent.
+    owner: user
   - id: r5
     kind: logical
     claim: >-
@@ -67,6 +69,18 @@ rationale:
       The field is additive, round-trippable and coupled to no other field,
       so it is exactly the case ADR-0026 §3 covers and the payload
       generation is not bumped for it.
+  - id: r9
+    kind: empirical
+    claim: >-
+      A control on the note, not its text, is what bounds the move: its fill
+      is the note's stepped 0.07 toward `onSurface`, so it sits closer to the
+      ink than the note does. At a fixed hue and saturation readability only
+      grows as lightness moves away from the ink, so the move always ends.
+      Against the app's two schemes, at 0.20 in dark every hue reads but the
+      yellows of about 55 to 75 degrees, which move down by at most 0.015;
+      in light, pure blue as sent reads at 2.00:1 for text and 1.84:1 on a
+      control, and rises to a lightness of about 0.74.
+    evidence: ../../mobile/test/notes/colour/note_palette_contrast_test.dart
 alternatives:
   - name: A name from a closed set, translated by each importer
     rejected_because: >-
@@ -94,6 +108,37 @@ alternatives:
     rejected_because: >-
       Additive, round-trippable and coupled to nothing: ADR-0026 §3 is
       exactly this case, and §5 says bump rarely.
+  - name: Any other hex as sent in light, at a fixed lightness of 0.20 in dark
+    rejected_because: >-
+      Light has no bound at all: pure blue puts the text at 2.00:1 and a
+      control at 1.84:1. And 0.20 was sized for text on the fill, so on
+      strong yellows a control's icon misses 4.5:1 in dark, down to 4.12:1.
+  - name: One light floor, lifting every imported colour to a lightness of 0.745
+    rejected_because: >-
+      It changes colours that read as sent -- yellow clears 13.9:1 on a
+      control -- to reach the few that do not.
+  - name: One fixed light lightness of 0.80 for every imported colour
+    rejected_because: >-
+      It changes every colour, pale ones darker, and at full saturation is
+      still brighter than Keep's eleven, which are muted as well, so the
+      grid does not match Keep either.
+  - name: Text and icons that turn white where the dark ink fails
+    rejected_because: >-
+      About one colour in ten reads with neither ink (#FF0000: 3.83:1 dark,
+      3.94:1 white), so it needs a lift as well; every role on the note
+      needs a second ink; and it holds in light only, since dark never shows
+      the colour as sent.
+  - name: Recording the cost and leaving the colour as it is
+    rejected_because: >-
+      It ships a known readability miss on purpose.
+  - name: A fixed dark lightness of 0.18 for every imported colour
+    rejected_because: >-
+      It looks the same as moving only the yellows, and beside the light
+      rule, which has to be a search, a constant is a second mechanism.
+  - name: No control step over an imported colour in dark
+    rejected_because: >-
+      The buttons would sit flat on the note, losing the one rung a coloured
+      note has.
 refines: [ADR-0018]
 depends_on: [ADR-0026]
 # Reverse edges are derived, never written:
@@ -142,20 +187,46 @@ Keep's dark values are not a function of its light ones. Sand is `#FFF8B8`,
 a yellow at hue 54; its dark is `#7C4A03`, a brown at hue 35. Keep shifts
 hue as well as lightness, and no formula recovers that — so the colours this
 app ships carry both values, one record per swatch, in
-`core/theme/note_palette.dart`. One record and not two lists: eleven lights
-in one list and eleven darks in another is a table that dies of a reorder
-nobody notices, and the symptom is a swatch rendering another swatch's dark.
+`mobile/lib/notes/colour/note_palette.dart`. One record and not two lists:
+eleven lights in one list and eleven darks in another is a table that dies of
+a reorder nobody notices, and the symptom is a swatch rendering another
+swatch's dark.
 
-A hex *outside* the eleven is derived instead: its own hue and saturation, at
-a fixed lightness. The derivation does not have to reproduce Keep — the table
-is what does that — it has to be readable, and 0.20 is where that stops being
-a matter of taste. `onSurface` over a fully saturated colour in the dark
-scheme reaches 4.69:1 at lightness 0.20 and 4.49:1 at 0.205, and the worst
-hue is 60: pure yellow, which is exactly what an importer is most likely to
-send. Keep's own eleven darks sit between 0.15 and 0.32, so 0.20 is inside
-the band they occupy rather than beside it. Setting the lightness rather than
+A hex *outside* the eleven is derived instead, by one rule in both
+brightnesses: it keeps its own hue and saturation, and its lightness moves
+only as far as the note's text and buttons need to read. The derivation does
+not have to reproduce Keep — the table is what does that — it has to be
+readable. That rule is a maintainer call, made from renderings of the
+options, so a later agent escalates it rather than re-deriving it.
+
+**A control is the bound, not the text.** A pill or circle on the note wears
+the note's colour stepped 0.07 toward `onSurface`, so it always sits closer
+to the ink than the note does; a lightness sized for the text alone holds
+the text and leaves the buttons short. The rule is therefore that
+`onSurface` clears 4.5:1 on the control, and the text clears it with room.
+
+**Where it starts.** In light, the colour as sent: one that already reads —
+strong yellow, orange, sky, a pastel — paints exactly as sent, and a dark or
+strong one is lifted to the nearest shade of itself that reads. Pure blue
+rises from 2.00:1 for its text and 1.84:1 on a control to a lightness of
+about 0.74. In dark, 0.20: Keep's own eleven darks sit between 0.15 and 0.32,
+so it is inside the band they occupy, and setting the lightness rather than
 scaling it is what makes a source that is *already* dark land in the same
-band as a pastel one.
+band as a pastel one. Every hue reads at 0.20 but the yellows of about 55 to
+75 degrees, which move down by at most 0.015, too little to see.
+
+**It always ends.** At a fixed hue and saturation readability only grows as
+the lightness moves away from the ink — up in light, down in dark — and at
+1 or 0 every colour reads. The search checks the colour as it will be
+painted, eight bits a channel, so what it returns reads by construction.
+`test/notes/colour/note_palette_contrast_test.dart` holds both pairs at every
+hue, saturated and half saturated, from dark sources to pale, in both
+brightnesses, and that a moved colour stops within 0.01 of where it starts
+to read.
+
+What moves is only what a device paints. The record keeps the hex that was
+sent, and it is still the light value: for the eleven that is also what light
+paints, and for any other colour it is the colour the rule starts from.
 
 The resolution is four steps, and the order is the whole rule:
 
@@ -163,7 +234,7 @@ The resolution is four steps, and the order is the whole rule:
 |---|---|
 | absent | nothing — Default |
 | one of the eleven, in any case | its light or its dark, from the table |
-| any other `#RRGGBB` | itself in light, derived in dark |
+| any other `#RRGGBB` | its own hue and saturation, at the lightness nearest its start at which it reads: itself in light when it already does, 0.20 in dark unless it is a yellow |
 | anything else | nothing |
 
 ## An unreadable value costs the note its colour and nothing else
@@ -224,11 +295,12 @@ and an uncoloured one holding the same thing measure the same.
   the two agree, so every swatch is held to 4.5:1 against `onSurface` in
   both brightnesses by a test rather than by inspection. A swatch that
   stopped clearing it would have to be replaced.
-- **A derived dark is not Keep's dark.** An importer writing a colour
-  outside the eleven gets a sensible rendering rather than the one its
-  source would have drawn. Adding it to the table is what makes it exact,
-  and that is a deliberate edit rather than something that happens by
-  itself.
+- **A colour outside the eleven is not always the one sent.** An importer
+  writing one gets a readable shade of it rather than the one its source
+  would have drawn: a dark or strong colour is lifted in light, and every
+  colour takes a dark shade of itself in dark. Adding it to the table is
+  what makes it exact, and that is a deliberate edit rather than something
+  that happens by itself.
 - **Background images are not colours.** Keep has them; the export does not
   carry them as attachments, and nothing here is a step toward them.
 
@@ -248,3 +320,14 @@ note payload it defines, and depends on
 [ADR-0026](0026-payload-format-versioning.md) for the rule that lets it be
 added without a generation bump: reverse that, and this field would have
 needed one.
+
+## Revisions
+
+- **2026-10-18** — What a colour outside the eleven paints (r4, now a
+  preference; r9 added). The light value was painted as sent, with no
+  bound, so a dark or strong colour was unreadable: pure blue put the text
+  at 2.00:1. The dark lightness of 0.20 was sized for the text, so a
+  control's icon missed 4.5:1 on strong yellows, down to 4.12:1. One rule
+  answers both: the maintainer chose it on 2026-10-06 from renderings of
+  the options now under `alternatives`, and r9 is the measurement it rests
+  on. The path of the table is corrected to the shell's.

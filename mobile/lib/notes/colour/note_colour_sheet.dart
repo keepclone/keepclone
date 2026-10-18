@@ -85,7 +85,7 @@ class _NoteColourSheetState extends State<_NoteColourSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final brightness = Theme.of(context).colorScheme.brightness;
+    final colours = Theme.of(context).colorScheme;
     return SafeArea(
       child: SingleChildScrollView(
         child: Column(
@@ -118,7 +118,7 @@ class _NoteColourSheetState extends State<_NoteColourSheet> {
                       // tile shows what the note will look like. What it
                       // reports is the light value, which is the colour's
                       // identity and the only thing stored.
-                      surface: NotePalette.surfaceOf(swatch.value, brightness),
+                      surface: NotePalette.surfaceOf(swatch.value, colours),
                       selected: _isSelected(swatch.value),
                       onTap: () => unawaited(_choose(swatch.value)),
                     ),

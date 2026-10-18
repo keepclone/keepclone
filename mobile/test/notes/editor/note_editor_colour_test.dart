@@ -278,8 +278,11 @@ Future<void> _openColours(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-Color _surface(String colour, Brightness brightness) =>
-    NotePalette.surfaceOf(colour, brightness)!;
+/// What [colour] paints under the theme [_pump] gives [brightness].
+Color _surface(String colour, Brightness brightness) => NotePalette.surfaceOf(
+  colour,
+  ThemeData(brightness: brightness).colorScheme,
+)!;
 
 ColorScheme _scheme(WidgetTester tester) =>
     Theme.of(tester.element(find.byType(NoteEditorScreen))).colorScheme;
