@@ -31,7 +31,9 @@ abstract final class ChecklistColumns {
   /// How much of a ticked row is left standing, box and words alike.
   /// Not Material's half for the disabled: a ticked item is still
   /// content, read back and brought back by `Uncheck all`, so it stays
-  /// readable in both brightnesses.
+  /// readable in both brightnesses. It is Keep's grey on every note, so
+  /// on some colours the words fall below the 4.5:1 text rule, down to
+  /// 3.16:1 on Fog in dark: a chosen exception (RFC027, ADR-0033 r10).
   static const tickedOpacity = 0.65;
 }
 

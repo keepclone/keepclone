@@ -81,6 +81,15 @@ rationale:
       in light, pure blue as sent reads at 2.00:1 for text and 1.84:1 on a
       control, and rises to a lightness of about 0.74.
     evidence: ../../mobile/test/notes/colour/note_palette_contrast_test.dart
+  - id: r10
+    kind: preference
+    claim: >-
+      A ticked checklist row keeps the same 0.65 dim on every note, as Keep
+      greys a ticked item, although on a coloured note its words fall
+      below 4.5:1 -- 3.16:1 on Fog in dark, 3.91:1 on Peach in light. It is
+      de-emphasised on purpose; the strike and the checked section still
+      say it is done.
+    owner: user
 alternatives:
   - name: A name from a closed set, translated by each importer
     rejected_because: >-
@@ -135,6 +144,15 @@ alternatives:
     rejected_because: >-
       It looks the same as moving only the yellows, and beside the light
       rule, which has to be a search, a constant is a second mechanism.
+  - name: A ticked row undimmed on a coloured note
+    rejected_because: >-
+      It reads everywhere, but loses Keep's grey on every coloured note, so
+      a ticked item there looks like an unticked one with a line through it.
+  - name: A dim per fill, the faintest that still clears 4.5:1
+    rejected_because: >-
+      The grey changes from colour to colour and is nearly gone on dark
+      Fog, at the cost of a search per fill and a test over every one; the
+      grey as it is reads well enough.
   - name: No control step over an imported colour in dark
     rejected_because: >-
       The buttons would sit flat on the note, losing the one rung a coloured
@@ -284,6 +302,12 @@ step could not. `F048`'s and `F056`'s scrolled-under band is unchanged on a
 note with no colour, which is the only place there is a surface for it to
 step off.
 
+One more maintainer call, from renderings of the options (`RFC027`):
+**a ticked row keeps its dim on a coloured note.** Its words and box draw
+at 0.65 on every note, Keep's grey, and that is the one piece of a
+note's content below 4.5:1. The fill is not moved for it: the fill is sized for
+`onSurface`, and no dim that stays visible clears 4.5:1 on Fog in dark.
+
 On a card the colour is the surface and never a row, so it is not a term in
 the height prediction
 ([ADR-0031](0031-a-card-from-the-core-a-layout-per-shell.md)). A coloured card
@@ -301,6 +325,9 @@ and an uncoloured one holding the same thing measure the same.
   colour takes a dark shade of itself in dark. Adding it to the table is
   what makes it exact, and that is a deliberate edit rather than something
   that happens by itself.
+- **A ticked row reads below 4.5:1 on some colours**: 3.16:1 on Fog in
+  dark, 3.91:1 on Peach in light, 4.43:1 on Peach in dark. It is the
+  deliberate exception to the project's text rule (r10).
 - **Background images are not colours.** Keep has them; the export does not
   carry them as attachments, and nothing here is a step toward them.
 
@@ -331,3 +358,7 @@ needed one.
   answers both: the maintainer chose it on 2026-10-06 from renderings of
   the options now under `alternatives`, and r9 is the measurement it rests
   on. The path of the table is corrected to the shell's.
+- **2026-10-18** — A ticked row keeps its 0.65 dim on a coloured note (r10
+  added), below 4.5:1 on some colours. The maintainer chose it in `RFC027`
+  from renderings of the three options; the other two are now under
+  `alternatives`.
