@@ -77,7 +77,8 @@ double _hueApart(double one, double other) {
 /// `controlSurfaceOf` the fill. The second is always the harder of the
 /// two, since the control's step moves the fill toward the ink. A
 /// picture tile that is not drawn yet wears the same surface and draws a
-/// broken glyph in `onSurface` on it, so the pair has that reader too.
+/// broken glyph in `onSurface` on it, and so does a card's play mark
+/// with its play glyph, so the pair has those readers too.
 ///
 /// The eleven paint Keep's table, and the step is as large as it may be
 /// while every one of them keeps the icon clear of 4.5:1. Any other hex
@@ -93,8 +94,9 @@ void main() {
   ]) {
     final colours = theme.colorScheme;
 
-    test("in $name, the editor's pill and circle icons, and a broken "
-        "picture's glyph, over every swatch clear 4.5:1", () {
+    test("in $name, the editor's pill and circle icons, a broken "
+        "picture's glyph and a card's play mark over every swatch clear "
+        "4.5:1", () {
       for (final swatch in NotePalette.swatches) {
         final fill = NotePalette.surfaceOf(swatch.value, colours)!;
         final control = NotePalette.controlSurfaceOf(fill, colours);

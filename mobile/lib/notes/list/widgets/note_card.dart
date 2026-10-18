@@ -311,6 +311,11 @@ class NoteCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final fill = NotePalette.surfaceOf(card.colour, theme.colorScheme);
+    // Resolved once, so a tile not drawn yet and the play mark on the
+    // same card cannot disagree about the colour they stand on.
+    final control = fill == null
+        ? null
+        : NotePalette.controlSurfaceOf(fill, theme.colorScheme);
     return Semantics(
       // A border is a state only a sighted person can read.
       selected: selected,
@@ -345,18 +350,14 @@ class NoteCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (attachments.rows.isNotEmpty)
-                  ReservedAttachmentBoxes(
-                    plan: attachments,
-                    surface: fill == null
-                        ? null
-                        : NotePalette.controlSurfaceOf(fill, theme.colorScheme),
-                  ),
+                  ReservedAttachmentBoxes(plan: attachments, surface: control),
                 Padding(
                   padding: NoteCardGeometry.padding,
                   child: _TextRows(
                     card: card,
                     preview: preview,
                     plays: attachments.holdsSomethingToPlay,
+                    surface: control,
                   ),
                 ),
               ],
@@ -375,6 +376,7 @@ class _TextRows extends StatelessWidget {
     required this.card,
     required this.preview,
     required this.plays,
+    required this.surface,
   });
 
   final core.Card card;
@@ -382,6 +384,10 @@ class _TextRows extends StatelessWidget {
 
   /// Whether the note holds something the collage does not draw.
   final bool plays;
+
+  /// The card's control surface, which the play mark wears; null on
+  /// Default ([_PlayIcon.surface]).
+  final Color? surface;
 
   @override
   Widget build(BuildContext context) {
@@ -401,6 +407,7 @@ class _TextRows extends StatelessWidget {
             labels: card.labels,
             plays: plays,
             copyNotice: card.copyNotice,
+            surface: surface,
           ),
         ],
       ],
@@ -472,6 +479,7 @@ class _LabelStrip extends StatelessWidget {
     required this.labels,
     required this.plays,
     required this.copyNotice,
+    required this.surface,
   });
 
   final List<String> labels;
@@ -482,6 +490,10 @@ class _LabelStrip extends StatelessWidget {
 
   /// The core's copy mark, which leads the strip as a filled chip.
   final core.CardCopyNotice? copyNotice;
+
+  /// The card's control surface, for the play icon; null on Default
+  /// ([_PlayIcon.surface]).
+  final Color? surface;
 
   @override
   Widget build(BuildContext context) {
@@ -494,7 +506,7 @@ class _LabelStrip extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           if (copyNotice != null) _CopyChip(notice: copyNotice),
-          if (plays) const _PlayIcon(),
+          if (plays) _PlayIcon(surface: surface),
           for (final entry in NoteCardGeometry.labelStripEntries(labels))
             _LabelChip(text: entry),
         ],
@@ -543,23 +555,35 @@ class _CopyChip extends StatelessWidget {
 /// One icon whatever the count, and no tap of its own: this says what is
 /// on the note the way a chip says which labels are, and the note is one
 /// tap away.
+///
+/// **On a coloured note it wears the note's control surface**, as a
+/// picture tile not drawn yet does beside it ([AttachmentTile.surface]):
+/// ADR-0033's one rung over the note's colour, where a grey of the
+/// scheme's own would be a disc set into the colour. Its glyph is then
+/// `onSurface`, the pair the palette's contrast test holds at 4.5:1.
 class _PlayIcon extends StatelessWidget {
-  const _PlayIcon();
+  const _PlayIcon({required this.surface});
+
+  /// The card's control surface; null on Default, where the circle is
+  /// the scheme's `surfaceContainerHighest` and the glyph
+  /// `onSurfaceVariant`.
+  final Color? surface;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colours = Theme.of(context).colorScheme;
+    final surface = this.surface;
     return SizedBox.square(
       dimension: NoteCardGeometry.playIconSize,
       child: DecoratedBox(
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: theme.colorScheme.surfaceContainerHighest,
+          color: surface ?? colours.surfaceContainerHighest,
         ),
         child: Icon(
           Icons.play_arrow,
           size: NoteCardGeometry.playIconSize / 2,
-          color: theme.colorScheme.onSurfaceVariant,
+          color: surface == null ? colours.onSurfaceVariant : colours.onSurface,
           semanticLabel: 'This note holds something to play',
         ),
       ),

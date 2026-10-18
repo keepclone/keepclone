@@ -18,6 +18,10 @@ import '../pictures/picture_fixture.dart';
 /// A card draws its collage as Keep does: flush with the card's top and
 /// side edges, clipped to its rounded corners, and the text below it at
 /// the card's own padding. A card without pictures is untouched by it.
+///
+/// A tile not drawn yet and the play mark below it both stand on the
+/// note's colour, so on a coloured card both wear its control step, and
+/// on Default the scheme's grey pair.
 void main() {
   testWidgets('a card with pictures draws the collage from edge to edge '
       'at its top', (tester) async {
@@ -142,6 +146,66 @@ void main() {
       });
     }
   });
+
+  group('the play mark stands on the card', () {
+    for (final brightness in Brightness.values) {
+      testWidgets('on a coloured card in ${brightness.name}, it wears the '
+          'control step with an onSurface glyph', (tester) async {
+        await _pump(
+          tester,
+          _card(pictures: 0, colour: _coral, plays: true),
+          brightness: brightness,
+        );
+
+        final scheme = _scheme(tester);
+        final control = NotePalette.controlSurfaceOf(
+          NotePalette.surfaceOf(_coral, scheme)!,
+          scheme,
+        );
+        check(
+          _playMark(tester),
+        ).equals((circle: control, glyph: scheme.onSurface));
+      });
+
+      testWidgets('on a Default card in ${brightness.name}, it keeps the '
+          "scheme's grey pair", (tester) async {
+        await _pump(
+          tester,
+          _card(pictures: 0, plays: true),
+          brightness: brightness,
+        );
+
+        final scheme = _scheme(tester);
+        check(_playMark(tester)).equals((
+          circle: scheme.surfaceContainerHighest,
+          glyph: scheme.onSurfaceVariant,
+        ));
+      });
+
+      testWidgets('on a coloured card in ${brightness.name}, it wears what '
+          'a picture not drawn yet beside it wears', (tester) async {
+        await _pump(
+          tester,
+          _card(pictures: 1, colour: _coral, plays: true),
+          brightness: brightness,
+        );
+
+        check(_tileFills(tester)).deepEquals([_playMark(tester).circle]);
+      });
+    }
+  });
+}
+
+/// The play mark's circle and the colour of the glyph on it.
+({Color circle, Color? glyph}) _playMark(WidgetTester tester) {
+  final glyph = find.byIcon(Icons.play_arrow);
+  final circle = tester.widget<DecoratedBox>(
+    find.ancestor(of: glyph, matching: find.byType(DecoratedBox)).first,
+  );
+  return (
+    circle: (circle.decoration as BoxDecoration).color!,
+    glyph: tester.widget<Icon>(glyph).color,
+  );
 }
 
 /// A core holding none of the card's pictures, whose second picture's
@@ -317,24 +381,38 @@ class _Pixels {
   }
 }
 
-core.Card _card({required int pictures, String? colour}) => core.Card(
-  id: 'note-1',
-  title: _title,
-  preview: const core.CardPreview(lines: [], tickedCount: 0, truncated: false),
-  pinned: false,
-  archived: false,
-  colour: colour,
-  labels: const [],
-  showsCheckboxes: false,
-  attachments: [
-    for (var number = 1; number <= pictures; number++)
-      core.CardAttachment(
-        hash: _hashOf(number),
-        mime: 'image/jpeg',
-        isImage: true,
-        width: 1000,
-        height: 750,
-        delivery: core.Delivery.delivered,
+/// A card of [pictures] pictures, and a voice memo after them when it
+/// [plays].
+core.Card _card({required int pictures, String? colour, bool plays = false}) =>
+    core.Card(
+      id: 'note-1',
+      title: _title,
+      preview: const core.CardPreview(
+        lines: [],
+        tickedCount: 0,
+        truncated: false,
       ),
-  ],
-);
+      pinned: false,
+      archived: false,
+      colour: colour,
+      labels: const [],
+      showsCheckboxes: false,
+      attachments: [
+        for (var number = 1; number <= pictures; number++)
+          core.CardAttachment(
+            hash: _hashOf(number),
+            mime: 'image/jpeg',
+            isImage: true,
+            width: 1000,
+            height: 750,
+            delivery: core.Delivery.delivered,
+          ),
+        if (plays)
+          const core.CardAttachment(
+            hash: 'memo',
+            mime: 'audio/mp4',
+            isImage: false,
+            delivery: core.Delivery.delivered,
+          ),
+      ],
+    );

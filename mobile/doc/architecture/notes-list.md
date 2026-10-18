@@ -401,6 +401,29 @@ The list works nothing out. The mark comes and goes with the core's
 answer, so *Not now* leaves it, and every outcome of the review takes
 it away with the `ViewChanged` the core raises.
 
+## The play mark wears the note's colour
+
+A note that holds something the collage does not draw — a voice memo,
+any file that is not a picture — shows one play mark in its label
+strip. On Default it is the scheme's grey pair: a
+`surfaceContainerHighest` circle with an `onSurfaceVariant` glyph. On
+a coloured note it wears the note's control surface,
+`NotePalette.controlSurfaceOf` the card's fill, with an `onSurface`
+glyph, which is what a picture tile not drawn yet wears above it.
+
+A grey of the scheme's own would be a disc set into the colour. Keep
+draws its marks on a card, its label and reminder chips, as a
+translucent dark over the note's colour; the control surface is the
+same idea and ADR-0033's one rung. Keep's own play mark on a coloured
+card has not been compared on a device. `onSurface` on that surface is
+the pair the palette's contrast test holds at 4.5:1, over the eleven
+and over any imported colour.
+
+`NoteCard.build` resolves the surface once and hands the one value to
+the tiles and to the mark, so the two cannot disagree. It is paint
+only: the mark's size, and so the card's height, is the same on every
+colour.
+
 ## A section per masonry, an index space per section
 
 ```yaml
