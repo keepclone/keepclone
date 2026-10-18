@@ -1193,7 +1193,9 @@ def check_restored_log(api: Api, check: Checks) -> None:
     )
     check(
         "the log read again under the new one is answered",
-        status == 200 and (reread or {}).get("log_id") == new_log,
+        status == 200
+        and new_log is not None
+        and (reread or {}).get("log_id") == new_log,
         f"status={status}",
     )
 

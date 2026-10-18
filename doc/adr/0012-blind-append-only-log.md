@@ -105,7 +105,10 @@ advisory lock `push` already takes.
   and activity side channel on a hosted deployment.
 - **A counter, not a Postgres sequence.** A sequence does not roll back, so
   a failed push burns numbers; a counter rolls back with its transaction.
-  No committed row's `seq` is ever reused, and allocation is contiguous.
+  Within one log no committed row's `seq` is ever reused, and allocation
+  is contiguous; a restore from an older backup hands out again the
+  numbers the lost log had used, which is what a restored log's identity
+  is for ([ADR-0045](0045-a-restored-log-is-found-by-its-identity.md)).
 - **Not `max(seq) + 1`**, which walks backwards the moment a note is purged
   and reissues numbers already handed out.
 

@@ -256,9 +256,8 @@ again.
 Refines [ADR-0012](0012-blind-append-only-log.md): the server stores a
 fact beyond the log — which log an account's devices read — and the reason
 is the one ADR-0012 asks for, what would break without it: a second device
-could not learn of a restore the first one found. A checkpoint's position
-above `last_seq`, which ADR-0012 refuses per record, is now the whole call's
-refusal as a restore.
+could not learn of a restore the first one found. A position above
+`last_seq` refuses the whole call, and it is read as a restore.
 
 Refines [ADR-0013](0013-deletion-via-tombstone-and-purge.md): an absence
 from the log read again is not a deletion when the log restarted, and a
