@@ -179,7 +179,7 @@ depends on whether any are held:
 | Cards held | The list or the trash shows |
 | --- | --- |
 | some | the cards, with `ReadRefusedBanner` first in the scroll view: the sentence and Try again |
-| none | `TroublePanel` in place of the list: the sentence and Try again |
+| none | `TroublePanel` in place of the list, under the sync banners: the sentence and Try again |
 
 Keep never takes notes off screen because a refresh failed, and the
 notes already read are still the person's; the banner says the list may
@@ -192,11 +192,55 @@ The banner has the sync banners' place and look — a `MaterialBanner`
 on `errorContainer`, scrolling away with the notes — and stands above
 them, since it is about these notes. It is the list's own widget, not
 one of `SyncBanners`: that sliver is sync's port. In the trash it
-stands above the window line.
+stands above the sync banners and the window line.
 
 While the banner is up, the cards can be selected and acted on as
 usual. Each action is its own command, and a refusal of one says its
 own sentence.
+
+## The sync banners stand over every view and every state
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/notes_list_screen.dart
+    - mobile/lib/notes/list/trash_view.dart
+```
+
+`SyncBanners` — update required, a systemic hold, a copy to review —
+is first in the body whatever the body is: Notes, Archive, a label or
+the trash, with notes or without, the spinner while a view opens, and
+both trouble panels. The banners are about the account, not the view.
+A device whose build is too old has pulled nothing, so its list is
+empty; a banner shown only over notes would leave it on "No notes
+yet", which is false, with nothing saying why (ADR-0029's standing
+banner). The old client stood its banners above every body its notes
+screen drew.
+
+**One method builds them, and every arm is handed it.**
+`_heading(trouble)` on the screen's state answers the slivers that
+stand first: a failed read's banner when there is one, then
+`SyncBanners` with `_runCovered`. `_NotesScrollView` and `TrashView`
+put them first in their own scroll view; the arms with nothing to
+scroll go through `_UnderTheHeading`, a `CustomScrollView` of the
+heading and a `SliverFillRemaining(hasScrollBody: false)` holding the
+arm's own widget — the shape "Nothing in Trash" has. An arm that
+returns its widget bare compiles, draws, and hides every banner in
+that state; one that mounts `SyncBanners` itself has to remember
+`_runCovered` too, or the routes the banners push leave the list
+unpaused.
+
+**A sliver in every arm, not a strip above the body.** Over notes the
+banners scroll away with them, and a banner sits in the same place
+whether the view holds a card or not. `hasScrollBody:
+false` sizes the arm's widget to what is left or to its own height,
+whichever is more, so a panel under a banner on a sideways phone at a
+large text scale scrolls rather than overflows. A centred panel or
+sentence moves by half a banner's height when a banner comes or goes.
+
+The trash takes all three. Here it is a destination of the one screen,
+not a screen of its own as in the old client, and update required and
+a hold are what say sync has stopped there too.
 
 ## The list pauses while another route is on top
 
@@ -1041,7 +1085,9 @@ which notes, and for how long:  the core's — the Trash filter admits a
                                 clock (Schedule.nextTrashDueAt)
 the window line:                TrashWindow's days — 7, fixed — above
                                 the cards, permanent; no card carries a
-                                deadline
+                                deadline. The list's heading stands
+                                above it: a failed read's banner, then
+                                the sync banners
 sections:                       one masonry, no Pinned header; the
                                 pinned count is not read
 a tap:                          the editor, as from the list; it

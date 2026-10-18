@@ -33,7 +33,7 @@ class TrashView extends StatelessWidget {
     required this.controller,
     required this.onTap,
     required this.onDeleteForever,
-    this.banner,
+    required this.heading,
     super.key,
   });
 
@@ -48,18 +48,17 @@ class TrashView extends StatelessWidget {
   /// Asks, then deletes: the question is the list's to ask.
   final void Function(core.Card card) onDeleteForever;
 
-  /// What a failed read says above the cards still held, first in the
-  /// scroll view and over the window line. Null while the last read
-  /// answered.
-  final Widget? banner;
+  /// The list's heading slivers — a failed read's banner, the sync
+  /// banners — first in the scroll view and above the window line, as
+  /// over every other view: the window line is the trash's content.
+  final List<Widget> heading;
 
   @override
   Widget build(BuildContext context) {
-    final banner = this.banner;
     return CustomScrollView(
       controller: controller,
       slivers: [
-        if (banner != null) SliverToBoxAdapter(child: banner),
+        ...heading,
         SliverToBoxAdapter(
           child: _WindowLine(
             days: actions.windowDays,

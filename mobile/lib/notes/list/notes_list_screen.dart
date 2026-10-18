@@ -942,38 +942,29 @@ class _NotesListScreenState extends State<NotesListScreen> {
     return _selection.ids.toList(growable: false);
   }
 
+  /// Every arm stands under [_heading]: the sync banners are about the
+  /// account, not the view, so an empty view, a view opening and a
+  /// failed read show them too.
   Widget _body() {
-    if (_couldNotStart) {
-      return TroublePanel(
-        sentence: "This device's settings could not be read.",
-        onRetry: () => unawaited(_start()),
-      );
-    }
     final trouble = _view.trouble;
-    if (trouble != null && _view.cards.isEmpty) {
-      return TroublePanel(
-        sentence: _sentenceFor(trouble),
-        onRetry: () => unawaited(_view.retry()),
-      );
+    final panel = _troublePanel(trouble);
+    if (panel != null) {
+      return _UnderTheHeading(heading: _heading(), child: panel);
     }
+    final heading = _heading(trouble);
     if (!_view.isOpen) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    final banner = trouble == null ? null : _bannerFor(trouble);
-    final trash = _trash;
-    if (trash != null) {
-      return TrashView(
-        cards: _view.cards,
-        actions: trash,
-        columnCount: _columnCount,
-        controller: _scroll,
-        onTap: _tapped,
-        onDeleteForever: _deleteForever,
-        banner: banner,
+      return _UnderTheHeading(
+        heading: heading,
+        child: const Center(child: CircularProgressIndicator()),
       );
     }
+    final trash = _trash;
+    if (trash != null) return _trashView(trash, heading);
     if (_view.cards.isEmpty) {
-      return Center(child: Text(_showing.emptySentence));
+      return _UnderTheHeading(
+        heading: heading,
+        child: Center(child: Text(_showing.emptySentence)),
+      );
     }
     return _NotesScrollView(
       view: _view,
@@ -983,10 +974,49 @@ class _NotesListScreenState extends State<NotesListScreen> {
       onTap: _tapped,
       onPress: _pressed,
       drag: _sectionDrag,
-      runCovered: _runCovered,
-      banner: banner,
+      heading: heading,
     );
   }
+
+  /// What stands in place of the notes when there are none to show
+  /// because a read failed: the settings', or the view's with no notes
+  /// held. Null when neither did.
+  TroublePanel? _troublePanel(NotesViewTrouble? trouble) {
+    if (_couldNotStart) {
+      return TroublePanel(
+        sentence: "This device's settings could not be read.",
+        onRetry: () => unawaited(_start()),
+      );
+    }
+    if (trouble == null || _view.cards.isNotEmpty) return null;
+    return TroublePanel(
+      sentence: _sentenceFor(trouble),
+      onRetry: () => unawaited(_view.retry()),
+    );
+  }
+
+  Widget _trashView(TrashActions trash, List<Widget> heading) => TrashView(
+    cards: _view.cards,
+    actions: trash,
+    columnCount: _columnCount,
+    controller: _scroll,
+    onTap: _tapped,
+    onDeleteForever: _deleteForever,
+    heading: heading,
+  );
+
+  /// The slivers first in every arm's scroll view, built here and only
+  /// here so that no arm can leave one out: a failed read's banner when
+  /// [trouble] is set, then the sync banners, which push their routes
+  /// through [_runCovered] as every route over this screen does.
+  ///
+  /// The read-refused banner stands above the sync banners because it is
+  /// about these notes. An arm with no notes held is handed no
+  /// [trouble]: its panel already says the same sentence.
+  List<Widget> _heading([NotesViewTrouble? trouble]) => [
+    if (trouble != null) SliverToBoxAdapter(child: _bannerFor(trouble)),
+    SyncBanners(runCovered: _runCovered),
+  ];
 
   /// A failed read over notes still held: they stay on screen, and this
   /// says so above them with the panel's sentence and Try again.
@@ -1104,8 +1134,7 @@ class _NotesScrollView extends StatelessWidget {
     required this.onTap,
     required this.onPress,
     required this.drag,
-    required this.runCovered,
-    required this.banner,
+    required this.heading,
   });
 
   final OpenNotesView view;
@@ -1118,18 +1147,13 @@ class _NotesScrollView extends StatelessWidget {
   /// Handed to every section: a drag in one stays in it.
   final SectionDrag? drag;
 
-  /// Handed to the sync banners, whose routes cover the list.
-  final RunCovered runCovered;
-
-  /// What a failed read says above the notes, first in the scroll view
-  /// and over the sync banners: it is about these notes. Null while the
-  /// last read answered.
-  final Widget? banner;
+  /// The screen's heading slivers, first in the scroll view, so they
+  /// scroll away with the notes.
+  final List<Widget> heading;
 
   @override
   Widget build(BuildContext context) {
     final cards = view.cards;
-    final banner = this.banner;
     final othersEnd = cards.length - view.archivedCount;
     final pinned = cards.take(view.pinnedCount).toList(growable: false);
     final others = cards.sublist(view.pinnedCount, othersEnd);
@@ -1141,8 +1165,7 @@ class _NotesScrollView extends StatelessWidget {
     return CustomScrollView(
       controller: controller,
       slivers: [
-        if (banner != null) SliverToBoxAdapter(child: banner),
-        SyncBanners(runCovered: runCovered),
+        ...heading,
         if (pinned.isNotEmpty) ...[
           const _SectionHeader('Pinned'),
           MasonrySection(
@@ -1180,6 +1203,29 @@ class _NotesScrollView extends StatelessWidget {
       ],
     );
   }
+}
+
+/// An arm with no notes to draw — the spinner, an empty view's sentence,
+/// a trouble panel — under the screen's heading: a scroll view of the
+/// heading and [child] filling what is left, the shape the trash's
+/// "Nothing in Trash" has. A banner then sits where it sits over notes,
+/// and a child taller than what is left scrolls rather than overflows.
+///
+/// No controller: nothing reads a position here, and the list's own
+/// stays with the scroll views that hold notes.
+class _UnderTheHeading extends StatelessWidget {
+  const _UnderTheHeading({required this.heading, required this.child});
+
+  final List<Widget> heading;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => CustomScrollView(
+    slivers: [
+      ...heading,
+      SliverFillRemaining(hasScrollBody: false, child: child),
+    ],
+  );
 }
 
 /// `Pinned`, `Others` or `Archive`, each drawn only over a card. There
