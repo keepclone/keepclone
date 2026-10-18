@@ -1,0 +1,19 @@
+set_line_attribute 0 Key(None)
+set_line_attribute 0 Placement { parent: None, rank: None }
+set_line_attribute 1 Checked(false)
+set_line_attribute 1 Key(None)
+set_line_attribute 1 Placement { parent: None, rank: None }
+set_line_attribute 2 Key(None)
+set_line_attribute 2 Placement { parent: None, rank: None }
+set_line_attribute 3 Key(None)
+set_line_attribute 3 Placement { parent: None, rank: None }
+set_line_attribute 4 Checked(false)
+set_line_attribute 4 Key(None)
+set_line_attribute 4 Placement { parent: None, rank: None }
+set_line_attribute 5 Key(None)
+set_line_attribute 5 Placement { parent: None, rank: None }
+set_line_attribute 6 Checked(false)
+set_line_attribute 6 Key(None)
+set_line_attribute 6 Placement { parent: None, rank: None }
+set_meta ShowCheckboxes Bool(false)
+commit

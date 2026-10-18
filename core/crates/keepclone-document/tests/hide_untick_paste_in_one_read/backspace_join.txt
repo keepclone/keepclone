@@ -1,0 +1,4 @@
+delete_text 4..5
+set_line_attribute 0 Heading(One)
+set_line_attribute 0 Checked(false)
+commit

@@ -1,0 +1,11 @@
+insert_text 5 "a\nb\n"
+set_line_attribute 1 Key(Some(12975608100351041852))
+set_line_attribute 1 Checked(true)
+set_line_attribute 2 Key(Some(8450904569066432610))
+set_line_attribute 2 Checked(true)
+set_line_attribute 1 Placement { parent: None, rank: Some("e") }
+set_line_attribute 2 Placement { parent: None, rank: Some("j") }
+set_line_attribute 0 Placement { parent: None, rank: Some("c") }
+set_line_attribute 3 Placement { parent: None, rank: Some("m") }
+set_line_attribute 4 Placement { parent: None, rank: Some("o") }
+commit

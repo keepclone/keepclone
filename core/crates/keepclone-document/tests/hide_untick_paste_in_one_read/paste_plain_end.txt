@@ -1,0 +1,4 @@
+insert_text 4 "\na\nb"
+set_line_attribute 0 Heading(One)
+set_line_attribute 2 Heading(None)
+commit

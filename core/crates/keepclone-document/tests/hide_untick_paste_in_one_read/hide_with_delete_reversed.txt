@@ -1,0 +1,10 @@
+delete_text 10..14
+delete_text 5..10
+insert_text 11 "eggs\n"
+set_line_attribute 2 Heading(One)
+delete_text 0..5
+insert_text 11 "milk\n"
+set_mark 11..15 Bold true
+set_line_attribute 0 Placement { parent: None, rank: None }
+set_meta ShowCheckboxes Bool(false)
+commit

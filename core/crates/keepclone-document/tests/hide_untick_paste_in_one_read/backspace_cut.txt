@@ -1,0 +1,3 @@
+delete_text 0..5
+insert_text 8 "milk"
+commit

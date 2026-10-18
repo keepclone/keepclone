@@ -1,0 +1,5 @@
+set_line_attribute 1 Placement { parent: None, rank: Some("b") }
+delete_text 22..27
+delete_text 11..18
+delete_text 0..5
+commit

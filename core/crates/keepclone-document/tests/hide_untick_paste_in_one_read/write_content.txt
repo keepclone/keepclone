@@ -1,0 +1,5 @@
+insert_text 10 "tea\nbread\n"
+set_mark 10..13 Bold true
+set_line_attribute 2 Heading(One)
+delete_text 5..10
+commit_outside_undo

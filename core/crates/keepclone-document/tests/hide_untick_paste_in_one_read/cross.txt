@@ -1,0 +1,4 @@
+delete_text 21..28
+delete_text 15..21
+delete_text 10..15
+commit

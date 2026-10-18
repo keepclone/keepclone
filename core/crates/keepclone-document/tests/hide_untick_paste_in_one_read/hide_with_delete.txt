@@ -1,0 +1,13 @@
+delete_text 36..41
+delete_text 21..28
+delete_text 5..10
+set_line_attribute 0 Key(None)
+set_line_attribute 0 Placement { parent: None, rank: None }
+set_line_attribute 1 Key(None)
+set_line_attribute 1 Placement { parent: None, rank: None }
+set_line_attribute 2 Key(None)
+set_line_attribute 2 Placement { parent: None, rank: None }
+set_line_attribute 3 Key(None)
+set_line_attribute 3 Placement { parent: None, rank: None }
+set_meta ShowCheckboxes Bool(false)
+commit

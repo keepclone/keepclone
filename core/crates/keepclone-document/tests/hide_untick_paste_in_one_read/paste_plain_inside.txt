@@ -1,0 +1,4 @@
+insert_text 9 "a\nb\nc"
+set_line_attribute 1 Heading(One)
+set_line_attribute 2 Heading(One)
+commit
