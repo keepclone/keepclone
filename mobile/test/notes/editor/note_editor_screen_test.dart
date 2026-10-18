@@ -622,6 +622,28 @@ void main() {
       expect(find.text(_couldNotBePlaced), findsNothing);
     });
 
+    testWidgets('a Copy the clipboard answers after Dismiss has closed its '
+        'offer leaves the second offer', (tester) async {
+      final note = _Note(body: 'Buy milk');
+      await _pump(tester, note);
+      final copied = _clipboardOf(tester, answersAfter: _aSecond);
+      await _offersWhatWasTyped(tester, note);
+      await _offersMoreThatWasTyped(tester, note);
+
+      await tester.tap(find.text('Copy'));
+      await tester.tap(find.text('Dismiss'));
+      await tester.pumpAndSettle();
+      await tester.pump(_aSecond);
+      await tester.pumpAndSettle();
+
+      check(copied).deepEquals([' an']);
+      expect(find.text(_couldNotBePlaced), findsOneWidget);
+      await tester.tap(find.text('Copy'));
+      await tester.pump(_aSecond);
+      await tester.pumpAndSettle();
+      check(copied).deepEquals([' an', '!']);
+    });
+
     testWidgets('a clipboard that refuses the typing leaves the offer, and '
         'Copy again hands it over', (tester) async {
       final note = _Note(body: 'Buy milk');
@@ -2294,14 +2316,22 @@ int _editsSince(_Note note, int before) =>
     note.client.commands.whereType<Command_Edit>().length - before;
 
 /// What the platform's clipboard was handed, in order. The channel has
-/// no handler in a widget test, so one is installed here.
-List<String> _clipboardOf(WidgetTester tester) {
+/// no handler in a widget test, so one is installed here. A clipboard
+/// that [answersAfter] a while takes the text when it answers.
+List<String> _clipboardOf(
+  WidgetTester tester, {
+  Duration answersAfter = Duration.zero,
+}) {
   final copied = <String>[];
   final messenger = tester.binding.defaultBinaryMessenger;
   messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-    if (call.method == 'Clipboard.setData') {
-      copied.add((call.arguments as Map<Object?, Object?>)['text']! as String);
+    if (call.method != 'Clipboard.setData') {
+      return null;
     }
+    if (answersAfter > Duration.zero) {
+      await Future<void>.delayed(answersAfter);
+    }
+    copied.add((call.arguments as Map<Object?, Object?>)['text']! as String);
     return null;
   });
   addTearDown(
@@ -2309,6 +2339,8 @@ List<String> _clipboardOf(WidgetTester tester) {
   );
   return copied;
 }
+
+const _aSecond = Duration(seconds: 1);
 
 /// As [_clipboardOf], over a clipboard that refuses its first text, as
 /// a platform that cannot take it answers.

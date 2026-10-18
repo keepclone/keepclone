@@ -1149,11 +1149,12 @@ void main() {
         ..retiresTheViews()
         ..body = 'Call the plumber';
 
-      _types(editor, 'Oat milk\n');
-      _types(editor, 'Oat milk\nx');
+      _types(editor, 'Oat milk!');
+      _types(editor, 'Oat milk!\n');
+      _types(editor, 'Oat milk!\nx');
       await _settle();
 
-      check(editor.takeUnplacedTyping()).equals('\nx');
+      check(editor.takeUnplacedTyping()).equals('!\nx');
       await _leave(editor);
     });
 
