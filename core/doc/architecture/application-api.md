@@ -546,10 +546,20 @@ would be free to shuffle them between two answers of the same view.
 **The fold the title order and the label strip share** is
 `frontend/lib/core/util/name_order.dart`'s, ported: lower-case, `ß` →
 `ss`, accents stripped to the base letter (DIN 5007-1), with the
-original as the tie-break so the order stays total. It is a hand table
-of the Latin-1 Supplement and Latin Extended-A rather than a dependency;
-a letter outside it sorts by its own code point, which shows as a name
-in the wrong place in a sorted list.
+original as the tie-break so the order stays total. It folds what the
+old client's `diacritic` table folded: Latin-1 through Latin Extended-D
+and Latin Extended Additional (Vietnamese), the IPA letters that table
+named, circled and full-width letters and the `f` ligatures; an accent
+typed as a mark of its own (U+0300–U+036F) is dropped, and a no-break
+space reads as a space. Three slips of that table are not followed
+(`ſ` under `l`, Cyrillic `ԉ` under `n`, NKo `߀` under `o`), and `ð`,
+`ĸ`, `ŋ`, `ĳ`, which it left alone, fold. It is a hand table rather
+than a dependency, because Unicode decomposition misses the letters
+that do not decompose and its compatibility form folds `²` and `½`
+too; a letter outside it sorts by its own code point, which shows as a
+name in the wrong place in a sorted list. `name_order.rs` carries the
+table and `tests/support/old_client_fold.rs` the old client's answer
+for each letter it is held to.
 
 **`pinned_count` exists because a windowed shell cannot find where the
 Pinned section ends by scanning.** Which notes are in it is rule state

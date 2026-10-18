@@ -625,6 +625,26 @@ fn a_cards_labels_read_in_the_order_a_reader_expects() {
     );
 }
 
+/// "Café" typed with a ready-made `é` and typed as `e` and a separate
+/// accent mark are two labels, since the document crate does not
+/// normalise; the strip still draws them side by side, before "Cafes".
+#[test]
+fn a_cards_labels_put_a_name_typed_with_a_separate_accent_by_its_twin() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note = titled_note(&mut device, "milk");
+    for name in ["Caf\u{e9}", "Cafes", "Cafe\u{301}"] {
+        let label_id = device.create_label(name).unwrap().unwrap();
+        add_label(&mut device, &note, &label_id);
+    }
+    let mut shell = keepclone_core::Application::new(device);
+
+    let view_id = notes_view(&mut shell);
+    let drawn = cards(&mut shell, &view_id);
+
+    assert_eq!(drawn[0].labels, vec!["Cafe\u{301}", "Caf\u{e9}", "Cafes"]);
+}
+
 #[test]
 fn a_label_that_is_trashed_purged_or_unknown_contributes_no_chip() {
     let account = TwoDevices::new();
@@ -988,6 +1008,26 @@ fn the_title_sort_folds_the_names_and_buckets_the_untitled_last() {
         z_to_a,
         vec![zoo, arzte, apfel, newer_untitled, older_untitled]
     );
+}
+
+/// `ồ` is a Vietnamese letter of Latin Extended Additional; read by its
+/// code point it would file "Hồ Chí Minh" after "Hz".
+#[test]
+fn the_title_sort_files_a_vietnamese_title_among_its_letters() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let hz = titled_note(&mut device, "Hz");
+    let ho_chi_minh = titled_note(&mut device, "Hồ Chí Minh");
+    let hoa = titled_note(&mut device, "Hoa");
+    let mut shell = keepclone_core::Application::new(device);
+
+    let a_to_z = fresh_ids(
+        &mut shell,
+        ViewSort::Title { z_to_a: false },
+        ViewFilter::Notes,
+    );
+
+    assert_eq!(a_to_z, vec![ho_chi_minh, hoa, hz]);
 }
 
 #[test]

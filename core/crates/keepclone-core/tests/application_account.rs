@@ -11,6 +11,8 @@
 // `keepclone-core-peer-`) keep the names the two hand out apart.
 #![allow(clippy::duplicate_mod)]
 
+#[path = "support/old_client_fold.rs"]
+mod old_client_fold;
 mod support;
 #[path = "support/two_devices.rs"]
 mod two_devices;
@@ -23,6 +25,7 @@ use keepclone_core::{
     Application, DEVICE_ID_KEY, Enrolment, KEYRING_ENTRY, Storage,
 };
 use keepclone_crypto::keyring::Keyring;
+use old_client_fold::{CAPITALS, SMALL_LETTERS};
 use support::{FakeSecureStore, TemporaryDatabase, temporary_database};
 use two_devices::{
     CADENCE, DAY, FakeServer, ManualClock, Shell, TwoDevices, block_on, cards,
@@ -294,6 +297,40 @@ fn the_label_list_draws_the_active_and_the_trashed_in_a_readers_order() {
             .map(|label| label.trashed),
         Some(true)
     );
+}
+
+/// `ộ` is a Vietnamese letter of Latin Extended Additional; read by its
+/// code point it would file "Hội An" after every `z`.
+#[test]
+fn the_label_list_files_a_vietnamese_name_among_its_letters() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    create_label(&mut shell, "Hz");
+    create_label(&mut shell, "Hội An");
+    create_label(&mut shell, "Hoang");
+
+    let listed = label_names(&mut shell);
+
+    assert_eq!(listed, vec!["Hoang", "Hội An", "Hz"]);
+}
+
+/// The list files the two together, but whether two names are one
+/// label is the document crate's fold, which keeps accents.
+#[test]
+fn a_name_that_differs_only_by_its_accents_is_a_label_of_its_own() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    create_label(&mut shell, "Hà Nội");
+
+    let created = send(
+        &mut shell,
+        Command::CreateLabel {
+            name: "Ha Noi".to_owned(),
+        },
+    );
+
+    assert!(matches!(created, Reply::LabelCreated { .. }), "{created:?}");
+    assert_eq!(label_names(&mut shell), vec!["Ha Noi", "Hà Nội"]);
 }
 
 #[test]
@@ -1023,6 +1060,141 @@ fn a_search_answers_in_the_lists_order_and_moves_nothing() {
     let names: Vec<_> = labels.into_iter().map(|label| label.name).collect();
     assert_eq!(names, vec!["Äuzern", "Luzern"]);
     assert!(events.is_empty(), "a search raised {events:?}");
+}
+
+/// What the old client's fold ignored besides the accented letters of
+/// European names: a Vietnamese letter, an accent typed as a mark of its
+/// own, a ligature, full-width and circled letters, and a no-break
+/// space.
+#[test]
+fn a_search_ignores_what_the_old_client_ignored() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    for name in [
+        "Hà Nội",
+        "Cafe\u{301} Rio",
+        "ﬁle",
+        "ＡＢＣ",
+        "x\u{a0}y",
+        "ⓠⓡ",
+    ] {
+        create_label(&mut shell, name);
+    }
+
+    let found = ["ha noi", "caf\u{e9} rio", "file", "abc", "x y", "qr"]
+        .map(|query| names_matching(&mut shell, query));
+
+    assert_eq!(
+        found,
+        [
+            vec!["Hà Nội"],
+            vec!["Cafe\u{301} Rio"],
+            vec!["ﬁle"],
+            vec!["ＡＢＣ"],
+            vec!["x\u{a0}y"],
+            vec!["ⓠⓡ"],
+        ]
+    );
+}
+
+/// `parts` between bars, `|à|á|`. A label named so is found by
+/// `|a|a|` only when each of its letters folds to exactly `a`: the bars
+/// keep a letter that folds to two from passing as two letters.
+fn between_bars(parts: &[String]) -> String {
+    format!("|{}|", parts.join("|"))
+}
+
+/// One label per group of `groups`, holding its letters between bars.
+/// One per group rather than one per letter: each create rewrites the
+/// labels record, so four hundred creates take seconds.
+fn a_label_per_group(shell: &mut Shell, groups: &[(&str, &str)]) {
+    for (_, letters) in groups {
+        let letters: Vec<String> = letters.chars().map(String::from).collect();
+        create_label(shell, &between_bars(&letters));
+    }
+}
+
+/// The groups whose label a search for their base, once per letter, does
+/// not find, or finds beside another: the base and the label.
+fn groups_answered_wrongly(
+    shell: &mut Shell,
+    groups: &[(&str, &str)],
+) -> Vec<(String, String)> {
+    let mut wrong = Vec::new();
+    for (base, letters) in groups {
+        let letters: Vec<String> = letters.chars().map(String::from).collect();
+        let bases = vec![(*base).to_owned(); letters.len()];
+        let label = between_bars(&letters);
+        if names_matching(shell, &between_bars(&bases)) != vec![label.clone()] {
+            wrong.push(((*base).to_owned(), label));
+        }
+    }
+    wrong
+}
+
+#[test]
+fn every_small_letter_the_old_client_folded_answers_to_its_base() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    a_label_per_group(&mut shell, SMALL_LETTERS);
+
+    let wrong = groups_answered_wrongly(&mut shell, SMALL_LETTERS);
+
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn every_capital_the_old_client_folded_answers_to_its_small_letters_base() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    a_label_per_group(&mut shell, CAPITALS);
+
+    let wrong = groups_answered_wrongly(&mut shell, CAPITALS);
+
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// `ſ`, `ð`, `ĸ`, `ŋ` and `ĳ` the old client left as they were, and `ſ`
+/// it filed under `l`; the core already filed each under the letter it
+/// is written from, and keeps doing so.
+#[test]
+fn the_letters_the_core_folded_before_keep_their_base() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    for name in ["Ærø", "Łódź", "|ſ|", "|ð|", "|ĸ|", "|ŋ|", "|ĳ|"] {
+        create_label(&mut shell, name);
+    }
+
+    let found = ["aero", "lodz", "|s|", "|d|", "|k|", "|n|", "|ij|"]
+        .map(|query| names_matching(&mut shell, query));
+
+    assert_eq!(
+        found,
+        [
+            vec!["Ærø"],
+            vec!["Łódź"],
+            vec!["|ſ|"],
+            vec!["|ð|"],
+            vec!["|ĸ|"],
+            vec!["|ŋ|"],
+            vec!["|ĳ|"],
+        ]
+    );
+}
+
+/// The old table filed the Cyrillic `ԉ` under `n` and the NKo digit
+/// zero `߀` under `o`; a name in another script is not a Latin name.
+#[test]
+fn a_character_of_another_script_is_not_filed_under_a_latin_letter() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    create_label(&mut shell, "|ԉ|");
+    create_label(&mut shell, "|߀|");
+
+    let found = ["|n|", "|o|", "|ԉ|", "|߀|"]
+        .map(|query| names_matching(&mut shell, query));
+
+    assert_eq!(found, [vec![], vec![], vec!["|ԉ|"], vec!["|߀|"]]);
 }
 
 // ---- devices -------------------------------------------------------------
