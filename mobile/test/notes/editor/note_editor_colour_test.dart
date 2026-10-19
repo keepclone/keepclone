@@ -12,6 +12,7 @@ import 'package:keepclone/notes/editor/widgets/copy_notice_line.dart';
 import 'package:keepclone/notes/pictures/attachment_tile.dart';
 
 import '../../support/fake_core_client.dart';
+import '../../support/theme_fixture.dart';
 import 'note_fixture.dart';
 
 const _noteId = 'note-1';
@@ -95,10 +96,7 @@ void main() {
     ) async {
       await _pump(tester, _Note(colour: _coral), brightness: Brightness.dark);
 
-      final control = NotePalette.controlSurfaceOf(
-        _surface(_coral, Brightness.dark),
-        _scheme(tester),
-      );
+      final control = _control(_coral, Brightness.dark);
       for (final name in ['Pin', 'Archive', 'Add', 'Colour', 'More']) {
         check(because: name, _fillOf(tester, name)).equals(control);
       }
@@ -163,10 +161,7 @@ void main() {
           brightness: brightness,
         );
 
-        final control = NotePalette.controlSurfaceOf(
-          _surface(_coral, brightness),
-          _scheme(tester),
-        );
+        final control = _control(_coral, brightness);
         check(_tileFill(tester, _waiting)).equals(control);
         check(_tileFill(tester, _broken)).equals(control);
         check(_glyphColour(tester)).equals(_scheme(tester).onSurface);
@@ -456,7 +451,7 @@ Future<void> _pump(
 }) async {
   await tester.pumpWidget(
     MaterialApp(
-      theme: ThemeData(brightness: brightness),
+      theme: ThemeFixture.of(brightness),
       home: NoteEditorScreen(core: note.client, noteId: _noteId),
     ),
   );
@@ -581,11 +576,14 @@ Future<void> _openColours(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// What [colour] paints under the theme [_pump] gives [brightness].
-Color _surface(String colour, Brightness brightness) => NotePalette.surfaceOf(
-  colour,
-  ThemeData(brightness: brightness).colorScheme,
-)!;
+/// What a note storing [colour] paints in [brightness], as the core
+/// answers it.
+Color _surface(String colour, Brightness brightness) =>
+    NotePalette.paintOf(ThemeFixture.stored(colour), brightness)!.surface;
+
+/// The fill of a control on a note storing [colour] in [brightness].
+Color _control(String colour, Brightness brightness) =>
+    NotePalette.paintOf(ThemeFixture.stored(colour), brightness)!.control;
 
 ColorScheme _scheme(WidgetTester tester) =>
     Theme.of(tester.element(find.byType(NoteEditorScreen))).colorScheme;
@@ -797,7 +795,7 @@ final class _Note {
       [lineSaying('milk'), lineSaying('bread')],
       unchecked: [rowOf(0), rowOf(1)],
       trashedAt: trashedAt,
-      colour: colour,
+      colour: ThemeFixture.stored(colour),
     ),
     (true, true) => noteOfLines(
       [
@@ -811,7 +809,7 @@ final class _Note {
       uncheckedRows: [rowOf(0), rowOf(1), rowOf(2)],
       checkedRows: [rowOf(2, context: true), rowOf(3, parent: 2), rowOf(4)],
       copyNotice: _notice,
-      colour: colour,
+      colour: ThemeFixture.stored(colour),
     ),
     (false, _) => noteSaying(
       'milk',
@@ -821,7 +819,7 @@ final class _Note {
       attachments: attachments,
       canUndo: canUndo,
       canRedo: canRedo,
-      colour: colour,
+      colour: ThemeFixture.stored(colour),
     ),
   };
 

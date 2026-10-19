@@ -71,6 +71,11 @@ abstract interface class CoreBindings {
   /// the library loaded and no started core.
   Future<String> version();
 
+  /// The app's colours: the two schemes the theme is built from and the
+  /// palette the colour sheet offers. It needs the library loaded and no
+  /// started core, and it does not fail.
+  Future<generated.ThemeColours> theme();
+
   /// How many scalars a return on [line] removes while the checkboxes
   /// are hidden: the whole line where that return ends a list, 0
   /// otherwise. **Synchronous**, as [titleInsertion] is: it is pure,
@@ -127,6 +132,9 @@ final class GeneratedCoreBindings implements CoreBindings {
 
   @override
   Future<String> version() => generated.version();
+
+  @override
+  Future<generated.ThemeColours> theme() => generated.theme();
 
   @override
   int removedByReturn(String line) => generated.removedByReturn(line: line);

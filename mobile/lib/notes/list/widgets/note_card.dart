@@ -310,12 +310,11 @@ class NoteCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final fill = NotePalette.surfaceOf(card.colour, theme.colorScheme);
     // Resolved once, so a tile not drawn yet and the play mark on the
     // same card cannot disagree about the colour they stand on.
-    final control = fill == null
-        ? null
-        : NotePalette.controlSurfaceOf(fill, theme.colorScheme);
+    final paint = NotePalette.paintOf(card.colour, theme.brightness);
+    final fill = paint?.surface;
+    final control = paint?.control;
     return Semantics(
       // A border is a state only a sighted person can read.
       selected: selected,

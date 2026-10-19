@@ -10,6 +10,7 @@ import 'package:logging/logging.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
+import '../../support/theme_fixture.dart';
 import '../../support/withholding_core.dart';
 
 /// A phone-sized window, tall enough that the drawer is drawn whole.
@@ -38,7 +39,7 @@ final class _Note {
     preview: const CardPreview(lines: [], tickedCount: 0, truncated: false),
     pinned: pinned,
     archived: archived,
-    colour: colour,
+    colour: ThemeFixture.stored(colour),
     labels: const [],
     showsCheckboxes: false,
     attachments: const [],
@@ -316,6 +317,7 @@ Future<void> _pumpOver(
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
+      theme: ThemeFixture.light,
       home: NotesListScreen(
         core: core,
         onAccount: onAccount ?? () async {},
@@ -359,6 +361,7 @@ Future<void> _pumpUnderARefusingNavigator(
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
+      theme: ThemeFixture.light,
       home: _RefusingNavigator(
         onGenerateRoute: (_) => MaterialPageRoute<void>(
           builder: (_) => NotesListScreen(

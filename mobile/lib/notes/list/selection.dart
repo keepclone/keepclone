@@ -118,14 +118,14 @@ List<String> selectedChangedBy(
 /// wear none — which the colour sheet shows as `Default` ticked.
 ///
 /// Only the sheet's tick is seeded from this; nothing is written from
-/// it. Compared without regard to case for the reason the palette
-/// matches that way: a note carrying a lower-case hex is wearing that
-/// swatch, and the value is kept verbatim (ADR-0033).
-String? sharedColourOf(List<Card> cards, Set<String> selected) {
-  String? shared;
+/// it. The core has already read each card's colour, so a swatch
+/// written in lower case on one note and upper case on another is one
+/// swatch here (ADR-0033).
+NoteColour? sharedColourOf(List<Card> cards, Set<String> selected) {
+  NoteColour? shared;
   var first = true;
   for (final card in cards.where((card) => selected.contains(card.id))) {
-    final colour = card.colour?.toUpperCase();
+    final colour = card.colour;
     if (first) {
       shared = colour;
       first = false;

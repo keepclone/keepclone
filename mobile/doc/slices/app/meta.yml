@@ -89,6 +89,15 @@ may_depend_on:
       so it asks first through the one `confirmStep` every such question
       in the app goes through. The port is that one function and nothing
       else under `shared`.
+  - slice: colour
+    via:
+      - mobile/lib/notes/colour/note_palette.dart
+    why: >
+      The root builds the two themes once, from the core's colours, and
+      each carries the note palette as `NotePaletteTheme`, the extension
+      the colour sheet reads. The port is that file: the extension, and
+      the conversion of a core colour into a Flutter one the schemes are
+      built with.
 
 approved_exceptions: []
 

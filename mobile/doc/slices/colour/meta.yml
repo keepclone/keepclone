@@ -1,11 +1,20 @@
 id: colour
-title: A note's colour — the eleven swatches and what each paints in either brightness, and the sheet a colour is picked from
+title: A note's colour — what the core's answer paints in either brightness, the palette the theme carries, and the sheet a colour is picked from
 
 owns:
   - mobile/lib/notes/colour/**
   - mobile/test/notes/colour/**
 
-may_depend_on: []
+may_depend_on:
+  - slice: core
+    via:
+      - mobile/lib/core/**
+    why: >
+      What a note's colour paints is the core's answer, `NoteColour` on
+      every card and note, and the palette is the core's `Swatch`es:
+      this slice names those generated types and turns their numbers
+      into Flutter colours. It sends no command and decides no colour;
+      the rules and the values are the core's (ADR-0033, P001).
 
 approved_exceptions: []
 

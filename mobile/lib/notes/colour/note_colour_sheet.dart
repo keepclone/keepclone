@@ -2,14 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/core_bindings.dart';
 import 'note_palette.dart';
 
-/// Sends [colour] wherever the sheet's opener sends it, and answers
-/// whether it took.
+/// Sends [colour], what a note stores (a swatch's value, or null for
+/// Default), wherever the sheet's opener sends it, and answers whether
+/// it took.
 typedef NoteColourChosen = Future<bool> Function(String? colour);
 
-/// Opens the palette with [selected] ticked, and reports every tap to
-/// [onChosen].
+/// Opens the palette with [selected]'s tile ticked, and reports every
+/// tap to [onChosen]: Default for null, a swatch for one of Keep's
+/// eleven, and no tile for any other colour.
 ///
 /// **It applies live and stays open**, which is Keep's behaviour and the
 /// reason the sheet reports rather than pops: choosing a colour is a
@@ -29,7 +32,7 @@ typedef NoteColourChosen = Future<bool> Function(String? colour);
 /// it does not pause the view.
 Future<void> showNoteColourSheet(
   BuildContext context, {
-  required String? selected,
+  required NoteColour? selected,
   required NoteColourChosen onChosen,
 }) {
   return showModalBottomSheet<void>(
@@ -48,7 +51,7 @@ Future<void> showNoteColourSheet(
 class _NoteColourSheet extends StatefulWidget {
   const _NoteColourSheet({required this.selected, required this.onChosen});
 
-  final String? selected;
+  final NoteColour? selected;
   final NoteColourChosen onChosen;
 
   @override
@@ -56,10 +59,11 @@ class _NoteColourSheet extends StatefulWidget {
 }
 
 class _NoteColourSheetState extends State<_NoteColourSheet> {
-  late String? _selected = widget.selected;
+  late NoteColour? _selected = widget.selected;
 
-  Future<void> _choose(String? colour) async {
-    setState(() => _selected = colour);
+  /// Ticks [tile] — null for Default — and reports what it stores.
+  Future<void> _choose(NoteColour? tile, String? colour) async {
+    setState(() => _selected = tile);
     final took = await widget.onChosen(colour);
     if (took || !mounted) {
       return;
@@ -71,21 +75,17 @@ class _NoteColourSheetState extends State<_NoteColourSheet> {
     }
   }
 
-  /// Whether [value] is the colour the notes are wearing.
-  ///
-  /// Compared without regard to case for the reason the palette matches
-  /// that way: a note carrying a lower-case hex is wearing that swatch,
-  /// and a sheet that ticked nothing would invite a person to "fix" a
-  /// colour that is already right.
-  bool _isSelected(String? value) {
-    final selected = _selected;
-    if (value == null || selected == null) return value == selected;
-    return value.toUpperCase() == selected.toUpperCase();
-  }
+  /// Whether the tile of the swatch at [index] is ticked. A colour from
+  /// outside the eleven ticks no tile, and the core has already matched
+  /// a swatch written in any case.
+  bool _isTicked(int index) => switch (_selected) {
+    NoteColour_Swatch(index: final ticked) => ticked == index,
+    _ => false,
+  };
 
   @override
   Widget build(BuildContext context) {
-    final colours = Theme.of(context).colorScheme;
+    final brightness = Theme.of(context).brightness;
     return SafeArea(
       child: SingleChildScrollView(
         child: Column(
@@ -105,22 +105,36 @@ class _NoteColourSheetState extends State<_NoteColourSheet> {
                 spacing: 12,
                 runSpacing: 12,
                 children: [
-                  _Swatch(
+                  _SwatchTile(
                     name: 'Default',
                     surface: null,
-                    selected: _isSelected(null),
-                    onTap: () => unawaited(_choose(null)),
+                    selected: _selected == null,
+                    onTap: () => unawaited(_choose(null, null)),
                   ),
-                  for (final swatch in NotePalette.swatches)
-                    _Swatch(
+                  for (final (index, swatch) in NotePaletteTheme.of(
+                    context,
+                  ).indexed)
+                    _SwatchTile(
                       name: swatch.name,
                       // Painted in the brightness the app is in, so the
                       // tile shows what the note will look like. What it
-                      // reports is the light value, which is the colour's
+                      // reports is the swatch's value, the colour's
                       // identity and the only thing stored.
-                      surface: NotePalette.surfaceOf(swatch.value, colours),
-                      selected: _isSelected(swatch.value),
-                      onTap: () => unawaited(_choose(swatch.value)),
+                      surface: NotePalette.swatchPaint(
+                        swatch,
+                        brightness,
+                      ).surface,
+                      selected: _isTicked(index),
+                      onTap: () => unawaited(
+                        _choose(
+                          NoteColour.swatch(
+                            index: index,
+                            light: swatch.light,
+                            dark: swatch.dark,
+                          ),
+                          swatch.value,
+                        ),
+                      ),
                     ),
                 ],
               ),
@@ -137,8 +151,8 @@ class _NoteColourSheetState extends State<_NoteColourSheet> {
 /// The name is the tooltip and the semantics label both, because the
 /// tile says what it is in colour alone and a colour is not something
 /// every person can read.
-class _Swatch extends StatelessWidget {
-  const _Swatch({
+class _SwatchTile extends StatelessWidget {
+  const _SwatchTile({
     required this.name,
     required this.surface,
     required this.selected,

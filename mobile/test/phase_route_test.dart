@@ -13,6 +13,7 @@ import 'package:logging/logging.dart';
 
 import 'support/core_harness.dart';
 import 'support/fake_core_client.dart';
+import 'support/theme_fixture.dart';
 import 'support/withholding_core.dart';
 import 'sync/status_fixture.dart';
 
@@ -243,6 +244,8 @@ void main() {
       await tester.pumpWidget(
         KeepcloneApp(
           core: held,
+          light: ThemeFixture.light,
+          dark: ThemeFixture.dark,
           themeChoice: choice,
           onAppLog: _noLog,
           startOver: _noStartOver,
@@ -359,6 +362,8 @@ void main() {
       await tester.pumpWidget(
         KeepcloneApp(
           core: held,
+          light: ThemeFixture.light,
+          dark: ThemeFixture.dark,
           themeChoice: _systemTheme(),
           onAppLog: _noLog,
           startOver: _noStartOver,
@@ -1663,6 +1668,8 @@ Future<void> _pumpApp(
   await tester.pumpWidget(
     KeepcloneApp(
       core: core,
+      light: ThemeFixture.light,
+      dark: ThemeFixture.dark,
       themeChoice: choice,
       onAppLog: _noLog,
       startOver: _noStartOver,
@@ -1788,6 +1795,8 @@ final class _StartOverRun {
     await tester.pumpWidget(
       KeepcloneApp(
         core: stuck,
+        light: ThemeFixture.light,
+        dark: ThemeFixture.dark,
         themeChoice: choice ?? _systemTheme(),
         onAppLog: _noLog,
         startOver: _startOver,

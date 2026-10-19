@@ -4,7 +4,6 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:keepclone/app_theme.dart';
 import 'package:keepclone/core/core_bindings.dart' as core;
 import 'package:keepclone/notes/colour/note_palette.dart';
 import 'package:keepclone/notes/list/layout/note_card_metrics.dart';
@@ -13,6 +12,7 @@ import 'package:keepclone/notes/pictures/attachment_tile.dart';
 import 'package:keepclone/notes/pictures/picture_arrivals.dart';
 import 'package:keepclone/notes/pictures/picture_source.dart';
 
+import '../../support/theme_fixture.dart';
 import '../pictures/picture_fixture.dart';
 
 /// A card draws its collage as Keep does: flush with the card's top and
@@ -122,10 +122,7 @@ void main() {
         );
 
         final scheme = _scheme(tester);
-        final control = NotePalette.controlSurfaceOf(
-          NotePalette.surfaceOf(_coral, scheme)!,
-          scheme,
-        );
+        final control = _coralControl(tester);
         check(_tileFills(tester)).deepEquals([control, control]);
         check(_glyphColour(tester)).equals(scheme.onSurface);
       });
@@ -158,13 +155,9 @@ void main() {
         );
 
         final scheme = _scheme(tester);
-        final control = NotePalette.controlSurfaceOf(
-          NotePalette.surfaceOf(_coral, scheme)!,
-          scheme,
-        );
         check(
           _playMark(tester),
-        ).equals((circle: control, glyph: scheme.onSurface));
+        ).equals((circle: _coralControl(tester), glyph: scheme.onSurface));
       });
 
       testWidgets('on a Default card in ${brightness.name}, it keeps the '
@@ -269,7 +262,7 @@ const _title = 'Holiday';
 
 const _columnWidth = 180.0;
 
-final _coral = NotePalette.swatches.first.value;
+final _coral = ThemeFixture.swatch('Coral');
 
 final _boundary = GlobalKey();
 
@@ -280,14 +273,14 @@ Rect _surface(WidgetTester tester) =>
 RenderParagraph _paragraphOf(WidgetTester tester) =>
     tester.renderObject<RenderParagraph>(find.text(_title));
 
+/// The fill a control on a coral card wears in the app's brightness, as
+/// the core answers it.
+Color _coralControl(WidgetTester tester) =>
+    NotePalette.paintOf(_coral, _scheme(tester).brightness)!.control;
+
 /// The fill a tile on a coral card draws while its bytes are elsewhere,
-/// which is every tile here, as the screen's eight bits a channel
-/// hold it: the blend is worked out in fractions of a channel.
-Color _pictureColour(WidgetTester tester) {
-  final scheme = _scheme(tester);
-  final fill = NotePalette.surfaceOf(_coral, scheme)!;
-  return Color(NotePalette.controlSurfaceOf(fill, scheme).toARGB32());
-}
+/// which is every tile here, as the screen holds it.
+Color _pictureColour(WidgetTester tester) => _coralControl(tester);
 
 /// Pumps [card] alone, or under a picture source over [pictures] when
 /// one is given; without one, every tile waits.
@@ -304,7 +297,7 @@ Future<void> _pump(
   final underSource = _sourceOver(pictures);
   await tester.pumpWidget(
     MaterialApp(
-      theme: brightness == Brightness.light ? AppTheme.light : AppTheme.dark,
+      theme: ThemeFixture.of(brightness),
       home: Scaffold(
         body: Builder(
           builder: (context) {
@@ -383,36 +376,35 @@ class _Pixels {
 
 /// A card of [pictures] pictures, and a voice memo after them when it
 /// [plays].
-core.Card _card({required int pictures, String? colour, bool plays = false}) =>
-    core.Card(
-      id: 'note-1',
-      title: _title,
-      preview: const core.CardPreview(
-        lines: [],
-        tickedCount: 0,
-        truncated: false,
+core.Card _card({
+  required int pictures,
+  core.NoteColour? colour,
+  bool plays = false,
+}) => core.Card(
+  id: 'note-1',
+  title: _title,
+  preview: const core.CardPreview(lines: [], tickedCount: 0, truncated: false),
+  pinned: false,
+  archived: false,
+  colour: colour,
+  labels: const [],
+  showsCheckboxes: false,
+  attachments: [
+    for (var number = 1; number <= pictures; number++)
+      core.CardAttachment(
+        hash: _hashOf(number),
+        mime: 'image/jpeg',
+        isImage: true,
+        width: 1000,
+        height: 750,
+        delivery: core.Delivery.delivered,
       ),
-      pinned: false,
-      archived: false,
-      colour: colour,
-      labels: const [],
-      showsCheckboxes: false,
-      attachments: [
-        for (var number = 1; number <= pictures; number++)
-          core.CardAttachment(
-            hash: _hashOf(number),
-            mime: 'image/jpeg',
-            isImage: true,
-            width: 1000,
-            height: 750,
-            delivery: core.Delivery.delivered,
-          ),
-        if (plays)
-          const core.CardAttachment(
-            hash: 'memo',
-            mime: 'audio/mp4',
-            isImage: false,
-            delivery: core.Delivery.delivered,
-          ),
-      ],
-    );
+    if (plays)
+      const core.CardAttachment(
+        hash: 'memo',
+        mime: 'audio/mp4',
+        isImage: false,
+        delivery: core.Delivery.delivered,
+      ),
+  ],
+);

@@ -3,11 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/notes/list/selection.dart';
 
+import '../../support/theme_fixture.dart';
+
 Card _card(
   String id, {
   bool pinned = false,
   bool archived = false,
-  String? colour,
+  NoteColour? colour,
 }) => Card(
   id: id,
   title: id,
@@ -144,20 +146,35 @@ void main() {
   });
 
   group('the colour the sheet ticks', () {
+    final coral = ThemeFixture.swatch('Coral');
+    final mint = ThemeFixture.swatch('Mint');
+
     test('is the one every selected card wears', () {
       final cards = [
-        _card('a', colour: '#FAAFA8'),
-        _card('b', colour: '#faafa8'),
-        _card('c', colour: '#E2F6D3'),
+        _card('a', colour: coral),
+        _card('b', colour: coral),
+        _card('c', colour: mint),
       ];
 
-      check(sharedColourOf(cards, {'a', 'b'})).equals('#FAAFA8');
+      check(sharedColourOf(cards, {'a', 'b'})).equals(coral);
     });
 
     test('is none when they disagree', () {
-      final cards = [_card('a', colour: '#FAAFA8'), _card('b')];
+      final cards = [_card('a', colour: coral), _card('b')];
 
       check(sharedColourOf(cards, {'a', 'b'})).isNull();
+    });
+
+    test('is the unreadable one when every selected card wears one, '
+        'which the sheet ticks nothing for', () {
+      final cards = [
+        _card('a', colour: const NoteColour.unreadable()),
+        _card('b', colour: const NoteColour.unreadable()),
+      ];
+
+      check(
+        sharedColourOf(cards, {'a', 'b'}),
+      ).equals(const NoteColour.unreadable());
     });
   });
 }

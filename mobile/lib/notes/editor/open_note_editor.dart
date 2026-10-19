@@ -405,10 +405,10 @@ class OpenNoteEditor extends ChangeNotifier {
   /// the copy's review is answered.
   CopyNotice? get copyNotice => _note?.copyNotice;
 
-  /// The note's colour as the core last read it, `#RRGGBB` as stored,
-  /// or null on Default. What the screen paints; a pick is never
-  /// painted ahead of the read that follows it.
-  String? get colour => _note?.colour;
+  /// What the note's colour paints, as the core last read it, or null
+  /// on Default. What the screen paints; a pick is never painted ahead
+  /// of the read that follows it.
+  NoteColour? get colour => _note?.colour;
 
   /// Whether the body is drawn as rows, one field each, rather than as
   /// one field. The core's register, read and never set here.

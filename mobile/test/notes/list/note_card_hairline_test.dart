@@ -1,11 +1,12 @@
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:keepclone/app_theme.dart';
 import 'package:keepclone/core/core_bindings.dart' as core;
 import 'package:keepclone/notes/colour/note_palette.dart';
 import 'package:keepclone/notes/list/layout/note_card_metrics.dart';
 import 'package:keepclone/notes/list/widgets/note_card.dart';
+
+import '../../support/theme_fixture.dart';
 
 /// Every card in the list is flat, in both brightnesses: an uncoloured
 /// note is set off from the ground by a hairline, a coloured one by its
@@ -13,11 +14,12 @@ import 'package:keepclone/notes/list/widgets/note_card.dart';
 /// with a shadow is the copy in the hand, lifted as a checklist row in
 /// the hand is: a shadow in light, a halo of the text's colour in dark.
 void main() {
-  final coral = NotePalette.swatches.first.value;
+  final coral = ThemeFixture.swatch('Coral');
+  final colours = ThemeFixture.colours;
 
   for (final (brightness, hairline) in [
-    (Brightness.light, AppTheme.lightHairline),
-    (Brightness.dark, AppTheme.darkHairline),
+    (Brightness.light, NotePalette.colourOf(colours.light.outlineVariant)),
+    (Brightness.dark, NotePalette.colourOf(colours.dark.outlineVariant)),
   ]) {
     final mode = brightness.name;
 
@@ -106,14 +108,13 @@ extension on ShapeBorder {
   BorderSide get side => (this as RoundedRectangleBorder).side;
 }
 
-ThemeData _themeOf(Brightness brightness) =>
-    brightness == Brightness.dark ? AppTheme.dark : AppTheme.light;
+ThemeData _themeOf(Brightness brightness) => ThemeFixture.of(brightness);
 
 ColorScheme _scheme(Brightness brightness) => _themeOf(brightness).colorScheme;
 
 Widget _cardIn(
   Brightness brightness, {
-  String? colour,
+  core.NoteColour? colour,
   bool selected = false,
   bool inHand = false,
 }) => MaterialApp(
@@ -136,7 +137,7 @@ Widget _cardIn(
   ),
 );
 
-core.Card _card(String? colour) => core.Card(
+core.Card _card(core.NoteColour? colour) => core.Card(
   id: 'note-1',
   title: 'Shopping',
   preview: const core.CardPreview(lines: [], tickedCount: 0, truncated: false),

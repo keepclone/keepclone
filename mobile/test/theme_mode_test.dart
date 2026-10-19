@@ -10,6 +10,7 @@ import 'package:keepclone/settings/theme_choice.dart';
 import 'package:keepclone/settings/theme_mode_store.dart';
 
 import 'support/fake_core_client.dart';
+import 'support/theme_fixture.dart';
 
 /// The theme mode is the shell's, read before the first frame, held
 /// above the phase route and kept under a name the core never removes.
@@ -43,6 +44,8 @@ void main() {
     await tester.pumpWidget(
       KeepcloneApp(
         core: _core(phase: Phase.noAccount()),
+        light: ThemeFixture.light,
+        dark: ThemeFixture.dark,
         themeChoice: choice!,
         onAppLog: _noLog,
         startOver: _noStartOver,
@@ -103,6 +106,8 @@ Future<void> _pumpApp(
   await tester.pumpWidget(
     KeepcloneApp(
       core: core,
+      light: ThemeFixture.light,
+      dark: ThemeFixture.dark,
       themeChoice: choice,
       onAppLog: _noLog,
       startOver: _noStartOver,

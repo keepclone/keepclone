@@ -57,9 +57,11 @@ const _logFile = 'app_log.jsonl';
 ///
 /// The theme mode and the log's level are read before `runApp`, so the
 /// first frame is already in the chosen mode; each read answers its
-/// default within a second whatever the keystore does. A record written
-/// before the level has been read — the startup line first — waits for
-/// it and is kept only if that level keeps it.
+/// default within a second whatever the keystore does. The theme's
+/// colours are read from the core's library beside them, with no
+/// started core, and the two themes are built from them once. A record
+/// written before the level has been read — the startup line first —
+/// waits for it and is kept only if that level keeps it.
 ///
 /// The core's lines are forwarded to the log, and its picture uploads
 /// relayed to the platform, before the first `Command.start`, which
@@ -84,11 +86,12 @@ Future<void> main() async {
   bootstrapLogging(appVersion: _appVersion, kept: appLog.kept);
   await loadCoreLibrary(_packedLibrary);
   final uploadPlatform = ChannelPictureUploads();
-  final (directory, themeChoice, _, mover) = await (
+  final (directory, themeChoice, _, mover, colours) = await (
     supportDirectory,
     ThemeChoice.read(const ThemeModeStore(store)),
     appLog.choice.load(),
     _moverOver(uploadPlatform),
+    bindings.theme(),
   ).wait;
   final databasePath = '${directory.path}/$_databaseFile';
   final core = BridgeCoreClient.starting(
@@ -117,6 +120,8 @@ Future<void> main() async {
   runApp(
     KeepcloneApp(
       core: uploads.watching(core),
+      light: AppTheme.light(colours),
+      dark: AppTheme.dark(colours),
       themeChoice: themeChoice,
       onAppLog: appLog.show,
       startOver: startOver,
@@ -160,6 +165,8 @@ bool _resumed() =>
 class KeepcloneApp extends StatefulWidget {
   const KeepcloneApp({
     required this.core,
+    required this.light,
+    required this.dark,
     required this.themeChoice,
     required this.onAppLog,
     required this.startOver,
@@ -169,6 +176,12 @@ class KeepcloneApp extends StatefulWidget {
 
   /// The client the first route draws over.
   final CoreClient core;
+
+  /// The two themes, built once from the core's colours before `runApp`
+  /// ([AppTheme]); the mode picks between them.
+  final ThemeData light;
+  final ThemeData dark;
+
   final ThemeChoice themeChoice;
 
   /// Opens the log on this phone; [PhaseRoute]'s.
@@ -204,8 +217,8 @@ class _KeepcloneAppState extends State<KeepcloneApp> {
       valueListenable: widget.themeChoice,
       builder: (context, mode, _) => MaterialApp(
         title: 'keepclone',
-        theme: AppTheme.light,
-        darkTheme: AppTheme.dark,
+        theme: widget.light,
+        darkTheme: widget.dark,
         themeMode: mode,
         home: PhaseRoute(
           key: ObjectKey(_core),

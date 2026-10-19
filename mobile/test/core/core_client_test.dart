@@ -14,6 +14,7 @@ import 'package:logging/logging.dart';
 
 import '../notes/editor/note_fixture.dart';
 import '../support/fake_core_client.dart';
+import '../support/theme_fixture.dart';
 
 void main() {
   test('a refusal names its case and none of what it carries', () {
@@ -771,6 +772,9 @@ final class _RecordingBindings implements CoreBindings {
   Future<String> version() => Future.value('0.0.0-test');
 
   @override
+  Future<ThemeColours> theme() => Future.value(ThemeFixture.colours);
+
+  @override
   int removedByReturn(String line) => 0;
 
   @override
@@ -880,6 +884,9 @@ final class _HeldBindings implements CoreBindings {
 
   @override
   Future<String> version() => Future.value('0.0.0-test');
+
+  @override
+  Future<ThemeColours> theme() => Future.value(ThemeFixture.colours);
 
   @override
   int removedByReturn(String line) {

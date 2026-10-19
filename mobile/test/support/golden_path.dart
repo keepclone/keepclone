@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:keepclone/core/core_bindings.dart';
 
+import 'theme_fixture.dart';
+
 /// One walk of the golden path, read from the file the core's own test
 /// replays.
 ///
@@ -403,7 +405,7 @@ Note _note(Map<String, Object?> it) => Note(
   pinned: _bool(it, 'pinned'),
   archived: _bool(it, 'archived'),
   trashedAt: _maybeInt(it, 'trashedAt'),
-  colour: _maybeString(it, 'colour'),
+  colour: noteColourFrom(it['colour']),
   updatedAt: _maybeInt(it, 'updatedAt'),
   canUndo: _bool(it, 'canUndo'),
   canRedo: _bool(it, 'canRedo'),
@@ -462,7 +464,7 @@ Card _card(Map<String, Object?> it) => Card(
   preview: _preview(it['preview']! as Map<String, Object?>),
   pinned: _bool(it, 'pinned'),
   archived: _bool(it, 'archived'),
-  colour: _maybeString(it, 'colour'),
+  colour: noteColourFrom(it['colour']),
   labels: _strings(it, 'labels'),
   showsCheckboxes: _bool(it, 'showsCheckboxes'),
   attachments: _objects(

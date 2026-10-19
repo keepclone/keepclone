@@ -725,11 +725,12 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// yet. Default is null, and every role stays the scheme's.
   Widget _scaffold(BuildContext context) {
     final editing = _editable;
-    final colours = Theme.of(context).colorScheme;
-    final fill = NotePalette.surfaceOf(_editor.colour, colours);
-    final control = fill == null
-        ? null
-        : NotePalette.controlSurfaceOf(fill, colours);
+    final paint = NotePalette.paintOf(
+      _editor.colour,
+      Theme.of(context).brightness,
+    );
+    final fill = paint?.surface;
+    final control = paint?.control;
     return Scaffold(
       backgroundColor: fill,
       appBar: AppBar(

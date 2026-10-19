@@ -2,9 +2,10 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart' as core;
-import 'package:keepclone/notes/colour/note_palette.dart';
 import 'package:keepclone/notes/list/layout/note_card_metrics.dart';
 import 'package:keepclone/notes/list/widgets/note_card.dart';
+
+import '../../support/theme_fixture.dart';
 
 /// The narrowest card the list produces: two columns on a small phone,
 /// and so the width at which a title wraps most and a label strip wraps
@@ -408,7 +409,7 @@ void main() {
     final coloured = _card(
       title: 'Shopping',
       preview: _text([_lorem]),
-      colour: NotePalette.swatches.first.value,
+      colour: ThemeFixture.swatch('Coral'),
     );
 
     check(metrics.heightOf(coloured)).equals(metrics.heightOf(plain));
@@ -559,7 +560,7 @@ Widget _underTest({
     showsCheckboxes: testCase.showsCheckboxes,
     labels: testCase.labels,
     attachments: testCase.attachments,
-    colour: testCase.coloured ? NotePalette.swatches.first.value : null,
+    colour: testCase.coloured ? ThemeFixture.swatch('Coral') : null,
     copyNotice: testCase.copyNotice,
   );
   return _harness(
@@ -605,7 +606,7 @@ core.Card _card({
   bool showsCheckboxes = false,
   List<String> labels = const [],
   List<core.CardAttachment> attachments = const [],
-  String? colour,
+  core.NoteColour? colour,
   core.CardCopyNotice? copyNotice,
 }) => core.Card(
   id: 'note-1',

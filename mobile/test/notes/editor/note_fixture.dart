@@ -20,7 +20,7 @@ Note noteSaying(
   bool canRedo = false,
   int view = 0,
   List<CardAttachment> attachments = const [],
-  String? colour,
+  NoteColour? colour,
   CopyNotice? copyNotice,
 }) => noteOfLines(
   [for (final line in text.split('\n')) lineSaying(line)],
@@ -53,7 +53,7 @@ Note noteOfLines(
   bool showsCheckboxes = false,
   List<ChecklistRow> uncheckedRows = const [],
   List<ChecklistRow> checkedRows = const [],
-  String? colour,
+  NoteColour? colour,
   CopyNotice? copyNotice,
 }) => Note(
   view: view,
@@ -86,7 +86,7 @@ Note checklistOf(
   int? trashedAt,
   bool canUndo = false,
   int view = 0,
-  String? colour,
+  NoteColour? colour,
 }) => noteOfLines(
   lines,
   title: title,
